@@ -23,6 +23,14 @@ export function bindDesktopSharedTerminal(tabId: string, incarnation: string): v
   if (next.success) useTabs.getState().replaceStudioRef(tabId, next.data);
 }
 
+let inlineFolder: (() => boolean) | null = null;
+
+/** Keeps the keyboard callback tied to the mounted Studio root. */
+export function bindDesktopInlineFolder(run: () => boolean): () => void {
+  inlineFolder = run;
+  return () => { if (inlineFolder === run) inlineFolder = null; };
+}
+
 /**
  * Binds the shared StudioHost to Electron's tab workspace (program D13): `openTab` opens a "studio"
  * tab rendered from the registered surface; `openSettings` opens Settings at that section when it
@@ -30,6 +38,7 @@ export function bindDesktopSharedTerminal(tabId: string, incarnation: string): v
  */
 export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string) => void } = {}): () => void {
   return studioHost.bind({
+    openInlineFolder: () => inlineFolder?.() ?? false,
     ...(options.openRightPanel ? { openRightPanel: options.openRightPanel } : {}),
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());

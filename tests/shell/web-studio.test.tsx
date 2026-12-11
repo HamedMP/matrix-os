@@ -1170,6 +1170,21 @@ describe("Web Studio", () => {
 
   // ui-review (8d7fd812c4). Fault: a folder made in the inline row is created but nothing opens, so the user has to
   // find it in the sidebar; Web must open the new folder's page (one __folder__ window, titled and keyed by its path).
+  it("opens the mounted Web Studio folder editor from the shared New folder command", async () => {
+    const { registerFilesNewFolderAction } = await import("@matrix-os/ui/files-explorer");
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const legacyFiles = vi.fn();
+    const unregister = registerFilesNewFolderAction({ openFiles: legacyFiles });
+    useWebStudioShell.setState({ active: true });
+    const view = render(<WebViewHost />);
+    try {
+      act(() => studioCommands.get("files.new-folder")?.run());
+      expect(await screen.findByRole("textbox", { name: "Folder name" })).toBeVisible();
+      expect(legacyFiles).not.toHaveBeenCalled();
+      expect(useWindowManager.getState().windows).toHaveLength(0);
+    } finally { view.unmount(); unregister(); }
+  });
+
   it("a computer row's New folder, named and confirmed with Enter, opens the new folder's page", async () => {
     const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
     createWebFolder.mockReset();

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
-import { useRef, useState, type MouseEvent } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../Button.js";
 import { scopePlural as plural, type SpacePageModel, type SpaceIntakeRule } from "../model/scope-pages.js";
 import { EmptyState } from "./EmptyState.js";
@@ -25,6 +25,7 @@ export interface StudioSpacePageProps extends ScopeRowsActions {
   /** New terminal in this space (its project's folder); hidden when the host can't start one here. */
   onNewTerminal?: () => void;
   createActions?: SpacePageCreateActions;
+  registerFolderEditor?: (show: () => void) => () => void;
 }
 
 type SpacePageCreateKind = "space" | "folder";
@@ -58,12 +59,26 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
   return share || open ? <>{share}{open}</> : undefined;
 }
 
-export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShareFolder, onNewTerminal, createActions, registerFolderEditor, ...actions }: StudioSpacePageProps) {
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const folderTrigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
   const editorRetired = editor && editor.action.bindingKey !== createActions?.[editor.kind]?.bindingKey;
   if (editorRetired) setEditor(null);
+  const openInline = (kind: SpacePageCreateKind, button: HTMLButtonElement | null) => {
+    const action = createActions?.[kind];
+    if (!action) return;
+    trigger.current = button;
+    escape.current = false;
+    setEditor((current) => current?.kind === kind && current.action.bindingKey === action.bindingKey ? current : { kind, action });
+  };
+  const openFolderEditor = useEffectEvent(() => openInline("folder", folderTrigger.current));
+  const folderBinding = createActions?.folder?.bindingKey;
+  useLayoutEffect(() => {
+    if (folderBinding && registerFolderEditor) return registerFolderEditor(() => openFolderEditor());
+  }, [folderBinding, registerFolderEditor]);
+
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -75,13 +90,6 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
   const project = model.linkedProject;
   const folder = project?.folder;
   const activeEditor = editorRetired ? undefined : editor?.action;
-  const openInline = (kind: SpacePageCreateKind, event: MouseEvent<HTMLButtonElement>) => {
-    const action = createActions?.[kind];
-    if (!action) return;
-    trigger.current = event.currentTarget;
-    escape.current = false;
-    setEditor({ kind, action });
-  };
   const hasActions = createActions?.space || createActions?.folder || onNewTerminal;
   return (
     <div className="st-scope-page">
@@ -91,8 +99,8 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
         title={model.label}
         subline={spaceSubline(model)}
         actions={hasActions ? <>
-          {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event)}>New space</Button> : null}
-          {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("folder", event)}>New folder</Button> : null}
+          {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event.currentTarget)}>New space</Button> : null}
+          {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" ref={folderTrigger} onClick={(event) => openInline("folder", event.currentTarget)}>New folder</Button> : null}
           {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
         </> : undefined}
       />

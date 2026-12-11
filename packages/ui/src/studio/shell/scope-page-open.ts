@@ -40,7 +40,23 @@ export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
 export type StudioScopeSpaceIdentity = Pick<StudioSpace, "id" | "revision">;
 
+/** One registration belongs to the mounted editor for the active page. */
+export function createStudioScopeFolderEditor() {
+  let editor: { token: string; show: () => void } | null = null;
+  return {
+    bind(token: string, show: () => void): () => void {
+      const current = { token, show };
+      editor = current;
+      return () => { if (editor === current) editor = null; };
+    },
+    open(token: string): void {
+      if (editor?.token === token) editor.show();
+    },
+  };
+}
+
 export interface StudioScopePageHost {
+  bindInlineFolderEditor?: ReturnType<typeof createStudioScopeFolderEditor>["bind"];
   ownerSpacesController?: StudioSpacesController;
   resolveSpaceProjectRepo?: StudioSpaceProjectRepoResolver;
   sources: SidebarSources;

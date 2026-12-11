@@ -1,9 +1,10 @@
+import { bindDesktopInlineFolder } from "./desktop-studio-host";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
 import { sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
@@ -16,7 +17,7 @@ import {
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
-  createStudioSpacePageInlineActions, openStudioSpacePage,
+  createStudioScopeFolderEditor, createStudioSpacePageInlineActions, openStudioSpacePage, scopePageToken, STUDIO_SPACE_PAGE_PATH,
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts, useStudioSpaceMemberships,
@@ -619,7 +620,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     : undefined, [spacesAuthorityKey, spacesSnapshot.status, spacesController, data.label]);
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
   const nativeFolderLaunchReady = local.state.status === "ready";
+  const [scopeFolderEditor] = useState(createStudioScopeFolderEditor);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
+    bindInlineFolderEditor: scopeFolderEditor.bind,
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
     ready: sessionsLoaded,
     ownerSpaceList: spacesSnapshot.status !== "signed-out" ? {
@@ -663,8 +666,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         });
       }
     },
-  }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
+  }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, scopeFolderEditor, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
+  const openInlineFolder = useEffectEvent(() => {
+    if (!useStudioTabsView.getState().mounted) return false;
+    const { tabs, activeTabId } = useTabs.getState();
+    const tab = tabs.find(({ id }) => id === activeTabId);
+    if (tab?.kind === "settings" || tab?.sharedScopeId) return true;
+    const token = scopePageToken(tab?.studioRef, STUDIO_SPACE_PAGE_PATH, "space");
+    if (token) scopeFolderEditor.open(token);
+    else if (!tab || !isStudioPageTab(tab)) openInline(computerId, "folder");
+    return true;
+  });
+  useLayoutEffect(() => bindDesktopInlineFolder(() => openInlineFolder()), []);
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
   // Matrix computer; elsewhere it stays a plain shell. ⌘T is Electron's New terminal, shown on the chooser's Shell row.

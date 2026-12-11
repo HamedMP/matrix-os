@@ -39,6 +39,9 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const config = host?.config ?? DEFAULT_CONFIG;
   const model = useMemo(() => (sources && token ? buildSpacePageModel(config, sources, token, { collapsed }) : null), [config, sources, token, collapsed]);
   const { panel, ...rowActions } = useScopePageRowActions(host);
+  const bindFolderEditor = host?.bindInlineFolderEditor;
+  const registerFolderEditor = useMemo(() => active && token && bindFolderEditor
+    ? (show: () => void) => bindFolderEditor(token, show) : undefined, [active, token, bindFolderEditor]);
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
   if (!model) {
     const ownerList = /^user[:-]/.test(token) ? host.ownerSpaceList : undefined;
@@ -56,7 +59,8 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
   return (
     <>
-      <StudioSpacePage key={model?.id ?? token} model={model} settingsControls={settingsControls} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
+      <StudioSpacePage key={model?.id ?? token} model={model} settingsControls={settingsControls} createActions={createActions}
+        registerFolderEditor={registerFolderEditor} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(canOpen ? { onOpenFolder: (target) => openFolder(target, persisted || undefined) } : {})}
         {...(shareFolder && folder && isHomeRelativeFolderPath(folder.path) ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }, persisted || undefined) } : {})} />

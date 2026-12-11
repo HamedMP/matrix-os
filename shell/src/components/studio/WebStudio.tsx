@@ -1,7 +1,7 @@
 import { useNewChatCommand } from "@matrix-os/ui";
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
@@ -22,7 +22,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
-  openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  createStudioScopeFolderEditor, openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts, useStudioSpaceMemberships,
@@ -502,7 +502,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     mcpSettingsOpen: settingsOpen,
   }), [open, openSettings, settingsOpen]);
 
+  const inlineFolderPort = useRef<(() => boolean) | null>(null);
   useEffect(() => studioHost.bind({
+    openInlineFolder: () => inlineFolderPort.current?.() ?? true,
     openTab(ref, options) {
       if (ref.kind === "builtin") {
         const path = webBuiltinWindowPath(ref);
@@ -640,7 +642,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     }, isScopeCurrent),
     onCreated: openCreatedSpace,
   }) : undefined, [spacesController, spacesReady, spaceAuthorityKey, terminalBinding, spaceOwnerId, openCreatedSpace]);
+  const [scopeFolderEditor] = useState(createStudioScopeFolderEditor);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
+    bindInlineFolderEditor: scopeFolderEditor.bind,
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
@@ -659,11 +663,26 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     resolveSpaceProjectRepo,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace, spacesController, spaceAuthorityKey, resolveSpaceProjectRepo]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, scopeFolderEditor, inboxHost, createActionsForSpace, spacesController, spaceAuthorityKey, resolveSpaceProjectRepo]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
   };
+  const openInlineFolder = useEffectEvent(() => {
+    if (settingsOpen) return true;
+    const { windows, focusedWindowId } = useWindowManager.getState();
+    const current = windows.find(({ id }) => id === focusedWindowId) ?? windows.find(({ minimized }) => !minimized);
+    const ref = current ? webOwnerSpaceWindowRef(current.path, COMPUTER_ID) ?? webWindowRef(current.path, COMPUTER_ID) : null;
+    if (ref?.kind === "shared") return true;
+    const token = scopePageToken(ref, STUDIO_SPACE_PAGE_PATH, "space");
+    if (token) scopeFolderEditor.open(token);
+    else if (!tabSurfaceMeta(ref).page) openInline(COMPUTER_ID, "folder");
+    return true;
+  });
+  useLayoutEffect(() => {
+    inlineFolderPort.current = () => openInlineFolder();
+    return () => { inlineFolderPort.current = null; };
+  }, []);
   const openInlineSpace = (options?: { computerId?: string; project?: { id: string }; restoreFocus?: () => void }) => {
     if (!spacesReady || !spaceAuthorityKey) return;
     const scoped = options?.computerId;

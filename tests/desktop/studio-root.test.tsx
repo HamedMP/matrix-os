@@ -1590,6 +1590,10 @@ describe("Electron Studio root", () => {
   });
 
   it("creates from the mounted Space page on the selected Electron runtime and cancels without a write", async () => {
+    const { registerFilesNewFolderAction } = await import("@matrix-os/ui/files-explorer");
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const legacyFiles = vi.fn();
+    const unregisterFileAction = registerFilesNewFolderAction({ openFiles: legacyFiles });
     const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
     const { openStudioSpacePage, registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
     const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
@@ -1635,7 +1639,11 @@ describe("Electron Studio root", () => {
     try {
       openSource();
       await screen.findByRole("heading", { name: source.name, level: 1 });
-      const cancelled = await editor("Folder", "discarded");
+      const trigger = await screen.findByRole("button", { name: "New folder" });
+      act(() => studioCommands.get("files.new-folder")?.run());
+      const folderInput = await screen.findByRole("textbox", { name: "Folder name" });
+      const cancelled = { input: folderInput, trigger };
+      expect(legacyFiles).not.toHaveBeenCalled();
       fireEvent.keyDown(cancelled.input, { key: "Escape" });
       expect(cancelled.trigger).toHaveFocus();
       expect(writes()).toEqual([]);
@@ -1660,7 +1668,7 @@ describe("Electron Studio root", () => {
       expect(tabs.find(({ id }) => id === activeTabId)?.studioRef).toMatchObject({ params: { space: studioScopeToken(`user:${created.id}`) } });
       expect(forSession).toHaveBeenCalledWith(auth);
       expect(unboundPost.mock.calls.some(([path]) => path === "/api/projects/mkdir")).toBe(false);
-    } finally { view.unmount(); unbind(); useConnection.setState(previous); }
+    } finally { unregisterFileAction(); view.unmount(); unbind(); useConnection.setState(previous); }
   });
 
   it("? opens the shortcut sheet outside inputs only", () => {
