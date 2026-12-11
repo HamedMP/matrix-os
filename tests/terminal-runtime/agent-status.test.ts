@@ -9,6 +9,7 @@ import {
   writeTerminalPaneStatus,
 } from "../../packages/terminal-runtime/src/agent-status.js";
 import { workspaceRuntimeId } from "../../packages/terminal-runtime/src/user-systemd-workspace.js";
+import { terminalTabIncarnation } from "../../packages/terminal-runtime/src/incarnation.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -42,6 +43,37 @@ function storeWith(tabs: Array<{ id: string; zellijPaneId: string | null; status
 }
 
 describe("terminal agent status", () => {
+  it("binds opt-in foreground and parent facts to matching core labels and tab incarnations", async () => {
+    const logical = `matrix-h-${"a".repeat(32)}`;
+    const first = `matrix-tab-${"a".repeat(32)}`;
+    const second = `matrix-tab-${"b".repeat(32)}`;
+    let parentName = second;
+    const facts = { foreground: { name: "node", agent: "codex" }, observedAtMs: 1_000 };
+    const parentRef = { workspaceId, tabId: otherTabId };
+    const index = createTerminalAgentStatusIndex({
+      homePath: await home(),
+      store: { listRuntimeWorkspaces: async () => [{ id: workspaceId, zellijSessionName: logical, tabs: {
+        [tabId]: { status: "running", zellijPaneId: "terminal_7", zellijTabName: first },
+        [otherTabId]: { status: "running", zellijPaneId: "terminal_8", zellijTabName: second },
+      } }] },
+      herdr: { statuses: async () => new Map(), agentFacts: async () => new Map([
+        ["terminal_7", { facts, parentPaneId: "terminal_8", binding: { session: logical, internalName: first } }],
+        ["terminal_8", { facts, binding: { session: logical, internalName: parentName } }],
+      ]) },
+    });
+    const verified = await index.agentFacts({ includeSidebar: true });
+    expect(verified[0]?.sidebarBinding).toEqual({
+      incarnation: terminalTabIncarnation({ zellijTabName: first }),
+      paneId: "terminal_7",
+      parent: { key: `${parentRef.workspaceId}:${parentRef.tabId}`, incarnation: terminalTabIncarnation({ zellijTabName: second }) },
+    });
+    expect((await index.agentFacts())[0]).not.toHaveProperty("sidebarBinding");
+    parentName = `matrix-tab-${"c".repeat(32)}`;
+    const reused = await index.agentFacts({ includeSidebar: true });
+    expect(reused[0]?.sidebarBinding).not.toHaveProperty("parent");
+    expect(reused[1]).not.toHaveProperty("sidebarBinding");
+  });
+
   // Fault detected: a status reported in one pane is shown on another tab, or a
   // canonical workspace's tabs all share one status (today's per-session hooks).
   it("maps each pane's report to exactly its own tab", async () => {

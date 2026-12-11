@@ -24,6 +24,7 @@ function workspace(id: string, tabId: string, status = "running") {
     createdAt: "2026-11-11T10:00:00.000Z", updatedAt: "2026-11-11T10:00:00.000Z",
     tabs: [{
       id: tabId, workspaceId: id, name: "shell", cwd: "", status, revision: 0, order: 0, accessScope: "owner",
+      incarnation: `ti_${"a".repeat(32)}`,
       createdAt: "2026-11-11T10:00:00.000Z", updatedAt: "2026-11-11T10:00:00.000Z",
     }],
   };
@@ -93,6 +94,16 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("allows the owner to opt in to sidebar facts while keeping previews and legacy clients on their v1 shape", async () => {
+    const { snapshot } = await gateway();
+    const owner = await snapshot(`user=${OWNER}&sidebar=herdr`);
+    expect(owner.tabs[0]).toMatchObject({ sidebar: { incarnation: `ti_${"a".repeat(32)}` } });
+    const preview = await snapshot(`user=user_collaborator&previewOwner=${OWNER}&sidebar=herdr`);
+    const legacy = await snapshot(`user=${OWNER}`);
+    expect(preview.tabs.every((tab) => !Object.hasOwn(tab, "sidebar"))).toBe(true);
+    expect(legacy.tabs.every((tab) => !Object.hasOwn(tab, "sidebar"))).toBe(true);
+  });
+
   it("streams Herdr terminals to the owner but not to a delegated preview collaborator", async () => {
     const { snapshot } = await gateway();
     const owner = await snapshot(`user=${OWNER}`);

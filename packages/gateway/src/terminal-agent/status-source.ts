@@ -1,6 +1,6 @@
 import type { TerminalRef, TerminalTab } from "@matrix-os/contracts";
-import type { TerminalAgentFactsEntry, TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
-import type { TerminalAgentWireFacts, TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
+import type { TerminalAgentFactsEntry, TerminalAgentFactsOptions, TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
+import type { TerminalAgentWireFacts, TerminalCurrentFolder, TerminalSidebarBinding } from "@matrix-os/contracts/terminal-agent-status";
 
 const DEFAULT_TTL_MS = 750;
 
@@ -8,6 +8,7 @@ export interface AgentFactsRead {
   entries: ReadonlyMap<string, TerminalAgentWireFacts>;
   fresh: boolean;
   folders?: ReadonlyMap<string, TerminalCurrentFolder>;
+  sidebarBindings?: ReadonlyMap<string, TerminalSidebarBinding>;
 }
 
 export function currentTerminalFolder(read: AgentFactsRead, ref: TerminalRef, tab: Pick<TerminalTab, "incarnation" | "accessScope" | "status">): TerminalCurrentFolder | undefined {
@@ -56,7 +57,7 @@ export function terminalRefKey(ref: TerminalRef): string {
  * runtime that predates the status operation reports no statuses.
  */
 export function createTerminalAgentStatusSource(options: {
-  runtime: { listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>; listAgentFacts?(options?: { includeCwd?: boolean }): Promise<TerminalAgentFactsEntry[]> };
+  runtime: { listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>; listAgentFacts?(options?: TerminalAgentFactsOptions): Promise<TerminalAgentFactsEntry[]> };
   now?: () => number;
   ttlMs?: number;
 }): TerminalAgentStatusSource {
@@ -101,11 +102,13 @@ export function createTerminalAgentStatusSource(options: {
   async function loadFacts(): Promise<AgentFactsRead> {
     if (!options.runtime.listAgentFacts) return { entries: new Map(), fresh: true };
     try {
-      const entries = await options.runtime.listAgentFacts({ includeCwd: true });
+      const entries = await options.runtime.listAgentFacts({ includeCwd: true, includeSidebar: true });
       const folders = new Map<string, TerminalCurrentFolder>();
-      for (const { ref, folder } of entries) {
-        if (!folder) continue;
+      const sidebarBindings = new Map<string, TerminalSidebarBinding>();
+      for (const { ref, folder, sidebarBinding } of entries) {
         const key = terminalRefKey(ref);
+        if (sidebarBinding) sidebarBindings.set(key, sidebarBinding);
+        if (!folder) continue;
         const previous = factsCached?.value.folders?.get(key);
         folders.set(key, previous?.cwd === folder.cwd && previous.incarnation === folder.incarnation
           ? previous
@@ -116,6 +119,7 @@ export function createTerminalAgentStatusSource(options: {
         entries: new Map(entries.map((entry) => [terminalRefKey(entry.ref), entry.facts])),
         fresh: true,
         ...(folders.size ? { folders } : {}),
+        ...(sidebarBindings.size ? { sidebarBindings } : {}),
       };
     } catch (error: unknown) {
       // Advisory like statuses: keep the last facts, marked not fresh, so they go stale on screen.

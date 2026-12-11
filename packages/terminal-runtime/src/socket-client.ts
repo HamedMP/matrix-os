@@ -26,7 +26,7 @@ import { TerminalEndedTabArchiveRequestSchema, type TerminalEndedTabArchiveInput
 import { encodeSocketFrame, SocketFrameDecoder } from "./socket-framing.js";
 import {
   TERMINAL_AGENT_STATUS_MAX_ENTRIES, TerminalAgentFactsEntrySchema, TerminalAgentStatusEntrySchema,
-  type TerminalAgentFactsEntry, type TerminalAgentStatusEntry,
+  type TerminalAgentFactsEntry, type TerminalAgentFactsOptions, type TerminalAgentStatusEntry,
 } from "./agent-status.js";
 import {
   MAX_TERMINAL_RUNTIME_RESPONSE_FRAME_BYTES,
@@ -138,14 +138,18 @@ export class TerminalRuntimeSocketClient {
   }
 
   /** Herdr-style agent facts per live tab (spec 2772 agent-status S1); a runtime that predates them answers an error. */
-  async listAgentFacts({ includeCwd = false }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+  async listAgentFacts({ includeCwd = false, includeSidebar = false }: TerminalAgentFactsOptions = {}): Promise<TerminalAgentFactsEntry[]> {
     let raw: unknown;
-    try {
-      raw = await this.call("ListAgentFacts", includeCwd ? { includeCwd: true } : {});
-    } catch (error: unknown) {
-      // The previous runtime validates an empty input. Its observations have no folder sample.
-      if (!includeCwd || !(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
-      raw = await this.call("ListAgentFacts", {});
+    const cwd = includeCwd ? { includeCwd: true } : {};
+    const inputs = [...(includeSidebar ? [{ ...cwd, includeSidebar: true }] : []), ...(includeCwd ? [cwd] : []), {}];
+    for (const [index, input] of inputs.entries()) {
+      try {
+        raw = await this.call("ListAgentFacts", input);
+        break;
+      } catch (error: unknown) {
+        // Older runtimes admit cwd or an empty request, with no verified sidebar facts.
+        if (index === inputs.length - 1 || !(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+      }
     }
     const parsed = z.array(TerminalAgentFactsEntrySchema).max(TERMINAL_AGENT_STATUS_MAX_ENTRIES).parse(raw);
     return parsed.map((entry) => ({ ...entry, ref: TerminalRefSchema.parse(entry.ref) }));

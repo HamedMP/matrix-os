@@ -1,7 +1,7 @@
 import { ProjectIdSchema, SafeDisplayStringSchema, TeamTerminalOwnerEntrySchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema, type TeamTerminalOwnerEntry } from "@matrix-os/contracts";
-import { TerminalAgentWireFactsSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { TerminalAgentWireFactsSchema, TerminalCurrentFolderSchema, TerminalSidebarFactsSchema } from "@matrix-os/contracts/terminal-agent-status";
 import { z } from "zod/v4";
-import { terminalFactsKey, type TerminalTabFacts } from "./attention.js";
+import { terminalFactsKey, type TerminalRefLike, type TerminalTabFacts } from "./attention.js";
 
 // Every live tab plus bounded finished history, as the gateway sends; the runtime
 // allows at most 10 000 tabs.
@@ -26,10 +26,12 @@ const TabFactsSchema = z.strictObject({
   statusMessage: z.string().max(200).optional(),
   statusAt: z.string().max(64).optional(),
   agentFacts: TerminalAgentWireFactsSchema.optional(),
+  sidebar: TerminalSidebarFactsSchema.optional().catch(undefined),
 });
 
 const EventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("agent"), ref: RefSchema, facts: TerminalAgentWireFactsSchema }),
+  z.strictObject({ kind: z.literal("sidebar"), ref: RefSchema, facts: TerminalSidebarFactsSchema.nullable() }),
   z.strictObject({ kind: z.literal("created"), ref: RefSchema, tab: TabFactsSchema }),
   z.strictObject({ kind: z.literal("removed"), ref: RefSchema }),
   z.strictObject({ kind: z.literal("finished"), ref: RefSchema, exitCode: z.number().int().nullable() }),
@@ -89,15 +91,22 @@ export interface TerminalTabAttention {
 
 export const EMPTY_TERMINAL_EVENTS_STATE: TerminalEventsState = { connected: false, seq: 0, tabs: {} };
 
-/** Connection loss makes an actionable folder stale while status can remain visible. */
-export function clearTerminalCurrentFolders(state: TerminalEventsState): TerminalEventsState {
+/** Connection loss invalidates live observations while legacy status can remain visible. */
+export function clearTerminalLiveFacts(state: TerminalEventsState): TerminalEventsState {
   let tabs: TerminalEventsState["tabs"] | undefined;
   for (const [key, tab] of Object.entries(state.tabs)) {
-    if (!tab.currentFolder) continue;
+    if (!tab.currentFolder && !tab.sidebar) continue;
     tabs ??= { ...state.tabs };
-    tabs[key] = { ...tab, currentFolder: null };
+    tabs[key] = { ...tab, ...(tab.currentFolder ? { currentFolder: null } : {}), sidebar: null };
   }
   return tabs ? { ...state, tabs } : state;
+}
+
+/** The caller scopes state to its selected runtime before joining the live tab. */
+export function matchingTerminalSidebarFacts(state: Pick<TerminalEventsState, "connected" | "tabs">, target: TerminalRefLike & { incarnation?: string }) {
+  if (!state.connected || !target.incarnation) return undefined;
+  const tab = state.tabs[terminalFactsKey(target)];
+  return tab?.state === "live" && tab.sidebar?.incarnation === target.incarnation ? tab.sidebar : undefined;
 }
 
 function withoutStatus(facts: TerminalTabFacts): TerminalTabFacts {
@@ -130,7 +139,7 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
   if (frame.type === "missed" || frame.type === "shutdown") {
-    return clearTerminalCurrentFolders(state.team ? { ...state, team: undefined } : state);
+    return clearTerminalLiveFacts(state.team ? { ...state, team: undefined } : state);
   }
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
   if (frame.type === "team") return { ...state, seq: frame.seq, team: frame.tabs };
@@ -180,5 +189,8 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     case "agent":
       if (!current) return state;
       return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, agentFacts: event.facts } } };
+    case "sidebar":
+      if (!current) return state;
+      return { ...state, seq, tabs: { ...state.tabs, [key]: { ...current, sidebar: event.facts } } };
   }
 }
