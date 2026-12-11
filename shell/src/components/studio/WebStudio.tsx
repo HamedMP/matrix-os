@@ -14,7 +14,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioSpacePaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -924,7 +924,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenChange={setPaletteOpen}
         recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
         searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
-        destinations={[...openTabPaletteItems, ...settingsPaletteItems]}
+        destinations={[...openTabPaletteItems, ...settingsPaletteItems,
+          ...studioSpacePaletteItems(spacesSnapshot.spaces, (id) => scopeOpener.open({ kind: "space", id }))]}
         files={paletteFilesComputer ? {
           computer: paletteFilesComputer,
           scopeKey: growthScope + "\u0000" + (startup.sessionId ?? ""),

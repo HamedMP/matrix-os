@@ -1394,6 +1394,10 @@ describe("Electron Studio root", () => {
 
   it("shows owner Spaces from the current session and ignores Main's late list after selecting Laptop", async () => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
     const previous = useConnection.getState();
     const row = (name: string, id: string) => ({
       id, name, revision: 1, color: null, placement: { kind: "all" }, linkedProject: null, pinned: true,
@@ -1414,12 +1418,21 @@ describe("Electron Studio root", () => {
       await waitFor(() => expect(main).toHaveBeenCalledOnce());
       act(() => useConnection.setState({ authGeneration: 8, runtimeSlot: "owned-7" }));
       expect(await screen.findAllByText("Laptop persisted space")).not.toHaveLength(0);
+      act(() => runStudioShortcut("nav.palette"));
+      const palette = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      fireEvent.change(palette, { target: { value: "Laptop persisted space" } });
+      expect(screen.getByRole("option", { name: /Laptop persisted space/ })).toBeVisible();
+      fireEvent.keyDown(palette, { key: "Enter" });
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({
+        path: "__space__", params: { space: studioScopeToken("user:3ca47c83-b717-440e-ad18-8b26a66b92c8") },
+      });
       await act(async () => finishMain({ ok: true, result: { spaces: [row("Old Main space", "bf3948f5-cc16-4323-9ded-1621e0562ad5")] } }));
       expect(screen.queryByText("Old Main space")).toBeNull();
       expect(screen.getAllByText("Laptop persisted space")).not.toHaveLength(0);
       await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
-      expect(screen.queryByText("Laptop persisted space")).toBeNull();
-    } finally { view.unmount(); useConnection.setState(previous); }
+      expect(screen.queryByRole("heading", { name: "Laptop persisted space" })).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /Laptop persisted space/ })).toBeNull();
+    } finally { view.unmount(); unbind(); useConnection.setState(previous); }
   });
 
   it.each(["local", "ssh", "relinked", "unavailable"] as const)("restores the owner Space with current folder actions (%s)", async (scenario) => {
@@ -1589,6 +1602,39 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
   });
 
+  it("creates a Space inline from the Electron Studio New menu", async () => {
+    const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const id = "fe34e9de-c642-4d97-a30b-12075d85f104";
+    const name = "New inline owner Space";
+    const record = { id, name, revision: 1, color: null, placement: { kind: "all" }, linkedProject: null,
+      pinned: false, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const post = vi.fn(async (path: string) => ({ ok: true, result: path === "/api/v1/studio.spaces.list" ? { spaces: [] } : record }));
+    const get = vi.fn(async () => ({}));
+    const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession: () => ({ get, post }) };
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary", platformHost: api.baseUrl, api: api as never });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/studio.spaces.list", {}, expect.anything()));
+      const opener = screen.getByRole("button", { name: "New…" });
+      fireEvent.pointerDown(opener, { button: 0, ctrlKey: false, pointerType: "mouse" });
+      const menu = await screen.findByRole("menu");
+      fireEvent.click(await within(menu).findByRole("menuitem", { name: "New space" }));
+      const field = await screen.findByRole("textbox", { name: "Space name" });
+      fireEvent.change(field, { target: { value: name } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(await screen.findByRole("heading", { name, level: 1 })).toBeVisible();
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({
+        path: "__space__", params: { space: studioScopeToken(`user:${id}`) },
+      });
+      expect(post).toHaveBeenCalledWith("/api/v1/studio.spaces.create", expect.objectContaining({ name }), expect.anything());
+    } finally { view.unmount(); unbind(); useConnection.setState(previous); }
+  });
+
   it("creates from the mounted Space page on the selected Electron runtime and cancels without a write", async () => {
     const { registerFilesNewFolderAction } = await import("@matrix-os/ui/files-explorer");
     const { studioCommands } = await import("@matrix-os/ui/studio");
@@ -1630,7 +1676,9 @@ describe("Electron Studio root", () => {
       activateStudioTab(useTabs.getState().activeTabId!);
     });
     const editor = async (label: string, name: string) => {
-      const trigger = await screen.findByRole("button", { name: `New ${label.toLowerCase()}` });
+      const heading = await screen.findByRole("heading", { name: source.name, level: 1 });
+      const page = within(heading.closest(".st-scope-page")! as HTMLElement);
+      const trigger = await page.findByRole("button", { name: `New ${label.toLowerCase()}` });
       fireEvent.click(trigger);
       const input = screen.getByRole("textbox", { name: `${label} name` });
       fireEvent.change(input, { target: { value: name } });

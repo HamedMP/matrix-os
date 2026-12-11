@@ -8,12 +8,12 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioSpacePaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
@@ -26,13 +26,14 @@ import {
 import { invoke } from "../../lib/operator";
 import { useStudioDeviceId } from "./use-studio-device-id";
 import { createDesktopSpaceFolderAction, desktopInlineCreateModes } from "./desktop-inline-create-modes";
+import { createDesktopInlineSpaceEditor, type DesktopInlineSpaceTarget, type DesktopSidebarInlineEditor } from "./desktop-space-inline-editor";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { useNewChatCommand, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
-import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { approvalShortcutHint } from "@matrix-os/ui/agents";
@@ -573,7 +574,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
-  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const [inlineCreate, setInlineCreate] = useState<DesktopSidebarInlineEditor | null>(null);
   const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
   // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
   // Names are read through a ref so the host stays one object while the fleet refreshes (react-doctor; context churn).
@@ -607,17 +608,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
-  const createActionsForSpace = useMemo(() => spacesAuthorityKey && spacesSnapshot.status === "ready"
+  const spacesReady = !!spacesAuthorityKey && spacesSnapshot.status === "ready";
+  const openCreatedSpace = useCallback((space: StudioSpace) => {
+    openStudioSpacePage({ spaceId: `user:${space.id}`, title: space.name });
+    showActiveTab();
+  }, []);
+  const createActionsForSpace = useMemo(() => spacesReady && spacesAuthorityKey
     ? createStudioSpacePageInlineActions({
       controller: spacesController,
       authorityKey: spacesAuthorityKey,
       folderAction: (folder, isScopeCurrent) => createDesktopSpaceFolderAction(folder, data.label, isScopeCurrent),
-      onCreated: (space) => {
-        openStudioSpacePage({ spaceId: `user:${space.id}`, title: space.name });
-        showActiveTab();
-      },
+      onCreated: openCreatedSpace,
     })
-    : undefined, [spacesAuthorityKey, spacesSnapshot.status, spacesController, data.label]);
+    : undefined, [spacesAuthorityKey, spacesReady, spacesController, data.label, openCreatedSpace]);
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
   const nativeFolderLaunchReady = local.state.status === "ready";
   const [scopeFolderEditor] = useState(createStudioScopeFolderEditor);
@@ -668,6 +671,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     },
   }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, scopeFolderEditor, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
+  const openInlineSpace = (options?: DesktopInlineSpaceTarget) => {
+    if (!spacesAuthorityKey || !spacesReady) return;
+    const editor = createDesktopInlineSpaceEditor({ controller: spacesController, authorityKey: spacesAuthorityKey,
+      ownerSpaces, sources: placedSources, defaultComputerId: computerId, onCreated: openCreatedSpace }, options);
+    if (editor) setInlineCreate(editor);
+  };
   const openInlineFolder = useEffectEvent(() => {
     if (!useStudioTabsView.getState().mounted) return false;
     const { tabs, activeTabId } = useTabs.getState();
@@ -692,6 +701,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newMenu = useNewMenuSections({
     isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
+    newSpace: spacesReady ? { run: () => openInlineSpace() } : undefined,
     newFolder: { run: () => openInline(computerId, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(computerId, "git-url") } },
   });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -873,14 +883,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
+            onNewSpace={spacesReady ? (restoreFocus) => openInlineSpace({ restoreFocus }) : undefined}
             // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.
-            newMenuFor={(id) => scopeNewMenu(newMenu, {
+            newMenuFor={(id, project) => scopeNewMenu(newMenu.map((section) => ({
+              ...section, items: section.items.filter((item) => item.id !== "new-space" || !!ownerSpaces.computers[id]),
+            })), {
+              "new-space": () => openInlineSpace({ computerId: id, project }),
               "new-terminal": () => { void openNewStudioTerminal(id); },
               "new-folder": () => openInline(id, "folder"),
               "open-folder-git-url": () => openInline(id, "git-url"),
             })}
             terminalChooserFor={rowTerminalChooser}
-            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            inlineCreate={inlineCreate && (!inlineCreate.spaceMode || (spacesReady && inlineCreate.spaceAuthority === spacesAuthorityKey))
+              ? { ...inlineCreate, modes: inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes } : null}
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
@@ -925,6 +940,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           ...studioTabPaletteItems(tabViews.filter(({ id, kind }) => panelTabs.some((tab) => tab.id === id
             && (kind !== "terminal" && kind !== "chat" || tab.kind === "terminals" || !tab.sessionName && !tab.chatId && tab.kind !== "work"))), activateStudioTab),
           ...settingsPaletteItems,
+          ...studioSpacePaletteItems(spacesSnapshot.spaces, (id) => openScope({ kind: "space", id })),
         ]}
         files={paletteFiles}
         actions={paletteActions}

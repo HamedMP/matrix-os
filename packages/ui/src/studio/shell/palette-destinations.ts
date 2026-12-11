@@ -1,4 +1,5 @@
-import { Settings, Square } from "lucide-react";
+import { Layers, Settings, Square } from "lucide-react";
+import type { StudioSpace } from "@matrix-os/contracts/studio";
 import { useVisibleSettingsPages } from "../../settings/SettingsFrame.js";
 import type { TabView } from "./TabBar.js";
 import { studioHost } from "../registry/studio-host.js";
@@ -15,7 +16,6 @@ export function useStudioSettingsPaletteItems(isFlagOn: (flag: string) => boolea
   }));
 }
 
-
 export function studioTabPaletteItems(tabs: readonly TabView[], activate: (tabId: string) => void): StudioPaletteItem[] {
   return tabs.map((tab) => ({
     id: `open-tab:${tab.id}`,
@@ -23,5 +23,13 @@ export function studioTabPaletteItems(tabs: readonly TabView[], activate: (tabId
     context: tab.computer.name,
     icon: tab.icon ?? Square,
     run: () => activate(tab.id),
+  }));
+}
+
+
+export function studioSpacePaletteItems(spaces: readonly StudioSpace[], open: (id: string) => void): StudioPaletteItem[] {
+  return spaces.map((space) => ({
+    id: `space:${space.id}`, label: space.name, context: "Space", icon: Layers,
+    run: () => open(`user:${space.id}`),
   }));
 }
