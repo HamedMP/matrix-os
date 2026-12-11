@@ -20,6 +20,8 @@ export interface SidebarInlineCreateProps {
   computerLabel: string;
   /** Closed: with the result after a successful submit, undefined after Esc or an empty blur. */
   onClose: (result?: Extract<InlineCreateResult, { ok: true }>) => void;
+  /** Empty focus-out closes without returning focus to the trigger. */
+  onLightDismiss?: () => void;
   indent?: number;
   style?: CSSProperties;
 }
@@ -30,7 +32,7 @@ export interface SidebarInlineCreateProps {
  * prefix, and "↵ create on <computer> · esc cancel". ↵ validates then submits with an AbortSignal (busy label while it
  * runs, the error inline); Esc cancels and aborts; a blur with an empty value cancels. Keys never reach the tree.
  */
-export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, onClose, indent = 0, style }: SidebarInlineCreateProps) {
+export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, onClose, onLightDismiss, indent = 0, style }: SidebarInlineCreateProps) {
   const [modeId, setModeId] = useState<InlineCreateModeId>(() => (modes.some((entry) => entry.id === initialMode) ? initialMode : modes[0]?.id ?? initialMode));
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -46,11 +48,12 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   useEffect(() => { input.current?.focus(); }, []);
   useLayoutEffect(() => () => { controller.current?.abort(); }, []);
 
-  const close = (result?: Extract<InlineCreateResult, { ok: true }>) => {
+  const close = (result?: Extract<InlineCreateResult, { ok: true }>, lightDismiss = false) => {
     if (closed.current) return;
     closed.current = true;
     controller.current?.abort();
-    onClose(result);
+    if (lightDismiss && onLightDismiss) onLightDismiss();
+    else onClose(result);
   };
 
   const submit = async () => {
@@ -91,7 +94,7 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
       onBlur={(event) => {
         if (busy || value.trim() !== "") return;
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-        close();
+        close(undefined, true);
       }}>
       {/* A picker of one choice says nothing: it shows with two or more modes. */}
       {picker.length > 1 ? (

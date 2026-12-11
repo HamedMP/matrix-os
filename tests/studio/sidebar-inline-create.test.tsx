@@ -41,11 +41,11 @@ it("New space in the sidebar opens the shared editor, restores focus on Escape, 
   const computer: TreeComputer = { id: PLACE.computerId, label: "Main", kind: "matrix", connection: "connected", projects: [] };
   function Host() {
     const [restore, setRestore] = React.useState<(() => void) | null>(null);
-    return <StudioSidebar computers={[computer]} rows={[]} selection="all" onSelect={() => undefined} signedIn search="" onSearch={() => undefined}
+    return <><StudioSidebar computers={[computer]} rows={[]} selection="all" onSelect={() => undefined} signedIn search="" onSearch={() => undefined}
       split={0.4} groupBy="workspace" onOpen={() => undefined} onToggle={() => undefined}
       onNewSpace={restoreFocus => setRestore(() => restoreFocus)}
       inlineCreate={restore ? { place: PLACE, initialMode: "space", modes: [mode("space", "Space", write)], restoreFocus: restore } : null}
-      onInlineCreateClose={() => setRestore(null)} />;
+      onInlineCreateClose={() => setRestore(null)} /><button type="button">Next control</button></>;
   }
   render(<Host />);
   const button = screen.getByRole("button", { name: "New space" });
@@ -55,6 +55,12 @@ it("New space in the sidebar opens the shared editor, restores focus on Escape, 
   fireEvent.change(input, { target: { value: "Should not be created" } });
   fireEvent.keyDown(input, { key: "Escape" });
   expect(button).toHaveFocus();
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  const next = screen.getByRole("button", { name: "Next control" });
+  act(() => next.focus());
+  expect(next).toHaveFocus();
+  expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
   expect(write).not.toHaveBeenCalled();
   fireEvent.click(button);
   const editable = screen.getByRole("textbox", { name: "Space name" });

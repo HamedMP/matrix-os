@@ -21,7 +21,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
-  openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts, useStudioSpaceMemberships,
@@ -246,10 +246,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const baseSidebarSources = useMemo(() => ({
     computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now(),
   }), [sidebarComputers, chats, sidebarAgents]);
-  const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => ({
-    spaces: spacesSnapshot.spaces,
-    computers: terminalBinding ? { [COMPUTER_ID]: { kind: "runtime" as const, runtimeSlot: terminalBinding.target.runtimeSlot } } : {},
-  }), [spacesSnapshot.spaces, terminalBinding]);
+  const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => {
+    const computers: Record<string, SidebarOwnerSpaces["computers"][string]> = {};
+    if (terminalBinding) computers[COMPUTER_ID] = { kind: "runtime", runtimeSlot: terminalBinding.target.runtimeSlot };
+    return { spaces: spacesSnapshot.spaces, computers };
+  }, [spacesSnapshot.spaces, terminalBinding]);
   const spaceItems = useMemo(() => sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), [baseSidebarSources, ownerSpaces.computers]);
   const spaceMemberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
   const unnamedSidebarSources = useMemo(() => withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, spaceMemberships),
@@ -854,7 +855,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 } }} />
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
-                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} />
+                  <WebTabSurface win={win} chat={chat}
+                    active={win.id === activeId && !(settingsTakeover && (win.path === STUDIO_SPACE_PAGE_PATH || webOwnerSpaceWindowRef(win.path, COMPUTER_ID)))}
+                    warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} />
                 </div>
               ))}
             </div>
