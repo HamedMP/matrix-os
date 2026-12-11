@@ -49,6 +49,7 @@ import { useDesktopTerminalControls } from "@desktop/renderer/src/features/termi
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
+import { useStudioMainTerminal } from "@desktop/renderer/src/features/studio/studio-main-terminal";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { openNewStudioTerminal, runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost } from "@matrix-os/ui/studio";
@@ -111,6 +112,46 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the sidebar as the main terminal switcher without opening Studio tabs", async () => {
+    const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first" };
+    const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, cwd: "projects/second" };
+    const third = { ...first, name: session(3), tabId: session(3).split(":")[1]!, cwd: "projects/third" };
+    useConnection.setState({ api: null });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useStudioMainTerminal.setState({ selection: null });
+    useShellSessions.setState({ sessions: [first, second, third] });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("treeitem", { name: /^first, Idle/ }));
+    await waitFor(() => expect(focusedSession()).toBe(first.name));
+    expect(useTabs.getState().tabs).toEqual([]);
+    fireEvent.click(screen.getByRole("treeitem", { name: /^second, Idle/ }));
+    await waitFor(() => expect(focusedSession()).toBe(second.name));
+    expect(sessionsShown()).toEqual([second.name]);
+    expect(useTabs.getState().tabs).toEqual([]);
+    expect(screen.getByRole("treeitem", { name: /^second, Idle/ })).toHaveAttribute("aria-selected", "true");
+    const selected = useStudioMainTerminal.getState().selection!.tab;
+    const solo = singlePaneTab(second.name, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", first.name, () => crypto.randomUUID())!;
+    act(() => useStudioPaneTrees.getState().save(selected.id, { origin: second.name, tab: split }));
+    fireEvent.click(screen.getByRole("treeitem", { name: /^third,/ }));
+    await waitFor(() => expect(sessionsShown()).toEqual([third.name]));
+    fireEvent.click(screen.getAllByRole("treeitem", { name: /^second,/ })[0]!);
+    await waitFor(() => expect(sessionsShown()).toEqual([second.name, first.name]));
+    expect(useTabs.getState().tabs).toEqual([]);
+    fireEvent.click(within(screen.getAllByRole("treeitem", { name: /^second,/ })[0]!)
+      .getByRole("button", { name: "Open second in a tab" }));
+    expect(useTabs.getState().tabs).toEqual([expect.objectContaining({ kind: "terminal", sessionName: second.name })]);
+    await waitFor(() => expect(sessionsShown()).toEqual([second.name, first.name]));
+    const explicit = within(screen.getByRole("tablist", { name: "Open tabs" })).getByRole("tab", { selected: true });
+    expect(explicit).toHaveTextContent("second");
+    expect(explicit.querySelectorAll("[data-herdr-agent]")).toHaveLength(1);
+    expect(explicit.querySelector(".st-computer-mark")).toBeNull();
+    expect(paneOf(second.name)).toHaveTextContent("This computer · projects/second");
+    fireEvent.click(screen.getByRole("treeitem", { name: /^third,/ }), { metaKey: true });
+    expect(useTabs.getState().tabs.map((tab) => tab.sessionName)).toEqual([second.name, third.name]);
+  });
+
   it("uses the Herdr tree for a restored aggregate Terminal tab only when Studio hosts it", async () => {
     const restored: Tab = { id: "restored-terminals", kind: "terminals", title: "Terminal", closable: true };
     const listed = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current", subtitle: "Restored shell" };

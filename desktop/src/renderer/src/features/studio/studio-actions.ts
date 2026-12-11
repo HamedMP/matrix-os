@@ -8,8 +8,15 @@ import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
+import { activeStudioMainTerminal, copyMainTerminalLayout, showStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 
 const MAX_HIDDEN = 50;
+let pendingRowSelection = 0;
+
+function clearMainTerminal() {
+  pendingRowSelection += 1;
+  if (useStudioMainTerminal.getState().selection) useStudioMainTerminal.setState({ selection: null });
+}
 
 interface StudioTabsView {
   /** Tabs that cannot be closed (Chat, Files) hide from the Studio strip instead; focusing one shows it again. */
@@ -49,6 +56,7 @@ export function isStudioPageTab(tab: Pick<Tab, "kind" | "studioRef">): boolean {
 
 /** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */
 export function closeStudioTab(id: string): void {
+  if (useStudioMainTerminal.getState().selection?.tab.id === id) { clearMainTerminal(); return; }
   const tab = useTabs.getState().tabs.find((candidate) => candidate.id === id);
   if (!tab) return;
   if (!tab.closable) useStudioTabsView.getState().hide(id);
@@ -108,8 +116,9 @@ export function resolveNewTerminalTarget(chosen: string, activeTab: Pick<Tab, "k
  */
 export async function openNewStudioTerminal(computerId?: string): Promise<void> {
   const { tabs, activeTabId } = useTabs.getState();
+  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
   const { selection, currentComputerId } = useStudioTarget.getState();
-  const target = resolveNewTerminalTarget(computerId ?? selection, tabs.find((tab) => tab.id === activeTabId), currentComputerId);
+  const target = resolveNewTerminalTarget(computerId ?? selection, main?.tab ?? tabs.find((tab) => tab.id === activeTabId), currentComputerId);
   if (target.kind === "other") {
     toast.info("Open that computer to start a terminal there.");
     return;
@@ -117,7 +126,8 @@ export async function openNewStudioTerminal(computerId?: string): Promise<void> 
   // A terminal takes seconds to start. If the user switches tabs meanwhile (Ctrl+1, a click), their choice
   // stands: the new terminal opens behind it instead of taking over when it arrives.
   let movedOn = false;
-  const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId);
+  const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId
+    || activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId) !== main);
   if (target.kind === "local") {
     if (!(await openLocalTerminalTab(target.machine, { background }))) return;
   } else if (!(await openSingleTerminalTab({ background }))) {
@@ -129,6 +139,7 @@ export async function openNewStudioTerminal(computerId?: string): Promise<void> 
 }
 
 export function activateStudioTab(id: string): void {
+  clearMainTerminal();
   useStudioTabsView.getState().show(id);
   focusApp(id);
 }
@@ -177,6 +188,10 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "terminal.focus") {
     const { tabs, activeTabId } = useTabs.getState();
+    if (activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId)) {
+      useStudioTabsView.getState().requestPaneFocus();
+      return true;
+    }
     const isTerminal = (tab: Tab) => tab.kind === "terminal" || tab.kind === "terminals";
     const terminal = tabs.find((tab) => tab.id === activeTabId && isTerminal(tab)) ?? tabs.find(isTerminal);
     if (terminal) {
@@ -193,6 +208,7 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
+    if (activeStudioMainTerminal(useStudioMainTerminal.getState().selection, active)) { clearMainTerminal(); return true; }
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
     if (id === "tabs.close" && (tab?.kind === "terminals" || (tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId))) {
       // The mounted pane supplies live facts, including those from This computer and SSH.
@@ -229,19 +245,20 @@ export function ensureMasterChatTabFirst(master: { chatId: string; title: string
 
 export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
   const open = useTabs.getState().openTab;
+  if (row.type === "session" && row.inert) return;
   if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
-    open({ kind: "terminal", title: row.session.title, sessionName: localSessionName(row.session.id) });
+    openStudioRowTerminal(localSessionName(row.session.id), row.session.title);
+    return;
   } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
     // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
     const target = agentRowTerminalTarget(row)!;
     void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, (sessionName) => {
-      openExistingStudioTerminalTab(sessionName, row.session.title);
-      const active = useTabs.getState().activeTabId;
-      if (active) activateStudioTab(active);
+      openStudioRowTerminal(sessionName, row.session.title);
     });
     return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
-    open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
+    openStudioRowTerminal(row.session.id, row.session.title);
+    return;
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
   } else if (row.type === "chat") {
@@ -250,6 +267,35 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else return;
   const id = useTabs.getState().activeTabId;
   if (id) activateStudioTab(id);
+}
+
+function openStudioRowTerminal(sessionName: string, title: string): void {
+  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, useTabs.getState().activeTabId);
+  openExistingStudioTerminalTab(sessionName, title);
+  const tabId = useTabs.getState().activeTabId;
+  if (!tabId) return;
+  if (main) copyMainTerminalLayout(main, tabId, sessionName);
+  activateStudioTab(tabId);
+}
+
+/** Ordinary terminal navigation changes Studio's main area without adding a workspace tab. */
+export function selectStudioRow(row: SidebarRow, currentComputerId: string): void {
+  if (row.type !== "session") { openStudioRow(row, currentComputerId); return; }
+  if (row.inert) return;
+  const sequence = ++pendingRowSelection;
+  const initialTabId = useTabs.getState().activeTabId;
+  const select = (sessionName: string) => {
+    if (sequence !== pendingRowSelection || !useStudioTabsView.getState().mounted) return;
+    const activeTabId = useTabs.getState().activeTabId;
+    if (activeTabId !== null && activeTabId !== initialTabId) return;
+    showStudioMainTerminal(sessionName, row.session.title, row.key);
+  };
+  if (row.computerId === "local" || row.computerId.startsWith("ssh:")) select(localSessionName(row.session.id));
+  else if (row.computerId === currentComputerId) select(row.session.id);
+  else {
+    const target = agentRowTerminalTarget(row);
+    if (target) void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, select);
+  }
 }
 
 /** A chat as a conversation tab, like Chat import and Rabbits open one: a chat row, or a master chat's scope (5.1). */

@@ -2,7 +2,7 @@ import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
@@ -15,6 +15,7 @@ import {
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
+  studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
@@ -63,7 +64,8 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
@@ -222,7 +224,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
   const tabs = useTabs((s) => s.tabs);
-  const activeTabId = useTabs((s) => s.activeTabId);
+  const storedActiveId = useTabs((s) => s.activeTabId);
+  const mainTerminal = useStudioMainTerminal((s) => activeStudioMainTerminal(s.selection, storedActiveId));
+  const activeTabId = mainTerminal?.tab.id ?? storedActiveId;
+  const mainTerminalPanel = useRef<HTMLDivElement>(null);
   const hidden = useStudioTabsView((s) => s.hidden);
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
@@ -270,7 +275,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const pageActive = tabs.some((t) => t.id === activeTabId && isStudioPageTab(t));
   // "Back to app" (3g.1, 4.3): the tab that was showing before Settings or a page, else the last other tab, else close it.
   const lastAppTab = useRef<string | null>(null);
-  useEffect(() => { if (activeTabId && !settingsActive && !pageActive) lastAppTab.current = activeTabId; }, [activeTabId, settingsActive, pageActive]);
+  useEffect(() => { if (storedActiveId && !settingsActive && !pageActive) lastAppTab.current = storedActiveId; }, [storedActiveId, settingsActive, pageActive]);
   const backFromSettings = () => {
     const open = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
     const isApp = (t: (typeof open)[number]) => t.kind !== "settings" && !isStudioPageTab(t);
@@ -284,8 +289,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
-  useShowReopenedHiddenTab(activeTabId);
-  useFocusActivePane(activeTabId, paneFocusRequest);
+  useShowReopenedHiddenTab(storedActiveId);
+  useStudioPaneFocus(() => mainTerminal ? mainTerminalPanel.current : studioTabPanel(activeTabId), activeTabId, paneFocusRequest);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true), isFlagOn });
 
@@ -415,6 +420,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
+  const panelTabs = useMemo(() => mainTerminal ? [...visibleTabs, mainTerminal.tab] : visibleTabs, [visibleTabs, mainTerminal]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
   const { entries: identityEntries } = useComputerIdentityState();
@@ -427,18 +433,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
   const tabViews = useMemo(
     // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
-    () => masterChatTabViews(desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+    () => masterChatTabViews(desktopTabViews(panelTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
       const presence = presenceOf(tab.sessionName);
       return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
     }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
-    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
+    [visibleTabs, panelTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
   );
   // Studio palette (3b.9–3b.10): the live terminal/chat inventory and registered Studio commands.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
   const setPaletteOpen = useStudioTabsView((s) => s.setPaletteOpen);
   const registeredPaletteActions = useStudioCommandItems(isFlagOn);
   const newTerminalKey = useDesktopPaletteNewTerminalKey();
-  const activeTabEntry = tabs.find((t) => t.id === activeTabId);
+  const activeTabEntry = mainTerminal?.tab ?? tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
@@ -484,22 +490,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
-  const openRow = useCallback((row: SidebarRow) => {
+  const openRow = useCallback((row: SidebarRow, inTab = false) => {
     if (row.type === "computer") { setSelection(row.computer.id); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
-    openStudioRow(row, computerId);
+    if (inTab) openStudioRow(row, computerId);
+    else selectStudioRow(row, computerId);
   }, [setSelection, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
-  useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
-  useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
+  const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
+  useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
+  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
   const runtimeComputers = useRuntimeComputers((s) => s.computers);
   const accountComputers = useMemo(() => desktopAccountComputers(runtimeComputers, localComputers), [runtimeComputers, localComputers]);
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
-    sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+    sources: placedSources, onOpen: (item) => openRow(item.row, true), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openDesktopExternal, approvals: inboxApprovals, terminalOps: desktopInboxTerminalOps,
     // ui-review (97.6 P2): no false all-clear before the first session list answer.
     ready: sessionsLoaded,
@@ -547,8 +555,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderTab }), [placedSources]);
   // A folder page tab selects its project or folder group, as a terminal tab selects its row.
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  const selectedSidebarKey = sidebarKeyForTab(activeTab, computerId) ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
+  const activeTab = activeTabEntry;
+  const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
   const openScope = useCallback((scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); }, [scopeOpener]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
@@ -603,8 +611,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
       {/* Settings is a full view too (Figma 93.x, as on Web): its breadcrumb header replaces the strip. */}
       {pageActive || settingsActive ? null : <TabBar
-        tabs={tabViews}
-        activeId={activeTabId}
+        tabs={mainTerminal ? tabViews.slice(0, -1) : tabViews}
+        activeId={mainTerminal ? null : activeTabId}
         onActivate={activateStudioTab}
         onClose={closeStudioTab}
         onNew={newTerminal}
@@ -629,14 +637,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
-        {connection === "offline" && visibleTabs.length > 0 ? (
+        {connection === "offline" && panelTabs.length > 0 ? (
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
-        {visibleTabs.length === 0 ? (
+        {panelTabs.length === 0 ? (
           <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal}
             checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
-        ): visibleTabs.map((tab) => (
-          <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
+        ): panelTabs.map((tab) => (
+          <div key={tab.id} className="st-tab-panel" ref={tab.id === mainTerminal?.tab.id ? mainTerminalPanel : undefined}
+            role={tab.id === mainTerminal?.tab.id ? "region" : "tabpanel"} aria-label={tab.id === mainTerminal?.tab.id ? tab.title : undefined}
+            aria-labelledby={tab.id === mainTerminal?.tab.id ? undefined : `st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
               {tab.kind === "work" ? (
                 <StudioSurfaceChrome fallbackTitle={tab.chatTitle ?? "New chat"} context={[data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label]} chatId={tab.chatId}>
@@ -744,6 +754,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow}
+            onOpenTerminalInTab={(row) => openRow(row, true)}
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
