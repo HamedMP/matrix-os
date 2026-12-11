@@ -298,6 +298,7 @@ export interface SessionRowProps extends RowBase {
   lines?: readonly boolean[];
   /** The chevron of a row with children (agents, splits) toggles them; the row itself opens its terminal. */
   onToggleChildren?: () => void;
+  onOpenTab?: () => void;
   /** Span rules (slice 1b): the computer chip (group spans 2+ computers), "+N" other spaces, "↳ coordinator". */
   computerChip?: string;
   extraSpaces?: number;
@@ -393,7 +394,7 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  */
 export function SessionRow({
   title, kind, status, meta, indent = 14, dim, compact, icon, editing, onRenameCommit, onRenameCancel,
-  agent, process, sub, variant, agentLink, lines, onToggleChildren, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
+  agent, process, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
   const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : compact ? STUDIO_KIND_ICONS.terminal
@@ -427,6 +428,7 @@ export function SessionRow({
       {plus && !editing ? <span className="st-row-plus" aria-hidden>{plus}</span> : null}
       {computerChip && !editing ? <span className="st-row-chip" aria-hidden>{computerChip}</span> : null}
       {agentLink && !editing && !compact ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
+      {onOpenTab && !editing ? <OpenScopeButton label={`${title} in a tab`} onOpen={onOpenTab} /> : null}
       {editing ? null : (
         <span className="st-row-status" aria-hidden>
           {review && !failed && !compact ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} dot={compact} />}
