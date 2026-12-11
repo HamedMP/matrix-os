@@ -252,7 +252,8 @@ export function terminalDiscoveryChoices(
   const refreshed = address && settledMachines.get(machineOf(address));
   const recommendationSequence = recommendationCall?.sequence ?? 0;
   const recommendationCurrent = recommendationSequence > unknownDiscoverySequence &&
-    (!refreshed || refreshed.sequence < recommendationSequence || refreshed.rows.some(choice => choice.address === address && choice.title === row?.title));
+    (!refreshed || refreshed.sequence < recommendationSequence || refreshed.rows.some(choice =>
+      choice.address === address && choice.title === row?.title && choice.revision === row?.revision));
   const recommendation = row && address && recommendationCurrent ? { ...row, address } : undefined;
   return choices.length || recommendation ? {
     id: `${run.id}:${inventoryIds.join(",")}:${recommendationOutput?.id ?? ""}:${message.id}`,
