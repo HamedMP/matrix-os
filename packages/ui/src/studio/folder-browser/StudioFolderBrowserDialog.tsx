@@ -42,14 +42,16 @@ function BrowserSession({ host, request, close }: {
   close: StudioFolderBrowserController["close"];
 }) {
   const { initial } = request;
-  const [selected, setSelected] = useState<StudioComputerId | null>(() =>
-    choiceFor(host, initial.computerId ?? null)?.computerId
-      ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
-  const [choice, setChoice] = useState<FolderChoice | null>(() => {
-    const only = host.computers.length === 1 ? host.computers[0] : undefined;
-    if (!only) return null;
-    return choiceFor(host, only.computerId, initial.computerId === only.computerId ? initial.path : undefined);
-  });
+  const [manualSelection, setManualSelection] = useState<StudioComputerId | null>(null);
+  const [choice, setChoice] = useState<FolderChoice | null>(null);
+  const selected = manualSelection ?? (choiceFor(host, initial.computerId ?? null)?.computerId
+    ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
+  const only = host.computers.length === 1 ? host.computers[0] : undefined;
+  // Capture the first usable single-computer binding, including inventory that arrives after open.
+  if (!choice && !manualSelection && only && !request.signal.aborted) {
+    const target = choiceFor(host, only.computerId, initial.computerId === only.computerId ? initial.path : undefined);
+    if (target) setChoice(target);
+  }
 
   useLayoutEffect(() => {
     const lostScope = () => close(false);
@@ -68,9 +70,13 @@ function BrowserSession({ host, request, close }: {
   const choiceComputer = host.computers.find((row) => row.computerId === choice?.computerId);
   const latest = choice ? choiceFor(host, choice.computerId)?.binding : null;
   const valid = Boolean(!targetRetired && choice && latest?.key === choice.binding.key && latest.signal === choice.binding.signal);
+  function chooseAgain() {
+    if (choice) setManualSelection(choice.computerId);
+    setChoice(null);
+  }
   if (choice && choiceComputer && valid) return <FolderBrowserDirectory
     computer={choiceComputer} initialPath={choice.path} binding={choice.binding} request={request.signal}
-    onChangeComputer={host.computers.length > 1 ? () => setChoice(null) : undefined}
+    onChangeComputer={host.computers.length > 1 ? chooseAgain : undefined}
     onCancel={() => close()} onOpened={() => close(false)} />;
 
   if (choice) return <>
@@ -80,7 +86,7 @@ function BrowserSession({ host, request, close }: {
     <div className="st-folder-browser-footer">
       <Button tone="studio" variant="outline" size="sm" onClick={() => close()}>Cancel</Button>
       <Button tone="studio" variant="outline" size="sm" disabled>Open as project</Button>
-      <Button tone="studio" variant="primary" size="sm" onClick={() => setChoice(null)}>Choose computer</Button>
+      <Button tone="studio" variant="primary" size="sm" onClick={chooseAgain}>Choose computer</Button>
     </div>
   </>;
 
@@ -98,7 +104,7 @@ function BrowserSession({ host, request, close }: {
           const status = !enabled && computer.availability === "ready" ? "Folder browsing unavailable" : computerStatus(computer);
           return <li key={computer.computerId}>
             <button type="button" className="st-folder-browser-computer" aria-pressed={selected === computer.computerId}
-              disabled={!enabled} onClick={() => setSelected(computer.computerId)}>
+              disabled={!enabled} onClick={() => setManualSelection(computer.computerId)}>
               <span className="st-folder-browser-computer-mark"><FolderBrowserComputerMark computer={computer} /></span>
               <span className="st-folder-browser-computer-label">
                 <strong>{computer.name}</strong>

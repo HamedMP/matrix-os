@@ -163,7 +163,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
         event.preventDefault();
         if (!busy) navigateFromInput();
       }}>
-        <Input ref={pathInput} tone="studio" aria-label="Folder path" value={pathText} disabled={!!busy} maxLength={4096}
+        <Input ref={pathInput} tone="studio" aria-label="Folder path" value={pathText} disabled={!!busy}
           spellCheck={false} autoComplete="off" onChange={(event) => { setPathDraft(event.target.value); setError(null); }} />
         <Button type="submit" tone="studio" variant="outline" size="sm" disabled={!!busy}>Go</Button>
       </form>
