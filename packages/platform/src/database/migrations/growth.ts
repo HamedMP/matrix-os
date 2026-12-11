@@ -165,6 +165,51 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     ON growth_outbox (next_at) WHERE sent_at IS NULL AND failed_at IS NULL
   `.execute(db);
   await migrateGrowthCampaigns(db);
+  // B1 (R-ACT-3): one row per owner and milestone; `first_at` never moves.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_owner_milestones (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      milestone TEXT NOT NULL CHECK (milestone IN ('computer_ready', 'agent_started', 'agent_task_completed', 'activated',
+        'active_day', 'week2_return', 'run_shared', 'referral_signup', 'chats_imported')),
+      first_at TIMESTAMPTZ NOT NULL,
+      last_at TIMESTAMPTZ NOT NULL,
+      count INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
+      harness TEXT CHECK (harness IN ('opencode', 'claude', 'codex', 'pi', 'hermes', 'antigravity', 'other')),
+      first_duration_seconds INTEGER CHECK (first_duration_seconds IS NULL OR first_duration_seconds >= 0),
+      PRIMARY KEY (clerk_user_id, milestone)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_owner_milestones_first ON growth_owner_milestones (milestone, first_at)
+  `.execute(db);
+  // A retried report (lost response) gets the saved answer back instead of being counted again.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_milestone_receipts (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      milestone TEXT NOT NULL CHECK (milestone ~ '^[a-z0-9_]{1,40}$'),
+      run_ref TEXT NOT NULL CHECK (run_ref ~ '^[A-Za-z0-9_-]{1,64}$'),
+      first_time BOOLEAN NOT NULL,
+      activated BOOLEAN NOT NULL,
+      count INTEGER NOT NULL CHECK (count >= 1),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (clerk_user_id, milestone, run_ref)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_receipts_created ON growth_milestone_receipts (created_at)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_milestone_analytics_outbox (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      event TEXT NOT NULL CHECK (event IN ('matrix_agent_started', 'matrix_agent_task_completed', 'matrix_activated')),
+      properties JSONB NOT NULL,
+      occurred_at TIMESTAMPTZ NOT NULL,
+      next_at TIMESTAMPTZ NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      lease_token UUID
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_due ON growth_milestone_analytics_outbox (next_at, id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_owner ON growth_milestone_analytics_outbox (clerk_user_id)`.execute(db);
 }
 
 /**
@@ -312,6 +357,17 @@ export interface GrowthOutboxTable {
   created_at: ColumnType<string, string | undefined, never>;
 }
 
+export interface GrowthMilestoneAnalyticsOutboxTable {
+  id: ColumnType<string, string | undefined, never>;
+  clerk_user_id: string;
+  event: import('../../growth/milestone-analytics.js').MilestoneAnalyticsEvent;
+  properties: Record<string, string | number | boolean>;
+  occurred_at: string;
+  next_at: string;
+  attempts: ColumnType<number, number | undefined, number>;
+  lease_token: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
 export interface AiFundedPromotionCampaignsTable {
   campaign_id: string;
   audience: 'free' | 'paid' | 'referral';
@@ -348,4 +404,24 @@ export interface GrowthFreeAiPolicyTable {
   revision: ColumnType<number, number | undefined, number>;
   updated_by: ColumnType<string, string | undefined, string>;
   updated_at: ColumnType<string, string | undefined, string>;
+}
+
+export interface GrowthOwnerMilestonesTable {
+  clerk_user_id: string;
+  milestone: string;
+  first_at: string;
+  last_at: string;
+  count: ColumnType<number, number | undefined, number>;
+  harness: string | null;
+  first_duration_seconds: number | null;
+}
+
+export interface GrowthMilestoneReceiptsTable {
+  clerk_user_id: string;
+  milestone: string;
+  run_ref: string;
+  first_time: boolean;
+  activated: boolean;
+  count: number;
+  created_at: ColumnType<string, string | undefined, never>;
 }
