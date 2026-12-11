@@ -45,8 +45,8 @@ export function* layoutFrames(input: LayoutInput, ticks = LAYOUT_TICKS): Generat
   }
   const links = input.edges.map(([source, target]) => ({ source, target }));
   const simulation = forceSimulation<Node>(nodes)
-    .force("charge", forceManyBody<Node>().strength(-60).theta(0.9).distanceMax(600))
-    .force("link", forceLink<Node, { source: number; target: number }>(links).distance(50).strength(0.4))
+    .force("charge", forceManyBody<Node>().strength(-140).theta(0.9).distanceMax(600))
+    .force("link", forceLink<Node, { source: number; target: number }>(links).distance(100).strength(0.4))
     .force("collide", forceCollide<Node>(8))
     .force("center", forceCenter(0, 0))
     .stop();
