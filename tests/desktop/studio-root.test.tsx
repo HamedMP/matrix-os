@@ -627,6 +627,53 @@ describe("Electron Studio root", () => {
     expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
   });
 
+  it("shows the Desktop workspace for the current Her owner and refuses an expired native session", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const { useDesktopSurfaces } = await import("@desktop/renderer/src/stores/desktop-surfaces");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const before = useConnection.getState();
+    const surfaceBefore = useDesktopSurfaces.getState();
+    const shellBefore = useStudioShell.getState();
+    const gateBefore = useDesktopStudioGate.getState();
+    const modeBefore = useNativeDesktopMode.getState();
+    try {
+      useConnection.setState({ status: "signed-in", userId: "user_owner", authGeneration: 1 });
+      useStudioShell.setState({ active: true, hydrated: true, lastNonStudioView: "canvas" });
+      useDesktopStudioGate.setState({ shell: true });
+      useDesktopSurfaces.getState().setWorkspaceView("tabs");
+      render(<DesktopViewHost overlayOpen={false} />);
+      expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeVisible();
+      const oldDestination = studioHost.host.showDesktop;
+
+      act(() => {
+        useConnection.setState({ authGeneration: 2 });
+        expect(oldDestination?.()).toBe(false);
+      });
+      expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeVisible();
+      const currentDestination = studioHost.host.showDesktop;
+      act(() => { expect(currentDestination?.()).toBe(true); });
+      expect(useStudioShell.getState().active).toBe(false);
+      expect(useNativeDesktopMode.getState().mode).toBe("desktop");
+      expect(useDesktopSurfaces.getState().workspaceView).toBe("desktop");
+      expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
+      act(() => { expect(currentDestination?.()).toBe(true); });
+      expect(useDesktopSurfaces.getState().workspaceView).toBe("desktop");
+
+      act(() => { useConnection.setState({ status: "signed-out", userId: null, authGeneration: 3 }); });
+      expect(currentDestination?.()).toBe(false);
+      expect(studioHost.host.showDesktop?.()).toBe(false);
+    } finally {
+      cleanup();
+      useConnection.setState(before);
+      useDesktopSurfaces.setState(surfaceBefore);
+      useStudioShell.setState(shellBefore);
+      useDesktopStudioGate.setState(gateBefore);
+      useNativeDesktopMode.setState(modeBefore);
+    }
+  });
+
   // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
   // Studio row. The host publishes its Studio entry renderer-wide while the gate is on.
   it("the view host publishes the Studio entry outside its tree, only while Studio is available", async () => {

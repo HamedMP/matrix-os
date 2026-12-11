@@ -1,5 +1,7 @@
 import { useEffect } from "react";
+import { HerCompletionOverlayHost } from "@matrix-os/ui/brain-onboarding";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { useDesktopCompletionDestination } from "../../lib/desktop-completion-destination";
 import { useFirstRun } from "../first-run/first-run-store";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useClientViewMode, useStudioShell } from "../../stores/studio/studio-shell";
@@ -14,6 +16,7 @@ const openStudio = () => useStudioShell.getState().setView("studio");
  * on; turning a flag off mid-session falls back to Desktop and keeps the prefs for re-enable.
  */
 export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean }) {
+  const completion = useDesktopCompletionDestination();
   // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
   const studioAvailable = useDesktopStudioGate((s) => s.shell === true);
   const currentView = useClientViewMode(studioAvailable);
@@ -49,10 +52,13 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [studioAvailable, currentView, setView]);
 
-  if (currentView === "studio") return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
   return (
-    <StudioViewMenuContext.Provider value={studioAvailable ? openStudio : null}>
-      <NativeDesktopShell overlayOpen={overlayOpen} />
-    </StudioViewMenuContext.Provider>
+    <HerCompletionOverlayHost {...completion}>
+      {currentView === "studio" ? <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} /> : (
+        <StudioViewMenuContext.Provider value={studioAvailable ? openStudio : null}>
+          <NativeDesktopShell overlayOpen={overlayOpen} />
+        </StudioViewMenuContext.Provider>
+      )}
+    </HerCompletionOverlayHost>
   );
 }

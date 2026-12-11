@@ -1,16 +1,20 @@
 "use client";
 
 import type { ComponentProps } from "react";
-import { useEffect } from "react";
-import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { useCallback, useEffect } from "react";
+import { HerCompletionOverlayHost } from "@matrix-os/ui/brain-onboarding";
+import { BRAIN_STUDIO_FLAG } from "@matrix-os/ui/brain-studio";
+import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioDesktopDestination, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
+import { getGatewayUrl } from "@/lib/gateway";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
-import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { shellRegistryFlagLookup, useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
 import { AgentChatProvider } from "../agents/web-agent-chat";
 import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
+import { openWebBrainAsk } from "../brain/open-web-brain-ask";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
 
@@ -19,7 +23,25 @@ const openStudio = () => useWebStudioShell.getState().setView("studio");
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
 export function WebViewHost(props: ComponentProps<typeof Desktop>) {
-  return <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>;
+  const gateway = getGatewayUrl();
+  const ownerSessionKey = props.sessionId && props.cacheScope?.userId
+    ? JSON.stringify([props.cacheScope.userId, props.sessionId, gateway]) : null;
+  const enterDesktop = useCallback(() => {
+    if (getGatewayUrl() !== gateway) return false;
+    useWebStudioShell.getState().setView("desktop");
+    return true;
+  }, [gateway]);
+  const { isCurrentOwner, showDesktop } = useStudioDesktopDestination(ownerSessionKey, enterDesktop);
+  const showBrainAsk = useCallback(() => {
+    if (!isCurrentOwner() || getGatewayUrl() !== gateway || !useWebStudioShell.getState().available) return false;
+    const flags = shellRegistryFlagLookup();
+    return flags.isFlagOn("studio_v2_shell") && flags.isFlagOn(BRAIN_STUDIO_FLAG) && openWebBrainAsk();
+  }, [gateway, isCurrentOwner]);
+  return (
+    <HerCompletionOverlayHost ownerSessionKey={ownerSessionKey} showDesktop={showDesktop} showBrainAsk={showBrainAsk}>
+      <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>
+    </HerCompletionOverlayHost>
+  );
 }
 
 function WebViewHostBody(props: ComponentProps<typeof Desktop>) {

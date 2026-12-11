@@ -136,6 +136,42 @@ async function groupByComputer() {
 }
 
 describe("Web Studio", () => {
+  it("shows Desktop for the current Her owner and refuses a previous session on Web", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const scope = { userId: "user_web", runtimeScope: "runtime:main", storageKey: "scope-main" };
+    useWebStudioShell.setState({ active: true, lastNonStudioView: "canvas" });
+    useDesktopMode.getState().setMode("canvas");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = rtlRender(<WebViewHost sessionId="session-original" cacheScope={scope} />, {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    expect(screen.getByTestId("web-studio")).toBeVisible();
+    const oldDestination = studioHost.host.showDesktop;
+
+    const nextScope = { ...scope, userId: "user_next", storageKey: "scope-next" };
+    view.rerender(<WebViewHost sessionId="session-current" cacheScope={nextScope} />);
+    expect(oldDestination?.()).toBe(false);
+    expect(screen.getByTestId("web-studio")).toBeVisible();
+    const currentDestination = studioHost.host.showDesktop;
+    const previousUrl = window.location.href;
+    try {
+      window.history.replaceState(window.history.state, "", "/vm/other?runtime=other");
+      expect(currentDestination?.()).toBe(false);
+      expect(screen.getByTestId("web-studio")).toBeVisible();
+    } finally {
+      window.history.replaceState(window.history.state, "", previousUrl);
+    }
+    act(() => { expect(currentDestination?.()).toBe(true); });
+    expect(useDesktopMode.getState().mode).toBe("desktop");
+    expect(screen.getByTestId("web-desktop")).toBeVisible();
+    act(() => { expect(currentDestination?.()).toBe(true); });
+    expect(screen.getByTestId("web-desktop")).toBeVisible();
+
+    view.rerender(<WebViewHost />);
+    expect(currentDestination?.()).toBe(false);
+    expect(studioHost.host.showDesktop?.()).toBe(false);
+  });
+
   it("finds and opens a terminal from the inventory before it has a window", async () => {
     const previousFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })));

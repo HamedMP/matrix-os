@@ -92,6 +92,48 @@ describe("tab surface registration", () => {
 });
 
 describe("studio host", () => {
+  it("refuses an unavailable or replaced Desktop destination without replaying it", async () => {
+    const { host, bindDesktopDestination } = (await import("@matrix-os/ui/studio")).createStudioHost();
+    const unbound = host.showDesktop;
+    expect(unbound?.()).toBe(false);
+
+    const first = vi.fn(() => true);
+    const releaseFirst = bindDesktopDestination(first);
+    const origin = host.showDesktop;
+    expect(first).not.toHaveBeenCalled();
+    expect(unbound?.()).toBe(false);
+    expect(origin?.()).toBe(true);
+
+    const second = vi.fn(() => false);
+    const releaseSecond = bindDesktopDestination(second);
+    expect(origin?.()).toBe(false);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    releaseFirst.release();
+    expect(host.showDesktop?.()).toBe(false);
+    expect(second).toHaveBeenCalledOnce();
+    const current = host.showDesktop;
+    releaseSecond.release();
+    expect(current?.()).toBe(false);
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it("invalidates an old Desktop destination even if a host implementation is mounted again", async () => {
+    const { host, bind } = (await import("@matrix-os/ui/studio")).createStudioHost();
+    const showDesktop = vi.fn(() => true);
+    const impl = { openTab: () => undefined, openSettings: () => undefined, showDesktop };
+    const releaseFirst = bind(impl);
+    const origin = host.showDesktop;
+    const releaseSecond = bind(impl);
+    expect(origin?.()).toBe(false);
+    expect(showDesktop).not.toHaveBeenCalled();
+    releaseFirst();
+    expect(host.showDesktop?.()).toBe(true);
+    expect(showDesktop).toHaveBeenCalledOnce();
+    releaseSecond();
+    expect(host.showDesktop?.()).toBe(false);
+  });
+
   it("keeps the requested account pool when the host binds after a terminal action", async () => {
     const { createStudioHost, openSettings } = await import("@matrix-os/ui/studio");
     const { host, bind } = createStudioHost();

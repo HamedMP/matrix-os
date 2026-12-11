@@ -10,8 +10,8 @@ export interface StudioSettingsOptions {
 
 /**
  * What a workstream's `register<Name>Studio(host)` gets (program D13). The same object exists on
- * Electron and Web; the mounted Studio shell binds the implementation. Calls made before Studio is
- * mounted wait in a small bounded queue and run once it binds.
+ * Electron and Web. Tab, Settings, file and right-panel requests use a small bounded queue until
+ * the mounted Studio shell binds their implementation.
  */
 export interface StudioHost {
   /**
@@ -26,6 +26,8 @@ export interface StudioHost {
   openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
   /** Opens the right panel on a registered right-panel tab (`registerRightPanelTab`), e.g. WS-14's voice dock. */
   openRightPanel?(tabId: string): void;
+  /** Shows Desktop for the owner session that supplied this callback. Unavailable or stale callbacks return false. */
+  showDesktop?(): boolean;
 }
 
 export type StudioHostImpl = StudioHost;
@@ -42,10 +44,14 @@ export interface StudioHostHandle {
   host: StudioHost;
   /** The mounted shell binds its implementation; returns an unbind. Pending calls flush in order. */
   bind(impl: StudioHostImpl): () => void;
+  /** Binds the synchronous Desktop destination for the lifetime of the authenticated view host. */
+  bindDesktopDestination(showDesktop: () => boolean): { isCurrent(): boolean; release(): void };
 }
 
 export function createStudioHost(): StudioHostHandle {
-  let impl: StudioHostImpl | null = null;
+  let studioBinding: { host: StudioHostImpl } | null = null;
+  let desktopBinding: { host: Pick<StudioHost, "showDesktop"> } | null = null;
+  const currentDesktopBinding = () => desktopBinding ?? studioBinding;
   const pending: Pending[] = [];
   const enqueue = (item: Pending) => {
     if (pending.length >= MAX_PENDING) pending.shift();
@@ -56,6 +62,7 @@ export function createStudioHost(): StudioHostHandle {
       const [ref, options] = args;
       // A background open never takes focus, so it never focuses the composer either.
       if (ref.kind === "chat" && options?.composerFocus && options.focus !== false) requestChatComposerFocus(ref.computerId, ref.chatId);
+      const impl = studioBinding?.host;
       if (impl) impl.openTab(...args);
       else enqueue({ kind: "tab", args });
     },
@@ -64,6 +71,7 @@ export function createStudioHost(): StudioHostHandle {
         console.warn("[studio] openFile ignored an invalid path");
         return;
       }
+      const impl = studioBinding?.host;
       if (impl?.openFile) impl.openFile(computerId, path, at);
       else if (!impl) enqueue({ kind: "file", args: [computerId, path, at] });
     },
@@ -77,6 +85,7 @@ export function createStudioHost(): StudioHostHandle {
         const pool = PoolHarnessSchema.safeParse(options.pool);
         if (pool.success) args.push({ pool: pool.data });
       }
+      const impl = studioBinding?.host;
       if (impl) impl.openSettings(...args);
       else enqueue({ kind: "settings", args });
     },
@@ -85,14 +94,20 @@ export function createStudioHost(): StudioHostHandle {
         console.warn("[studio] openRightPanel ignored an invalid tab id");
         return;
       }
+      const impl = studioBinding?.host;
       if (impl?.openRightPanel) impl.openRightPanel(tabId);
       else if (!impl) enqueue({ kind: "right-panel", tabId });
+    },
+    get showDesktop() {
+      const binding = currentDesktopBinding();
+      return () => binding !== null && binding === currentDesktopBinding() && (binding.host.showDesktop?.() ?? false);
     },
   };
   return {
     host,
     bind(next) {
-      impl = next;
+      const binding = { host: next };
+      studioBinding = binding;
       for (const item of pending.splice(0)) {
         if (item.kind === "tab") next.openTab(...item.args);
         else if (item.kind === "file") next.openFile?.(...item.args);
@@ -100,7 +115,16 @@ export function createStudioHost(): StudioHostHandle {
         else next.openSettings(...item.args);
       }
       return () => {
-        if (impl === next) impl = null;
+        if (studioBinding === binding) studioBinding = null;
+      };
+    },
+    bindDesktopDestination(showDesktop) {
+      const binding = { host: { showDesktop } };
+      desktopBinding = binding;
+      const isCurrent = () => desktopBinding === binding;
+      return {
+        isCurrent,
+        release: () => { if (isCurrent()) desktopBinding = null; },
       };
     },
   };
