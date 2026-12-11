@@ -3,14 +3,17 @@ import { toast } from "sonner";
 import { z } from "zod/v4";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount, type FilesComputer } from "@matrix-os/ui/files-explorer";
-import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { FolderAgentTaskAction, FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderAgentTaskActionProps, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
 import { useTabs } from "../../stores/tabs";
 import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
+import type { ApiClient } from "../../lib/api";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import { openDesktopFolderAgentTask, useDesktopFolderAgentTaskReady } from "../agents/studio-registrations";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { openDesktopFolderSourceControl } from "../source-control/register-source-control-studio";
@@ -51,13 +54,36 @@ export async function registerDesktopShareFolder(computerId: string, path: strin
   const { api } = useConnection.getState();
   const slot = currentSlotFor(computerId);
   if (!api || !slot) return { ok: false, code: "unavailable" };
+  return postDesktopFolderTarget(api.forRuntime(slot), path, signal);
+}
+
+async function postDesktopFolderTarget(api: ApiClient, path: string, signal: AbortSignal): Promise<FolderRegistration> {
   try {
-    const body = await api.forRuntime(slot).post<unknown>("/api/projects/folder-target", { path }, { timeoutMs: REGISTER_TIMEOUT_MS, signal });
+    const body = await api.post<unknown>("/api/projects/folder-target", { path }, { timeoutMs: REGISTER_TIMEOUT_MS, signal });
     return folderRegistrationFromResponse(200, body);
   } catch (error: unknown) {
     if (error instanceof AppError) return folderRegistrationFromResponse(error.httpStatus ?? 503, { error: { code: error.detail ?? "unavailable" } });
     throw error;
   }
+}
+
+/** Use the signed-in renderer session for this exact runtime and forget a result if that session has changed. */
+export async function registerDesktopAgentFolder(computerId: string, runtimeSlot: string, path: string, signal: AbortSignal): Promise<FolderRegistration | null> {
+  const { api, status, authGeneration, userId } = useConnection.getState();
+  if (!api || status !== "signed-in" || currentSlotFor(computerId) !== runtimeSlot || signal.aborted) return null;
+  const generation = captureRuntimeGeneration();
+  const result = await postDesktopFolderTarget(api.forSession({ runtimeSlot, authGeneration }), path, signal);
+  const latest = useConnection.getState();
+  if (signal.aborted || !latest.api || !isCurrentRuntimeGeneration(generation) || latest.authGeneration !== authGeneration ||
+    latest.userId !== userId || latest.status !== "signed-in" || currentSlotFor(computerId) !== runtimeSlot) return null;
+  return result;
+}
+
+function DesktopFolderAgentTask(props: FolderAgentTaskActionProps) {
+  const slot = useConnection((state) => state.runtimeSlot ?? "primary");
+  const runtimeSlot = props.computerId === studioComputerIdForSlot(slot) ? slot : null;
+  const ready = useDesktopFolderAgentTaskReady(runtimeSlot);
+  return <FolderAgentTaskAction {...props} runtimeSlot={runtimeSlot} ready={ready} register={registerDesktopAgentFolder} openTask={openDesktopFolderAgentTask} />;
 }
 
 /** Share… on a folder page: the current Matrix computer only, when the account has an organization. */
@@ -155,6 +181,7 @@ export function createDesktopFolderPageHost(options: {
       options.openFiles();
     },
     ShareButton: DesktopFolderShare,
+    StartAgentAction: DesktopFolderAgentTask,
     useFlagLookup: useDesktopFlagLookup,
   };
 }

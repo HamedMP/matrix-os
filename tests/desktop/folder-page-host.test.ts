@@ -1,27 +1,53 @@
+// @vitest-environment jsdom
 // Outcome: Electron Studio's folder page (Figma 99.1) reads WS-4's folder metadata through the current Matrix computer's
 // client, lists its terminals and agents live in the folder, and its actions open a live row's terminal tab, show the
 // folder in Files and start an inline New row there.
 // Faults detected: metadata read through the wrong computer or route, This computer read with no local gateway yet, a
 // malformed reply accepted, live rows from another computer, actions sent to the wrong place.
+import { createElement } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 const files = vi.hoisted(() => ({ requestFilesLocation: vi.fn() }));
 const terminalHost = vi.hoisted(() => ({ createStudioTerminalInFolder: vi.fn(async () => "tws_1:t9" as string | null) }));
+const agentTask = vi.hoisted(() => ({ open: vi.fn(() => true), ready: vi.fn((slot: string | null) => slot === "primary") }));
+vi.mock("@desktop/renderer/src/features/agents/studio-registrations", () => ({ openDesktopFolderAgentTask: agentTask.open, useDesktopFolderAgentTaskReady: agentTask.ready }));
 const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: terminalHost.createStudioTerminalInFolder }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
-import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
+import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopAgentFolder, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
 import { AppError } from "@desktop/shared/app-error";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { readShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 afterEach(() => {
-  useConnection.setState({ api: null, runtimeSlot: null } as never);
+  cleanup();
+  useConnection.setState({ api: null, runtimeSlot: null, status: "signed-out", userId: null, authGeneration: 0 } as never);
   vi.clearAllMocks();
+});
+
+describe("registerDesktopAgentFolder", () => {
+  it("matches the folder, selected computer and authenticated generation before opening a task", async () => {
+    let reply: (record: unknown) => void = () => undefined;
+    const post = vi.fn(() => new Promise<unknown>(resolve => { reply = resolve; }));
+    const forSession = vi.fn(() => ({ post }));
+    useConnection.setState({ status: "signed-in", userId: "user_qa", authGeneration: 12, runtimeSlot: "primary", api: { forSession } as never });
+    const signal = new AbortController().signal;
+    const folderPath = "projects/kiki/repo";
+    await expect(registerDesktopAgentFolder("computer:primary", "preview", folderPath, signal)).resolves.toBeNull();
+    await expect(registerDesktopAgentFolder("local", "primary", folderPath, signal)).resolves.toBeNull();
+    expect(forSession).not.toHaveBeenCalled();
+    const result = registerDesktopAgentFolder("computer:primary", "primary", folderPath, signal);
+    expect(forSession).toHaveBeenCalledExactlyOnceWith({ runtimeSlot: "primary", authGeneration: 12 });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/projects/folder-target", { path: folderPath }, expect.objectContaining({ signal }));
+    useConnection.setState({ authGeneration: 13 });
+    reply({ path: folderPath, projectId: "proj_kiki" });
+    await expect(result).resolves.toBeNull();
+  });
 });
 
 describe("readDesktopFolderInfo", () => {
@@ -74,6 +100,21 @@ describe("desktopFolderLive", () => {
 });
 
 describe("createDesktopFolderPageHost", () => {
+  it("mounts Start an agent through the signed-in desktop slot and passes the exact registered folder to the picker", async () => {
+    const folderPath = "projects/kiki/repo";
+    const post = vi.fn(async () => ({ path: folderPath, projectId: "proj_kiki" }));
+    const forSession = vi.fn(() => ({ post }));
+    useConnection.setState({ status: "signed-in", userId: "user_qa", authGeneration: 12, runtimeSlot: "primary", api: { forSession } as never });
+    const host = createDesktopFolderPageHost({ computerName: () => "Main computer", openNew: vi.fn(), openFiles: vi.fn() });
+    render(createElement(host.StartAgentAction!, { computerId: "computer:primary", path: folderPath, active: true, onRegistered: vi.fn() }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
+    await waitFor(() => expect(agentTask.open).toHaveBeenCalledExactlyOnceWith({ runtimeSlot: "primary", folderPath, projectId: "proj_kiki" }));
+    expect(agentTask.ready).toHaveBeenCalledWith("primary");
+    expect(forSession).toHaveBeenCalledExactlyOnceWith({ runtimeSlot: "primary", authGeneration: 12 });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/projects/folder-target", { path: folderPath }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
   it("binds Source control to the folder's runtime and rejects calls after a computer switch", async () => {
     const post = vi.fn(async () => ({ path: "code/kiki-tools", projectId: "p1", projectSlug: "folder-ab" }));
     const get = vi.fn(async (url: string) => url.includes("/pull-request")

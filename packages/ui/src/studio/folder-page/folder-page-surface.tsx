@@ -8,6 +8,7 @@ import { useFolderSourceControl, type OpenFolderSourceControl } from "../../sour
 import { SOURCE_CONTROL_FLAG } from "../../source-control/register-source-control-studio.js";
 import { STUDIO_V2_CHAT_FLAG } from "../../chat/studio-v2-chat-flag.js";
 import { FOLDER_SOURCE_CONTROL_TAB, FolderPage, type FolderLiveItem } from "./FolderPage.js";
+import type { FolderAgentTaskActionProps } from "./FolderAgentTaskAction.js";
 import { requestFolderShare, takeFolderShareRequest, useFolderShareRequestVersion } from "./folder-share-request.js";
 import { useFolderChat } from "./use-folder-chat.js";
 
@@ -41,7 +42,7 @@ export interface StudioFolderPageHost {
   openTerminal?(computerId: string, path: string): void;
   openNew?(computerId: string, path: string): void;
   showInFiles?(computerId: string, path: string): void;
-  startAgent?(computerId: string, path: string): void;
+  StartAgentAction?: ComponentType<FolderAgentTaskActionProps>;
   openChat?(computerId: string, chatId: string, title: string): void;
   /**
    * Share… for this folder (ENG-767): registers the exact folder through WS-4's folder-target, then opens the project
@@ -106,10 +107,11 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
   const [shareRequest, setShareRequest] = useState(0);
   const shareRequests = useFolderShareRequestVersion();
   const isFlagOn = host.useFlagLookup();
-  const { readFolder, FilesTab, ShareButton, openChat } = host;
+  const { readFolder, FilesTab, ShareButton, StartAgentAction, openChat } = host;
+  const refreshFolder = () => setReads((count) => count + 1);
   const folderChat = useFolderChat({ active, computerId, path, openChat: openChat && isFlagOn(STUDIO_V2_CHAT_FLAG) ? (target, id, title) => {
     openChat(target, id, title);
-    setReads((count) => count + 1);
+    refreshFolder();
   } : undefined });
   const openSourceControl = path && info?.git && isFlagOn(SOURCE_CONTROL_FLAG) ? host.openSourceControl : undefined;
   const sourceControl = useFolderSourceControl(openSourceControl, computerId, path);
@@ -134,7 +136,7 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
       path={path}
       itemCount={itemCount}
       git={info?.git ? {} : null}
-      hasMetadata={info?.hasMetadata ?? false}
+      hasMetadata={info?.hasMetadata ?? null}
       tabs={[
         { id: "files", label: "Files", ...(itemCount !== null ? { count: itemCount } : {}), content: <FilesTab computerId={computerId} path={path} /> },
         { id: "work", label: "Work", count: live.length, content: <FolderWorkList live={live} onOpen={host.openLive} /> },
@@ -151,10 +153,10 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
       onOpenTerminal={at(host.openTerminal)}
       onNew={at(host.openNew)}
       onShowInFiles={at(host.showInFiles)}
-      onStartAgent={at(host.startAgent)}
+      startAgentAction={StartAgentAction && isFlagOn("studio_v2_agents") ? <StartAgentAction computerId={computerId} path={path} active={active} onRegistered={refreshFolder} /> : undefined}
       onNewChat={folderChat.create}
       newChatStatus={folderChat.status}
-      {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} computerName={host.computerName(computerId)} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
+      {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} computerName={host.computerName(computerId)} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={refreshFolder} /> } : {})}
     />
   );
 }

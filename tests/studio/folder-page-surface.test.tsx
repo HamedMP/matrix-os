@@ -104,6 +104,18 @@ const shareOn = { useFlagLookup: () => (flag: string) => flag === "studio_v2_fol
 const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
 
 describe("FolderPageSurface", () => {
+  it("shows the empty folder's project note after metadata confirms it has no project", async () => {
+    let reply: (info: { hasMetadata: boolean; git: boolean }) => void = () => undefined;
+    const readFolder = vi.fn(() => new Promise<{ hasMetadata: boolean; git: boolean }>(resolve => { reply = resolve; }));
+    const h = host({ readFolder, useFolderItemCount: () => 0 });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    expect(screen.getByRole("heading", { name: "kiki-tools is empty" })).toBeVisible();
+    const note = /This folder is all a project is/;
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    await act(async () => { reply({ hasMetadata: false, git: false }); });
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
   it("keeps folder diff content visible in Studio and outside session replay", async () => {
     const path = "fixtures/synthetic-replay-check.ts";
     const oldLine = "export const example = 'before'";

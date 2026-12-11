@@ -123,6 +123,7 @@ export * from "./shell/SidebarInlineCreate.js";
 export * from "./shell/inline-create-modes.js";
 export * from "./shell/git-url.js";
 export * from "./folder-page/FolderPage.js";
+export { FolderAgentTaskAction, type FolderAgentTaskActionProps } from "./folder-page/FolderAgentTaskAction.js";
 export * from "./folder-page/folder-page-surface.js";
 export * from "./folder-page/folder-live.js";
 export * from "./folder-page/FolderShareButton.js";

@@ -3,17 +3,19 @@
 import { useAuth } from "@clerk/nextjs";
 import { z } from "zod/v4";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount } from "@matrix-os/ui/files-explorer";
-import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { FolderAgentTaskAction, FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderAgentTaskActionProps, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { CollaborationOrganization, useShellCollaborationApi } from "@/lib/collaboration-organization";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { getGatewayUrl } from "@/lib/gateway";
+import { currentDocumentSlot } from "@/lib/agent-terminal-open";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
 import { webPanelComputer } from "@/components/studio/web-right-panel";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 import { openWebFolderSourceControl } from "@/components/source-control/register-source-control-studio";
+import { openWebFolderAgentTask, useWebFolderAgentTaskReady } from "@/components/agents/studio-registrations";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -62,6 +64,30 @@ export async function registerWebShareFolder(
   try { body = await response.json(); }
   catch (error: unknown) { console.warn("[studio] folder share: unreadable registration reply", error instanceof Error ? error.name : "UnknownError"); }
   return folderRegistrationFromResponse(response.status, body);
+}
+
+function webFolderAgentSlot(computerId: string, thisComputerId: string, gatewayUrl: string): string | null {
+  if (typeof window === "undefined" || computerId !== thisComputerId) return null;
+  const slot = currentDocumentSlot();
+  return slot === "primary" || gatewayUrl.endsWith(`/~runtime/${slot}`) ? slot : null;
+}
+
+/** Reuse the folder's document gateway and refuse to open a result after the document target moved. */
+export async function registerWebAgentFolder(
+  computerId: string, runtimeSlot: string, path: string, signal: AbortSignal,
+  options: { thisComputerId: string; fetchImpl?: typeof fetch },
+): Promise<FolderRegistration | null> {
+  const gatewayUrl = getGatewayUrl();
+  if (signal.aborted || webFolderAgentSlot(computerId, options.thisComputerId, gatewayUrl) !== runtimeSlot) return null;
+  const result = await registerWebShareFolder(path, signal, { gatewayUrl, fetchImpl: options.fetchImpl });
+  return !signal.aborted && getGatewayUrl() === gatewayUrl && currentDocumentSlot() === runtimeSlot ? result : null;
+}
+
+function WebFolderAgentTask({ thisComputerId, ...props }: FolderAgentTaskActionProps & { thisComputerId: string }) {
+  const runtimeSlot = webFolderAgentSlot(props.computerId, thisComputerId, getGatewayUrl());
+  const ready = useWebFolderAgentTaskReady(runtimeSlot);
+  return <FolderAgentTaskAction {...props} runtimeSlot={runtimeSlot} ready={ready} openTask={openWebFolderAgentTask}
+    register={(computerId, slot, path, signal) => registerWebAgentFolder(computerId, slot, path, signal, { thisComputerId })} />;
 }
 
 interface WebFolderShareProps {
@@ -143,6 +169,7 @@ export function createWebFolderPageHost(options: {
       options.open("Files", "__file-browser__");
     },
     ShareButton: (props) => <WebFolderShare thisComputerId={thisComputerId} {...props} />,
+    StartAgentAction: (props) => <WebFolderAgentTask thisComputerId={thisComputerId} {...props} />,
     useFlagLookup: useShellFlagLookup,
   };
 }

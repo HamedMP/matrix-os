@@ -43,6 +43,7 @@
 .st-folder-empty-desc { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-folder-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 .st-folder-empty-actions > .st-btn { height: var(--studio-size-control); padding-inline: 10px; }
+.st-folder-start-error { order: 1; flex-basis: 100%; }
 .st-folder-empty-drop { margin: 4px 0 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-folder-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-folder-note svg { width: 14px; height: 14px; flex: none; }

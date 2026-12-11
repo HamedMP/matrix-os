@@ -38,8 +38,8 @@ export interface FolderPageProps {
   itemCount: number | null;
   /** A git work tree, with its branch when the host knows it. */
   git: { branch?: string } | null;
-  /** The folder has project metadata (board, docs, people…), so its extra tabs exist and the growth note hides. */
-  hasMetadata: boolean;
+  /** Whether the folder has project metadata (board, docs, people…). Null while its metadata is unknown. */
+  hasMetadata: boolean | null;
   /** The host's tabs in order: Files first, then Work and any metadata tabs (96.x). */
   tabs: readonly FolderPageTab[];
   activeTab: string;
@@ -51,6 +51,7 @@ export interface FolderPageProps {
   onOpenTerminal?(): void;
   onShowInFiles?(): void;
   onStartAgent?(): void;
+  startAgentAction?: ReactNode;
   onNewChat?(): void;
   newChatStatus?: FolderChatState;
   /** The host's Share… control (100.1), last in the header actions. */
@@ -80,7 +81,7 @@ function LiveIcon({ item }: { item: FolderLiveItem }) {
   return item.kind === "terminal" ? <Terminal aria-hidden /> : <MessageSquare aria-hidden />;
 }
 
-function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, onNewChat, newChatStatus }: Pick<FolderPageProps, "hasMetadata" | "onOpenTerminal" | "onStartAgent" | "onNewChat" | "newChatStatus"> & { name: string }) {
+function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, startAgentAction, onNewChat, newChatStatus }: Pick<FolderPageProps, "hasMetadata" | "onOpenTerminal" | "onStartAgent" | "startAgentAction" | "onNewChat" | "newChatStatus"> & { name: string }) {
   return (
     <>
       <section className="st-folder-empty" aria-label={`${name} is empty`}>
@@ -89,15 +90,15 @@ function EmptyFolder({ name, hasMetadata, onOpenTerminal, onStartAgent, onNewCha
         <p className="st-folder-empty-desc">Start something in it. Whatever runs here shows up in this folder.</p>
         <div className="st-folder-empty-actions">
           {onOpenTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onOpenTerminal}><Terminal aria-hidden />Open terminal here</Button> : null}
-          {onStartAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onStartAgent}><Bot aria-hidden />Start an agent</Button> : null}
+          {startAgentAction ?? (onStartAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onStartAgent}><Bot aria-hidden />Start an agent</Button> : null)}
           {onNewChat ? <Button tone="studio" variant="outline" size="sm" onClick={onNewChat} disabled={newChatStatus === "pending"} aria-busy={newChatStatus === "pending" || undefined}><MessageSquare aria-hidden />New chat</Button> : null}
         </div>
         {onNewChat && newChatStatus === "error" ? <p className="st-folder-empty-desc" role="alert">Couldn’t open a chat in this folder. Try again.</p> : null}
         <p className="st-folder-empty-drop">or drop files here</p>
       </section>
-      {hasMetadata ? null : (
+      {hasMetadata === false ? (
         <p className="st-folder-note"><Sparkles aria-hidden />This folder is all a project is. Tabs for Board, Docs and People appear on their own the first time you use them here; there is no setup step.</p>
-      )}
+      ) : null}
     </>
   );
 }
@@ -124,13 +125,13 @@ function FolderAside({ live, hasMetadata, onOpenLive, onOpenWork }: Pick<FolderP
           </ul>
         </section>
       ) : null}
-      {hasMetadata ? null : (
+      {hasMetadata === false ? (
         <section className="st-folder-card" aria-label="More tabs as it grows">
           <h2 className="st-folder-card-title">More tabs as it grows</h2>
           <p className="st-folder-card-text">There is no separate project. When this folder gets a board, docs or people, those tabs appear here.</p>
           <p className="st-folder-card-fine">A project is simply a folder with that metadata.</p>
         </section>
-      )}
+      ) : null}
     </aside>
   );
 }
@@ -159,7 +160,7 @@ export function FolderPage(props: FolderPageProps) {
   const empty = itemCount === 0;
   const active = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
   const showEmpty = empty && active?.id === "files";
-  const showAside = active?.id !== FOLDER_SOURCE_CONTROL_TAB && !empty && (live.length > 0 || !hasMetadata);
+  const showAside = active?.id !== FOLDER_SOURCE_CONTROL_TAB && !empty && (live.length > 0 || hasMetadata === false);
   return (
     <div className="st-folder-page">
       <nav className="st-folder-crumbs" aria-label="Folder path">
