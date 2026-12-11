@@ -13,6 +13,7 @@ import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
 import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions, type WebTerminalSession } from "./web-studio-terminals";
+import { useWebProjectDiscovery } from "./use-web-project-discovery";
 
 const SESSIONS_REFRESH_MS = 5_000;
 const PROJECTS_REFRESH_MS = 30_000;
@@ -46,6 +47,7 @@ export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null,
     refetchIntervalInBackground: false,
     retry: 1,
   });
+  useWebProjectDiscovery(binding, sessions.data ?? NO_TERMINALS, sessions.isSuccess && projects.isSuccess, () => { void projects.refetch(); });
   const refresh = useCallback(() => { if (enabled) void reloadSessions(); }, [enabled, reloadSessions]);
   const themes = usePaneThemeDrafts(enabled ? sessions.data ?? NO_TERMINALS : NO_TERMINALS, reloadSessions, writeStudioPaneTheme, THEME_NOTICES);
   return {
