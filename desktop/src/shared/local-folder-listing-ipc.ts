@@ -1,11 +1,10 @@
-import { z } from "zod/v4";
-import { StudioListFoldersRequestSchema, StudioListFoldersResultSchema } from "@matrix-os/contracts/studio";
+import { studioComputerKind, StudioComputerIdSchema, StudioListFoldersRequestSchema, StudioListFoldersResultSchema } from "@matrix-os/contracts/studio";
 
-export const LOCAL_FOLDER_LISTING_CHANNEL = "studio:list-local-folders";
+export const NATIVE_FOLDER_LISTING_CHANNEL = "studio:list-folders";
 
 export const LOCAL_FOLDER_LISTING_INVOKE = {
-  [LOCAL_FOLDER_LISTING_CHANNEL]: {
-    request: StudioListFoldersRequestSchema.extend({ computerId: z.literal("local") }),
+  [NATIVE_FOLDER_LISTING_CHANNEL]: {
+    request: StudioListFoldersRequestSchema.extend({ computerId: StudioComputerIdSchema.refine((id) => studioComputerKind(id) !== "matrix") }),
     response: StudioListFoldersResultSchema,
   },
 } as const;

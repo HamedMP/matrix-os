@@ -4,16 +4,16 @@ import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultFilesExclusions } from "@matrix-os/contracts";
 import {
-  isHomeRelativeFolderPath, STUDIO_FOLDER_LIST_MAX_ENTRIES, StudioFolderEntryNameSchema,
-  type StudioFolderBrowserErrorCode, type StudioFolderEntry, type StudioListFoldersResult,
+  isHomeRelativeFolderPath, parseStudioListFoldersResult, STUDIO_FOLDER_LIST_MAX_ENTRIES, STUDIO_LOCAL_COMPUTER_ID, StudioFolderEntryNameSchema,
+  type StudioFolderBrowserErrorCode, type StudioFolderEntry, type StudioFolderListPort, type StudioListFoldersResult,
 } from "@matrix-os/contracts/studio";
-import { LOCAL_FOLDER_LISTING_CHANNEL, LOCAL_FOLDER_LISTING_INVOKE } from "../shared/local-folder-listing-ipc";
+import { NATIVE_FOLDER_LISTING_CHANNEL, LOCAL_FOLDER_LISTING_INVOKE } from "../shared/local-folder-listing-ipc";
 
 const MAX_ACTIVE_LISTS = 4;
 const MAX_SCANNED_ENTRIES = 10_000;
 const MAX_GIT_METADATA = 2048;
 const LIST_TIMEOUT_MS = 5000;
-const channel = LOCAL_FOLDER_LISTING_CHANNEL;
+const channel = NATIVE_FOLDER_LISTING_CHANNEL;
 const contract = LOCAL_FOLDER_LISTING_INVOKE[channel];
 
 class ListingError extends Error {
@@ -143,6 +143,7 @@ export function registerLocalFolderListingIpc(ipc: {
   profileId(): Promise<string>;
   isMainWindowSender(event: unknown): boolean;
   protectedPaths?: readonly string[];
+  listSavedSsh?: StudioFolderListPort["listFolders"];
 }) {
   const secret = randomBytes(32);
   let active = 0;
@@ -154,9 +155,10 @@ export function registerLocalFolderListingIpc(ipc: {
       const pathOnly = parsed.error.issues.every((issue) => issue.path[0] === "path");
       return { status: "error", code: pathOnly ? "invalid_path" : "invalid_request" };
     }
-    if (active >= MAX_ACTIVE_LISTS || process.platform === "win32" || !isAbsolute(options.home)) return { status: "error", code: "unavailable" };
     const { computerId, path, includeHidden = false, cursor } = parsed.data;
-    const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
+    const local = computerId === STUDIO_LOCAL_COMPUTER_ID;
+    if (active >= MAX_ACTIVE_LISTS || (local && (process.platform === "win32" || !isAbsolute(options.home)))) return { status: "error", code: "unavailable" };
+    const signal = AbortSignal.timeout(local ? LIST_TIMEOUT_MS : 10_000);
     const assertSender = () => {
       signal.throwIfAborted();
       if (!options.isMainWindowSender(event)) throw new ListingError("target_changed");
@@ -165,6 +167,14 @@ export function registerLocalFolderListingIpc(ipc: {
     async function read(): Promise<StudioListFoldersResult> {
       const profile = await options.profileId();
       assertSender();
+      if (!local) {
+        if (!options.listSavedSsh) return { status: "error", code: "unavailable" };
+        const reply = await options.listSavedSsh({ computerId, path, includeHidden, ...(cursor ? { cursor } : {}) }, signal);
+        assertSender();
+        if (await options.profileId() !== profile) return { status: "error", code: "target_changed" };
+        assertSender();
+        return parseStudioListFoldersResult({ computerId, path }, reply) ?? { status: "error", code: "target_changed" };
+      }
       const root = await realpath(options.home);
       const protectedPaths = await Promise.all((options.protectedPaths ?? []).map(async (directory) => {
         try { return await realpath(directory); }

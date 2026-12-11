@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerLocalFolderListingIpc } from "@desktop/main/local-folder-listing";
 
-const CHANNEL = "studio:list-local-folders";
+const CHANNEL = "studio:list-folders";
 const folders: string[] = [];
 const filesystem = vi.hoisted(() => ({ beforeOpen: vi.fn<(path: unknown) => Promise<void>>() }));
 
@@ -30,12 +30,16 @@ async function setup() {
   await mkdir(home);
   const isMainWindowSender = vi.fn((sender: unknown) => sender === "main");
   const profileId = vi.fn(async () => "installed-profile");
+  const listSavedSsh = vi.fn(async (request: { computerId: string; path: string }) => ({
+    status: "ok" as const, computerId: request.computerId, path: request.path,
+    entries: [{ name: "remote-only", isDir: true, isGitRepo: false }], truncated: false,
+  }));
   const ipc = { handle: vi.fn<(channel: string, handler: (event: unknown, payload: unknown) => Promise<unknown>) => void>() };
-  registerLocalFolderListingIpc(ipc, { home, isMainWindowSender, profileId });
+  registerLocalFolderListingIpc(ipc, { home, isMainWindowSender, profileId, listSavedSsh });
   expect(ipc.handle).toHaveBeenCalledWith(CHANNEL, expect.any(Function));
   const handler = ipc.handle.mock.calls[0]![1];
   const list = (path: string, options?: { includeHidden?: boolean; cursor?: string }) => handler("main", { computerId: "local", path, ...options });
-  return { home, fixture, handler, list, isMainWindowSender, profileId };
+  return { home, fixture, handler, list, isMainWindowSender, profileId, listSavedSsh };
 }
 
 describe("This computer folder browser listing", () => {
@@ -81,9 +85,19 @@ describe("This computer folder browser listing", () => {
     for (const path of ["escape", "alias", "../outside", outside]) {
       await expect(list(path)).resolves.toEqual({ status: "error", code: "invalid_path" });
     }
-    await expect(handler("main", { computerId: "ssh:ci", path: "" })).resolves.toEqual({ status: "error", code: "invalid_request" });
+    await expect(handler("main", { computerId: "computer:primary", path: "" })).resolves.toEqual({ status: "error", code: "invalid_request" });
     await expect(handler("main", { computerId: "local", path: "", home: fixture })).resolves.toEqual({ status: "error", code: "invalid_request" });
     await expect(handler("terminal", { computerId: "local", path: "" })).rejects.toThrow("invalid request");
+  });
+
+  it("routes an SSH listing only to the saved binding and never reads a same-named local folder", async () => {
+    const { home, handler, list, listSavedSsh } = await setup();
+    await mkdir(join(home, "workspace", "local-only"), { recursive: true });
+    const request = { computerId: "ssh:ci", path: "workspace" };
+    await expect(handler("main", request)).resolves.toMatchObject({ status: "ok", ...request, entries: [{ name: "remote-only" }] });
+    expect(listSavedSsh).toHaveBeenCalledWith({ ...request, includeHidden: false }, expect.any(AbortSignal));
+    await expect(list("workspace")).resolves.toMatchObject({ status: "ok", computerId: "local", entries: [{ name: "local-only" }] });
+    expect(listSavedSsh).toHaveBeenCalledTimes(1);
   });
 
   it("marks an in-home worktree but never takes a branch from another root or protected Git metadata", async () => {
