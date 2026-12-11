@@ -1,6 +1,7 @@
 import { createContext } from "react";
 import type { StudioTerminalPresence } from "@matrix-os/ui/studio";
 import type { ActiveSpaceChip } from "@matrix-os/ui/terminal-pane-layout";
+import type { LocalTerminalEndProof } from "../../../../shared/local-terminals";
 
 /**
  * True for tab panes rendered by Electron Studio (DesktopStudioRoot). Shared panes (TabPane) use it for
@@ -45,6 +46,7 @@ export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "sta
   /** Why it needs you (Herdr): "limit" offers "Choose another account" in the pane header. */
   kind?: StudioTerminalPresence["kind"];
   program?: { name: string } | null;
+  nativeEnd?: LocalTerminalEndProof;
 }
 
 /** Describes any terminal of the Studio tab, so each split pane gets its own Figma header (3b.1). */

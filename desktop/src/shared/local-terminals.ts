@@ -120,6 +120,17 @@ export type LocalTerminalStatus = HcTerminalStatus;
 export const LocalTerminalSchema = HcTerminalSchema;
 export type LocalTerminal = HcTerminal;
 
+const LocalTerminalBirthTimeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const LocalTerminalForegroundSchema = z.strictObject({
+  name: z.string().min(1).max(64),
+  agent: z.string().min(1).max(32).optional(),
+});
+const LocalTerminalEndProofSchema = z.strictObject({
+  createdAtMs: LocalTerminalBirthTimeSchema,
+  foreground: LocalTerminalForegroundSchema,
+});
+export type LocalTerminalEndProof = z.infer<typeof LocalTerminalEndProofSchema>;
+
 /**
  * One terminal's status facts from herdr-core's `events.subscribe` (spec 2706
  * layer 4): what the sidebar needs, nothing the program could use to reach
@@ -128,7 +139,7 @@ export type LocalTerminal = HcTerminal;
 export const LocalTerminalFactSchema = z.strictObject({
   id: LocalTerminalAddressSchema,
   /** Creation time from the bound core, used with the full address to recognize a reused pane. */
-  createdAtMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  createdAtMs: LocalTerminalBirthTimeSchema.optional(),
   /** Initial cwd and verified checkout origin on this exact core record. */
   launch: StudioNativeTerminalLaunchSchema.optional(),
   title: z.string().max(256),
@@ -139,7 +150,7 @@ export const LocalTerminalFactSchema = z.strictObject({
   agentSessionTitle: z.string().min(1).max(120).optional(),
   currentAction: TerminalCurrentActionSchema.optional(),
   /** Latest observed foreground. Null clears any legacy agent or program fallback. */
-  foreground: z.strictObject({ name: z.string().min(1).max(64), agent: z.string().min(1).max(32).optional() }).nullable().optional(),
+  foreground: LocalTerminalForegroundSchema.nullable().optional(),
   status: LocalTerminalStatusSchema.nullable(),
   statusMessage: z.string().max(200).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   statusAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
@@ -200,7 +211,10 @@ export const LOCAL_TERMINAL_INVOKE = {
     ]),
   },
   // Terminals here (`t7`) and on machines this core added (`vps/t7`) take the same actions.
-  "local-terminal:kill": { request: z.strictObject({ id: LocalTerminalAddressSchema }), response: Ok },
+  "local-terminal:kill": {
+    request: z.strictObject({ id: LocalTerminalAddressSchema, expected: LocalTerminalEndProofSchema.optional() }),
+    response: Ok,
+  },
   // Removes a finished terminal (herdr-core `terminal.rm`); a live one is refused by the core.
   "local-terminal:remove": { request: z.strictObject({ id: LocalTerminalAddressSchema }), response: Ok },
   "local-terminal:rename": { request: z.strictObject({ id: LocalTerminalAddressSchema, name: LocalTerminalNameSchema }), response: Ok },

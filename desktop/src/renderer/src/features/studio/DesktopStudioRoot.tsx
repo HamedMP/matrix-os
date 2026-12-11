@@ -721,7 +721,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = tab.sharedScopeId ? null : presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    const native = isLocalSessionName(terminal) ? localFacts.find((fact) => fact.id === terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length)) : undefined;
+                    const native = isLocalSessionName(terminal) ? localFactsById.get(terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length)) : undefined;
                     const spaceName = native?.space?.name;
                     const projected = tab.sharedScopeId ? undefined : hosted?.terminals.find(({ id }) => id === terminal);
                     const cwd = projected ? projected.currentFolder ?? projected.cwd : terminalFolderNow(session);
@@ -732,6 +732,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
+                      nativeEnd: native && !native.finished && native.createdAtMs && native.foreground
+                        ? { createdAtMs: native.createdAtMs, foreground: native.foreground } : undefined,
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
                   }}

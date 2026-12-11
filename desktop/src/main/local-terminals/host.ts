@@ -27,6 +27,7 @@ import {
 } from "./hc-events";
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
+import { createLocalGuardedEnd } from "./guarded-end";
 import { createLocalAgentDetector, type LocalAgentDetection } from "./agent-detection";
 import { nativeTerminalLaunchRepo, TERMINAL_LAUNCH_REPO_LABEL } from "./launch-origin";
 
@@ -572,6 +573,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     },
 
     kill: sessions.kill,
+    killLocalBirth: createLocalGuardedEnd(() => disposed ? null : connection),
     rename: sessions.rename,
     put: sessions.put,
     attach: sessions.attach,

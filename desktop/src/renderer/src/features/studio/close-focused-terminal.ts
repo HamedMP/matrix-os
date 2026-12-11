@@ -7,7 +7,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { terminalEndProgram, useEndTerminalRequest } from "./EndTerminalDialog";
-import { bindGuardedTerminalEnd, bindHostedTerminalEnd } from "./guarded-terminal-end";
+import { bindFocusedNativeTerminalEnd, bindGuardedTerminalEnd, bindHostedTerminalEnd } from "./guarded-terminal-end";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import type { StudioPaneDescription } from "./studio-pane-context";
 
@@ -108,14 +108,16 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, inte
   const { name, closeView, isFinalPane } = captured;
   if (intent === "hide" || (intent === "focused" && !isFinalPane())) { closeView(); return; }
   const currentTarget = () => captured.currentTarget() && (intent !== "focused" || isFinalPane());
-  const hosted = intent === "focused" ? bindHostedTerminalEnd(name, binding, true) : null;
-  const end = intent === "focused" ? hosted?.end : bindGuardedTerminalEnd(name, binding);
+  const pane = describe?.(name);
+  const focused = intent === "focused"
+    ? bindFocusedNativeTerminalEnd(name, pane?.nativeEnd) ?? bindHostedTerminalEnd(name, binding, true)
+    : null;
+  const end = intent === "focused" ? focused?.end : bindGuardedTerminalEnd(name, binding);
   if (!end || !currentTarget()) { toast.error("Couldn't end this terminal."); return; }
   const closeOtherViews = captureStudioTerminalViews(name, (id) => useTabs.getState().closeTab(id), tab.id);
   const closeEndedViews = () => { closeView(); closeOtherViews(); };
-  const pane = describe?.(name);
   const session = useShellSessions.getState().sessions.find((item) => item.name === name);
-  const program = hosted?.foreground ? resolveTerminalAgentStatus({ foreground: hosted.foreground }, { nowMs: Date.now() }).program?.name
+  const program = focused?.foreground ? resolveTerminalAgentStatus({ foreground: focused.foreground }, { nowMs: Date.now() }).program?.name
     : terminalEndProgram(pane, session);
   if (!program) {
     void end().then((ended) => { if (ended) closeEndedViews(); else if (ended === false) toast.error("Couldn't end this terminal."); });

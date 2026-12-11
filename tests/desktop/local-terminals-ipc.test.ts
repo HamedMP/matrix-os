@@ -13,6 +13,7 @@ function setup(authorized = true) {
     list: vi.fn(async () => [{ id: "t1", title: "zsh", status: null }]),
     create: vi.fn(async (): Promise<string | null> => "t2"),
     kill: vi.fn(async () => undefined),
+    killLocalBirth: vi.fn(async (_id: string, _proof: unknown, canDispatch: () => boolean) => canDispatch()),
     rename: vi.fn(async () => undefined),
     put: vi.fn(async () => "/tmp/hc/t1/shot.png"),
     attach: vi.fn(async (_id: string, _size: { cols: number; rows: number }, options?: { onReserved?: (attachId: number) => void }) => {
@@ -80,6 +81,33 @@ describe("local terminal IPC", () => {
     for (const method of [host.list, host.create, host.kill, host.attach, host.resize, host.detach, host.watch, host.seen, host.addMachine, host.sshLogin]) {
       expect(method).not.toHaveBeenCalled();
     }
+  });
+
+  it("uses only the guarded path when a native birth proof was supplied", async () => {
+    const { host, invoke } = setup();
+    const expected = { createdAtMs: 1800, foreground: { name: "zsh" } };
+    expect(await invoke("local-terminal:kill", { id: "t5", expected })).toEqual({ ok: true });
+    expect(host.killLocalBirth).toHaveBeenCalledWith("t5", expected, expect.any(Function));
+    expect(host.kill).not.toHaveBeenCalled();
+    host.killLocalBirth.mockResolvedValueOnce(false);
+    expect(await invoke("local-terminal:kill", { id: "t5", expected })).toEqual({ ok: false });
+    expect(host.kill).not.toHaveBeenCalled();
+    await expect(invoke("local-terminal:kill", { id: "t5", expected: { ...expected, createdAtMs: 0 } })).rejects.toThrow("invalid request");
+    expect(host.killLocalBirth).toHaveBeenCalledTimes(2);
+  });
+
+  it("retires a guarded End while the originating window is being reloaded", async () => {
+    const { host, invoke, sender, releaseWindow } = setup();
+    let finish!: () => void;
+    host.killLocalBirth.mockImplementationOnce(async (_id, _proof, canDispatch) => {
+      await new Promise<void>((ready) => { finish = ready; });
+      return canDispatch();
+    });
+    const pending = invoke("local-terminal:kill", { id: "t5", expected: { createdAtMs: 1800, foreground: { name: "zsh" } } });
+    releaseWindow(sender);
+    finish();
+    expect(await pending).toEqual({ ok: false });
+    expect(host.kill).not.toHaveBeenCalled();
   });
 
   // This Mac's "+" menu (Figma 25.1): which agents the user's shell can start.

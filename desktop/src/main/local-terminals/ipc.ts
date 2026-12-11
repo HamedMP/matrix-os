@@ -85,9 +85,18 @@ export function registerLocalTerminalIpc(
         return status.status === "unavailable" ? { ...status, reason: localCreateFailure(error) } : status;
       }
     },
-    "local-terminal:kill": async ({ id }) => {
-      try { await host.kill(id); return { ok: true }; }
-      catch (error: unknown) { logFailure("local-terminal:kill", error); return { ok: false }; }
+    "local-terminal:kill": async ({ id, expected }, event) => {
+      try {
+        if (expected) {
+          const sender = requestingWindow(event);
+          if (!sender) return { ok: false };
+          const startedIn = lifetime(sender);
+          return { ok: await host.killLocalBirth(id, expected, () =>
+            windows.get(sender) === startedIn && !sender.isDestroyed?.()) };
+        }
+        await host.kill(id);
+        return { ok: true };
+      } catch (error: unknown) { logFailure("local-terminal:kill", error); return { ok: false }; }
     },
     "local-terminal:agents": async () => {
       try { return { status: "ready", agents: await host.agents() }; }

@@ -555,24 +555,71 @@ describe("Studio terminal panes", () => {
     }
   });
 
-  it("V1 focused Close keeps a split sibling mounted without ending either terminal", async () => {
+  it.each(["zsh", "codex", "vim"])("ends the last native pane through the pinned birth, confirming only non-shell foreground (%s)", async (program) => {
     flags.terminalLooks = true;
-    const active: Tab = { ...tab(), id: "v1-focused-split", closable: true };
+    const active: Tab = { ...tab("local:t91"), id: "v1-native-final", closable: true };
+    const foreground = program === "codex" ? { name: program, agent: program } : { name: program };
+    const fact = { id: "t91", title: "Native release pane", terminalName: "Native release pane", createdAtMs: 1712345678901, foreground, status: null, statusAt: null, turn: 0, seenTurn: null, finished: false };
     const deletion = vi.fn(async () => new Response(null, { status: 204 }));
-    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
-    const split = splitPane(solo, solo.focus, "right", session(2), () => crypto.randomUUID())!;
+    const previousConnection = useConnection.getState();
+    const fixtureApi = {
+      baseUrl: "https://fixture.invalid",
+      forRuntime: () => fixtureApi,
+      forSession: () => fixtureApi,
+      get: vi.fn(async () => ({ workspaces: [], projects: [] })),
+      post: vi.fn(async () => ({})),
+    };
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      if (channel === "local-terminal:watch") return { status: "ready", terminals: [fact] } as never;
+      if (channel === "local-terminal:kill") return { ok: true } as never;
+      if (channel === "local-terminal:machines") return { status: "ready", machines: [] } as never;
+      return { value: null } as never;
+    });
     useTabs.setState({ tabs: [active], activeTabId: active.id });
-    useStudioPaneTrees.getState().save(active.id, { origin: ORIGIN, tab: { ...split, focus: solo.focus } });
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", platformHost: fixtureApi.baseUrl, api: fixtureApi as never });
+    const view = render(<WithBoundEnd request={deletion}><DesktopStudioRoot onViewChange={vi.fn()} /></WithBoundEnd>);
+    try {
+      await waitFor(() => expect(paneOf(active.sessionName!)).toHaveTextContent(fact.title));
+      const attachment = within(paneOf(active.sessionName!)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      if (program !== "zsh") {
+        const confirm = screen.getByRole("alertdialog");
+        expect(confirm).toHaveTextContent(`${program} is still running.`);
+        expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([]);
+        fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
+        expect(screen.getByTestId("terminal")).toBe(attachment);
+        act(() => { runStudioShortcut("tabs.close"); });
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End" }));
+      }
+      await waitFor(() => expect(screen.queryByTestId("terminal")).toBeNull());
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([
+        ["local-terminal:kill", { id: fact.id, expected: { createdAtMs: fact.createdAtMs, foreground } }],
+      ]);
+      expect(deletion).not.toHaveBeenCalled();
+      expect(useConnection.getState().runtimeSlot).toBe("primary");
+    } finally { view.unmount(); useConnection.setState(previousConnection); }
+  });
+
+  it.each([[ORIGIN, session(2)], ["local:t1", "local:t2"]])("V1 focused Close keeps a split sibling mounted without ending either terminal (%s)", (origin, secondary) => {
+    flags.terminalLooks = true;
+    const active: Tab = { ...tab(origin), id: "v1-focused-split", closable: true };
+    const deletion = vi.fn(async () => new Response(null, { status: 204 }));
+    const solo = singlePaneTab(origin, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", secondary, () => crypto.randomUUID())!;
+    useTabs.setState({ tabs: [active], activeTabId: active.id });
+    useStudioPaneTrees.getState().save(active.id, { origin, tab: { ...split, focus: solo.focus } });
     useStudioTabsView.getState().setMounted(true);
     try {
       render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
-      const sibling = within(paneOf(session(2))).getByTestId("terminal");
+      const sibling = within(paneOf(secondary)).getByTestId("terminal");
       act(() => { runStudioShortcut("tabs.close"); });
-      expect(sessionsShown()).toEqual([session(2)]);
+      expect(sessionsShown()).toEqual([secondary]);
       expect(screen.getByTestId("terminal")).toBe(sibling);
-      expect(focusedSession()).toBe(session(2));
+      expect(focusedSession()).toBe(secondary);
       expect(useTabs.getState().activeTabId).toBe(active.id);
       expect(deletion).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
     } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
