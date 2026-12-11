@@ -29,7 +29,7 @@ import {
 import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
-import { useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
+import { useWebFirstRun, useWebPaneSnapshots, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { useWebStudioTeamSharing } from "@/lib/studio-team-sharing";
 import { openWebSharedWindow } from "./web-shared-window";
@@ -356,14 +356,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     };
   }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
+  const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
-    if (tab.kind !== "terminal" || !openedTerminal) return tab;
-    const presence = paneChrome.presenceOf?.(openedTerminal) ?? null;
+    if (tab.kind !== "terminal") return tab;
+    const window = windows.find(({ id }) => id === tab.id);
+    const pane = focusedTerminalPanes[tab.id];
+    if (!window || !pane || window.path !== "__terminal__" || window.sharedTerminalScopeId || window.terminalPersistence === "ephemeral") return tab;
+    const presence = paneChrome.presenceOf?.(pane.terminalRef) ?? null;
     const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
-    return { ...tab, title: paneChrome.titleOf(openedTerminal) ?? tab.title, agent: presence?.agent ?? null, badge };
-  // The Chat tab shows the open conversation; when that is a master chat it reads "Matrix · <scope>" with the globe (5.1).
-  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, openedTerminal, paneChrome, windows, chat?.sessionId, masters]);
+    return { ...tab, title: paneChrome.titleOf(pane.terminalRef, pane.cwd) ?? tab.title, agent: presence?.agent ?? null, badge };
+  // The Chat tab shows the open conversation; a master chat reads "Matrix · <scope>".
+  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, focusedTerminalPanes, paneChrome, windows, chat?.sessionId, masters]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);

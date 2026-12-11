@@ -62,6 +62,7 @@ vi.mock("@/stores/terminal-settings", () => {
   return { TERMINAL_FONT_FAMILIES: ["JetBrains Mono"], DEFAULT_TERMINAL_THEME_ID: "dark", DEFAULT_TERMINAL_APP_THEME_ID: "matrix-dark", useTerminalSettings };
 });
 
+import { useWebPaneSnapshots } from "../../shell/src/stores/studio/web-pane-snapshots";
 import { TerminalApp } from "../../shell/src/components/terminal/TerminalApp.js";
 import { StudioClientPaneActionsContext, StudioPaneChromeContext } from "../../shell/src/components/terminal/studio-pane-chrome.js";
 import { dispatchTerminalPaneAction } from "../../shell/src/components/terminal/terminal-pane-actions.js";
@@ -258,6 +259,17 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     act(() => lastRun()!(paneId, { type: "split", direction: "down" }));
     await settle();
     expect(lastTree()).toMatchObject({ type: "split", direction: "vertical", children: [{ id: paneId }, { sessionId: NEW_REF_KEY }] });
+  });
+
+  it("publishes the actual window and focused terminal when a Studio split changes focus", async () => {
+    const first = await renderStudioTerminal();
+    const focused = () => useWebPaneSnapshots.getState().focusedPanes["studio-terminal"];
+    expect(focused()?.terminalRef).toBe(REF_KEY);
+    act(() => lastRun()!(first, { type: "split", direction: "right" }));
+    await settle();
+    expect(focused()?.terminalRef).toBe(NEW_REF_KEY);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Move / })[0]!);
+    expect(focused()?.terminalRef).toBe(REF_KEY);
   });
 
   it("Close pane removes a split pane and keeps its terminal running", async () => {
