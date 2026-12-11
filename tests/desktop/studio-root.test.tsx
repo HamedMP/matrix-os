@@ -93,7 +93,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
-  it("Next needing you advances from the active waiting Chat and wraps on Electron", async () => {
+  it.each(["newly opened", "restored without chatView"])("Next needing you advances from the active waiting Chat on Electron (%s)", async (start) => {
     const { studioCommands } = await import("@matrix-os/ui/studio");
     const { createApiClient } = await import("@desktop/renderer/src/lib/api");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
@@ -109,11 +109,18 @@ describe("Electron Studio root", () => {
     });
     try {
       useConnection.setState({ api, runtimeSlot: "primary" });
+      const restored = start === "restored without chatView";
+      if (restored) {
+        useTabs.setState({
+          activeTabId: "restored-chat",
+          tabs: [{ id: "restored-chat", kind: "work", workRoute: "chat", title: "Chat", chatId: first, closable: false }],
+        });
+      }
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       await screen.findByText(items[0]!.chat.title);
       const next = () => { act(() => { studioCommands.get("studio.next-needing-you")!.run(); }); };
       const activeChat = () => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.chatId;
-      next();
+      if (!restored) next();
       expect(activeChat()).toBe(first);
       next();
       expect(activeChat()).toBe(second);
