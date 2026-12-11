@@ -278,6 +278,7 @@ export interface SessionRowProps extends RowBase {
   indent?: number;
   dim?: boolean;
   compact?: boolean;
+  statusDot?: boolean;
   /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
   icon?: LucideIcon;
   /** Inline rename: the label becomes a field while editing. */
@@ -396,7 +397,7 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  * left status dot and no age: `meta` ("Needs you", "Failed", "2m") stays in the accessible name only.
  */
 export function SessionRow({
-  title, kind, status, meta, indent = 14, dim, compact, icon, editing, onRenameCommit, onRenameCancel,
+  title, kind, status, meta, indent = 14, dim, compact, statusDot = compact, icon, editing, onRenameCommit, onRenameCancel,
   agent, process, agentSessionTitle, currentAction, git, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
@@ -411,11 +412,13 @@ export function SessionRow({
   const branch = git?.branch ?? (checkout ? "Detached HEAD" : undefined);
   const detail = [topic, action, worktree === branch ? undefined : worktree, branch].filter(Boolean).join(" · ");
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
+  const statusText = statusDot ? statusLabel(failed ? "failed" : status) : undefined;
+  const accessibleMeta = compact && !failed ? undefined : meta;
   const label = [
     title, detail, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
     plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
-    !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
-    compact && !(failed && meta) ? statusLabel(status) : meta, rollupName(base.expanded, rollup),
+    !statusDot && !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
+    statusText, accessibleMeta !== statusText ? accessibleMeta : undefined, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
   return (
@@ -443,7 +446,7 @@ export function SessionRow({
       {onOpenTab && !editing ? <OpenScopeButton label={`${title} in a tab`} onOpen={onOpenTab} /> : null}
       {editing ? null : (
         <span className="st-row-status" aria-hidden>
-          {review && !failed && !compact ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} dot={compact} />}
+          {review && !failed && !statusDot ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} dot={statusDot} />}
         </span>
       )}
       {base.hoverAction}

@@ -56,7 +56,7 @@ function renderSidebar(cfg: Partial<SidebarConfig> = {}, handlers: Partial<Recor
 
 /** The group header (not the terminal of the same name). */
 const groupRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => el.hasAttribute("data-group"))!;
-const itemRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => !el.hasAttribute("data-group"))!;
+const itemRow = (name: string) => screen.getByRole("treeitem", { name });
 
 /** Slice 3 (Figma 97.2): the square filter button at the lens switch's right opens the Group by / Then by menu. */
 function openOptions() {
@@ -211,7 +211,7 @@ describe("lens switch", () => {
     expect(Number(child.getAttribute("aria-level"))).toBe(Number(parent.getAttribute("aria-level")) + 1);
     expect(child).toHaveAttribute("aria-selected", "true");
     for (const name of ["Unmatched shell", "Cycle A", "Cycle B"]) {
-      const plain = screen.getByRole("treeitem", { name });
+      const plain = screen.getByRole("treeitem", { name: `${name}, Idle` });
       expect(plain).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
       expect(plain).not.toHaveAttribute("aria-expanded");
       expect(within(plain).queryByRole("img")).toBeNull();
@@ -237,16 +237,12 @@ describe("lens switch", () => {
     expect(h.onGroupByChange).toHaveBeenCalledWith("workspace");
   });
 
-  // Figma 97.2: Then by is a choice of Status (subtitled with its shelves) · Folder · Nothing; off in the Status lens.
-  it("Then by offers Status (with its shelves as a quiet subtitle), Folder and Nothing, and is disabled in the Status lens", () => {
+  it("Then by offers Folder and Nothing, using Nothing for the retired status subheaders", () => {
     const h = renderSidebar();
     const thenBy = within(openOptions()).getByRole("group", { name: "Then by" });
     const items = within(thenBy).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.querySelector(".st-menu-item-label")?.textContent)).toEqual(["Status", "Folder", "Nothing"]);
-    const status = within(thenBy).getByRole("menuitemradio", { name: "Status" });
-    expect(status).toHaveAttribute("aria-checked", "true");
-    expect(status).toHaveAccessibleDescription("Needs you · Review · Working · Idle · Done");
-    expect(status.querySelector(".st-menu-item-subtitle")).toHaveTextContent("Needs you · Review · Working · Idle · Done");
+    expect(items.map((item) => item.querySelector(".st-menu-item-label")?.textContent)).toEqual(["Folder", "Nothing"]);
+    expect(within(thenBy).getByRole("menuitemradio", { name: "Nothing" })).toBeChecked();
     fireEvent.click(within(thenBy).getByRole("menuitemradio", { name: "Folder" }));
     expect(h.onThenByChange).toHaveBeenCalledWith("folder");
     cleanup();
@@ -261,7 +257,7 @@ describe("one list: zones, groups and shelves", () => {
     renderSidebar();
     expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
     const tree = screen.getByRole("tree", { name: "Sessions" });
-    expect(within(tree).getAllByRole("treeitem", { name: "factory" })).toHaveLength(2);
+    expect(within(tree).getAllByRole("treeitem", { name: /^factory(?:,|$)/ })).toHaveLength(2);
     expect(groupRow("factory")).toBeInTheDocument();
     expect(within(tree).getByRole("treeitem", { name: "deploy" })).toBeInTheDocument();
     expect(within(tree).getAllByRole("treeitem", { name: /^vercel-deploy/ })).toHaveLength(1);
@@ -279,20 +275,48 @@ describe("one list: zones, groups and shelves", () => {
     expect(group).toHaveAttribute("aria-expanded", "true");
     expect(group.querySelector(".st-group-count")).toBeNull();
     expect(within(screen.getByRole("tree")).queryByRole("treeitem", { name: /^Working/ })).toBeNull();
-    expect(itemRow("factory")).toHaveAttribute("aria-level", "2");
+    expect(itemRow("factory, Working")).toHaveAttribute("aria-level", "2");
   });
 
   // The shelf click went with the shelf chevron (slice 3): shelves are labels, not toggles.
-  it("header clicks collapse (zone, group); ↗ opens the scope without collapsing; a shelf label does nothing", () => {
+  it("header clicks collapse the zone or group and ↗ opens the scope without collapsing", () => {
     const h = renderSidebar();
     fireEvent.click(screen.getByRole("treeitem", { name: "Live" }));
     fireEvent.click(screen.getByRole("treeitem", { name: "deploy" }));
-    fireEvent.click(document.querySelector('[data-shelf-header="working"]')!);
+    expect(document.querySelector("[data-shelf-header]")).toBeNull();
     expect(h.onToggle.mock.calls.map(([key]) => key)).toEqual(["z:live", "g:space:proj:deploy"]);
     fireEvent.click(screen.getByRole("button", { name: "Open deploy" }));
     expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "space", id: "proj:deploy" });
     expect(h.onToggle).toHaveBeenCalledTimes(2);
     expect(h.onOpen).not.toHaveBeenCalled();
+  });
+
+  it("opens the per-group Older footer from the keyboard and keeps current rows marked with a dot", () => {
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "computer", thenBy: "status", idleShelfDays: 7 } as const;
+    const sources = { now: NOW, computers: [{ ...SOURCES[0]!, terminals: [
+      { id: "local-live", title: "Build", status: "working" as const },
+      { id: "local-old", title: "Old build", status: "idle" as const, updatedAt: "2026-12-01T12:00:00Z" },
+    ] }] };
+    const onOpen = vi.fn();
+    function OlderSidebar() {
+      const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+      return <StudioSidebar computers={TREE.slice(0, 1)} rows={buildSidebarModel(config, sources, { collapsed }).rows}
+        groupBy="computer" signedIn selection="all" search="" split={0.4} onSearch={vi.fn()} onSelect={vi.fn()}
+        onOpen={onOpen} onToggle={(key) => setCollapsed((state) => ({ ...state, [key]: !state[key] }))} />;
+    }
+    render(<OlderSidebar />);
+    const live = screen.getByRole("treeitem", { name: "Build, Working" });
+    expect(live.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "Old build, Idle" })).toBeNull();
+    const older = screen.getByRole("treeitem", { name: "Older · 1" });
+    expect(older).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(older);
+    expect(older).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(older, { key: "ArrowDown" });
+    const old = screen.getByRole("treeitem", { name: "Old build, Idle" });
+    expect(old).toHaveFocus();
+    fireEvent.keyDown(old, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ session: expect.objectContaining({ id: "local-old" }) }));
   });
 
   it("the Computer lens header collapses on click; its ↗ opens the computer page; no ↗ without a host page", () => {
@@ -310,7 +334,7 @@ describe("one list: zones, groups and shelves", () => {
     const h = renderSidebar({ pins: [{ kind: "project", id: "deploy" }] });
     fireEvent.click(screen.getByRole("treeitem", { name: "deploy, project" }));
     expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "project", id: "deploy" });
-    fireEvent.click(itemRow("factory"));
+    fireEvent.click(itemRow("factory, Working"));
     expect(h.onOpen).toHaveBeenCalledWith(expect.objectContaining({ type: "session", key: "t:computer:main:tws_f:t1" }));
   });
 
