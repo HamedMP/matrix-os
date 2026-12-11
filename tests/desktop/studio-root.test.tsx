@@ -228,6 +228,57 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); notice.mockRestore(); }
   });
 
+  it("ignores a picker reply after selecting the same owner Space on another computer", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    operator.mockClear();
+    const deviceId = "00000000-0000-4000-8000-000000000001";
+    const space = { id: "fe34e9de-c642-4d97-a30b-12075d85f104", name: "Shared release", revision: 1, color: null,
+      placement: { kind: "all" }, linkedProject: null, pinned: false, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const createdAtMs = 1712345678900;
+    const terminal = (id: string) => ({ id, title: "Release terminal", terminalName: "Release terminal", createdAtMs,
+      status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false });
+    const members = [null, "ci"].map((sshHost) => ({ spaceId: space.id, present: true, item: {
+      kind: "native-terminal", computer: { kind: "native", deviceId, sshHost }, address: sshHost ? `${sshHost}/t7` : "t7", createdAtMs,
+    } }));
+    const picked = Promise.withResolvers<{ status: "selected"; path: string }>();
+    operator.mockImplementation(async (method, args) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [terminal("t7"), terminal("ci/t7")] } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+      if (method === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
+      if (method === "studio:pick-local-project-folder") return picked.promise as never;
+      return before(method, args);
+    });
+    const post = vi.fn(async (path: string) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [space] } };
+      if (path === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: members } };
+      return { ok: false };
+    });
+    const api = { baseUrl: "https://fixture.invalid", get: vi.fn(async () => ({})), post, forRuntime: () => api, forSession: () => api };
+    useConnection.setState({ status: "signed-in", userId: "owner", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 7, api: api as never });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = sidebarScopes();
+      const branch = async (label: string) => {
+        fireEvent.click(await scopes.findByRole("button", { name: `Expand ${label}`, exact: true }));
+        return within(scopes.getByRole("button", { name: label, exact: true }).closest("li")!);
+      };
+      const local = await branch("This computer");
+      const remote = await branch("ci");
+      fireEvent.click(await local.findByRole("button", { name: space.name, exact: true }));
+      const projectSection = within(scopes.getByRole("region", { name: "Projects" }));
+      fireEvent.click(projectSection.getAllByRole("button", { name: "Open folder…" })[0]!);
+      expect(operator).toHaveBeenCalledWith("studio:pick-local-project-folder", {});
+      fireEvent.click(await remote.findByRole("button", { name: space.name, exact: true }));
+      await act(async () => { picked.resolve({ status: "selected", path: "projects/late" }); });
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-opened", expect.anything());
+    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
+  });
+
   it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
     const { useStudioMainTerminal } = await import("@desktop/renderer/src/features/studio/studio-main-terminal");
     const { useStudioPaneTrees } = await import("@desktop/renderer/src/stores/studio/studio-pane-trees");

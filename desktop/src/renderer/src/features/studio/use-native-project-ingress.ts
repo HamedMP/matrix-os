@@ -34,7 +34,7 @@ export function useNativeProjectIngress({ deviceId, computerName, scopeKey, sele
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
   const pending = useRef(false);
-  const view = useRef<{ scopeKey: string; foreground: Foreground } | null>(null);
+  const view = useRef<{ scopeKey: string; selectedComputerId: string; foreground: Foreground } | null>(null);
 
   useLayoutEffect(() => {
     if (!deviceId) return;
@@ -43,9 +43,9 @@ export function useNativeProjectIngress({ deviceId, computerName, scopeKey, sele
     return () => controller.abort();
   }, [deviceId, authGeneration]);
   useLayoutEffect(() => {
-    view.current = { scopeKey, foreground };
+    view.current = { scopeKey, selectedComputerId, foreground };
     return () => { view.current = null; };
-  }, [scopeKey, foreground]);
+  }, [scopeKey, selectedComputerId, foreground]);
 
   const binding = authority?.deviceId === deviceId && authority?.authGeneration === authGeneration ? authority : undefined;
   // Re-read the visible Project after the producer acknowledges the first open.
@@ -78,7 +78,7 @@ export function useNativeProjectIngress({ deviceId, computerName, scopeKey, sele
     const origin = view.current;
     const focusedPane = readFocusedPane?.();
     const authorityCurrent = () => !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration;
-    const current = () => authorityCurrent() && view.current === origin && origin?.scopeKey === scopeKey
+    const current = () => authorityCurrent() && view.current === origin && origin?.scopeKey === scopeKey && origin.selectedComputerId === selectedComputerId
       && origin.foreground === foreground && (!readForeground || readForeground() === foreground)
       && readFocusedPane?.() === focusedPane;
     if (pending.current || !current()) return;
