@@ -1,5 +1,9 @@
 import { z } from "zod/v4";
 import {
+  MatrixEventIdSchema as BridgeMatrixEventIdSchema,
+  MatrixRoomIdSchema as BridgeMatrixRoomIdSchema,
+} from "@matrix-os/contracts/messaging-bridge";
+import {
   MESSAGING_IDEMPOTENCY_RETENTION_MS,
   MESSAGING_MEDIA_CAPS,
   MESSAGING_QUEUE_CAPS,
@@ -15,14 +19,14 @@ export const MessagingNetworkSlugSchema = z.enum(["telegram", "whatsapp", "linke
 export type MessagingNetworkSlug = z.infer<typeof MessagingNetworkSlugSchema>;
 
 export const MessagingAccountIdSchema = z.string().trim().regex(/^acct_[A-Za-z0-9_-]{12,96}$/);
-export const MessagingSetupIdSchema = z.string().trim().regex(/^setup_[A-Za-z0-9_-]{12,96}$/);
 export const MessagingConversationIdSchema = z.string().trim().regex(/^conv_[A-Za-z0-9_-]{12,96}$/);
 export const MessagingMappingIdSchema = z.string().trim().regex(/^map_[A-Za-z0-9_-]{12,96}$/);
 export const MessagingEventIdSchema = z.string().trim().min(1).max(512);
 export const MessagingReplyIdSchema = z.string().trim().regex(/^reply_[A-Za-z0-9_-]{12,96}$/);
 export const HermesWorkItemIdSchema = z.string().trim().regex(/^work_[A-Za-z0-9_-]{12,96}$/);
-export const MatrixRoomIdSchema = z.string().trim().regex(/^![A-Za-z0-9_-]+:[A-Za-z0-9.-]+$/);
-export const MatrixEventIdSchema = z.string().trim().regex(/^\$[A-Za-z0-9_./=+-]+:[A-Za-z0-9.-]+$/);
+// Shared with the bridge: room versions 3+ / 12+ mint event and room ids without a `:server` part.
+export const MatrixRoomIdSchema = z.string().trim().pipe(BridgeMatrixRoomIdSchema);
+export const MatrixEventIdSchema = z.string().trim().pipe(BridgeMatrixEventIdSchema);
 export const MatrixUserIdSchema = z.string().trim().regex(/^@[A-Za-z0-9_.=/-]+:[A-Za-z0-9.-]+$/);
 export const CursorSchema = z.string().trim().min(1).max(256);
 export const ClientTxnIdSchema = z.string().trim().min(1).max(128);
@@ -131,24 +135,6 @@ export const MessagingAccountSchema = z.object({
 });
 export type MessagingAccount = z.infer<typeof MessagingAccountSchema>;
 
-export const SetupSessionStatusSchema = z.enum(["pending", "complete", "expired", "cancelled"]);
-export type SetupSessionStatus = z.infer<typeof SetupSessionStatusSchema>;
-
-export const SetupSessionSchema = z.object({
-  id: MessagingSetupIdSchema,
-  ownerId: z.string().trim().min(1).max(256),
-  networkSlug: MessagingNetworkSlugSchema,
-  accountId: MessagingAccountIdSchema.optional(),
-  status: SetupSessionStatusSchema,
-  setupUrl: z.string().url().optional(),
-  qrCode: z.string().trim().min(1).max(8192).optional(),
-  pairingCode: z.string().trim().min(1).max(128).optional(),
-  expiresAt: z.string().datetime(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-});
-export type SetupSession = z.infer<typeof SetupSessionSchema>;
-
 export const MatrixConversationSchema = z.object({
   id: MessagingConversationIdSchema,
   ownerId: z.string().trim().min(1).max(256),
@@ -212,7 +198,7 @@ export const OutgoingReplySchema = z.object({
   permissionRevision: z.number().int().min(1),
   clientTxnId: ClientTxnIdSchema,
   matrixEventId: MatrixEventIdSchema.optional(),
-  failureCode: z.enum(["permission_denied", "send_failed", "stale_room_mapping"]).optional(),
+  failureCode: z.enum(["permission_denied", "send_failed", "stale_room_mapping", "interrupted"]).optional(),
   cancelReason: z.enum(["user_cancelled", "permission_revoked", "send_failed", "stale_room_mapping"]).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -299,7 +285,8 @@ export const DraftsQuerySchema = z.object({
 });
 
 export const ApproveDraftRequestSchema = z.object({
-  baseStatus: z.literal("approval_required"),
+  /** `failed` retries an approved reply that could not be delivered; it is sent under the same reply id. */
+  baseStatus: z.enum(["approval_required", "failed"]),
 });
 export type ApproveDraftRequest = z.infer<typeof ApproveDraftRequestSchema>;
 
@@ -327,22 +314,6 @@ export const RecoveryRequestSchema = z.object({
   action: z.enum(["recheck", "restart_bridge", "relink"]),
 });
 export type RecoveryRequest = z.infer<typeof RecoveryRequestSchema>;
-
-export const AccountSetupRequestSchema = z.object({
-  networkSlug: MessagingNetworkSlugSchema,
-});
-export type AccountSetupRequest = z.infer<typeof AccountSetupRequestSchema>;
-
-export const CompleteSetupRequestSchema = z.object({
-  externalAccountId: z.string().trim().min(1).max(256).optional(),
-  displayName: z.string().trim().min(1).max(160).optional(),
-});
-export type CompleteSetupRequest = z.infer<typeof CompleteSetupRequestSchema>;
-
-export const DisconnectAccountRequestSchema = z.object({
-  retention: z.enum(["keep_history", "delete_local_mapping"]).default("keep_history"),
-}).default({ retention: "keep_history" });
-export type DisconnectAccountRequest = z.infer<typeof DisconnectAccountRequestSchema>;
 
 export const MessagingLimitsSchema = z.object({
   setupSessionTtlMs: z.literal(MESSAGING_SETUP_SESSION_TTL_MS),

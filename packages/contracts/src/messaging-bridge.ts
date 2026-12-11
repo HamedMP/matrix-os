@@ -197,6 +197,8 @@ export const MessagingBridgeStatusSchema = z
         z
           .object({
             network: MessagingBridgeNetworkSchema,
+            /** This provider's bridge answered; absent from older gateways. */
+            availability: z.enum(["ready", "unavailable"]).optional(),
             accounts: z
               .array(
                 z
