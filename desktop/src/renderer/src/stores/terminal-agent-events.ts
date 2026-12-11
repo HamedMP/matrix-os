@@ -29,7 +29,7 @@ export function desktopTerminalFolderFor(
 
 /** Same origin and runtime selection as the kernel `/ws` socket. */
 export function buildTerminalEventsWsUrl(baseUrl: string, runtimeSlot: string): string {
-  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr`;
+  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr&rowAction=live`;
   return runtimeSlot === "primary" ? url : `${url}&runtime=${encodeURIComponent(runtimeSlot)}`;
 }
 

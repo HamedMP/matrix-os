@@ -102,6 +102,7 @@ export interface TerminalEventSubscriber {
   visible?(ref: TerminalRef): boolean;
   includeCwd?: boolean;
   includeSidebar?: boolean;
+  includeRowAction?: boolean;
   includeNodeReports?: boolean;
   /** Private owner WebSocket only. Preview and API subscribers receive no presence. */
   includeTeam?: boolean;
@@ -212,12 +213,14 @@ function projectTab(tab: TerminalTabFacts, subscriber: TerminalEventSubscriber):
 }
 
 function visibleSidebarFacts(facts: TerminalSidebarFacts, subscriber: TerminalEventSubscriber): TerminalSidebarFacts {
-  if (!facts.parent || !subscriber.visible) return facts;
-  const [workspaceId, tabId] = facts.parent.key.split(":");
-  if (workspaceId && tabId && subscriber.visible({ workspaceId, tabId })) return facts;
-  const { parent, ...visible } = facts;
-  void parent;
-  return visible;
+  const { parent, currentAction, ...base } = facts;
+  const [workspaceId, tabId] = parent?.key.split(":") ?? [];
+  const showParent = parent && (!subscriber.visible || (workspaceId && tabId && subscriber.visible({ workspaceId, tabId })));
+  return {
+    ...base,
+    ...(showParent ? { parent } : {}),
+    ...(subscriber.includeRowAction && currentAction ? { currentAction } : {}),
+  };
 }
 
 /** Most attention entries sent: as many tabs as a client keeps (live tabs plus finished history). */

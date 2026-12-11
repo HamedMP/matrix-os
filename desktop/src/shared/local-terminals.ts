@@ -2,7 +2,7 @@
 // The renderer names terminals and sends keystrokes; it never sees the
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
-import { HerdrImportTerminalSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { HerdrImportTerminalSchema, TerminalCurrentActionSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
@@ -132,6 +132,7 @@ export const LocalTerminalFactSchema = z.strictObject({
   space: HerdrImportTerminalSchema.shape.space.unwrap().optional(),
   tab: HerdrImportTerminalSchema.shape.tab.unwrap().optional(),
   agentSessionTitle: z.string().min(1).max(120).optional(),
+  currentAction: TerminalCurrentActionSchema.optional(),
   /** Latest observed foreground. Null clears any legacy agent or program fallback. */
   foreground: z.strictObject({ name: z.string().min(1).max(64), agent: z.string().min(1).max(32).optional() }).nullable().optional(),
   status: LocalTerminalStatusSchema.nullable(),
