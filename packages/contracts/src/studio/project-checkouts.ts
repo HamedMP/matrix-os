@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StudioComputerIdSchema } from "#studio/computer-id";
+import { StudioComputerIdSchema, type StudioComputerId } from "#studio/computer-id";
 import { isHomeRelativeFolderPath } from "#studio/tab-ref";
 
 // The full ID must fit the unmodified Studio tab instance and Project ref.
