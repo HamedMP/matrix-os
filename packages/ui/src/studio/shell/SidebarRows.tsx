@@ -7,7 +7,7 @@ import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, 
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerColor, ComputerIdentity } from "../computers/computer-identity.js";
-import type { SidebarCurrentAction, SidebarGroupKind } from "../model/session-tree.js";
+import type { SidebarCurrentAction, SidebarGroupKind, TreeSession } from "../model/session-tree.js";
 import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { statusLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
@@ -290,6 +290,7 @@ export interface SessionRowProps extends RowBase {
   process?: string | null;
   agentSessionTitle?: string | null;
   currentAction?: SidebarCurrentAction | null;
+  git?: TreeSession["git"];
   /** Grey text after the title ("· matrix-os", "subagent", "· 3 panes"); wins over the process name. */
   sub?: string;
   /** Split terminal (columns icon) or one of its panes (square icon). */
@@ -396,7 +397,7 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  */
 export function SessionRow({
   title, kind, status, meta, indent = 14, dim, compact, icon, editing, onRenameCommit, onRenameCancel,
-  agent, process, agentSessionTitle, currentAction, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
+  agent, process, agentSessionTitle, currentAction, git, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
   const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : compact ? STUDIO_KIND_ICONS.terminal
@@ -405,7 +406,10 @@ export function SessionRow({
   const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
   const action = currentAction && (status === "working" || status === "needs-you") ? currentAction.text : undefined;
   const topic = agentSessionTitle === title ? undefined : agentSessionTitle;
-  const detail = [topic, action].filter(Boolean).join(" · ");
+  const checkout = git?.checkout;
+  const worktree = checkout && checkout.root !== checkout.repositoryRoot ? checkout.root.split("/").at(-1) : undefined;
+  const branch = git?.branch ?? (checkout ? "Detached HEAD" : undefined);
+  const detail = [topic, action, worktree === branch ? undefined : worktree, branch].filter(Boolean).join(" · ");
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
   const label = [
     title, detail, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,

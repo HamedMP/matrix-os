@@ -2,6 +2,7 @@ import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import type { ComputerColor } from "../computers/computer-identity.js";
+import type { SidebarGitProvenance } from "./sidebar-pr-facts.js";
 import type { SidebarStatusShelf } from "./sidebar-shelves.js";
 
 /** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
@@ -26,6 +27,7 @@ export interface TreeSession {
   process?: string | null;
   agentSessionTitle?: string | null;
   currentAction?: SidebarCurrentAction | null;
+  git?: SidebarGitProvenance | null;
 }
 
 export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
@@ -56,7 +58,7 @@ export interface TreeComputer {
   projects: readonly TreeProject[];
 }
 
-export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null }
+export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null; git?: SidebarGitProvenance | null }
 
 /** Where a space comes from (sidebar option A): a user space, an adopted Herdr space or a repo-bound project. */
 export type SidebarSpaceKind = "user" | "herdr" | "project";

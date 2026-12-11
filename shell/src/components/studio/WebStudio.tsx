@@ -242,7 +242,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).
-  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, COMPUTER_ID);
+  const prCacheScope = JSON.stringify([startup.cacheScope?.userId ?? null, startup.sessionId ?? null, getGatewayUrl(),
+    terminalBinding?.gatewayUrl ?? null, terminalBinding?.generation ?? null]);
+  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, bindingRequired && !terminalBinding ? null : COMPUTER_ID, prCacheScope);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(prSidebarSources);
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).

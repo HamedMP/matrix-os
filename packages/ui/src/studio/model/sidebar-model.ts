@@ -40,7 +40,7 @@ export const sidebarComputerKey = (computerId: string) => `c:${computerId}`;
 /** Bounds on chats read per build (the hosts already page; this only stops a runaway list). */
 const MAX_CHATS = 5_000;
 
-export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTab" | "agentSessionTitle" | "foregroundAgent" | "currentAction"> {
+export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTab" | "agentSessionTitle" | "foregroundAgent" | "currentAction" | "git"> {
   /** Canonical `workspaceId:tabId` (Electron This Mac/SSH: the local address). */
   id: string;
   title: string;

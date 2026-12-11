@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, StudioSidebar, type SidebarChatSource, type SidebarComputerSource, type SidebarConfig, type SidebarGroupBy, type TreeComputer,
+  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, StudioSidebar, withSidebarPrFacts, type SidebarChatSource, type SidebarComputerSource, type SidebarConfig, type SidebarGroupBy, type TreeComputer,
 } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
@@ -107,6 +107,19 @@ describe("item rows (Figma 97.2)", () => {
     expect(terminal).not.toHaveTextContent("5m");
     expect(chat).not.toHaveTextContent("19h");
     expect(row(/^idle/).querySelector(".st-row-detail")).toBeNull();
+  });
+
+  it("shows a verified linked checkout and branch even without a PR, without borrowing project provenance", () => {
+    const terminal = { ...MAIN.terminals[0]!, id: "w:linked", title: "Worktree shell", cwd: "projects/repo-fix/src", status: "idle" as const };
+    const computer = { ...MAIN, terminals: [terminal] };
+    const checkout = { root: "projects/repo-fix", repositoryRoot: "projects/repo", head: "a".repeat(40), githubRepository: "example/repo" };
+    const sources = withSidebarPrFacts({ computers: [computer], chats: CHATS, now: NOW }, computer.id,
+      new Map([["projects/repo-fix/src", { branch: "fix/scroll", checkout, pr: null }]]));
+    renderSidebar({ computer: sources.computers[0], chats: sources.chats });
+    const linked = row(/^Worktree shell/);
+    expect(linked.querySelector(".st-row-detail")).toHaveTextContent("repo-fix · fix/scroll");
+    expect(linked).not.toHaveAccessibleName(/in review/);
+    expect(row(/^Plan launch week/).querySelector(".st-row-detail")).toBeNull();
   });
 
   it("lead with the kind or agent icon, show no age or status words, and end with the status mark", () => {
