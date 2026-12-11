@@ -3,12 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { createGatewayFolderBrowser, type GatewayFolderOpenResult } from "@matrix-os/client";
 import type { MatrixComputer } from "@matrix-os/contracts";
-import { displayComputerName, isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { displayComputerName, isHomeRelativeFolderPath, StudioComputerIdSchema, StudioProjectCheckoutError, type StudioComputerId } from "@matrix-os/contracts/studio";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { registerStudioCommand, studioHost, useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserComputer,
   type StudioFolderBrowserHost, type TreeComputer } from "@matrix-os/ui/studio";
 import { useWebHostedComputerBindingFactory } from "@/components/settings/sections/WebComputerBindingProvider";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { readWebHostedProject } from "./web-hosted-project-readback";
 
 type HostedBindingFactory = NonNullable<ReturnType<typeof useWebHostedComputerBindingFactory>>;
 type ComputerCandidate = Pick<TreeComputer, "id" | "label" | "connection">;
@@ -101,6 +102,16 @@ function lazyFolderBinding({ computerId, ownerId, factory, dialog, key, onProjec
       const result = await target.client.openFolder({ computerId, path }, lifetime);
       if (!target.isCurrent()) return { status: "error", code: "target_changed" };
       if (result.status === "error") return result;
+      try {
+        await readWebHostedProject(target.binding, result, lifetime);
+      } catch (error: unknown) {
+        if (!target.isCurrent() || (error instanceof StudioProjectCheckoutError && error.code === "wrong_target")) {
+          return { status: "error", code: "target_changed" };
+        }
+        console.warn("[studio] Project checkout confirmation failed:", error instanceof Error ? error.name : "UnknownError");
+        return { status: "error", code: "register_failed" };
+      }
+      if (!target.isCurrent()) return { status: "error", code: "target_changed" };
       onProjectOpened(result, target.binding);
       return { status: "opened" };
     },

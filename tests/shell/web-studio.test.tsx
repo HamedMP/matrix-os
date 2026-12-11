@@ -202,7 +202,7 @@ describe("Web Studio", () => {
     }
   });
 
-  it.each(["accepted", "dismissed", "retargeted", "replaced"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
+  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
     const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
     const { MatrixComputerSchema, parseChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
@@ -240,12 +240,12 @@ describe("Web Studio", () => {
         return Response.json({ project: {
           projectId: receipt.projectId, name: "Verified release", homeComputerId: null, homeState: "unset",
           targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
-          checkouts: [{ ...checkout, path: receipt.path, runtimeProjectId: receipt.projectId,
+          checkouts: [{ ...checkout, path: outcome === "changed catalog" ? "replacement" : receipt.path, runtimeProjectId: receipt.projectId,
             git: { branch: "release", ahead: null, behind: null, status: "clean" } }],
         } });
       }
       if (url.pathname === mainRoute + "/api/projects/release/files-location") {
-        if (outcome === "accepted") return Response.json({ path: receipt.path });
+        if (outcome === "accepted" || outcome === "changed catalog") return Response.json({ path: receipt.path });
         return new Response(new ReadableStream({ start(controller) {
           releaseReadback = () => {
             controller.enqueue(new TextEncoder().encode(JSON.stringify({ path: receipt.path })));
@@ -275,14 +275,19 @@ describe("Web Studio", () => {
       expect(firstFolder).toBeVisible();
       fireEvent.click(firstFolder);
       expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/projects/folder-open"))).toBe(false);
-      if (outcome === "replaced") {
+      if (outcome === "replaced" || outcome === "replaced after dispatch") {
         const path = dialog.getByRole("textbox", { name: "Folder path" });
         fireEvent.change(path, { target: { value: `~/${privateFolder}` } });
         fireEvent.click(dialog.getByRole("button", { name: "Go", exact: true }));
         await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(String(url), root).searchParams.get("path") === privateFolder)).toBe(true));
         await dialog.findByRole("option", { name: privateFolder });
-        mainMachine = "replacement-machine";
+        if (outcome === "replaced") mainMachine = "replacement-machine";
         fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+        if (outcome === "replaced after dispatch") {
+          await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
+          mainMachine = "replacement-machine";
+          await act(async () => { releaseReadback?.(); });
+        }
         expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
         expect(dialog.queryByRole("option", { name: privateFolder })).toBeNull();
         fireEvent.click(dialog.getByRole("button", { name: "Choose computer", exact: true }));
@@ -294,12 +299,21 @@ describe("Web Studio", () => {
         expect(parseChatExpectedTargetHeader(new Headers(lastList?.[1]?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
           status: "present", target: { ownerId: "user_web", machineId: "replacement-machine", runtimeSlot: "primary" },
         });
-        expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/projects/folder-open"))).toBe(false);
+        const writes = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/api/projects/folder-open"));
+        expect(writes).toHaveLength(outcome === "replaced" ? 0 : 1);
+        for (const [, init] of writes) {
+          expect(parseChatExpectedTargetHeader(new Headers(init?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
+            status: "present", target: { ownerId: "user_web", machineId: "main-machine", runtimeSlot: "primary" },
+          });
+        }
         expect(useWindowManager.getState().windows).toHaveLength(0);
         return;
       }
       fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
-      if (outcome !== "accepted") {
+      if (outcome === "changed catalog") {
+        expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
+        expect(useWindowManager.getState().windows).toHaveLength(0);
+      } else if (outcome !== "accepted") {
         await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
         if (outcome === "dismissed") fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
         else {
@@ -330,11 +344,12 @@ describe("Web Studio", () => {
         url.searchParams.get("view") === "folders" || /\/(folder-open|files-location|studio-checkout)$/.test(url.pathname));
       expect(operations.map(({ url }) => url.pathname)).toEqual([
         mainRoute + "/api/files/list", mainRoute + "/api/projects/folder-open", mainRoute + "/api/projects/release/files-location",
-        ...(outcome === "accepted" ? [mainRoute + "/api/projects/proj_release/studio-checkout", mainRoute + "/api/projects/proj_release/studio-checkout"] : []),
+        ...Array.from({ length: outcome === "accepted" ? 3 : outcome === "changed catalog" ? 1 : 0 },
+          () => mainRoute + "/api/projects/proj_release/studio-checkout"),
       ]);
       expect(operations[0]?.url.searchParams.get("computerId")).toBe("computer:primary");
       expect(JSON.parse(String(operations[1]?.init?.body))).toEqual({ path: privateFolder });
-      if (outcome !== "accepted") expect(operations[2]?.init?.signal?.aborted).toBe(true);
+      if (outcome === "dismissed" || outcome === "retargeted") expect(operations[2]?.init?.signal?.aborted).toBe(true);
       for (const { init } of operations) {
         expect(init?.credentials).toBe("omit");
         expect(parseChatExpectedTargetHeader(new Headers(init?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
@@ -342,7 +357,7 @@ describe("Web Studio", () => {
         });
       }
       expect(window.location.search).toBe("?runtime=staging");
-      expect(screen.queryByRole("dialog", { name: "Open folder", exact: true })).not.toBeInTheDocument();
+      if (outcome !== "changed catalog") expect(screen.queryByRole("dialog", { name: "Open folder", exact: true })).not.toBeInTheDocument();
     } finally {
       view.unmount();
       inventory.mockRestore();
