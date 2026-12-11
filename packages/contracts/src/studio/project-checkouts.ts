@@ -2,7 +2,8 @@ import { z } from "zod/v4";
 import { StudioComputerIdSchema } from "#studio/computer-id";
 import { isHomeRelativeFolderPath } from "#studio/tab-ref";
 
-export const StudioProjectIdSchema = z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/);
+// The full ID must fit the unmodified Studio tab instance and Project ref.
+export const StudioProjectIdSchema = z.string().regex(/^proj_[A-Za-z0-9_-]{1,123}$/);
 export const StudioCheckoutIdSchema = z.string().regex(/^checkout_[A-Za-z0-9_-]{1,128}$/);
 export type StudioProjectId = z.infer<typeof StudioProjectIdSchema>;
 export type StudioCheckoutId = z.infer<typeof StudioCheckoutIdSchema>;
@@ -27,7 +28,7 @@ export type StudioCheckoutRef = z.infer<typeof StudioCheckoutRefSchema>;
 
 export const StudioResolvedProjectCheckoutSchema = StudioCheckoutRefSchema.extend({
   path: CanonicalPath,
-  runtimeProjectId: StudioProjectIdSchema.optional(),
+  runtimeProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/).optional(),
 }).refine((ref) => CheckoutLocation.safeParse({ computerId: ref.computerId, path: ref.path }).success);
 export type StudioResolvedProjectCheckout = z.infer<typeof StudioResolvedProjectCheckoutSchema>;
 
