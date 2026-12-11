@@ -147,6 +147,18 @@ const terminalSidebarRow = (ref: string) => {
 };
 
 describe("Web Studio", () => {
+  it("reopens an unassigned terminal through the upper computer without selecting that computer", () => {
+    openWebTerminalRef.mockClear();
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+
+    const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+    const all = upper.getByRole("button", { name: "All" });
+    fireEvent.click(upper.getByRole("button", { name: "api", exact: true }));
+    expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith("tws_a:tt_api");
+    expect(all).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("filters the lower V1 pane from the upper scope tree without creating a tab", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);

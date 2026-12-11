@@ -12,6 +12,36 @@ import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar"
 
 afterEach(cleanup);
 
+it("discloses a Space's named tab and opens its exact terminal without changing the scope", () => {
+  const computer = { id: "ssh:ci", label: "CI", kind: "ssh", connection: "connected", projects: [], terminals: [
+    { id: "ci/t7", title: "Home", status: "idle", workspaceTab: { workspaceId: "build", workspaceName: "Build", tabId: "test", tabName: "Unit tests" } },
+  ] } as const;
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, STUDIO_SIDEBAR_ALL);
+  const onSelect = vi.fn();
+  const onOpen = vi.fn();
+  const onOpenTerminalInTab = vi.fn();
+  render(<StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={onOpen}
+    onOpenTerminalInTab={onOpenTerminalInTab} search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
+    v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect }} />);
+
+  const scopes = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+  const space = scopes.getByRole("button", { name: "Build" });
+  expect(scopes.queryByRole("button", { name: /Unit tests/ })).toBeNull();
+  space.focus();
+  fireEvent.keyDown(space, { key: "ArrowRight" });
+  fireEvent.keyDown(space, { key: "ArrowRight" });
+  const tab = scopes.getByRole("button", { name: /Unit tests/ });
+  expect(tab).toHaveFocus();
+  fireEvent.click(tab);
+  expect(onOpenTerminalInTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "session", computerId: "ssh:ci",
+    session: expect.objectContaining({ id: "ci/t7", title: "Unit tests" }),
+  }));
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.keyDown(tab, { key: "ArrowLeft" });
+  expect(space).toHaveFocus();
+});
+
 it("uses separate scope actions and keeps keyboard focus through collapse and resize", () => {
   const local = { id: "local", label: "Laptop", kind: "local", connection: "connected", projects: [] } as const;
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
