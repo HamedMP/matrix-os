@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectCheckoutError, type StudioCheckoutRef, type StudioProjectHome } from "@matrix-os/contracts/studio";
 import type { StudioProjectPageHost } from "@matrix-os/ui/studio";
+import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
+import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 
 type Project = { projectId: string; title: string };
@@ -14,12 +16,19 @@ interface Options {
   localScope?: string;
   foreground: Foreground;
   readForeground?(): Foreground;
+  readFocusedPane?(): string | null;
   openProject(project: Project): boolean;
   onAcceptedHome(checkout: StudioCheckoutRef, home: StudioProjectHome): Promise<void>;
 }
 
+export function projectFocusedPane(tabId: string | null | undefined): string | null {
+  const tree = tabId ? useStudioPaneTrees.getState().trees[tabId]?.tab : undefined;
+  const pane = tree && leaves(tree.root).find(({ id }) => id === tree.focus);
+  return pane ? JSON.stringify([pane.id, pane.terminal]) : null;
+}
+
 /** A local picker and Project catalog owned by the current installation profile. */
-export function useNativeProjectIngress({ deviceId, computerName, localScope, foreground, readForeground, openProject, onAcceptedHome }: Options) {
+export function useNativeProjectIngress({ deviceId, computerName, localScope, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -65,9 +74,11 @@ export function useNativeProjectIngress({ deviceId, computerName, localScope, fo
   const catalog = host.catalog;
   const pick = !binding || !catalog || !localScope ? undefined : () => {
     const origin = view.current;
+    const focusedPane = readFocusedPane?.();
     const authorityCurrent = () => !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration;
     const current = () => authorityCurrent() && view.current === origin && origin?.localScope === localScope
-      && origin.foreground === foreground && (!readForeground || readForeground() === foreground);
+      && origin.foreground === foreground && (!readForeground || readForeground() === foreground)
+      && readFocusedPane?.() === focusedPane;
     if (pending.current || !current()) return;
     pending.current = true;
     void (async () => {

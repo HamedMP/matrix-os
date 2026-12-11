@@ -51,7 +51,7 @@ import { presenceBadge, presenceStale, terminalPresence } from "./terminal-prese
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
-import { useNativeProjectIngress } from "./use-native-project-ingress";
+import { projectFocusedPane, useNativeProjectIngress } from "./use-native-project-ingress";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
@@ -103,6 +103,10 @@ const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id)
 function readProjectForeground() {
   const id = useTabs.getState().activeTabId;
   return activeStudioMainTerminal(useStudioMainTerminal.getState().selection, id) ?? id;
+}
+function readProjectFocusedPane() {
+  const foreground = readProjectForeground();
+  return projectFocusedPane(typeof foreground === "string" ? foreground : foreground?.tab.id);
 }
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
 const desktopRailClient = (): RailSdkClient | null => {
@@ -616,7 +620,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
     localScope: sidebarScope.kind === "computer" && sidebarScope.id === STUDIO_LOCAL_COMPUTER_ID ? sidebarScope.id : undefined,
-    foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, openProject: openNativeProject,
+    foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
   const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined, [nativeProjects.projects]);

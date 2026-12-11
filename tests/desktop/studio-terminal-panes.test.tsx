@@ -136,6 +136,57 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("keeps pointer focus on the sibling when a deferred Project checkout read returns", async () => {
+    flags.terminalLooks = true;
+    const previousConnection = useConnection.getState();
+    const origin = "local:t71";
+    const sibling = "local:t72";
+    const anchor = { ...tab(origin, "picker-split"), title: "First pane", closable: true };
+    const first = singlePaneTab(origin, () => crypto.randomUUID());
+    const split = splitPane(first, first.focus, "right", sibling, () => crypto.randomUUID())!;
+    useTabs.setState({ tabs: [anchor], activeTabId: anchor.id });
+    useStudioPaneTrees.getState().save(anchor.id, { origin, tab: { ...split, focus: first.focus } });
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary", api: null });
+    const read = Promise.withResolvers<unknown>();
+    const checkout = { projectId: "proj_delayed", checkoutId: "checkout_delayed", computerId: "local" };
+    const path = "/home/fixture/projects/delayed";
+    const terminal = (id: string, title: string) => ({ id, title, terminalName: title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false });
+    vi.mocked(invoke).mockImplementation(async (method) => {
+      switch (method) {
+        case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
+        case "local-terminal:watch": return { status: "ready", terminals: [terminal("t71", "First pane"), terminal("t72", "Second pane")] } as never;
+        case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } } as never;
+        case "studio:pick-local-project-folder": return { status: "selected", path: "projects/delayed" } as never;
+        case "studio:project-checkout-resolve": return { status: "ok", result: { ...checkout, path } } as never;
+        case "studio:project-checkout-read": return read.promise as never;
+        default: return { value: null } as never;
+      }
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+      fireEvent.click(await scopes.findByRole("button", { name: "This computer", exact: true }));
+      const projects = within(scopes.getByRole("region", { name: "Projects" }));
+      const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
+      await waitFor(() => expect(picker).toBeEnabled());
+      expect(focusedSession()).toBe(origin);
+      fireEvent.click(picker);
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: checkout.projectId }));
+      const attachment = within(paneOf(sibling)).getByTestId("terminal");
+      fireEvent.pointerDown(attachment);
+      expect(focusedSession()).toBe(sibling);
+      expect(useTabs.getState().activeTabId).toBe(anchor.id);
+      await act(async () => { read.resolve({ status: "ok", result: { projectId: checkout.projectId, name: "Late Project", homeComputerId: null, homeState: "unset",
+        checkouts: [{ ...checkout, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+        targets: [{ computerId: "local", state: { status: "ready", checkouts: [checkout] } }],
+      } }); });
+      expect(invoke).not.toHaveBeenCalledWith("studio:project-checkout-opened", checkout);
+      expect(useTabs.getState().activeTabId).toBe(anchor.id);
+      expect(focusedSession()).toBe(sibling);
+      expect(within(paneOf(sibling)).getByTestId("terminal")).toBe(attachment);
+    } finally { view.unmount(); useConnection.setState(previousConnection); }
+  });
+
   it("uses the exact canonical pane ID when a mounted terminal has no display facts", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("div")} />);
     expect(screen.getByRole("button", { name: `Find in ${ORIGIN}` })).toBeVisible();

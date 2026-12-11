@@ -14,7 +14,7 @@ import {
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
-import { useNativeProjectIngress } from "../studio/use-native-project-ingress";
+import { projectFocusedPane, useNativeProjectIngress } from "../studio/use-native-project-ingress";
 import { useStudioDeviceId } from "../studio/use-studio-device-id";
 import { invoke } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
@@ -188,7 +188,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined;
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: computers[0]?.label ?? "This computer",
     localScope: activeScope.kind === "computer" && activeScope.id === "local" ? activeScope.id : undefined,
-    foreground: projectActive ? projectTab?.id ?? null : activeId, openProject, onAcceptedHome: nativeProjects.onAcceptedHome });
+    foreground: projectActive ? projectTab?.id ?? null : activeId,
+    readFocusedPane: () => !projectActive && activeId ? projectFocusedPane(signedOutPaneTabId(activeId)) : null,
+    openProject, onAcceptedHome: nativeProjects.onAcceptedHome });
   const closeConfirmId = `signed-out-end:${mountId}`;
   const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe, projectActive ? closeProject : undefined);
   const endRow = (address: string) => {
