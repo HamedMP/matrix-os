@@ -2,7 +2,7 @@ import type { z } from "zod/v4";
 import type { RoutineCliEnvelope, RoutineCliOperation } from "@matrix-os/contracts/routine-cli";
 import type { LinuxProcessIdentity } from "../terminal/process-identity.js";
 export const TerminalProcessSchema: z.ZodType<LinuxProcessIdentity>;
-export interface TerminalNativeSessionObservation { nativeSessionId: string; cwd: string }
+export interface TerminalNativeSessionObservation { nativeSessionId: string; cwd: string; transcriptPath?: string }
 export const TerminalNativeSessionObservationSchema: z.ZodType<TerminalNativeSessionObservation>;
 export const ClaudeSessionStartRequestSchema: z.ZodType<{ type: "claude-session-start"; observation: TerminalNativeSessionObservation }>;
 export type TerminalHostFrame = { type: "host.ready"; wrapper: string; shim: string; digest: string } | { type: "host.disconnect" }

@@ -1,5 +1,7 @@
 import type { TeamTerminalOwnerEntry, TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import { currentTerminalFolder, terminalRefKey, type AgentFactsRead, type TerminalAgentStatusSource } from "./status-source.js";
+import { createNativeSidebarTopicCache, terminalSidebarFacts, type NativeSidebarTopicReader, type NativeSidebarTopicRef } from "./sidebar-facts.js";
+import type { TerminalSidebarFacts } from "@matrix-os/contracts/terminal-agent-status";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
 import type { TerminalAgentWireFacts, TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
@@ -53,10 +55,12 @@ export interface TerminalTabFacts {
    * time while the runtime cannot answer, so the dot goes stale.
    */
   agentFacts?: TerminalAgentWireFacts;
+  sidebar?: TerminalSidebarFacts;
 }
 
 export type TerminalEvent =
   | { kind: "agent"; ref: TerminalRef; facts: TerminalAgentWireFacts }
+  | { kind: "sidebar"; ref: TerminalRef; facts: TerminalSidebarFacts | null }
   | { kind: "created"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "removed"; ref: TerminalRef }
   | { kind: "finished"; ref: TerminalRef; exitCode: number | null; nodeReport?: TerminalNodeReport }
@@ -97,6 +101,7 @@ export interface TerminalEventSubscriber {
   /** Whether this subscriber may see a tab; tabs it may not see never reach it. Default: every tab. */
   visible?(ref: TerminalRef): boolean;
   includeCwd?: boolean;
+  includeSidebar?: boolean;
   includeNodeReports?: boolean;
   /** Private owner WebSocket only. Preview and API subscribers receive no presence. */
   includeTeam?: boolean;
@@ -145,13 +150,21 @@ interface Listed {
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
   status: TerminalAgentStatus; message?: string; reportedAt?: string;
-}>, agentFacts: AgentFactsRead = NO_AGENT_FACTS, parents: ReadonlyMap<string, string> = new Map()): Listed {
+}>, agentFacts: AgentFactsRead, parents: ReadonlyMap<string, string>, includeSidebar: boolean, topics: ReadonlyMap<string, string>): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
   // history is trimmed; only snapshots trim finished history.
   const ordered = workspaces.flatMap((workspace) => workspace.tabs.map((tab) => ({ workspace, tab })))
     .filter(({ tab }) => tab.accessScope === "owner");
+  const liveIncarnations = new Map<string, string>();
+  if (includeSidebar) {
+    for (const { workspace, tab } of ordered) {
+      if (tab.incarnation && (tab.status === "running" || tab.status === "idle")) {
+        liveIncarnations.set(`${workspace.id}:${tab.id}`, tab.incarnation);
+      }
+    }
+  }
   for (const { workspace, tab } of ordered) {
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const finished = tab.status === "exited" || tab.status === "failed";
@@ -165,6 +178,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
     const currentFolder = currentTerminalFolder(agentFacts, ref, tab);
+    const sidebar = includeSidebar ? terminalSidebarFacts(workspace, tab, agentFacts, liveIncarnations, topics.get(terminalRefKey(ref))) : undefined;
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
@@ -180,6 +194,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
       ...(status ? { agentStatus: status.status, ...(status.reportedAt ? { statusAt: status.reportedAt } : {}) } : {}),
       ...(status?.message ? { statusMessage: status.message } : {}),
       ...(agent ? { agentFacts: agentFacts.fresh ? { ...agent, observedAtMs: null } : agent } : {}),
+      ...(sidebar ? { sidebar } : {}),
     });
   }
   return { facts, done };
@@ -187,12 +202,22 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
 
 /** Older clients validate terminal facts strictly. Project only the fields this subscriber requested. */
 function projectTab(tab: TerminalTabFacts, subscriber: TerminalEventSubscriber): TerminalTabFacts {
-  const { currentFolder, nodeReport, ...base } = tab;
+  const { currentFolder, nodeReport, sidebar, ...base } = tab;
   return {
     ...base,
     ...(subscriber.includeCwd && currentFolder ? { currentFolder } : {}),
     ...(subscriber.includeNodeReports && nodeReport ? { nodeReport } : {}),
+    ...(subscriber.includeSidebar && sidebar ? { sidebar: visibleSidebarFacts(sidebar, subscriber) } : {}),
   };
+}
+
+function visibleSidebarFacts(facts: TerminalSidebarFacts, subscriber: TerminalEventSubscriber): TerminalSidebarFacts {
+  if (!facts.parent || !subscriber.visible) return facts;
+  const [workspaceId, tabId] = facts.parent.key.split(":");
+  if (workspaceId && tabId && subscriber.visible({ workspaceId, tabId })) return facts;
+  const { parent, ...visible } = facts;
+  void parent;
+  return visible;
 }
 
 /** Most attention entries sent: as many tabs as a client keeps (live tabs plus finished history). */
@@ -234,6 +259,9 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
       events.push({ kind: "cwd", ref: tab.ref, currentFolder: tab.currentFolder ?? null });
     }
     if (before.name !== tab.name) events.push({ kind: "title", ref: tab.ref, name: tab.name });
+    if (JSON.stringify(before.sidebar) !== JSON.stringify(tab.sidebar)) {
+      events.push({ kind: "sidebar", ref: tab.ref, facts: tab.sidebar ?? null });
+    }
     const statusChanged = before.agentStatus !== tab.agentStatus || before.statusMessage !== tab.statusMessage;
     const evidenceChanged = before.nodeReport?.incarnation !== tab.nodeReport?.incarnation
       || (tab.agentStatus && tab.agentStatus !== "working" && before.nodeReport?.reportedAt !== tab.nodeReport?.reportedAt);
@@ -278,8 +306,11 @@ export function createTerminalEventHub(options: {
   seen?: TerminalSeenStore;
   /** Child tab key → parent tab key from the agent registry, for children herdr-core has no parent for. */
   parents?: () => Promise<ReadonlyMap<string, string>>;
+  nativeTopic?: NativeSidebarTopicReader;
+  nativeTopicCandidates?: () => readonly NativeSidebarTopicRef[];
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
+  const nativeTopics = createNativeSidebarTopicCache({ read: options.nativeTopic, candidates: options.nativeTopicCandidates, now });
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   const subscribers = new Set<SubscriberState>();
   let facts: Map<string, TerminalTabFacts> | null = null;
@@ -388,7 +419,9 @@ export function createTerminalEventHub(options: {
     const listedHerdr = workspaces.filter((workspace) => workspace.scope === "herdr").map((workspace) => workspace.id);
     herdrWorkspaces = new Set([...listedHerdr, ...previousHerdr]);
     previousHerdr = new Set(listedHerdr);
-    const listed = factsFrom(workspaces, statuses, agentFacts, parents);
+    const includeSidebar = [...subscribers].some(subscriber => subscriber.includeSidebar);
+    const topics = nativeTopics.lookup(workspaces, includeSidebar);
+    const listed = factsFrom(workspaces, statuses, agentFacts, parents, includeSidebar, topics);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;
@@ -421,6 +454,14 @@ export function createTerminalEventHub(options: {
         if (frame.type === "event") {
           const { event } = frame;
           if (event.kind === "cwd" && !subscriber.includeCwd) continue;
+          if (event.kind === "sidebar") {
+            if (!subscriber.includeSidebar) continue;
+            if (!deliver(subscriber, { ...frame, event: { ...event, facts: event.facts && visibleSidebarFacts(event.facts, subscriber) } })) {
+              dead.push(subscriber);
+              break;
+            }
+            continue;
+          }
           if (event.kind === "created") {
             if (!deliver(subscriber, { ...frame, event: { ...event, tab: projectTab(event.tab, subscriber) } })) { dead.push(subscriber); break; }
             continue;
@@ -468,7 +509,12 @@ export function createTerminalEventHub(options: {
       void tick();
       return {
         touch: () => { state.lastTouched = now(); },
-        close: () => { if (subscribers.delete(state) && subscribers.size === 0) stopTimers(); },
+        close: () => {
+          if (subscribers.delete(state) && subscribers.size === 0) {
+            nativeTopics.clear();
+            stopTimers();
+          }
+        },
         markSeen: (ref) => {
           const key = terminalRefKey(ref);
           if (!options.seen || !facts?.has(key) || (state.visible && !state.visible(ref))) return false;
@@ -507,6 +553,7 @@ export function createTerminalEventHub(options: {
     size: () => subscribers.size,
     shutdown() {
       stopped = true;
+      nativeTopics.clear();
       for (const subscriber of [...subscribers]) {
         deliver(subscriber, { type: "shutdown", seq: ++seq });
         evict(subscriber);

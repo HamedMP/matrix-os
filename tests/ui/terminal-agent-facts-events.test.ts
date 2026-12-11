@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents, tabAgentStatus } from "../../packages/ui/src/terminal-agents/index.js";
+import { EMPTY_TERMINAL_EVENTS_STATE, matchingTerminalSidebarFacts, reduceTerminalEvents, tabAgentStatus } from "../../packages/ui/src/terminal-agents/index.js";
 
 const NOW = 1_794_769_100_000;
 const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
@@ -12,6 +12,20 @@ const facts = {
 };
 
 describe("/ws/terminal/events agent facts (spec 2772 agent-status S1)", () => {
+  it("joins sidebar facts by live ref and incarnation and clears them across a stream gap", () => {
+    const incarnation = `ti_${"c".repeat(32)}`;
+    const sidebar = { incarnation, workspaceTab: { ...ref, tabName: "Actual tab" }, foreground: { name: "node", agent: "codex" } };
+    const start = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{ ...tab, sidebar }] });
+    expect(matchingTerminalSidebarFacts(start, { ...ref, incarnation })).toEqual(sidebar);
+    expect(matchingTerminalSidebarFacts(start, { ...ref, incarnation: `ti_${"d".repeat(32)}` })).toBeUndefined();
+    const updated = reduceTerminalEvents(start, { type: "event", seq: 2, event: { kind: "sidebar", ref, facts: {
+      ...sidebar, foreground: { name: "bash" },
+    } } });
+    expect(matchingTerminalSidebarFacts(updated, { ...ref, incarnation })?.foreground).toEqual({ name: "bash" });
+    const missed = reduceTerminalEvents(updated, { type: "missed", seq: 3 });
+    expect(matchingTerminalSidebarFacts(missed, { ...ref, incarnation })).toBeUndefined();
+  });
+
   it("keeps a snapshot tab's agent facts and resolves them with the one resolver", () => {
     const state = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{ ...tab, agentFacts: facts }] });
     expect(state.tabs[key]?.agentFacts).toEqual(facts);

@@ -3,6 +3,8 @@ import { createMcpBuiltinPreferences, createMcpBuiltinSettingsRoutes } from "./m
 import { withCapabilityLookupTimeout } from "./server/capability-lookup-timeout.js";
 import { readConnectedCapabilityIds } from "./server/integration-capability-reader.js";
 import { createTerminalLaunchRuntime } from "./terminal/launch-runtime.js";
+import { terminalSessionTopicReader } from "./terminal/session-topic.js";
+import type { NativeSidebarTopicReader, NativeSidebarTopicRef } from "./terminal-agent/sidebar-facts.js";
 import { fileURLToPath } from "node:url";
 import { createMatrixOpenAiRuntime } from "./server/matrix-openai-runtime.js";
 import { loadGoogleDataPilotConfig } from './google-data/runtime/pilot-config.js';
@@ -506,6 +508,8 @@ export async function createGateway(config: GatewayConfig) {
   // Public workspace sessions and coding-agent threads share native admission,
   // runtime ownership and the single shutdown path, even without installed agents.
   let retireTerminalRoutineSource: import("./terminal/canonical-launch.js").CanonicalTerminalLaunch["fence"] | undefined;
+  let nativeTerminalTopic: NativeSidebarTopicReader | undefined;
+  let nativeTerminalTopicCandidates: (() => readonly NativeSidebarTopicRef[]) | undefined;
   let preparedTerminalLaunch: import("./terminal/workspace-launch.js").WorkspaceTerminalLaunch | undefined = undefined;
   const codingAgentSessionManager = createAgentSessionManager({
     homePath,
@@ -836,6 +840,8 @@ export async function createGateway(config: GatewayConfig) {
     runtime: terminalWorkspaceRuntime,
     homePath,
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    nativeTopic: ref => nativeTerminalTopic?.(ref) ?? Promise.resolve(null),
+    nativeTopicCandidates: () => nativeTerminalTopicCandidates?.() ?? [],
     runtimeSlot: process.env.MATRIX_RUNTIME_SLOT?.trim() || "primary",
     folderProjects: codingAgentProjectManager,
     projectAdmission: createTerminalWorkspaceProjectAdmission({
@@ -1518,6 +1524,13 @@ export async function createGateway(config: GatewayConfig) {
       endpoint: `http://127.0.0.1:${port}/api/routine-cli/execute` } } : {}),
   }, publicApiGate);
   retireTerminalRoutineSource = terminalLaunchRuntime.admission.fence;
+  if (terminalRuntimeOwnerId && internalHandle) {
+    const admission = terminalLaunchRuntime.admission;
+    const read = terminalSessionTopicReader({ homePath, readNativeSession: admission.readNativeSessionForSidebar });
+    const ownerId = terminalRuntimeOwnerId, computerId = internalHandle;
+    nativeTerminalTopic = ref => read({ ...ref, ownerId, computerId });
+    nativeTerminalTopicCandidates = () => admission.nativeSidebarTopicCandidates(ownerId, computerId);
+  }
   preparedTerminalLaunch = input => terminalLaunchRuntime.admission.launchPrepared(input);
   const { shellRouteDeps, terminalWorkspaceProjectAdmission,
     chatBoundWorkspaceRouteDeps, systemActivityCandidates } = registerShellTerminalRoutes({

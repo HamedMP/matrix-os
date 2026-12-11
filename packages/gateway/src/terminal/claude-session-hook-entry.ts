@@ -1,4 +1,5 @@
 import { connect } from "node:net";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ClaudeSessionStartRequestSchema } from "../coding-agents/terminal-launch-protocol.mjs";
 
@@ -16,7 +17,18 @@ async function readSessionStart() {
   const request = ClaudeSessionStartRequestSchema.safeParse({
     type: "claude-session-start", observation: { nativeSessionId: payload.session_id, cwd: payload.cwd },
   });
-  return request.success ? JSON.stringify(request.data) + "\n" : undefined;
+  if (!request.success) return undefined;
+  const { nativeSessionId } = request.data.observation;
+  const path = "transcript_path" in payload ? payload.transcript_path : undefined;
+  const home = process.env.HOME;
+  if (home && typeof path === "string" && dirname(dirname(path)) === join(home, ".claude", "projects")
+    && basename(path) === nativeSessionId + ".jsonl") {
+    const withPath = ClaudeSessionStartRequestSchema.safeParse({
+      ...request.data, observation: { ...request.data.observation, transcriptPath: path },
+    });
+    if (withPath.success) return JSON.stringify(withPath.data) + "\n";
+  }
+  return JSON.stringify(request.data) + "\n";
 }
 
 function deliver(path: string, line: string) {

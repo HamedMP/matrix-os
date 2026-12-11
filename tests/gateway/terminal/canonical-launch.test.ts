@@ -113,6 +113,28 @@ it("publishes the observed native conversation only once its exact terminal is c
   expect(await f.coordinator.readNativeSession({ ...query, incarnation: replacement.incarnation! })).toBeNull();
 });
 
+it("keeps a live admission when an advisory topic proof read temporarily fails", async () => {
+  const f = await fixture();
+  const tab = await f.launch();
+  const nativeSessionId = "e167c027-eaeb-414c-ae73-e66e10625983";
+  const transcriptPath = join(f.home, ".claude", "projects", "fixture", nativeSessionId + ".jsonl");
+  await f.port()?.nativeSessionStarted?.({ nativeSessionId, cwd: f.home, transcriptPath }, AbortSignal.timeout(1000));
+  const query = { workspaceId: f.workspace.id, tabId: tab.id, incarnation: tab.incarnation!, ownerId: principal.userId, computerId: "computer-current" };
+  const advisoryRead = f.coordinator.readNativeSessionForSidebar ?? f.coordinator.readNativeSession;
+  expect(await advisoryRead(query)).toEqual({ harness: "claude", nativeSessionId, cwd: "", transcriptPath });
+  f.isShared.mockRejectedValueOnce(new Error("fixture temporary lookup failure"));
+  expect(await advisoryRead(query)).toBeNull();
+  expect(f.startup.retire).not.toHaveBeenCalled();
+  expect(await advisoryRead(query)).toMatchObject({ nativeSessionId });
+  expect(await f.coordinator.available(query)).toBe(true);
+  const { ownerId, computerId, ...target } = query;
+  expect(f.coordinator.nativeSidebarTopicCandidates(ownerId, computerId)).toEqual([target]);
+  expect(f.coordinator.nativeSidebarTopicCandidates(ownerId, "another-computer")).toEqual([]);
+  expect(f.coordinator.nativeSidebarTopicCandidates("another-owner", computerId)).toEqual([]);
+  f.setNativeSessionPending(true);
+  expect(f.coordinator.nativeSidebarTopicCandidates(ownerId, computerId)).toEqual([]);
+});
+
 it("withholds a native session when its verified working directory disappeared", async () => {
   const f = await fixture();
   const cwd = join(f.home, "removed");

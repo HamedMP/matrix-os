@@ -34,6 +34,8 @@ export interface CanonicalTerminalLaunch {
   fenceWorkspace(workspaceId: string): void;
   available(ref: TerminalRef): Promise<boolean>;
   readNativeSession: TerminalNativeSessionFactsReader;
+  readNativeSessionForSidebar: TerminalNativeSessionFactsReader;
+  nativeSidebarTopicCandidates(ownerId: string, computerId: string): Array<TerminalRef & { incarnation: string }>;
   close(): Promise<void>;
 }
 /** Authenticated Gateway composition only. Public UDS/descriptor/restore data never calls this factory. */
@@ -53,7 +55,8 @@ export function createCanonicalTerminalLaunch(options: {
   readProcess?: typeof readLinuxProcess;
 }): CanonicalTerminalLaunch {
   type Entry = { ref: TerminalRef; incarnation: string; end(): void; close(): Promise<void>; current(): Promise<boolean>;
-    readNativeSession: TerminalNativeSessionFactsReader };
+    readNativeSession: TerminalNativeSessionFactsReader; readNativeSessionForSidebar: TerminalNativeSessionFactsReader;
+    canReadSidebarTopic(ownerId: string): boolean };
   const entries = new Map<string, Entry>(); // <=32 private proofs; eviction on end, expiry and shutdown. Never caps I/O sessions.
   const pending = new Map<string, { digest: string; work: Promise<TerminalTab> }>(); // <=64 admissions, removed on settlement.
   let closed = false;
@@ -111,9 +114,9 @@ export function createCanonicalTerminalLaunch(options: {
     const end = () => { if (controller.signal.aborted) return; controller.abort(); clearTimeout(expiry); nativeSession = null; source?.end(); retained?.retire(); if (entries.get(key)?.end === end) entries.delete(key); };
     const close = async () => { end(); await source?.close(); };
     const privateCurrent = () => !closed && !controller.signal.aborted && !!retained && retained.current() && !retained.signal.aborted && retained.identity.generation === options.generation;
-    async function currentRecord(trx?: Parameters<RoutineSourceProducer["validateWithin"]>[1]) {
+    async function verifyCurrentRecord(trx?: Parameters<RoutineSourceProducer["validateWithin"]>[1]) {
       const incarnation = admittedIncarnation, routines = options.routines;
-      if (!privateCurrent() || !canonical?.incarnation || !expectedHost || !incarnation || !routines) { end(); return false; }
+      if (!privateCurrent() || !canonical?.incarnation || !expectedHost || !incarnation || !routines) return false;
       // Use the local atomic canonical record and exact collaboration binding, without UDS/manager RPC.
       try {
         const current = await boundedOperation(() => canonicalStore.getTab(ref), 1000, controller.signal);
@@ -126,8 +129,19 @@ export function createCanonicalTerminalLaunch(options: {
           if (shared === false && privateCurrent()) return true;
         }
       } catch (error) { console.warn("[terminal-launch] Current source unavailable", error instanceof Error ? error.name : "UnknownError"); }
-      end();
       return false;
+    }
+    async function currentRecord(trx?: Parameters<RoutineSourceProducer["validateWithin"]>[1]) {
+      const current = await verifyCurrentRecord(trx);
+      if (!current) end();
+      return current;
+    }
+    async function readNativeSession(query: Parameters<TerminalNativeSessionFactsReader>[0], verify: () => Promise<boolean>) {
+      const fact = nativeSession;
+      if (!fact || !source || query.workspaceId !== ref.workspaceId || query.tabId !== ref.tabId
+        || query.incarnation !== admittedIncarnation || query.ownerId !== principal.userId
+        || retained?.nativeSessionPending?.()) return null;
+      return await verify() && fact === nativeSession && !retained?.nativeSessionPending?.() ? { ...fact } : null;
     }
     // This transitional port is authority-free until this reserved record is finalized.
     const port: TerminalSourcePort = {
@@ -173,13 +187,11 @@ export function createCanonicalTerminalLaunch(options: {
         controller.signal.addEventListener("abort", () => startup.signal.removeEventListener("abort", end), { once: true });
         entries.set(key, {
           ref, incarnation: admittedIncarnation, end, close, current: currentRecord,
-          async readNativeSession(query) {
-            const fact = nativeSession;
-            if (!fact || !source || query.workspaceId !== ref.workspaceId || query.tabId !== ref.tabId
-              || query.incarnation !== admittedIncarnation || query.ownerId !== principal.userId
-              || retained?.nativeSessionPending?.()) return null;
-            return await currentRecord() && fact === nativeSession && !retained?.nativeSessionPending?.() ? { ...fact } : null;
-          },
+          readNativeSession: query => readNativeSession(query, currentRecord),
+          readNativeSessionForSidebar: query => readNativeSession(query, verifyCurrentRecord),
+          canReadSidebarTopic: ownerId => ownerId === principal.userId && privateCurrent() && !!source
+            && !!nativeSession && (nativeSession.harness === "codex" || !!nativeSession.transcriptPath)
+            && !retained?.nativeSessionPending?.(),
         });
         expiry = setTimeout(end, 30 * 60000); expiry.unref();
         return port; // Never waits for createTab, never manufactures an interim source/Chat/run.
@@ -249,6 +261,15 @@ export function createCanonicalTerminalLaunch(options: {
     async readNativeSession(query) {
       if (query.computerId !== options.computerId) return null;
       return await entries.get(keyOf(query))?.readNativeSession(query) ?? null;
+    },
+    async readNativeSessionForSidebar(query) {
+      if (query.computerId !== options.computerId) return null;
+      return await entries.get(keyOf(query))?.readNativeSessionForSidebar(query) ?? null;
+    },
+    nativeSidebarTopicCandidates(ownerId, computerId) {
+      if (computerId !== options.computerId) return [];
+      return Array.from(entries.values()).flatMap(entry => entry.canReadSidebarTopic(ownerId)
+        ? [{ ...entry.ref, incarnation: entry.incarnation }] : []);
     },
     async close() { closed = true; const draining = [...entries.values()].map(entry => entry.close()); await Promise.allSettled(draining); },
   };

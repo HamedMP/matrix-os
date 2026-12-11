@@ -13,6 +13,7 @@ export const TerminalProcessSchema = z.object({
 export const TerminalNativeSessionObservationSchema = z.strictObject({
   nativeSessionId: z.uuid(),
   cwd: absolutePath,
+  transcriptPath: absolutePath.optional(),
 });
 export const ClaudeSessionStartRequestSchema = z.strictObject({
   type: z.literal("claude-session-start"), observation: TerminalNativeSessionObservationSchema,
