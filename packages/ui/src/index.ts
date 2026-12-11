@@ -31,6 +31,8 @@ export type { TooltipProps } from "./Tooltip.js";
 export { cn } from "./cn.js";
 
 export { AgentsProvidersView } from "./agents-providers/AgentsProvidersView.js";
+export { FirstRunProviderStep, type FirstRunProviderConsentAttempt, type FirstRunProviderPort,
+  type FirstRunProviderStatus, type FirstRunProviderStepProps } from "./agents-providers/FirstRunProviderStep.js";
 export { StudioChatDefaults } from "./agents-providers/StudioChatDefaults.js";
 export {
   GITHUB_DEVELOPER_SERVICE_ID,
