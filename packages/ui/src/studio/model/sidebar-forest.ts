@@ -34,6 +34,7 @@ export const SIDEBAR_MAX_NESTING = 6;
 
 /** One WS-4 inventory node (agent or subagent), as the host adapters map it (`sidebarAgentsFromNodes`). */
 export interface SidebarAgentSource extends Pick<TreeSession, "git"> {
+  spaceIds?: readonly string[] | null;
   /** The sidebar computer id (`computer:<slot>`). */
   computerId: string;
   /** The runtime slot whose inventory listed it; parents only adopt within the same slot. */
