@@ -6,7 +6,7 @@ import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttribute
 import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
-import { WebStudio } from "./WebStudio";
+import { WebStudio, type WebStudioProps } from "./WebStudio";
 import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
 import { AgentChatProvider } from "../agents/web-agent-chat";
@@ -18,11 +18,13 @@ const openStudio = () => useWebStudioShell.getState().setView("studio");
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
-export function WebViewHost(props: ComponentProps<typeof Desktop>) {
+type WebViewHostProps = ComponentProps<typeof Desktop> & Pick<WebStudioProps, "projectPageHost">;
+
+export function WebViewHost(props: WebViewHostProps) {
   return <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>;
 }
 
-function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
+function WebViewHostBody({ projectPageHost, ...props }: WebViewHostProps) {
   const flags = useShellStudioFlags();
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
@@ -55,6 +57,7 @@ function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
     return (
       <WebStudio
         chat={props.chat}
+        projectPageHost={projectPageHost}
         onOpenCommandPalette={props.onOpenCommandPalette}
         onViewChange={setView}
         launchAppPath={props.launchAppPath}

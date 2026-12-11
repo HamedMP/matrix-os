@@ -20,6 +20,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
+  STUDIO_PROJECT_PAGE_PATH, StudioProjectPageContext, type StudioProjectPageHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
@@ -64,7 +65,7 @@ import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
-import { rememberWebBuiltinRef, useWebWindowRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
+import { rememberWebBuiltinRef, useWebWindowRef, webChats, webProjectWindowPath, webProjectWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
@@ -106,13 +107,14 @@ const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
+  projectPageHost?: StudioProjectPageHost | null;
   /** The Desktop palette. Unused while Studio shows: Studio has its own palette (3b.9) and claims ⌘K. */
   onOpenCommandPalette?: () => void;
   onViewChange: (mode: ClientViewMode) => void;
 }
 
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
-export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
+export function WebStudio({ chat, projectPageHost = null, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
   useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
   const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId,
@@ -482,6 +484,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
       if (ref.kind === "builtin") {
+        if (ref.path === STUDIO_PROJECT_PAGE_PATH) {
+          const path = webProjectWindowPath(ref);
+          if (path) open(options?.title ?? "Project", path, Boolean(options?.title));
+          return;
+        }
         rememberWebBuiltinRef(ref);
         // One window per built-in path on Web: an explicit title (the next file's diff, the next folder) retitles it.
         open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
@@ -781,6 +788,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <MasterChatsChromeProvider value={masterChrome}>
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
+            <StudioProjectPageContext.Provider value={projectPageHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
@@ -791,12 +799,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 } }} />
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
-                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} />
+                  <WebTabSurface win={win} chat={chat} active={win.id === activeId && !(settingsTakeover && webProjectWindowRef(win.path))}
+                    warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} />
                 </div>
               ))}
             </div>
             </WebStudioSharedProvider>
             </StudioScopePageContext.Provider>
+            </StudioProjectPageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>
             </MasterChatsChromeProvider>

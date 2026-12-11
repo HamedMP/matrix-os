@@ -36,7 +36,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   function WebTabSurface({ win, active }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
-    if (win.path === "__folder__") return <RealWebTabSurface win={win} active={active} />;
+    if (win.path === "__folder__" || win.path.startsWith("__project__:")) return <RealWebTabSurface win={win} active={active} />;
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
@@ -1007,6 +1007,34 @@ describe("Web Studio", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Open this folder in Studio" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open terminal here" })).toBeInTheDocument();
+  });
+
+  it("opens and restores two same-title Project windows by their exact owner Project IDs", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const loader = vi.fn(async (id: string) => ({
+      projectId: id, name: "matrix-os", homeComputerId: null, homeState: "unset" as const,
+      checkouts: [], targets: [{ computerId: "local", state: { status: "ready" as const, checkouts: [] } }],
+    }));
+    const authority = new AbortController();
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost projectPageHost={{
+      catalog: { key: "owner-web", signal: authority.signal, readProject: loader },
+      computerFor: () => ({ name: "Local runtime" }), cloneBindingFor: () => null,
+    }} />);
+    const open = (id: string) => studioHost.host.openTab({ kind: "builtin", path: "__project__", computerId: "local", instance: id },
+      { title: "matrix-os" });
+    act(() => { open("proj_one"); open("proj_two"); });
+    const windows = useWindowManager.getState().windows;
+    expect(windows).toHaveLength(2);
+    expect(windows.map(({ path }) => webWindowRef(path, "computer:primary"))).toEqual([
+      { kind: "builtin", path: "__project__", computerId: "local", instance: "proj_one" },
+      { kind: "builtin", path: "__project__", computerId: "local", instance: "proj_two" },
+    ]);
+    expect(await screen.findByRole("heading", { name: "matrix-os", level: 1 })).toBeVisible();
+    expect(loader.mock.calls.map(([id]) => id)).toEqual(expect.arrayContaining(["proj_one", "proj_two"]));
+    act(() => open("proj_one"));
+    expect(useWindowManager.getState().focusedWindowId).toBe(windows[0]!.id);
   });
 
   it("opening another project's same-named folder updates its path and files and resets to Files", async () => {

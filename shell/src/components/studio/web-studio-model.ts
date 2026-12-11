@@ -1,4 +1,4 @@
-import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, relativeAge, STUDIO_PROJECT_PAGE_PATH, studioProjectPageId, studioProjectPageRef, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
@@ -15,11 +15,25 @@ export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   builtinRefs.setState((current) => [...current.filter((entry) => entry.path !== ref.path).slice(1 - MAX_REMEMBERED_REFS), ref], true);
 }
 
+const PROJECT_WINDOW_PREFIX = `${STUDIO_PROJECT_PAGE_PATH}:`;
+
+/** Project windows persist their owner-level Project ID, so same-title projects never share a window. */
+export function webProjectWindowPath(ref: StudioTabRef): string | null {
+  const projectId = studioProjectPageId(ref);
+  return projectId ? PROJECT_WINDOW_PREFIX + projectId : null;
+}
+
+export function webProjectWindowRef(path: string) {
+  return path.startsWith(PROJECT_WINDOW_PREFIX) ? studioProjectPageRef(path.slice(PROJECT_WINDOW_PREFIX.length)) : null;
+}
+
 /**
  * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
  * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
  */
 function resolveWebWindowRef(path: string, computerId: string, builtin?: BuiltinRef): StudioTabRef | null {
+  const project = webProjectWindowRef(path);
+  if (project) return project;
   const shared = parseStudioSharedPath(path);
   if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;
