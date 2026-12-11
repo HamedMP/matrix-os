@@ -5,11 +5,12 @@ import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import type { TeamTerminalOwnerEntry } from "@matrix-os/contracts";
+import type { TeamTerminalOwnerEntry, TerminalWorkspace } from "@matrix-os/contracts";
 import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
+import { buildTerminalEventsWsUrl } from "../../desktop/src/renderer/src/stores/terminal-agent-events.js";
 
 const OWNER = "user_owner";
 const matrixWorkspace = "tws_0123456789abcdef0123456789abcdef";
@@ -43,11 +44,17 @@ function memorySeen(): TerminalSeenStore & { marked: string[] } {
   };
 }
 
-async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; team?: TeamTerminalOwnerEntry[] } = {}) {
+async function gateway(options: {
+  tabStatus?: string;
+  seen?: TerminalSeenStore;
+  team?: TeamTerminalOwnerEntry[];
+  adopted?: () => TerminalWorkspace;
+} = {}) {
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => [
         workspace(matrixWorkspace, matrixTab, options.tabStatus), workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
+        ...(options.adopted ? [options.adopted()] : []),
       ] as never,
     },
     status: { get: async () => undefined, list: async () => new Map() },
@@ -86,6 +93,7 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
   }
   return {
     connect,
+    tick: hub.tick,
     async snapshot(search: string) {
       return (await connect(search, "snapshot")).frame as { tabs: Array<{ ref: { workspaceId: string } }> };
     },
@@ -94,6 +102,48 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("streams adopted tab names and renames through the current owner client URL only", async () => {
+    const ref = { workspaceId: "tws_0123456789abcdef0123456789abcdea", tabId: "tt_0123456789abcdef0123456789abcdea" };
+    const base = workspace(ref.workspaceId, ref.tabId);
+    let name = "Native tab";
+    const { connect, tick } = await gateway({
+      adopted: () => ({
+        ...base,
+        scope: "herdr",
+        herdrSession: "fixture",
+        herdrSpace: { id: "sp_fixture", name: "Native space" },
+        tabs: [{ ...base.tabs[0], herdrTab: { id: "tb_fixture", name } }],
+      }) as TerminalWorkspace,
+    });
+    const params = new URL(buildTerminalEventsWsUrl("https://gateway.test", "primary")).searchParams;
+    params.set("user", OWNER);
+    const owner = await connect(params.toString(), "snapshot");
+    const legacy = await connect(`user=${OWNER}`, "snapshot");
+    params.set("user", "user_collaborator");
+    params.set("previewOwner", OWNER);
+    const preview = await connect(params.toString(), "snapshot");
+    expect(owner.frame.tabs).toContainEqual(expect.objectContaining({ ref, sidebar: {
+      incarnation: `ti_${"a".repeat(32)}`, workspaceTab: {
+        workspaceId: ref.workspaceId, workspaceName: "Native space", tabId: "tb_fixture", tabName: "Native tab",
+      },
+    } }));
+    for (const other of [legacy, preview]) {
+      expect(other.frame.tabs).not.toContainEqual(expect.objectContaining({ ref }));
+    }
+
+    name = "Native renamed tab";
+    await tick();
+    const event = expect.objectContaining({ kind: "sidebar", ref, facts: expect.objectContaining({
+      workspaceTab: expect.objectContaining({ tabName: "Native renamed tab" }),
+    }) });
+    await expect.poll(() => owner.frames).toContainEqual(expect.objectContaining({ type: "event", event }));
+    for (const other of [legacy, preview]) {
+      other.socket.send(JSON.stringify({ type: "ping" }));
+      await expect.poll(() => other.frames.some((frame) => frame.type === "pong")).toBe(true);
+      expect(other.frames).not.toContainEqual(expect.objectContaining({ type: "event", event: expect.objectContaining({ ref }) }));
+    }
+  });
+
   it("allows the owner to opt in to sidebar facts while keeping previews and legacy clients on their v1 shape", async () => {
     const { snapshot } = await gateway();
     const owner = await snapshot(`user=${OWNER}&sidebar=herdr`);
