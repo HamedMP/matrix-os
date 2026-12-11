@@ -4,6 +4,7 @@ import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectCheckoutError, type StudioChecko
 import type { StudioProjectPageHost } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
+import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 
 type Project = { projectId: string; title: string };
 interface Options {
@@ -35,25 +36,29 @@ export function useNativeProjectIngress({ deviceId, computerName, localScope, fo
   }, [localScope, foreground]);
 
   const binding = authority?.deviceId === deviceId && authority?.authGeneration === authGeneration ? authority : undefined;
-  const host = useMemo<StudioProjectPageHost>(() => ({
-    catalog: binding ? {
-      key: `local:${binding.deviceId}:${binding.authGeneration}`,
-      signal: binding.signal,
-      async readProject(projectId, signal) {
-        binding.signal.throwIfAborted();
-        signal?.throwIfAborted();
-        const reply = await invoke("studio:project-checkout-read", { projectId });
-        binding.signal.throwIfAborted();
-        signal?.throwIfAborted();
-        if (reply.status === "error") throw new StudioProjectCheckoutError(reply.code);
-        if (reply.result.projectId !== projectId) throw new StudioProjectCheckoutError("wrong_target");
-        return reply.result;
+  // Re-read the visible Project after the producer acknowledges the first open.
+  const host = useMemo<StudioProjectPageHost>(() => {
+    const computerFor: StudioProjectPageHost["computerFor"] = (id) => id === STUDIO_LOCAL_COMPUTER_ID ? { name: computerName } : null;
+    if (!binding) return { catalog: null, computerFor, cloneBindingFor: () => null };
+    return createDesktopProjectPageHost({
+      computerFor,
+      targetFor: () => null,
+      catalog: {
+        key: `local:${binding.deviceId}:${binding.authGeneration}`,
+        signal: binding.signal,
+        async readProject(projectId, signal) {
+          binding.signal.throwIfAborted();
+          signal?.throwIfAborted();
+          const reply = await invoke("studio:project-checkout-read", { projectId });
+          binding.signal.throwIfAborted();
+          signal?.throwIfAborted();
+          if (reply.status === "error") throw new StudioProjectCheckoutError(reply.code);
+          if (reply.result.projectId !== projectId) throw new StudioProjectCheckoutError("wrong_target");
+          return reply.result;
+        },
       },
-    } : null,
-    computerFor: (id) => id === STUDIO_LOCAL_COMPUTER_ID ? { name: computerName } : null,
-    cloneBindingFor: () => null,
-  // Refresh a visible Project's home after the producer acknowledges the first open.
-  }), [binding, computerName, catalogRevision]);
+    });
+  }, [binding, computerName, catalogRevision]);
 
   const catalog = host.catalog;
   const pick = !binding || !catalog || !localScope ? undefined : () => {
