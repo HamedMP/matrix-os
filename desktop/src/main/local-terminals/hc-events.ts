@@ -97,6 +97,8 @@ interface Tracked {
   app: string | undefined;
   agentSessionTitle: string | undefined;
   currentAction?: LocalTerminalFact["currentAction"];
+  /** Unlike the display fallback, action evidence requires a current observation. */
+  actionForegroundAgent?: string;
   statusAt: number | null;
   turn: number;
   finished: boolean;
@@ -137,6 +139,7 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
     app: terminal.status?.app,
     agentSessionTitle: finished || !status.success ? undefined : sessionTitle(terminal.status),
     currentAction: terminalCurrentAction(terminal.status, foreground?.agent),
+    actionForegroundAgent: foreground?.agent,
     statusAt: (finished ? terminal.finished_ms : terminal.status_ms) ?? terminal.created_ms ?? null,
     turn: terminal.turn ?? 0,
     finished,
@@ -226,7 +229,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
     opened.destroy();
     for (const [id, tracked] of terminals) {
       if (!tracked.finished) {
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined });
       }
     }
     announce();
@@ -252,7 +255,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         terminals.set(id, {
           ...tracked, status: word.success ? word.data : null, message: word.success ? safeMessage(status?.msg) : undefined,
           agentSessionTitle: !tracked.finished && word.success ? sessionTitle(status) : undefined,
-          currentAction: tracked.finished ? undefined : terminalCurrentAction(status, tracked.foreground?.agent),
+          currentAction: tracked.finished ? undefined : terminalCurrentAction(status, tracked.actionForegroundAgent),
           app: status?.app ?? tracked.app, statusAt: now(),
         });
         return;
@@ -272,24 +275,25 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
       }
       case "foreground": {
         const foreground = ForegroundSchema.catch({}).parse(data);
-        const observed = foregroundFact(foreground);
+        const observed = tracked.finished ? undefined : foregroundFact(foreground);
         terminals.set(id, {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
           foreground: tracked.finished ? undefined : observed ?? tracked.foreground,
-          currentAction: observed?.agent && observed.agent === tracked.foreground?.agent ? tracked.currentAction : undefined,
+          currentAction: observed?.agent && observed.agent === tracked.actionForegroundAgent ? tracked.currentAction : undefined,
+          actionForegroundAgent: observed?.agent,
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
           currentFolder: tracked.finished ? undefined : localCurrentFolder(options.homePath, id, foreground.cwd, now(), tracked.currentFolder),
         });
         return;
       }
       case "lost":
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined });
         return;
       case "finished": {
         const at = Count.nullable().catch(null).parse(data.finished_ms);
         terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined,
-          foreground: undefined, agentSessionTitle: undefined, currentAction: undefined, currentFolder: undefined, statusAt: at ?? now() });
+          foreground: undefined, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined, currentFolder: undefined, statusAt: at ?? now() });
         return;
       }
       default:
