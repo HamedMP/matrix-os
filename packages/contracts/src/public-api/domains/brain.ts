@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
-import { BrainEntityDecisionSchema, BrainEntityListQuerySchema, BrainEntityListSchema, BrainEntitySchema } from "../../brain/entities.js";
+import { BrainEntityDecisionSchema, BrainEntityListQuerySchema, BrainEntityListSchema, BrainEntitySchema } from "#brain/entities";
 
 const BrainEntityListResultSchema = z.discriminatedUnion("state", [
   BrainEntityListSchema.extend({ state: z.literal("ready") }).strict(),
