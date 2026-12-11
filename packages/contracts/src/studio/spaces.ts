@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
 import { STUDIO_SSH_NAME_PATTERN } from "#studio/computer-id";
 import { COMPUTER_IDENTITY_COLORS } from "#studio/computer-identity";
+import { StudioProjectIdSchema } from "#studio/project-checkouts";
 import { isHomeRelativeFolderPath } from "#studio/tab-ref";
 
 export const MAX_STUDIO_SPACES = 100;
@@ -19,6 +20,7 @@ export const StudioSpacePlacementSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("computer"), computer: StudioSpaceComputerSchema }),
 ]);
 export const StudioSpaceLinkedProjectSchema = z.strictObject({
+  projectId: StudioProjectIdSchema.optional(),
   folder: z.strictObject({ computer: StudioSpaceComputerSchema, path: z.string().max(1024) }).refine(({ computer, path }) =>
     computer.kind === "runtime" ? isHomeRelativeFolderPath(path) : path.startsWith("/") && isHomeRelativeFolderPath(path.slice(1)), "Invalid folder path"),
   repoKey: z.string().max(300).regex(/^[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/).optional(),
@@ -34,6 +36,11 @@ const Source = z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("c
 const Name = z.string().trim().min(1).max(120)
   // eslint-disable-next-line no-control-regex -- refuse control and bidi formatting in a visible label.
   .regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/);
+/** Input from the accepted Project open path, after checkout and owner verification. */
+export const StudioSpaceAcceptedProjectInputSchema = StudioSpaceLinkedProjectSchema.extend({
+  projectId: StudioProjectIdSchema, name: Name,
+});
+export type StudioSpaceAcceptedProjectInput = z.infer<typeof StudioSpaceAcceptedProjectInputSchema>;
 const Revision = z.number().int().min(1).max(2_147_483_647);
 const Identity = { id: z.uuid(), baseRevision: Revision };
 const Settings = {

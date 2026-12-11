@@ -78,4 +78,45 @@ describe('Studio space persistence', () => {
     expect(await repo().list(alice)).toEqual([expect.objectContaining({ id, revision: 3, pinned: true, linkedProject })]);
     expect(await repo().members(alice, [chat])).toEqual([{ spaceId: id, item: chat, present: true }]);
   });
+
+  it('ensures one owner Space for concurrent first opens and keeps its original checkout link', async () => {
+    const repository = repo();
+    const projectId = 'proj_factory';
+    const otherFolder = { computer: { kind: 'runtime', runtimeSlot: 'laptop' } as const, path: 'clones/team' };
+    const [first, second] = await Promise.all([
+      repository.ensureProjectSpace(alice, { projectId, name: 'Team', ...linkedProject }),
+      repository.ensureProjectSpace(alice, { projectId, name: 'Other checkout', folder: otherFolder }),
+    ]);
+    expect(first).toMatchObject({ status: 'ok', value: { linkedProject: { projectId }, revision: 1 } });
+    expect(second).toEqual(first);
+    if (first.status !== 'ok') throw new Error('Expected Space ensure');
+    expect(await repo().list(alice)).toEqual([first.value]);
+    expect(await repository.ensureProjectSpace(alice, { projectId, name: 'Other checkout', folder: otherFolder })).toEqual(first);
+    expect(await repo().list(bob)).toEqual([]);
+    expect(await repository.delete(alice, { id: first.value.id, baseRevision: 1 })).toEqual({ status: 'ok', value: { id: first.value.id } });
+    expect(await repository.ensureProjectSpace(alice, { projectId, name: 'Other checkout', folder: otherFolder })).toEqual({ status: 'not_found' });
+  });
+
+  it('uses a unique legacy exact checkout and then prefers the saved Project ID', async () => {
+    const repository = repo();
+    const legacy = await repository.create(alice, { requestId: creation, name: 'Existing', linkedProject });
+    const result = await repository.ensureProjectSpace(alice, { projectId: 'proj_factory', name: 'Team', folder: linkedProject.folder });
+    if (legacy.status !== 'ok' || result.status !== 'ok') throw new Error('Expected Space reuse');
+    expect(result.value).toMatchObject({ id: legacy.value.id, name: 'Existing', revision: 2,
+      linkedProject: { ...linkedProject, projectId: 'proj_factory' } });
+
+    await repository.create(alice, { requestId: '9630c1db-0ac6-4988-afba-c93e45d186c5', name: 'Another legacy link', linkedProject });
+    expect(await repository.ensureProjectSpace(alice, { projectId: 'proj_factory', name: 'Team', folder: linkedProject.folder })).toEqual(result);
+    expect(await repository.list(alice)).toHaveLength(2);
+  });
+
+  it('suppresses automatic creation when multiple legacy links match the exact folder', async () => {
+    const repository = repo();
+    await repository.create(alice, { requestId: creation, name: 'First', linkedProject });
+    await repository.create(alice, { requestId: '9630c1db-0ac6-4988-afba-c93e45d186c5', name: 'Second', linkedProject });
+    const before = await repository.list(alice);
+    expect(await repository.ensureProjectSpace(alice, { projectId: 'proj_factory', name: 'Team', folder: linkedProject.folder }))
+      .toEqual({ status: 'ambiguous' });
+    expect(await repository.list(alice)).toEqual(before);
+  });
 });

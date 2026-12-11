@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type JSONColumnType, type Kysely, type Selectable, type Transaction } from 'kysely';
 import {
-  MAX_STUDIO_SPACE_MEMBERS, MAX_STUDIO_SPACES, StudioSpaceSchema, studioSpaceComputerKey, studioSpaceItemKey,
-  type StudioSpace, type StudioSpaceCreateInput, type StudioSpaceDeleteInput, type StudioSpaceImportLegacyInput,
+  MAX_STUDIO_SPACE_MEMBERS, MAX_STUDIO_SPACES, StudioSpaceAcceptedProjectInputSchema, StudioSpaceSchema, studioSpaceComputerKey, studioSpaceItemKey,
+  type StudioSpace, type StudioSpaceAcceptedProjectInput, type StudioSpaceCreateInput, type StudioSpaceDeleteInput, type StudioSpaceImportLegacyInput,
   type StudioSpaceItem, type StudioSpaceMapHerdrInput, type StudioSpaceMembership, type StudioSpaceSetMembershipInput,
   type StudioSpaceUpdateInput,
 } from '@matrix-os/contracts/studio';
@@ -63,31 +63,35 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
   }
 
   function create(owner: string, id: string, sourceKey: string, settings: Settings, items: readonly StudioSpaceItem[] = []): Promise<Reply<StudioSpace>> {
-    return write(owner, async (trx) => {
-      const existing = await trx.selectFrom('studio_spaces').selectAll().where('owner', '=', owner)
-        .where('source_key', '=', sourceKey).executeTakeFirst();
-      if (existing?.deleted_at) return { status: 'not_found' };
-      const currentSettings = existing?.settings ?? settings;
-      if (items.some((item) => !acceptsItem(currentSettings, item))) return { status: 'invalid_request' };
-      const missing = await missingMembers(trx, owner, existing?.id ?? id, items);
-      if (!await canAddMembers(trx, owner, missing.length)) return { status: 'too_large' };
-      if (existing) {
-        if (missing.length === 0) return { status: 'ok', value: fromRow(existing) };
-        await trx.insertInto('studio_space_members').values(missing).onConflict((conflict) => conflict.doNothing()).execute();
-        const row = await updateRow(trx, existing).returningAll().executeTakeFirstOrThrow();
-        return { status: 'ok', value: fromRow(row) };
-      }
-      const count = await trx.selectFrom('studio_spaces').where('owner', '=', owner)
-        .select(sql<number>`count(*) FILTER (WHERE deleted_at IS NULL)::int`.as('active'))
-        .select(sql<number>`count(*)::int`.as('total')).executeTakeFirstOrThrow();
-      if (count.active >= MAX_STUDIO_SPACES || count.total >= MAX_SPACE_IDENTITIES) return { status: 'too_large' };
-      const row = await trx.insertInto('studio_spaces').values({
-        owner, id, source_key: sourceKey, settings: JSON.stringify(settings), revision: 1, updated_at: now(), deleted_at: null,
-      }).onConflict((conflict) => conflict.doNothing()).returningAll().executeTakeFirst();
-      if (!row) return { status: 'conflict' };
-      if (missing.length > 0) await trx.insertInto('studio_space_members').values(missing).execute();
+    return write(owner, (trx) => createInTransaction(trx, owner, id, sourceKey, settings, items));
+  }
+
+  async function createInTransaction(
+    trx: Tx, owner: string, id: string, sourceKey: string, settings: Settings, items: readonly StudioSpaceItem[] = [],
+  ): Promise<Reply<StudioSpace>> {
+    const existing = await trx.selectFrom('studio_spaces').selectAll().where('owner', '=', owner)
+      .where('source_key', '=', sourceKey).executeTakeFirst();
+    if (existing?.deleted_at) return { status: 'not_found' };
+    const currentSettings = existing?.settings ?? settings;
+    if (items.some((item) => !acceptsItem(currentSettings, item))) return { status: 'invalid_request' };
+    const missing = await missingMembers(trx, owner, existing?.id ?? id, items);
+    if (!await canAddMembers(trx, owner, missing.length)) return { status: 'too_large' };
+    if (existing) {
+      if (missing.length === 0) return { status: 'ok', value: fromRow(existing) };
+      await trx.insertInto('studio_space_members').values(missing).onConflict((conflict) => conflict.doNothing()).execute();
+      const row = await updateRow(trx, existing).returningAll().executeTakeFirstOrThrow();
       return { status: 'ok', value: fromRow(row) };
-    });
+    }
+    const count = await trx.selectFrom('studio_spaces').where('owner', '=', owner)
+      .select(sql<number>`count(*) FILTER (WHERE deleted_at IS NULL)::int`.as('active'))
+      .select(sql<number>`count(*)::int`.as('total')).executeTakeFirstOrThrow();
+    if (count.active >= MAX_STUDIO_SPACES || count.total >= MAX_SPACE_IDENTITIES) return { status: 'too_large' };
+    const row = await trx.insertInto('studio_spaces').values({
+      owner, id, source_key: sourceKey, settings: JSON.stringify(settings), revision: 1, updated_at: now(), deleted_at: null,
+    }).onConflict((conflict) => conflict.doNothing()).returningAll().executeTakeFirst();
+    if (!row) return { status: 'conflict' };
+    if (missing.length > 0) await trx.insertInto('studio_space_members').values(missing).execute();
+    return { status: 'ok', value: fromRow(row) };
   }
 
   function mutate<T>(owner: string, request: StudioSpaceDeleteInput,
@@ -121,6 +125,43 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
       return create(owner, input.requestId, `created:${input.requestId}`, {
         name: input.name, color: input.color ?? null, placement: input.placement ?? { kind: 'all' },
         linkedProject: input.linkedProject ?? null, pinned: false, source: { kind: 'created' },
+      });
+    },
+    /**
+     * Call only after the owner Project producer has accepted this exact checkout open.
+     * The owner transaction serializes matching against ordinary Space writes.
+     */
+    async ensureProjectSpace(
+      owner: string, input: StudioSpaceAcceptedProjectInput,
+    ): Promise<Reply<StudioSpace> | { status: 'ambiguous' }> {
+      const parsed = StudioSpaceAcceptedProjectInputSchema.safeParse(input);
+      if (!parsed.success) return { status: 'invalid_request' };
+      const { name, ...linkedProject } = parsed.data;
+      const { projectId, folder } = linkedProject;
+      const computerKey = studioSpaceComputerKey(folder.computer);
+      return write(owner, async (trx) => {
+        const spaces = await trx.selectFrom('studio_spaces').selectAll()
+          .where('owner', '=', owner).where('deleted_at', 'is', null).limit(MAX_STUDIO_SPACES).execute();
+        const byProject = spaces.filter((row) => row.settings.linkedProject?.projectId === projectId);
+        if (byProject.length > 1) return { status: 'ambiguous' };
+        if (byProject[0]) return { status: 'ok', value: fromRow(byProject[0]) };
+
+        const legacy = spaces.flatMap((row) => {
+          const link = row.settings.linkedProject;
+          return link && !link.projectId && link.folder.path === folder.path && studioSpaceComputerKey(link.folder.computer) === computerKey
+            ? [{ row, link }] : [];
+        });
+        if (legacy.length > 1) return { status: 'ambiguous' };
+        if (legacy[0]) {
+          const { row, link } = legacy[0];
+          const saved = await updateRow(trx, row).set({ settings: JSON.stringify({ ...row.settings, linkedProject: { ...link, projectId } }) })
+            .returningAll().executeTakeFirstOrThrow();
+          return { status: 'ok', value: fromRow(saved) };
+        }
+
+        return createInTransaction(trx, owner, randomUUID(), `project:${projectId}`, {
+          name, color: null, placement: { kind: 'all' }, linkedProject, pinned: false, source: { kind: 'created' },
+        });
       });
     },
     mapHerdr(owner: string, { source, name, color, pinned }: StudioSpaceMapHerdrInput) {
