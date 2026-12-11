@@ -279,6 +279,40 @@ describe("local terminal events", () => {
     expect(h.cores).toHaveLength(3);
   });
 
+  it("keeps foreground unavailable across reconnect until the same terminal reports a fresh process", async () => {
+    const h = harness();
+    h.events.start();
+    const address = "vps/t1";
+    const labels = { "matrix.agent": "codex" };
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal(address, { labels, foreground: { name: "codex" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.foreground).toEqual({ name: "codex", agent: "codex" });
+
+    core.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "codex", foreground: null });
+    const reconnected = h.cores[1]!;
+    reconnected.hello();
+    reconnected.snapshot([terminal(address, { labels })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "codex", foreground: null });
+
+    reconnected.event("foreground", address, { name: "bash" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.foreground).toEqual({ name: "bash" });
+
+    reconnected.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const reused = h.cores[2]!;
+    reused.hello();
+    reused.snapshot([terminal(address, { created_ms: 2_000, labels: { "matrix.agent": "claude" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "claude" });
+    expect(h.latest()[0]).not.toHaveProperty("foreground");
+  });
+
   it("reconnects when the core goes silent past its heartbeat", async () => {
     const h = harness();
     h.events.start();

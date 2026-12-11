@@ -90,6 +90,7 @@ function shortFolder(path: string | undefined): string | undefined {
 interface Tracked {
   title: string | null;
   name: string | null;
+  createdMs: number | null;
   labels: Record<string, string>;
   status: LocalTerminalFact["status"];
   message: string | undefined;
@@ -127,6 +128,7 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
   return [terminal.address, {
     title: terminal.title ?? null,
     name: terminal.name ?? null,
+    createdMs: terminal.created_ms ?? null,
     labels: terminal.labels ?? {},
     status: finished || !status.success ? null : status.data,
     message: finished || !status.success ? undefined : safeMessage(terminal.status?.msg),
@@ -332,7 +334,13 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         const next = new Map<string, Tracked>();
         for (const raw of subscribed.data.result.terminals) {
           const entry = trackedFrom(raw, options.homePath, now());
-          if (entry) next.set(entry[0], entry[1]);
+          if (!entry) continue;
+          const [id, tracked] = entry;
+          const previous = terminals.get(id);
+          // A snapshot can restore a terminal's labels before it has a new foreground observation.
+          if (!tracked.finished && tracked.foreground === undefined && previous?.foreground === null
+            && previous.createdMs === tracked.createdMs) tracked.foreground = null;
+          next.set(id, tracked);
         }
         terminals = next;
         quiet(SILENCE_MS);
