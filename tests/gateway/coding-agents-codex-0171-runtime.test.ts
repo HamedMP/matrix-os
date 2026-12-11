@@ -6,15 +6,16 @@ import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.j
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 // Exercises the production app-server runner with the payload shapes that changed in
-// Codex 0.170.0 through 0.175.0. The fixture validates requests and notifications
+// Codex 0.170.0 through 0.177.1. The fixture validates requests and notifications
 // against each exact schema before asserting the projected Matrix events.
-describe("Codex 0.170-0.175 notification compatibility", () => {
+describe("Codex 0.170-0.177 notification compatibility", () => {
   it.each([
     { version: "0.171.0", qualification: "0171", status: "completed" },
     { version: "0.171.0", qualification: "0171", status: "failed" },
     { version: "0.172.0", qualification: "0172", status: "failed" },
     { version: "0.174.0", qualification: "0174", status: "completed" },
     { version: "0.175.0", qualification: "0175", status: "completed" },
+    { version: "0.177.1", qualification: "01771", status: "completed" },
   ])("preserves the $version $status outcome and keeps private metadata out of events", async ({ version, qualification, status }) => {
     const home = await mkdtemp("/tmp/codex-0171-runtime-");
     const events = codexProviderEventPath(home, "sess_codex_0171_1");
@@ -58,11 +59,11 @@ exec "${process.execPath}" "${provider}" "$@"
       expect(raw).toContain("Safe provider answer.");
       expect(raw).toContain("Use fixture.lookup");
       expect(raw).not.toMatch(/trustedAccess|private-registration-scope|environmentId|private bio policy detail|private spend limit detail/);
-      if (qualification === "0174" || qualification === "0175") {
+      if (["0174", "0175", "01771"].includes(qualification)) {
         expect(transcript).toContainEqual(expect.objectContaining({
           type: "matrix.codex.artifact.available", providerItemId: "native-image-0174", mimeType: "image/png",
         }));
-        expect(raw).not.toMatch(/promptWellbeingResults|private-scored-input|private-wellbeing-label|imageMetadata|private-image-metadata/);
+        expect(raw).not.toMatch(/promptWellbeingResults|private-scored-input|private-wellbeing-label|imageMetadata|private-image-metadata|private-image-source|private-client-turn-id/);
       }
       if (status === "failed") {
         const failed = transcript.find(event => event.type === "turn.failed");
@@ -91,10 +92,13 @@ it("rejects a structured Codex launch when the selected executable is unverified
 });
 
 it.each([
-  { method: "thread/start", reviewer: "user", exit: 0 },
-  { method: "thread/resume", reviewer: "user", exit: 0 },
-  { method: "thread/resume", reviewer: "auto_review", exit: 1 },
-])("keeps 0.175.0 approvals in Matrix across $method when Codex reports $reviewer", async ({ method, reviewer, exit }) => {
+  { version: "0.175.0", method: "thread/start", reviewer: "user", exit: 0 },
+  { version: "0.175.0", method: "thread/resume", reviewer: "user", exit: 0 },
+  { version: "0.175.0", method: "thread/resume", reviewer: "auto_review", exit: 1 },
+  { version: "0.177.1", method: "thread/start", reviewer: "user", exit: 0 },
+  { version: "0.177.1", method: "thread/resume", reviewer: "user", exit: 0 },
+  { version: "0.177.1", method: "thread/resume", reviewer: "auto_review", exit: 1 },
+])("keeps $version approvals in Matrix across $method when Codex reports $reviewer", async ({ version, method, reviewer, exit }) => {
   const home = await mkdtemp("/tmp/codex-0175-reviewer-");
   const executable = join(home, "codex");
   const requestsPath = join(home, "requests.jsonl");
@@ -104,7 +108,7 @@ it.each([
     `#!${process.execPath}`,
     "import { appendFile } from 'node:fs/promises';",
     "import { createInterface } from 'node:readline';",
-    "if (process.argv.includes('--version')) { console.log('codex-cli 0.175.0'); process.exit(0); }",
+    `if (process.argv.includes('--version')) { console.log('codex-cli ${version}'); process.exit(0); }`,
     "const emit = message => console.log(JSON.stringify(message));",
     `const reviewer = ${JSON.stringify(reviewer)};`,
     `const requestsPath = ${JSON.stringify(requestsPath)};`,
@@ -130,7 +134,7 @@ it.each([
     sandbox: "workspace-write",
     writableRoots: [home],
   })).toString("base64");
-  const child = spawn(process.execPath, [runner, eventPath, "0.175.0", executable, config], {
+  const child = spawn(process.execPath, [runner, eventPath, version, executable, config], {
     cwd: home, stdio: ["ignore", "pipe", "pipe"],
   });
   const deadline = setTimeout(() => child.kill("SIGTERM"), 8_000);

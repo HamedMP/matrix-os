@@ -110,9 +110,9 @@ try {
   fail("Codex app-server runner configuration is invalid.");
 }
 
-// Codex 0.175.0 can default eligible OpenAI sessions to auto review.
+// These qualified releases can default eligible OpenAI sessions to auto review.
 // Matrix owns approval decisions for its managed turns.
-const approvalsReviewer = expectedVersion === "0.175.0" ? "user" : undefined;
+const approvalsReviewer = expectedVersion === "0.175.0" || expectedVersion === "0.177.1" ? "user" : undefined;
 
 // Overlap `codex --version` with the rest of startup (the private launch
 // handshake, proof setup, Browser lease wait). startNativeSession awaits it,

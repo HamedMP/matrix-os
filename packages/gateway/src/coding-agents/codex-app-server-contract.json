@@ -1,6 +1,6 @@
 {
   "packageName": "@openai/codex",
-  "latestVerifiedVersion": "0.175.0",
+  "latestVerifiedVersion": "0.177.1",
   "experimental": true,
   "verifiedVersions": {
     "0.144.3": {
@@ -212,6 +212,9 @@
     },
     "0.175.0": {
       "schemaSha256": "3f105360d6d139abb2abfce00cd818937f7dee6ecedbfe7a88723b45eeafc8c4"
+    },
+    "0.177.1": {
+      "schemaSha256": "941e74d0b491f15df92624acdd2f6583d2ed6008d3061b5d82c9c79aed0358f3"
     }
   },
   "requiredServerMethods": [
@@ -240,13 +243,13 @@
     "item/fileChange/requestApproval": "ac5be166d6a7668792b810a97be8bdfb02b2107320d93d0c4d783a11d32d8cf9",
     "item/tool/requestUserInput": "f998a4ecef0e0d5dfc1bf5a093ee77663ec0b9f4dc71c41e02b8c13136f439c2",
     "item/permissions/requestApproval": "a264aef4e3b05a7725eedc504148c96d2200c35a326463d5058b4c134e3890cf",
-    "mcpServer/elicitation/request": "62f54dddd212962a5658c2ffe6009edcbead3a9c6890fd8f2b313a6b155ef2d8",
-    "item/started": "6f4e6fbff10ad566053f0212d726359f3d1f36462cc7b0faf35911c6b8e9e81d",
-    "item/completed": "7db7846d0cecc8b4d32f4e74b61c4c86659f31151a5c84af8b8f8ff0668670ee",
+    "mcpServer/elicitation/request": "0282b0632d3ab36eb149735703a344d23739500200869987f7a9fe8617dc20b9",
+    "item/started": "d011094a79c544c45cc292f7f255c49c04e64b30a187bf4790c7ca3f6abebb1a",
+    "item/completed": "93333241f1bbf6988ca025886613f1ba23f2583af80ef06d807f2ac70e0801a8",
     "item/agentMessage/delta": "427d58ea4e1b0fd7afce1035cefd40df96d7dc48b82cbe293a2f69ed4e803bf9",
     "item/commandExecution/outputDelta": "aa94a86bcbf20ceca1672b7c476c3472ef5e507b831ceb26561c2785a97a5dc4",
     "thread/tokenUsage/updated": "5dbf1e2a382453af89a44bf72660aade96c8a549068d5bb55ca56951a30505d7",
-    "turn/completed": "5f96bb56be38b8799b0428a2cbbf4da77bf2303e2bffb6dc5604fde31a4c0014",
+    "turn/completed": "96b50442dde6608b8573da42d8e95ecf5f32c7ca31676b64be48f60441e850a2",
     "item/tool/call": "b0b8f072c179b351bd8bca1e86896bc584d36e9a4744b72b0ac13d0cecb17495"
   },
   "routineProtocolsByVersion": {
@@ -417,6 +420,19 @@
         "DynamicToolCallParams": "5f72dc811a81cd420b95bfcaf19ffe758b70422ac2a751b7051d01c070b10983",
         "DynamicToolCallResponse": "e9f881f25b071afe3be6bb858dc1e4bed262e3b6d4807482cb3936eb3ff76313",
         "v2/DynamicToolSpec": "3930e6381aa52ec55b108af765ec38fedde2b80c721779bb983b337f6bc62585"
+      }
+    },
+    "0.177.1": {
+      "client": {
+        "initialize": "07c96a7f5dc636ba7cb580e0572b9778a6cb1fedce9b06f36c3721e06361dd75",
+        "thread/start": "e8f20292716816e12d8c5423b181b24d7e84493c9d543841a294544b2ce4ecac",
+        "thread/resume": "2792ab48bf647f5bce0b5d254d63024abd470ce2064e6ff16d074b382acbc5c1",
+        "turn/start": "600d42c749acfc54949d5297f096e5ecbd329ebe282414c0fe69606e2ff7397b"
+      },
+      "definitions": {
+        "DynamicToolCallParams": "5f72dc811a81cd420b95bfcaf19ffe758b70422ac2a751b7051d01c070b10983",
+        "DynamicToolCallResponse": "e9f881f25b071afe3be6bb858dc1e4bed262e3b6d4807482cb3936eb3ff76313",
+        "v2/DynamicToolSpec": "c77357b45a5b3fe9b1b7732355c32a2ab683ab4beab95c52c87123a5a029f7d0"
       }
     }
   }

@@ -22,7 +22,7 @@ describe("Codex structured event normalization", () => {
   it("gates runtime parsing against exact verified CLI versions", () => {
     expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
     expect(CODEX_EXEC_CONTRACT).toMatchObject({
-      latestVerifiedVersion: "0.175.0",
+      latestVerifiedVersion: "0.177.1",
       verifiedVersions: {
         "0.144.3": {
           schemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
@@ -233,7 +233,7 @@ describe("Codex structured event normalization", () => {
     expect(codexExecContractStatus("codex-cli 0.167.99")).toEqual({
       status: "unverified_older", version: "0.167.99",
     });
-    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0"]) {
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0", "0.177.1"]) {
       expect(codexExecContractStatus(`codex-cli ${version}`)).toEqual({ status: "verified", version });
     }
     expect(codexExecContractStatus("codex-cli 0.170.1")).toEqual({
@@ -245,8 +245,11 @@ describe("Codex structured event normalization", () => {
     expect(codexExecContractStatus("codex-cli 0.173.0")).toEqual({
       status: "unverified_older", version: "0.173.0",
     });
-    expect(codexExecContractStatus("codex-cli 0.175.1")).toEqual({
-      status: "unverified_newer", version: "0.175.1",
+    expect(codexExecContractStatus("codex-cli 0.177.0")).toEqual({
+      status: "unverified_older", version: "0.177.0",
+    });
+    expect(codexExecContractStatus("codex-cli 0.177.2")).toEqual({
+      status: "unverified_newer", version: "0.177.2",
     });
     expect(codexExecContractStatus("codex-cli 0.143.9")).toEqual({
       status: "unverified_older",
@@ -262,6 +265,7 @@ describe("Codex structured event normalization", () => {
         id: "item_17",
         type: "agent_message",
         text: "I found the failing route and updated its test.",
+        phase: "final_answer",
       },
     }), context);
 
@@ -273,6 +277,22 @@ describe("Codex structured event normalization", () => {
       messageId: "item_17",
       delta: "I found the failing route and updated its test.",
     });
+  });
+
+  it("keeps the exec item identity when 0.177.1 exposes a separate search call ID", () => {
+    const item = {
+      id: "search-item-1", type: "web_search", call_id: "private-search-call",
+      query: "private-search-query",
+    };
+    const started = parseCodexExecJsonLine(JSON.stringify({ type: "item.started", item }), context);
+    const completed = parseCodexExecJsonLine(JSON.stringify({ type: "item.completed", item }), context);
+    expect(started.events).toEqual([
+      expect.objectContaining({ type: "tool.started", toolCallId: "search-item-1", kind: "search" }),
+    ]);
+    expect(completed.events).toEqual([
+      expect.objectContaining({ type: "tool.completed", toolCallId: "search-item-1", outcome: "success" }),
+    ]);
+    expect(JSON.stringify([started.events, completed.events])).not.toContain("private-search-");
   });
 
   it("projects Codex reasoning as a neutral lifecycle without hidden reasoning text", () => {

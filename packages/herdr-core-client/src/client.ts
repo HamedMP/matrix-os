@@ -18,6 +18,7 @@ const HelloSchema = z.object({
   framed: z.literal(true),
   features: z.array(z.string().max(64)).max(64),
   methods: z.array(z.string().max(64)).max(256).optional(),
+  matrix_linked_terminal_ref: z.literal(true).optional(),
 });
 /** What a core says about itself in the handshake. */
 export interface HcHello { version: string; generation: number; features: string[]; methods: string[] }
@@ -83,13 +84,14 @@ interface PendingCall {
 
 export interface HcConnection {
   readonly version: string;
+  readonly linkedTerminalRefs?: boolean;
   call(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
   /**
    * `history` is how many scrollback lines the core replays first (default 2,000).
    * `observe` attaches watch-only: the core never takes this viewer's typing or
    * size, so it cannot resize the program (herdr-core `terminal.attach` param).
    */
-  attach(params: { terminal: string; cols: number; rows: number; history?: number; observe?: boolean }, handlers: HcStreamHandlers): Promise<HcStream>;
+  attach(params: { terminal: string; cols: number; rows: number; history?: number; observe?: boolean; selection_revision?: string }, handlers: HcStreamHandlers): Promise<HcStream>;
   onDisconnect(listener: () => void): void;
   close(): void;
 }
@@ -115,6 +117,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
     // core, which must be closed. Bounded like the pending calls.
     const abandonedAttaches = new Set<number>();
     let version = "";
+    let linkedTerminalRefs = false;
     const disconnectListeners: Array<() => void> = [];
     let hello: Buffer = Buffer.alloc(0);
     let framed = false;
@@ -160,6 +163,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
 
     const connection: HcConnection = {
       get version() { return version; },
+      get linkedTerminalRefs() { return linkedTerminalRefs; },
       call: (method, params, callTimeout) => call(method, params, callTimeout),
       async attach(params, handlers) {
         if (streams.size >= MAX_STREAMS) throw new Error("too many local terminal streams");
@@ -255,6 +259,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           framed = true;
           clearTimeout(handshakeTimer);
           version = parsed.data.version;
+          linkedTerminalRefs = parsed.data.matrix_linked_terminal_ref === true;
           const rest = hello.subarray(newline + 1);
           hello = Buffer.alloc(0);
           settled = true;

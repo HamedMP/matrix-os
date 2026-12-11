@@ -97,17 +97,20 @@ Recommended (D2). The link being on never runs anything by itself:
 | Action from the computer | Consent |
 | --- | --- |
 | Start a terminal, program or agent (`terminal.run`) | Native approval on the desktop naming the computer and the command, unless Full Access is allowed |
-| Read, type into, wait on, interrupt or end a terminal the link started | Covered by that terminal's start approval |
+| Read, type into, wait on, interrupt or end a terminal the link started | Covered by that terminal's individually granted start approval, or by current Full Access |
 | List terminals (titles and status) | None: the computer sees every terminal's title (Risks 2) |
 | Read or type into a terminal the link did not start | Native approval per terminal (2698 existing-terminal rule), unless Full Access is allowed |
 | Screenshot | Native approval per capture, unless Full Access is allowed |
 
 **Full Access for this desktop** is the owner's one-time native consent on the
 desktop, stored like 2698's Chat Full Access (encrypted, bound to owner, computer,
-device and pairing revision; capability `desktop-link`, separate from
-`mac-verification`). Re-pairing drops it. The pairing dialog offers **Allow / Revoke
-Desktop Link Full Access** on every platform; Full Access is read fresh on every
-check, so revoking takes effect on the next action.
+device and pairing revision, with capability `desktop-link` distinct from
+`mac-verification`). Re-pairing drops the grant. The pairing dialog offers
+**Allow / Revoke Desktop Link Full Access** on every platform. Confirming
+revocation immediately blocks new Full Access actions and detaches pending and
+open viewer channels admitted solely by this grant. Individually approved
+terminal access remains valid. When saving the revocation fails, the current app
+keeps the affected grant blocked and offers a retry.
 
 - The approval names the computer and the request ("matrix-demo wants to run a
   command on this Mac") and shows the whole command and the folder it starts in:
@@ -570,7 +573,7 @@ the desktop without SSH or Tailscale.
 | --- | --- | --- |
 | Desktop: Stop (activity indicator) or Turn off | Link closed with `bye`; guard stops forwarding first; pairing kept; stays off until the person turns it on | Immediate (same tick) |
 | Desktop: Disconnect (pairing dialog) | Link closed before the `DELETE` is sent (2698: grants end on confirm); revision bump | Immediate |
-| Desktop: Revoke Full Access | Later actions need per-action approval again; link stays | Immediate |
+| Desktop: Revoke Full Access | Full Access-only viewers detach. Individually approved access and the link stay available. New actions require consent. | Immediate |
 | Computer: Remove | `DELETE /api/desktop-pairing/:deviceId`; registry closes the link `4403`; open viewers get `desktop_removed` | ≤ 1 s |
 | Re-pair (new revision) | Old link and its grants closed; Full Access needs fresh consent | ≤ 1 s |
 | Sign out, account or computer change | All links closed | Immediate |

@@ -1,0 +1,142 @@
+[
+  {
+    "path": "/definitions/ClientRequest/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/McpElicitationNumberSchema/properties/default/format",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/McpElicitationNumberSchema/properties/maximum/format",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/McpElicitationNumberSchema/properties/minimum/format",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceOption/properties/accent",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceOption/properties/description",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceOption/properties/previewUrl",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceSettingsReadParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfigRequirements/properties/allowedModelProviders",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/DynamicToolNamespaceTool/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/DynamicToolSpec/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/FsCreateUniqueDirectoryParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/FsCreateUniqueDirectoryResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ImageGenerationInputImage/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ImageGenerationInputImage/properties/path/$ref",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/McpServerStatus/properties/httpUrl",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/NullableAccountVoiceSettingsReadParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/OtelExporter/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/PlanType/enum",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadEnvironmentAttachParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadEnvironmentAttachResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadForkParams/properties/useSearchMcp",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadItem/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadMetadataEntry",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadMetadataListParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadMetadataListResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadResumeParams/properties/useSearchMcp",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadStartParams/properties/useSearchMcp",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataPage",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataRecord",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnSearchLink",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListParams/properties/itemsView/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListResponse/properties/data/items/$ref",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListTurn",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/Turn/properties/clientTurnId",
+    "operation": "remove"
+  }
+]
