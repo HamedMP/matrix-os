@@ -1,7 +1,7 @@
 import { lstat, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { UI_CONFIG_SURFACES, UiConfigSchemas } from "@matrix-os/contracts/studio";
+import { SidebarUiConfigV2Schema, UI_CONFIG_SURFACES, UiConfigSchemas } from "@matrix-os/contracts/studio";
 
 /**
  * ~/matrix.md (composable UI, Hamed 14:0x): the guide every agent on this computer reads to change
@@ -12,7 +12,10 @@ import { UI_CONFIG_SURFACES, UiConfigSchemas } from "@matrix-os/contracts/studio
 const KEY_NOTES: Record<string, string> = {
   groupBy: "how rows group: space | project | computer | status | folder",
   thenBy: "subgroups inside a group: status (Needs you · Running · Idle · Done) | folder | none",
-  sections: "zones, in order: pinned | live | idle ({\"kind\": …, \"collapsed\"?: true})",
+  sections: "ordered sidebar sections. Version 2 supports custom sections with a stable id, title and declarative filter",
+  density: "sidebar version 2 row spacing: compact | comfortable",
+  style: "sidebar version 2 space marks: {\"spaceMark\": \"color\" | \"star\"}",
+  layout: "sidebar version 2 pane split: {\"split\": <integer percent from 20 to 80>}",
   decorations: "row details on/off: agentIcon, status, meta, badges, treeLines (booleans; merged)",
   pins: "pinned rows [{\"kind\": terminal|space|project|folder|computer, \"id\": <row key>}], at most 64",
   favourites: "favourite rows, same shape as pins, at most 64",
@@ -25,7 +28,8 @@ const KEY_NOTES: Record<string, string> = {
 };
 
 function surfaceSection(surface: (typeof UI_CONFIG_SURFACES)[number]): string {
-  const keys = Object.keys(UiConfigSchemas[surface].shape).filter((key) => key !== "version" && key !== "revision");
+  const schema = surface === "sidebar" ? SidebarUiConfigV2Schema : UiConfigSchemas[surface];
+  const keys = Object.keys(schema.shape).filter((key) => key !== "version" && key !== "revision");
   return [`### \`${surface}\``, "", ...keys.map((key) => `- \`${key}\`: ${KEY_NOTES[key] ?? "see `matrix ui get " + surface + "`"}`), ""].join("\n");
 }
 
@@ -47,6 +51,8 @@ export function renderMatrixAgentGuide(): string {
     "- `matrix ui undo <surface>`: undo the latest change (the last 50 are kept).",
     "- `matrix ui reset <surface>`: back to the defaults.",
     "",
+    "For custom sidebar sections, density, style and split, add `--sidebar-config-version 2` to the sidebar command.",
+    "Use the same version for the preview and write.",
     "Pass the preview revision with `--base-revision` when applying it. If the revision is stale, show a fresh diff before applying.",
     "After a change, tell the person what changed and give them `matrix ui undo <surface> --base-revision <revision>`",
     "using the revision printed by the accepted change. Use the same flag to pin a reset to a reviewed revision.",

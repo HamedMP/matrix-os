@@ -4,6 +4,8 @@
 import { runCommand } from "citty";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultUiConfig, applyUiConfigPatch, type UiConfig } from "../../packages/contracts/src/studio/ui-config.js";
+import { defaultSidebarUiConfigV2 } from "../../packages/contracts/src/studio/ui-config-sidebar-v2.js";
+import { createMatrixClient } from "../../packages/client/src/client.js";
 import { cliApiClient } from "../../packages/sync-client/src/cli/api-client.js";
 import { parseUiValue, uiCommand, uiGet, uiPatch, uiSet, uiUndo } from "../../packages/sync-client/src/cli/commands/ui.js";
 
@@ -112,5 +114,33 @@ describe("matrix ui", () => {
     } finally {
       process.exitCode = exit;
     }
+  });
+
+  it("previews and applies an opted-in custom section and style through the typed client", async () => {
+    const config = { ...defaultSidebarUiConfigV2(), revision: 14 };
+    const section = { kind: "custom", id: "deploys", title: "Deploys", filter: { titleContains: "deploy" } } as const;
+    const patch = { sections: [section, ...config.sections], density: "compact", style: { spaceMark: "star" } };
+    const committed = { ...config, ...patch, revision: 15 };
+    const call = vi.fn().mockResolvedValueOnce(config).mockResolvedValueOnce(committed);
+    const client = createMatrixClient({ platformUrl: "https://matrix.test", auth: { kind: "cookie" }, platformTransport: { call } });
+    vi.mocked(cliApiClient).mockResolvedValue(client);
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const args = ["sidebar", "--sidebar-config-version", "2", JSON.stringify(patch)];
+
+    await runCommand(uiCommand, { rawArgs: ["diff", ...args] });
+    expect(JSON.parse(output.mock.calls[0]![0])).toEqual({
+      surface: "sidebar",
+      baseRevision: 14,
+      changes: [
+        { key: "density", before: "comfortable", after: "compact" },
+        { key: "sections", before: config.sections, after: patch.sections },
+        { key: "style", before: config.style, after: patch.style },
+      ],
+    });
+    expect(call.mock.calls).toEqual([["studio.ui.get", { surface: "sidebar", sidebarConfigVersion: 2 }, undefined]]);
+
+    await runCommand(uiCommand, { rawArgs: ["patch", ...args, "--base-revision", "14"] });
+    expect(call.mock.calls[1]).toEqual(["studio.ui.patch", { surface: "sidebar", sidebarConfigVersion: 2, baseRevision: 14, patch }, undefined]);
+    expect(JSON.parse(output.mock.calls[1]![0])).toEqual(committed);
   });
 });

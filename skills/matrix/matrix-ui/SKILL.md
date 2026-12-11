@@ -28,6 +28,7 @@ matrix ui reset sidebar                       # back to the defaults, optionally
 ```
 
 Surfaces: `sidebar`, `rail`, `tabs`, `statusbar`. Config follows the owner's account on every computer.
+For custom sidebar sections, density, style and split, pass `--sidebar-config-version 2` on both the preview and write.
 
 Rules:
 - Use only the keys `matrix ui get` shows. Anything else is refused with the reason; fix it and try again.

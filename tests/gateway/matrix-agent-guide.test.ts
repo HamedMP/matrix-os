@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { UI_CONFIG_SURFACES, UiConfigSchemas } from "../../packages/contracts/src/studio/ui-config.js";
+import { SidebarUiConfigV2Schema } from "../../packages/contracts/src/studio/ui-config-sidebar-v2.js";
 import { uiCommand } from "../../packages/sync-client/src/cli/commands/ui.js";
 import { renderMatrixAgentGuide, writeMatrixAgentGuide } from "../../packages/gateway/src/agent-guide/matrix-md.js";
 
@@ -18,12 +19,14 @@ describe("~/matrix.md", () => {
     const guide = renderMatrixAgentGuide();
     for (const surface of UI_CONFIG_SURFACES) {
       expect(guide).toContain(`\`${surface}\``);
-      for (const key of Object.keys(UiConfigSchemas[surface].shape)) {
+      const schema = surface === "sidebar" ? SidebarUiConfigV2Schema : UiConfigSchemas[surface];
+      for (const key of Object.keys(schema.shape)) {
         if (key === "version" || key === "revision") continue;
         expect(guide, `${surface}.${key}`).toContain(`\`${key}\``);
       }
     }
     for (const verb of Object.keys(uiCommand.subCommands as object)) expect(guide, verb).toContain(`matrix ui ${verb}`);
+    expect(guide).toContain("--sidebar-config-version 2");
     expect(guide).toContain("matrix.local.md");
   });
 
@@ -55,6 +58,7 @@ describe("matrix-ui skill", () => {
     const skill = await readFile(new URL("../../skills/matrix/matrix-ui/SKILL.md", import.meta.url), "utf8");
     for (const verb of Object.keys(uiCommand.subCommands as object)) expect(skill, verb).toContain(`matrix ui ${verb}`);
     for (const surface of UI_CONFIG_SURFACES) expect(skill).toContain(`\`${surface}\``);
+    expect(skill).toContain("--sidebar-config-version 2");
     expect(skill).toContain("~/matrix.md");
   });
 });
