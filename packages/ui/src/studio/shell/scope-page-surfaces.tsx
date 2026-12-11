@@ -28,7 +28,7 @@ function useAttentionAction(host: StudioScopePageHost | null) {
 }
 
 /** The `__space__` tab: the space page from the host's sources, or where it lives when no Studio host is mounted. */
-export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
+export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSurfaceProps>) {
   const host = useContext(StudioScopePageContext);
   const token = scopePageToken(tabRef, STUDIO_SPACE_PAGE_PATH, "space");
   const [collapsed, toggle] = useShowMore();
@@ -42,9 +42,11 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
+  const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
+  const createScope = JSON.stringify([model?.id, createActions?.space?.bindingKey, createActions?.folder?.bindingKey]);
   return (
     <>
-      <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
+      <StudioSpacePage key={createScope} model={model} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(openFolder ? { onOpenFolder: openFolder } : {})}
         {...(shareFolder ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />

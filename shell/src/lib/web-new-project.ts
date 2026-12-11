@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "./gateway";
 
@@ -32,18 +33,20 @@ const FolderSchema = z.object({ path: z.string().min(1).max(4096) });
 export async function createWebFolder(
   input: { name: string; parent: string; requestId: string },
   signal: AbortSignal,
-  options: { gatewayUrl?: string; fetchImpl?: typeof fetch } = {},
+  options: { gatewayUrl?: string; fetchImpl?: typeof fetch; binding?: ComputerBinding } = {},
 ): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
-  const gatewayUrl = options.gatewayUrl ?? getGatewayUrl();
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const path = "/api/projects/mkdir";
+  const body = { name: input.name, ...(input.parent ? { parent: input.parent } : {}), clientRequestId: input.requestId };
   let response: Response;
   try {
-    response = await fetchImpl(`${gatewayUrl}/api/projects/mkdir`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: input.name, ...(input.parent ? { parent: input.parent } : {}), clientRequestId: input.requestId }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(CREATE_TIMEOUT_MS)]),
-    });
+    response = options.binding
+      ? await options.binding.request(path, { method: "POST", body, signal, timeoutMs: CREATE_TIMEOUT_MS })
+      : await (options.fetchImpl ?? fetch)(`${options.gatewayUrl ?? getGatewayUrl()}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(CREATE_TIMEOUT_MS)]),
+      });
   } catch (error: unknown) {
     console.warn("[studio] new folder request failed", error instanceof Error ? error.name : "UnknownError");
     return { ok: false, code: "offline" };
