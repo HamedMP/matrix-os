@@ -106,3 +106,23 @@ it("retains a separate sign-in entry and account-free terminal copy when Chat is
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
   expect(onSignIn).toHaveBeenCalledOnce();
 });
+
+it("offers the existing scoped New action on an SSH computer without a menu or chooser", () => {
+  const laptop = { id: "local", label: "Laptop", kind: "local", connection: "connected", projects: [] } as const;
+  const ssh = { ...laptop, id: "ssh:build", label: "Build", kind: "ssh" } as const;
+  const computers = [laptop, ssh];
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
+    computers: computers.map((computer) => ({ ...computer, terminals: [] })), now: 0,
+  }, STUDIO_SIDEBAR_ALL);
+  const onNewInComputer = vi.fn();
+  const onSelect = vi.fn();
+  render(<StudioSidebar
+    computers={computers} rows={model.rows} signedIn={false} selection="all" onSelect={vi.fn()} onOpen={vi.fn()}
+    search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
+    v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect }}
+    onNewInComputer={onNewInComputer}
+  />);
+  fireEvent.click(screen.getByRole("button", { name: "New terminal on Build" }));
+  expect(onNewInComputer).toHaveBeenCalledExactlyOnceWith("ssh:build");
+  expect(onSelect).not.toHaveBeenCalled();
+});
