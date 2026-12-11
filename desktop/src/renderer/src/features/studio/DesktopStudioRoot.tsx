@@ -15,7 +15,7 @@ import {
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
-  studioFolderShareOpener, studioScopeFolderTarget,
+  studioFolderShareOpener, studioScopeFolderTarget, scopePageToken, studioScopeToken, STUDIO_SPACE_PAGE_PATH,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
   studioTabPanel, useStudioPaneFocus,
@@ -601,6 +601,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
+  const activeSpaceToken = scopePageToken(activeTab?.studioRef, STUDIO_SPACE_PAGE_PATH, "space");
+  const linkedSpaceFolder = activeSpaceToken
+    ? ownerSpaces.spaces.find(({ id }) => studioScopeToken(`user:${id}`) === activeSpaceToken)?.linkedProject?.folder
+    : undefined;
+  // Linked folders require the current Matrix runtime. Direct Computer New also supports local and SSH.
+  const canActOnLinkedSpaceFolder = !linkedSpaceFolder || (
+    linkedSpaceFolder.computer.kind === "runtime" &&
+    linkedSpaceFolder.computer.runtimeSlot === data.runtimeSlot &&
+    safeHomeRelativeFolder(linkedSpaceFolder.path) !== null
+  );
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
@@ -608,17 +618,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ownerSpacesController: spacesAuthorityKey ? spacesController : undefined,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
-    openFolder: openFolderTab, openScope,
-    ...(shareFolder ? { shareFolder } : {}),
+    openScope,
+    ...(canActOnLinkedSpaceFolder ? { openFolder: openFolderTab } : {}),
+    ...(canActOnLinkedSpaceFolder && shareFolder ? { shareFolder } : {}),
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
-    canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
+    canStartTerminal: (id) => canActOnLinkedSpaceFolder && (id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId),
     newTerminal: ({ computerId: id, folder }) => {
       if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
       else void openNewStudioTerminal(id);
     },
-  }), [sessionsLoaded, spacesAuthorityKey, spacesController, spacesSnapshot.status, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
+  }), [sessionsLoaded, spacesAuthorityKey, spacesController, spacesSnapshot.status, canActOnLinkedSpaceFolder, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected

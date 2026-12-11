@@ -1018,6 +1018,59 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); unbind(); useConnection.setState(previous); }
   });
 
+  it.each(["local", "ssh", "hosted"] as const)("shows linked Space folder actions only for the current hosted runtime (%s)", async (target) => {
+    const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const previousInvoke = vi.mocked(invoke).getMockImplementation()!;
+    const deviceId = "a292d9bf-0963-4803-9520-c1946df6ec64";
+    const id = "3ca47c83-b717-440e-ad18-8b26a66b92c8";
+    const computer = target === "hosted" ? { kind: "runtime", runtimeSlot: "primary" }
+      : { kind: "native", deviceId, sshHost: target === "ssh" ? "fixture-ci" : null };
+    const path = target === "hosted" ? "work/linked-repo" : "/srv/work/linked-repo";
+    const name = "Linked release Space";
+    const record = { id, name, revision: 1, color: null, placement: { kind: "all" },
+      linkedProject: { folder: { computer, path } }, pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const post = vi.fn(async (request: string) => {
+      if (request === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [record] } };
+      if (request === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: [] } };
+      return { ok: false };
+    });
+    const get = vi.fn(async () => ({}));
+    const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession: () => ({ get, post }) };
+    vi.mocked(invoke).mockImplementation(async (method) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [] } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [
+        { name: "fixture-ci", target: "operator@fixture.invalid", state: "connected", temporary: false },
+      ] } as never;
+      return previousInvoke(method);
+    });
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary", platformHost: api.baseUrl, api: api as never });
+    useTabs.getState().openTab({ kind: "studio", title: name, studioRef: {
+      kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${id}`) },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const heading = await screen.findByRole("heading", { name, level: 1 });
+      const page = within(heading.closest(".st-scope-page")!);
+      expect(page.getAllByText("linked-repo").length).toBeGreaterThan(0);
+      if (target === "hosted") {
+        expect(page.getByRole("button", { name: "New terminal", exact: true })).toBeVisible();
+        fireEvent.click(page.getByRole("button", { name: "Open project linked-repo" }));
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({
+          kind: "builtin", computerId: "computer:primary", params: { path },
+        });
+      } else {
+        expect(page.queryByRole("button", { name: "Open project linked-repo" })).toBeNull();
+        expect(page.queryByRole("button", { name: "New terminal", exact: true })).toBeNull();
+      }
+    } finally { view.unmount(); unbind(); useConnection.setState(previous); vi.mocked(invoke).mockImplementation(previousInvoke); }
+  });
+
   it("a closed Chat tab that is reopened shows in the strip again", () => {
     useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
