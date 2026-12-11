@@ -1325,6 +1325,33 @@ describe("Electron Studio root", () => {
     }
   });
 
+  it("loads the owner Spaces controller with a credential session scoped to each accepted runtime", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const post = vi.fn(async () => ({ ok: true, result: { spaces: [] } }));
+    const forSession = vi.fn(() => ({ post }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    useConnection.setState({
+      status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary",
+      platformHost: api.baseUrl, api: api as never,
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/studio.spaces.list", {}, expect.objectContaining({ signal: expect.any(AbortSignal) })));
+      expect(forSession).toHaveBeenCalledWith({ authGeneration: 7, runtimeSlot: "primary" });
+      view.rerender(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(post).toHaveBeenCalledTimes(1);
+      act(() => useConnection.setState({ authGeneration: 8, runtimeSlot: "owned-7" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(forSession).toHaveBeenLastCalledWith({ authGeneration: 8, runtimeSlot: "owned-7" });
+      const firstSignal = (post.mock.calls[0] as unknown as [string, unknown, { signal: AbortSignal }])[2].signal;
+      expect(firstSignal.aborted).toBe(true);
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
+      expect(post).toHaveBeenCalledTimes(2);
+    } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

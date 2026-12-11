@@ -43,6 +43,7 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
+import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
@@ -234,6 +235,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const hidden = useStudioTabsView((s) => s.hidden);
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
+  useDesktopStudioSpaces();
   const api = useConnection((s) => s.api);
   const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
