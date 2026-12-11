@@ -18,11 +18,12 @@ type SettingsPatch = Omit<StudioSpaceUpdateInput, "id" | "baseRevision">;
 export type StudioSpaceProjectRepoResolver = (folder: StudioSpaceLinkedFolder, signal: AbortSignal) =>
   Promise<{ repoKey: string | null; isCurrent(): boolean }>;
 
-export function StudioSpaceSettingsControls({ space, controller, sources, resolveProjectRepo }: {
+export function StudioSpaceSettingsControls({ space, controller, sources, resolveProjectRepo, active = true }: {
   space: StudioSpace;
   controller: StudioSpacesController;
   sources: SidebarSources;
   resolveProjectRepo?: StudioSpaceProjectRepoResolver;
+  active?: boolean;
 }) {
   const [name, setName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -32,7 +33,7 @@ export function StudioSpaceSettingsControls({ space, controller, sources, resolv
   const activeLink = useRef<AbortController | null>(null);
   const renameForm = useRef<HTMLFormElement | null>(null);
   const restoreRenameFocus = useRef(false);
-  useLayoutEffect(() => () => activeLink.current?.abort(), [resolveProjectRepo]);
+  useLayoutEffect(() => () => activeLink.current?.abort(), [active, resolveProjectRepo, space.id]);
 
   const run = async (send: () => Promise<unknown>) => {
     if (pending.current) return false;
@@ -67,20 +68,24 @@ export function StudioSpaceSettingsControls({ space, controller, sources, resolv
     }
   };
   const change = (patch: SettingsPatch) => run(() => controller.update({ id: space.id, baseRevision: space.revision, ...patch }));
-  const linkProject = (folder: StudioSpaceLinkedFolder) => run(async () => {
+  const linkProject = async (folder: StudioSpaceLinkedFolder) => {
+    if (!active || pending.current) return;
     const lifetime = new AbortController();
     activeLink.current = lifetime;
     try {
-      const authority = controller.captureAuthority();
-      const proof = await resolveProjectRepo?.(folder, lifetime.signal);
-      const current = () => !lifetime.signal.aborted && controller.captureAuthority() === authority
-        && controller.getSnapshot().spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)
-        && (proof?.isCurrent() ?? true);
-      if (!current()) return;
-      const linkedProject = StudioSpaceLinkedProjectSchema.parse({ folder, ...(proof?.repoKey ? { repoKey: proof.repoKey } : {}) });
-      await controller.update({ id: space.id, baseRevision: space.revision, linkedProject }, { signal: lifetime.signal, canDispatch: current });
+      await run(async () => {
+        lifetime.signal.throwIfAborted();
+        const authority = controller.captureAuthority();
+        const proof = await resolveProjectRepo?.(folder, lifetime.signal);
+        const current = () => !lifetime.signal.aborted && controller.captureAuthority() === authority
+          && controller.getSnapshot().spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)
+          && (proof?.isCurrent() ?? true);
+        if (!current()) return;
+        const linkedProject = StudioSpaceLinkedProjectSchema.parse({ folder, ...(proof?.repoKey ? { repoKey: proof.repoKey } : {}) });
+        await controller.update({ id: space.id, baseRevision: space.revision, linkedProject }, { signal: lifetime.signal, canDispatch: current });
+      });
     } finally { activeLink.current = null; }
-  });
+  };
   const closeRename = () => {
     restoreRenameFocus.current = renameForm.current?.contains(document.activeElement) ?? false;
     setName(null);

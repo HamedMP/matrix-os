@@ -45,7 +45,7 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const persisted = model && sources?.ownerSpaces?.spaces.find(({ id }) => model.id === `user:${id}`);
   const settingsControls = persisted && sources && host.ownerSpacesController
     ? <StudioSpaceSettingsControls key={persisted.id} space={persisted} controller={host.ownerSpacesController}
-      sources={sources} resolveProjectRepo={active ? host.resolveSpaceProjectRepo : undefined} /> : undefined;
+      sources={sources} active={active} resolveProjectRepo={host.resolveSpaceProjectRepo} /> : undefined;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
   const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
   return (
