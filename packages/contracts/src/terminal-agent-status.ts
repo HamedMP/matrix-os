@@ -552,9 +552,28 @@ export function agentWireFactsFromHc(raw: unknown, options: { observedAtMs: numb
  * Herdr import, phase 1 (spec 2772 herdr-import.md): the owner's own Herdr sessions, read
  * only. Herdr's grouping comes from its labels; text is bounded and cleaned on the computer.
  */
-const HerdrGroupSchema = z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: Text(120).nullable() });
+const HerdrGroupId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const HerdrGroupSchema = z.strictObject({ id: HerdrGroupId, name: Text(120).nullable() });
+export const HerdrImportAddressSchema = z.string().regex(/^t[0-9a-z]{1,10}$/);
+
+/** Herdr publishes grouping IDs and a display label. OSC titles are independent. */
+export function herdrTerminalLocationFromLabels(value: unknown): Pick<HerdrImportTerminal, "space" | "tab"> {
+  const labels = record(value);
+  const spaceId = HerdrGroupId.safeParse(labels?.["herdr.space"]).data;
+  const tabId = HerdrGroupId.safeParse(labels?.["herdr.tab"]).data;
+  const parts = typeof labels?.where === "string" && labels.where.length <= 1_024 ? labels.where.split(" / ") : [];
+  // The display label has no escaping. Keep the IDs when it can't name the groups unambiguously.
+  const [spaceName, tabName] = parts.length <= 2 ? parts : [];
+  return {
+    space: spaceId ? { id: spaceId, name: clean(spaceName, 120) } : null,
+    tab: tabId ? { id: tabId, name: clean(tabName, 120) } : null,
+  };
+}
+
 export const HerdrImportTerminalSchema = z.strictObject({
-  address: z.string().regex(/^t[0-9a-z]{1,10}$/),
+  address: HerdrImportAddressSchema,
+  /** Same-core address only. The caller scopes it to this computer and Herdr session. */
+  parentAddress: HerdrImportAddressSchema.optional(),
   name: Text(120).nullable(),
   title: Text(120).nullable(),
   space: HerdrGroupSchema.nullable(),

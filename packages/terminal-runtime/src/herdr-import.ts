@@ -1,6 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
-import { agentWireFactsFromHc, type HerdrImportSession, type HerdrImportTerminal } from "@matrix-os/contracts/terminal-agent-status";
+import {
+  agentWireFactsFromHc, HerdrImportAddressSchema, herdrTerminalLocationFromLabels, type HerdrImportSession, type HerdrImportTerminal,
+} from "@matrix-os/contracts/terminal-agent-status";
 import { connectHerdrCore } from "./herdr-core-service.js";
 import { HERDR_LABEL, MATRIX_OWNER_VALUE } from "./herdr-labels.js";
 
@@ -16,7 +18,6 @@ const MATRIX_SESSION = /^matrix(?:-|$)/;
 const MAX_SESSIONS = 16;
 const MAX_TERMINALS = 512;
 const MAX_TEXT = 120;
-const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 5_000;
 
 /**
@@ -61,24 +62,19 @@ function homeRelative(path: unknown, homePath: string): string | null {
 export function herdrImportTerminal(raw: unknown, options: { homePath: string; observedAtMs: number }): HerdrImportTerminal | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
-  const address = typeof record.address === "string" ? record.address : null;
-  if (!address || !/^t[0-9a-z]{1,10}$/.test(address)) return null;
+  const address = HerdrImportAddressSchema.safeParse(record.address).data;
+  if (!address) return null;
+  const parentAddress = HerdrImportAddressSchema.safeParse(record.parent).data;
   const labels = record.labels && typeof record.labels === "object" ? record.labels as Record<string, unknown> : {};
-  const where = text(labels.where, 2 * MAX_TEXT);
-  const split = where?.indexOf(" / ") ?? -1;
-  const spaceName = where ? text(split >= 0 ? where.slice(0, split) : where) : null;
-  const tabName = where && split >= 0 ? text(where.slice(split + 3)) : null;
-  const spaceId = typeof labels["herdr.space"] === "string" && ID.test(labels["herdr.space"]) ? labels["herdr.space"] : null;
-  const tabId = typeof labels["herdr.tab"] === "string" && ID.test(labels["herdr.tab"]) ? labels["herdr.tab"] : null;
   const facts = agentWireFactsFromHc(raw, { observedAtMs: options.observedAtMs });
   // The facts' cwd is the program's; only a home-relative form may leave the computer.
   const foreground = facts.foreground ? { ...facts.foreground, cwd: homeRelative(facts.foreground.cwd, options.homePath) } : facts.foreground;
   return {
     address,
+    ...(parentAddress && parentAddress !== address ? { parentAddress } : {}),
     name: text(record.name),
     title: text(record.title),
-    space: spaceId ? { id: spaceId, name: spaceName } : null,
-    tab: tabId ? { id: tabId, name: tabName } : null,
+    ...herdrTerminalLocationFromLabels(labels),
     cwd: homeRelative(record.cwd, options.homePath),
     createdAtMs: typeof record.created_ms === "number" && Number.isSafeInteger(record.created_ms) && record.created_ms >= 0 ? record.created_ms : null,
     adopted: labels[HERDR_LABEL.owner] === MATRIX_OWNER_VALUE,
