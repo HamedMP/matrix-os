@@ -1,5 +1,6 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
 import { registerWorkspaceProjectMetadataRoutes } from "./project-metadata-routes.js";
+import { createStudioProjectDiscovery } from "./studio-project-discovery.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { Hono, type Context } from "hono";
@@ -385,6 +386,7 @@ export function createWorkspaceRoutes(options: {
   registerWorkspaceProjectMetadataRoutes(app, {
     homePath: options.homePath, manager: projectManager, folders: projectFolders, getOwnerScope, principalError,
     runtimeOwnerId: options.folderRuntimeOwnerId, admit: withLegacyProjectOperation,
+    discoverProjects: createStudioProjectDiscovery({ homePath: options.homePath, runtime: terminalRuntime, ensureFolderProject: projectManager.ensureFolderProject }),
   });
 
   app.get("/api/github/status", async (c) => c.json(await projectManager.getGithubStatus()));

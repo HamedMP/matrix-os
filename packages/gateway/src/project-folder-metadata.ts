@@ -228,7 +228,7 @@ export function createFolderProjectMetadata(options: {
       }) ?? unavailable;
     },
 
-    async ensureFolderProject(input: FolderInput & { requireExactPath?: boolean }) {
+    async ensureFolderProject(input: FolderInput & { requireExactPath?: boolean; validateTarget?(): Promise<boolean> }) {
       const folder = await canonicalProjectFolder(options.homePath, input.path);
       if (!folder || folder.path === "projects" || folder.path === "worktrees" ||
           folder.path.startsWith("worktrees/") || await options.isManagedContainer(folder.directory)) return invalid;
@@ -239,6 +239,7 @@ export function createFolderProjectMetadata(options: {
         const found = await indexedLookup(folder, input.ownerScope, index);
         if (!found.ok) return found;
         if (found.project) {
+          if (input.validateTarget && !await input.validateTarget()) return conflict;
           await index.store({ slug: found.project.slug, pathKey: hash(folder.path), isFolder: found.project.kind === "folder" });
           return { ok: true as const, path: folder.path, project: found.project };
         }
@@ -253,6 +254,7 @@ export function createFolderProjectMetadata(options: {
         };
         if (await registry.hasTombstone(slug)) return conflict;
         await remember(slug);
+        if (input.validateTarget && !await input.validateTarget()) return conflict;
         if (!await registry.createConfig(slug, project)) return conflict;
         await index.store({ slug, pathKey: hash(folder.path), isFolder: true });
         return { ok: true as const, path: folder.path, project };

@@ -7,6 +7,7 @@ import { processRuntimeIdentity } from "./chat/expected-target.js";
 import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, getOptionalRequestPrincipal, isInteractiveOwnerPrincipal } from "./request-principal.js";
 import type { createProjectFolders } from "./project-folders.js";
 import type { createProjectManager } from "./project-manager.js";
+import { StudioProjectDiscoverySchema, type createStudioProjectDiscovery } from "./studio-project-discovery.js";
 import type { OwnerScope } from "./state-ops.js";
 
 const FolderPath = z.union([z.literal(""), ProjectFolderTargetPathSchema]);
@@ -39,6 +40,7 @@ export function registerProjectFolderRoutes(app: Hono, options: {
   getOwnerScope(c: Context): OwnerScope;
   principalError(c: Context, error: unknown): Response;
   runtimeOwnerId?: string;
+  discoverProjects: ReturnType<typeof createStudioProjectDiscovery>;
 }) {
   async function ownerRequest(c: Context, operation: (ownerScope: OwnerScope) => Promise<Response>): Promise<Response> {
     c.header("Cache-Control", "no-store");
@@ -74,11 +76,11 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
   }));
 
-  app.post("/api/projects/folder-open", limit, c => ownerRequest(c, async ownerScope => {
+  function expectedOwnerTarget(c: Context, ownerScope: OwnerScope): Response | null {
     const principal = getOptionalRequestPrincipal(c);
     if (!principal || options.runtimeOwnerId !== principal.userId || ownerScope.type !== "user" ||
         ownerScope.id !== principal.userId || !isInteractiveOwnerPrincipal(c, principal)) {
-      return error(c, 403, "forbidden", "Only the computer owner can open this folder as a project");
+      return error(c, 403, "forbidden", "Only the computer owner can register its folders");
     }
     const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
     if (expected.status !== "present") return error(c, 400, "invalid_request", "The computer target is required");
@@ -88,11 +90,25 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     if (ownerId !== ownerScope.id || machineId !== actual.machineId || runtimeSlot !== actual.runtimeSlot) {
       return error(c, 409, "target_changed", "This computer changed. Reopen the folder and try again");
     }
+    return null;
+  }
+
+  app.post("/api/projects/folder-open", limit, c => ownerRequest(c, async ownerScope => {
+    const refused = expectedOwnerTarget(c, ownerScope);
+    if (refused) return refused;
     const parsed = Target.safeParse(await readJson(c));
     if (!parsed.success) return error(c, 400, "invalid_request", "Folder reference is invalid");
     const result = await options.manager.ensureFolderProject({ ...parsed.data, ownerScope, requireExactPath: true });
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
+  }));
+
+  app.post("/api/projects/terminal-discovery", limit, c => ownerRequest(c, async ownerScope => {
+    const refused = expectedOwnerTarget(c, ownerScope);
+    if (refused) return refused;
+    const parsed = StudioProjectDiscoverySchema.safeParse(await readJson(c));
+    if (!parsed.success) return error(c, 400, "invalid_request", "Terminal references are invalid");
+    return c.json({ projects: await options.discoverProjects(parsed.data.terminals, ownerScope, c.req.raw.signal) });
   }));
 
   app.post("/api/projects/clone-folder", limit, c => ownerRequest(c, async ownerScope => {
