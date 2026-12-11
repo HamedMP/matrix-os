@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely';
+import { KyselyPGlite } from 'kysely-pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { createPlatformDb, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createStudioSpacesRepository, type StudioSpacesDatabase } from '../../packages/platform/src/studio-spaces/repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 
@@ -11,8 +12,9 @@ const computer = { kind: 'runtime', runtimeSlot: 'primary' } as const;
 const linkedProject = { folder: { computer, path: 'projects/team' }, repoKey: 'github.com/owner/team' };
 const chat = { kind: 'chat', computer, chatId: 'c1' } as const;
 let db: PlatformDB;
+let instance: InstanceType<typeof KyselyPGlite>;
 
-beforeEach(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); });
+beforeEach(async () => { ({ db, instance } = await createTestPlatformDb({ serializeTransactions: true })); });
 afterEach(async () => { await destroyTestPlatformDb(db); });
 const repo = () => createStudioSpacesRepository(db.kysely as unknown as Kysely<StudioSpacesDatabase>);
 
@@ -58,5 +60,22 @@ describe('Studio space persistence', () => {
     expect(second).toMatchObject({ status: 'ok' });
     expect(await repository.mapHerdr(alice, { source, name: 'New native name' })).toEqual(first);
     expect(await repo().list(alice)).toHaveLength(2);
+  });
+
+  it('restores pin, project and membership after the platform database is reopened', async () => {
+    const repository = repo();
+    const result = await repository.create(alice, { requestId: creation, name: 'Team', linkedProject });
+    if (result.status !== 'ok') throw new Error('Expected space creation');
+    const { id } = result.value;
+    await repository.update(alice, { id, baseRevision: 1, pinned: true });
+    await repository.setMembership(alice, { id, baseRevision: 2, item: chat, present: true });
+
+    const disk = await instance.client.dumpDataDir();
+    const reopened = await KyselyPGlite.create({ loadDataDir: disk });
+    await destroyTestPlatformDb(db);
+    db = createPlatformDb({ dialect: reopened.dialect });
+    await db.ready;
+    expect(await repo().list(alice)).toEqual([expect.objectContaining({ id, revision: 3, pinned: true, linkedProject })]);
+    expect(await repo().members(alice, [chat])).toEqual([{ spaceId: id, item: chat, present: true }]);
   });
 });
