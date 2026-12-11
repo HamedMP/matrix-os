@@ -28,6 +28,8 @@ export type StudioFolderBrowserOpenError = StudioFolderBrowserErrorCode | "regis
 export interface StudioFolderBrowserBinding extends StudioFolderListPort {
   key: string;
   signal: AbortSignal;
+  /** Capture one binding for the chosen computer, retained for navigation and retries until it retires. */
+  onChoose?(): StudioFolderBrowserBinding;
   normalizeAbsolutePath?(path: string, signal: AbortSignal): string | null | Promise<string | null>;
   recentFolders?: readonly FolderShortcut[];
   existingProjects?: readonly FolderShortcut[];
