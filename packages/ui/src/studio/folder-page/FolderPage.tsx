@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowRight, Bot, ExternalLink, Folder, MessageSquare, Plus, Sparkles, Terminal } from "lucide-react";
+import { ArrowRight, Bot, ExternalLink, Folder, FolderOpen, MessageSquare, Plus, Sparkles, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import type { StudioStatusKind } from "../icon-map.js";
 import { AgentMark } from "../primitives/AgentMark.js";
@@ -50,6 +50,7 @@ export interface FolderPageProps {
   onNew?(): void;
   onOpenTerminal?(): void;
   onShowInFiles?(): void;
+  onBrowseFolders?(): void;
   onStartAgent?(): void;
   startAgentAction?: ReactNode;
   onNewChat?(): void;
@@ -136,7 +137,7 @@ function FolderAside({ live, hasMetadata, onOpenLive, onOpenWork }: Pick<FolderP
   );
 }
 
-function FolderActions({ empty, onNew, onOpenTerminal, onShowInFiles, share }: Pick<FolderPageProps, "onNew" | "onOpenTerminal" | "onShowInFiles" | "share"> & { empty: boolean }) {
+function FolderActions({ empty, onNew, onOpenTerminal, onShowInFiles, onBrowseFolders, share }: Pick<FolderPageProps, "onNew" | "onOpenTerminal" | "onShowInFiles" | "onBrowseFolders" | "share"> & { empty: boolean }) {
   return (
     <div className="st-folder-actions">
       {onNew ? <Button tone="studio" variant="outline" size="sm" onClick={onNew}><Plus aria-hidden />New</Button> : null}
@@ -144,6 +145,7 @@ function FolderActions({ empty, onNew, onOpenTerminal, onShowInFiles, share }: P
         <Button tone="studio" variant={empty ? "primary" : "outline"} size="sm" onClick={onOpenTerminal}><Terminal aria-hidden />Open terminal here</Button>
       ) : null}
       {!empty && onShowInFiles ? <Button tone="studio" variant="outline" size="sm" onClick={onShowInFiles}><ExternalLink aria-hidden />Show in Files</Button> : null}
+      {onBrowseFolders ? <Button tone="studio" variant="outline" size="sm" onClick={onBrowseFolders}><FolderOpen aria-hidden />Browse folders</Button> : null}
       {share}
     </div>
   );
