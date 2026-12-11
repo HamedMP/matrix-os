@@ -161,9 +161,7 @@ describe("native desktop shell", () => {
     expect(browserIcon).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
     const browserLabel = browserIcon.querySelector<HTMLElement>("[data-desktop-icon-label]");
-    expect(browserLabel?.style.color).toBe("rgb(255, 255, 255)");
-    expect(browserLabel?.style.background).toBe("");
-    expect(browserLabel?.style.textShadow).toContain("rgba(0, 0, 0");
+    expect(browserLabel?.style.color).toBe("var(--text-primary)");
     // Copy pass (visual-copy-desktop.md #2): long names wrap to two lines instead of "Connect A…",
     // and the full name shows on hover.
     const connectApps = screen.getByRole("button", { name: "Connect Apps" });

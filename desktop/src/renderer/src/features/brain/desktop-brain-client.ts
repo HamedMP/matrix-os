@@ -1,6 +1,7 @@
 import { createBrainClient, type BrainClient, type BrainFetch } from "@matrix-os/ui/brain";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
+import { matrixClientFor } from "../../lib/matrix-client";
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -47,6 +48,7 @@ export function createDesktopBrainClient(api: ApiClient): BrainClient {
   };
   return createBrainClient({
     fetch,
+    onboardingEntities: matrixClientFor(api).brain.entities,
     openStream: (path, signal) => api.openStream(path, { accept: "text/event-stream", signal, timeoutMs: 30 * 60_000 }),
   });
 }
