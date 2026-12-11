@@ -206,6 +206,37 @@ describe("shared Studio Open folder", () => {
     expect(onChoose).toHaveBeenCalledOnce();
   });
 
+  it.each(["unavailable", "replacement"] as const)("keeps a choice retired after %s even if the original source returns", async (interruption) => {
+    const original = binding("source-a");
+    const first = binding("choice-a");
+    const next = binding("choice-new");
+    const replacement = binding("source-b");
+    const onChoose = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next);
+    const source = { ...original, onChoose };
+    const localOnly = computers.slice(0, 1);
+    const originalHost = { computers: localOnly, bindingFor: () => source };
+    const { replace } = mount(originalHost, { computerId: "local", path: "work" });
+    await modal().findByText("No folders here.");
+    expect(pathField()).toHaveValue("~/work");
+    replace({ computers: localOnly, bindingFor: () => interruption === "replacement" ? replacement : null });
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(source.signal.aborted).toBe(false);
+    expect(first.signal.aborted).toBe(false);
+
+    replace(originalHost);
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(first.listFolders).toHaveBeenCalledOnce();
+    expect(replacement.listFolders).not.toHaveBeenCalled();
+    expect(onChoose).toHaveBeenCalledOnce();
+
+    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
+    expect(next.listFolders).not.toHaveBeenCalled();
+    fireEvent.click(modal().getByRole("button", { name: "Browse This computer" }));
+    expect(await modal().findByText("choice-new")).toBeVisible();
+    expect(next.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }, expect.any(AbortSignal));
+    expect(onChoose).toHaveBeenCalledTimes(2);
+  });
+
   it("skips the chooser when the only verified computer arrives after the dialog opens", async () => {
     const remote = binding("ci-release");
     const remoteOnly = computers.filter(({ computerId }) => computerId === "ssh:ci");
