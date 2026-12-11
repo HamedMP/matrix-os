@@ -24,3 +24,4 @@ export * from "./sidebar-live-folder.js";
 export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDiscovered } from "./sidebar-forest.js";
 export * from "./sidebar-sources.js";
 export * from "./sidebar-pr-facts.js";
+export { terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
