@@ -58,9 +58,9 @@ describe("local terminal events", () => {
     ]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([
-      { id: "t1", createdAtMs: 1_000, title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
-      { id: "t2", createdAtMs: 1_000, title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
-      { id: "t3", createdAtMs: 1_000, title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
+      { id: "t1", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
+      { id: "t2", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
+      { id: "t3", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
     ]);
   });
 
@@ -73,12 +73,32 @@ describe("local terminal events", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 1_000 });
     expect(LocalTerminalFactSchema.parse(h.events.fact("t1"))).not.toHaveProperty("createdAtMs");
-    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 3_000 }));
+    core.event("removed", "vps/t1", {});
+    core.event("created", "vps/t1", terminal("vps/t1", { created_ms: 3_000 }), 12);
     await vi.advanceTimersByTimeAsync(100);
     expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 3_000 });
-    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 0 }), 12);
+    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 0 }), 13);
     await vi.advanceTimersByTimeAsync(100);
     expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).not.toHaveProperty("createdAtMs");
+  });
+
+  it("reads the core's launch origin without inferring it from a later foreground folder", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("t1", { cwd: "/Users/me/project/src", labels: { "matrix.launch.repo": "github.com/owner/factory" } }),
+      terminal("vps/t1", { cwd: "/home/operator", labels: { "matrix.launch.repo": "https://bad.example/private" } }),
+      terminal("t2", { cwd: "../relative", foreground: { cwd: "/Users/me/project" } }),
+    ]);
+    core.event("foreground", "t1", { name: "zsh", cwd: "/Users/me/other" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t1"))).toMatchObject({
+      createdAtMs: 1_000, launch: { cwd: "/Users/me/project/src", repoKey: "github.com/owner/factory" },
+    });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1")).launch).toEqual({ cwd: "/home/operator" });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t2"))).not.toHaveProperty("launch");
   });
 
   // Fault detected (Greptile, #3566): an app named like an Object property ("constructor") gave a

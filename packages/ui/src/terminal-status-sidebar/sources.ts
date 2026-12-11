@@ -1,4 +1,5 @@
 import type { TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
+import type { StudioNativeTerminalLaunch } from "@matrix-os/contracts/studio";
 import { terminalFactsKey, type TerminalAgentWord } from "../terminal-agents/attention.js";
 import type { TerminalEventsState } from "../terminal-agents/events-state.js";
 import type { TerminalSidebarMachine, TerminalSidebarRow } from "./model.js";
@@ -16,6 +17,7 @@ export interface LocalTerminalFact {
   id: string;
   /** The core's creation timestamp, independent of status time and reconnect. */
   createdAtMs?: number;
+  launch?: StudioNativeTerminalLaunch;
   title: string;
   /** What the program last reported (OSC 7501), or null. */
   status: TerminalAgentWord | null;
