@@ -99,6 +99,7 @@ import {
   SharedChatCancellation, SharedChatExecutionCoordinator,
   type SharedChatExecutionCoordinatorOptions,
 } from "./shared-execution-coordinator.js";
+import { recordSharedBotHostedLaunch } from "../collaboration/shared-bot-hosted-launch.js";
 
 const MAX_ACTIVE_RUNS_GLOBAL = 64;
 const STEER_FINALIZE_ATTEMPTS = 2;
@@ -212,7 +213,7 @@ export class CanonicalChatOrchestrator {
       | "acceptQueuedTurnSteer"
       | "failQueuedTurnSteer"
       | "markRunRunning"
-      | "recordSharedBotHostedLaunch"
+      | "kysely"
       | "appendRunActivities"
       | "appendAssistantDelta"
       | "appendAssistantAttachment"
@@ -758,8 +759,8 @@ export class CanonicalChatOrchestrator {
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
         ...(sharedScopeId ? { sharedScopeId } : {}),
-        ...(groupBotScopeId ? { recordSharedBotHostedLaunch: observation => this.options.repository.recordSharedBotHostedLaunch(
-          { owner, scopeId: groupBotScopeId, chatId: run.chatId, runId: run.id }, observation) } : {}),
+        ...(groupBotScopeId ? { recordSharedBotHostedLaunch: observation => recordSharedBotHostedLaunch(
+          this.options.repository.kysely, { owner, scopeId: groupBotScopeId, chatId: run.chatId, runId: run.id }, observation) } : {}),
         ...(resolvedRoot ? { executionRoot: resolvedRoot.primaryWorkspaceRoot } : {}),
         ...(resolvedRoot?.projectSlug ? { projectSlug: resolvedRoot.projectSlug } : {}),
         ...(resolvedRoot?.ref.kind === "worktree" ? { worktreeId: resolvedRoot.ref.worktreeId } : {}),
