@@ -1,4 +1,4 @@
-import { defineCommand } from "citty";
+import { defineCommand, type ArgsDef } from "citty";
 import { MatrixClientError } from "@matrix-os/client";
 import { UI_CONFIG_SURFACES, type UiConfigSurface } from "@matrix-os/contracts/studio";
 import { cliApiClient } from "../api-client.js";
@@ -95,10 +95,10 @@ const profileArgs = {
 const surfaceArg = { surface: { type: "positional", required: true, description: `One of ${UI_CONFIG_SURFACES.join(", ")}` } } as const;
 const sessionClient = async (args: Record<string, unknown>) => (await cliApiClient(args, { session: true })) as unknown as UiClient;
 
-const action = (name: string, description: string, args: Record<string, unknown>, run: (client: UiClient, args: Record<string, unknown>) => Promise<unknown>) =>
-  defineCommand({
+const action = (name: string, description: string, args: ArgsDef, run: (client: UiClient, args: Record<string, unknown>) => Promise<unknown>) =>
+  defineCommand<ArgsDef>({
     meta: { name, description },
-    args: { ...profileArgs, ...surfaceArg, ...args } as never,
+    args: { ...profileArgs, ...surfaceArg, ...args },
     run: async ({ args }) => {
       try {
         console.log(JSON.stringify(await run(await sessionClient(args), args), null, 2));
