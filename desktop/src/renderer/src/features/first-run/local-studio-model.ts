@@ -1,5 +1,9 @@
-import { localComputerLabel, localMachineConnection, localMachineMeta, type StudioStatusKind, type TreeComputer, type TreeSession } from "@matrix-os/ui/studio";
+import {
+  localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
+  type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
+} from "@matrix-os/ui/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
+import { localFactAgentStatus } from "../studio/terminal-agent-facts";
 
 const STATUS: Record<string, StudioStatusKind> = { idle: "idle", working: "working", done: "done", blocked: "needs-you", error: "failed" };
 
@@ -32,4 +36,29 @@ export function localStudioComputers(platform: string, facts: readonly LocalTerm
     };
   });
   return [local, ...ssh];
+}
+
+/** Local and SSH inventory for the grouped sidebar. The legacy Home bucket is not a project fact. */
+export function localStudioSidebarComputers(
+  computers: readonly TreeComputer[], factsById: ReadonlyMap<string, LocalTerminalFact>, nowMs: number,
+): SidebarComputerSource[] {
+  return computers.map((computer) => {
+    const source = sidebarComputerFromTree(computer);
+    const terminals = source.terminals.map((terminal) => {
+      const fact = factsById.get(terminal.id);
+      if (!fact) return { ...terminal, projectId: null };
+      const presence = presenceFromAgentStatus(localFactAgentStatus(fact, { nowMs, observedAtMs: null }));
+      return {
+        ...terminal,
+        projectId: null,
+        agent: presence.agent,
+        process: presence.program?.name ?? fact.program,
+        status: presence.status,
+        meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
+        lastReplyAt: presence.lastReplyAt,
+        parentTerminalId: fact.parent,
+      };
+    });
+    return { ...source, projects: [], terminals };
+  });
 }

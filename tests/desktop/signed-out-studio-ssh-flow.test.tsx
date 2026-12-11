@@ -140,6 +140,55 @@ it("shows a successfully added SSH machine without a window refocus", async () =
   expect(within(screen.getByRole("listbox", { name: "Computers" })).getByRole("option", { name: /linux-fixture/ })).toBeVisible();
 });
 
+it("groups local and SSH facts in the sidebar and reopens the exact prefixed child", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const now = Date.now();
+  act(() => terminalListener?.({ terminals: [
+    { ...existingTerminal, program: "zsh" },
+    { ...terminal("t8", "Local worker"), parent: "t7" },
+    { ...terminal("linux-fixture/t7", "SSH agent"), agent: "codex", status: "working", statusAt: now, turn: 1 },
+    { ...terminal("linux-fixture/t8", "SSH worker"), parent: "linux-fixture/t7", program: "bun" },
+    { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
+  ] }));
+
+  expect(screen.getByRole("radio", { name: "Computer" })).toBeChecked();
+  expect(screen.queryByRole("radio", { name: /Space|Project/ })).not.toBeInTheDocument();
+  const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
+  const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh" });
+  expect(within(local).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  expect(Number(sessions.getByRole("treeitem", { name: "Local worker" }).getAttribute("aria-level"))).toBe(Number(local.getAttribute("aria-level")) + 1);
+  const computers = within(screen.getByRole("listbox", { name: "Computers" }));
+  const ssh = computers.getByRole("option", { name: /linux-fixture/ });
+  fireEvent.click(ssh);
+  expect(ssh).toHaveAttribute("aria-selected", "true");
+  expect(local).not.toBeInTheDocument();
+
+  const parent = sessions.getByRole("treeitem", { name: /^SSH agent, codex/ });
+  const child = sessions.getByRole("treeitem", { name: /^SSH worker, bun/ });
+  const shell = sessions.getByRole("treeitem", { name: /^SSH shell, bash/ });
+  expect(within(parent).getByRole("img", { name: "Codex", exact: true })).toBeVisible();
+  expect(parent.querySelector('[data-status="working"]')).not.toBeNull();
+  expect(Number(child.getAttribute("aria-level"))).toBe(Number(parent.getAttribute("aria-level")) + 1);
+  expect(shell).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
+
+  fireEvent.click(child);
+  const pane = await screen.findByText("Terminal session local:linux-fixture/t8");
+  const tab = screen.getByRole("tab", { name: /SSH worker/ });
+  expect(child).toHaveAttribute("aria-selected", "true");
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("radio", { name: "Status" }));
+  expect(screen.getByRole("radio", { name: "Status" })).toBeChecked();
+  fireEvent.click(sessions.getByRole("treeitem", { name: /^SSH shell, bash/ }));
+  fireEvent.click(sessions.getByRole("treeitem", { name: /^SSH worker, bun/ }));
+  expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(pane);
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(pane).toHaveAttribute("data-focused", "true");
+  expect(screen.queryByText("Terminal session local:t8")).not.toBeInTheDocument();
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
 it.each(["Studio", "Welcome"])("focuses the exact SSH login terminal after recovery from %s", async (entry) => {
   allowAdd = false;
   if (entry === "Welcome") savedFirstRun = DEFAULT_FIRST_RUN_STATE;

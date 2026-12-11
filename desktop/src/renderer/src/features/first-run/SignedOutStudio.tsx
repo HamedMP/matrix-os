@@ -4,8 +4,9 @@ import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
-  buildSessionTree, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
-  useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarRow, type TabView,
+  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
+  ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioSidebar, TabBar, Titlebar,
+  useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarGroupBy, type SidebarRow, type TabView,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
 import TerminalView from "../terminal/TerminalView";
@@ -20,11 +21,11 @@ import { useFirstRun } from "./first-run-store";
 import type { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 import { useFirstTerminalLook } from "./use-first-terminal-look";
 import { FirstTerminalLookStep } from "./FirstTerminalLookStep";
-import { localStudioComputers } from "./local-studio-model";
+import { localStudioComputers, localStudioSidebarComputers } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
-const SIGNED_OUT_RAIL: readonly string[] = ["studio"];
+const SIGNED_OUT_LENSES = ["computer", "status"] as const;
 const NO_MACHINES: readonly LocalMachine[] = [];
 const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
   { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
@@ -98,6 +99,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const checklistFacts = useFirstRun((s) => s.state.facts);
   const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
   const [selection, setSelection] = useState<"all" | string>("all");
+  const [groupBy, setGroupBy] = useState<SidebarGroupBy>("computer");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
@@ -109,8 +111,17 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
   const machines = sshState.status === "ready" ? sshState.machines : NO_MACHINES;
   const computers = useMemo(() => localStudioComputers(platform, facts, machines), [platform, facts, machines]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const byId = useMemo(() => new Map(facts.map((fact) => [fact.id, fact])), [facts]);
+  const sidebar = useMemo(() => {
+    const now = Date.now();
+    return { computers: localStudioSidebarComputers(computers, byId, now), now };
+  }, [computers, byId]);
+  const activeSelection = computers.some((computer) => computer.id === selection) ? selection : "all";
+  const visibleComputers = useMemo(() => activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection), [sidebar, activeSelection]);
+  const rows = useMemo(() => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy }, { ...sidebar, computers: visibleComputers }, { collapsed, filter: search }).rows,
+    [groupBy, sidebar, visibleComputers, collapsed, search]);
+  const activeComputer = activeId ? visibleComputers.find((computer) => computer.terminals.some((terminal) => terminal.id === activeId)) : undefined;
+  const selectedKey = activeId && activeComputer ? sidebarTerminalKey(activeComputer.id, activeId) : null;
   const tabs: TabView[] = openIds.filter((id) => byId.has(id)).map((id) => {
     const machine = id.includes("/") ? id.slice(0, id.indexOf("/")) : null;
     return {
@@ -130,6 +141,13 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     if (!id) return;
     if (!machine && showTerminalLooks && !checklistFacts.includes("terminal-opened")) setLookTerminalId(id);
     openTerminal(machine ? `${machine}/${id}` : id);
+  };
+  const newTerminalInComputer = (computerId: string) => void newTerminal(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
+  const focusTerminal = () => {
+    if (activeId && activeComputer) return openTerminal(activeId);
+    const available = visibleComputers.find((computer) => computer.terminals.length > 0)?.terminals[0];
+    if (available) return openTerminal(available.id);
+    newTerminalInComputer(activeSelection);
   };
   // L3.1: the first agent runs in its own visible tab; the fact is recorded only once that tab exists.
   const startAgent = async (agent: LocalTerminalAgent) => {
@@ -164,8 +182,16 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn={false} trafficLights={desktopTrafficLights()} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        // Everything else on the rail needs an account; offering it here would be a button that does nothing.
-        rail={<Rail activeId="studio" isFlagOn={isFlagOn} only={SIGNED_OUT_RAIL} onSelect={() => undefined} />}
+        rail={(
+          <nav className="st-rail" aria-label="Studio">
+            <RailButton icon={STUDIO_RAIL_ICONS.studio} label="Studio" active={!activeId} onClick={() => {
+              setLayout({ sidebarCollapsed: false });
+              setSelection("all");
+            }} />
+            <RailButton icon={STUDIO_KIND_ICONS.terminal} label="Terminal" active={Boolean(activeId)} onClick={focusTerminal} />
+            <RailButton icon={STUDIO_KIND_ICONS.chat} label="Chat (sign in required)" onClick={onSignIn} />
+          </nav>
+        )}
         banner={failure ? (
           <div className="st-notice" role="alert">
             <span>{failure.text}</span>
@@ -174,11 +200,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         ) : undefined}
         sidebar={(
           <StudioSidebar
-            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn={false} search={search} onSearch={setSearch}
+            computers={computers} rows={rows} selection={activeSelection} onSelect={setSelection} selectedKey={selectedKey}
+            signedIn={false} search={search} onSearch={setSearch} groupBy={groupBy} groupByOptions={SIGNED_OUT_LENSES} onGroupByChange={setGroupBy}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })} onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
-            onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => void newTerminal()}
-            onNewInComputer={(computerId) => void newTerminal(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined)}
+            onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => newTerminalInComputer(activeSelection)} onNewInComputer={newTerminalInComputer}
           />
         )}
         main={(
