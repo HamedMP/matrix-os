@@ -343,6 +343,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       renameRequest,
       findRequest,
       terminalBindingGeneration: terminalBinding?.generation,
+      commandsEnabled: !settingsOpen,
       requestCloseTerminal: terminalBinding ? (target) => {
         const incarnation = byName.get(target.terminalRef)?.incarnation ?? importedById.get(target.terminalRef)?.incarnation;
         void closeTerminal({ ...target, incarnation });
@@ -383,7 +384,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         };
       },
     };
-  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings, settingsOpen]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {

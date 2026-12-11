@@ -300,8 +300,10 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const bindingSource = useContext(ComputerBindingContext);
   const binding = useWebTerminalBinding();
   const surfaceFocused = useWindowManager((state) => Boolean(windowId && state.focusedWindowId === windowId));
-  useEffect(() => {
-    if (!inStudio || !windowId || !surfaceFocused || !binding) return;
+  const commandsEnabled = chrome?.commandsEnabled !== false;
+  useLayoutEffect(() => {
+    // Settings covers the pane without changing window focus or its computer binding.
+    if (!inStudio || !windowId || !surfaceFocused || !commandsEnabled || !binding) return;
     const split = studioKeyboardDefinition("terminal.split-right");
     const focus = studioKeyboardDefinition("terminal.focus");
     const rename = studioKeyboardDefinition("terminal.rename");
@@ -380,7 +382,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       },
     });
     return () => { registered = false; unregisterRename(); unregisterFocus(); unregisterSplit(); };
-  }, [inStudio, windowId, surfaceFocused, run, binding, bindingSource]);
+  }, [inStudio, windowId, surfaceFocused, commandsEnabled, run, binding, bindingSource]);
 
   // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
   useEffect(() => {
