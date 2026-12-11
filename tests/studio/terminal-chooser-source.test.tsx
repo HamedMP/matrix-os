@@ -7,7 +7,8 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBindingRequest, type ComputerBinding } from "../../packages/ui/src/computers/computer-binding";
+import { CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { createBindingRequest, type ComputerBinding, type ComputerTransport } from "../../packages/ui/src/computers/computer-binding";
 import { hostedTerminalChooserSource, SourcedTerminalChooserMenu, type TerminalChooserComputer } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
@@ -19,14 +20,14 @@ const laptop: TerminalChooserComputer = { id: "computer:laptop", name: "QA Lapto
 function hosted(agents: (path: string, init: { signal?: AbortSignal }) => Promise<Response>) {
   const controller = new AbortController();
   const target = { ownerId: "owner", machineId: "machine-laptop", runtimeSlot: "laptop" };
-  const transport = vi.fn(async (path: string, init: { signal?: AbortSignal }) => {
+  const transport = vi.fn<ComputerTransport>(async (path, init) => {
     if (path === "/api/agents") return agents(path, init);
     if (path === "/api/terminal/workspaces/ensure") return Response.json({ workspace: { id: workspaceId } });
     return Response.json({ tab: { id: tabId } }, { status: 201 });
   });
   const binding: ComputerBinding = {
     kind: "hosted", computerId: "computer:laptop", generation: 1, signal: controller.signal, target,
-    request: createBindingRequest({ signal: controller.signal, target, transport: transport as never }),
+    request: createBindingRequest({ signal: controller.signal, target, transport }),
   };
   return { binding, transport, controller };
 }
@@ -43,6 +44,33 @@ function mount(binding: ComputerBinding, openPane: (ref: unknown) => void, onErr
 }
 
 describe("hosted 25.1 chooser", () => {
+  it.each([
+    ["claude", "Claude"],
+    ["codex", "Codex"],
+    ["opencode", "OpenCode"],
+    ["pi", "Pi"],
+  ] as const)("launches managed %s through the selected computer binding", async (harness, name) => {
+    const computer = hosted(async () => Response.json({ agents: [{ id: harness, installState: "installed" }] }));
+    const openPane = vi.fn();
+    mount(computer.binding, openPane);
+    await open();
+    const row = () => screen.getByRole("menuitem", { name: new RegExp(`^${name}`) });
+    await waitFor(() => expect(row()).toHaveTextContent("Installed"));
+    await act(async () => { fireEvent.click(row()); });
+    await waitFor(() => expect(openPane).toHaveBeenCalledExactlyOnceWith({
+      computerId: laptop.id, runtimeSlot: "laptop", workspaceId, tabId, titleHint: name,
+    }));
+    const creates = computer.transport.mock.calls.filter(([path]) => path.endsWith("/tabs"));
+    expect(creates).toHaveLength(1);
+    const [path, request] = creates[0]!;
+    expect(path).toBe(`/api/terminal/workspaces/${workspaceId}/tabs`);
+    expect(request.method).toBe("POST");
+    expect(parseChatExpectedTargetHeader(request.headers[CHAT_EXPECTED_TARGET_HEADER])).toEqual({
+      status: "present", target: computer.binding.target,
+    });
+    expect(JSON.parse(request.body!)).toEqual({ name, cwd: "", managedLaunch: { harness } });
+  });
+
   it("shows the selected computer's inventory and opens the pane it created there", async () => {
     const computer = hosted(async () => Response.json({ agents: [{ id: "claude", installState: "installed" }, { id: "pi", installState: "missing" }] }));
     const openPane = vi.fn();

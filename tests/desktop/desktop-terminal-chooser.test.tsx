@@ -64,11 +64,16 @@ describe("Electron This computer chooser source", () => {
 });
 
 describe("openLocalTerminalTab with an agent", () => {
-  it("asks local-terminal:create for that agent and names the tab after it", async () => {
+  it.each([
+    ["claude", "Claude"],
+    ["codex", "Codex"],
+    ["opencode", "OpenCode"],
+    ["pi", "Pi"],
+  ] as const)("asks local-terminal:create for %s and activates the returned terminal", async (agent, title) => {
     invoke.mockResolvedValue({ status: "ready", id: "lt_1" });
-    await expect(openLocalTerminalTab(undefined, { agent: "opencode" })).resolves.toBe(true);
-    expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, agent: "opencode" });
-    expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ kind: "terminal", title: "OpenCode" }));
+    await expect(openLocalTerminalTab(undefined, { agent })).resolves.toBe(true);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("local-terminal:create", { cols: 100, rows: 30, agent });
+    expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: "terminal", title, sessionName: "local:lt_1" });
   });
 
   it("retries the chosen agent in the background if the user moved on", async () => {
