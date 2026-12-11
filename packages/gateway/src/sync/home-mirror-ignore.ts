@@ -7,6 +7,7 @@ import {
   parseSyncIgnore,
   type SyncIgnorePatterns,
 } from "@finnaai/matrix";
+import { namesApprovalsAuthority } from "../app-os/authority.js";
 import { MIRROR_STATE_DIR } from "./home-mirror-state.js";
 
 export const SYNCIGNORE_PATH = ".syncignore";
@@ -145,6 +146,8 @@ function toPosixPath(relPath: string): string {
 export function isHardExcluded(relPath: string, extraDirs?: Set<string>): boolean {
   if (!relPath || relPath === ".") return false;
   const normalizedPath = toPosixPath(relPath);
+  // Approvals belong to one computer's app directories. Another copy would approve or revoke for it.
+  if (namesApprovalsAuthority(normalizedPath)) return true;
   if (DEFAULT_IGNORE_ROOT_FILES.has(normalizedPath)) return true;
   if (
     DEFAULT_IGNORE_PATH_PREFIXES.some((prefix) =>

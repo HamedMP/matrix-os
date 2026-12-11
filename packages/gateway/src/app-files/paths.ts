@@ -2,8 +2,10 @@ import { lstat, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { BigIntStats, Stats } from "node:fs";
 import { resolveRealHomeLocation } from "../collaboration/home-location.js";
-import { isLexicallyDeniedFileApiPath, isProtectedHomeSubpath, resolveWithinHome } from "../path-security.js";
+import { APPROVALS_AUTHORITY_FILES, isApprovalsAuthority } from "../app-os/authority.js";
+import { DENIED_FILE_API_PREFIXES, PROTECTED_HOME_PREFIXES, isLexicallyDeniedFileApiPath, isProtectedHomeSubpath, resolveWithinHome } from "../path-security.js";
 import { AppFileError, errnoCode } from "./errors.js";
+import { homeEntryContaining, homeEntryIdentities } from "./home-entries.js";
 
 export async function lstatOrNull(path: string): Promise<Stats | null>;
 export async function lstatOrNull(path: string, bigint: true): Promise<BigIntStats | null>;
@@ -91,6 +93,14 @@ function guardSyntax(homePath: string, relativePath: string): string {
   return resolved;
 }
 
+/** The same refusals as `guardSyntax`, for a protected place reached by another spelling, a hard link or a second mount. */
+async function guardIdentity(homePath: string, target: string): Promise<void> {
+  if (await homeEntryContaining(homePath, target, PROTECTED_HOME_PREFIXES) !== null || await isApprovalsAuthority(homePath, target)) {
+    throw new AppFileError("forbidden", "protected path under another name");
+  }
+  if (await homeEntryContaining(homePath, target, DENIED_FILE_API_PREFIXES) !== null) throw new AppFileError("not_found", "denied path under another name");
+}
+
 /**
  * Resolve a path that must already exist, for list, stat and read. All
  * checks are async so a slow disk never blocks other gateway requests.
@@ -101,6 +111,7 @@ export async function resolveExistingAppFilePath(homePath: string, relativePath:
   if (walk.symlink) throw new AppFileError("forbidden", "symlink");
   if (!walk.exists || walk.nonDirectoryAncestor) throw new AppFileError("not_found");
   if (!await isWithinRealHome(homePath, resolved)) throw new AppFileError("not_found");
+  await guardIdentity(homePath, resolved);
   return resolved;
 }
 
@@ -112,10 +123,16 @@ export async function resolveWritableAppFilePath(homePath: string, relativePath:
   if (walk.nonDirectoryAncestor || !await isWithinRealHome(homePath, walk.deepest)) {
     throw new AppFileError("forbidden", "unwritable path");
   }
+  await guardIdentity(homePath, resolved);
   return resolved;
 }
 
-/** Listing filter: never expose symlinks, protected or denied entries. */
+/** Identities a listing leaves out, whatever name they have there. */
+export async function unlistedIdentities(homePath: string): Promise<ReadonlyMap<string, string>> {
+  return (await homeEntryIdentities(homePath, [...PROTECTED_HOME_PREFIXES, ...DENIED_FILE_API_PREFIXES, ...APPROVALS_AUTHORITY_FILES])).found;
+}
+
+/** Listing filter by name: never expose protected or denied entries. */
 export function isListableChild(homePath: string, childRelativePath: string): boolean {
   const resolved = resolveWithinHome(homePath, childRelativePath);
   return resolved !== null

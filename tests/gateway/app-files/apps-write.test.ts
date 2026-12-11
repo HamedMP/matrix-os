@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_FILES_BRIDGE_PATH } from "../../../packages/contracts/src/app-files";
 import type { AppOsScope } from "../../../packages/contracts/src/app-os";
 import { appsWriteAllowed } from "../../../packages/gateway/src/app-os/authorize";
-import { appInstallation } from "../../../packages/gateway/src/app-os/trust";
 import { registerAppOs } from "../../../packages/gateway/src/server/app-os-routes";
 import { registerBridgeFileRoutes } from "../../../packages/gateway/src/server/bridge-file-routes";
 import { bindingOf, installationOf } from "../app-os/helpers";
@@ -29,7 +28,7 @@ beforeEach(async () => {
   });
   const env = { MATRIX_USER_ID: OWNER, NODE_ENV: "production" };
   const appOs = registerAppOs(app, { homePath: harness.home, env, terminal: null, terminalOwnerIds: [OWNER] });
-  registerBridgeFileRoutes(app, { homePath: harness.home, env, appsWriteAllowed: appOs.appsWriteAllowed });
+  registerBridgeFileRoutes(app, { homePath: harness.home, env, appFileApprovals: appOs.fileApprovals });
 });
 afterEach(async () => { vi.unstubAllEnvs(); await harness.cleanup(); });
 
@@ -178,9 +177,10 @@ describe("the installation of an app file request", () => {
   it("is compared with the app whose approval is read, even if the app is replaced in between", async () => {
     const editor = join(harness.home, "apps/editor");
     await installApp(harness.home, { slug: "next", permissions: ["files", "apps.write"] });
+    const installation = async ({ identity, binding }: { identity: string; binding: string }) => `${identity} ${binding}`;
     const next = { identity: "editor", binding: await bindingOf(harness.home, "next") };
     const asked: string[] = [];
-    const grants = { scopes: async (app: { binding: string }): Promise<AppOsScope[]> => {
+    const grants = { installation, scopes: async (app: { binding: string }): Promise<AppOsScope[]> => {
       asked.push(app.binding);
       await rename(editor, join(harness.home, `old-${asked.length}`));
       await rename(join(harness.home, "apps/next"), editor);
@@ -188,8 +188,8 @@ describe("the installation of an app file request", () => {
     } };
     const allowed = (installation: string) => appsWriteAllowed({ homePath: harness.home, grants }, "editor", installation);
     const before = await bindingOf(harness.home, "editor");
-    expect(await allowed(appInstallation(next))).toBe(false);
-    expect(await allowed(appInstallation({ identity: "editor", binding: before }))).toBe(true);
+    expect(await allowed(await installation(next))).toBe(false);
+    expect(await allowed(await installation({ identity: "editor", binding: before }))).toBe(true);
     expect(asked).toEqual([before]);
   });
 });

@@ -51,8 +51,8 @@ export class TerminalRuntimeSocketClient {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_RUNTIME_CLIENT_REQUEST_TIMEOUT_MS;
   }
 
-  async listWorkspaces(): Promise<TerminalWorkspace[]> {
-    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}));
+  async listWorkspaces({ timeoutMs }: { timeoutMs?: number } = {}): Promise<TerminalWorkspace[]> {
+    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
   }
 
   async listAgentStatuses(): Promise<TerminalAgentStatusEntry[]> {
@@ -218,6 +218,7 @@ export class TerminalRuntimeSocketClient {
   private call(
     operation: TerminalRuntimeRequest["operation"],
     input: Record<string, unknown>,
+    timeoutMs = this.timeoutMs,
   ): Promise<unknown> {
     const requestId = `req_${randomBytes(16).toString("hex")}`;
     const request = { version: 1, requestId, operation, input };
@@ -227,7 +228,7 @@ export class TerminalRuntimeSocketClient {
       const timer = setTimeout(() => {
         socket.destroy();
         reject(new Error("Terminal runtime unavailable"));
-      }, this.timeoutMs);
+      }, timeoutMs);
       timer.unref();
       const finish = () => clearTimeout(timer);
       socket.once("connect", () => socket.write(encodeSocketFrame(request)));

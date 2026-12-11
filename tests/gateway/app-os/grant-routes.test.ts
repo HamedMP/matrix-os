@@ -195,6 +195,15 @@ describe("/api/app-grants", () => {
     expect(await grant(createGateway(home), "term", "terminal.control")).toEqual(failure("too_large"));
   });
 
+  it("names the owner's session in the activity log", async () => {
+    await installApp(home, "term", { permissions: ["terminal.control"] });
+    const gateway = createGateway(home);
+    await grant(gateway, "term", "terminal.control");
+    await reply(gateway.send("DELETE", "/api/app-grants/term/terminal.control"));
+    const log = await readFile(join(home, "system/activity.log"), "utf8");
+    expect(log.match(/App approval .*/g)).toEqual(["granted", "revoked"].map((action) => `App approval ${action}: app=term scope=terminal.control source=owner:${OWNER}`));
+  });
+
   it("limits the body of both mutations", async () => {
     const gateway = createGateway(home);
     const body = JSON.stringify({ app: "a".repeat(16 * 1024), scope: "agents.run" });

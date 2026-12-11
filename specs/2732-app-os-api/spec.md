@@ -223,7 +223,22 @@ plain words.
 Grants live in `system/app-os-grants.json`, written atomically and serialized by
 the gateway. They do **not** go in `system/app-capabilities.json`: an entry there
 also restricts the app's integrations, so a terminal grant could silently revoke
-them. The app file API already refuses `system/`.
+them. The app file API refuses `system/`, `agents/` and the denied data
+directories, compared by filesystem identity: another spelling or a second name
+for the directory is refused too, and so is a hard link to an approval file.
+
+The approval files (`system/app-os-grants.json` and
+`system/app-os-installations.json`) belong to one computer. The gateway's
+home sync never publishes them and never applies a peer's change or deletion of them, or
+anything below their paths, in any spelling, and `.syncignore` cannot change that. Copies that were synced before
+stay in the synced manifest and on peers, where nothing reads them. Owners can
+delete them there. The CLI sync client does not leave them out yet. A computer's
+home git can carry them where its `.gitignore` was customized.
+
+Committed grants, revocations and endings are written to `system/activity.log`
+with the other `[security]` events: action, app, scope, and the owner or what
+ended the app (`removed`, `synced` or `missing`). A failed log write does not
+undo the change.
 
 The prompt, the owner's answer and the grant all name one installation. If the
 app is replaced while the prompt is open, the grant is refused and nothing is
@@ -240,14 +255,36 @@ must not inherit it. Asking again after a restore is acceptable; inheriting is
 not. The mechanism is left to the builder. Editing or rebuilding the same app
 keeps its grant, because the decision was once per app.
 
+An installation ID is a hash of the app's identity, its directory and the
+directory's generation. The generation goes up when the app there is confirmed
+removed, so the next app in a kept directory has another ID and an open window
+or prompt of the old one gets `conflict`. That also holds for a directory this
+gateway process never named, because an ID can be older than the process. While
+a synced manifest is being put in place, questions about that directory wait for
+the outcome, so an ID is never taken back. Generations live in
+`system/app-os-installations.json`, at most 256 of them. An older one that has
+to go raises the floor for every directory without an entry. That renews the
+IDs of those apps, which keep their grants, and never revives an ID. Directories
+that the grants file still names go last, so that an ended grant stays ended. If
+one of those has to go too, every earlier grant ends and the owner is asked again.
+
 An installation is an app directory with its manifest. A grant ends when that
 directory or manifest is deleted, trashed, renamed or moved through Matrix, when
 a synced device deletes the manifest, or when the gateway finds it missing for
-two seconds. Replacing the manifest in place keeps the grant: editors, agents,
+two seconds. A manifest that a peer creates where there is none ends it once
+the file is published, and not if publishing fails. Only `matrix.json` counts,
+or another spelling that names the same file. Replacing the manifest in place keeps the grant: editors, agents,
 git and sync updates do that. The gateway cannot tell it from a new app put into
 the same kept directory while the gateway is down, within the two seconds (or
 between two file-watcher polls), or by a device that syncs both as one update.
 When the app directories cannot be read completely, nothing is ended.
+
+Only manifests in the installed apps tree count, where the app index looks. The
+old approvals are refused before a renewed ID can be seen, and are off the disk
+before it is written there. If they could not be removed, they still do not count
+after a restart: an approval names the last ending in its directory, and a later
+one outranks it. No ending of a stored approval is dropped, however
+many apps are removed at once. A new generation is always above the stored ones.
 
 ## Project 1: foundation
 
@@ -293,6 +330,14 @@ required scope).
   If it is not, that fix comes first.
 - Delegated run, Hermes, MCP and collaboration principals are refused on all of
   these routes.
+- All of these routes also refuse a request that a page other than Matrix's shell
+  started, whoever added the credentials. An Origin must be a configured one
+  (`SHELL_ORIGIN` or the managed app's URL, and the tailnet name in a private
+  access mode), or the host the platform names on a request it verified. Nothing
+  a caller can set names the shell. "null" never counts. A request without an
+  Origin is a native client's or the shell's own read, unless `Sec-Fetch-Site`
+  says otherwise. A native client that sends an Origin sends the gateway's own.
+- The POST routes take `application/json` only.
 
 ### Streams
 
@@ -309,7 +354,12 @@ required scope).
   approved app often could not type in a tab that is open elsewhere. The app gets
   `lease-revoked` when another client takes over, and takes the lease back by
   attaching again, which apps should do only when the user focuses them. Resize
-  is `soft` only.
+  is `soft` only. The lease is claimed once the runtime confirmed the attach
+  (`replay-end`), so a failed attach takes nothing, and a runtime that fails
+  ends the claim at once. App input waits until then. `attached` names the role
+  at that moment: a `control` stream first gets `observer`, and a second
+  `attached` with `writer` once it holds the lease. Without that within 30 s of
+  the attach, the stream fails and the waiting input is dropped.
 - Chat-bound tabs stay refused. Herdr tabs are out of project 1: they are left
   out of lists and events, and attach returns `not_found` **(call)**.
 - Snapshots can carry 5 MiB of ANSI text, and more once JSON-encoded. The gateway
@@ -328,6 +378,7 @@ required scope).
 | Call request / reply | 256 KiB / 8 MiB |
 | Call deadline | 30 s gateway, 35 s host |
 | Calls | 600 per minute and 16 in flight per app; 64 in flight overall |
+| Lookups of names that prove to be no app | 600 per minute. Calls are charged before their app is looked up |
 | Streams | 8 per app document; 32 overall |
 | Sockets, with or without streams | 8 per app installation; 64 overall, refused before they register |
 | Client stream frame | 64 KiB, of which an app may use 63 KiB (255 KiB of a call) |
@@ -335,6 +386,8 @@ required scope).
 | Outbound buffer | 1 MiB per stream, excluding the snapshot in flight, then close that stream (not the socket) with `overflow` |
 | Idle socket | Evicted after 90 s without a ping |
 | Grants file | 64 KiB, 256 apps |
+| Ended installations file | 64 KiB, 256 directories |
+| Terminal readiness check in `os.describe` | 1 s, one at a time |
 
 These are starting values **(call)**. Per-app maps are capped and evicted.
 
@@ -352,11 +405,12 @@ then closes the terminal runtime. No `globalThis`.
 | --- | --- |
 | Grants file missing | No grants |
 | Grants file malformed | Risky scopes refused with `unavailable`; the file is never overwritten automatically |
+| Ended installations file malformed | Everything that names an installation is refused with `unavailable`; never overwritten automatically |
 | Two grant writes at once | Serialized; both are kept |
 | Trust or declaration lost mid-stream | Checked at least every 5 s; the stream closes with `denied` |
 | App frame reloads or closes | Host aborts calls and closes that document's streams |
 | Gateway restarts | Streams close with `unavailable`; terminal tabs survive as today |
-| Terminal runtime missing | `unavailable`, never an empty list |
+| Terminal runtime missing or not answering | `unavailable`, never an empty list, and `os.describe` says so |
 | Old host, new app | `MatrixOS.os` is absent and the app shows its own fallback |
 | Old gateway, new host | `describe()` reports every operation `unavailable` |
 
