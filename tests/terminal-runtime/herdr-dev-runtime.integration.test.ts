@@ -71,7 +71,7 @@ describe.skipIf(skip)("herdr dev runtime end to end", () => {
     const ws = await first.client.ensureWorkspace();
     const tab = await first.client.createTab(ws.id, { name: "worktree", cwd: launchCwd });
     const key = `${ws.id}:${tab.id}:${tab.incarnation}`;
-    expect((await readHostedLaunchRepoFacts(scope)).get(key)).toBe("github.com/owner/project");
+    await expect.poll(async () => (await readHostedLaunchRepoFacts(scope)).get(key)).toBe("github.com/owner/project");
 
     await git("config", "--local", "remote.origin.url", "https://github.com/other/project.git");
     const stopped = once(first.child, "exit");
@@ -93,8 +93,9 @@ describe.skipIf(skip)("herdr dev runtime end to end", () => {
     await peerGit("config", "--local", "remote.origin.url", "https://github.com/owner/project.git");
     const peerWs = await peer.client.ensureWorkspace();
     const peerTab = await peer.client.createTab(peerWs.id, { name: "worktree", cwd: "different-checkout" });
-    const peerRepos = await readHostedLaunchRepoFacts({ homePath: peer.homePath, ownerId: scope.ownerId, ...peerId });
-    expect(peerRepos.get(`${peerWs.id}:${peerTab.id}:${peerTab.incarnation}`)).toBe("github.com/owner/project");
+    const peerScope = { homePath: peer.homePath, ownerId: scope.ownerId, ...peerId };
+    await expect.poll(async () => (await readHostedLaunchRepoFacts(peerScope)).get(`${peerWs.id}:${peerTab.id}:${peerTab.incarnation}`)).toBe("github.com/owner/project");
+    const peerRepos = await readHostedLaunchRepoFacts(peerScope);
     expect(peerRepos.get(key)).toBeUndefined();
   }, 90_000);
 

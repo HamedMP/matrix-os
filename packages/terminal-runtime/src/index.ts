@@ -15,5 +15,5 @@ export * from "./input-frame-queue.js";
 export { TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 export * from "./screen-capture.js";
 export * from "./agent-status.js";
-export { hostedLaunchRepoScope, hostedLaunchRepoRecorder, readHostedLaunchRepoFacts, type HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
+export { enqueueHostedLaunchRepo, hostedLaunchRepoScope, hostedLaunchRepoRecorder, readHostedLaunchRepoFacts, type HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
 export { readHostedLaunchRepo } from "./hosted-launch-repo.js";

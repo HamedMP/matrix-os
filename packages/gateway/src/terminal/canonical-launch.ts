@@ -1,4 +1,4 @@
-import type { HostedLaunchRepoRecorder } from "@matrix-os/terminal-runtime";
+import { enqueueHostedLaunchRepo, type HostedLaunchRepoRecorder } from "@matrix-os/terminal-runtime";
 import { TerminalHostLaunchSchema } from "./host-descriptor.js";
 import type { PreparedWorkspaceTerminalLaunch } from "./workspace-launch.js";
 import { agentLaunchTerminalCommand } from "../coding-agents/agent-launch-environment.js";
@@ -206,8 +206,8 @@ export function createCanonicalTerminalLaunch(options: {
       canonical = TerminalTabSchema.parse(await settle(dispatchSettled ? "settled" : "uncertain", true));
       const exactTab = canonical.id === ref.tabId && canonical.workspaceId === workspaceId && canonical.incarnation === admittedIncarnation
         && canonical.nativeHost?.path === result.reference.path && canonical.nativeHost.generation === expectedHost.generation;
-      if (exactTab && dispatchSettled && launchRepoKey && canonical.status === "running") {
-        await options.launchRepo?.record(canonical, launchRepoKey);
+      if (exactTab && dispatchSettled && canonical.status === "running") {
+        enqueueHostedLaunchRepo(options.launchRepo, canonical, launchRepoKey);
       }
       const { lifetime } = result;
       const incarnation = admittedIncarnation, nativeHost = expectedHost;

@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createTerminalWorkspaceRoutes } from "../../../packages/gateway/src/shell/workspace-routes.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,14 +11,14 @@ import { createResumeFacts } from "../../../packages/gateway/src/chat/resume-fac
 import type { TerminalSourcePort, RetainedTerminalStartup } from "../../../packages/gateway/src/terminal/retained-binding.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
-import { hostedLaunchRepoRecorder, readHostedLaunchRepoFacts } from "../../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
+import { hostedLaunchRepoRecorder, readHostedLaunchRepoFacts, type HostedLaunchRepoRecorder } from "../../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
 import { createTerminalTabCredentials, type TerminalCredentialEnvironment } from "../../../packages/gateway/src/terminal-agent/tab-credential.js";
 const principal = { userId: "clerk_actual", source: "jwt" as const }, generation = "gen_" + "b".repeat(64);
 const supervisor = { pid: 10, ppid: 1, uid: 501, gid: 20, start: "10" }, hostIdentity = { ...supervisor, pid: 20, ppid: 10, start: "20" }, root = { ...supervisor, pid: 30, ppid: 20, start: "30" };
 const closes: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); });
 async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: number; maxObservers?: number } = {},
-  unavailable?: "computer" | "native-tab-support", privateEnvironment = false) {
+  unavailable?: "computer" | "native-tab-support", privateEnvironment = false, launchRepo?: HostedLaunchRepoRecorder) {
   const isShared = vi.fn(async (_ref: import("@matrix-os/contracts").TerminalRef, _incarnation: string) => false);
   const home = await mkdtemp("/tmp/t7join-"); closes.push(() => rm(home, { recursive: true, force: true }));
   const store = new TerminalWorkspaceStore({ homePath: home }); const channel = new AbortController(); let boundCurrent = true;
@@ -47,7 +49,7 @@ async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: nu
     : runtime;
   const launchEnv = { MATRIX_USER_ID: principal.userId, MATRIX_RUNTIME_SLOT: "primary", MATRIX_MACHINE_ID: "computer-current" };
   const coordinator = createCanonicalTerminalLaunch({ runtime: launchRuntime, host, credentials,
-    launchRepo: hostedLaunchRepoRecorder(home, "native", launchEnv), launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
+    launchRepo: launchRepo ?? hostedLaunchRepoRecorder(home, "native", launchEnv), launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
     generation, homePath: home, computerId: unavailable === "computer" ? "" : "computer-current", ownerIds: [principal.userId, "configured_platform_owner"],
     routines: { runtime: { register }, isShared, binPath: "/fixed/matrix.mjs", endpoint: "http://127.0.0.1:4000/api/routine-cli/execute" }, readProcess: async pid => [supervisor, hostIdentity, root].find(value => value.pid === pid)! }); closes.push(coordinator.close);
   const launch = () => coordinator.launch(principal, workspace.id, { name: "Claude", cwd: "", managedLaunch: { harness: "claude" } });
@@ -73,8 +75,35 @@ it("snapshots the native worktree origin before it dispatches the prepared launc
     launch: { command: "/fixed/claude", args: [], cwd, env: { HOME: f.home, PATH: "/bin" }, inheritEnv: false },
     policy: { live: true, scope: "personal", interactionMode: "default", permissionMode: "full_access", originCeiling: "full", revision: "fixture" },
   });
-  const repos = await readHostedLaunchRepoFacts({ homePath: f.home, ownerId: principal.userId, runtimeSlot: "primary", machineId: "computer-current" });
-  expect(repos.get(`${tab.workspaceId}:${tab.id}:${tab.incarnation}`)).toBe("github.com/owner/project");
+  await expect.poll(async () => {
+    const repos = await readHostedLaunchRepoFacts({ homePath: f.home, ownerId: principal.userId, runtimeSlot: "primary", machineId: "computer-current" });
+    return repos.get(`${tab.workspaceId}:${tab.id}:${tab.incarnation}`);
+  }).toBe("github.com/owner/project");
+});
+
+it("returns the exact native 201 while launch repository persistence is pending", async () => {
+  const started = Promise.withResolvers<Parameters<HostedLaunchRepoRecorder["record"]>[0]>();
+  const pending = Promise.withResolvers<void>();
+  const f = await fixture({}, undefined, false, {
+    capture: async () => "github.com/owner/project",
+    async record(tab) { started.resolve(tab); await pending.promise; },
+  });
+  const app = createTerminalWorkspaceRoutes({
+    runtime: f.runtime, managedLaunch: f.coordinator, terminalOwnerIds: [principal.userId],
+    getPrincipal: () => principal,
+  });
+  const request = app.request(`/workspaces/${f.workspace.id}/tabs`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Claude", cwd: "", managedLaunch: { harness: "claude" } }),
+  });
+  try {
+    const recording = await started.promise;
+    const response = await Promise.race([request, sleep(750, null, { ref: false })]);
+    expect(response?.status).toBe(201);
+    await expect(response?.json()).resolves.toMatchObject({
+      tab: { id: recording.id, incarnation: recording.incarnation, status: "running" },
+    });
+  } finally { pending.resolve(); await request; }
 });
 
 it("binds a privately delivered native credential to the final canonical tab and revokes it on exit", async () => {
