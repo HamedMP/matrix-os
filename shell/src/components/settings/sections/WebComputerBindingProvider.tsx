@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, type ReactNode } from "react";
 import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
+import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
 
@@ -51,8 +52,10 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           return response;
         } });
-        store.set({ status: "bound", binding: { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
-          generation: ++generation, target, request, signal: lifetime.signal } });
+        const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
+          generation: ++generation, target, request, signal: lifetime.signal,
+          documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl };
+        store.set({ status: "bound", binding });
       } catch (error) {
         if (lifetime.signal.aborted) return;
         console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");

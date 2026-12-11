@@ -8,7 +8,7 @@ import {
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 
-type TerminalEventsSelection = { generation: number; signal: AbortSignal };
+type TerminalEventsSelection = { generation: number; signal: AbortSignal; gatewayUrl?: string };
 
 interface TerminalAgentEventsStore extends TerminalEventsState {
   /** HTTP origin and gateway prefix of the connected socket, without credentials or query. */
@@ -23,12 +23,14 @@ let holders = 0;
 let generation = 0;
 let configuredRoute: string | null = null;
 let configuredSelection: TerminalEventsSelection | null = null;
+let stopWatchingBinding: (() => void) | undefined;
 const EVENTS_PATH = "/ws/terminal/events";
 const DISCONNECTED = { ...EMPTY_TERMINAL_EVENTS_STATE, connectedGatewayUrl: null, connectedBindingGeneration: null, attention: undefined, team: undefined };
 
 function gatewayFromSocket(value: string, suffix: RegExp): string {
   const url = new URL(value);
-  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  if (url.protocol === "ws:") url.protocol = "http:";
+  if (url.protocol === "wss:") url.protocol = "https:";
   return url.origin + url.pathname.replace(suffix, "").replace(/\/$/, "");
 }
 
@@ -43,24 +45,26 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
     const configuredGateway = getGatewayUrl();
     const configuredSocket = typeof window === "undefined" ? null : getGatewayWs();
     const binding = selection === undefined ? configuredSelection : selection;
-    const route = JSON.stringify([configuredGateway, configuredSocket, binding?.generation]);
+    const route = JSON.stringify([configuredGateway, configuredSocket, binding?.gatewayUrl, binding?.generation]);
     if (client && (configuredRoute !== route || configuredSelection?.signal !== binding?.signal)) {
       generation += 1;
+      stopWatchingBinding?.();
+      stopWatchingBinding = undefined;
       client.stop();
       client = null;
       set(DISCONNECTED);
     }
-    if (!client && configuredSocket && typeof WebSocket !== "undefined") {
+    if (!client && configuredSocket && !binding?.signal.aborted && typeof WebSocket !== "undefined") {
       const currentGeneration = ++generation;
       configuredRoute = route;
       configuredSelection = binding;
-      const expectedGateway = gatewayFromSocket(configuredSocket, /\/ws\/?$/);
+      const expectedGateway = binding?.gatewayUrl ?? gatewayFromSocket(configuredSocket, /\/ws\/?$/);
       let socketGateway: string | null = null;
       const isCurrent = () => currentGeneration === generation && !binding?.signal.aborted
         && getGatewayUrl() === configuredGateway && getGatewayWs() === configuredSocket;
       client = createTerminalEventsClient({
         url: () => isCurrent()
-          ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr" }, { signal: binding?.signal })
+          ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr" }, { signal: binding?.signal, gatewayUrl: binding?.gatewayUrl, requireToken: !!binding?.gatewayUrl })
           : null,
         // A browser WebSocket has every member the client uses; DOM handler
         // signatures are only narrower in their `this` and event types.
@@ -84,6 +88,18 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
             connectedBindingGeneration: state.connected ? binding?.generation ?? null : null, attention: state.attention, team: state.team });
         },
       });
+      if (binding) {
+        const onAbort = () => {
+          if (currentGeneration !== generation) return;
+          generation += 1;
+          client?.stop();
+          client = null;
+          stopWatchingBinding = undefined;
+          set(DISCONNECTED);
+        };
+        binding.signal.addEventListener("abort", onAbort, { once: true });
+        stopWatchingBinding = () => binding.signal.removeEventListener("abort", onAbort);
+      }
     }
     client?.start();
     let released = false;
@@ -93,6 +109,8 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
       holders -= 1;
       if (holders === 0) {
         generation += 1;
+        stopWatchingBinding?.();
+        stopWatchingBinding = undefined;
         client?.stop();
         client = null;
         configuredRoute = null;

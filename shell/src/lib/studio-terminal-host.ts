@@ -6,6 +6,7 @@
 // projects tabs to ref/name/status and drops what the sidebar needs (revision for rename, incarnation, accessScope
 // to hide Chat tabs, pinned, agent, cwd, updatedAt).
 import { getGatewayUrl } from "@/lib/gateway";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
 import type { TerminalTabUiStatePatch } from "@matrix-os/contracts";
 
 /** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
@@ -13,8 +14,14 @@ export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
 
 const API_TIMEOUT_MS = 10_000;
 
-async function readGatewayJson(path: string): Promise<unknown> {
-  const response = await fetch(`${getGatewayUrl()}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+async function readGatewayResponse(path: string, binding?: ComputerBinding | null, signal?: AbortSignal): Promise<Response> {
+  if (binding) return binding.request(path, { signal, timeoutMs: API_TIMEOUT_MS });
+  const timeout = AbortSignal.timeout(API_TIMEOUT_MS);
+  return fetch(`${getGatewayUrl()}${path}`, { headers: { Accept: "application/json" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+}
+
+async function readGatewayJson(path: string, binding?: ComputerBinding | null, signal?: AbortSignal): Promise<unknown> {
+  const response = await readGatewayResponse(path, binding, signal);
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
 }
@@ -27,8 +34,8 @@ function tabUrl(workspaceId: string, tabId: string, suffix = ""): string {
  * `GET /api/terminal/workspaces?cwd=live`: the raw workspace list (parse with `webTerminalSessions`); throws on a failed
  * request. `cwd=live` (WS-1) adds each owner tab's incarnation-bound `currentFolder`; a gateway without it ignores it.
  */
-export function readStudioTerminalWorkspaces(): Promise<unknown> {
-  return readGatewayJson("/api/terminal/workspaces?cwd=live");
+export function readStudioTerminalWorkspaces(binding?: ComputerBinding | null, signal?: AbortSignal): Promise<unknown> {
+  return readGatewayJson("/api/terminal/workspaces?cwd=live", binding, signal);
 }
 
 /** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */
@@ -37,8 +44,8 @@ export function readStudioProjects(): Promise<unknown> {
 }
 
 /** A read that is null when the route is absent (404: Herdr import off until MATRIX_HERDR_IMPORT=1); throws otherwise. */
-async function readOptionalGatewayJson(path: string): Promise<unknown> {
-  const response = await fetch(`${getGatewayUrl()}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+async function readOptionalGatewayJson(path: string, binding?: ComputerBinding | null, signal?: AbortSignal): Promise<unknown> {
+  const response = await readGatewayResponse(path, binding, signal);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json();
@@ -49,8 +56,9 @@ async function readOptionalGatewayJson(path: string): Promise<unknown> {
  * (`GET /api/terminal/herdr-import`) and adopted workspaces (`?scopes=herdr`). Either is null when unavailable; a
  * failed read is logged and null, so the sidebar never shows a Herdr error.
  */
-export async function readStudioHerdrInventory(): Promise<{ discovered: unknown; adopted: unknown }> {
-  const read = (path: string) => readOptionalGatewayJson(path).catch((error: unknown) => {
+export async function readStudioHerdrInventory(binding?: ComputerBinding | null, signal?: AbortSignal): Promise<{ discovered: unknown; adopted: unknown }> {
+  const read = (path: string) => readOptionalGatewayJson(path, binding, signal).catch((error: unknown) => {
+    if (signal?.aborted || binding?.signal.aborted) throw error;
     console.warn("[studio] Herdr inventory read failed:", error instanceof Error ? error.name : "UnknownError");
     return null;
   });

@@ -29,7 +29,7 @@ import {
 import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
-import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
+import { useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { useWebStudioTeamSharing } from "@/lib/studio-team-sharing";
 import { openWebSharedWindow } from "./web-shared-window";
@@ -46,6 +46,8 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { useWebTerminalEvents } from "./use-web-terminal-events";
 import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
@@ -147,11 +149,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const checklistFacts = useWebFirstRun((s) => s.facts);
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
-  const terminals = useWebStudioTerminals();
-  // Live agent status per terminal from /ws/terminal/events (herdr-parity facts): sidebar rows and pane headers.
-  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
-  const retainEvents = useTerminalAgentEvents((state) => state.retain);
-  useEffect(() => retainEvents(), [retainEvents]);
+  const terminalBinding = useWebTerminalBinding();
+  const terminals = useWebStudioTerminals(terminalBinding);
+  const eventTabs = useWebTerminalEvents(terminalBinding);
   // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
   const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
@@ -199,7 +199,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [patchSidebar]);
   // Slice 2: split Terminal tabs with their panes, the read-only Herdr group, and each row's live process (presence).
   const sidebarSplits = useWebSidebarSplits();
-  const sidebarHerdr = useWebSidebarHerdr();
+  const sidebarHerdr = useWebSidebarHerdr(terminalBinding);
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
