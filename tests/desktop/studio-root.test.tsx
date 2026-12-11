@@ -333,6 +333,106 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); releaseLocal(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
+  it("browses and creates on the verified Matrix runtime without changing the selected local scope", async () => {
+    const { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } = await import("@matrix-os/contracts");
+    const { createApiClient } = await import("@desktop/renderer/src/lib/api");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useStudioTarget } = await import("@desktop/renderer/src/features/studio/studio-actions");
+    const previous = useConnection.getState();
+    const target = { ownerId: "fixture-owner", machineId: "fixture-hosted-machine", runtimeSlot: "primary" };
+    const expected = encodeChatExpectedTargetHeader(target);
+    const projectId = "proj_hosted_browse";
+    const checkout = { projectId, checkoutId: "checkout_hosted_browse", computerId: "computer:primary" };
+    const createCalls: unknown[] = [];
+    const openCalls: unknown[] = [];
+    const listCalls: { computerId: string | null; path: string | null }[] = [];
+    const oldListing = Promise.withResolvers<Response>();
+    const api = createApiClient({ baseUrl: "https://folder-browser.fixture", getRuntimeSlot: () => "primary", async fetchFn(url, init) {
+      const request = new URL(String(url));
+      if (request.pathname === "/api/system/info") return Response.json({ runtime: target });
+      if (request.pathname === "/api/files/list" && request.searchParams.get("view") === "folders") {
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        const computerId = request.searchParams.get("computerId");
+        const path = request.searchParams.get("path");
+        listCalls.push({ computerId, path });
+        if (listCalls.length === 1) return oldListing.promise;
+        const name = createCalls.length ? "new-folder" : "repo";
+        return Response.json({ status: "ok", computerId, path, truncated: false, entries: [{ name, isDir: true, isGitRepo: !createCalls.length,
+          ...(!createCalls.length ? { branch: "hosted-release" } : {}) }] });
+      }
+      if (request.pathname === "/api/projects/mkdir") {
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        createCalls.push(JSON.parse(String(init?.body)));
+        return Response.json({ path: "projects/new-folder" });
+      }
+      if (request.pathname === "/api/projects/folder-open") {
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        openCalls.push(JSON.parse(String(init?.body)));
+        return Response.json({ path: "projects/new-folder", projectId, projectSlug: "new-folder" });
+      }
+      if (request.pathname === "/api/projects/new-folder/files-location") {
+        expect(request.searchParams.get("projectId")).toBe(projectId);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        return Response.json({ path: "projects/new-folder" });
+      }
+      if (request.pathname === `/api/projects/${projectId}/studio-checkout`) {
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        return Response.json({ project: { projectId, name: "Bound Matrix Project", homeComputerId: null, homeState: "unset",
+          checkouts: [{ ...checkout, runtimeProjectId: projectId, path: "projects/new-folder", git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+          targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
+        } });
+      }
+      return Response.json(request.pathname === "/api/workspace/projects" ? { projects: [] } : {});
+    } });
+    useConnection.setState({ status: "signed-in", userId: target.ownerId, platformHost: api.baseUrl, authGeneration: 14, runtimeSlot: target.runtimeSlot, api });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const sidebar = sidebarScopes();
+      fireEvent.click(await sidebar.findByRole("button", { name: "This computer", exact: true }));
+      const projects = within(sidebar.getByRole("region", { name: "Projects" }));
+      const browseMain = async () => {
+        fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
+        const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
+        fireEvent.click(await dialog.findByRole("button", { name: /Main computer.*Online/ }));
+        fireEvent.submit(dialog.getByRole("button", { name: "Browse Main computer" }).closest("form")!);
+        return dialog;
+      };
+      await browseMain();
+      await waitFor(() => expect(listCalls).toEqual([{ computerId: "computer:primary", path: "" }]));
+      act(() => useConnection.setState({ authGeneration: 15 }));
+      await act(async () => { oldListing.resolve(Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
+        entries: [{ name: "retired-project", isDir: true, isGitRepo: true }] })); });
+      expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
+      const dialog = await browseMain();
+      expect(await dialog.findByText("hosted-release")).toBeVisible();
+      expect(dialog.queryByText("retired-project")).toBeNull();
+      expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
+      const input = dialog.getByRole("textbox", { name: "Folder path" });
+      fireEvent.change(input, { target: { value: "~/projects" } });
+      fireEvent.submit(input.closest("form")!);
+      const newFolder = dialog.getByRole("button", { name: "New folder" });
+      await waitFor(() => expect(newFolder).toBeEnabled());
+      fireEvent.click(newFolder);
+      const name = dialog.getByRole("textbox", { name: "Folder name" });
+      fireEvent.change(name, { target: { value: "new-folder" } });
+      fireEvent.submit(name.closest("form")!);
+      await waitFor(() => expect(dialog.getByRole("textbox", { name: "Folder path" })).toHaveValue("~/projects/new-folder"));
+      await waitFor(() => expect(dialog.getByRole("button", { name: "Open as project" })).toBeEnabled());
+      expect(createCalls).toEqual([{ mode: "studio-folder-browser", folder: { parent: "projects", name: "new-folder", clientRequestId: expect.stringMatching(/^req_/) } }]);
+      expect(listCalls.length).toBeGreaterThanOrEqual(3);
+      expect(listCalls.every(({ computerId }) => computerId === "computer:primary")).toBe(true);
+      expect(openCalls).toEqual([]);
+      fireEvent.click(dialog.getByRole("button", { name: "Open as project" }));
+      expect(await screen.findByRole("heading", { name: "Bound Matrix Project" })).toBeVisible();
+      expect(useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ computerId: "computer:primary", path: "__project__", instance: projectId });
+      expect(openCalls).toEqual([{ path: "projects/new-folder" }]);
+      expect(useStudioTarget.getState().selection).toBe("local");
+      expect(useConnection.getState().runtimeSlot).toBe("primary");
+      expect(invoke).not.toHaveBeenCalledWith("studio:list-folders", expect.anything());
+      expect(invoke).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
+    } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
   it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
     const { useStudioMainTerminal } = await import("@desktop/renderer/src/features/studio/studio-main-terminal");
     const { useStudioPaneTrees } = await import("@desktop/renderer/src/stores/studio/studio-pane-trees");

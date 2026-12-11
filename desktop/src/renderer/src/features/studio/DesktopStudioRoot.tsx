@@ -14,7 +14,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
-  sidebarSelectedFolderKey, studioScopeOpener, StudioProjectPageContext, studioProjectPageRef, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  sidebarSelectedFolderKey, studioScopeOpener, StudioProjectPageContext, studioProjectPageId, studioProjectPageRef, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, scopePageToken, studioScopeToken, STUDIO_SPACE_PAGE_PATH,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
@@ -52,6 +52,8 @@ import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "./use-native-project-ingress";
+import { createDesktopProjectPageHost } from "./desktop-project-page-host";
+import { useDesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
@@ -94,6 +96,7 @@ const AGENTS_FLAG = "studio_v2_agents";
 let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
+const UNBOUND_PROJECT_HOST = { catalog: null, computerFor: () => null, cloneBindingFor: () => null };
 /** After a chat's Delete is confirmed by the server: no tab keeps showing it. */
 const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getState().tabs) if (tab.chatId === chatId) closeStudioTab(tab.id); };
 
@@ -613,15 +616,29 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
     && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const openNativeProject = useCallback(({ projectId, title }: { projectId: string; title: string }) => {
-    const ref = studioProjectPageRef(projectId);
+  const openNativeProject = useCallback(({ projectId, title, computerId }: { projectId: string; title: string; computerId?: string }) => {
+    const ref = studioProjectPageRef(projectId, computerId);
     if (!ref) return false;
     const id = useTabs.getState().openTab({ kind: "studio", title, studioRef: ref });
     activateStudioTab(id);
     return useTabs.getState().activeTabId === id;
   }, []);
+  const hostedProjectActions = useMemo(() => ({ openProject: openNativeProject }), [openNativeProject]);
+  const hostedFolders = useDesktopHostedFolderBrowser(signedIn, hostedProjectActions);
+  const hostedProjectHost = useMemo(() => {
+    if (!hostedFolders) return UNBOUND_PROJECT_HOST;
+    const { catalog, computerId } = hostedFolders;
+    return createDesktopProjectPageHost({
+      catalog, computerFor: (id) => id === computerId ? { name: data.label } : null,
+      targetFor: (id) => id === computerId && hostedFolders.current()
+        ? { computerId, key: catalog.key, ownerKey: catalog.key, signal: catalog.signal, clonePort: null } : null,
+      openFolder: (checkout, signal) => {
+        if (checkout.computerId === computerId && !signal.aborted && hostedFolders.current()) openFolderTab({ computerId, path: checkout.path });
+      },
+    });
+  }, [hostedFolders, data.label]);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
-    computers: placedSources.computers, machines: sshMachines, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
+    computers: placedSources.computers, machines: sshMachines, hosted: hostedFolders, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
     selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: scope.computerId,
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
@@ -779,6 +796,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 >
                   <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
                 </StudioTerminalPane>
+              ) : studioProjectPageId(tab.studioRef) && tab.studioRef?.kind === "builtin" && tab.studioRef.computerId !== STUDIO_LOCAL_COMPUTER_ID ? (
+                <StudioProjectPageContext.Provider value={tab.studioRef.computerId === hostedFolders?.computerId ? hostedProjectHost : UNBOUND_PROJECT_HOST}>
+                  <TabPane tab={tab} active={tab.id === activeTabId} visible={tab.id === activeTabId} />
+                </StudioProjectPageContext.Provider>
               ) : (
                 <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId}
                   settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined}

@@ -10,6 +10,7 @@ import type { SidebarComputerSource } from "@matrix-os/ui/studio/model";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { LocalMachine } from "../../../../shared/local-terminals";
 import type { SavedSshFolderBinding } from "../../../../shared/local-folder-listing-ipc";
+import type { DesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
@@ -23,6 +24,7 @@ interface Options {
   computerName: string;
   computers: readonly Pick<SidebarComputerSource, "id" | "label" | "connection">[];
   machines: readonly LocalMachine[];
+  hosted?: DesktopHostedFolderBrowser | null;
   scopeKey: string;
   selectedComputerId: string;
   focusedComputerId?: string;
@@ -48,7 +50,7 @@ export function useDesktopOpenFolderCommand(open: () => void): void {
 }
 
 /** One Studio folder browser and the local Project catalog for the current installation. */
-export function useNativeProjectIngress({ deviceId, computerName, computers, machines, scopeKey, selectedComputerId, focusedComputerId, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
+export function useNativeProjectIngress({ deviceId, computerName, computers, machines, hosted, scopeKey, selectedComputerId, focusedComputerId, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -199,6 +201,7 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
 
   const bindingFor = (id: StudioComputerId): StudioFolderBrowserBinding | null => {
     if (id === STUDIO_LOCAL_COMPUTER_ID) return local;
+    if (hosted?.computerId === id && hosted.current()) return hosted.browser;
     if (!binding || !id.startsWith("ssh:")) return null;
     const proof = sshBindings.find(({ computerId }) => computerId === id);
     if (!proof) return null;
