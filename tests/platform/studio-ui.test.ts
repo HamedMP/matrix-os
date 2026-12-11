@@ -152,6 +152,29 @@ describe("versioned sidebar configuration persistence", () => {
     { kind: "live", hidden: true },
   ];
 
+  it("reads historical v1 rows and undo snapshots at their stored revisions", async () => {
+    const r = repo(undefined, () => true);
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    await r.patch(alice, "sidebar", { baseRevision: 1, patch: { groupBy: "folder", thenBy: "status" } });
+
+    await sql`UPDATE studio_ui_config SET config = config - 'idleShelfDays'
+      WHERE owner = ${alice} AND surface = 'sidebar'`.execute(db.kysely);
+    await sql`UPDATE studio_ui_config_history SET config = config - 'thenBy' - 'idleShelfDays'
+      WHERE owner = ${alice} AND surface = 'sidebar' AND revision = 1`.execute(db.kysely);
+    expect(await r.get(alice, "sidebar")).toMatchObject({
+      version: 1, revision: 2, groupBy: "folder", thenBy: "status", idleShelfDays: 7,
+    });
+    expect(await r.getSidebar(alice)).toMatchObject({
+      version: 2, revision: 2, groupBy: "folder", thenBy: "status", idleShelfDays: 7,
+    });
+    expect(await r.undo(alice, "sidebar", { baseRevision: 2 })).toMatchObject({
+      status: "committed", config: { version: 1, revision: 3, groupBy: "project", thenBy: "none", idleShelfDays: 7 },
+    });
+    expect(await r.patch(alice, "sidebar", { baseRevision: 2, patch: { thenBy: "folder" } })).toEqual({ status: "conflict" });
+    expect(await r.patch(alice, "sidebar", { baseRevision: 3, patch: { thenBy: "folder" } }))
+      .toMatchObject({ status: "committed", config: { version: 1, revision: 4, groupBy: "project", thenBy: "folder" } });
+  });
+
   it("uses one revision and history while serving the exact legacy view", async () => {
     const notify = vi.fn();
     const r = repo(notify, () => true);
