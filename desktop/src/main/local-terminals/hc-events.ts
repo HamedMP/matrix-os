@@ -287,7 +287,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         terminals.set(id, {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
-          foreground: tracked.finished ? undefined : observed ?? tracked.foreground,
+          foreground: tracked.finished ? undefined : observed ?? null,
           currentAction: observed?.agent && observed.agent === tracked.actionForegroundAgent ? tracked.currentAction : undefined,
           actionForegroundAgent: observed?.agent,
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
