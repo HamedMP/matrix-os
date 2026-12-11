@@ -363,6 +363,8 @@ it("opens a named SSH Space shell from the upper tree and reuses the exact tab",
   ] }));
 
   const tree = scopes();
+  expect(tree.queryByRole("button", { name: "Release Ops", exact: true })).toBeNull();
+  fireEvent.click(tree.getByRole("button", { name: "Expand linux-fixture" }));
   const space = tree.getByRole("button", { name: "Release Ops", exact: true });
   fireEvent.click(space);
   expect(space).toHaveAttribute("aria-pressed", "true");
@@ -370,6 +372,7 @@ it("opens a named SSH Space shell from the upper tree and reuses the exact tab",
   act(() => space.focus());
   fireEvent.keyDown(space, { key: "ArrowRight" });
   const shell = tree.getByRole("button", { name: "Deploy shell", exact: true });
+  expect(shell).toHaveAttribute("title", "linux-fixture/t7");
   fireEvent.keyDown(space, { key: "ArrowRight" });
   expect(shell).toHaveFocus();
   fireEvent.click(shell);
@@ -377,6 +380,7 @@ it("opens a named SSH Space shell from the upper tree and reuses the exact tab",
   expect(remotePane).toHaveAttribute("data-focused", "true");
   expect(app.queryByText("Terminal session local:t7")).toBeNull();
 
+  fireEvent.click(tree.getByRole("button", { name: "Expand This computer" }));
   const localSpace = tree.getByRole("button", { name: "Local work", exact: true });
   fireEvent.keyDown(localSpace, { key: "ArrowRight" });
   fireEvent.click(tree.getByRole("button", { name: "Local scratch", exact: true }));

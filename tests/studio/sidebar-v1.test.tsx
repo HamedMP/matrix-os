@@ -12,6 +12,30 @@ import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar"
 
 afterEach(cleanup);
 
+it("keeps computers collapsed initially and exact native addresses in tooltips", () => {
+  const computer = { id: "local", label: "Mac", kind: "local", connection: "connected", projects: [], terminals: [
+    { id: "t1j0", title: "t1j0", status: "idle" },
+    { id: "t1j1", title: "t1j1", agentSessionTitle: "Release planning", status: "working" },
+    { id: "t1j2", title: "t1j2", cwd: "/Users/fixture/matrix-os", status: "idle" },
+  ] } as const;
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, STUDIO_SIDEBAR_ALL);
+  const open = vi.fn();
+  render(<StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={open}
+    search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5} v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }} />);
+
+  const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+  expect(upper.getByRole("button", { name: "Mac" })).toHaveAttribute("aria-expanded", "false");
+  expect(upper.queryByRole("button", { name: "Unnamed terminal" })).toBeNull();
+  fireEvent.click(upper.getByRole("button", { name: "Expand Mac" }));
+  expect(upper.queryByText(/^t1j[012]$/)).toBeNull();
+  const unnamed = upper.getByRole("button", { name: "Unnamed terminal" });
+  expect(unnamed).toHaveAttribute("title", "t1j0");
+  expect(upper.getByRole("button", { name: "Release planning" })).toHaveAttribute("title", "t1j1");
+  expect(upper.getByRole("button", { name: "matrix-os" })).toHaveAttribute("title", "t1j2");
+  fireEvent.click(unnamed);
+  expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ session: expect.objectContaining({ id: "t1j0" }) }));
+});
+
 it("discloses a Space's named tab and opens its exact terminal without changing the scope", () => {
   const computer = { id: "ssh:ci", label: "CI", kind: "ssh", connection: "connected", projects: [], terminals: [
     { id: "ci/t7", title: "Home", status: "idle", workspaceTab: { workspaceId: "build", workspaceName: "Build", tabId: "test", tabName: "Unit tests" } },
@@ -26,6 +50,7 @@ it("discloses a Space's named tab and opens its exact terminal without changing 
     v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect }} />);
 
   const scopes = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+  fireEvent.click(scopes.getByRole("button", { name: "Expand CI" }));
   const space = scopes.getByRole("button", { name: "Build" });
   expect(scopes.queryByRole("button", { name: "Open Build in tab" })).toBeNull();
   expect(scopes.queryByRole("button", { name: /Unit tests/ })).toBeNull();
@@ -70,6 +95,7 @@ it("uses separate scope actions and keeps keyboard focus through collapse and re
   expect(onPinScope).toHaveBeenCalledExactlyOnceWith({ kind: "computer", id: "local" }, true);
   expect(onOpenScope).toHaveBeenCalledExactlyOnceWith({ kind: "computer", id: "local" });
   expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(scopes.getByRole("button", { name: "Expand Laptop" }));
   const disclosure = scopes.getByRole("button", { name: "Collapse Laptop" });
   fireEvent.click(disclosure);
   expect(onSelect).not.toHaveBeenCalled();
@@ -110,6 +136,8 @@ it("opens the same real Space tab from Pinned and both computers", () => {
       v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }}
       onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
     />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand Main" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand Build" }));
     const actions = screen.getAllByRole("button", { name: "Open Release in tab" });
     expect(actions).toHaveLength(3);
     actions.forEach((action) => fireEvent.click(action));

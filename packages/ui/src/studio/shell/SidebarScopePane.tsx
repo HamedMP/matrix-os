@@ -48,7 +48,8 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     target?.focus();
   }, [model]);
 
-  const isExpanded = (row: StudioSidebarV1ScopeRow) => expansion[row.key] ?? row.scope.kind !== "space";
+  const isExpanded = (row: StudioSidebarV1ScopeRow) => expansion[row.key]
+    ?? (row.scope.kind !== "space" && row.scope.kind !== "computer");
   const tabKeyFor = (parent: string, key: string) => JSON.stringify([parent, key]);
   const visible = (rows: readonly StudioSidebarV1ScopeRow[]): string[] => rows.flatMap((row) => [row.key, ...(isExpanded(row) ? [
     ...visible(row.children ?? []), ...(row.tabs ?? []).flatMap((tab) => {
@@ -92,7 +93,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     return (
       <li key={key}>
         <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={key} tabIndex={key === tabKey ? 0 : -1}
-          aria-expanded={expandable ? expanded : undefined} aria-label={tab.label} aria-description={statusLabel(tab.status)} title={tab.label}
+          aria-expanded={expandable ? expanded : undefined} aria-label={tab.label} aria-description={statusLabel(tab.status)} title={expandable ? tab.label : row?.session.id ?? tab.label}
           onFocus={() => setFocusKey(key)} onKeyDown={(event) => keyDown(event, key, expandable, expanded, parent)}
           onClick={() => { if (expandable) toggle(key, !expanded); else if (row) onOpenTerminalInTab?.(row); }}>
           {expandable ? <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden /> : <Terminal aria-hidden />}
