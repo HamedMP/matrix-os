@@ -79,7 +79,7 @@ it("resolves a local folder through main IPC and refuses files, symlink escapes,
     await symlink(folder, join(home, "inside"), "junction");
     await symlink(outside, join(home, "escape"), "junction");
     const ipc = { handle: vi.fn<(channel: string, handler: (sender: unknown, payload: unknown) => Promise<unknown>) => void>() };
-    registerOpenFolderDeepLinkIpc(ipc, { home: () => home, take: () => null, isMainWindowSender: (sender) => sender === "main" });
+    registerOpenFolderDeepLinkIpc(ipc, { home: () => home, take: () => null, chooseFolder: async () => null, isMainWindowSender: (sender) => sender === "main" });
     const handler = ipc.handle.mock.calls.find(([channel]) => channel === "deeplink:resolve-open-folder")?.[1];
     expect(handler).toBeTypeOf("function");
     await expect(handler!("main", { path: home })).resolves.toEqual({ path: "" });
@@ -92,4 +92,40 @@ it("resolves a local folder through main IPC and refuses files, symlink escapes,
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+it("picks an existing local project folder only for the current trusted main window", async () => {
+  const root = await mkdtemp(join(tmpdir(), "matrix-pick-folder-"));
+  const home = join(root, "home");
+  const folder = join(home, "checkout");
+  const outside = join(root, "outside");
+  let current = true;
+  const chooseFolder = vi.fn<() => Promise<string | null>>();
+  const ipc = { handle: vi.fn<(channel: string, handler: (sender: unknown, payload: unknown) => Promise<unknown>) => void>() };
+  try {
+    await mkdir(folder, { recursive: true });
+    await mkdir(outside);
+    await symlink(folder, join(home, "alias"), "junction");
+    await symlink(outside, join(home, "escape"), "junction");
+    registerOpenFolderDeepLinkIpc(ipc, { home: () => home, take: () => null, isMainWindowSender: (sender) => current && sender === "main", chooseFolder });
+    const choose = ipc.handle.mock.calls.find(([channel]) => channel === "studio:pick-local-project-folder")?.[1];
+    expect(choose).toBeTypeOf("function");
+    await expect(choose!("terminal", {})).rejects.toThrow("invalid request");
+    await expect(choose!("main", { computerId: "ssh:ci" })).rejects.toThrow("invalid request");
+    expect(chooseFolder).not.toHaveBeenCalled();
+
+    chooseFolder.mockResolvedValueOnce(join(home, "alias")).mockResolvedValueOnce(join(home, "escape")).mockResolvedValueOnce(null);
+    await expect(choose!("main", {})).resolves.toEqual({ status: "selected", path: "checkout" });
+    await expect(choose!("main", {})).resolves.toEqual({ status: "unavailable" });
+    await expect(choose!("main", {})).resolves.toEqual({ status: "cancelled" });
+
+    let deliver!: (path: string) => void;
+    chooseFolder.mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
+    const retired = choose!("main", {});
+    await expect(choose!("main", {})).resolves.toEqual({ status: "unavailable" });
+    expect(chooseFolder).toHaveBeenCalledTimes(4);
+    current = false;
+    deliver(folder);
+    await expect(retired).resolves.toEqual({ status: "unavailable" });
+  } finally { await rm(root, { force: true, recursive: true }); }
 });
