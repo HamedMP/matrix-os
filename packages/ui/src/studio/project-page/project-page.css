@@ -1,0 +1,99 @@
+.st-project-page {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  color: var(--studio-text-primary);
+}
+.st-project-page-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 20px 8px;
+}
+.st-project-page-header h1 { margin: 0; font: var(--studio-text-title); overflow-wrap: anywhere; }
+.st-project-page-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-md);
+  font: var(--studio-text-body-medium);
+}
+.st-project-page-home, .st-project-home-badge, .st-project-branch {
+  padding: 2px 6px;
+  border-radius: var(--studio-radius-sm);
+  font: var(--studio-text-caption);
+  background: var(--studio-surface-sunken);
+}
+.st-project-page-home { border: 1px solid var(--studio-border-default); }
+.st-project-home-badge {
+  color: var(--studio-tint-text-info);
+  background: var(--studio-tint-info);
+}
+.st-project-page-section {
+  width: fit-content;
+  position: relative;
+  padding: 0 0 8px;
+  margin: 0 20px;
+  font: var(--studio-text-body-medium);
+}
+.st-project-page-section::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--studio-text-primary);
+}
+.st-project-checkouts-content {
+  border-top: 1px solid var(--studio-border-default);
+  padding: 14px 20px 20px;
+}
+.st-project-load, .st-project-checkouts-summary, .st-project-checkout-note, .st-project-target-status {
+  margin: 0;
+  font: var(--studio-text-small);
+  color: var(--studio-text-muted);
+}
+.st-project-load { padding: 14px 20px; }
+.st-project-checkouts-summary { margin-bottom: 12px; }
+.st-project-checkout-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  max-width: 880px;
+  padding: 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-raised);
+}
+.st-project-checkout-card[data-state="ready"] { border-style: dashed; }
+.st-project-checkout-card[data-state="offline"] { color: var(--studio-text-muted); }
+.st-project-checkout-card[data-state="pending"] { border-color: var(--studio-status-working); }
+.st-project-checkout-card[data-state="failed"] { border-color: var(--studio-status-failed); }
+.st-project-checkout-card[data-state="failed"] .st-project-target-status,
+.st-project-clone-error { color: var(--studio-tint-text-failed); }
+.st-project-checkout-body { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.st-project-card-head, .st-project-card-heading, .st-project-checkout, .st-project-checkout-git, .st-project-checkout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.st-project-card-head { justify-content: space-between; }
+.st-project-card-heading h3 { margin: 0; font: var(--studio-text-body-medium); overflow-wrap: anywhere; }
+.st-project-checkout-path { flex: 1 1 220px; overflow-wrap: anywhere; color: var(--studio-text-muted); font: var(--studio-text-mono); }
+.st-project-checkout-git { font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-project-branch { display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
+.st-project-checkout-card svg { flex: none; }
+.st-project-branch svg, .st-project-clone-error, .st-project-clone-spinner { width: 14px; height: 14px; }
+.st-project-divergence { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-project-git-status[data-status="clean"] { color: var(--studio-tint-text-done); }
+.st-project-git-status[data-status="dirty"] { color: var(--studio-tint-text-needs-you); }
+.st-project-clone-location { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 6px 0 0; }
+.st-project-clone-location dt { color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-project-clone-location dd { margin: 0; font: var(--studio-text-small); overflow-wrap: anywhere; }
+.st-project-checkout-actions:empty { display: none; }
+.st-project-clone-spinner { color: var(--studio-status-working); }
