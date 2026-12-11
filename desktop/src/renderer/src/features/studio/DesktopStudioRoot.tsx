@@ -64,7 +64,7 @@ import { StudioSettingsSidebar } from "./StudioSettingsSidebar";
 import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
-import { InStudioPaneContext } from "./studio-pane-context";
+import { InStudioPaneContext, StudioHostedTerminalFactsContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -660,6 +660,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
+      <StudioHostedTerminalFactsContext.Provider value={{ titleOf: displayNameOf, presenceOf }}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         <EndTerminalConfirm tabId={STUDIO_ROW_END_CONFIRM_ID} />
@@ -722,6 +723,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioHostedTerminalFactsContext.Provider>
       </DesktopStudioSharedProvider>
       </StudioScopePageContext.Provider>
       </StudioFolderPageContext.Provider>

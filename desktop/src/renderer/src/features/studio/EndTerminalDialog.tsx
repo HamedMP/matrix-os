@@ -1,3 +1,5 @@
+import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
+import type { StudioTerminalPresence } from "@matrix-os/ui/studio";
 import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { create } from "zustand";
 import type { ShellSessionSummary } from "../../stores/shell-sessions";
@@ -21,6 +23,16 @@ export function runningProgram(session: Pick<ShellSessionSummary, "agent" | "age
   const state = session.agentVisualStatus ?? session.visualStatus;
   if (session.agent && state !== "finished" && state !== "idle") return session.agent;
   return state === "running" || state === "waiting" ? "a program" : null;
+}
+
+/** Older events can report busy without supplying a foreground program. */
+export function terminalEndProgram(
+  presence: Partial<Pick<StudioTerminalPresence, "program" | "status" | "agent">> | null | undefined,
+  session?: ShellSessionSummary,
+): string | null {
+  if (presence?.program) return resolveTerminalAgentStatus({ foreground: presence.program }, { nowMs: Date.now() }).program?.name ?? null;
+  if (presence?.status === "working" || presence?.status === "needs-you") return presence.agent ?? (session && runningProgram(session)) ?? "A program";
+  return presence?.program === null || !session ? null : runningProgram(session);
 }
 
 /** The in-pane confirm (Figma toast/card language): Enter ends, Escape keeps it running, other tabs stay usable. */

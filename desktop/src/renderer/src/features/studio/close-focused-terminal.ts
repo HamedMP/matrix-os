@@ -1,17 +1,21 @@
 import { closePane, leaves } from "@matrix-os/ui/terminal-pane-tree";
-import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
+import { terminalEndProgram, useEndTerminalRequest } from "./EndTerminalDialog";
 import { bindGuardedTerminalEnd } from "./guarded-terminal-end";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import type { StudioPaneDescription } from "./studio-pane-context";
 
 export const STUDIO_CLOSE_TERMINAL_PANE = "matrix:studio-close-terminal-pane";
+export const STUDIO_CAPTURE_TERMINAL_CLOSE = "matrix:studio-capture-terminal-close";
+export interface StudioCaptureTerminalClose {
+  terminal: string;
+  add(tabId: string, close: () => void): void;
+}
 export type StudioCloseIntent = "hide" | "end";
 export interface StudioCloseRequest { tabId: string; intent: StudioCloseIntent; terminal?: string }
 
@@ -27,7 +31,8 @@ export interface StudioPaneCloseOrigin {
   replace(sessionName: string): void;
 }
 
-export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, intent: StudioCloseIntent, describe?: (terminal: string) => StudioPaneDescription, aggregate?: StudioPaneCloseOrigin, binding?: ComputerBinding, requestedTerminal?: string) {
+/** Snapshot the attached leaf before End awaits a gateway result. */
+export function captureTerminalPaneClose(tab: Tab, closeWindow: () => void, aggregate?: StudioPaneCloseOrigin, requestedTerminal?: string) {
   const origin = aggregate ? aggregate.current() : tab.sessionName;
   if (!origin) return;
   const generation = captureRuntimeGeneration();
@@ -76,21 +81,43 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, inte
     }
   };
 
+  return { name, currentTarget, closeView };
+}
+
+export function captureStudioTerminalViews(terminal: string, closeTab: (id: string) => void, skipId?: string): () => void {
+  const closeViews: Array<{ tabId: string; close: () => void }> = [];
+  window.dispatchEvent(new CustomEvent<StudioCaptureTerminalClose>(STUDIO_CAPTURE_TERMINAL_CLOSE, {
+    detail: {
+      terminal, add: (tabId, close) => { if (tabId !== skipId) closeViews.push({ tabId, close }); },
+    },
+  }));
+  // The host can unmount hidden tabs. Their exact pane stores still need reconciliation.
+  for (const tab of useTabs.getState().tabs) {
+    if (tab.id === skipId || tab.kind !== "terminal" || tab.sharedScopeId || closeViews.some((view) => view.tabId === tab.id)) continue;
+    const captured = captureTerminalPaneClose(tab, () => closeTab(tab.id), undefined, terminal);
+    if (captured) closeViews.push({ tabId: tab.id, close: captured.closeView });
+  }
+  return () => { for (const view of closeViews) view.close(); };
+}
+
+export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, intent: StudioCloseIntent, describe?: (terminal: string) => StudioPaneDescription, aggregate?: StudioPaneCloseOrigin, binding?: ComputerBinding, requestedTerminal?: string) {
+  const captured = captureTerminalPaneClose(tab, closeWindow, aggregate, requestedTerminal);
+  if (!captured) return;
+  const { name, currentTarget, closeView } = captured;
   if (intent === "hide") { closeView(); return; }
   const end = bindGuardedTerminalEnd(name, binding);
   if (!end || !currentTarget()) { toast.error("Couldn't end this terminal."); return; }
+  const closeOtherViews = captureStudioTerminalViews(name, (id) => useTabs.getState().closeTab(id), tab.id);
+  const closeEndedViews = () => { closeView(); closeOtherViews(); };
   const pane = describe?.(name);
   const session = useShellSessions.getState().sessions.find((item) => item.name === name);
-  const busy = pane?.status === "working" || pane?.status === "needs-you";
-  const program = pane?.program !== undefined
-    ? resolveTerminalAgentStatus({ foreground: pane.program }, { nowMs: Date.now() }).program?.name
-    : busy ? pane?.agent ?? "A program" : session && runningProgram(session);
+  const program = terminalEndProgram(pane, session);
   if (!program) {
-    void end().then((ended) => { if (ended) closeView(); else toast.error("Couldn't end this terminal."); });
+    void end().then((ended) => { if (ended) closeEndedViews(); else toast.error("Couldn't end this terminal."); });
     return;
   }
   useEndTerminalRequest.getState().request({
     tabId: tab.id, sessionName: name, program, title: session?.subtitle || pane?.title || tab.title,
-    shortcut: { currentTarget, closeView, end },
+    shortcut: { currentTarget, closeView: closeEndedViews, end },
   });
 }

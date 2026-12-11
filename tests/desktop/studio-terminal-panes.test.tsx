@@ -222,6 +222,72 @@ describe("Studio terminal panes", () => {
     } finally { view.unmount(); useConnection.setState(previous); }
   });
 
+  it.each(["typed", "legacy"] as const)("confirms the exact aggregate foreground from a %s stream before End", async (source) => {
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const incarnation = `ti_${hex(11)}`;
+    const shell = { ...ref, name: ORIGIN, cwd: "projects/current", incarnation, revision: 1, workspaceRevision: 1, subtitle: "Work shell" };
+    const restored: Tab = { id: "busy-aggregate", kind: "terminals", title: "Terminals", closable: true };
+    const completion = vi.fn(async () => new Response(null, { status: 204 }));
+    const previousConnection = useConnection.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [shell] });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    const snapshot = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, {
+      type: "snapshot", seq: 1, tabs: [{ ref, name: "work", cwd: shell.cwd, state: "live",
+        ...(source === "typed" ? { sidebar: { incarnation, workspaceTab: { ...ref, tabName: "Work shell" }, foreground: { name: "vim" } } } : { agentStatus: "blocked" }) }],
+    });
+    if (source === "typed") expect(snapshot.tabs[ORIGIN]?.sidebar?.foreground).toEqual({ name: "vim" });
+    useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
+    const view = render(<WithBoundEnd request={completion}><DesktopStudioRoot onViewChange={vi.fn()} /></WithBoundEnd>);
+    try {
+      await screen.findByTestId("terminal");
+      if (source === "typed") fireEvent.click(screen.getByRole("button", { name: /^Close pane Work shell/ }));
+      else act(() => { runStudioShortcut("terminal.end"); });
+      const confirm = screen.getByRole("alertdialog", { name: "End Work shell?" });
+      expect(confirm).toHaveTextContent(source === "typed" ? "vim is still running." : "A program is still running.");
+      expect(completion).not.toHaveBeenCalled();
+      fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.getByTestId("terminal")).toBeVisible();
+    } finally { view.unmount(); useConnection.setState(previousConnection); useTerminalAgentEvents.setState(previousEvents); }
+  });
+
+  it("reconciles an ended background split anchor without replacing its live sibling attachment", async () => {
+    const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first", incarnation: `ti_${hex(11)}` };
+    const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, cwd: "projects/second", incarnation: `ti_${hex(12)}` };
+    const restored: Tab = { id: "background-split", kind: "terminal", sessionName: first.name, title: "Terminal", closable: true };
+    const foreground: Tab = { id: "foreground", kind: "apps", title: "Apps", closable: true };
+    const completion = vi.fn(async () => new Response(null, { status: 204 }));
+    const previousConnection = useConnection.getState();
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    useTabs.setState({ tabs: [restored, foreground], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [first, second] });
+    const solo = singlePaneTab(first.name, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", second.name, () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(restored.id, { origin: first.name, tab: split });
+    const view = render(<WithBoundEnd request={completion}><DesktopStudioRoot onViewChange={vi.fn()} /></WithBoundEnd>);
+    try {
+      const sibling = within(paneOf(second.name)).getByTestId("terminal");
+      expect(sibling).toHaveAttribute("data-focused", "true");
+      fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+      expect(useTabs.getState().activeTabId).toBe(foreground.id);
+      const row = screen.getAllByRole("treeitem", { name: /^first, Idle/ }).find((item) => !item.hasAttribute("aria-expanded"));
+      expect(row).toBeDefined();
+      fireEvent.contextMenu(row!);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
+      await waitFor(() => expect(useShellSessions.getState().sessions.map(({ name }) => name)).toEqual([second.name]));
+      expect(useTabs.getState().activeTabId).toBe(foreground.id);
+      expect(useTabs.getState().tabs.find(({ id }) => id === restored.id)?.sessionName).toBe(second.name);
+      fireEvent.click(screen.getByRole("tab", { name: /second/ }));
+      expect(paneOf(first.name)).toBeNull();
+      expect(within(paneOf(second.name)).getByTestId("terminal")).toBe(sibling);
+      expect(sibling).toHaveAttribute("data-focused", "true");
+    } finally { view.unmount(); useConnection.setState(previousConnection); }
+  });
+
   it("closing the background anchor leaves the primary terminal mounted", async () => {
     const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first" };
     const anchor: Tab = { id: "background-app", title: "Background", kind: "apps", closable: true };
