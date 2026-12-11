@@ -1,9 +1,8 @@
 "use client";
 
 import { useMemo, type CSSProperties } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight, LoaderCircle, Pin, PinOff, SquareTerminal, X } from "lucide-react";
-import { AgentLogo } from "../agent-logo.js";
-import { isAgentLogoKind } from "../agent-logo-kind.js";
+import { ArrowUpRight, ChevronDown, ChevronRight, LoaderCircle, Pin, PinOff, X } from "lucide-react";
+import { HerdrAgentMark } from "../terminal/HerdrAgentMark.js";
 import type { TerminalAgentWord } from "../terminal-agents/attention.js";
 import {
   terminalSidebarOrder,
@@ -92,14 +91,14 @@ const PROGRAM_BADGE: Record<string, { text: string; background: string; color: s
 };
 
 function RowIcon({ entry }: { entry: TerminalSidebarEntry }) {
-  if (entry.agent && isAgentLogoKind(entry.agent)) return <AgentLogo kind={entry.agent} label={entry.agent} size={16} />;
+  if (entry.agent) return <HerdrAgentMark agent={entry.agent} size={16} decorative />;
   const badge = entry.program ? PROGRAM_BADGE[entry.program.toLowerCase()] : undefined;
   if (badge) {
     return <span role="img" aria-label={entry.program} title={entry.program}
       className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[4px] px-0.5 text-[8px] font-bold leading-none"
       style={{ background: badge.background, color: badge.color }}>{badge.text}</span>;
   }
-  return <SquareTerminal size={14} aria-hidden="true" className="shrink-0" style={{ color: SECONDARY }} />;
+  return <HerdrAgentMark size={14} decorative />;
 }
 
 /** Herdr's first line: the project in bold, then " · title" muted; a terminal with no project shows its title. */

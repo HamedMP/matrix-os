@@ -3,8 +3,9 @@
 // how long since it changed and a live preview of its screen. A click opens
 // it; the pencil renames it in place. Opened from the tab bar or Cmd+Shift+O.
 import { useState, type FormEvent } from "react";
-import { LoaderCircle, Pencil, SquareTerminal } from "lucide-react";
+import { LoaderCircle, Pencil } from "lucide-react";
 import { Input } from "@matrix-os/ui";
+import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import { terminalSinceLabel, type TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import { Button } from "../../design/primitives";
 import { COMPACT_ICON_BUTTON, COMPACT_ICON_BUTTON_CLASS } from "./compact-icon-button";
@@ -89,7 +90,7 @@ export function TerminalOverview({ rows, previews, selectedKey, now, spaceLabel,
                   className="group flex h-44 cursor-pointer flex-col gap-1.5 rounded-lg border p-2.5 text-left outline-none hover:border-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-current"
                   style={{ borderColor: row.key === selectedKey ? "#3b82f6" : "var(--border-subtle)", background: "var(--bg-surface)" }}>
                   <span className="flex items-center gap-2">
-                    <SquareTerminal size={13} aria-hidden="true" className="shrink-0" style={secondaryText} />
+                    <HerdrAgentMark agent={row.agent} size={13} decorative />
                     <CardName row={row} onRename={(name) => onRename(row.key, name)} />
                     <StatusPill row={row} />
                   </span>

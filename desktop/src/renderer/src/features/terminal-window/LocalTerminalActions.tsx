@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Plus } from "lucide-react";
+import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
@@ -75,7 +76,7 @@ export function NewLocalTerminalMenu({ creating, onCreate, compact = false, load
           <MenuChoice label="Shell" onSelect={() => onCreate({})} />
           <DropdownMenu.Separator className="my-1 h-px" style={{ background: "var(--border-subtle)" }} />
           {AGENTS.map((agent) => (
-            <MenuChoice key={agent.id} label={agent.label} onSelect={() => onCreate({ agent: agent.id })}
+            <MenuChoice key={agent.id} label={agent.label} agent={agent.id} onSelect={() => onCreate({ agent: agent.id })}
               status={agents ? (agents[agent.id] ? "Installed" : "Not found in your shell") : undefined}
               disabled={agents ? !agents[agent.id] : false} />
           ))}
@@ -85,7 +86,9 @@ export function NewLocalTerminalMenu({ creating, onCreate, compact = false, load
   );
 }
 
-function MenuChoice({ label, onSelect, status, disabled = false }: { label: string; onSelect(): void; status?: string; disabled?: boolean }) {
+function MenuChoice({ label, agent, onSelect, status, disabled = false }: {
+  label: string; agent?: LocalTerminalAgent; onSelect(): void; status?: string; disabled?: boolean;
+}) {
   const statusId = useId();
   return (
     <DropdownMenu.Item
@@ -93,11 +96,14 @@ function MenuChoice({ label, onSelect, status, disabled = false }: { label: stri
       disabled={disabled}
       aria-label={label}
       aria-describedby={status ? statusId : undefined}
-      className="flex cursor-default flex-col items-start rounded-md px-2.5 py-1.5 text-[12px] outline-none data-[highlighted]:bg-[var(--bg-hover)] data-[disabled]:opacity-60"
+      className="flex cursor-default items-start gap-2 rounded-md px-2.5 py-1.5 text-[12px] outline-none data-[highlighted]:bg-[var(--bg-hover)] data-[disabled]:opacity-60"
       style={{ color: "var(--text-primary)" }}
     >
-      <span>{label}</span>
-      {status && <span id={statusId} className="text-[11px]" style={secondaryText}>{status}</span>}
+      <HerdrAgentMark agent={agent} size={14} decorative />
+      <span className="flex flex-col">
+        <span>{label}</span>
+        {status && <span id={statusId} className="text-[11px]" style={secondaryText}>{status}</span>}
+      </span>
     </DropdownMenu.Item>
   );
 }

@@ -4,6 +4,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "sonner";
 import { Button } from "@matrix-os/ui";
+import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import { SquareTerminal, X } from "lucide-react";
 import type { MatrixComputer } from "@matrix-os/contracts";
 import { invoke } from "../../lib/operator";
@@ -11,8 +12,6 @@ import { useAppearance } from "../../stores/appearance";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
-import { DesktopTerminalAgentLogo } from "../terminal/DesktopTerminalAgentLogo";
-import { TERMINAL_AGENT_OPTIONS, type TerminalAgentId } from "../terminal/terminal-agent-options";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import type { TerminalMachinesState } from "./use-terminal-machines";
 import { localSessionName, type LocalTerminalsState } from "./use-local-terminals";
@@ -278,19 +277,16 @@ function paneSessionName(key: string): string | null {
   return target.kind === "local" ? localSessionName(target.id) : terminalRefKey(target.ref);
 }
 
-function isAgentId(agent: string | undefined): agent is TerminalAgentId {
-  return TERMINAL_AGENT_OPTIONS.some((option) => option.id === agent);
-}
-
 /** A pane header: the agent's icon, the terminal's name, and where it runs. */
 export function paneInfoFor(row: TerminalSidebarRow | undefined, fallback: string): PaneInfo {
-  if (!row) return { title: fallback, icon: <SquareTerminal size={13} aria-hidden="true" style={secondaryText} /> };
+  const icon = <HerdrAgentMark agent={row?.agent} size={13} decorative />;
+  if (!row) return { title: fallback, icon };
   const where = [row.machine.name, row.space ?? row.detail].filter(Boolean).join(" · ");
   return {
     title: row.name,
     detail: where,
     working: row.status === "working",
-    icon: isAgentId(row.agent) ? <DesktopTerminalAgentLogo agent={row.agent} compact /> : <SquareTerminal size={13} aria-hidden="true" style={secondaryText} />,
+    icon,
   };
 }
 

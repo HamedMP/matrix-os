@@ -32,6 +32,8 @@ export interface LocalTerminalFact {
   agent?: string;
   /** What runs in it now (the foreground program's name). */
   program?: string;
+  /** null explicitly invalidates the legacy launch label and program. */
+  foreground?: { name: string; agent?: string } | null;
   /** Its folder, shortened for display. */
   folder?: string;
   currentFolder?: Pick<TerminalCurrentFolder, "cwd" | "updatedAt">;
@@ -44,6 +46,8 @@ export function localSidebarRows(facts: readonly LocalTerminalFact[], machine: T
     const seen = fact.finished
       ? fact.finishedSeen === true
       : status === "done" && fact.seenTurn !== null && fact.seenTurn >= fact.turn;
+    const agent = fact.foreground === undefined ? fact.agent : fact.foreground?.agent;
+    const program = fact.foreground === undefined ? fact.program : fact.foreground?.name;
     return {
       key: terminalRowKey(machine.id, fact.id),
       name: fact.title,
@@ -52,9 +56,9 @@ export function localSidebarRows(facts: readonly LocalTerminalFact[], machine: T
       ...(fact.statusAt !== null && Number.isFinite(fact.statusAt) ? { statusAt: new Date(fact.statusAt).toISOString() } : {}),
       ...(status === "done" ? { seen } : {}),
       ...(fact.parent ? { parentKey: terminalRowKey(machine.id, fact.parent) } : {}),
-      ...(fact.agent ? { agent: fact.agent } : {}),
-      ...(fact.program || fact.folder ? { detail: [fact.program, fact.folder].filter(Boolean).join(" · ") } : {}),
-      ...(fact.program ? { program: fact.program } : {}),
+      ...(agent ? { agent } : {}),
+      ...(program || fact.folder ? { detail: [program, fact.folder].filter(Boolean).join(" · ") } : {}),
+      ...(program ? { program } : {}),
     };
   });
 }

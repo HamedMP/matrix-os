@@ -49,7 +49,7 @@ function installOperator(local: Record<string, (payload: never) => unknown>) {
     command: (command: Record<string, unknown>) => act(() => emit("terminal-window:command", command)) };
 }
 
-type Fact = { id: string; title: string; status: string | null; statusAt: number | null; turn: number; seenTurn: number | null; finished: boolean; finishedSeen?: boolean; agent?: string };
+type Fact = { id: string; title: string; status: string | null; statusAt: number | null; turn: number; seenTurn: number | null; finished: boolean; finishedSeen?: boolean; agent?: string; foreground?: { name: string; agent?: string } | null };
 const fact = (id: string, title: string, extra: Partial<Fact> = {}): Fact => ({
   id, title, status: null, statusAt: 1_000, turn: 0, seenTurn: null, finished: false, ...extra,
 });
@@ -318,6 +318,33 @@ describe("This Computer terminals", () => {
 describe("This Computer agents and names", () => {
   beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => undefined); window.localStorage.clear(); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it("uses the Herdr provider and shell marks through the standalone Terminal window", async () => {
+    installOperator({ "local-terminal:watch": watching([
+      fact("t1", "Review patch", { agent: "codex", foreground: { name: "claude", agent: "claude" } }),
+      fact("t2", "Read notes", { agent: "unknown-program" }),
+      fact("t3", "Idle shell", { agent: "codex", foreground: null }),
+    ]) });
+    const { container } = render(<TerminalWindowApp />);
+    const claudeRow = await findRow(/Review patch/);
+    const plainRow = await findRow(/Read notes/);
+    expect(claudeRow.querySelector('[data-herdr-agent="claude"]')).toBeTruthy();
+    expect(plainRow.querySelector('[data-herdr-agent="shell"]')).toBeTruthy();
+    expect((await findRow(/Idle shell/)).querySelector('[data-herdr-agent="shell"]')).toBeTruthy();
+
+    fireEvent.click(claudeRow);
+    expect((await screen.findByTestId("terminal-view")).textContent).toBe("local:t1");
+    const pane = container.querySelector("[data-terminal='local|t1']");
+    expect(pane?.querySelector('[data-herdr-agent="claude"]')).toBeTruthy();
+    const tabs = screen.getByRole("tablist", { name: "Open terminals" });
+    expect(within(tabs).getByRole("tab", { name: "Review patch" }).querySelector('[data-herdr-agent="claude"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByRole("button", { name: "Open Review patch" }).querySelector('[data-herdr-agent="claude"]')).toBeTruthy();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "New terminal" }), { button: 0, ctrlKey: false });
+    expect(screen.getByRole("menuitem", { name: "Claude Code" }).querySelector('[data-herdr-agent="claude"]')).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Shell" }).querySelector('[data-herdr-agent="shell"]')).toBeTruthy();
+  });
 
   // Fault detected: Electron Desktop cannot start a coding agent or name a terminal,
   // unlike Web Desktop and Herdr's own + menu.
