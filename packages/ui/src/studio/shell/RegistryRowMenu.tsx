@@ -4,6 +4,7 @@ import { buildRowMenu, rowMenuCandidates, sidebarRowMenus, type RowMenuContext, 
 import { rowMenuContext, rowMenuToSections, type RowFolderLookup } from "./menu-model.js";
 import type { SidebarRow } from "../model/session-tree.js";
 import { ContextMenu } from "./Menu.js";
+import type { SidebarSpaceActions } from "./sidebar-space-actions.js";
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -52,13 +53,13 @@ function useMenuOpenCount(): [number | null, (next: boolean) => void] {
  * Right-click, ⇧F10 and the context-menu key open the row's registered menu. `folderFor` (the host's sidebar sources)
  * gives project and folder group headers their folder, so folder rows get a menu (ENG-767 Share…).
  */
-export function RegistryRowMenu({ row, isFlagOn, folderFor, children }: { row: SidebarRow; isFlagOn: (flag: string) => boolean; folderFor?: RowFolderLookup; children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }> }) {
+export function RegistryRowMenu({ row, isFlagOn, folderFor, spaceActions, children }: { row: SidebarRow; isFlagOn: (flag: string) => boolean; folderFor?: RowFolderLookup; spaceActions?: SidebarSpaceActions; children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }> }) {
   const entries = useRegistry(sidebarRowMenus);
   const [open, onOpenChange] = useMenuOpenCount();
   const ctx = rowMenuContext(row, { folderFor });
   const resolved = useResolvedRowItems(ctx, ctx ? rowMenuCandidates(ctx, entries, isFlagOn) : [], open);
   if (!ctx) return children;
-  const sections = rowMenuToSections(buildRowMenu(ctx, entries, isFlagOn, resolved), ctx);
+  const sections = [...rowMenuToSections(buildRowMenu(ctx, entries, isFlagOn, resolved), ctx), ...(spaceActions?.sections(row) ?? [])];
   // The row is a component that forwards only its own props, so the menu's trigger props (onContextMenu, ref)
   // land on a layout-neutral wrapper; right-click and ⇧F10 on the row bubble to it.
   return <ContextMenu sections={sections} label={`${ctx.rowKind} actions`} onOpenChange={onOpenChange}><div className="st-row-menu-trigger" style={{ display: "contents" }}>{children}</div></ContextMenu>;
