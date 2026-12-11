@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "@desktop/main/local-terminals/studio-herdr-discovery";
+import { createStudioHerdrDiscovery, createStudioHerdrLaunchReader, registerStudioHerdrDiscoveryIpc } from "@desktop/main/local-terminals/studio-herdr-discovery";
 import { windowMayInvoke } from "@desktop/shared/terminal-window";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 
@@ -32,7 +32,7 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
       if (method === "server.status") core.reply(id, { result: { core: { id: "67b2ae55" } } });
       if (method !== "terminal.list") return;
       const terminals = [
-        { address: "t7", state: "live", created_ms: 123, name: "Builder", title: "shell", parent: "t1", labels: { "herdr.space": "sp_2", "herdr.tab": "tb_4", where: "Factory / Build" }, foreground: { name: "codex" } },
+        { address: "t7", state: "live", created_ms: 123, cwd: "/owner/private", name: "Builder", title: "shell", parent: "t1", labels: { "herdr.space": "sp_2", "herdr.tab": "tb_4", where: "Factory / Build" }, foreground: { name: "codex" } },
         { address: "ci/t7", state: "live", created_ms: 123, name: "Mirrored" },
         { address: "t8", state: "finished", created_ms: 125, name: "Ended" },
         { address: "ci/t8", state: "finished", created_ms: 125, name: "Ended mirror" },
@@ -113,6 +113,56 @@ it("keeps live pane discovery available when finished omissions reach their limi
       terminals: [{ address: "t900", createdAtMs: 123, name: "Shell", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_4", name: "Shell" } }],
       omissions: finished.slice(0, 512).map(({ address }) => ({ address, reason: "not-live" })),
     }] });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("reads launch cwd from a freshly verified local Herdr pane without a remote inventory query", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-"));
+  const path = join(root, "personal.sock");
+  const server = await socketAt(path);
+  try {
+    let coreId = "67b2ae55";
+    const pane = { address: "t7", state: "live", created_ms: 123, cwd: "/owner/launch",
+      foreground: { cwd: "/owner/different-checkout" } };
+    const cores: ReturnType<typeof fakeCore>[] = [];
+    const read = createStudioHerdrLaunchReader({ home: root, uid, env: { HC_SOCKET: path, HC_SESSION: "personal" },
+      openSocket(openedPath) {
+        expect(openedPath).toBe(path);
+        const core = fakeCore();
+        cores.push(core);
+        core.onCall(({ id, method }) => core.reply(id, { result: method === "server.status" ? { core: { id: coreId } } : pane }));
+        return core.socket;
+      },
+    });
+    const ref = { session: "personal", coreId, address: "t7", createdAtMs: 123 };
+    await expect(read({ ...ref, address: "ci/t7" })).resolves.toBeNull();
+    await expect(read({ ...ref, session: "other" })).resolves.toBeNull();
+    expect(cores).toHaveLength(0);
+
+    await expect(read(ref)).resolves.toEqual({ cwd: "/owner/launch" });
+    expect(cores[0]?.sent.calls.map(({ method, params }) => ({ method, params }))).toEqual([
+      { method: "server.status", params: {} }, { method: "terminal.get", params: { terminal: "t7" } },
+    ]);
+
+    pane.created_ms = 124;
+    await expect(read(ref)).resolves.toBeNull();
+    pane.created_ms = 123;
+    pane.address = "t8";
+    await expect(read(ref)).resolves.toBeNull();
+    pane.address = "t7";
+    pane.state = "finished";
+    await expect(read(ref)).resolves.toBeNull();
+    pane.state = "live";
+    pane.cwd = "../invalid";
+    await expect(read(ref)).resolves.toBeNull();
+    coreId = "deadbeef";
+    await expect(read(ref)).resolves.toBeNull();
+    expect(cores.at(-1)?.sent.calls.map(({ method }) => method)).toEqual(["server.status"]);
+    expect(cores).toHaveLength(6);
+    expect(cores.every(({ socket }) => socket.destroyed)).toBe(true);
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });

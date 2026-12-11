@@ -2,8 +2,9 @@ import { lstat, opendir, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
+import { StudioNativeTerminalLaunchSchema } from "@matrix-os/contracts/studio";
 import { agentWireFactsFromHc, herdrTerminalLocationFromLabels } from "@matrix-os/contracts/terminal-agent-status";
-import { MachineCoreIdSchema } from "../../shared/local-terminals";
+import { LOCAL_TERMINAL_VERSION, MachineCoreIdSchema } from "../../shared/local-terminals";
 import {
   STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_FINISHED, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
   StudioHerdrAdoptionOmissionSchema, StudioHerdrDiscoverySessionSchema, StudioHerdrDiscoveryTerminalSchema, StudioHerdrSessionNameSchema,
@@ -18,6 +19,19 @@ const CALL_TIMEOUT_MS = 1_000;
 const CHANNEL = "studio:herdr-discover";
 const Core = z.object({ core: z.object({ id: MachineCoreIdSchema }) });
 const Inventory = z.object({ terminals: z.array(z.unknown()) });
+const LaunchRef = z.strictObject({
+  session: StudioHerdrSessionNameSchema,
+  coreId: MachineCoreIdSchema,
+  address: StudioHerdrDiscoveryTerminalSchema.shape.address,
+  createdAtMs: StudioHerdrDiscoveryTerminalSchema.shape.createdAtMs,
+});
+export type StudioHerdrLaunchRef = z.infer<typeof LaunchRef>;
+const LiveLaunch = z.object({
+  address: LaunchRef.shape.address,
+  created_ms: LaunchRef.shape.createdAtMs,
+  state: z.literal("live"),
+  cwd: StudioNativeTerminalLaunchSchema.shape.cwd,
+});
 const RawTerminal = z.object({
   address: StudioHerdrAdoptionOmissionSchema.shape.address, state: z.enum(["live", "finished"]),
   created_ms: z.number().int().positive().nullish().catch(null),
@@ -162,6 +176,32 @@ export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
     }
   }
   return () => pending ??= discover().finally(() => { pending = undefined; });
+}
+
+/** Main-process lookup of an adopted local pane's original launch directory. */
+export function createStudioHerdrLaunchReader(options: DiscoveryOptions) {
+  const open = options.openSocket ?? ((path: string) => createConnection(path));
+  return async (input: StudioHerdrLaunchRef): Promise<{ cwd: string } | null> => {
+    const ref = LaunchRef.safeParse(input);
+    if (!ref.success) return null;
+    const { session, coreId, address, createdAtMs } = ref.data;
+    try {
+      const source = (await endpoints(options)).find((candidate) => candidate.session === session);
+      if (!source) return null;
+      const core = await connectHc({ open: () => open(source.path), timeoutMs: CALL_TIMEOUT_MS, expectedVersion: LOCAL_TERMINAL_VERSION });
+      try {
+        const status = Core.parse(await core.call("server.status", {}, CALL_TIMEOUT_MS));
+        if (status.core.id !== coreId) return null;
+        // A bare address keeps the lookup on this core. Omitting caller keeps it from marking a pane seen.
+        const launch = LiveLaunch.safeParse(await core.call("terminal.get", { terminal: address }, CALL_TIMEOUT_MS));
+        if (!launch.success || launch.data.address !== address || launch.data.created_ms !== createdAtMs) return null;
+        return { cwd: launch.data.cwd };
+      } finally { core.close(); }
+    } catch (error: unknown) {
+      console.warn("[studio-herdr] launch source unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  };
 }
 
 export function registerStudioHerdrDiscoveryIpc(
