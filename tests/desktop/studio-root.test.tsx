@@ -38,7 +38,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (tab.studioRef && isStudioQueuePageRef(tab.studioRef)) return <StudioQueuePageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
-      return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
+      return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} active={active} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
     }
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} />
       {/* The real Settings header draws its × from this handler (SettingsPageArea onClose, shared with Web). */}
@@ -1380,6 +1380,80 @@ describe("Electron Studio root", () => {
       await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
       expect(screen.queryByText("Laptop persisted space")).toBeNull();
     } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
+  it("creates from the mounted Space page on the selected Electron runtime and cancels without a write", async () => {
+    const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
+    const { openStudioSpacePage, registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const runtimeSlot = "owned-7";
+    const computer = { kind: "runtime", runtimeSlot };
+    const parent = "projects/linked";
+    const source = StudioSpaceSchema.parse({
+      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Release planning",
+      placement: { kind: "computer", computer }, linkedProject: { folder: { computer, path: parent } },
+      color: null, pinned: false, source: { kind: "created" }, updatedAt: "2026-12-11T12:00:00Z",
+    });
+    const created = StudioSpaceSchema.parse({ ...source, id: "f3f53f4f-79a1-4a2f-9f06-2c6bb1d45a15", name: "Next milestone" });
+    const auth = { authGeneration: 7, runtimeSlot };
+    const post = vi.fn(async (path: string, _input: unknown, _options?: { signal: AbortSignal }) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [source] } };
+      if (path === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: [] } };
+      if (path === "/api/v1/studio.spaces.create") return { ok: true, result: created };
+      if (path === "/api/projects/mkdir") return { path: parent + "/new-folder" };
+      throw new Error("Unrecognized fixture request");
+    });
+    const forSession = vi.fn((_session: typeof auth) => ({ post }));
+    const unboundPost = vi.fn(async (_path: string) => ({}));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: unboundPost,
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: unboundPost }), forSession };
+    const writes = () => post.mock.calls.filter(([path]) => path === "/api/v1/studio.spaces.create" || path === "/api/projects/mkdir");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    useConnection.setState({ ...auth, status: "signed-in", userId: "owner", api: api as never, platformHost: api.baseUrl });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const openSource = () => act(() => {
+      openStudioSpacePage({ spaceId: `user:${source.id}`, title: source.name });
+      activateStudioTab(useTabs.getState().activeTabId!);
+    });
+    const editor = async (label: string, name: string) => {
+      const trigger = await screen.findByRole("button", { name: `New ${label.toLowerCase()}` });
+      fireEvent.click(trigger);
+      const input = screen.getByRole("textbox", { name: `${label} name` });
+      fireEvent.change(input, { target: { value: name } });
+      return { input, trigger };
+    };
+    try {
+      openSource();
+      await screen.findByRole("heading", { name: source.name, level: 1 });
+      const cancelled = await editor("Folder", "discarded");
+      fireEvent.keyDown(cancelled.input, { key: "Escape" });
+      expect(cancelled.trigger).toHaveFocus();
+      expect(writes()).toEqual([]);
+      const folder = await editor("Folder", "new-folder");
+      fireEvent.keyDown(folder.input, { key: "Enter" });
+      await waitFor(() => {
+        const { tabs, activeTabId } = useTabs.getState();
+        expect(tabs.find(({ id }) => id === activeTabId)?.studioRef).toMatchObject({
+          kind: "builtin", computerId: `computer:${runtimeSlot}`, path: "__folder__", params: { path: parent + "/new-folder" },
+        });
+      });
+      openSource();
+      const space = await editor("Space", created.name);
+      fireEvent.keyDown(space.input, { key: "Enter" });
+      await screen.findByRole("heading", { name: created.name, level: 1 });
+      expect(writes()).toEqual([
+        ["/api/projects/mkdir", expect.objectContaining({ name: "new-folder", parent }), expect.objectContaining({ signal: expect.any(AbortSignal) })],
+        ["/api/v1/studio.spaces.create", expect.objectContaining({ name: created.name, placement: source.placement,
+          linkedProject: source.linkedProject }), expect.objectContaining({ signal: expect.any(AbortSignal) })],
+      ]);
+      const { tabs, activeTabId } = useTabs.getState();
+      expect(tabs.find(({ id }) => id === activeTabId)?.studioRef).toMatchObject({ params: { space: studioScopeToken(`user:${created.id}`) } });
+      expect(forSession).toHaveBeenCalledWith(auth);
+      expect(unboundPost.mock.calls.some(([path]) => path === "/api/projects/mkdir")).toBe(false);
+    } finally { view.unmount(); unbind(); useConnection.setState(previous); }
   });
 
   it("? opens the shortcut sheet outside inputs only", () => {
