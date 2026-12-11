@@ -300,6 +300,7 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
         const headers = new Headers(init?.headers);
         expect(headers.get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey(requestSession));
         headers.delete(DESKTOP_REQUEST_SESSION_HEADER);
+        headers.set('host', new URL(target).host);
         headers.set('authorization', `Bearer ${device.token}`);
         return app.request(target, { ...init, headers });
       },
