@@ -8,6 +8,7 @@ import type { AgentsClient } from "./agents-client.js";
 import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
 import { countsAsNeedsYou, isPreventedWait, isWatchdogAlert, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
+import type { FolderAgentTaskTarget } from "./folder-agent-task.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
 import { connectionDetail, SwarmOverview } from "./SwarmOverview.js";
@@ -51,7 +52,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const computers = useAgentsInbox(store);
   const [spawning, setSpawning] = useState(false);
   const [racing, setRacing] = useState(false);
-  const [tasking, setTasking] = useState(false);
+  const [taskDialog, setTaskDialog] = useState<"new-task" | FolderAgentTaskTarget | null>(null);
+  const folderTask = taskDialog === "new-task" ? null : taskDialog;
   const [history, setHistory] = useState(false);
   const [selectedTab, setTab] = useState<AgentsTab>(onBack ? "running" : "activity");
   const [statusFilter, setStatusFilter] = useState<AgentsStatusFilter | null>(null);
@@ -75,7 +77,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     setTab(activity ? "activity" : "running");
     setRunningView(command === "space-tree" ? "tree" : command === "swarm-list" ? "list" : "cards");
     setSelecting(command === "send-to-several");
-    if (command === "new-task") setTasking(true);
+    if (typeof command === "object" || command === "new-task") {
+      setTaskDialog(typeof command === "object" ? command.target : command);
+    }
     store.runningCommand?.select(null);
   }, [command, store, onBack]);
   const loadProjects = useCallback(async (computerId: string, signal: AbortSignal) =>
@@ -136,7 +140,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
       grouping={grouping} onGrouping={(next) => { setStatusFilter(null); setGrouping(next); setRunningView("cards"); setTab("running"); }} onComputer={setScopeId} /> : null}
     {!hostedActivity && markRead}
     <AgentsPageAction tab={tab} showNewAgent={showAgentControls} canLaunch={Boolean(spawnClient)}
-      onNewAgent={() => setTasking(true)} onNewRace={() => setRacing(true)} />
+      onNewAgent={() => setTaskDialog("new-task")} onNewRace={() => setRacing(true)} />
   </>;
 
   return <section aria-label="Agents" className="agents-page ph-no-capture relative flex h-full min-h-0 flex-col" data-testid="agents-page" data-tab={activeTab}
@@ -174,8 +178,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
       <AgentsTabBody runningMission={runningMission} runningSources={runningSources} statusFilter={statusFilter} activityScope={activityScope?.computerId} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
-        version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
-    {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
+        version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTaskDialog("new-task") : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
+    {taskDialog || spawnClient ? <NewTaskDialog key={folderTask ? JSON.stringify(folderTask) : "new-task"} open={taskDialog !== null}
+      onClose={() => setTaskDialog(current => current === taskDialog ? null : current)} initialComputerId={spawnComputer} folderTarget={folderTask ?? undefined} scopeSignal={store.scopeSignal}
       computers={computers.map((computer) => ({ computerId: computer.computerId, name: computer.name, client: store.clientFor(computer.computerId),
         connection: connectionDetail(computer),
         running: computer.nodesStatus === "ready" ? Object.values(computer.nodes).filter((node) => node.state === "live" || node.state === "starting").length : null }))}

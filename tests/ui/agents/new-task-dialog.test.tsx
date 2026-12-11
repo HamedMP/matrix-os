@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NewTaskDialog, taskName } from "../../../packages/ui/src/agents/NewTaskDialog";
 import { createAgentsClient, type AgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { createAgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -97,6 +98,38 @@ describe("New task dialog (5.3)", () => {
     expect(spawn.mock.calls[0]![0]).not.toHaveProperty("projectId");
   });
 
+  it("keeps Start disabled while the same picker has a pending launch on another computer", async () => {
+    let finish!: (value: Awaited<ReturnType<AgentsClient["spawn"]>>) => void;
+    const pending = new Promise<Awaited<ReturnType<AgentsClient["spawn"]>>>((resolve) => { finish = resolve; });
+    const mainSpawn = vi.fn(() => pending);
+    const buildSpawn = vi.fn();
+    const onStarted = vi.fn();
+    const onClose = vi.fn();
+    render(<NewTaskDialog open onClose={onClose} onStarted={onStarted} initialComputerId="main"
+      loadProjects={async id => id === "build" ? ["build-project"] : []} computers={[
+        { computerId: "main", name: "Main", client: { spawn: mainSpawn } as unknown as AgentsClient, running: 0 },
+        { computerId: "build", name: "Build server", client: { spawn: buildSpawn } as unknown as AgentsClient, running: 0 },
+      ]} />);
+
+    const draft = screen.getByLabelText("Describe the task");
+    fireEvent.change(draft, { target: { value: "Check the release notes" } });
+    await screen.findByText("home folder");
+    fireEvent.click(screen.getByTestId("new-task-submit"));
+    expect(mainSpawn).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Main/ }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Build server" }));
+    await screen.findByText("1 on this computer");
+
+    expect(screen.getByTestId("new-task-submit")).toBeDisabled();
+    fireEvent.keyDown(draft, { key: "Enter", ctrlKey: true });
+    expect(buildSpawn).not.toHaveBeenCalled();
+    await act(async () => finish({ node: { id: "main-node", focus: true }, replayed: false } as Awaited<typeof pending>));
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(draft).toHaveValue("Check the release notes");
+    expect(screen.getByTestId("new-task-submit")).toBeEnabled();
+  });
+
   it("starts the task with the chosen agent, computer and project, and keeps the text when it fails", async () => {
     const node = { id: "n1", workspaceId: "w", tabId: "t", focus: false } as never;
     const projectId = "proj_Matrix-OS";
@@ -165,4 +198,93 @@ describe("New task dialog (5.3)", () => {
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(spawn.mock.calls[0]![0].clientRequestId).not.toBe(spawn.mock.calls[1]![0].clientRequestId);
   });
+
+  it("starts only after confirmation and preserves the exact registered folder on its own computer", async () => {
+    const mainSpawn = vi.fn();
+    const previewSpawn = vi.fn().mockRejectedValueOnce(new Error("reply lost"))
+      .mockResolvedValueOnce({ node: { id: "preview-node" }, replayed: true });
+    const onStarted = vi.fn();
+    const loadProjects = vi.fn(async (slot: string) => slot === "primary" ? ["proj_same"] : []);
+    const folderTarget = { runtimeSlot: "preview", folderPath: "code/parent/child", projectId: "proj_same" };
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={onStarted} initialComputerId="primary" folderTarget={folderTarget}
+      loadProjects={loadProjects} computers={[
+        { computerId: "primary", name: "Main Computer", client: { spawn: mainSpawn } as unknown as AgentsClient, running: 0 },
+        { computerId: "preview", name: "Preview Computer", client: { spawn: previewSpawn } as unknown as AgentsClient, running: 0 },
+      ]} />);
+
+    expect(await screen.findByText("~/code/parent/child")).toBeVisible();
+    expect(screen.getByText("Preview Computer")).toBeVisible();
+    expect(previewSpawn).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Describe the task"), { target: { value: "Review the changes in this folder" } });
+    fireEvent.click(screen.getByTestId("new-task-submit"));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByTestId("new-task-submit"));
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith({ id: "preview-node" }, "preview"));
+    expect(mainSpawn).not.toHaveBeenCalled();
+    expect(previewSpawn).toHaveBeenCalledTimes(2);
+    const [first, retry] = previewSpawn.mock.calls.map(([request]) => request);
+    expect(first).toMatchObject({ cwd: "code/parent/child", projectId: "proj_same", target: "tab" });
+    expect(first).not.toHaveProperty("computerId");
+    expect(retry).toEqual(first);
+    expect(loadProjects).not.toHaveBeenCalled();
+  });
+
+  it("keeps the folder destination when that runtime disappears instead of launching on a sibling", async () => {
+    const mainSpawn = vi.fn();
+    const previewSpawn = vi.fn();
+    const primary = { computerId: "primary", name: "Main Computer", client: { spawn: mainSpawn } as unknown as AgentsClient, running: 0 };
+    const preview = { computerId: "preview", name: "Preview Computer", client: { spawn: previewSpawn } as unknown as AgentsClient, running: 0 };
+    const props = { open: true, onClose: vi.fn(), onStarted: vi.fn(), loadProjects: async () => [], initialComputerId: "primary",
+      folderTarget: { runtimeSlot: "preview", folderPath: "code/parent/child", projectId: "proj_same" } };
+    const view = render(<NewTaskDialog {...props} computers={[primary, preview]} />);
+    const draft = screen.getByLabelText("Describe the task");
+    fireEvent.change(draft, { target: { value: "Check the folder" } });
+    await waitFor(() => expect(screen.getByTestId("new-task-submit")).toBeEnabled());
+    view.rerender(<NewTaskDialog {...props} computers={[primary]} />);
+
+    expect(screen.getByTestId("new-task-submit")).toBeDisabled();
+    fireEvent.keyDown(draft, { key: "Enter", ctrlKey: true });
+    expect(draft).toHaveValue("Check the folder");
+    expect(mainSpawn).not.toHaveBeenCalled();
+    expect(previewSpawn).not.toHaveBeenCalled();
+  });
+
+  it.each(["dismissal", "host replacement", "runtime rebind", "source retirement"] as const)(
+    "does not open a late foreground result after %s", async (leave) => {
+      let finish!: (value: Awaited<ReturnType<AgentsClient["spawn"]>>) => void;
+      const spawned = new Promise<Awaited<ReturnType<AgentsClient["spawn"]>>>((resolve) => { finish = resolve; });
+      const launch = vi.fn(() => spawned);
+      const current = {} as AgentsClient;
+      const computer = { computerId: "preview", name: "Preview Computer", client: { spawn: launch } as unknown as AgentsClient, running: 0 };
+      const source = createAgentsInboxStore({ computers: [] });
+      const folderTarget = { runtimeSlot: "preview", folderPath: "work/child", projectId: "proj_folder" };
+      const onClose = vi.fn();
+      const onStarted = vi.fn();
+      const props = { open: true, onClose, onStarted, initialComputerId: "preview", folderTarget, scopeSignal: source.scopeSignal, loadProjects: async () => [] };
+      const view = render(<NewTaskDialog {...props} computers={[computer]} />);
+
+      fireEvent.change(screen.getByLabelText("Describe the task"), { target: { value: "Review this folder" } });
+      fireEvent.click(screen.getByRole("switch", { name: "Open it in a tab when it starts" }));
+      await waitFor(() => expect(screen.getByTestId("new-task-submit")).toBeEnabled());
+      fireEvent.click(screen.getByTestId("new-task-submit"));
+      expect(launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ background: false }));
+
+      if (leave === "dismissal") {
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        view.rerender(<NewTaskDialog {...props} open={false} computers={[computer]} />);
+      } else if (leave === "host replacement") {
+        view.rerender(<NewTaskDialog key="new-host" {...props} folderTarget={{ ...folderTarget, folderPath: "work/other" }} computers={[computer]} />);
+      } else if (leave === "runtime rebind") {
+        view.rerender(<NewTaskDialog {...props} computers={[{ ...computer, client: current }]} />);
+      } else {
+        // The store retires before React has committed the host replacement.
+        source.stop();
+      }
+
+      await act(async () => finish({ node: { id: "preview-node", focus: true }, replayed: false } as Awaited<typeof spawned>));
+      expect(onStarted).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(leave === "dismissal" ? 1 : 0);
+    },
+  );
 });
