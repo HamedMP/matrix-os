@@ -66,7 +66,7 @@ import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
-import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
+import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webHostedProjectWindowPath, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
@@ -517,6 +517,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         open(options?.title ?? ref.path.replaceAll("_", ""), path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
+      else if (ref.kind === "project") {
+        const path = webHostedProjectWindowPath(ref);
+        if (path) open(options?.title ?? "Project", path, Boolean(options?.title));
+      }
       // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
       else if (ref.kind === "shared") openWebSharedWindow(ref, options?.title ?? "Shared item", open);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }

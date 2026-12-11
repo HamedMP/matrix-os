@@ -20,7 +20,7 @@ import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
-import { useWebWindowRef, webOwnerSpaceWindowRef } from "./web-studio-model";
+import { useWebWindowRef, WEB_HOSTED_PROJECT_WINDOW_PREFIX, webOwnerSpaceWindowRef } from "./web-studio-model";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { RegisteredBuiltinSurface } from "@/components/desktop/ws9-builtins";
 
@@ -101,6 +101,7 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel }
     );
   }
   // A shared item's window (`__shared__:<ref>`, ENG-767) renders through the registered `{ kind: "shared" }` surface.
-  if (isStudioBuiltinPath(win.path) || parseStudioSharedPath(win.path) || webOwnerSpaceWindowRef(win.path, "local")) return <RegisteredSurface win={win} active={active} />;
+  if (isStudioBuiltinPath(win.path) || parseStudioSharedPath(win.path) || webOwnerSpaceWindowRef(win.path, "local")
+    || win.path.startsWith(WEB_HOSTED_PROJECT_WINDOW_PREFIX)) return <RegisteredSurface win={win} active={active} />;
   return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
 }
