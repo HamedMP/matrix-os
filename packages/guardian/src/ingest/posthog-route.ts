@@ -98,6 +98,8 @@ export function posthogEventToSignal(body: Webhook, appHost: string, now: Date):
     trust: "client",
     clerkUserId: owner.data,
     errorClass: errorClassOf(event.event, detail),
+    // Journey events report progress; failures and exceptions report errors. Client trust either way.
+    severity: event.event.startsWith("journey.") ? "info" : "error",
     at: safeTimestamp(event.timestamp, now),
     evidence,
   };

@@ -4,7 +4,7 @@ import { createTriageQueue } from "../../packages/guardian/src/queue.js";
 import type { GuardianSignal } from "../../packages/guardian/src/signals.js";
 
 const SERVER_SIGNAL: GuardianSignal = {
-  source: "stall", trust: "server", clerkUserId: "user_a", errorClass: "stall:provisioning",
+  source: "stall", trust: "server", clerkUserId: "user_a", errorClass: "stall:provisioning", severity: "warning",
   at: "2026-12-03T12:00:00.000Z", evidence: [],
 };
 
