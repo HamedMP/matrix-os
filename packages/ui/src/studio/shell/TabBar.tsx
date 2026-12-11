@@ -41,6 +41,8 @@ const KIND_ICON = {
 
 export interface TabProps extends TabView {
   active: boolean;
+  /** Keyboard entry when the main area owns selection. */
+  tabStop?: boolean;
   onActivate: () => void;
   onClose: () => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
@@ -52,7 +54,7 @@ const BADGE_LABEL: Record<Exclude<TabBadge, "none">, string> = {
   dirty: "Unsaved", working: "Working", "needs-you": "Needs you", done: "Done",
 };
 
-export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, tabStop = active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const Icon = icon ?? KIND_ICON[kind];
   const badgeLabel = badge === "none" ? undefined : BADGE_LABEL[badge];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -78,7 +80,7 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
         id={`st-tab-${id}`}
         role="tab"
         aria-selected={active}
-        tabIndex={active ? 0 : -1}
+        tabIndex={tabStop ? 0 : -1}
         className="st-tab-main"
         aria-description={scope || undefined}
         onClick={onActivate}
@@ -110,9 +112,13 @@ export interface TabBarProps {
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
 export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing }: TabBarProps) {
   const dragging = useRef<string | null>(null);
+  const active = tabs.findIndex((tab) => tab.id === activeId);
+  const tabStop = Math.max(0, active);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    const index = tabs.findIndex((tab) => tab.id === activeId);
+    if (tabs.length === 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return;
+    const focusedId = (event.target as HTMLElement).closest('[role="tab"]')?.id;
+    const focused = tabs.findIndex((tab) => `st-tab-${tab.id}` === focusedId);
+    const index = focused >= 0 ? focused : tabStop;
     const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % Math.max(1, tabs.length)];
     if (next) {
       event.preventDefault();
@@ -128,6 +134,7 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, on
             key={tab.id}
             {...tab}
             active={tab.id === activeId}
+            tabStop={index === tabStop}
             onActivate={() => onActivate(tab.id)}
             onClose={() => onClose(tab.id)}
             onDragStart={(event) => { dragging.current = tab.id; event.dataTransfer.effectAllowed = "move"; }}
