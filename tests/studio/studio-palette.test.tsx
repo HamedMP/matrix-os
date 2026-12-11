@@ -170,6 +170,24 @@ describe("StudioPalette", () => {
     expect(fallback.runInTerminal).toHaveBeenCalledWith("kubectl rollout", { split: false });
   });
 
+  it("keeps Open folder available without showing or running fallback commands", () => {
+    const openFolder = item("command:studio.open-folder", "Open folder…");
+    const { input, onOpenChange } = setup({ recent: [], actions: [openFolder], fallback: undefined });
+    fireEvent.change(input, { target: { value: "no such action" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.queryByText(/No matches/)).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openFolder.run).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "open folder" } });
+    expect(screen.getByRole("option", { name: /^Open folder…/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(openFolder.run).toHaveBeenCalledExactlyOnceWith({ split: false });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("Escape closes", () => {
     const { onOpenChange, input } = setup();
     fireEvent.keyDown(input, { key: "Escape" });

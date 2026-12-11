@@ -13,6 +13,7 @@ import { useTabs } from "../../stores/tabs";
 import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import type { ApiClient } from "../../lib/api";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import { useThisComputerFilesComputer } from "../files/this-computer-files";
 import { openDesktopFolderAgentTask, useDesktopFolderAgentTaskReady } from "../agents/studio-registrations";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
@@ -121,11 +122,13 @@ export function desktopFolderLive(sessions: readonly ShellSessionSummary[], curr
 function useDesktopFolderComputer(computerId: string): FilesComputer | null {
   const api = useConnection((state) => state.api);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const { computer: local } = useThisComputerFilesComputer();
   return useMemo(() => {
+    if (computerId === local.id) return local.provider ? local : null;
     const slot = runtimeSlot ?? "primary";
     if (!api || computerId !== studioComputerIdForSlot(slot)) return null;
     return { id: computerId, name: "Main computer", kind: "cloud", status: "online", provider: nativeFilesProvider(api.forRuntime(slot)) };
-  }, [api, runtimeSlot, computerId]);
+  }, [api, runtimeSlot, computerId, local]);
 }
 
 function DesktopFolderFilesTab({ computerId, path }: { computerId: string; path: string }) {
@@ -150,6 +153,7 @@ function useDesktopFolderLive(computerId: string, path: string): readonly Folder
 export function createDesktopFolderPageHost(options: {
   computerName(computerId: string): string;
   openNew(computerId: string, path: string): void;
+  browseFolders?: StudioFolderPageHost["browseFolders"];
   /** Opens or focuses Studio's Files tab. */
   openFiles(): void;
 }): StudioFolderPageHost {
@@ -161,6 +165,7 @@ export function createDesktopFolderPageHost(options: {
   };
   return {
     computerName: options.computerName,
+    browseFolders: options.browseFolders,
     readFolder: readDesktopFolderInfo,
     openSourceControl: openDesktopFolderSourceControl,
     FilesTab: DesktopFolderFilesTab,

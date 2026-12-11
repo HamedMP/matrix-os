@@ -9,14 +9,14 @@ import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import {
   createSessionUiConfigSource, useUiConfig, ContextMenu, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
   ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioProjectPageContext, StudioProjectPageSurface, studioProjectPageRef, StudioSidebar, TabBar, Titlebar, type SidebarScope, type TabView,
-  useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarRow,
+  StudioFolderBrowserDialog, StudioPalette, useStudioActiveViewMarker, useStudioCommandItems, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
-import { projectFocusedPane, useNativeProjectIngress } from "../studio/use-native-project-ingress";
+import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "../studio/use-native-project-ingress";
 import { useStudioDeviceId } from "../studio/use-studio-device-id";
-import { invoke } from "../../lib/operator";
+import { invoke, onEvent } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import type { SshMachinesState } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
@@ -187,10 +187,16 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const projectForScope = (scope: SidebarScope) => scope.kind === "project" && scope.computerId === "local"
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined;
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: computers[0]?.label ?? "This computer",
-    scopeKey: studioSidebarV1ScopeKey(activeScope), selectedComputerId: activeSelection,
+    computers, machines, scopeKey: studioSidebarV1ScopeKey(activeScope), selectedComputerId: activeSelection, focusedComputerId: activeComputer?.id,
     foreground: projectActive ? projectTab?.id ?? null : activeId,
     readFocusedPane: () => !projectActive && activeId ? projectFocusedPane(signedOutPaneTabId(activeId)) : null,
     openProject, onAcceptedHome: nativeProjects.onAcceptedHome });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useDesktopOpenFolderCommand(() => nativeProject.open());
+  const folderCommands = useStudioCommandItems(isFlagOn).filter(({ id }) => id === "command:studio.open-folder");
+  useEffect(() => onEvent("shortcut:action", ({ id, phase }) => {
+    if (id === "nav.palette" && phase !== "up") setPaletteOpen((open) => !open);
+  }), []);
   const closeConfirmId = `signed-out-end:${mountId}`;
   const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe, projectActive ? closeProject : undefined);
   const endRow = (address: string) => {
@@ -309,7 +315,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onOpenScope={(scope) => { const project = projectForScope(scope); if (project) openProject({ projectId: project.projectId, title: project.name }); }}
             canOpenScope={(scope) => Boolean(projectForScope(scope))}
-            onAddProject={nativeProject.pick}
+            onAddProject={() => nativeProject.open()}
             onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => newTerminalInComputer(activeSelection)} onNewInComputer={newTerminalInComputer}
           />
         )}
@@ -376,6 +382,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         )}
         statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} />}
       />
+      <StudioFolderBrowserDialog controller={nativeProject.controller} host={nativeProject.browserHost} />
+      <StudioPalette open={paletteOpen} onOpenChange={setPaletteOpen} recent={[]} actions={folderCommands} computerLabel={activeComputer?.label ?? computers[0]!.label} />
     </div>
   );
 }

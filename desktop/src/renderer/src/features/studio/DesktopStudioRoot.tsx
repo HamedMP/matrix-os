@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
@@ -51,7 +51,7 @@ import { presenceBadge, presenceStale, terminalPresence } from "./terminal-prese
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
-import { projectFocusedPane, useNativeProjectIngress } from "./use-native-project-ingress";
+import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "./use-native-project-ingress";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
@@ -584,9 +584,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
   // Names are read through a ref so the host stays one object while the fleet refreshes (react-doctor; context churn).
   const computerLabels = useRef(new Map<string, string>());
+  const browseFolders = useRef<(computerId: string, path: string) => void>(null);
   useEffect(() => { computerLabels.current = new Map(computers.map((entry) => [entry.id, entry.label])); }, [computers]);
   const folderHost = useMemo(() => createDesktopFolderPageHost({
     computerName: (id) => computerLabels.current.get(id) ?? "this computer",
+    browseFolders: (id, path) => browseFolders.current?.(id, path),
     openNew: (placeComputerId, path) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: path }, initialMode: "folder" }),
     openFiles: () => { useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
   }), []);
@@ -619,9 +621,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return useTabs.getState().activeTabId === id;
   }, []);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
-    scopeKey: studioSidebarV1ScopeKey(sidebarScope), selectedComputerId: sidebarScopeComputer(sidebarScope),
+    computers: placedSources.computers, machines: sshMachines, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
+    selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: scope.computerId,
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
+  const openFolderBrowser = () => nativeProject.open();
+  useDesktopOpenFolderCommand(openFolderBrowser);
+  useLayoutEffect(() => { browseFolders.current = nativeProject.browseFolders; return () => { browseFolders.current = null; }; }, [nativeProject.browseFolders]);
   const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined, [nativeProjects.projects]);
   const openScope = useCallback((scope: SidebarScope) => {
@@ -662,7 +668,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     },
   }), [sessionsLoaded, spacesAuthorityKey, spacesController, spacesSnapshot.status, canActOnLinkedSpaceFolder, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
-  // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
   // Matrix computer; elsewhere it stays a plain shell. ⌘T is Electron's New terminal, shown on the chooser's Shell row.
   const terminalChooser = useDesktopTerminalChooser({
@@ -675,7 +680,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newMenu = useNewMenuSections({
     isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
-    newFolder: { run: () => openInline(computerId, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(computerId, "git-url") } },
+    newFolder: { run: () => openInline(computerId, "folder") },
+    openFolder: { choose: { run: openFolderBrowser }, fromGitUrl: { run: () => openInline(computerId, "git-url") } },
   });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Live Figma 3a.9: each Set up Matrix row carries its action ("Manage" once done).
@@ -860,7 +866,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
-            onAddProject={nativeProject.pick}
+            onAddProject={openFolderBrowser}
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}
@@ -893,6 +899,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )} />} onOpenPalette={() => setPaletteOpen(true)} />}
       />
+      <StudioFolderBrowserDialog controller={nativeProject.controller} host={nativeProject.browserHost} />
       <StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

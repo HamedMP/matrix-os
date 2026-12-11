@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 import { DEFAULT_FIRST_RUN_STATE, DEFAULT_STUDIO_LAYOUT_PREFS, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../desktop/src/shared/local-terminals";
 import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
@@ -81,6 +82,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const studio = () => screen.findByTestId("signed-out-studio");
+const shortcutDown = (id: string) => {
+  const listeners = ipc.onEvent.mock.calls.filter(([channel]) => channel === "shortcut:action");
+  expect(listeners.length).toBeGreaterThan(0);
+  act(() => { for (const [, listener] of listeners) listener({ id, phase: "down" }); });
+};
 it.each([
   { name: "fresh", saved: null, split: 45 },
   { name: "saved 35%", saved: 0.35, split: 35 },
@@ -177,7 +183,7 @@ it("shows accepted installation Projects without a platform session", async () =
   expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-list", {});
 });
 
-it("picks and opens an exact local Project from SSH scope without changing the signed-out terminal", async () => {
+it("browses and opens an exact local Project from SSH scope without changing the signed-out terminal", async () => {
   machines = [machine];
   const before = ipc.invoke.getMockImplementation()!;
   const ref = { projectId: "proj_signed_out", checkoutId: "checkout_signed_out", computerId: "local" };
@@ -185,7 +191,7 @@ it("picks and opens an exact local Project from SSH scope without changing the s
   let home = false;
   ipc.invoke.mockImplementation(async (method, args) => {
     switch (method) {
-      case "studio:pick-local-project-folder": return { status: "selected", path: "projects/account-free" };
+      case "studio:list-folders": return { status: "ok", computerId: "local", path: (args as { path: string }).path, entries: [], truncated: false };
       case "studio:project-checkout-resolve": return { status: "ok", result: { ...ref, path } };
       case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: "Account-free repository", homeComputerId: home ? "local" : null, homeState: home ? "ready" : "unset",
         checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
@@ -211,6 +217,8 @@ it("picks and opens an exact local Project from SSH scope without changing the s
   const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
   await waitFor(() => expect(picker).toBeEnabled());
   fireEvent.click(picker);
+  expect(ipc.invoke).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
+  await chooseCurrentLocalFolder("projects/account-free");
   expect(await app.findByRole("heading", { name: "Account-free repository" })).toBeVisible();
   expect(await app.findByText("Home: This computer")).toBeVisible();
   expect(await projects.findByRole("button", { name: "Account-free repository", exact: true })).toBeVisible();
@@ -221,11 +229,64 @@ it("picks and opens an exact local Project from SSH scope without changing the s
   expect(app.getByText("Terminal session local:t7")).toBe(terminal);
   expect(terminal).toBeVisible();
   fireEvent.click(app.getByRole("tab", { name: /Account-free repository/ }));
-  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
-  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  shortcutDown("tabs.close");
   expect(app.queryByRole("tab", { name: /Account-free repository/ })).toBeNull();
   expect(terminal).toBeVisible();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
+});
+
+it("keeps the palette-opened SSH folder browser pinned until an explicit fresh selection", async () => {
+  machines = [{ ...machine, coreId: "cafef00d" }];
+  const before = ipc.invoke.getMockImplementation()!;
+  let mainBindingId = "a".repeat(43);
+  let timedOut = false;
+  ipc.invoke.mockImplementation(async (method, args) => {
+    if (method === "studio:ssh-folder-inventory") return { status: "ok", bindings: [{ computerId: `ssh:${machine.name}`, bindingId: mainBindingId }] };
+    if (method === "studio:list-folders") {
+      if (args.bindingId !== mainBindingId) return { status: "error", code: "target_changed" };
+      if (!timedOut) { timedOut = true; return { status: "error", code: "timeout" }; }
+      return { status: "ok", computerId: args.computerId, path: args.path, truncated: false,
+        entries: [{ name: "repo", isDir: true, isGitRepo: true, branch: mainBindingId === "a".repeat(43) ? "ssh-release" : "replacement-release" }] };
+    }
+    return before(method, args);
+  });
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  const sshScope = await app.findByRole("button", { name: machine.name, exact: true });
+  fireEvent.click(sshScope);
+  shortcutDown("nav.palette");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  fireEvent.change(palette.getByRole("combobox"), { target: { value: "Open folder" } });
+  fireEvent.click(palette.getByRole("option", { name: /Open folder/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
+  const browse = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
+  fireEvent.submit(browse.closest("form")!);
+  fireEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+  expect(await dialog.findByText("ssh-release")).toBeVisible();
+  const requests = () => ipc.invoke.mock.calls.filter(([method]) => method === "studio:list-folders").map(([, request]) => request);
+  expect(requests()).toEqual([expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) }),
+    expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) })]);
+  expect(dialog.getByRole("button", { name: "Open as project" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
+
+  // Main has a replacement while the mounted machine inventory still shows the old enrollment.
+  mainBindingId = "b".repeat(43);
+  fireEvent.click(dialog.getByRole("switch", { name: "Hidden folders" }));
+  const chooseAgain = await dialog.findByRole("button", { name: "Choose computer" });
+  expect(dialog.queryByText("replacement-release")).toBeNull();
+  expect(requests()).toHaveLength(3);
+  expect(ipc.invoke).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: `ssh:${machine.name}`, includeHidden: true, bindingId: "a".repeat(43) }));
+  // The actual raw route changed. The displayed machine fields stay the same.
+  fireEvent.click(chooseAgain);
+  const browseAgain = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
+  await waitFor(() => expect(browseAgain).toBeEnabled());
+  fireEvent.submit(browseAgain.closest("form")!);
+  expect(await dialog.findByText("replacement-release")).toBeVisible();
+  expect(ipc.invoke.mock.calls.filter(([method]) => method === "studio:ssh-folder-inventory")).toHaveLength(2);
+  expect(ipc.invoke).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "b".repeat(43) }));
+  expect(ipc.invoke).not.toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: "local" }));
+  expect(ipc.invoke).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
+  expect(ipc.invoke).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
 });
 
 it("ends a signed-out SSH shell from the mounted pane close button and drops its row on the native fact", async () => {
@@ -265,9 +326,7 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
   const row = terminalTab("Existing local terminal");
   fireEvent.click(row);
   const pane = root.getByText("Terminal session local:t7");
-  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
-  expect(shortcut).toBeTypeOf("function");
-  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  shortcutDown("tabs.close");
   const confirm = screen.getByRole("alertdialog", { name: "End Existing local terminal?" });
   expect(confirm).toHaveTextContent("node is still running.");
   fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
@@ -281,7 +340,7 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
     if (channel === "local-terminal:kill") return new Promise((resolve) => { settle = resolve; });
     return baseInvoke(channel, args);
   });
-  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  shortcutDown("tabs.close");
   fireEvent.click(screen.getByRole("button", { name: "End" }));
   expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "t7", expected: { foreground: { name: "node" } } });
   expect(pane).toBeVisible();
@@ -301,9 +360,7 @@ it("retires a signed-out final-pane confirmation when the pane gets a sibling", 
   expandUnsorted("This computer");
   fireEvent.click(terminalTab("Existing local terminal"));
   const source = root.getByText("Terminal session local:t7");
-  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
-  expect(shortcut).toBeTypeOf("function");
-  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  shortcutDown("tabs.close");
   const confirm = screen.getByRole("alertdialog");
   const baseInvoke = ipc.invoke.getMockImplementation()!;
   ipc.invoke.mockImplementation(async (channel, args) => channel === "local-terminal:kill" ? { ok: false } : baseInvoke(channel, args));
@@ -827,9 +884,7 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
 it("reattaches a hidden signed-out SSH origin in the same split tab", async () => {
   const { tabs, source, split } = await openSignedOutSshSplit();
   fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
-  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
-  expect(shortcut).toBeTypeOf("function");
-  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  shortcutDown("tabs.close");
   expect(source).not.toBeInTheDocument();
   expect(split).toBeVisible();
   fireEvent.click(terminalTab("Build shell"));

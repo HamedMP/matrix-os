@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createSenderPolicy } from "@desktop/main/ipc/sender-policy";
 import { EVENT_CHANNELS, INVOKE_CHANNELS } from "@desktop/shared/ipc-contract";
+import { createOperatorBridge } from "@desktop/shared/operator-bridge";
 import {
   TERMINAL_WINDOW_EVENT_CHANNELS,
   TERMINAL_WINDOW_INVOKE_CHANNELS,
@@ -33,6 +34,25 @@ describe("IPC sender policy", () => {
   const allChannels = Object.keys(INVOKE_CHANNELS);
   const terminalAllowed = new Set<string>(TERMINAL_WINDOW_INVOKE_CHANNELS);
   const terminalOnly = new Set<string>(TERMINAL_WINDOW_ONLY_INVOKE_CHANNELS);
+
+  it("routes native folder listings only through the trusted Studio preload", async () => {
+    const calls: unknown[] = [];
+    const ipc = {
+      async invoke(channel: string, payload: unknown) { calls.push([channel, payload]); return { status: "ok" }; },
+      on() { return undefined; },
+      removeListener() { return undefined; },
+    };
+    const channel = "studio:list-folders";
+    const request = { computerId: "local", path: "projects" };
+    const studio = createOperatorBridge(ipc, "main");
+    const terminal = createOperatorBridge(ipc, "terminal");
+    await expect(studio.invoke(channel, request)).resolves.toEqual({ status: "ok" });
+    await expect(studio.invoke(channel, { ...request, computerId: "ssh:ci" })).resolves.toEqual({ status: "ok" });
+    await expect(studio.invoke(channel, { ...request, computerId: "computer:primary" })).rejects.toThrow("invalid request");
+    await expect(studio.invoke(channel, { ...request, home: "/tmp" })).rejects.toThrow("invalid request");
+    await expect(terminal.invoke(channel, request)).rejects.toThrow("unknown channel");
+    expect(calls).toEqual([[channel, request], [channel, { ...request, computerId: "ssh:ci" }]]);
+  });
 
   it("lets the Terminal window use exactly these channels", () => {
     // Written out here on purpose: widening the window's surface must be a

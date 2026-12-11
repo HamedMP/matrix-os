@@ -53,7 +53,7 @@ export interface StudioPaletteProps {
   actions: readonly StudioPaletteItem[];
   /** Footer, right: the computer the palette acts on. */
   computerLabel: string;
-  fallback: StudioPaletteFallback;
+  fallback?: StudioPaletteFallback;
 }
 
 interface Group { label: string | null; items: StudioPaletteItem[] }
@@ -101,7 +101,7 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
     if (matchedActions.length) {
       result.push({ label: "Actions", items: matchedActions });
     }
-    if (!result.length && text && !fileSearch.pending) {
+    if (fallback && !result.length && text && !fileSearch.pending) {
       result.push({ label: null, items: [
         { id: "fallback-terminal", icon: Terminal, label: `Run “${text}” in a new terminal`, context: fallback.terminalContext, run: (o) => fallback.runInTerminal(text, o) },
         { id: "fallback-ask", icon: MessageSquare, label: "Ask Matrix in a new chat", shortcut: "Mod+N", run: () => fallback.askMatrix(text) },
