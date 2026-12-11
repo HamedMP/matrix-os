@@ -15,6 +15,7 @@ export * from "./sidebar-collapsed.js";
 export * from "./sidebar-config.js";
 export * from "./sidebar-model.js";
 export * from "./sidebar-owner-spaces.js";
+export * from "./sidebar-v1.js";
 export * from "./hosted-sidebar-projection.js";
 export * from "./sidebar-shelves.js";
 export * from "./inbox-model.js";
@@ -27,3 +28,4 @@ export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDisc
 export * from "./sidebar-sources.js";
 export * from "./sidebar-pr-facts.js";
 export { terminalDisplayLabel, terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
+export * from "./sidebar-v1-placement.js";

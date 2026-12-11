@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
+import { type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../packages/ui/src/studio/model/sidebar-v1";
+
+const A = "computer:main";
+const B = "computer:build";
+const PROJECT = "shared-project-slug";
+const workspace = { id: "my-space", name: "Factory" };
+const laptop: SidebarComputerSource = {
+  id: A, label: "Main", kind: "local", connection: "connected",
+  spaces: [workspace, { id: "other-space", name: "Factory" }],
+  projects: [{ id: PROJECT, name: "Same project", folder: "same" }],
+  terminals: [
+    { id: "parent", title: "Coordinator", status: "working", spaceId: "other-space", projectId: PROJECT },
+    { id: "worker", title: "Worker", status: "needs-you", parentTerminalId: "parent", spaceId: workspace.id },
+    { id: "tab-a", title: "Native A", status: "idle", herdrSession: "core", herdrSpaceId: "space-a", herdrSpace: "Factory" },
+  ],
+};
+const server: SidebarComputerSource = {
+  id: B, label: "Build", kind: "ssh", connection: "offline",
+  projects: [{ id: PROJECT, name: "Same project", folder: "same" }],
+  spaces: [workspace],
+  terminals: [
+    { id: "shell", title: "Remote shell", status: "idle", spaceId: workspace.id, projectId: PROJECT },
+    { id: "tab-b", title: "Native B", status: "idle", herdrSession: "core", herdrSpaceId: "space-a", herdrSpace: "Factory" },
+  ],
+};
+const sources: SidebarSources = {
+  computers: [laptop, server], now: Date.parse("2026-12-11T12:00:00Z"),
+  chats: [{ id: "canonical-chat", title: "Plan", status: "working", computerId: B, projectId: PROJECT }],
+};
+const space = { kind: "space", id: "user:my-space", computerId: A } as const;
+
+describe("V1 two-pane scope model", () => {
+  it("uses one selection and pin identity across appearances, while equal names and raw Herdr IDs stay separate", () => {
+    const model = buildStudioSidebarV1({ ...DEFAULT_SIDEBAR_CONFIG, pins: [{ kind: "space", id: space.id }, { kind: "space", id: space.id }] }, sources, space);
+    expect(model.sections.map(({ id }) => id)).toEqual(["pinned", "computers", "projects"]);
+    const pinned = model.sections[0]!.rows;
+    const computers = model.sections[1]!.rows;
+    const copies = [pinned[0], ...computers.flatMap((entry) => entry.children ?? []).filter((entry) => entry.scope.id === space.id)];
+    expect(copies).toHaveLength(3);
+    expect(new Set(copies.map((entry) => entry?.key)).size).toBe(3);
+    expect(copies.map((entry) => studioSidebarV1ScopeKey(entry!.scope))).toEqual(Array(3).fill(studioSidebarV1ScopeKey(space)));
+    const derived = computers.flatMap((entry) => entry.children ?? []).filter((entry) => entry.scope.kind === "space" && entry.scope.id.startsWith("herdr:"));
+    expect(derived).toHaveLength(2);
+    expect(new Set(derived.map((entry) => studioSidebarV1ScopeKey(entry.scope))).size).toBe(2);
+    expect(computers.flatMap((entry) => entry.children ?? []).some((entry) => entry.scope.id === "user:other-space" && !entry.pinned)).toBe(true);
+  });
+
+  it("promotes a matching child when its parent is outside the Space and keeps it nested in All", () => {
+    const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, space);
+    expect(model.label).toBe("Factory");
+    expect(model.count).toBe(2);
+    expect(model.rows).toMatchObject([
+      { type: "session", depth: 0, computerId: A, session: { id: "worker", title: "Worker" } },
+      { type: "session", depth: 0, computerId: B, session: { id: "shell", title: "Remote shell" } },
+    ]);
+    const all = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, STUDIO_SIDEBAR_ALL);
+    expect(all.rows.filter((row) => row.type === "session" && row.session.id === "worker")).toMatchObject([{ depth: 1 }]);
+    expect(all.rows).toContainEqual(expect.objectContaining({ type: "chat", chat: expect.objectContaining({ id: "canonical-chat" }) }));
+  });
+
+  it("treats registered project slugs on different computers as separate scopes until canonical checkout identity arrives", () => {
+    const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, { kind: "project", id: PROJECT, computerId: B });
+    const projectRows = model.sections.find((section) => section.id === "projects")!.rows;
+    expect(projectRows).toHaveLength(2);
+    expect(new Set(projectRows.map((entry) => studioSidebarV1ScopeKey(entry.scope))).size).toBe(2);
+    expect(model.rows).toMatchObject([{ type: "chat", chat: { id: "canonical-chat" } }, { type: "session", computerId: B, session: { id: "shell" } }]);
+  });
+});
+
+it("reads persisted owner pins, including an empty Space, and ignores a retired config pin", () => {
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, pins: [{ kind: "space" as const, id: "user:my-space" }] };
+  const ownerSources = { ...sources, ownerSpaces: { spaces: [
+    { ...workspace, pinned: false },
+    { id: "empty", name: "Empty Space", pinned: true },
+  ] } };
+  const model = buildStudioSidebarV1(config, ownerSources, space);
+  expect(model.sections.find(({ id }) => id === "pinned")?.rows).toMatchObject([
+    { scope: { kind: "space", id: "user:empty" }, label: "Empty Space", pinned: true },
+  ]);
+  const occurrences = model.sections.find(({ id }) => id === "computers")?.rows.flatMap((row) => row.children ?? []);
+  expect(occurrences?.filter((row) => row.scope.id === space.id).map((row) => row.pinned)).toEqual([false, false]);
+});
+
+it("places owner Spaces from exact computer binding and memberships rather than legacy computer spaces", () => {
+  const local = { kind: "native" as const, deviceId: "device", sshHost: null };
+  const remote = { kind: "native" as const, deviceId: "device", sshHost: "build" };
+  const ownerSources = {
+    ...sources,
+    computers: [laptop, server].map((computer) => ({ ...computer, spaces: undefined })),
+    ownerSpaces: {
+      computers: { [A]: local, [B]: remote },
+      spaces: [
+        { ...workspace, pinned: false, placement: { kind: "all" as const } },
+        { id: "bound", name: "Bound empty", pinned: false, placement: { kind: "computer" as const, computer: remote } },
+        { id: "empty", name: "Ready to organize", pinned: false, placement: { kind: "all" as const } },
+      ],
+    },
+  };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, ownerSources, space);
+  const rows = model.sections.find(({ id }) => id === "computers")?.rows;
+  expect(rows?.find((row) => row.scope.id === A)?.children?.map((row) => row.scope.id)).toContain("user:my-space");
+  expect(rows?.find((row) => row.scope.id === A)?.children?.map((row) => row.scope.id)).not.toContain("user:bound");
+  expect(rows?.find((row) => row.scope.id === B)?.children?.map((row) => row.scope.id)).toEqual(expect.arrayContaining(["user:my-space", "user:bound"]));
+  expect(rows?.find((row) => row.scope.id === "user:empty")?.scope).toEqual({ kind: "space", id: "user:empty" });
+});

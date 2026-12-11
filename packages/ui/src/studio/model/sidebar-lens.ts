@@ -72,7 +72,7 @@ function hash(value: string): number {
   return h >>> 0;
 }
 
-const spaceColor = (spaceId: string): ComputerColor => COMPUTER_COLORS[hash(spaceId) % COMPUTER_COLORS.length]!;
+export const spaceColor = (spaceId: string): ComputerColor => COMPUTER_COLORS[hash(spaceId) % COMPUTER_COLORS.length]!;
 
 export { sidebarFolderLabel };
 

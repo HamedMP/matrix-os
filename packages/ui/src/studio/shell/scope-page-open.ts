@@ -87,8 +87,9 @@ const spaceTitle = (spaceId: string) => spaceId.split(":").at(-1) || "Space";
 
 /** Opens (or focuses) a space's page through the bound Studio host. */
 export function openStudioSpacePage({ spaceId, computerId, title }: { spaceId: string; computerId?: string; title?: string }): void {
+  const pageComputerId = spaceId.startsWith("user:") ? "local" : tabComputerId(computerId);
   studioHost.host.openTab(
-    { kind: "builtin", computerId: tabComputerId(computerId), path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(spaceId) } },
+    { kind: "builtin", computerId: pageComputerId, path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(spaceId) } },
     { title: title ?? spaceTitle(spaceId) },
   );
 }
@@ -131,6 +132,7 @@ export function openStudioScope(scope: SidebarScope, sources?: SidebarSources): 
 export function studioScopeFolderTarget(scope: SidebarScope, sources: SidebarSources): { computerId: string; path: string } | null {
   if (scope.kind === "project") {
     for (const computer of sources.computers) {
+      if (scope.computerId && computer.id !== scope.computerId) continue;
       const project = computer.projects.find((entry) => entry.id === scope.id);
       if (project?.folder != null && isHomeRelativeFolderPath(project.folder)) return { computerId: computer.id, path: project.folder };
     }
