@@ -28,6 +28,7 @@ import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-
 import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
 import { createTerminalDirectoryRoutes } from "../terminal-search/directory-routes.js";
 import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js";
+import { getVerifiedAgentTerminal } from "../terminal-agent/tab-credential.js";
 import { createTerminalSpawnRoutes } from "../terminal/spawn-routes.js";
 import { createTerminalAgentRegistry } from "../terminal-agent/registry.js";
 import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
@@ -253,6 +254,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   }));
   // Spawn primitives (spec 2772 X1–X3); the registry is read here only, for labels and parents.
   app.route("/api/terminal", createTerminalSpawnRoutes({
+    agentTerminal: getVerifiedAgentTerminal,
     agents: terminalAgents,
     verbs: terminalAgentVerbs,
     waiter: terminalWaiter,
