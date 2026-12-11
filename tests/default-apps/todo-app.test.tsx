@@ -98,6 +98,20 @@ describe("Todo app", () => {
     expect(screen.getByRole("dialog", { name: "Details for Pack for Lisbon" })).toBeVisible();
   });
 
+  it("uses a visible classic view after Studio closes from Done", async () => {
+    installMatrixDb([{ id: "closed", title: "Paid last week", status: "done" }], true);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Done/ }));
+    expect(await screen.findByText("Paid last week")).toBeVisible();
+    act(() => offerStudioPresentation("dark"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Done/, current: "page" })).toBeVisible());
+
+    act(() => offerStudioPresentation(null));
+
+    expect(await screen.findByRole("button", { name: /^Inbox/, current: "page" })).toBeVisible();
+    expect(screen.queryByText("Paid last week")).not.toBeInTheDocument();
+  });
+
   it("shows saved Brain capture and linked note context in Studio", async () => {
     installMatrixDb([
       { id: "passport", title: "Renew passport", status: "open", source_kind: "brain_capture", source_ref: "capture-id",

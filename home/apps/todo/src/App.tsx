@@ -173,7 +173,8 @@ const classicPresentation = () => false;
 export default function App() {
   const studio = useSyncExternalStore(subscribeToPresentation, isStudioPresented, classicPresentation);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [view, setView] = useState<View>("inbox");
+  const [selectedView, setView] = useState<View>("inbox");
+  const view = !studio && selectedView === "done" ? "inbox" : selectedView;
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
