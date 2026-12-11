@@ -168,8 +168,8 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     if (await hasTable(trx, 'slack_employee_links')) {
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }
-    // Spec 652 C1: phone push registrations and their registration counter.
-    // Their own migration scope creates both tables together.
+    // Spec 652 C1/C3: phone push registrations, relay sends and the registration counter.
+    // Their own migration scope creates these tables together.
     if (await hasTable(trx, 'push_devices')) {
       await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner);
     }

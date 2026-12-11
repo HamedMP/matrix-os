@@ -44,7 +44,7 @@ describe('platform push device registry on PostgreSQL (spec 652 C1)', () => {
   afterAll(async () => { await scoped?.close(); });
 
   beforeEach(async () => {
-    await sql`TRUNCATE push_devices, push_rate_windows`.execute(scoped.pools[0].kysely);
+    await sql`TRUNCATE push_sends, push_devices, push_rate_windows`.execute(scoped.pools[0].kysely);
   });
 
   async function counts(user: string) {
