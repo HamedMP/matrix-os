@@ -7,6 +7,49 @@
 }
 .setup-import-tools .cx-card[data-emphasis="strong"] { border-width: 1px; }
 
+.setup-import-page .cx-title {
+  font-size: calc(22px + var(--studio-text-delta, 0px));
+  line-height: calc(28px + var(--studio-text-delta, 0px));
+}
+
+.setup-import-page .st-btn {
+  min-height: calc(var(--studio-size-control) + var(--studio-space-0-5));
+  padding-inline: var(--studio-space-3);
+}
+.setup-import-page .st-btn[data-variant="secondary"]:not(:hover) {
+  background: var(--studio-surface-raised);
+  border-color: var(--studio-border-default);
+}
+.setup-import-page .st-pill {
+  height: var(--studio-space-5);
+  padding-inline: var(--studio-space-2);
+  border-radius: var(--studio-radius-full);
+}
+
+.setup-import-preview, .setup-import-report-columns { align-items: start; }
+.setup-import-preview .cx-card[data-tone="warn"] { gap: var(--studio-space-2); }
+.setup-import-preview .st-tooltip {
+  inline-size: max-content;
+  max-inline-size: min(240px, 70vw);
+  color: var(--studio-text-primary);
+  background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border-default);
+  /* The shared tooltip applies nowrap inline. */
+  white-space: normal !important;
+}
+.setup-import-secret-copy .cx-check { font: var(--studio-text-small); }
+.setup-import-page .setup-import-rules { padding: var(--studio-space-3); }
+
+.setup-import-page .setup-import-progress-list { gap: var(--studio-space-4); }
+.setup-import-progress-list .cx-row-card { min-height: 64px; }
+.setup-import-progress-list .cx-card-title { color: var(--studio-text-primary); }
+
+.setup-import-page .cx-progress { height: calc(var(--studio-space-2) + var(--studio-space-0-5)); }
+.setup-import-report-columns .cx-bar { height: var(--studio-space-2); }
+.setup-import-page .cx-progress > span,
+.setup-import-report-columns .cx-bar > span { border-radius: inherit; }
 .setup-import-page .cx-progress > span,
 .setup-import-page .cx-bar[data-rank="0"] > span { background: var(--studio-brand-accent); }
+.setup-import-report-columns .cx-bar[data-rank="2"] > span { background: var(--studio-status-done); }
+.setup-import-stats .cx-card { gap: var(--studio-space-2); }
 .setup-import-page .cx-finding { background: var(--studio-surface-base); }

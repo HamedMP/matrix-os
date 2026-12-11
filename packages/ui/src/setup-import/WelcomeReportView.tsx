@@ -30,14 +30,14 @@ export function WelcomeReportBody({ report, actions }: { report: ReadyReport; ac
   const rows = harnessRows(report);
   return (
     <div className="cx-stack" data-testid="welcome-report">
-      <div className="cx-grid-4">
+      <div className="cx-grid-4 setup-import-stats">
         <Stat value={report.sessions.toLocaleString("en-US")} label="Sessions imported" detail={harnessLine(report)} />
         <Stat value={report.activeHours === null ? "—" : `${Math.round(report.activeHours)} h`} label="Active time" detail={[report.peakDays ? `Peak ${report.peakDays}` : null, report.parallelism ? `${report.parallelism}× parallel` : null].filter(Boolean).join(" · ") || "Across all tools"} />
         <Stat value={report.estimatedApiValueMinor === null ? "—" : formatMoney(report.estimatedApiValueMinor)} label="Est. API value"
           detail={`${report.cacheHitPct === null ? "" : `${report.cacheHitPct}% cache hit · `}list prices`} />
         <Stat value={String(imported.skills)} label="Skills & live panes" detail={`${imported.projects} projects · ${imported.livePanes} live · ${imported.keysNeeded} keys needed`} />
       </div>
-      <div className="cx-grid-2">
+      <div className="cx-grid-2 setup-import-report-columns">
         <section className="cx-card" aria-label="Sessions by tool">
           <h2 className="cx-card-title">Sessions by tool</h2>
           {rows.map((row, index) => (

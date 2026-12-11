@@ -120,7 +120,7 @@ export function ImportProgressView({ run, busy, onUndo, onControl, onBackground,
         <div className="cx-progress" role="progressbar" aria-label="Import progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={runPercent(run)}><span style={{ width: `${runPercent(run)}%` }} /></div>
         {run.pausedReason ? <p className="cx-meta" role="status">{run.pausedReason}</p> : null}
       </section>
-      <ol className="cx-checklist">
+      <ol className="cx-checklist setup-import-progress-list">
         {ROWS.map((row) => <ImportRow key={row.id} row={row} run={run} busy={busy} onUndo={onUndo} onControl={onControl} />)}
         <InsightsRow insights={run.insights} busy={busy} onReport={onReport} onSkip={() => onControl("skip_insights")} />
       </ol>

@@ -56,10 +56,10 @@ function GroupBody({ group, run, choices, onChoose, vault, onVault }: GroupProps
   if (group.id === "skills") return <SkillsLine group={group} choices={choices} onChoose={onChoose} />;
   if (group.id === "history") return <p className="cx-meta">{formatSize(run.historyBytes)} → ~/history/ on Main. {run.recentDays} d as chats.</p>;
   return (
-    <>
+    <div className="setup-import-secret-copy">
       <p className="cx-meta">Secrets stay local.</p>
       {run.keychainKeys > 0 ? <label className="cx-check cx-meta"><input type="checkbox" checked={vault} onChange={(event) => onVault(event.target.checked)} />Move {run.keychainKeys} keys via Keychain → Vault.</label> : null}
-    </>
+    </div>
   );
 }
 
@@ -91,10 +91,10 @@ export function ReviewImport({ run, busy, onBack, onApply }: {
   const choose = (itemId: string) => setChoices((prev) => ({ ...prev, [itemId]: nextChoice(prev[itemId] ?? "keep_both") }));
   return (
     <>
-      <div className="cx-grid-2" data-testid="import-preview">
+      <div className="cx-grid-2 setup-import-preview" data-testid="import-preview">
         {previewGroups(run.items).map((group) => <GroupCard key={group.id} group={group} run={run} choices={choices} onChoose={choose} vault={vault} onVault={setVault} />)}
       </div>
-      <div className="cx-card" data-tone="muted">
+      <div className="cx-card setup-import-rules" data-tone="muted">
         <div className="cx-card-head"><span className="cx-meta">Unsafe rules blocked automatically.</span><span className="cx-spacer" /><DetailsToggle open={details} onToggle={() => setDetails((value) => !value)} /></div>
         {details ? (
           <ul className="cx-checklist">
