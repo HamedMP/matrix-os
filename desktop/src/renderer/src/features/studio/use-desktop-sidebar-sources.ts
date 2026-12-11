@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { hostedSidebarProjection, parseSidebarHerdr, sidebarSplitsFromPaneTabs, useSidebarAgents, type SidebarHerdrInventory, type SidebarSplitSource, type SidebarTerminalSource } from "@matrix-os/ui/studio";
+import { hostedSidebarProjection, parseSidebarHerdr, sidebarLiveFolder, sidebarSplitsFromPaneTabs, useSidebarAgents, type SidebarHerdrInventory, type SidebarSplitSource, type SidebarTerminalSource } from "@matrix-os/ui/studio";
+import { terminalFactsKey } from "@matrix-os/ui/terminal-agents";
 import type { SharedAgentsInbox } from "@matrix-os/ui/agents";
 import { readStudioHerdrInventory, useStudioPaneTrees } from "../../lib/studio-terminal-host";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -43,9 +44,15 @@ export function useDesktopSidebarSplits(): SidebarSplitSource[] {
 /** The owner stream covers one runtime. Join only that runtime's listed terminals and adopted inventory. */
 export function useDesktopHostedSidebar(runtimeSlot: string | null, terminals: readonly SidebarTerminalSource[], adopted: readonly SidebarTerminalSource[]) {
   const tabs = useTerminalAgentEvents((state) => state.connected && state.runtimeSlot === runtimeSlot ? state.tabs : null);
-  return useMemo(() => runtimeSlot === null
-    ? null
-    : hostedSidebarProjection([...terminals, ...adopted], tabs ? { tabs, connected: true } : null, Date.now()), [runtimeSlot, terminals, adopted, tabs]);
+  return useMemo(() => {
+    if (runtimeSlot === null) return null;
+    const listed = [...terminals, ...adopted].map((terminal) => {
+      const event = tabs?.[terminal.id];
+      if (event?.state !== "live" || terminalFactsKey(event.ref) !== terminal.id || event.currentFolder === undefined) return terminal;
+      return { ...terminal, currentFolder: sidebarLiveFolder(terminal.incarnation, event.currentFolder) };
+    });
+    return hostedSidebarProjection(listed, tabs ? { tabs, connected: true } : null, Date.now());
+  }, [runtimeSlot, terminals, adopted, tabs]);
 }
 
 /** The current owner's Herdr inventory; nothing (no error) while it 404s. */
