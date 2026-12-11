@@ -168,3 +168,37 @@ it("does not write to another Web computer after the root route cookie changes w
     "/api/system/info",
   ]);
 });
+
+it("attests the exact Electron linked project and drops a retired runtime result", async () => {
+  const { resolveDesktopSpaceProjectRepo } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-spaces");
+  const folder = { computer: { kind: "runtime" as const, runtimeSlot: "owned-12345678" }, path: "projects/repo copy" };
+  const repoKey = "github.com/matrix-org/project";
+  const controller = new AbortController();
+  let finish!: (response: Response) => void;
+  const transport = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+  const api = createApiClient({ baseUrl: "https://fixture.invalid", getRuntimeSlot: () => folder.computer.runtimeSlot, fetchFn: transport });
+  useConnection.setState({ status: "signed-in", userId: "owner", platformHost: api.baseUrl, runtimeSlot: folder.computer.runtimeSlot, authGeneration: 7, api });
+  transport.mockResolvedValueOnce(Response.json({ repoKey }));
+  const accepted = await resolveDesktopSpaceProjectRepo(folder, controller.signal);
+  expect(accepted.repoKey).toBe(repoKey);
+  expect(accepted.isCurrent()).toBe(true);
+  expect(transport).toHaveBeenCalledOnce();
+  const [url] = transport.mock.calls[0]!;
+  const request = new URL(url);
+  expect(request.pathname).toBe("/api/projects/folder-metadata");
+  expect(request.searchParams.get("path")).toBe(folder.path);
+  expect(request.searchParams.get("repo")).toBe("link-v1");
+  expect(request.searchParams.get("runtime")).toBe(folder.computer.runtimeSlot);
+
+  transport.mockResolvedValueOnce(new Response(null, { status: 400 }));
+  await expect(resolveDesktopSpaceProjectRepo(folder, controller.signal)).resolves.toMatchObject({ repoKey: null });
+  transport.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = resolveDesktopSpaceProjectRepo(folder, controller.signal);
+  await waitFor(() => expect(finish).toBeDefined());
+  useConnection.setState({ runtimeSlot: "primary", authGeneration: 8 });
+  expect(accepted.isCurrent()).toBe(false);
+  finish(Response.json({ repoKey }));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await expect(resolveDesktopSpaceProjectRepo(folder, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(transport).toHaveBeenCalledTimes(3);
+});
