@@ -6,7 +6,7 @@ import { bootstrapMissionDatabase, type MissionDatabase } from "../../../package
 import { localFleetSource } from "../../../packages/gateway/src/agents/mission/operations.js";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SpawnResponseSchema } from "@matrix-os/contracts/agents-orchestration";
+import { SpawnResponseSchema, spawnedNodeId } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsSpawnRoutes } from "../../../packages/gateway/src/agents/routes/spawn.js";
@@ -41,12 +41,13 @@ describe("spawn (SPN-1)", () => {
   let fake: ReturnType<typeof fakeRunner>;
   let pauseDatabase: Promise<void> | undefined;
   let spawnReservations: number;
+  let callerPane: { workspaceId: string; tabId: string; incarnation?: string };
 
   function app() {
     const hono = new Hono();
     hono.route("/api/agents", createAgentsSpawnRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), ownerIds: [OWNER],
-      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? { workspaceId: "w0", tabId: "parent" } : undefined),
+      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? callerPane : undefined),
     })));
     return hono;
   }
@@ -60,6 +61,7 @@ describe("spawn (SPN-1)", () => {
     fake = fakeRunner();
     pauseDatabase = undefined;
     spawnReservations = 0;
+    callerPane = { workspaceId: "w0", tabId: "parent" };
     const db = fixture.db.withPlugin({
       transformQuery({ node }) {
         if (node.kind === "InsertQueryNode" && node.into?.table.identifier.name === "agent_spawn_requests") spawnReservations += 1;
@@ -157,6 +159,32 @@ describe("spawn (SPN-1)", () => {
     expect(tree.children.map((node: { id: string }) => node.id)).toEqual([child.id, grandchild.id]);
     const direct = await (await app().request(`/api/agents/nodes/${encodeURIComponent(child.parentNodeId!)}/children`)).json();
     expect(direct.children).toHaveLength(1);
+  });
+
+  it("streams the resolved coordinator before the first worker and keeps lineage on the physical pane", async () => {
+    const spawned: string[] = [];
+    await services.stream.subscribe(OWNER, null, {
+      send: (frame) => { if (frame.type === "event" && frame.event.type === "node.spawned") spawned.push(frame.event.subjectId); },
+      close() {},
+    });
+    const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+    const firstIncarnation = `ti_${"3".repeat(32)}`;
+    const nextIncarnation = `ti_${"4".repeat(32)}`;
+    callerPane = { ...ref, incarnation: firstIncarnation };
+    const first = SpawnResponseSchema.parse(await (await spawn({ caller: CALLER, name: "Worker" })).json()).node;
+    const sibling = SpawnResponseSchema.parse(await (await spawn({ caller: CALLER, name: "Worker" })).json()).node;
+    callerPane = { ...ref, incarnation: nextIncarnation };
+    const replacement = SpawnResponseSchema.parse(await (await spawn({ caller: CALLER, name: "Worker" })).json()).node;
+
+    const firstParent = spawnedNodeId("main", ref, firstIncarnation);
+    const nextParent = spawnedNodeId("main", ref, nextIncarnation);
+    expect(first.parentNodeId).toBe(firstParent);
+    expect(sibling.parentNodeId).toBe(firstParent);
+    expect(replacement.parentNodeId).toBe(nextParent);
+    expect(await services.spawn.children(OWNER, firstParent, false)).toEqual([first, sibling]);
+    expect(await services.spawn.children(OWNER, nextParent, false)).toEqual([replacement]);
+    await services.stream.settled(OWNER);
+    expect(spawned).toEqual([firstParent, first.id, sibling.id, nextParent, replacement.id]);
   });
 
   it("stops fork loops at depth 4 with 422 too_deep", async () => {

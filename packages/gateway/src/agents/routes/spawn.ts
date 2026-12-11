@@ -31,7 +31,7 @@ export function createAgentsSpawnRoutes(context: AgentsRouteContext): Hono {
       // A pane that leaves `caller` out would spawn as the person: a root node, any parent, no depth limit.
       if (!input.data.caller && isTerminalTokenRequest(c)) throw new AgentsError("forbidden");
       const initiator = input.data.caller
-        ? { kind: "agent" as const, tab: await context.callerTab(input.data.caller) }
+        ? { kind: "agent" as const, tab: await context.callerPane(input.data.caller) }
         : { kind: "user" as const };
       // An agent names its parent only implicitly (its own pane).
       if (initiator.kind === "agent" && input.data.parentNodeId) throw new AgentsError("forbidden");

@@ -13,6 +13,7 @@ import { terminalAgentsError } from "./terminal-errors.js";
 
 type Row = Selectable<AgentNodesTable>;
 export interface TabRef { workspaceId: string; tabId: string }
+type SpawnCallerTab = TabRef & { incarnation?: string | null };
 
 /** The launcher reports the pool member used for this tab incarnation. */
 export interface SpawnStarted {
@@ -70,7 +71,7 @@ export function nodeFromRow(row: Row): AgentNode {
 
 export interface SpawnService {
   /** SPN-1: idempotent on clientRequestId; answers once the tab exists, the first task follows in the background. */
-  spawn(ownerId: string, input: SpawnRequest, initiator: { kind: "user"; worktreePrepared?: true } | { kind: "agent"; tab: TabRef }): Promise<SpawnResponse>;
+  spawn(ownerId: string, input: SpawnRequest, initiator: { kind: "user"; worktreePrepared?: true } | { kind: "agent"; tab: SpawnCallerTab }): Promise<SpawnResponse>;
   get(ownerId: string, nodeId: string): Promise<AgentNode>;
   children(ownerId: string, nodeId: string, tree: boolean): Promise<AgentNode[]>;
   /** The node for a terminal tab, if one was spawned or adopted there. */
@@ -108,24 +109,40 @@ export function createSpawnService(options: {
     }
   };
 
-  async function latestForTab(ownerId: string, tab: TabRef): Promise<Row | undefined> {
-    return db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
-      .where("tab_id", "=", tab.tabId).where("deleted_at", "is", null).orderBy("created_at", "desc").limit(1).executeTakeFirst();
+  async function latestForTab(ownerId: string, tab: SpawnCallerTab): Promise<Row | undefined> {
+    let query = db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
+      .where("tab_id", "=", tab.tabId).where("deleted_at", "is", null);
+    if (tab.incarnation) query = query.where("incarnation", "=", tab.incarnation);
+    return query.orderBy("created_at", "desc").limit(1).executeTakeFirst();
   }
 
   /** A pane that was not spawned through here (a person opened it) becomes a depth-0 node when it spawns. */
-  async function adopt(ownerId: string, tab: TabRef): Promise<Row> {
+  async function adopt(ownerId: string, tab: SpawnCallerTab): Promise<Row> {
     const existing = await latestForTab(ownerId, tab);
     if (existing) return existing;
     const at = now();
-    const id = spawnedNodeId(options.computerId, tab, "adopted");
-    await db.insertInto("agent_nodes").values({
-      id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation: "adopted",
-      parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
-      pin_side: false, lifetime: "outlive", keep: true, state: "live", exit_code: null, created_by: "user", depth: 0, agent_status: null, status_message: null, display_name: null,
-      pinned: false, archived_at: null, deleted_at: null, revision: 1, last_progress_at: at, created_at: at, finished_at: null,
-    }).onConflict((conflict) => conflict.column("id").doNothing()).execute();
-    return (await db.selectFrom("agent_nodes").selectAll().where("id", "=", id).executeTakeFirstOrThrow());
+    const incarnation = tab.incarnation ?? "adopted";
+    const id = spawnedNodeId(options.computerId, tab, incarnation);
+    const created = await db.transaction().execute(async (trx) => {
+      const inserted = await trx.insertInto("agent_nodes").values({
+        id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation,
+        parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
+        pin_side: false, lifetime: "outlive", keep: true, state: "live", exit_code: null, created_by: "user", depth: 0, agent_status: null, status_message: null, display_name: null,
+        pinned: false, archived_at: null, deleted_at: null, revision: 1, last_progress_at: at, created_at: at, finished_at: null,
+      }).onConflict((conflict) => conflict.doNothing()).returningAll().executeTakeFirst();
+      if (inserted) await appendAgentEvent(trx, {
+        ownerId, type: "node.spawned", subjectKind: "node", subjectId: inserted.id, revision: inserted.revision,
+        payload: { node: nodeFromRow(inserted) }, at,
+      });
+      return inserted;
+    });
+    if (created) {
+      changed(ownerId);
+      return created;
+    }
+    const adopted = await latestForTab(ownerId, { ...tab, incarnation });
+    if (!adopted) throw new AgentsError("conflict");
+    return adopted;
   }
 
   async function release(ownerId: string, clientRequestId: string): Promise<void> {
