@@ -6,9 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 
-import { studioHost } from "@matrix-os/ui/studio";
+import { studioHost, type SidebarRow } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
-import { ensureMasterChatTabFirst } from "@desktop/renderer/src/features/studio/studio-actions";
+import { ensureMasterChatTabFirst, openStudioRow } from "@desktop/renderer/src/features/studio/studio-actions";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 
 beforeEach(() => { useTabs.setState({ tabs: [], activeTabId: null }); });
@@ -48,4 +48,27 @@ describe("Electron master chat tab", () => {
     expect(useTabs.getState().tabs.find((entry) => entry.id === useTabs.getState().activeTabId)?.kind).toBe("browser");
     unbind();
   });
+});
+
+it("reopens a canonical Studio Chat row with its original computer when another computer is selected", () => {
+  const ref = { kind: "chat", computerId: "computer:remote", chatId: "chat_fixture" } as const;
+  const row: SidebarRow = {
+    type: "chat", key: "chat:chat_fixture", depth: 0, pinned: false,
+    chat: { id: ref.chatId, title: "Work log", status: "idle", ref },
+  };
+  const unbind = bindDesktopStudioHost();
+  try {
+    openStudioRow(row, "computer:primary");
+    const id = useTabs.getState().activeTabId;
+    expect(useTabs.getState().tabs.find((tab) => tab.id === id)).toMatchObject({
+      kind: "chat", chatId: ref.chatId, chatView: "conversation", studioRef: ref,
+    });
+    openStudioRow(row, "computer:primary");
+    expect(useTabs.getState().activeTabId).toBe(id);
+    expect(useTabs.getState().tabs.filter((tab) => tab.chatId === ref.chatId)).toHaveLength(1);
+    const primaryRef = { ...ref, computerId: "computer:primary" };
+    openStudioRow({ ...row, chat: { ...row.chat, ref: primaryRef } }, "computer:primary");
+    expect(useTabs.getState().activeTabId).not.toBe(id);
+    expect(useTabs.getState().tabs.map((tab) => tab.studioRef)).toEqual([ref, primaryRef]);
+  } finally { unbind(); }
 });

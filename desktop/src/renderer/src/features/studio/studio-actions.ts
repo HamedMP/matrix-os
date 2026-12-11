@@ -5,6 +5,7 @@ import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
+import { openDesktopStudioChatRef } from "../chat/studio-chat-ref";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioCloseRequest } from "./close-focused-terminal";
@@ -308,7 +309,15 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
   } else if (row.type === "chat") {
-    openStudioChatTab(row.chat.id, row.chat.title);
+    const { ref, id, title } = row.chat;
+    if (ref?.kind === "chat") {
+      clearMainTerminal();
+      openDesktopStudioChatRef(ref, title);
+      const activeId = useTabs.getState().activeTabId;
+      if (activeId) useStudioTabsView.getState().show(activeId);
+    } else if (!ref) {
+      openStudioChatTab(id, title);
+    }
     return;
   } else return;
   const id = useTabs.getState().activeTabId;
