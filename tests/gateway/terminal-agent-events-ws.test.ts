@@ -52,6 +52,8 @@ async function gateway(options: {
   adopted?: () => TerminalWorkspace;
   nativeTopic?: (ref: { workspaceId: string; tabId: string; incarnation: string }) => Promise<string | null>;
   earlierNativeRows?: number;
+  launchRepos?: () => Promise<ReadonlyMap<string, string>>;
+  tabIncarnation?: () => string;
   agentStatus?: () => "idle" | "working" | undefined;
 } = {}) {
   const project = workspace(matrixWorkspace, matrixTab, options.tabStatus);
@@ -65,7 +67,9 @@ async function gateway(options: {
             nativeHost: { path: "/tmp/earlier-folder.sock", generation: "fixture" },
           })),
           { ...project.tabs[0], nativeHost: { path: "/tmp/fixture.sock", generation: "fixture" } },
-        ] } : project,
+        ] } : options.tabIncarnation ? { ...project, tabs: project.tabs.map((tab) => ({
+          ...tab, incarnation: options.tabIncarnation!(),
+        })) } : project,
         workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
         ...(options.adopted ? [options.adopted()] : []),
       ] as never,
@@ -75,6 +79,7 @@ async function gateway(options: {
       return status ? new Map([[`${matrixWorkspace}:${matrixTab}`, { status }]]) : new Map();
     } },
     nativeTopic: options.nativeTopic,
+    launchRepos: options.launchRepos,
     nativeTopicCandidates: options.nativeTopic ? () => [topicRef] : undefined,
     ...(options.seen ? { seen: options.seen } : {}),
     autoStart: false,
@@ -120,6 +125,34 @@ async function gateway(options: {
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("streams only negotiated owner launch origins for the same tab birth", async () => {
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    const born = `ti_${"a".repeat(32)}`;
+    let incarnation = born;
+    const origin = "github.com/owner/project";
+    const launchRepos = vi.fn(async () => new Map([[`${ref.workspaceId}:${ref.tabId}:${born}`, origin]]));
+    const { connect, tick } = await gateway({ launchRepos, tabIncarnation: () => incarnation });
+    const old = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const preview = await connect(`user=collaborator&previewOwner=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    expect(launchRepos).not.toHaveBeenCalled();
+
+    const owner = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    await expect.poll(async () => { await tick(); return JSON.stringify(owner.frames); }).toContain(origin);
+    const fresh = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    expect(fresh.frame.tabs).toContainEqual(expect.objectContaining({
+      ref, sidebar: expect.objectContaining({ incarnation: born, launchRepoKey: origin }),
+    }));
+    expect(JSON.stringify(old.frames)).not.toContain(origin);
+    expect(JSON.stringify(preview.frames)).not.toContain(origin);
+
+    incarnation = `ti_${"b".repeat(32)}`;
+    await tick();
+    const reused = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    const currentTab = (reused.frame.tabs as Array<{ ref: typeof ref; sidebar?: object }>).find((tab) => tab.ref.tabId === ref.tabId);
+    expect(currentTab?.sidebar).toMatchObject({ incarnation });
+    expect(currentTab?.sidebar).not.toHaveProperty("launchRepoKey");
+  });
+
   it("publishes base names and status before a deferred owner topic, keeping its saved tab name", async () => {
     const pending = Promise.withResolvers<string>();
     let status: "idle" | "working" = "idle";

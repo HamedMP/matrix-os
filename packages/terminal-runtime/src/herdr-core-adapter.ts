@@ -45,7 +45,7 @@ import {
 import { HC_STREAMS_PER_CONNECTION, HcStreamPool, type HcStreamLease } from "./herdr-stream-pool.js";
 import type { HerdrAgentFact, HerdrStatusFact } from "./agent-status.js";
 import { createOscCwdReader } from "./osc-cwd.js";
-import type { ZellijAttachment, ZellijObserver, ZellijObserverEvent, ZellijRuntimeAdapter } from "./runtime.js";
+import type { ZellijAttachment, ZellijObserver, ZellijObserverEvent, ZellijOperationOptions, ZellijRuntimeAdapter } from "./runtime.js";
 
 const CALL_TIMEOUT_MS = 5_000;
 // Allow one gateway polling interval for a shell report. Then use the OS sample,
@@ -271,12 +271,14 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     nativeHost?: import("@matrix-os/contracts").TerminalNativeHostRef;
     command?: string[];
     migration?: true;
-  }): Promise<{ tabId: number; paneId: string }> {
+  }, options: ZellijOperationOptions = {}): Promise<{ tabId: number; paneId: string }> {
     // Managed native launches move to herdr facts in A3; refuse rather than run them unmanaged.
     if (input.nativeHost) throw new TerminalRuntimeError("unavailable");
+    const cwd = await this.resolveCwd(input.cwd);
+    await options.observeLaunchCwd?.(cwd);
     const result = RunSchema.parse(await this.call("terminal.run", {
       argv: input.command ?? [],
-      cwd: await this.resolveCwd(input.cwd),
+      cwd,
       labels: { ...matrixTabLabels(sessionName, input.internalName), ...(input.migration ? { "matrix.migration": "zellij" } : {}) },
       no_parent: true,
       no_notify: true,
