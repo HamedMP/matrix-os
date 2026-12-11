@@ -83,10 +83,13 @@ describe("Web Chat composer matches Electron Desktop", () => {
     const { container, rerender } = render(<ChatApp {...props} />);
     expect(screen.queryByTestId("studio-chat-composer")).toBeNull();
     expect(screen.queryByTestId("studio-chat-send")).toBeNull();
+    expect(container.querySelector("[data-chat-composer-area]")).toBeNull();
 
     const studioTab = { computerLabel: "Main computer" };
     rerender(<ChatApp {...props} studioTab={studioTab} />);
-    const composer = within(container.querySelector<HTMLElement>("[data-studio-chat]")!);
+    const areas = container.querySelectorAll<HTMLElement>("[data-chat-composer-area]");
+    expect(areas).toHaveLength(1);
+    const composer = within(areas[0]!.querySelector<HTMLElement>('[data-slot="chat-composer"][data-studio-chat]')!);
     const editor = composer.getByTestId("studio-chat-composer");
     const send = composer.getByTestId("studio-chat-send");
     expect(editor).toBe(composer.getByRole("textbox", { name: "Message chat" }));
@@ -104,6 +107,46 @@ describe("Web Chat composer matches Electron Desktop", () => {
     rerender(<ChatApp {...props} studioTab={studioTab} busy activeRunId="run_composer" />);
     expect(composer.getByRole("button", { name: "Stop" })).toBeVisible();
     expect(composer.queryByTestId("studio-chat-send")).toBeNull();
+  });
+
+  it("scopes the fresh Studio draft editor and Send to one visible composer area", async () => {
+    vi.mocked(fetch).mockImplementation(async (request) => {
+      const url = String(request);
+      if (url === "/api/auth/computers?include=owned") {
+        return Response.json({
+          items: [{ handle: "fixture", runtimeSlot: "primary", label: "Main Computer", availability: "available",
+            kind: "customer", gatewayPath: "/vm/fixture", capabilities: [] }],
+          hasMore: false, limit: 20, selectedSlot: "primary",
+        });
+      }
+      if (url.endsWith("/api/system/info")) return Response.json({ runtime: { runtimeSlot: "primary" } });
+      return Response.json(catalog);
+    });
+    const onSubmit = vi.fn(async () => true);
+    const { container } = render(<ChatApp {...base} sessionId={undefined} messages={[]} onSubmit={onSubmit}
+      studioTab={{ computerLabel: "Main Computer" }} />);
+    const initialEditor = await screen.findByTestId("studio-chat-composer");
+    const areas = container.querySelectorAll<HTMLElement>("[data-chat-composer-area]");
+    expect(areas).toHaveLength(1);
+    expect(areas[0]).toBeVisible();
+    const composer = within(areas[0]!.querySelector<HTMLElement>('[data-slot="chat-composer"][data-studio-chat]')!);
+    const editor = composer.getByTestId("studio-chat-composer");
+    expect(editor).toBe(initialEditor);
+    expect(editor).toBeInstanceOf(HTMLTextAreaElement);
+    expect(editor).toBeVisible();
+    expect(editor).toHaveValue("");
+    const send = composer.getByTestId("studio-chat-send");
+    expect(send).toBe(composer.getByRole("button", { name: "Send" }));
+    expect(send).toBeVisible();
+    expect(send).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const text = "Offline Web smoke fixture draft";
+    fireEvent.change(editor, { target: { value: text } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(text, undefined,
+      expect.objectContaining({ instanceId: "pi_default", model: "anthropic:claude-sonnet-5" })));
   });
 
   it("puts attach, model, effort and access controls in the composer toolbar instead of the header", async () => {

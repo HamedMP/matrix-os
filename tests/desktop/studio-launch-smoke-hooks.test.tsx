@@ -37,7 +37,8 @@ it("opens an actual Electron Studio draft and sends through the named controls",
   useTabs.setState({ tabs: [], activeTabId: null });
   try {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const studio = within(screen.getByTestId("studio-root"));
+    const root = screen.getByTestId("studio-root");
+    const studio = within(root);
     const opener = studio.getByTestId("studio-new-menu");
     fireEvent.pointerDown(opener, { button: 0, ctrlKey: false, pointerType: "mouse" });
     const portalId = opener.getAttribute("aria-controls");
@@ -48,11 +49,21 @@ it("opens an actual Electron Studio draft and sends through the named controls",
     const active = useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId);
     expect(active).toMatchObject({ kind: "work", workRoute: "chat", chatView: "draft" });
     expect(active?.chatId).toBeUndefined();
-    const composer = await studio.findByTestId("studio-chat-composer");
+    const initialEditor = await studio.findByTestId("studio-chat-composer");
+    const areas = root.querySelectorAll<HTMLElement>("[data-chat-composer-area]");
+    expect(areas).toHaveLength(1);
+    expect(areas[0]).toBeVisible();
+    const controls = within(areas[0]!.querySelector<HTMLElement>('[data-slot="shared-chat-composer"][data-studio-chat]')!);
+    const composer = controls.getByTestId("studio-chat-composer");
+    expect(composer).toBe(initialEditor);
     expect(composer).toBeVisible();
     expect(composer).toHaveAttribute("contenteditable", "true");
-    const send = studio.getByTestId("studio-chat-send");
+    expect(composer.textContent).toBe("");
+    const send = controls.getByTestId("studio-chat-send");
+    expect(send).toBe(controls.getByRole("button", { name: "Send" }));
+    expect(send).toBeVisible();
     expect(send).toBeDisabled();
+    expect(client.create).not.toHaveBeenCalled();
     await setSharedComposerText(composer, "Offline smoke fixture draft");
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);

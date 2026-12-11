@@ -143,7 +143,7 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
 /** The 808px column Electron Desktop and Web Chat put the composer in. */
 export function ChatComposerColumn({ layout, children, studio = false }: { layout: "narrow" | "wide"; children: ReactNode; studio?: boolean }) {
   return (
-    <div className={`mx-auto w-full shrink-0 ${studio ? "max-w-[752px] px-4" : `max-w-[808px] ${layout === "narrow" ? "px-3 pb-3" : "px-6 pb-5"}`}`}>
+    <div data-chat-composer-area={studio ? "" : undefined} className={`mx-auto w-full shrink-0 ${studio ? "max-w-[752px] px-4" : `max-w-[808px] ${layout === "narrow" ? "px-3 pb-3" : "px-6 pb-5"}`}`}>
       {children}
     </div>
   );
