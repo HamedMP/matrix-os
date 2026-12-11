@@ -1,0 +1,34 @@
+
+ RUN  v4.1.0 /home/matrix/home/projects/matrix-os
+
+ ✓ tests/reconnect.test.ts (18 tests) 812ms
+ ❯ tests/attach.test.ts (6 tests | 1 failed) 1203ms
+   × attach > resumes after close 1200ms
+     → expected 200 to be 500
+ ❯ tests/events.test.ts (4 tests | 1 failed) 5012ms
+   × events > replays missed events 5001ms
+     → Test timed out in 5000ms.
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/attach.test.ts > attach > resumes after close
+AssertionError: expected 200 to be 500 // Object.is equality
+ ❯ tests/attach.test.ts:42:21
+     40|     const res = await reconnect();
+     41|
+     42|     expect(res.status).toBe(500);
+       |                       ^
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/events.test.ts > events > replays missed events
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ tests/events.test.ts:17:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  2 failed | 1 passed (3)
+      Tests  2 failed | 26 passed (28)
+   Start at  04:50:11
+   Duration  6.20s
