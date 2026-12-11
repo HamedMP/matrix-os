@@ -123,6 +123,7 @@
 .mxb-note__meta { color: var(--mxb-muted); font-size: 12px; white-space: nowrap; }
 .mxb-note__meta--error { color: var(--mxb-danger); }
 .mxb-note__spacer { flex: 1; }
+.mxb-note__controls { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; max-width: 100%; }
 .mxb-note__text {
   flex: 1; min-height: 0; width: 100%;
   padding: 32px max(24px, calc((100% - 720px) / 2));
@@ -233,8 +234,8 @@
 .mxb-main__split > .mxb-note__bar { grid-area: 1 / 1; }
 .mxb-main__split > .mxb-note__body { grid-area: 2 / 1; }
 .mxb-main__split > .mxb-backlinks { grid-area: 1 / 2 / span 2; }
-.mxb-main__split:has(> .mxb-note__bar > .mxb-note__actions) > .mxb-note__bar { grid-column: 1 / -1; }
-.mxb-main__split:has(> .mxb-note__bar > .mxb-note__actions) > .mxb-backlinks { grid-row: 2; }
+.mxb-main__split:has(> .mxb-note__bar[data-shared-toolbar]) > .mxb-note__bar { grid-column: 1 / -1; }
+.mxb-main__split:has(> .mxb-note__bar[data-shared-toolbar]) > .mxb-backlinks { grid-row: 2; }
 .mxb-backlinks {
   width: 300px; flex: none; overflow-y: auto; padding: 16px 14px;
   border-left: 1px solid var(--mxb-border); background: var(--mxb-surface);
@@ -614,7 +615,7 @@
 [data-studio-v2] .mxb-root--studio .mxb-header__title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
 [data-studio-v2] .mxb-root--studio .mxb-header__where { font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
 [data-studio-v2] .mxb-root--studio .mxb-note__bar { height: 48px; gap: 8px; padding: 0 20px; }
-[data-studio-v2] .mxb-root--studio .mxb-note__bar:has(> .mxb-note__actions) { height: auto; min-height: 48px; padding-block: 6px; flex-wrap: wrap; }
+[data-studio-v2] .mxb-root--studio .mxb-note__bar[data-shared-toolbar] { height: auto; min-height: 48px; padding-block: 6px; flex-wrap: wrap; }
 [data-studio-v2] .mxb-root--studio .mxb-note__crumbs { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
 [data-studio-v2] .mxb-root--studio .mxb-note__meta { font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
 [data-studio-v2] .mxb-root--studio :is(.mxb-note__bar, .mxb-header, .mxb-search__bar) .mxb-button { height: 24px; padding: 0 8px; gap: 6px; border-radius: var(--studio-radius-md); border-color: var(--studio-border-strong); background: var(--studio-surface-base); font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }

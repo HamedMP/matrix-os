@@ -80,6 +80,15 @@ async function openIdea(client: BrainClient) {
 }
 
 describe("Brain note editor conflicts", () => {
+  it("keeps edit, Ask and Trash together in one note action group", async () => {
+    const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
+    await openIdea(vault.client);
+    const actions = screen.getByRole("group", { name: "Note actions" });
+    expect(within(actions).getByRole("button", { name: "Preview" })).toBeVisible();
+    expect(within(actions).getByRole("button", { name: "Ask about this note" })).toBeVisible();
+    expect(within(actions).getByRole("button", { name: "Move note to Trash" })).toBeVisible();
+  });
+
   it("keeps the local text visible when a save loses the race", async () => {
     const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
     const editor = await openIdea(vault.client);

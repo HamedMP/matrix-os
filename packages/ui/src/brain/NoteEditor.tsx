@@ -101,22 +101,24 @@ export function NoteEditor(props: NoteEditorProps) {
   );
   return (
     <section className={props.aside ? "mxb-note mxb-main__split" : "mxb-note"} aria-label={crumbs.at(-1)} onKeyDown={onSectionKeyDown}>
-      <header className="mxb-note__bar">
+      <header className="mxb-note__bar" data-shared-toolbar={props.toolbarActions ? "" : undefined}>
         <NoteTitle path={path} onRename={props.onRename} />
         <span className={`mxb-note__meta${save === "error" ? " mxb-note__meta--error" : ""}`} role="status">
           {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
         </span>
         <span className="mxb-note__spacer" />
-        <ModeToggle mode={mode} onToggle={toggle} />
-        {props.onAsk && (
-          <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
-            <Sparkles size={14} aria-hidden="true" /> Ask about this note
+        <div className="mxb-note__controls" role="group" aria-label="Note actions">
+          <ModeToggle mode={mode} onToggle={toggle} />
+          {props.onAsk && (
+            <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
+              <Sparkles size={14} aria-hidden="true" /> Ask about this note
+            </button>
+          )}
+          {props.toolbarActions && <div className="mxb-note__actions">{props.toolbarActions}</div>}
+          <button type="button" className="mxb-icon-button" onClick={props.onDelete} aria-label="Move note to Trash" title="Move to Trash">
+            <Trash2 size={15} aria-hidden="true" />
           </button>
-        )}
-        {props.toolbarActions && <div className="mxb-note__actions">{props.toolbarActions}</div>}
-        <button type="button" className="mxb-icon-button" onClick={props.onDelete} aria-label="Move note to Trash" title="Move to Trash">
-          <Trash2 size={15} aria-hidden="true" />
-        </button>
+        </div>
       </header>
       {props.aside ? <div className="mxb-note__body">{editor}</div> : editor}
       {props.aside}
