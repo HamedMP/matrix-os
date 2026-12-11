@@ -73,6 +73,8 @@ export function localStudioSidebarComputers(
       const { space, tab, foreground } = fact;
       const tabName = nativeTerminalTabName(fact) ?? nativeAssignedTerminalName(fact);
       const foregroundAgent = localForegroundAgent(fact);
+      const observedFolder = fact.currentFolder?.cwd ?? (computer.kind === "ssh" ? fact.folder : undefined) ?? fact.launch?.cwd;
+      const agentFolderLabel = observedFolder ? terminalDisplayName({ cwd: observedFolder, paneId: "" }) : undefined;
       return {
         ...terminal,
         title: nativeTerminalDisplayName(fact.id, fact),
@@ -86,6 +88,7 @@ export function localStudioSidebarComputers(
         lastReplyAt: presence.lastReplyAt,
         parentTerminalId: fact.parent,
         agentSessionTitle: fact.agentSessionTitle,
+        agentFolderLabel,
         currentAction: fact.currentAction,
         createdAtMs: fact.createdAtMs,
         workspaceTab: space || tab || tabName ? {
