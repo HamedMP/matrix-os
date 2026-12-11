@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+import { HerdrNativeTerminalAddressSchema } from "#herdr-terminals";
 import { STUDIO_SSH_NAME_PATTERN } from "#studio/computer-id";
 import { COMPUTER_IDENTITY_COLORS } from "#studio/computer-identity";
 import { isHomeRelativeFolderPath } from "#studio/tab-ref";
@@ -87,7 +88,7 @@ export const StudioSpaceItemSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("native-terminal"), computer: NativeComputer,
-    address: z.string().regex(/^(?:[a-z0-9][a-z0-9._-]{0,31}\/)?t[0-9]{1,6}[a-z]{0,2}$/), createdAtMs: z.number().int().positive(),
+    address: HerdrNativeTerminalAddressSchema, createdAtMs: z.number().int().positive(),
   }).refine(({ computer, address }) => computer.sshHost === (address.includes("/") ? address.split("/")[0] : null), "Address is on another computer"),
 ]);
 export const StudioSpaceSetMembershipInputSchema = z.strictObject({ ...Identity, item: StudioSpaceItemSchema, present: z.boolean() });

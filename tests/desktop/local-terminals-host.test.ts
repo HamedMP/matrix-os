@@ -245,6 +245,16 @@ describe("local terminal host against a scripted core", () => {
     await expect(host.seen("t9")).rejects.toThrow("not listed");
   });
 
+  it.each(["t1j0", "t3m4", "t15j", "mac/t15j"])("creates a terminal with interleaved core address %s", async (address) => {
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.run") core.reply(call.id, { result: { address } });
+    });
+    try {
+      const launch = address.startsWith("mac/") ? { machine: "mac" } : {};
+      expect(await host.create({ cols: 80, rows: 24 }, launch)).toBe(address);
+    } finally { host.dispose(); }
+  });
+
   // Spec 2706 layer 7.
   it("starts a shell on an added machine and an ssh login terminal with a fixed argv", async () => {
     const runs: Array<Record<string, unknown>> = [];
