@@ -77,4 +77,13 @@ describe("Studio V1 checkout wire", () => {
       ...ready, cloneDestination: { ...cloneDestination, recipeLabel: "https://github.com/owner/matrix-os" },
     }).success).toBe(false);
   });
+
+  it("uses the same opaque Project ID in the Project result and the restored Studio tab", () => {
+    const largest = "proj_" + "p".repeat(123);
+    expect(studio.StudioProjectIdSchema.parse(largest)).toBe(largest);
+    expect(studio.StudioTabRefSchema.safeParse({
+      kind: "builtin", computerId: main, path: "__project__", instance: largest,
+    }).success).toBe(true);
+    expect(studio.StudioProjectIdSchema.safeParse(largest + "x").success).toBe(false);
+  });
 });
