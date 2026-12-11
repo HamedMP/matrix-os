@@ -2,14 +2,19 @@
 // registry metadata lives separately in system/projects; projects/<name> is
 // therefore an ordinary owner workspace and may be selected or created.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
 import { PROJECT_SLUG_REGEX } from "./project-registry.js";
 import { validateGitHubUrl } from "./github-project-clone.js";
 import { canonicalProjectFolder, eligibleFolderPath } from "./project-folder-path.js";
+import { isFsError, pinDirectory } from "./app-gallery/pinned-directory.js";
+import { defaultFilesExclusions } from "./files-root.js";
+import { withOwnerFileMutation, withOwnerFilePublishLock } from "./owner-file-mutations.js";
+import type { RuntimeIdentity } from "./chat/expected-target.js";
 import {
   containsDeniedFileApiPath,
+  filesRootExclusionPaths,
   isDeniedFileApiPath,
   isProtectedHomeSubpath,
   resolveWithinHome,
@@ -28,6 +33,7 @@ interface FolderRequestReceipt {
   path: string;
   ownerScope: OwnerScope;
   createdAt: string;
+  directory?: { parent: string; child: string };
 }
 
 interface CreateFolderInput {
@@ -46,6 +52,16 @@ function failure(status: number, code: string, message: string): Failure {
 
 function toHomeRelative(homePath: string, target: string): string {
   return relative(homePath, target).split(sep).join("/");
+}
+
+async function directoryIdentity(path: string, pinned = false): Promise<string | null> {
+  try {
+    const info = await (pinned ? stat : lstat)(path, { bigint: true });
+    return info.isDirectory() ? `${info.dev}:${info.ino}:${info.birthtimeNs}` : null;
+  } catch (error) {
+    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return null;
+    throw error;
+  }
 }
 
 export function createProjectFolders(options: { homePath: string }) {
@@ -344,8 +360,79 @@ export function createProjectFolders(options: { homePath: string }) {
     );
   }
 
+  async function createBrowserFolder(input: Required<CreateFolderInput> & {
+    runtime: RuntimeIdentity;
+    signal: AbortSignal;
+  }): Promise<Result<{ path: string }> | Failure> {
+    const { name, parent, clientRequestId, ownerScope, runtime, signal } = input;
+    const path = `${parent}/${name}`;
+    const excluded = [...defaultFilesExclusions(process.platform), ...filesRootExclusionPaths(homePath)];
+    const relativePath = path.toLowerCase();
+    if (excluded.some((entry) => relativePath === entry.toLowerCase() || relativePath.startsWith(`${entry.toLowerCase()}/`))) {
+      return failure(403, "permission_denied", "This folder is protected");
+    }
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ kind: "studio-folder-browser", path, ownerScope, runtime }))
+      .digest("hex");
+    const receiptFile = receiptPath(clientRequestId);
+    const changed = () => failure(409, "target_changed", "This folder changed. Reopen it and try again");
+    try {
+      return await withOwnerFileMutation(homePath, () => withOwnerFilePublishLock(homePath, receiptFile, async (lock) => {
+        signal.throwIfAborted();
+        const receipt = await readReceipt(clientRequestId);
+        if (receipt && receipt.fingerprint !== fingerprint) {
+          return failure(409, "request_conflict", "Folder request conflicts with an earlier request");
+        }
+        const selected = await canonicalProjectFolder(homePath, parent);
+        if (!selected || selected.path !== parent || !eligibleFolderPath(selected.home, join(selected.directory, name))) {
+          return receipt ? changed() : failure(400, "invalid_path", "Choose an existing folder on this computer");
+        }
+        const parentHandle = await pinDirectory(selected.directory);
+        try {
+          const parentId = await directoryIdentity(parentHandle.path, true);
+          const childPath = join(selected.directory, name);
+          const parentIsCurrent = async () => {
+            const current = await canonicalProjectFolder(homePath, parent);
+            return parentId !== null && current?.directory === selected.directory && current.path === parent
+              && await directoryIdentity(current.directory) === parentId;
+          };
+          if (receipt) {
+            const childId = await directoryIdentity(childPath);
+            return await parentIsCurrent() && childId !== null && receipt.path === path && receipt.directory?.parent === parentId
+              && receipt.directory.child === childId ? { ok: true, status: 200, path } : changed();
+          }
+
+          await pruneReceipts();
+          await lock.assertHeld();
+          if (parentId === null || !await parentIsCurrent()) return changed();
+          signal.throwIfAborted();
+          const child = await parentHandle.createChild(name);
+          try {
+            const childId = await directoryIdentity(child.path, true);
+            const childIsCurrent = async () => childId !== null && await parentIsCurrent()
+              && await directoryIdentity(childPath) === childId;
+            await lock.assertHeld();
+            if (childId === null || !await childIsCurrent()) return changed();
+            const published = await atomicCreateJson(receiptFile, {
+              fingerprint, path, ownerScope, createdAt: new Date().toISOString(), directory: { parent: parentId, child: childId },
+            } satisfies FolderRequestReceipt);
+            if (!published) return failure(409, "request_conflict", "Folder request changed");
+            return await childIsCurrent() ? { ok: true, status: 201, path } : changed();
+          } finally { await child.close(); }
+        } finally { await parentHandle.close(); }
+      }));
+    } catch (error) {
+      if (isFsError(error, "EEXIST")) return failure(409, "folder_conflict", "A folder with that name already exists");
+      if (isFsError(error, "EACCES") || isFsError(error, "EPERM")) return failure(403, "permission_denied", "This folder is protected");
+      if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR") || isFsError(error, "ELOOP")) return changed();
+      console.warn("[project-folders] Bound folder create unavailable", error instanceof Error ? error.name : "UnknownError");
+      return failure(503, "unavailable", "The computer could not create the folder");
+    }
+  }
+
   return {
     cloneFolder,
+    createBrowserFolder,
     async createFolder(input: CreateFolderInput): Promise<Result<{ path: string }> | Failure> {
       if (!input.clientRequestId || !ClientRequestIdSchema.safeParse(input.clientRequestId).success) {
         return createFolderUnlocked(input);
