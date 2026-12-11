@@ -51,6 +51,12 @@ export const SidebarUiConfigV2Schema = UiConfigSchemas.sidebar.extend({
 });
 export type SidebarUiConfigV2 = z.infer<typeof SidebarUiConfigV2Schema>;
 
+const legacyDefaults = defaultUiConfig("sidebar");
+const HistoricalSidebarV1Schema = UiConfigSchemas.sidebar.extend({
+  thenBy: UiConfigSchemas.sidebar.shape.thenBy.default(legacyDefaults.thenBy),
+  idleShelfDays: UiConfigSchemas.sidebar.shape.idleShelfDays.default(legacyDefaults.idleShelfDays),
+});
+
 function upgradeSidebarV1(config: UiConfig<"sidebar">): SidebarUiConfigV2 {
   return { ...config, version: 2, density: "comfortable", style: { spaceMark: "color" }, layout: { split: 50 } };
 }
@@ -59,11 +65,11 @@ export function defaultSidebarUiConfigV2(): SidebarUiConfigV2 {
   return upgradeSidebarV1(defaultUiConfig("sidebar"));
 }
 
-/** Accept the exact legacy storage schema or a complete v2 document. */
+/** Normalize known historical v1 storage fields. Wire replies still use the strict current schema. */
 export function parseSidebarUiConfig(value: unknown): SidebarUiConfigV2 | null {
   const v2 = SidebarUiConfigV2Schema.safeParse(value);
   if (v2.success) return v2.data;
-  const v1 = UiConfigSchemas.sidebar.safeParse(value);
+  const v1 = HistoricalSidebarV1Schema.safeParse(value);
   return v1.success ? upgradeSidebarV1(v1.data) : null;
 }
 
