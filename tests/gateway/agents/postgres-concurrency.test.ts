@@ -103,6 +103,20 @@ postgres("agents on real PostgreSQL connections", () => {
     b.close();
   });
 
+  it("A waits on B and B waits on A concurrently on two connections: exactly one edge is stored", async () => {
+    const { createWaitGraphService } = await import("../../../packages/gateway/src/agents/wait-graph.js");
+    const a = createWaitGraphService({ db, inbox: createInboxService({ db }), computerId: "main" });
+    const b = createWaitGraphService({ db: other, inbox: createInboxService({ db: other }), computerId: "main" });
+    const party = (id: string) => ({ kind: "node" as const, id: `pg:${id}`, name: id });
+    const results = await Promise.allSettled([
+      a.register(OWNER, { waiter: party("A"), target: party("B"), reason: "wait" }),
+      b.register(OWNER, { waiter: party("B"), target: party("A"), reason: "wait" }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((results.find((result) => result.status === "rejected") as PromiseRejectedResult).reason).toMatchObject({ code: "wait_cycle" });
+    expect((await a.get(OWNER)).edges.filter((edge) => edge.waiter.id.startsWith("pg:"))).toHaveLength(1);
+  });
+
   it("two concurrent dismisses on the same revision: exactly one wins", async () => {
     const service = createInboxService({ db });
     const item = (await service.upsert(OWNER, terminalItem("w9:cas")))!;

@@ -12,6 +12,8 @@ import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
 import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
+import { createAgentsWaitGraphRoutes } from "../agents/routes/wait-graph.js";
+import { createWaitObserver } from "../agents/wait-observer.js";
 import type { TabRef } from "../agents/spawn-service.js";
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
@@ -82,6 +84,7 @@ export function mountAgentOrchestration(options: {
     options.app.route("/api/agents", createAgentsSpawnRoutes(context));
     options.app.route("/api/agents", createAgentsNodeRoutes(context));
     options.app.route("/api/agents", createAgentsSessionRoutes(context));
+    options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
     registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   };
   if (!options.deferRoutes) mountRoutes();
@@ -115,9 +118,16 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       },
     }));
   }
+  // LIV-3: real child waits become wait-graph edges while they run.
+  const stopObserving = services ? ctx.terminalAgents.agents.observeWaits(createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })) : null;
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
-  return { close: () => mount.close() };
+  return {
+    close: async () => {
+      stopObserving?.();
+      await mount.close();
+    },
+  };
 }
 
 /**

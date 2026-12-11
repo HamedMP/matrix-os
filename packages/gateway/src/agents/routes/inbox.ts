@@ -61,6 +61,14 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       if (!itemId.success) throw new AgentsError("invalid_request");
       const request = InboxActRequestSchema.safeParse(await body(c));
       if (!request.success) throw new AgentsError("invalid_request");
+      if (request.data.type === "nudge" || request.data.type === "interrupt") {
+        const item = await services.inbox.get(services.ownerId, itemId.data);
+        if (item.revision !== request.data.baseRevision) throw new AgentsError("stale_revision");
+        if (item.target.kind !== "terminal") throw new AgentsError("invalid_request");
+        const ref = { workspaceId: item.target.workspaceId, tabId: item.target.tabId };
+        await (request.data.type === "nudge" ? services.nodes.nudge(ref) : services.nodes.interrupt(ref));
+        return c.json({ item });
+      }
       return c.json({ item: await services.inbox.act(services.ownerId, itemId.data, request.data) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "inbox action");
