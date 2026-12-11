@@ -1,0 +1,63 @@
+import type { Kysely } from "kysely";
+import type { PlatformDB } from "../db.js";
+import { parseMessagingBridgeConfig } from "./config.js";
+import { describeForLog, type MessagingBridgeLogger } from "./errors.js";
+import {
+  bootstrapMessagingBridgeDatabase,
+  createMessagingBridgeIdentityStore,
+  type MessagingBridgeDatabase,
+  type MessagingBridgeIdentityStore,
+} from "./identity.js";
+import { createMessagingBridgeMachineAuthenticator } from "./machine-auth.js";
+import { createMessagingBridgeLoginStore, type MessagingBridgeLoginStore } from "./login-store.js";
+import { createMessagingBridgeRoutes } from "./routes.js";
+import { createMessagingBridgeSwitch } from "./switch.js";
+import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
+
+const consoleLogger: MessagingBridgeLogger = {
+  warn: (message, details) => console.warn(message, details ?? {}),
+  error: (message, details) => console.error(message, details ?? {}),
+};
+
+/**
+ * Composes the messaging-bridge routes once at startup. They are always mounted; without host
+ * configuration or tables they answer `503 misconfigured` rather than failing platform startup.
+ */
+export async function createConfiguredMessagingBridge(options: {
+  env: NodeJS.ProcessEnv;
+  db: PlatformDB;
+  platformSecret: string;
+  /** PostHog server flags for the `messaging-bridge` rollout switch; absent or unconfigured keeps the bridge closed. */
+  flags?: ServerFeatureFlags;
+  fetchImpl?: typeof fetch;
+  log?: MessagingBridgeLogger;
+  now?: () => number;
+  stepWaitMs?: number;
+}) {
+  const log = options.log ?? consoleLogger;
+  const config = parseMessagingBridgeConfig(options.env);
+  let identities: MessagingBridgeIdentityStore | undefined;
+  let logins: MessagingBridgeLoginStore | undefined;
+  if (config.host) {
+    const kysely = options.db.kysely as unknown as Kysely<MessagingBridgeDatabase>;
+    try {
+      await bootstrapMessagingBridgeDatabase(kysely);
+      identities = createMessagingBridgeIdentityStore(kysely);
+      logins = createMessagingBridgeLoginStore(kysely, config.host.userIdKey);
+    } catch (error: unknown) {
+      log.error("[messaging-bridge] table bootstrap failed; routes answer misconfigured", describeForLog(error));
+    }
+  } else if (config.allowedHandles.size > 0) {
+    log.warn("[messaging-bridge] allowlist set but bridge host is not configured; routes answer misconfigured");
+  }
+  return createMessagingBridgeRoutes({
+    config,
+    authenticateMachine: createMessagingBridgeMachineAuthenticator(options.db, options.platformSecret),
+    enabledFor: createMessagingBridgeSwitch(options.flags, log),
+    ...(identities && logins ? { identities, logins } : {}),
+    fetchImpl: options.fetchImpl ?? fetch,
+    log,
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.stepWaitMs !== undefined ? { stepWaitMs: options.stepWaitMs } : {}),
+  });
+}
