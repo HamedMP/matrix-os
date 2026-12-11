@@ -3,9 +3,6 @@
 //! paces itself, and stops cleanly on a signal or when the owner removes
 //! the machine.
 
-use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -85,36 +82,13 @@ pub struct RunLock {
 pub fn try_lock(paths: &NodePaths) -> Result<Option<RunLock>> {
     fsutil::ensure_private_dir(&paths.config_dir)?;
     fsutil::ensure_private_dir(&paths.state_dir)?;
-    let path = paths.lock_file();
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)
-        .map_err(|err| Error::io("open", &path, err))?;
-    // SAFETY: flock only takes the descriptor, which `file` keeps open.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        return Ok(Some(RunLock { _file: file }));
-    }
-    let err = std::io::Error::last_os_error();
-    if err.kind() == std::io::ErrorKind::WouldBlock {
-        Ok(None)
-    } else {
-        Err(Error::io("lock", &path, err))
-    }
+    Ok(fsutil::flock_to_own(&paths.lock_file())?.map(|file| RunLock { _file: file }))
 }
 
 /// True when another process holds the run lock. Reading never creates the
 /// state directory.
 pub fn is_running(paths: &NodePaths) -> Result<bool> {
-    if !fsutil::regular_file_exists(&paths.lock_file())? {
-        return Ok(false);
-    }
-    Ok(try_lock(paths)?.is_none())
+    fsutil::is_flocked(&paths.lock_file())
 }
 
 /// Time and waiting, injected so tests run the loop without real delays.
@@ -152,13 +126,7 @@ pub const SUPERVISED_ENV: &str = "MATRIX_NODE_SUPERVISED";
 impl SystemPacer {
     /// Installs SIGTERM and SIGINT handlers that ask the loop to stop.
     pub fn install() -> SystemPacer {
-        for signal in [libc::SIGTERM, libc::SIGINT] {
-            // SAFETY: `on_signal` is an `extern "C"` function that only does
-            // an atomic store, which is safe to run in a signal handler.
-            unsafe {
-                libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
-            }
-        }
+        install_signal_handlers();
         // The supervisor passes its own pid. Comparing against that, not
         // against whatever the parent is right now, also catches a
         // supervisor that died before this line ran.
@@ -173,6 +141,22 @@ impl SystemPacer {
         // SAFETY: getppid has no preconditions and cannot fail.
         self.supervisor.is_some_and(|parent| unsafe { libc::getppid() } != parent)
     }
+}
+
+/// Makes SIGTERM and SIGINT set a flag instead of killing the process.
+pub fn install_signal_handlers() {
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: `on_signal` is an `extern "C"` function that only does
+        // an atomic store, which is safe to run in a signal handler.
+        unsafe {
+            libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        }
+    }
+}
+
+/// True once a handled signal asked this process to stop.
+pub fn shutdown_requested() -> bool {
+    SHUTDOWN.load(Ordering::SeqCst)
 }
 
 impl Pacer for SystemPacer {
@@ -437,6 +421,9 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     // must end like a revocation (no restart), or a disconnected machine
     // would be restarted every few seconds for ever.
     let Some(node) = NodeRecord::load(&ctx.paths)? else {
+        if env(crate::service::SERVICE_ENV).as_deref() == Some("launchd") {
+            return Ok(());
+        }
         return Err(Error::Revoked(
             "This machine is not paired yet. Run `matrix-node pair` first.".to_string(),
         ));
@@ -458,6 +445,10 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     };
     match daemon.run(&mut SystemPacer::install())? {
         Exit::Stopped => Ok(()),
+        // launchd restarts an agent on any failure exit and has no way to
+        // exempt one status, so under launchd a revocation ends with success.
+        // The state file still records it for `status` and `health`.
+        Exit::Revoked if env(crate::service::SERVICE_ENV).as_deref() == Some("launchd") => Ok(()),
         Exit::Revoked => Err(Error::Revoked(REVOKED_MESSAGE.to_string())),
     }
 }
