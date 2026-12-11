@@ -16,4 +16,4 @@ export { TerminalCommandResultSchema, type TerminalCommandResult } from './termi
 export * from "./screen-capture.js";
 export * from "./agent-status.js";
 export { enqueueHostedLaunchRepo, hostedLaunchRepoScope, hostedLaunchRepoRecorder, readHostedLaunchRepoFacts, type HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
-export { readHostedLaunchRepo } from "./hosted-launch-repo.js";
+export { readHostedCheckoutProof, readHostedLaunchRepo } from "./hosted-launch-repo.js";
