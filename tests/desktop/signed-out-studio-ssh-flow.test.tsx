@@ -106,7 +106,9 @@ it("ends a signed-out SSH shell from the mounted pane close button and drops its
     }
     return baseInvoke(channel, args);
   });
-  const remoteRow = screen.getByRole("treeitem", { name: /^Remote deploy shell, bash/ });
+  expandScope("linux-fixture");
+  const remoteRow = terminalTab("Remote deploy shell");
+  expect(remoteRow).toHaveAttribute("title", "linux-fixture/t27");
   fireEvent.click(remoteRow);
   expect(await screen.findByText("Terminal session local:linux-fixture/t27")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close pane Remote deploy shell" }));
@@ -121,8 +123,9 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
   const root = within(await studio());
   const busy = { ...existingTerminal, foreground: { name: "node" } };
   act(() => terminalListener?.({ terminals: [busy] }));
-  const row = () => root.getByRole("treeitem", { name: /^Existing local terminal, node/ });
-  fireEvent.click(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
+  expandScope("This computer");
+  const row = terminalTab("Existing local terminal");
+  fireEvent.click(row);
   const pane = root.getByText("Terminal session local:t7");
   const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
   expect(shortcut).toBeTypeOf("function");
@@ -131,7 +134,7 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
   expect(confirm).toHaveTextContent("node is still running.");
   fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
   expect(pane).toBeVisible();
-  expect(row()).toBeVisible();
+  expect(row).toBeVisible();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
 
   const baseInvoke = ipc.invoke.getMockImplementation()!;
@@ -147,7 +150,7 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
   await act(async () => { settle({ ok: true }); });
   expect(pane).not.toBeInTheDocument();
   act(() => terminalListener?.({ terminals: [{ ...busy, finished: true }] }));
-  expect(root.queryByRole("treeitem", { name: /^Existing local terminal, node/ })).toBeNull();
+  expect(row).not.toBeInTheDocument();
 });
 
 it("retires a signed-out final-pane confirmation when the pane gets a sibling", async () => {
@@ -156,7 +159,8 @@ it("retires a signed-out final-pane confirmation when the pane gets a sibling", 
   render(<FirstRunGate />);
   const root = within(await studio());
   act(() => terminalListener?.({ terminals: [busy] }));
-  fireEvent.click(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
+  expandScope("This computer");
+  fireEvent.click(terminalTab("Existing local terminal"));
   const source = root.getByText("Terminal session local:t7");
   const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
   expect(shortcut).toBeTypeOf("function");
@@ -175,10 +179,12 @@ it("retires a signed-out final-pane confirmation when the pane gets a sibling", 
 
 it("ends a signed-out running program from the row menu", async () => {
   render(<FirstRunGate />);
-  const root = within(await studio());
+  await studio();
   const busy = { ...existingTerminal, foreground: { name: "node" } };
   act(() => terminalListener?.({ terminals: [busy] }));
-  fireEvent.contextMenu(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
+  expandScope("This computer");
+  const row = terminalTab("Existing local terminal");
+  fireEvent.contextMenu(row);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
   const confirm = screen.getByRole("alertdialog", { name: "End Existing local terminal?" });
   expect(confirm).toHaveTextContent("node is still running.");
@@ -194,7 +200,7 @@ it("ends a signed-out running program from the row menu", async () => {
   fireEvent.click(within(confirm).getByRole("button", { name: "End" }));
   await waitFor(() => expect(confirm).not.toBeInTheDocument());
   expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "t7" });
-  expect(root.queryByRole("treeitem", { name: /^Existing local terminal/ })).toBeNull();
+  expect(row).not.toBeInTheDocument();
 });
 
 const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
@@ -202,6 +208,14 @@ const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers:
 
 function scopes() {
   return within(screen.getByRole("region", { name: "Sidebar scopes" }));
+}
+
+function expandScope(label: string) {
+  fireEvent.click(scopes().getByRole("button", { name: `Expand ${label}`, exact: true }));
+}
+
+function terminalTab(label: string) {
+  return scopes().getByRole("button", { name: label, exact: true });
 }
 
 it("projects bounded native status timestamps without changing local or exact SSH row IDs", () => {
@@ -300,9 +314,13 @@ it("uses the verified local folder for the V1 terminal label without inventing a
   const projectScopes = within(scopes().getByRole("region", { name: "Projects" }));
   expect(projectScopes.queryByRole("button", { name: /tools/ })).toBeNull();
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  expect(sessions.queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
-  expect(sessions.getByRole("treeitem", { name: /^tools, zsh/ })).toBeVisible();
-  const remoteShell = sessions.getByRole("treeitem", { name: /^linux-fixture\/t7, bash/ });
+  expect(sessions.queryAllByRole("treeitem")).toHaveLength(0);
+  expandScope("This computer");
+  expandScope("linux-fixture");
+  expect(scopes().queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
+  expect(terminalTab("tools")).toHaveAttribute("title", "t7");
+  const remoteShell = terminalTab("Unnamed terminal");
+  expect(remoteShell).toHaveAttribute("title", "linux-fixture/t7");
   expect(remoteShell.querySelector('[data-status="working"]')).not.toBeNull();
   fireEvent.click(remoteShell);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
@@ -323,14 +341,20 @@ it("uses verified native space, tab and name facts without merging a matching SS
   ] }));
 
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  const localRow = sessions.getByRole("treeitem", { name: /^Owner build terminal, Previous build, bash/ });
-  expect(within(localRow).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  expect(sessions.queryByRole("treeitem", { name: /Owner build terminal|Previous build/ })).toBeNull();
+  expandScope("This computer");
+  expandScope("Build workspace");
+  expandScope("linux-fixture");
+  const localTab = terminalTab("Imported build tab");
+  expect(localTab).toHaveAttribute("title", "t7");
+  expect(terminalTab("Remote build turn")).toHaveAttribute("title", "linux-fixture/t7");
   const remoteRow = sessions.getByRole("treeitem", { name: /^Remote build turn, claude/ });
-  expect(remoteRow).not.toBe(localRow);
-  expect(remoteRow).toHaveAttribute("aria-level", localRow.getAttribute("aria-level"));
+  expect(sessions.getAllByRole("treeitem")).toEqual([remoteRow]);
   expect(within(remoteRow).getByRole("img", { name: "Claude Code" })).toBeVisible();
   expect(sessions.queryByText(/operator@/)).not.toBeInTheDocument();
-  expect(within(localRow).getByText("Previous build")).toBeVisible();
+  fireEvent.click(localTab);
+  expect(await screen.findByText("Terminal session local:t7")).toHaveAttribute("data-focused", "true");
+  expect(screen.getByRole("button", { name: "Find in Owner build terminal" })).toBeVisible();
   fireEvent.click(remoteRow);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
   expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
@@ -342,10 +366,11 @@ it("uses the same meaningful Herdr tab name in Workspace and the pane when the t
   act(() => terminalListener?.({ terminals: [{
     ...existingTerminal, terminalName: "Terminal", tab: { id: "release-tab", name: "Release prep" }, agentSessionTitle: "Old release topic",
   }] }));
-  const row = screen.getByRole("treeitem", { name: /^Release prep/ });
+  expandScope("This computer");
+  const row = terminalTab("Release prep");
   fireEvent.click(row);
   expect(screen.getByRole("button", { name: "Find in Release prep" })).toBeVisible();
-  expect(screen.queryByRole("treeitem", { name: /^Old release topic/ })).toBeNull();
+  expect(scopes().queryByRole("button", { name: "Old release topic", exact: true })).toBeNull();
 });
 
 it("shows only the scoped current action of a live signed-out SSH terminal", async () => {
@@ -359,13 +384,15 @@ it("shows only the scoped current action of a live signed-out SSH terminal", asy
     currentAction: { text: "Running license checks", state: "working", source: "program-report" },
   };
   act(() => terminalListener?.({ terminals: [remote] }));
-  const row = () => screen.getByRole("treeitem", { name: /^Review checkout/ });
-  expect(within(row()).getByText("Running license checks")).toBeVisible();
-  expect(within(row()).queryByText("Previous status line")).toBeNull();
+  const row = screen.getByRole("treeitem", { name: /^Review checkout/ });
+  expect(within(row).getByText("Running license checks")).toBeVisible();
+  expect(within(row).queryByText("Previous status line")).toBeNull();
   act(() => terminalListener?.({ terminals: [{ ...remote, foreground: null, currentAction: undefined }] }));
-  expect(within(row()).queryByText("Running license checks")).toBeNull();
-  expect(within(row()).queryByText("Previous status line")).toBeNull();
-  fireEvent.click(row());
+  expect(row).not.toBeInTheDocument();
+  expect(screen.queryByText("Running license checks")).toBeNull();
+  expect(screen.queryByText("Previous status line")).toBeNull();
+  expandScope("linux-fixture");
+  fireEvent.click(terminalTab("Review checkout"));
   expect(await screen.findByText("Terminal session local:linux-fixture/t27")).toBeVisible();
 });
 
@@ -375,17 +402,23 @@ it("keeps a disconnected SSH terminal on shell until a fresh foreground observat
   await status(2);
   const remote = { ...terminal("linux-fixture/t7", "Build shell"), agent: "codex" as const, program: "codex" };
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  const row = () => sessions.getByRole("treeitem", { name: /^Build shell/ });
+  const row = () => sessions.queryByRole("treeitem", { name: /^Build shell/ });
   act(() => terminalListener?.({ terminals: [remote] }));
-  expect(within(row()).getByRole("img", { name: "Codex" })).toBeVisible();
+  expect(row()).toBeNull();
+  expandScope("linux-fixture");
+  const upperTab = terminalTab("Build shell");
+  expect(upperTab).toHaveAttribute("title", "linux-fixture/t7");
   act(() => terminalListener?.({ terminals: [{ ...remote, foreground: null }] }));
-  expect(within(row()).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
-  expect(row()).not.toHaveAccessibleName(/codex/i);
+  expect(row()).toBeNull();
+  expect(terminalTab("Build shell")).toBe(upperTab);
   act(() => terminalListener?.({ terminals: [{ ...remote, foreground: { name: "bash" } }] }));
-  expect(row()).toHaveAccessibleName(/bash/i);
-  expect(within(row()).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  expect(row()).toBeNull();
   act(() => terminalListener?.({ terminals: [{ ...remote, foreground: { name: "codex", agent: "codex" } }] }));
-  expect(within(row()).getByRole("img", { name: "Codex" })).toBeVisible();
+  const agent = sessions.getByRole("treeitem", { name: /^Build shell/ });
+  expect(within(agent).getByRole("img", { name: "Codex" })).toBeVisible();
+  act(() => terminalListener?.({ terminals: [{ ...remote, foreground: null }] }));
+  expect(agent).not.toBeInTheDocument();
+  expect(terminalTab("Build shell")).toBe(upperTab);
 });
 
 it("selects a native V1 computer scope without opening work and then reopens an exact SSH row", async () => {
@@ -393,22 +426,32 @@ it("selects a native V1 computer scope without opening work and then reopens an 
   render(<FirstRunGate />);
   const app = within(await studio());
   await status(2);
-  act(() => terminalListener?.({ terminals: [existingTerminal, terminal("linux-fixture/t7", "Remote V1 shell")] }));
-  expect(app.getByRole("treeitem", { name: /^Existing local terminal/ })).toBeVisible();
-  expect(app.getByRole("treeitem", { name: /^Remote V1 shell/ })).toBeVisible();
+  act(() => terminalListener?.({ terminals: [
+    existingTerminal, terminal("linux-fixture/t7", "Remote V1 shell"),
+    { ...terminal("t8", "Local agent"), foreground: { name: "pi", agent: "pi" } },
+    { ...terminal("linux-fixture/t8", "Remote agent"), foreground: { name: "codex", agent: "codex" } },
+  ] }));
+  const agents = within(app.getByRole("tree", { name: "Sessions" }));
+  expect(agents.getByRole("treeitem", { name: /^Local agent/ })).toBeVisible();
+  expect(agents.getByRole("treeitem", { name: /^Remote agent/ })).toBeVisible();
+  expect(agents.queryByRole("treeitem", { name: /^Existing local terminal|^Remote V1 shell/ })).toBeNull();
 
   const scope = scopes().getByRole("button", { name: "linux-fixture", exact: true });
   fireEvent.click(scope);
-  expect(app.queryByRole("treeitem", { name: /^Existing local terminal/ })).toBeNull();
+  expect(scope).toHaveAttribute("aria-pressed", "true");
+  expect(agents.queryByRole("treeitem", { name: /^Local agent/ })).toBeNull();
+  expect(agents.getByRole("treeitem", { name: /^Remote agent/ })).toBeVisible();
   expect(app.queryByText(/^Terminal session /)).toBeNull();
   expect(app.getAllByRole("separator").some((separator) => separator.getAttribute("aria-orientation") === "horizontal")).toBe(true);
-  const row = app.getByRole("treeitem", { name: /^Remote V1 shell/ });
+  expandScope("linux-fixture");
+  const row = terminalTab("Remote V1 shell");
+  expect(row).toHaveAttribute("title", "linux-fixture/t7");
   fireEvent.click(row);
   expect(await app.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
   fireEvent.click(scopes().getByRole("button", { name: "All", exact: true }));
-  expect(app.getByRole("treeitem", { name: /^Existing local terminal/ })).toBeVisible();
+  expect(agents.getByRole("treeitem", { name: /^Local agent/ })).toBeVisible();
   const pane = app.getByText("Terminal session local:linux-fixture/t7");
-  fireEvent.click(app.getByRole("treeitem", { name: /^Remote V1 shell/ }));
+  fireEvent.click(row);
   expect(app.getByText("Terminal session local:linux-fixture/t7")).toBe(pane);
   expect(app.getAllByRole("tab", { name: /Remote V1 shell/ })).toHaveLength(1);
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
@@ -461,39 +504,44 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
   await status(2);
   const now = Date.now();
   act(() => terminalListener?.({ terminals: [
-    { ...existingTerminal, program: "zsh" },
-    { ...terminal("t8", "Local worker"), parent: "t7", agent: "pi", status: null },
-    { ...terminal("linux-fixture/t7", "SSH agent"), agent: "codex", status: "working", statusAt: now, turn: 1 },
-    { ...terminal("linux-fixture/t8", "SSH worker"), parent: "linux-fixture/t7", program: "bun" },
-    { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
+    { ...existingTerminal, foreground: { name: "zsh" } },
+    { ...terminal("t8", "Local worker"), parent: "t7", foreground: { name: "pi", agent: "pi" }, status: null },
+    { ...terminal("linux-fixture/t7", "SSH agent"), foreground: { name: "codex", agent: "codex" }, status: "working", statusAt: now, turn: 1 },
+    { ...terminal("linux-fixture/t8", "SSH worker"), parent: "linux-fixture/t7", foreground: { name: "claude", agent: "claude" } },
+    { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", foreground: { name: "bash" } },
+    { ...terminal("linux-fixture/t10", "Separate SSH agent"), parent: "t7", foreground: { name: "pi", agent: "pi" } },
   ] }));
 
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh, on This computer, Idle" });
-  expect(within(local).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  expect(sessions.queryByRole("treeitem", { name: /^Existing local terminal/ })).toBeNull();
   const localWorker = sessions.getByRole("treeitem", { name: /^Local worker/ });
-  expect(Number(localWorker.getAttribute("aria-level"))).toBe(Number(local.getAttribute("aria-level")) + 1);
+  expect(localWorker).toHaveAttribute("aria-level", "1");
   expect(within(localWorker).getByRole("img", { name: "Pi", exact: true })).toBeVisible();
   const ssh = scopes().getByRole("button", { name: "linux-fixture", exact: true });
   fireEvent.click(ssh);
   expect(ssh).toHaveAttribute("aria-pressed", "true");
-  expect(local).not.toBeInTheDocument();
+  expect(localWorker).not.toBeInTheDocument();
 
   const parent = sessions.getByRole("treeitem", { name: /^SSH agent, codex/ });
-  const child = sessions.getByRole("treeitem", { name: /^SSH worker, bun/ });
-  const shell = sessions.getByRole("treeitem", { name: /^SSH shell, bash/ });
+  const child = sessions.getByRole("treeitem", { name: /^SSH worker, claude/ });
+  const separate = sessions.getByRole("treeitem", { name: /^Separate SSH agent, pi/ });
+  expect(sessions.queryByRole("treeitem", { name: /^SSH shell/ })).toBeNull();
+  expandScope("linux-fixture");
+  const shell = terminalTab("SSH shell");
+  expect(shell).toHaveAttribute("title", "linux-fixture/t9");
   expect(within(parent).getByRole("img", { name: "Codex", exact: true })).toBeVisible();
   expect(parent.querySelector('[data-status="working"]')).not.toBeNull();
   expect(Number(child.getAttribute("aria-level"))).toBe(Number(parent.getAttribute("aria-level")) + 1);
-  expect(shell).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
+  expect(separate).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
 
   fireEvent.click(child);
   const pane = await screen.findByText("Terminal session local:linux-fixture/t8");
   const tab = screen.getByRole("tab", { name: /SSH worker/ });
   expect(child).toHaveAttribute("aria-selected", "true");
   expect(tab).toHaveAttribute("aria-selected", "true");
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^SSH shell, bash/ }));
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^SSH worker, bun/ }));
+  fireEvent.click(shell);
+  expect(await screen.findByText("Terminal session local:linux-fixture/t9")).toHaveAttribute("data-focused", "true");
+  fireEvent.click(child);
   expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(pane);
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(pane).toHaveAttribute("data-focused", "true");
@@ -535,8 +583,9 @@ async function openSignedOutSshSplit() {
   render(<FirstRunGate />);
   await status(2);
   act(() => terminalListener?.({ terminals: [existingTerminal, origin] }));
-  const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build shell/ }));
+  expandScope("linux-fixture");
+  expandScope("Build workspace");
+  fireEvent.click(terminalTab("Build shell"));
   const source = await screen.findByText("Terminal session local:linux-fixture/t7");
   const tabs = within(screen.getByRole("tablist", { name: "Open terminals" }));
   expect(tabs.getByRole("tab", { name: /Build shell/ })).toHaveAttribute("aria-selected", "true");
@@ -548,14 +597,14 @@ async function openSignedOutSshSplit() {
   const split = await screen.findByText("Terminal session local:linux-fixture/t8");
   expect(split).toHaveAttribute("data-focused", "true");
   expect(tabs.getAllByRole("tab")).toHaveLength(1);
-  return { sessions, tabs, source, split };
+  return { tabs, source, split };
 }
 
 it("keeps a signed-out SSH split in its verified space and reopens its existing pane by address", async () => {
-  const { sessions, tabs, source, split } = await openSignedOutSshSplit();
+  const { tabs, source, split } = await openSignedOutSshSplit();
   fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
   expect(source).toHaveAttribute("data-focused", "true");
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build helper/ }));
+  fireEvent.click(terminalTab("Build helper"));
   expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(split);
   expect(split).toHaveAttribute("data-focused", "true");
   expect(tabs.getAllByRole("tab")).toHaveLength(1);
@@ -563,14 +612,14 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
 });
 
 it("reattaches a hidden signed-out SSH origin in the same split tab", async () => {
-  const { sessions, tabs, source, split } = await openSignedOutSshSplit();
+  const { tabs, source, split } = await openSignedOutSshSplit();
   fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
   const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
   expect(shortcut).toBeTypeOf("function");
   act(() => shortcut({ id: "tabs.close", phase: "down" }));
   expect(source).not.toBeInTheDocument();
   expect(split).toBeVisible();
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build shell/ }));
+  fireEvent.click(terminalTab("Build shell"));
   const reopened = await screen.findByText("Terminal session local:linux-fixture/t7");
   expect(reopened).toHaveAttribute("data-focused", "true");
   expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(split);
@@ -579,11 +628,11 @@ it("reattaches a hidden signed-out SSH origin in the same split tab", async () =
 });
 
 it("keeps a signed-out SSH sibling mounted when the original address leaves inventory", async () => {
-  const { sessions, tabs, split } = await openSignedOutSshSplit();
+  const { tabs, split } = await openSignedOutSshSplit();
   act(() => terminalListener?.({ terminals: [existingTerminal, createdTerminal] }));
   expect(split).toBeVisible();
   expect(tabs.getByRole("tab", { name: /Build helper/ })).toHaveAttribute("aria-selected", "true");
-  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build helper/ }));
+  fireEvent.click(terminalTab("Build helper"));
   expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(split);
   expect(split).toHaveAttribute("data-focused", "true");
 });
