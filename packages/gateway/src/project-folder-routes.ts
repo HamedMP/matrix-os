@@ -2,8 +2,9 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod/v4";
-import { ProjectFolderTargetPathSchema } from "@matrix-os/contracts";
-import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY } from "./request-principal.js";
+import { CHAT_EXPECTED_TARGET_HEADER, ProjectFolderTargetPathSchema, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { processRuntimeIdentity } from "./chat/expected-target.js";
+import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, getOptionalRequestPrincipal, isInteractiveOwnerPrincipal } from "./request-principal.js";
 import type { createProjectFolders } from "./project-folders.js";
 import type { createProjectManager } from "./project-manager.js";
 import type { OwnerScope } from "./state-ops.js";
@@ -69,6 +70,27 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     const parsed = Target.safeParse(await readJson(c));
     if (!parsed.success) return error(c, 400, "invalid_request", "Folder reference is invalid");
     const result = await options.manager.ensureFolderProject({ ...parsed.data, ownerScope });
+    if (!result.ok) return c.json({ error: result.error }, result.status);
+    return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
+  }));
+
+  app.post("/api/projects/folder-open", limit, c => ownerRequest(c, async ownerScope => {
+    const principal = getOptionalRequestPrincipal(c);
+    if (!principal || options.runtimeOwnerId !== principal.userId || ownerScope.type !== "user" ||
+        ownerScope.id !== principal.userId || !isInteractiveOwnerPrincipal(c, principal)) {
+      return error(c, 403, "forbidden", "Only the computer owner can open this folder as a project");
+    }
+    const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
+    if (expected.status !== "present") return error(c, 400, "invalid_request", "The computer target is required");
+    const actual = processRuntimeIdentity();
+    if (!actual.machineId) return error(c, 503, "unavailable", "The computer identity is unavailable");
+    const { ownerId, machineId, runtimeSlot } = expected.target;
+    if (ownerId !== ownerScope.id || machineId !== actual.machineId || runtimeSlot !== actual.runtimeSlot) {
+      return error(c, 409, "target_changed", "This computer changed. Reopen the folder and try again");
+    }
+    const parsed = Target.safeParse(await readJson(c));
+    if (!parsed.success) return error(c, 400, "invalid_request", "Folder reference is invalid");
+    const result = await options.manager.ensureFolderProject({ ...parsed.data, ownerScope, requireExactPath: true });
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
   }));

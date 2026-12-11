@@ -228,10 +228,11 @@ export function createFolderProjectMetadata(options: {
       }) ?? unavailable;
     },
 
-    async ensureFolderProject(input: FolderInput) {
+    async ensureFolderProject(input: FolderInput & { requireExactPath?: boolean }) {
       const folder = await canonicalProjectFolder(options.homePath, input.path);
       if (!folder || folder.path === "projects" || folder.path === "worktrees" ||
           folder.path.startsWith("worktrees/") || await options.isManagedContainer(folder.directory)) return invalid;
+      if (input.requireExactPath && folder.path !== input.path) return conflict;
       return await withIndex(folder, input.ownerScope, async (index, remember) => {
         const current = await canonicalProjectFolder(options.homePath, folder.path);
         if (!current || current.directory !== folder.directory) return invalid;

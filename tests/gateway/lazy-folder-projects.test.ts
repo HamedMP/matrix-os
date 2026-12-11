@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
 import { Hono } from "hono";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
@@ -17,7 +18,7 @@ import { ProjectTaskCommentRepository } from "../../packages/gateway/src/project
 import { ProjectTaskRepository } from "../../packages/gateway/src/project-tasks/repository.js";
 import { createProjectTaskRoutes } from "../../packages/gateway/src/project-tasks/routes.js";
 import { ProjectTaskService } from "../../packages/gateway/src/project-tasks/service.js";
-import { markDelegatedRunPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { markAuthContextReady, markDelegatedRunPrincipal, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { createProjectRegistry } from "../../packages/gateway/src/project-registry.js";
 import { createProjectManager } from "../../packages/gateway/src/project-manager.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
@@ -169,6 +170,51 @@ describe("folder-first projects", () => {
     expect(await (await read()).json()).toEqual({
       ...first, hasMetadata: true, tabs: ["files", "chats", "agents", "terminals", "board"],
     });
+  });
+
+  it("publishes an accepted existing folder only on its exact owner computer", async () => {
+    await mkdir(join(homePath, "work", "sample"), { recursive: true });
+    await symlink(join(homePath, "work", "sample"), join(homePath, "alias"), "dir");
+    const engine = await createTestPGlite();
+    const db = new Kysely({ dialect: engine.dialect });
+    onTestFinished(() => db.destroy());
+    const projectManager = createProjectManager({ homePath, runtimeSlot: "laptop", ownerDatabase: () => db });
+    const routes = createWorkspaceRoutes({ homePath, projectManager, folderRuntimeOwnerId: ownerScope.id });
+    const app = new Hono().use("*", (context, next) => {
+      markAuthContextReady(context);
+      if (context.req.header("x-verified-owner") === "yes") setPlatformVerifiedPrincipal(context, ownerScope.id);
+      return next();
+    }).route("/", routes);
+    vi.stubEnv("MATRIX_USER_ID", ownerScope.id);
+    vi.stubEnv("MATRIX_MACHINE_ID", "machine_fixture");
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", "laptop");
+    onTestFinished(() => vi.unstubAllEnvs());
+    const here = { ownerId: ownerScope.id, machineId: "machine_fixture", runtimeSlot: "laptop" };
+    const open = (path: string, target: typeof here | null, verified = true) => app.request("/api/projects/folder-open", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(verified ? { "x-verified-owner": "yes" } : {}),
+        ...(target ? { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) } : {}),
+      },
+      body: JSON.stringify({ path }),
+    });
+
+    expect((await open("work/sample", { ...here, runtimeSlot: "primary" })).status).toBe(409);
+    expect((await open("work/sample", { ...here, machineId: "machine_replaced" })).status).toBe(409);
+    expect((await open("work/sample", here, false)).status).toBe(403);
+    expect((await open("work/sample", null)).status).toBe(400);
+    expect((await open("alias", here)).status).toBe(409);
+    expect((await projectManager.listManagedProjects({ ownerScope })).projects).toHaveLength(0);
+
+    const replies = await Promise.all([open("work/sample", here), open("work/sample", here)]);
+    expect(replies.map((reply) => reply.status)).toEqual([200, 200]);
+    const [first, second] = await Promise.all(replies.map((reply) => reply.json()));
+    expect(first).toEqual({ path: "work/sample", projectSlug: expect.any(String), projectId: expect.stringMatching(/^proj_/) });
+    expect(second).toEqual(first);
+    const inventory = await app.request("/api/workspace/projects", { headers: { "x-verified-owner": "yes" } });
+    expect(inventory.status).toBe(200);
+    expect(await inventory.json()).toMatchObject({ projects: [{ id: first.projectId, localPath: join(homePath, "work/sample") }] });
   });
 
   it("binds first Chat, terminal and agent actions to their folder project IDs", async () => {
