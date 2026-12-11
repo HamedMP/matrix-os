@@ -1,15 +1,21 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { z } from "zod/v4";
 import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBinding } from "@matrix-os/ui/computers";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "../../../../shared/request-session";
-import { buildGatewayUrl } from "../../lib/api";
+import { buildGatewayUrl, type ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useStudioTarget } from "../studio/studio-actions";
 
 const RuntimeInfo = z.object({ runtime: z.object({ machineId: z.string().min(1).max(200), runtimeSlot: MatrixComputerRuntimeSlotSchema }) });
 // Settings caches snapshots across provider remounts in this renderer.
 let generation = 0;
+
+export interface DesktopHostedComputerBinding extends ComputerBinding {
+  readonly kind: "hosted";
+  readonly authGeneration: number;
+  readonly chatApi: ApiClient;
+}
 
 export function DesktopComputerBindingProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   const [store] = useState(() => createComputerBindingStore({ status: "unbound", computerId: "", reason: "signed_out" }));
@@ -53,8 +59,10 @@ export function DesktopComputerBindingProvider({ enabled, children }: { enabled:
           init.signal.throwIfAborted();
           return response;
         } });
-        store.set({ status: "bound", binding: { kind: "hosted", computerId, target, request,
-          generation: ++generation, signal: lifetime.signal } });
+        const binding: DesktopHostedComputerBinding = { kind: "hosted", computerId, target, request,
+          generation: ++generation, signal: lifetime.signal, authGeneration,
+          chatApi: api.forSession(session, { target, signal: lifetime.signal }) };
+        store.set({ status: "bound", binding });
       } catch (error) {
         if (lifetime.signal.aborted) return;
         console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");

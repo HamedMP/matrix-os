@@ -12,6 +12,7 @@ import EmbedHost from "../embeds/EmbedHost";
 import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import FilesWorkspace from "../files/FilesWorkspace";
 import WorkTab from "../work/WorkTab";
+import { StudioBoundChatTab } from "../chat/StudioBoundChatTab";
 import BrowserTab from "../browser/Ws9NativeBrowser";
 import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
@@ -93,6 +94,7 @@ export function TabPane({
         sharedScopeId={tab.sharedScopeId}
       />;
     case "chat":
+      if (tab.studioRef?.kind === "chat") return <StudioBoundChatTab chat={tab.studioRef} tabId={tab.id} title={tab.chatTitle ?? tab.title} active={active} visible={visible} />;
       return <WorkTab tabId={tab.id} route="chat" active={active} visible={visible} initialChatId={tab.chatId} initialChatView={tab.chatView} initialChatTitle={tab.chatTitle} sharedScopeId={tab.sharedScopeId} />;
     case "terminals":
       return <TerminalsTab active={active} visible={visible} visualScale={visualScale} studioTabId={inStudio ? tab.id : undefined} />;
