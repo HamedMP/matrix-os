@@ -15,11 +15,28 @@ export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   builtinRefs.setState((current) => [...current.filter((entry) => entry.path !== ref.path).slice(1 - MAX_REMEMBERED_REFS), ref], true);
 }
 
+const SPACE_PATH = "__space__";
+const OWNER_SPACE_TOKEN = /^user-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{16}$/;
+
+export function webBuiltinWindowPath(ref: BuiltinRef): string {
+  const token = ref.path === SPACE_PATH ? ref.params?.space : undefined;
+  return token && OWNER_SPACE_TOKEN.test(token) ? `${SPACE_PATH}:${token}` : ref.path;
+}
+
+export function webOwnerSpaceWindowRef(path: string, computerId: string): BuiltinRef | null {
+  const prefix = `${SPACE_PATH}:`;
+  if (!path.startsWith(prefix)) return null;
+  const token = path.slice(prefix.length);
+  return OWNER_SPACE_TOKEN.test(token) ? { kind: "builtin", computerId, path: SPACE_PATH, params: { space: token } } : null;
+}
+
 /**
  * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
  * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
  */
 function resolveWebWindowRef(path: string, computerId: string, builtin?: BuiltinRef): StudioTabRef | null {
+  const ownerSpace = webOwnerSpaceWindowRef(path, computerId);
+  if (ownerSpace) return ownerSpace;
   const shared = parseStudioSharedPath(path);
   if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;

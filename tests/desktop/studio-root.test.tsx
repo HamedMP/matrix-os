@@ -39,7 +39,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (tab.studioRef && isStudioQueuePageRef(tab.studioRef)) return <StudioQueuePageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
-      return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
+      return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} active={active} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
     }
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} />
       {/* The real Settings header draws its × from this handler (SettingsPageArea onClose, shared with Web). */}
@@ -1363,6 +1363,304 @@ describe("Electron Studio root", () => {
       useTerminalAgentEvents.setState(previousEvents);
       useConnection.setState(previousConnection);
     }
+  });
+
+  it("loads the owner Spaces controller with a credential session scoped to each accepted runtime", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const post = vi.fn(async () => ({ ok: true, result: { spaces: [] } }));
+    const forSession = vi.fn(() => ({ post }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    useConnection.setState({
+      status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary",
+      platformHost: api.baseUrl, api: api as never,
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/studio.spaces.list", {}, expect.objectContaining({ signal: expect.any(AbortSignal) })));
+      expect(forSession).toHaveBeenCalledWith({ authGeneration: 7, runtimeSlot: "primary" });
+      view.rerender(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(post).toHaveBeenCalledTimes(1);
+      act(() => useConnection.setState({ authGeneration: 8, runtimeSlot: "owned-7" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(forSession).toHaveBeenLastCalledWith({ authGeneration: 8, runtimeSlot: "owned-7" });
+      const firstSignal = (post.mock.calls[0] as unknown as [string, unknown, { signal: AbortSignal }])[2].signal;
+      expect(firstSignal.aborted).toBe(true);
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
+      expect(post).toHaveBeenCalledTimes(2);
+    } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
+  it("shows owner Spaces from the current session and ignores Main's late list after selecting Laptop", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const row = (name: string, id: string) => ({
+      id, name, revision: 1, color: null, placement: { kind: "all" }, linkedProject: null, pinned: true,
+      source: { kind: "created" }, updatedAt: new Date().toISOString(),
+    });
+    let finishMain!: (value: unknown) => void;
+    const main = vi.fn(() => new Promise<unknown>((resolve) => { finishMain = resolve; }));
+    const laptop = vi.fn(async () => ({ ok: true, result: { spaces: [row("Laptop persisted space", "3ca47c83-b717-440e-ad18-8b26a66b92c8")] } }));
+    const forSession = vi.fn(({ runtimeSlot }: { runtimeSlot: string }) => ({ post: runtimeSlot === "primary" ? main : laptop }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    useConnection.setState({
+      status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary",
+      platformHost: api.baseUrl, api: api as never,
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(main).toHaveBeenCalledOnce());
+      act(() => useConnection.setState({ authGeneration: 8, runtimeSlot: "owned-7" }));
+      expect(await screen.findAllByText("Laptop persisted space")).not.toHaveLength(0);
+      await act(async () => finishMain({ ok: true, result: { spaces: [row("Old Main space", "bf3948f5-cc16-4323-9ded-1621e0562ad5")] } }));
+      expect(screen.queryByText("Old Main space")).toBeNull();
+      expect(screen.getAllByText("Laptop persisted space")).not.toHaveLength(0);
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
+      expect(screen.queryByText("Laptop persisted space")).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
+  it.each(["local", "ssh", "relinked", "unavailable"] as const)("restores the owner Space with current folder actions (%s)", async (scenario) => {
+    const sshHost = scenario === "ssh" ? "fixture-ci" : null;
+    const { toast } = await import("sonner");
+    const messages = vi.spyOn(toast, "error");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const previous = useConnection.getState();
+    const previousSessions = useShellSessions.getState();
+    const deviceId = "a292d9bf-0963-4803-9520-c1946df6ec64";
+    const id = "3ca47c83-b717-440e-ad18-8b26a66b92c8";
+    const path = sshHost ? "/srv/work/linked-repo" : "/home/desktop/work/linked-repo";
+    const computer = { kind: "native", deviceId, sshHost };
+    const linked = { id, name: "My persisted project space", revision: 1, color: null, placement: { kind: "all" },
+      linkedProject: { folder: { computer, path } }, pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    let reply!: (result: unknown) => void;
+    let reject!: (error: Error) => void;
+    let settleFolder: ((result: { path: string }) => void) | undefined;
+    let holdFolder = false;
+    let nextList = linked;
+    let lists = 0;
+    let failLaunch = scenario === "relinked";
+    const post = vi.fn(async (request: string) => {
+      if (request !== "/api/v1/studio.spaces.list") return {};
+      if (++lists > 1) return { ok: true, result: { spaces: [nextList] } };
+      return new Promise<unknown>((resolve, refused) => { reply = resolve; reject = refused; });
+    });
+    const forSession = vi.fn(() => ({ post }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    vi.mocked(invoke).mockImplementation(async (method) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [] } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [
+        { name: "fixture-ci", target: "operator@fixture.invalid", state: "connected", temporary: false },
+      ] } as never;
+      if (method === "deeplink:resolve-open-folder") {
+        if (holdFolder) return await new Promise((resolve) => { settleFolder = resolve; });
+        return { path: nextList.linkedProject.folder.path.replace("/home/desktop/", "") } as never;
+      }
+      if (method === "local-terminal:create") return (failLaunch ? { status: "unavailable" } : { status: "ready", id: "t8" }) as never;
+      return { value: null } as never;
+    });
+    const invokeCount = vi.mocked(invoke).mock.calls.length;
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary", platformHost: api.baseUrl, api: api as never });
+    useShellSessions.setState({ authoritativeRevision: 1 });
+    const spaceTabId = useTabs.getState().openTab({ kind: "studio", title: linked.name, studioRef: {
+      kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${id}`) },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect(screen.queryByText("This space is gone")).toBeNull();
+      expect(screen.getByRole("status", { name: "Loading space" })).toBeVisible();
+      if (scenario === "unavailable") {
+        await act(async () => reject(new Error("unavailable")));
+        expect(screen.queryByText("This space is gone")).toBeNull();
+        expect(await screen.findByRole("heading", { name: "Couldn't load space" })).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      } else {
+        await act(async () => reply({ ok: true, result: { spaces: [linked] } }));
+      }
+      const page = await screen.findByRole("heading", { name: linked.name });
+      const scopePage = within(page.closest(".st-scope-page")! as HTMLElement);
+      if (scenario === "unavailable") return;
+      if (scenario === "relinked") {
+        fireEvent.click(scopePage.getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(messages).toHaveBeenCalledWith(expect.stringContaining("Couldn't start"), expect.anything()));
+        const last = messages.mock.lastCall?.[1]?.action;
+        expect(last && typeof last === "object" && "onClick" in last).toBe(true);
+        holdFolder = true;
+        fireEvent.click(scopePage.getByRole("button", { name: "Open project linked-repo" }));
+        await waitFor(() => expect(settleFolder).toBeDefined());
+        nextList = { ...linked, revision: 2, linkedProject: { folder: { computer, path: "/home/desktop/work/new-repo" } } };
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        await screen.findByRole("button", { name: "Open project new-repo" });
+        await act(async () => { settleFolder?.({ path: "work/linked-repo" }); });
+        expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.params?.path === "work/linked-repo")).toBe(false);
+        const createsBeforeRetry = vi.mocked(invoke).mock.calls.filter(([method]) => method === "local-terminal:create").length;
+        if (last && typeof last === "object" && "onClick" in last) await act(async () => { last.onClick(new MouseEvent("click")); });
+        expect(vi.mocked(invoke).mock.calls.filter(([method]) => method === "local-terminal:create")).toHaveLength(createsBeforeRetry);
+        holdFolder = false;
+        failLaunch = false;
+        const currentPage = screen.getByRole("heading", { name: linked.name }).closest(".st-scope-page")!;
+        fireEvent.click(within(currentPage as HTMLElement).getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, folder: "work/new-repo" }));
+        return;
+      }
+      if (sshHost) {
+        expect(scopePage.queryByRole("button", { name: "Open project linked-repo" })).toBeNull();
+        expect(scopePage.queryByRole("button", { name: "New terminal" })).toBeNull();
+      } else {
+        fireEvent.click(await scopePage.findByRole("button", { name: "Open project linked-repo" }));
+        await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin"
+          && tab.studioRef.computerId === "local" && tab.studioRef.params?.path === "work/linked-repo")).toBe(true));
+        expect(await screen.findByRole("heading", { level: 1, name: "linked-repo" })).toBeVisible();
+        act(() => activateStudioTab(spaceTabId));
+        const restoredPage = await screen.findByRole("heading", { name: linked.name });
+        fireEvent.click(within(restoredPage.closest(".st-scope-page")! as HTMLElement).getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "local:t8")).toBe(true));
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t8");
+        expect(invoke).toHaveBeenCalledWith("deeplink:resolve-open-folder", { path });
+        expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, folder: "work/linked-repo" });
+      }
+      if (sshHost) expect(vi.mocked(invoke).mock.calls.slice(invokeCount).filter(([method]) =>
+        method === "deeplink:resolve-open-folder" || method === "local-terminal:create")).toEqual([]);
+    } finally {
+      view.unmount(); unbind(); useConnection.setState(previous); useShellSessions.setState(previousSessions);
+      messages.mockRestore();
+      vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+    }
+  });
+
+  it("joins the same launch repo on Laptop without using an unrelated checkout or stale incarnation", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    const { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } = await import("@matrix-os/ui/terminal-agents");
+    const { studioScopeToken } = await import("@matrix-os/ui/studio");
+    const previous = useConnection.getState();
+    const previousSessions = useShellSessions.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const runtimeSlot = "owned-12345678";
+    const repoKey = "github.com/matrix-org/project";
+    const incarnation = `ti_${"a".repeat(32)}`;
+    const workspaceId = `tws_${"c".repeat(32)}`;
+    const rows = [
+      { name: "Laptop canonical checkout", launchRepoKey: repoKey, path: "work/laptop/project", eventIncarnation: incarnation },
+      { name: "Unrelated same-name checkout", launchRepoKey: "github.com/other-org/project", path: "scratch/project", eventIncarnation: incarnation },
+      { name: "Previously launched pane", launchRepoKey: repoKey, path: "work/old/project", eventIncarnation: `ti_${"b".repeat(32)}` },
+    ].map((row, i) => ({ ...row, ref: { workspaceId, tabId: `tt_${String(i + 1).repeat(32)}` } }));
+    const events = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: rows.map((row) => ({
+      ref: row.ref, name: row.name, cwd: row.path, state: "live", sidebar: {
+        incarnation: row.eventIncarnation, workspaceTab: { ...row.ref, tabName: row.name }, launchRepoKey: row.launchRepoKey,
+      },
+    })) });
+    const linked = { id: "3ca47c83-b717-440e-ad18-8b26a66b92c8", name: "Cross-runtime checkout space", revision: 1, color: null,
+      placement: { kind: "all" }, linkedProject: { folder: { computer: { kind: "runtime", runtimeSlot: "primary" }, path: "projects/main/project" }, repoKey },
+      pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const get = vi.fn(async () => ({}));
+    const post = vi.fn(async (path: string) => path === "/api/v1/studio.spaces.list" ? { ok: true, result: { spaces: [linked] } }
+      : { ok: true, result: { memberships: [] } });
+    const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession: () => ({ get, post }) };
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot, platformHost: api.baseUrl, api: api as never });
+    expect(events.tabs[`${rows[0]!.ref.workspaceId}:${rows[0]!.ref.tabId}`]?.sidebar?.launchRepoKey).toBe(repoKey);
+    useShellSessions.setState({ authoritativeRevision: 1, load: vi.fn(async () => undefined), sessions: rows.map(({ ref, path: cwd, name: subtitle }) => ({
+      ...ref, name: `${ref.workspaceId}:${ref.tabId}`, cwd, subtitle, incarnation, revision: 1, workspaceRevision: 1, status: "active",
+    })) });
+    useTerminalAgentEvents.setState({ ...events, runtimeSlot: "primary" });
+    useTabs.getState().openTab({ kind: "studio", title: linked.name, studioRef: {
+      kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${linked.id}`) },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await screen.findByRole("heading", { name: linked.name });
+      expect(screen.queryByRole("list", { name: `Items in ${linked.name}` })).toBeNull();
+      act(() => useTerminalAgentEvents.setState({ ...events, runtimeSlot }));
+      const items = await screen.findByRole("list", { name: `Items in ${linked.name}` });
+      expect(within(items).getByText(rows[0]!.name)).toBeVisible();
+      expect(within(items).queryByText(rows[1]!.name)).toBeNull();
+      expect(within(items).queryByText(rows[2]!.name)).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
+  });
+
+  it("creates from the mounted Space page on the selected Electron runtime and cancels without a write", async () => {
+    const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
+    const { openStudioSpacePage, registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const runtimeSlot = "owned-7";
+    const computer = { kind: "runtime", runtimeSlot };
+    const parent = "projects/linked";
+    const source = StudioSpaceSchema.parse({
+      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Release planning",
+      placement: { kind: "computer", computer }, linkedProject: { folder: { computer, path: parent } },
+      color: null, pinned: false, source: { kind: "created" }, updatedAt: "2026-12-11T12:00:00Z",
+    });
+    const created = StudioSpaceSchema.parse({ ...source, id: "f3f53f4f-79a1-4a2f-9f06-2c6bb1d45a15", name: "Next milestone" });
+    const auth = { authGeneration: 7, runtimeSlot };
+    const post = vi.fn(async (path: string, _input: unknown, _options?: { signal: AbortSignal }) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [source] } };
+      if (path === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: [] } };
+      if (path === "/api/v1/studio.spaces.create") return { ok: true, result: created };
+      if (path === "/api/projects/mkdir") return { path: parent + "/new-folder" };
+      throw new Error("Unrecognized fixture request");
+    });
+    const forSession = vi.fn((_session: typeof auth) => ({ post }));
+    const unboundPost = vi.fn(async (_path: string) => ({}));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: unboundPost,
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: unboundPost }), forSession };
+    const writes = () => post.mock.calls.filter(([path]) => path === "/api/v1/studio.spaces.create" || path === "/api/projects/mkdir");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    useConnection.setState({ ...auth, status: "signed-in", userId: "owner", api: api as never, platformHost: api.baseUrl });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const openSource = () => act(() => {
+      openStudioSpacePage({ spaceId: `user:${source.id}`, title: source.name });
+      activateStudioTab(useTabs.getState().activeTabId!);
+    });
+    const editor = async (label: string, name: string) => {
+      const trigger = await screen.findByRole("button", { name: `New ${label.toLowerCase()}` });
+      fireEvent.click(trigger);
+      const input = screen.getByRole("textbox", { name: `${label} name` });
+      fireEvent.change(input, { target: { value: name } });
+      return { input, trigger };
+    };
+    try {
+      openSource();
+      await screen.findByRole("heading", { name: source.name, level: 1 });
+      const cancelled = await editor("Folder", "discarded");
+      fireEvent.keyDown(cancelled.input, { key: "Escape" });
+      expect(cancelled.trigger).toHaveFocus();
+      expect(writes()).toEqual([]);
+      const folder = await editor("Folder", "new-folder");
+      fireEvent.keyDown(folder.input, { key: "Enter" });
+      await waitFor(() => {
+        const { tabs, activeTabId } = useTabs.getState();
+        expect(tabs.find(({ id }) => id === activeTabId)?.studioRef).toMatchObject({
+          kind: "builtin", computerId: `computer:${runtimeSlot}`, path: "__folder__", params: { path: parent + "/new-folder" },
+        });
+      });
+      openSource();
+      const space = await editor("Space", created.name);
+      fireEvent.keyDown(space.input, { key: "Enter" });
+      await screen.findByRole("heading", { name: created.name, level: 1 });
+      expect(writes()).toEqual([
+        ["/api/projects/mkdir", expect.objectContaining({ name: "new-folder", parent }), expect.objectContaining({ signal: expect.any(AbortSignal) })],
+        ["/api/v1/studio.spaces.create", expect.objectContaining({ name: created.name, placement: source.placement,
+          linkedProject: source.linkedProject }), expect.objectContaining({ signal: expect.any(AbortSignal) })],
+      ]);
+      const { tabs, activeTabId } = useTabs.getState();
+      expect(tabs.find(({ id }) => id === activeTabId)?.studioRef).toMatchObject({ params: { space: studioScopeToken(`user:${created.id}`) } });
+      expect(forSession).toHaveBeenCalledWith(auth);
+      expect(unboundPost.mock.calls.some(([path]) => path === "/api/projects/mkdir")).toBe(false);
+    } finally { view.unmount(); unbind(); useConnection.setState(previous); }
   });
 
   it("? opens the shortcut sheet outside inputs only", () => {

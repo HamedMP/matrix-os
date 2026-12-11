@@ -8,6 +8,7 @@ import { AccountOwnerIdSchema } from './owner-id.js';
 import { exportStudioRailOwner } from '../studio-rail/account-data.js';
 import { exportStudioUiOwner } from '../studio-ui/account-data.js';
 import { exportStudioAttentionOwner } from '../studio-attention/account-data.js';
+import { exportStudioSpacesOwner } from '../studio-spaces/account-data.js';
 import { exportComputerIdentitiesOwner, exportComputerNameThemeOwner } from '../computer-identities/account-data.js';
 
 const WAITLIST_PAGE_SIZE = 1000;
@@ -136,9 +137,10 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
     const studioRail = await exportStudioRailOwner(trx.executor as never, owner);
     const studioUi = await exportStudioUiOwner(trx.executor as never, owner);
     const studioAttention = await exportStudioAttentionOwner(trx.executor as never, owner);
+    const studioSpaces = await exportStudioSpacesOwner(trx.executor as never, owner);
     const computerIdentities = await exportComputerIdentitiesOwner(trx.executor as never, owner);
     const computerNameTheme = await exportComputerNameThemeOwner(trx.executor as never, owner);
-    return { version:3,studioRail,studioUi,studioAttention,computerIdentities,computerNameTheme,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+    return { version:3,studioRail,studioUi,studioAttention,studioSpaces,computerIdentities,computerNameTheme,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
       growth: {
         milestones, ...waitlistPage,
         referrals: { code: referral?.code ?? null, ...referralProgress },

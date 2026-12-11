@@ -56,6 +56,30 @@ describe("studioScopeToken", () => {
 });
 
 describe("buildSpacePageModel", () => {
+  it("uses a persisted owner space's exact linked folder and settings, even with no live items", () => {
+    const id = "4844a161-accc-4fb9-86fd-cc1029af3d9d";
+    const computer = { kind: "runtime" as const, runtimeSlot: "primary" };
+    const sources = { ...SOURCES, ownerSpaces: {
+      spaces: [{ id, revision: 3, name: "Release queue", color: "cyan" as const,
+        placement: { kind: "computer" as const, computer }, source: { kind: "created" as const },
+        linkedProject: { folder: { computer, path: "projects/release-worktree" } }, pinned: true,
+        updatedAt: new Date().toISOString() }],
+      computers: { [MAIN.id]: computer },
+    } };
+    expect(buildSpacePageModel(CONFIG, sources, `user:${id}`)).toMatchObject({
+      label: "Release queue", color: "cyan", facts: { items: 0, boundTo: "release-worktree" },
+      linkedProject: { name: "release-worktree", folder: { computerId: MAIN.id, path: "projects/release-worktree" } },
+      settings: { computers: MAIN.label, pinned: true, color: "cyan" },
+      intake: [{ id: "repo-rule" }, { id: "by-hand" }],
+    });
+    expect(buildSidebarModel(CONFIG, sources).rows).toContainEqual(expect.objectContaining({
+      type: "scope", scope: { kind: "space", id: `user:${id}` }, label: "Release queue",
+    }));
+    expect(buildSidebarModel(CONFIG, sources).rows).toContainEqual(expect.objectContaining({
+      type: "group", scope: { kind: "space", id: `user:${id}`, computerId: MAIN.id }, label: "Release queue",
+    }));
+  });
+
   it("lists the space's items under the Then by Status shelves, with chips at 2+ computers", () => {
     const model = buildSpacePageModel(CONFIG, SOURCES, "proj:matrix-os")!;
     expect(model).toMatchObject({ id: "proj:matrix-os", kind: "project", label: "matrix-os", facts: { items: 5, computers: 2, boundTo: "matrix-os" } });

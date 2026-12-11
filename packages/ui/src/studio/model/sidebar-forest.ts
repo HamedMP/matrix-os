@@ -33,7 +33,8 @@ export const SIDEBAR_MAX_PANES = 16;
 export const SIDEBAR_MAX_NESTING = 6;
 
 /** One WS-4 inventory node (agent or subagent), as the host adapters map it (`sidebarAgentsFromNodes`). */
-export interface SidebarAgentSource {
+export interface SidebarAgentSource extends Pick<TreeSession, "git"> {
+  spaceIds?: readonly string[] | null;
   /** The sidebar computer id (`computer:<slot>`). */
   computerId: string;
   /** The runtime slot whose inventory listed it; parents only adopt within the same slot. */
@@ -93,7 +94,7 @@ export interface SidebarWorkspaceTab {
 }
 
 /** The terminal fields the forest reads (SidebarTerminalSource satisfies it). */
-export interface ForestTerminal {
+export interface ForestTerminal extends Pick<TreeSession, "currentAction" | "git"> {
   id: string;
   title: string;
   status: StudioStatusKind;
@@ -392,6 +393,8 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
     id: from.id, title: from.title, kind, status: from.status,
     ...(from.incarnation ? { incarnation: from.incarnation } : {}), ...(from.meta ? { meta: from.meta } : {}), ...(from.ref ? { ref: from.ref } : {}),
     ...(from.agent ? { agent: from.agent } : {}), ...(from.process ? { process: from.process } : {}),
+    ...(from.agentSessionTitle ? { agentSessionTitle: from.agentSessionTitle } : {}),
+    ...(from.currentAction ? { currentAction: from.currentAction } : {}), ...(from.git ? { git: from.git } : {}),
   });
   switch (item.kind) {
     case "agent": {
@@ -409,7 +412,7 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
           ...base, terminalKey: sidebarTerminalKey(item.computerId, node.terminalId), node: decoration,
           session: {
             id: node.terminalId, title: item.title, kind: "agent", status: node.status, agent: node.harness ?? null,
-            ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}),
+            ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}), ...(node.git ? { git: node.git } : {}),
           },
         };
       }

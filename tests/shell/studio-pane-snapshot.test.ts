@@ -9,7 +9,7 @@ import type { Tab } from "../../shell/src/components/terminal/terminal-layout";
 const ref = (n: number) => `tws_${"a".repeat(32)}:tt_${String(n).padStart(32, "0")}`;
 const pane = (id: string, sessionId?: string) => ({ type: "pane" as const, id, cwd: "projects", ...(sessionId ? { sessionId } : {}) });
 
-afterEach(() => useWebPaneSnapshots.setState({ windows: {}, order: [] }));
+afterEach(() => useWebPaneSnapshots.setState({ windows: {}, order: [], focusedPanes: {} }));
 
 describe("Web pane snapshots", () => {
   it("lists tabs with two or more canonical terminal panes, origin first", () => {

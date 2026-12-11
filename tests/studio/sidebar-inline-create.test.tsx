@@ -36,6 +36,47 @@ function mode(id: InlineCreateMode["id"], label: string, submit: InlineCreateMod
   return { id, label, placeholder: () => `${label.toLowerCase()} name`, busyLabel: `${label}…`, submit, ...extra };
 }
 
+it("New space in the sidebar opens the shared editor, restores focus on Escape, and submits only on Enter", async () => {
+  const write = vi.fn(async () => ({ ok: true as const }));
+  const computer: TreeComputer = { id: PLACE.computerId, label: "Main", kind: "matrix", connection: "connected", projects: [] };
+  function Host() {
+    const [restore, setRestore] = React.useState<(() => void) | null>(null);
+    return <><StudioSidebar computers={[computer]} rows={[]} selection="all" onSelect={() => undefined} signedIn search="" onSearch={() => undefined}
+      split={0.4} groupBy="workspace" onOpen={() => undefined} onToggle={() => undefined}
+      onNewSpace={restoreFocus => setRestore(() => restoreFocus)}
+      inlineCreate={restore ? { place: PLACE, initialMode: "space", modes: [mode("space", "Space", write)], restoreFocus: restore } : null}
+      onInlineCreateClose={() => setRestore(null)} /><button type="button">Next control</button></>;
+  }
+  render(<Host />);
+  const button = screen.getByRole("button", { name: "New space" });
+  fireEvent.click(button);
+  const input = screen.getByRole("textbox", { name: "Space name" });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: "Should not be created" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(button).toHaveFocus();
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  const next = screen.getByRole("button", { name: "Next control" });
+  const queued: FrameRequestCallback[] = [];
+  const schedule = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    queued.push(callback);
+    return queued.length;
+  });
+  act(() => next.focus());
+  act(() => { for (const callback of queued.splice(0)) callback(0); });
+  schedule.mockRestore();
+  expect(next).toHaveFocus();
+  expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  const editable = screen.getByRole("textbox", { name: "Space name" });
+  fireEvent.change(editable, { target: { value: "Release queue" } });
+  await act(async () => fireEvent.keyDown(editable, { key: "Enter" }));
+  expect(write).toHaveBeenCalledExactlyOnceWith("Release queue", PLACE, expect.any(AbortSignal));
+  expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
+});
+
 describe("SidebarInlineCreate", () => {
   it("shows a picker of the host's modes (not git-url), the prefix and the hint; switching mode keeps the value", () => {
     const folder = mode("folder", "Folder", vi.fn(), { prefix: (place) => `~/${place.parentFolder}/` });
@@ -128,6 +169,18 @@ describe("SidebarInlineCreate", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.blur(folder, { relatedTarget: screen.getByRole("button", { name: "outside" }) });
     expect(onClose).toHaveBeenCalledWith(undefined);
+  });
+
+  it("Escape cancels from the mode picker without submitting", () => {
+    const submit = vi.fn();
+    const onClose = vi.fn();
+    render(<SidebarInlineCreate place={PLACE} modes={[mode("space", "Space", submit), mode("folder", "Folder", submit)]}
+      initialMode="space" computerLabel="Main computer" onClose={onClose} />);
+    const picker = screen.getByRole("radio", { name: "Space" });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith(undefined);
+    expect(submit).not.toHaveBeenCalled();
   });
 
   // ui-review nit: the picker is a roving radio group: one tab stop (the checked mode), arrows move and choose.

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { loadInstalledTerminalRuntimeGeneration } from "@matrix-os/terminal-runtime";
+import { hostedLaunchRepoRecorder, loadInstalledTerminalRuntimeGeneration } from "@matrix-os/terminal-runtime";
 import { validateTerminalClosure } from "@matrix-os/terminal-runtime/generation-closure";
 import type { Kysely } from "kysely";
 import type { ChatDatabase } from "../chat/database.js";
@@ -51,6 +51,7 @@ export async function createTerminalLaunchRuntime<Runtime extends TerminalWorksp
     },
   };
   const admission = createCanonicalTerminalLaunch({ ...launchOptions, host, launcher: nativeLauncher, generation,
+    launchRepo: hostedLaunchRepoRecorder(options.homePath, "native"),
     ...(routines ? { routines: { runtime: routines.runtime, binPath: routines.binPath, endpoint: routines.endpoint,
       // The collaboration and Bot tables share the same owner database. Reuse the
       // action transaction when provided instead of borrowing a second pooled connection.

@@ -73,7 +73,21 @@ export function registerDesktopSourceControlStudio(host: StudioHost): void {
         return parsed.projects.flatMap((project) => (project.localPath && !project.archivedAt ? [{ name: project.name, path: project.localPath }] : []));
       },
       // The Review shelf's PR fact from the selected computer's gateway; This computer and others have none yet.
-      loadPrFacts: (computerId, folders) => (computerId === selectedComputer() ? gateway.prFacts(folders) : null),
+      loadPrFacts: (computerId, folders) => {
+        const { api, runtimeSlot, authGeneration, userId, platformHost } = useConnection.getState();
+        const slot = runtimeSlot ?? "primary";
+        if (!api || computerId !== studioComputerIdForSlot(slot)) return null;
+        const generation = captureRuntimeGeneration();
+        const scoped = api.forSession({ runtimeSlot: slot, authGeneration });
+        const prGateway = createStudioSourceControlGateway((route, init) => requestOn(scoped, route, init));
+        return prGateway.prFacts(folders).then((facts) => {
+          const current = useConnection.getState();
+          return isCurrentRuntimeGeneration(generation) && current.api
+            && (current.runtimeSlot ?? "primary") === slot && current.authGeneration === authGeneration
+            && current.userId === userId && current.platformHost === platformHost
+            ? facts : { facts: [] };
+        });
+      },
     },
   );
   // Figma 17.3 Ports on the selected computer. The globe opens the Browser at the port, routed through that

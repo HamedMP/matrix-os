@@ -50,6 +50,8 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     }
     return {
       ...terminal, title, ...(tab ? { workspaceTab: tab } : {}), agentSessionTitle: facts?.agentSessionTitle ?? null,
+      currentAction: facts?.currentAction ?? null,
+      launchRepoKey: facts?.launchRepoKey,
       parentTerminalId, agent, foregroundAgent: agent, process: foreground?.name ?? null,
       ...(presence ? { status: presence.status } : {}),
       ...(presence && "lastReplyAt" in presence ? { lastReplyAt: presence.lastReplyAt } : {}),

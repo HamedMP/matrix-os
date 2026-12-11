@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
+import { LocalTerminalFactSchema } from "@desktop/shared/local-terminals";
 import type { LocalTerminalFact } from "@matrix-os/ui/terminal-status-sidebar";
 
 // Spec 2706 layer 4: the Terminal window learns local terminal status from
@@ -57,10 +58,47 @@ describe("local terminal events", () => {
     ]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([
-      { id: "t1", title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
-      { id: "t2", title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
-      { id: "t3", title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
+      { id: "t1", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
+      { id: "t2", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
+      { id: "t3", createdAtMs: 1_000, launch: { cwd: "/Users/me" }, title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
     ]);
+  });
+
+  it("keeps exact SSH address and core creation time through the IPC schema and replaces it on reuse", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("vps/t1", { status_ms: 2_000 }), terminal("t1", { created_ms: null, status_ms: 2_000 })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 1_000 });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t1"))).not.toHaveProperty("createdAtMs");
+    core.event("removed", "vps/t1", {});
+    core.event("created", "vps/t1", terminal("vps/t1", { created_ms: 3_000 }), 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 3_000 });
+    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 0 }), 13);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).not.toHaveProperty("createdAtMs");
+  });
+
+  it("reads the core's launch origin without inferring it from a later foreground folder", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("t1", { cwd: "/Users/me/project/src", labels: { "matrix.launch.repo": "github.com/owner/factory" } }),
+      terminal("vps/t1", { cwd: "/home/operator", labels: { "matrix.launch.repo": "https://bad.example/private" } }),
+      terminal("t2", { cwd: "../relative", foreground: { cwd: "/Users/me/project" } }),
+    ]);
+    core.event("foreground", "t1", { name: "zsh", cwd: "/Users/me/other" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t1"))).toMatchObject({
+      createdAtMs: 1_000, launch: { cwd: "/Users/me/project/src", repoKey: "github.com/owner/factory" },
+    });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1")).launch).toEqual({ cwd: "/home/operator" });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t2"))).not.toHaveProperty("launch");
   });
 
   // Fault detected (Greptile, #3566): an app named like an Object property ("constructor") gave a
@@ -84,6 +122,54 @@ describe("local terminal events", () => {
     h.cores[0]!.event("foreground", "t1", { name: "node\u001b", cwd: "/Users/me/projects/app" });
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]).toMatchObject({ program: "node", folder: "…/projects/app" });
+  });
+
+  it("projects an active report for the matching native and SSH foreground, then drops it on loss or settle", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    const report = { state: "blocked", app: "claude-code", title: "Review changes", msg: "Wants to edit 3 files" };
+    core.snapshot([
+      terminal("t1", { status: report, foreground: { name: "claude" } }),
+      terminal("ci/t1", { status: report, foreground: { name: "claude" } }),
+      terminal("ci/t2", { status: report, foreground: { name: "zsh" } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    const fact = (id: string) => h.latest().find((item) => item.id === id);
+    const expected = { text: "Wants to edit 3 files", source: "program-report", state: "blocked" };
+    expect(fact("t1")).toHaveProperty("currentAction", expected);
+    expect(fact("ci/t1")).toHaveProperty("currentAction", expected);
+    expect(fact("ci/t2")).not.toHaveProperty("currentAction");
+
+    core.event("lost", "ci/t1", {}, 11);
+    core.event("status", "t1", { status: { ...report, state: "done" } }, 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fact("ci/t1")).not.toHaveProperty("currentAction");
+    expect(fact("t1")).not.toHaveProperty("currentAction");
+  });
+
+  it("requires a fresh foreground before restoring action after an unknown observation", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    const report = { state: "working", app: "codex", msg: "Running tests" };
+    core.snapshot([terminal("ci/t1", { status: report, foreground: { name: "codex" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction?.text).toBe("Running tests");
+
+    core.event("foreground", "ci/t1", { cwd: "/tmp" }, 11);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction).toBeUndefined();
+    core.event("status", "ci/t1", { status: report }, 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction).toBeUndefined();
+
+    core.event("foreground", "ci/t1", { name: "codex" }, 13);
+    core.event("status", "ci/t1", { status: { ...report, msg: "Checking results" } }, 14);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction?.text).toBe("Checking results");
   });
 
   it("keeps native tab location, explicit terminal name and agent session title separate from OSC titles", async () => {

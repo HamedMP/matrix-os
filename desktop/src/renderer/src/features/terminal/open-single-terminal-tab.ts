@@ -60,10 +60,12 @@ export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): 
 const LOCAL_AGENT_TITLES: Record<LocalTerminalAgent, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
 
 /** `agent` starts that coding agent instead of a shell (25.1 chooser); not with `machine`. */
-export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions & { agent?: LocalTerminalAgent } = {}): Promise<boolean> {
+export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions & { agent?: LocalTerminalAgent; folder?: string; canStart?: () => boolean } = {}): Promise<boolean> {
+  if (options.canStart?.() === false) return false;
   const agent = machine ? undefined : options.agent;
+  const folder = machine ? undefined : options.folder;
   try {
-    const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}), ...(agent ? { agent } : {}) });
+    const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}), ...(agent ? { agent } : {}), ...(folder ? { folder } : {}) });
     if (result.status === "ready") {
       openTerminalTab({ kind: "terminal", title: machine ?? (agent ? LOCAL_AGENT_TITLES[agent] : "Terminal"), sessionName: localSessionName(result.id) }, options);
       return true;
@@ -72,7 +74,7 @@ export async function openLocalTerminalTab(machine?: string, options: OpenTermin
     console.warn("[terminal] local terminal start failed:", error instanceof Error ? error.name : "UnknownError");
   }
   toast.error(machine ? `Couldn't start a terminal on ${machine}.` : "Couldn't start a terminal on this computer.", {
-    action: { label: "Try again", onClick: () => { void openLocalTerminalTab(machine); } },
+    action: { label: "Try again", onClick: () => { void openLocalTerminalTab(machine, options); } },
   });
   return false;
 }

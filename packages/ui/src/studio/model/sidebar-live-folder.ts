@@ -33,11 +33,6 @@ export function sidebarLiveFolder(incarnation: string | undefined, fact: Sidebar
 interface EventTabLike { ref: { workspaceId: string; tabId: string }; currentFolder?: SidebarLiveFolderFact | null }
 
 /**
- * Overlays `/ws/terminal/events?cwd=live` folders on listed sessions (`name` = `workspaceId:tabId`). An event tab that
- * carries `currentFolder` wins (null clears it: unknown, so grouping falls back to the launch folder); one without the
- * field keeps the listed fact. Returns the same array when nothing changes.
- */
-/**
  * Where a listed gateway terminal is now, for its pane header: the live folder bound to its incarnation, else its launch
  * folder ("" = home); null when neither is known. Display only.
  */
@@ -46,7 +41,8 @@ export function terminalFolderNow(session: { cwd?: string; incarnation?: string;
   return sidebarLiveFolder(session.incarnation, session.currentFolder) ?? session.cwd ?? null;
 }
 
-export function withEventFolders<T extends { name: string; currentFolder?: SidebarLiveFolderFact | null }>(
+/** An exact-incarnation cwd replaces the listed fact. An explicit clear falls back to the launch folder. */
+export function withEventFolders<T extends { name: string; incarnation?: string; currentFolder?: SidebarLiveFolderFact | null }>(
   sessions: T[],
   tabs: Readonly<Record<string, EventTabLike>>,
 ): T[] {
@@ -56,7 +52,15 @@ export function withEventFolders<T extends { name: string; currentFolder?: Sideb
     folders.set(`${tab.ref.workspaceId}:${tab.ref.tabId}`, tab.currentFolder);
   }
   if (folders.size === 0) return sessions;
-  return sessions.map((session) => (folders.has(session.name) ? { ...session, currentFolder: folders.get(session.name) ?? null } : session));
+  let changed = false;
+  const next = sessions.map((session) => {
+    const currentFolder = folders.get(session.name);
+    if (currentFolder === undefined || currentFolder === session.currentFolder
+      || (currentFolder !== null && sidebarLiveFolder(session.incarnation, currentFolder) === null)) return session;
+    changed = true;
+    return { ...session, currentFolder };
+  });
+  return changed ? next : sessions;
 }
 
 /**

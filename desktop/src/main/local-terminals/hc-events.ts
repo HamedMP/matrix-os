@@ -6,13 +6,15 @@
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { isAbsolute, relative, sep } from "node:path";
-import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, terminalCurrentAction, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { StudioNativeTerminalLaunchSchema, StudioSpaceRepoKeySchema } from "@matrix-os/contracts/studio";
 import {
   LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
 } from "../../shared/local-terminals";
 import { describeError } from "./describe-error";
 import type { HcSocket } from "./hc-client";
 import { safeTerminalTitle, TERMINAL_TITLE_LABEL, TERMINAL_TITLE_SOURCE_LABEL } from "./hc-sessions";
+import { TERMINAL_LAUNCH_REPO_LABEL } from "./launch-origin";
 
 /** The longest line read: a snapshot of every terminal with its full argv. */
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -91,11 +93,15 @@ interface Tracked {
   title: string | null;
   name: string | null;
   createdMs: number | null;
+  launch?: LocalTerminalFact["launch"];
   labels: Record<string, string>;
   status: LocalTerminalFact["status"];
   message: string | undefined;
   app: string | undefined;
   agentSessionTitle: string | undefined;
+  currentAction?: LocalTerminalFact["currentAction"];
+  /** Unlike the display fallback, action evidence requires a current observation. */
+  actionForegroundAgent?: string;
   statusAt: number | null;
   turn: number;
   finished: boolean;
@@ -125,21 +131,27 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
   // The receiving core already translates mirrored parent addresses. A bare ID can be local.
   const parent = terminal.parent;
   const finished = terminal.state === "finished";
+  const foreground = finished ? undefined : foregroundFact(terminal.foreground);
+  const repo = StudioSpaceRepoKeySchema.safeParse(terminal.labels?.[TERMINAL_LAUNCH_REPO_LABEL]);
+  const launch = StudioNativeTerminalLaunchSchema.safeParse({ cwd: terminal.cwd, ...(repo.success ? { repoKey: repo.data } : {}) });
   return [terminal.address, {
     title: terminal.title ?? null,
     name: terminal.name ?? null,
     createdMs: terminal.created_ms ?? null,
+    ...(terminal.created_ms && launch.success ? { launch: launch.data } : {}),
     labels: terminal.labels ?? {},
     status: finished || !status.success ? null : status.data,
     message: finished || !status.success ? undefined : safeMessage(terminal.status?.msg),
     app: terminal.status?.app,
     agentSessionTitle: finished || !status.success ? undefined : sessionTitle(terminal.status),
+    currentAction: terminalCurrentAction(terminal.status, foreground?.agent),
+    actionForegroundAgent: foreground?.agent,
     statusAt: (finished ? terminal.finished_ms : terminal.status_ms) ?? terminal.created_ms ?? null,
     turn: terminal.turn ?? 0,
     finished,
     parent: parent && parent !== terminal.address && LOCAL_TERMINAL_ADDRESS_PATTERN.test(parent) ? parent : undefined,
     program: finished ? undefined : terminal.foreground?.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || undefined,
-    foreground: finished ? undefined : foregroundFact(terminal.foreground),
+    foreground,
     folder: shortFolder(terminal.foreground?.cwd ?? terminal.cwd),
     currentFolder: finished ? undefined : localCurrentFolder(homePath, terminal.address, terminal.foreground?.cwd, at),
   }];
@@ -154,11 +166,14 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   const terminalName = named ?? safeName(tracked.name);
   return {
     id,
+    ...(tracked.createdMs && { createdAtMs: tracked.createdMs }),
+    ...(tracked.launch && { launch: tracked.launch }),
     title: safeTerminalTitle(tracked.labels[TERMINAL_TITLE_LABEL], tracked.title, tracked.name),
     ...(terminalName ? { terminalName } : {}),
     ...(space ? { space } : {}),
     ...(tab ? { tab } : {}),
     ...(tracked.agentSessionTitle ? { agentSessionTitle: tracked.agentSessionTitle } : {}),
+    ...(tracked.currentAction ? { currentAction: tracked.currentAction } : {}),
     ...(tracked.foreground !== undefined ? { foreground: tracked.foreground } : {}),
     status: tracked.status,
     ...(tracked.status && tracked.message ? { statusMessage: tracked.message } : {}),
@@ -222,7 +237,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
     opened.destroy();
     for (const [id, tracked] of terminals) {
       if (!tracked.finished) {
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined });
       }
     }
     announce();
@@ -248,6 +263,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         terminals.set(id, {
           ...tracked, status: word.success ? word.data : null, message: word.success ? safeMessage(status?.msg) : undefined,
           agentSessionTitle: !tracked.finished && word.success ? sessionTitle(status) : undefined,
+          currentAction: tracked.finished ? undefined : terminalCurrentAction(status, tracked.actionForegroundAgent),
           app: status?.app ?? tracked.app, statusAt: now(),
         });
         return;
@@ -267,22 +283,25 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
       }
       case "foreground": {
         const foreground = ForegroundSchema.catch({}).parse(data);
+        const observed = tracked.finished ? undefined : foregroundFact(foreground);
         terminals.set(id, {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
-          foreground: tracked.finished ? undefined : foregroundFact(foreground) ?? tracked.foreground,
+          foreground: tracked.finished ? undefined : observed ?? tracked.foreground,
+          currentAction: observed?.agent && observed.agent === tracked.actionForegroundAgent ? tracked.currentAction : undefined,
+          actionForegroundAgent: observed?.agent,
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
           currentFolder: tracked.finished ? undefined : localCurrentFolder(options.homePath, id, foreground.cwd, now(), tracked.currentFolder),
         });
         return;
       }
       case "lost":
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined });
         return;
       case "finished": {
         const at = Count.nullable().catch(null).parse(data.finished_ms);
         terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined,
-          foreground: undefined, agentSessionTitle: undefined, currentFolder: undefined, statusAt: at ?? now() });
+          foreground: undefined, agentSessionTitle: undefined, currentAction: undefined, actionForegroundAgent: undefined, currentFolder: undefined, statusAt: at ?? now() });
         return;
       }
       default:

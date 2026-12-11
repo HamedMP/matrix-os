@@ -1,11 +1,16 @@
-import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import type { StudioSpace, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
-import type { ComputerColor } from "../computers/computer-identity.js";
+import type { SidebarGitProvenance } from "./sidebar-pr-facts.js";
 import type { SidebarStatusShelf } from "./sidebar-shelves.js";
 
 /** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
 export const SIDEBAR_ROW_CAP = 10_000;
+
+export interface SidebarCurrentAction {
+  text: string;
+  state: "working" | "blocked";
+}
 
 export interface TreeSession {
   incarnation?: string;
@@ -19,6 +24,9 @@ export interface TreeSession {
   /** Live process (Figma 95.14): the agent running in it (its logo shows) and the foreground program ("zsh", "bun"). */
   agent?: string | null;
   process?: string | null;
+  agentSessionTitle?: string | null;
+  currentAction?: SidebarCurrentAction | null;
+  git?: SidebarGitProvenance | null;
 }
 
 export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
@@ -49,9 +57,10 @@ export interface TreeComputer {
   projects: readonly TreeProject[];
 }
 
-export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef }
+export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null; git?: SidebarGitProvenance | null }
 
 /** Where a space comes from (sidebar option A): a user space, an adopted Herdr space or a repo-bound project. */
+export type SidebarSpaceColor = NonNullable<StudioSpace["color"]>;
 export type SidebarSpaceKind = "user" | "herdr" | "project";
 
 /**
@@ -154,7 +163,7 @@ export type SidebarRow =
       scope?: SidebarScope;
       shelf?: SidebarStatusShelf;
       /** A space's 10 px square accent. */
-      color?: ComputerColor;
+      color?: SidebarSpaceColor;
       dimmed?: boolean;
     })
   /** A pinned scope (space, project, computer, folder) in the Pinned zone; it opens the scope's page. */

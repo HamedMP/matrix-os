@@ -1,3 +1,4 @@
+import { readHostedLaunchRepo } from "@matrix-os/terminal-runtime";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
@@ -179,7 +180,7 @@ export function createFolderProjectMetadata(options: {
       return result.id;
     },
 
-    async readFolderMetadata(input: FolderInput) {
+    async readFolderMetadata(input: FolderInput & { includeLinkRepo?: boolean }) {
       const folder = await canonicalProjectFolder(options.homePath, input.path, true);
       if (!folder) return invalid;
       let found: FolderProjectLookup;
@@ -199,6 +200,9 @@ export function createFolderProjectMetadata(options: {
       return {
         ok: true as const, path: folder.path, hasMetadata: Boolean(found.project || git),
         projectId: found.project?.id ?? null, projectSlug: found.project?.slug ?? null, tabs,
+        ...(input.includeLinkRepo ? {
+          repoKey: await readHostedLaunchRepo(options.homePath, folder.directory, { requireCheckoutRoot: true }) ?? null,
+        } : {}),
       };
     },
 

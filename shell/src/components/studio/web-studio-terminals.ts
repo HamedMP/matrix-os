@@ -45,14 +45,18 @@ export function webTerminalTitleOf(
   listed: ReadonlyMap<string, WebTerminalSession>,
   live: ReadonlyMap<string, SessionSummaryLike>,
   imported: ReadonlyMap<string, Pick<SidebarTerminalSource, "herdrTab" | "cwd">>,
+  projected?: ReadonlyMap<string, SidebarTerminalSource>,
 ) {
   return (terminalRef: string | undefined, paneCwd?: string): string | null => {
     if (!terminalRef) return null;
     const session = listed.get(terminalRef);
     const adopted = imported.get(terminalRef);
+    const observed = projected?.get(terminalRef);
     return webTerminalPaneName(terminalRef, {
-      tabName: terminalDisplayLabel(session?.savedTabName) ?? adopted?.herdrTab,
-      cwd: terminalFolderNow(live.get(terminalRef) ?? session) ?? adopted?.cwd ?? paneCwd,
+      tabName: observed?.workspaceTab ? observed.workspaceTab.tabName
+        : terminalDisplayLabel(session?.savedTabName ?? session?.title) ?? adopted?.herdrTab,
+      agentSessionTitle: observed?.agentSessionTitle,
+      cwd: observed?.currentFolder ?? terminalFolderNow(live.get(terminalRef) ?? session) ?? adopted?.cwd ?? paneCwd,
     });
   };
 }

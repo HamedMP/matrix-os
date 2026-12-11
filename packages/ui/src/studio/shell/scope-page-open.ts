@@ -1,5 +1,6 @@
+import type { StudioSpacesController } from "./studio-spaces.js";
 import { createContext, type ReactNode } from "react";
-import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioSpace, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { studioScopeToken } from "../model/scope-pages.js";
 import type { SidebarModelConfig } from "../model/sidebar-config.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
@@ -8,6 +9,8 @@ import { isSidebarStatusShelf } from "../model/queue-model.js";
 import { shelfLabel, type SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { studioHost } from "../registry/studio-host.js";
 import type { AttentionNotify } from "./attention-actions.js";
+import type { SpacePageCreateActions } from "./StudioSpacePage.js";
+import type { StudioSpaceProjectRepoResolver } from "./StudioSpaceSettingsControls.js";
 import type { ScopeRowElement } from "./ScopePageRows.js";
 import type { StudioAttention } from "./studio-attention.js";
 import type { StudioInboxHost } from "./StudioInbox.js";
@@ -35,13 +38,18 @@ export const STUDIO_COMPUTER_PAGE_PATH = "__computer__";
 export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
+export type StudioScopeSpaceIdentity = Pick<StudioSpace, "id" | "revision">;
+
 export interface StudioScopePageHost {
+  ownerSpacesController?: StudioSpacesController;
+  resolveSpaceProjectRepo?: StudioSpaceProjectRepoResolver;
   sources: SidebarSources;
   /**
    * False until the host's sources have loaded (a reload, a late remote snapshot): a missing scope then shows a loading
    * state instead of "gone". Absent = ready.
    */
   ready?: boolean;
+  ownerSpaceList?: { status: "loading" | "ready" | "unavailable"; retry: () => void };
   /** The owner's sidebar config (pins, idleShelfDays); defaults when absent. */
   config?: SidebarModelConfig;
   /** The host's sidebar row opener (settle-on-visit included). */
@@ -52,16 +60,19 @@ export interface StudioScopePageHost {
   attention?: StudioAttention | null;
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
-  openFolder?: (target: { computerId: string; path: string }) => void;
+  openFolder?: (target: { computerId: string; path: string }, space?: StudioScopeSpaceIdentity) => void;
+  canOpenFolder?: (target: { computerId: string; path: string }) => boolean;
   /** ENG-767: Share… for a project's folder (`studioFolderShareOpener(isFlagOn)`); absent hides it. */
   shareFolder?: (target: { computerId: string; path: string }) => void;
   /**
    * Starts a terminal on a computer, in `folder` (home-relative) when given: the space page passes its linked project's
    * root, so the terminal joins the space by its repo rule. Without it, no New terminal button.
    */
-  newTerminal?: (target: { computerId: string; folder?: string }) => void;
+  newTerminal?: (target: { computerId: string; folder?: string }, space?: StudioScopeSpaceIdentity) => void;
   /** Which computers `newTerminal` can start on; all when absent. */
-  canStartTerminal?: (computerId: string) => boolean;
+  canStartTerminal?: (computerId: string, folder?: string) => boolean;
+  /** Inline actions authorized by the host for the exact space and current binding. */
+  createActionsForSpace?: (spaceId: string) => SpacePageCreateActions;
   /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
   openScope?: (scope: SidebarScope) => void;
   /**

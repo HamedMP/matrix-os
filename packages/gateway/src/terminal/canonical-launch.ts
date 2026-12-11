@@ -1,3 +1,4 @@
+import { enqueueHostedLaunchRepo, type HostedLaunchRepoRecorder } from "@matrix-os/terminal-runtime";
 import { TerminalHostLaunchSchema } from "./host-descriptor.js";
 import type { PreparedWorkspaceTerminalLaunch } from "./workspace-launch.js";
 import { agentLaunchTerminalCommand } from "../coding-agents/agent-launch-environment.js";
@@ -53,6 +54,7 @@ export function createCanonicalTerminalLaunch(options: {
   routines?: { runtime: Pick<RoutineCliRuntime, "register">; binPath: string; endpoint: string;
     isShared(ref: TerminalRef, incarnation: string, trx?: Parameters<RoutineSourceProducer["validateWithin"]>[1]): Promise<boolean> };
   readProcess?: typeof readLinuxProcess;
+  launchRepo?: HostedLaunchRepoRecorder;
 }): CanonicalTerminalLaunch {
   type Entry = { ref: TerminalRef; incarnation: string; end(): void; close(): Promise<void>; current(): Promise<boolean>;
     readNativeSession: TerminalNativeSessionFactsReader; readNativeSessionForSidebar: TerminalNativeSessionFactsReader;
@@ -103,6 +105,7 @@ export function createCanonicalTerminalLaunch(options: {
     let expectedHost: import("@matrix-os/contracts").TerminalNativeHostRef | undefined;
     let admittedIncarnation: string | undefined, settlementToken: string | undefined;
     let dispatchSettled = false;
+    let launchRepoKey: string | undefined;
     let nativeSession: TerminalNativeSessionFacts | null = null;
     let nativeSessionObservation: "pending" | "observed" | "invalidated" = "pending";
     async function settle(outcome: "never-dispatched" | "settled" | "uncertain", attach: boolean) {
@@ -177,6 +180,9 @@ export function createCanonicalTerminalLaunch(options: {
             || !canonical.incarnation || !canonical.nativeHost?.dispatchPending || canonical.nativeHost.path !== expectedHost.path
             || canonical.nativeHost.generation !== expectedHost.generation || canonical.nativeHost.stopRequested) throw new TerminalRuntimeError("conflict");
           admittedIncarnation = canonical.incarnation;
+          if (options.ownerIds.includes(principal.userId)) {
+            launchRepoKey = await options.launchRepo?.capture(launch.cwd, canonical.cwd);
+          }
         },
         onDispatchSettled: () => { dispatchSettled = true; },
         async onBound(startup) {
@@ -200,6 +206,9 @@ export function createCanonicalTerminalLaunch(options: {
       canonical = TerminalTabSchema.parse(await settle(dispatchSettled ? "settled" : "uncertain", true));
       const exactTab = canonical.id === ref.tabId && canonical.workspaceId === workspaceId && canonical.incarnation === admittedIncarnation
         && canonical.nativeHost?.path === result.reference.path && canonical.nativeHost.generation === expectedHost.generation;
+      if (exactTab && dispatchSettled && canonical.status === "running") {
+        enqueueHostedLaunchRepo(options.launchRepo, canonical, launchRepoKey);
+      }
       const { lifetime } = result;
       const incarnation = admittedIncarnation, nativeHost = expectedHost;
       const credentialResult = { tab: canonical, lifetime: exactTab && lifetime ? {

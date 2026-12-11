@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { FolderOpen, FolderPlus, GitBranch, MessageSquare, Terminal } from "lucide-react";
+import { FolderOpen, FolderPlus, GitBranch, Layers, MessageSquare, Terminal } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
 import { createActions, visibleEntries, type CreateAction } from "../registry/registries.js";
 import type { MenuEntry, MenuSection } from "./Menu.js";
@@ -22,6 +22,7 @@ export interface NewMenuHostActions {
   newTerminal?: NewTerminalHostAction;
   /** "New folder": the inline create row in folder mode. Supersedes Files' registered New folder in this menu. */
   newFolder?: NewMenuHostAction;
+  newSpace?: NewMenuHostAction;
   /** "Open folder…": Choose a folder… (only when the host has a picker) and From a Git URL (the inline row's git-url mode). */
   openFolder?: { choose?: NewMenuHostAction; fromGitUrl?: NewMenuHostAction };
 }
@@ -53,7 +54,7 @@ function registeredEntry(action: CreateAction): MenuEntry {
  * session), make things (New folder, Open folder…, then owners' create actions) and files. Only items with a real action
  * appear; empty sections are dropped.
  */
-export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, openFolder }: NewMenuHostActions): MenuSection[] {
+export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, newSpace, openFolder }: NewMenuHostActions): MenuSection[] {
   const registered = useRegistry(createActions);
   return useMemo(() => {
     const visible = visibleEntries(registered, isFlagOn).filter((action) => !(newFolder && action.id === FILES_NEW_FOLDER_ID));
@@ -64,6 +65,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
         ...visible.filter((action) => action.group === "start").map(registeredEntry),
       ] },
       { id: "create", items: [
+        ...hostEntry("new-space", "New space", Layers, newSpace),
         ...hostEntry("new-folder", "New folder", FolderPlus, newFolder),
         ...openFolderEntry(openFolder),
         ...visible.filter((action) => (action.group ?? "create") === "create").map(registeredEntry),
@@ -71,7 +73,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
       { id: "file", items: visible.filter((action) => action.group === "file").map(registeredEntry) },
     ];
     return sections.filter((section) => section.items.length > 0);
-  }, [registered, isFlagOn, newChat, newTerminal, newFolder, openFolder]);
+  }, [registered, isFlagOn, newChat, newTerminal, newFolder, newSpace, openFolder]);
 }
 
 function scopeEntry(item: MenuEntry, scoped: Readonly<Record<string, () => void>>): MenuEntry {

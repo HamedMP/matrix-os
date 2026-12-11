@@ -114,6 +114,8 @@ export interface SidebarInlineCreateSpec {
   place: InlineCreatePlace;
   modes: InlineCreateModes;
   initialMode: InlineCreateModeId;
+  /** Focus target for an editor opened outside the tree. */
+  restoreFocus?: () => void;
   /** The computer the hint names; defaults to the place's computer id. */
   computerLabel?: string;
 }
@@ -244,10 +246,15 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
   // Only when the host can open the archive: a row with nothing behind it would be a dead tree item (ui-review).
   const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 && onOpenArchive ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
   const levels = treeLevels(rows);
-  const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
+  const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>, lightDismiss = false) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
     plusKey.current = null;
     onInlineCreateClose?.(result);
+    if (lightDismiss) return;
+    if (inlineCreate?.restoreFocus) {
+      if (!result) requestAnimationFrame(inlineCreate.restoreFocus);
+      return;
+    }
     if (!anchorKey) return;
     requestAnimationFrame(() => {
       const row = document.getElementById(`st-row-${anchorKey}`);
@@ -344,7 +351,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
       return (
         <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * rowHeight, zIndex: 1 }} role="none">
           <SidebarInlineCreate place={inlineCreate.place} modes={inlineCreate.modes} initialMode={inlineCreate.initialMode}
-            computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} />
+            computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} onLightDismiss={() => closeInline(undefined, true)} />
         </div>
       );
     }
@@ -420,6 +427,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
           onOpenTab={!row.inert && onOpenTerminalInTab ? () => onOpenTerminalInTab(row) : undefined}
           onToggleChildren={row.expanded !== undefined ? () => onToggle(row.key) : undefined}
           agent={row.session.agent} process={row.session.process} sub={sessionSub(row)} lines={row.lines}
+          agentSessionTitle={row.session.agentSessionTitle} currentAction={row.session.currentAction} git={row.session.git}
           variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}
           agentLink={row.pane?.agentLink ? { name: row.pane.agentLink.name, agent: row.pane.agentLink.agent } : undefined}
           editing={editing}
@@ -433,7 +441,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} currentAction={row.chat.currentAction} git={row.chat.git} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.

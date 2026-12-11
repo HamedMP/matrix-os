@@ -15,6 +15,7 @@ import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { ensureHerdrCore, herdrCoreSocketPath, HerdrCoreUnavailableError, type HerdrCoreMode } from "./herdr-core-service.js";
 import { resolveTerminalRuntimeLimits } from "./runtime-config.js";
 import { TerminalRuntime } from "./runtime.js";
+import { hostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
 import { runBestEffortTerminalShutdown } from "./service-shutdown.js";
 import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
@@ -86,6 +87,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
   const runtime = new TerminalRuntime({
     store,
     exits,
+    launchRepo: hostedLaunchRepoRecorder(options.homePath, "runtime", options.env),
     zellij: createEngineRoutingAdapter({ herdr, ...(adoption ? { herdrFor: (session: string) => adoption.herdrFor(session) } : {}) }),
     ...resolveTerminalRuntimeLimits(options.env),
   });

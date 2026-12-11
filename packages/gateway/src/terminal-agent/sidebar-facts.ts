@@ -1,5 +1,5 @@
 import type { TerminalRef, TerminalTab, TerminalWorkspace } from "@matrix-os/contracts";
-import { identifyAgent, type TerminalSidebarFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { identifyAgent, terminalCurrentAction, type TerminalSidebarFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { boundedOperation } from "../bounded-operation.js";
 import type { AgentFactsRead } from "./status-source.js";
 
@@ -87,6 +87,7 @@ export function terminalSidebarFacts(
   const foreground = facts?.foreground;
   const report = facts?.report;
   const parent = binding?.parent;
+  const currentAction = binding?.paneId && tab.accessScope === "owner" ? terminalCurrentAction(report, foreground?.agent) : undefined;
   // An imported record's legacy name may have originally been an OSC prompt.
   const nativeTab = workspace.scope === "herdr" ? tab.herdrTab : undefined;
   const tabName = workspace.scope === "herdr"
@@ -102,6 +103,7 @@ export function terminalSidebarFacts(
       ...(workspaceName ? { workspaceName } : {}), ...(tabName ? { tabName: tabName.slice(0, 120) } : {}) },
     ...(foreground ? { foreground: { name: foreground.name, ...(foreground.agent ? { agent: foreground.agent } : {}) } } : {}),
     ...(topic ? { agentSessionTitle: topic } : {}),
+    ...(currentAction ? { currentAction } : {}),
     ...(parent && parent.key !== key && liveIncarnations.get(parent.key) === parent.incarnation ? { parent } : {}),
   };
 }

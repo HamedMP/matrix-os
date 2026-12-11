@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { webTerminalSessions, webStudioComputer, webTerminalTitleOf } from "../../shell/src/components/studio/web-studio-terminals";
 import { parseTerminalRefKey } from "../../shell/src/components/terminal/terminal-session-id";
-import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, sidebarComputerSource } from "@matrix-os/ui/studio/model";
+import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, hostedSidebarProjection, sidebarComputerSource } from "@matrix-os/ui/studio/model";
 
 const workspaces = {
   workspaces: [
@@ -33,6 +33,26 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
       ["tws_p:tt_1", "scratchpad"], ["tws_p:tt_2", "matrix-os"], ["tws_p:tt_3", "tws_p:tt_3"], ["tws_p:tt_4", "Build notes"],
     ]);
   });
+  it("uses a verified hosted topic before pane cwd and does not revive a cleared adopted name", () => {
+    const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+    const id = `${ref.workspaceId}:${ref.tabId}`;
+    const incarnation = `ti_${"3".repeat(32)}`;
+    const adopted = { id, status: "idle" as const, title: "Listed prompt", herdrTab: "Listed name", incarnation };
+    const now = Date.parse("2026-12-11T13:00:00Z");
+    const title = (agentSessionTitle?: string, observedIncarnation = incarnation) => {
+      const projection = hostedSidebarProjection([adopted], { connected: true, tabs: {
+        [id]: { ref, cwd: "", state: "live", name: "live", sidebar: {
+          incarnation: observedIncarnation, workspaceTab: ref, agentSessionTitle,
+        } },
+      } }, now);
+      return webTerminalTitleOf(new Map(), new Map(), new Map([[id, adopted]]),
+        new Map(projection.terminals.map(item => [item.id, item])))(id, "projects/scratchpad");
+    };
+    expect(title("Review the build")).toBe("Review the build");
+    expect(title()).toBe("scratchpad");
+    expect(title("Other run", `ti_${"4".repeat(32)}`)).toBe("Listed name");
+  });
+
   it("uses the same canonical display fallback and attach key in Workspace and pane chrome", () => {
     const workspaceId = "tws_00000000000000000000000000000001";
     const tabId = "tt_00000000000000000000000000000001";

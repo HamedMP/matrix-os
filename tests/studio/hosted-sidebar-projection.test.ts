@@ -40,6 +40,19 @@ describe("hosted Studio presentation", () => {
     expect(projection.presenceOf(parentId)?.children).toMatchObject([{ id: childId, title: "Check tests", agent: null }]);
   });
 
+  it("uses the current action only from the opted-in fact for the same incarnation", () => {
+    const currentAction = { text: "Running tests", state: "working", source: "program-report" };
+    const snapshot = (incarnation: string) => reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+      ref: parentRef, name: "Build", cwd: "projects/repo", state: "live", statusMessage: "Old unscoped message",
+      sidebar: { incarnation, workspaceTab: { workspaceId, tabId: parentRef.tabId }, foreground: { name: "codex" }, currentAction },
+    }] });
+    const read = (state: ReturnType<typeof snapshot>) => hostedSidebarProjection(listed, state, now).terminals[0]?.currentAction;
+    expect(read(snapshot(first))).toEqual(currentAction);
+    expect(read(snapshot(previous)) ?? null).toBeNull();
+    const cleared = reduceTerminalEvents(snapshot(first), { type: "event", seq: 2, event: { kind: "sidebar", ref: parentRef, facts: null } });
+    expect(read(cleared) ?? null).toBeNull();
+  });
+
   it("keeps status only on a connected legacy owner stream, excluding discarded and mismatched facts", () => {
     const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
       ref: parentRef, name: "legacy shell title", cwd: "projects/repo", state: "live", agentStatus: "blocked", statusMessage: "Private status line",
