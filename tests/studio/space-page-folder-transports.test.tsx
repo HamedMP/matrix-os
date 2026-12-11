@@ -23,20 +23,24 @@ const computerId = "computer:primary";
 const parentFolder = "projects/linked";
 const spaceId = "proj:linked";
 const ref = { kind: "builtin" as const, computerId, path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(spaceId) } };
+const explicitGateway = "/vm/main/~runtime/primary";
 
 let home: string | undefined;
 let unbind: (() => void) | undefined;
+let priorUrl: string | undefined;
 
 afterEach(async () => {
   cleanup();
   unbind?.();
   useConnection.setState({ api: null, runtimeSlot: null, status: "signed-out", userId: null });
   vi.unstubAllGlobals();
+  if (priorUrl) window.history.replaceState(null, "", priorUrl);
+  priorUrl = undefined;
   if (home) await rm(home, { recursive: true, force: true });
   home = undefined;
 });
 
-async function setup(host: "Web" | "Electron", { deferResponse = false, deferToken = false } = {}) {
+async function setup(host: "Web" | "Electron", { deferResponse = false, deferToken = false, rootDocument = false } = {}) {
   const fixtureHome = await mkdtemp(join(tmpdir(), "matrix-space-folder-"));
   home = fixtureHome;
   const ownerHome = join(fixtureHome, "main");
@@ -57,8 +61,9 @@ async function setup(host: "Web" | "Electron", { deferResponse = false, deferTok
   const request = vi.fn(async (url: string, init?: RequestInit) => {
     const req = new Request(url, init);
     const path = new URL(url).pathname;
-    if (path === "/api/system/info" && req.method === "GET") {
-      return Response.json({ runtime: { handle: cookieTarget, runtimeSlot: "primary", machineId: `${cookieTarget}-machine` } });
+    if (path === (rootDocument ? "" : explicitGateway) + "/api/system/info" && req.method === "GET") {
+      const handle = rootDocument ? cookieTarget : "main";
+      return Response.json({ runtime: { handle, runtimeSlot: "primary", machineId: `${handle}-machine` } });
     }
     if (req.method !== "POST" || !path.endsWith("/api/projects/mkdir")) return new Response(null, { status: 404 });
     const target = host === "Web" && path === "/api/projects/mkdir" ? cookieTarget
@@ -70,7 +75,11 @@ async function setup(host: "Web" | "Electron", { deferResponse = false, deferTok
     if (deferResponse) await deferred;
     return response;
   });
-  if (host === "Web") vi.stubGlobal("fetch", request);
+  if (host === "Web") {
+    priorUrl = window.location.href;
+    window.history.replaceState(null, "", rootDocument ? "/" : "/vm/main?runtime=primary");
+    vi.stubGlobal("fetch", request);
+  }
   else useConnection.setState({ api: createApiClient({ baseUrl: "https://fixture.invalid", getRuntimeSlot: () => "primary", fetchFn: request }),
     runtimeSlot: "primary", status: "signed-in", userId: ownerId });
   const resolvedBound = (binding: HostedWebTerminalBinding | null, runtimeSlot: string, scopeOwner = ownerId) => {
@@ -100,7 +109,7 @@ async function setup(host: "Web" | "Electron", { deferResponse = false, deferTok
     return deferToken ? token.promise : "fixture-token";
   } };
   const tree = (active: boolean) => host === "Web"
-    ? <WebComputerBindingProvider gatewayUrl={window.location.origin} ownerId={ownerId} session={session}><Page active={active} /></WebComputerBindingProvider>
+    ? <WebComputerBindingProvider gatewayUrl={window.location.origin + (rootDocument ? "" : explicitGateway)} ownerId={ownerId} session={session}><Page active={active} /></WebComputerBindingProvider>
     : <Page active={active} />;
   const view = render(tree(true));
   const trigger = await screen.findByRole("button", { name: "New folder" });
@@ -140,7 +149,7 @@ describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host
     expect(await fixture.otherContents()).toEqual([]);
     if (host === "Web") {
       expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
-        "/api/system/info", "/api/system/info", "/vm/main/~runtime/primary/api/projects/mkdir",
+        explicitGateway + "/api/system/info", explicitGateway + "/api/system/info", explicitGateway + "/api/projects/mkdir",
       ]);
     }
     expect(fixture.openTab).toHaveBeenCalledWith(
@@ -162,7 +171,7 @@ describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host
 });
 
 it("does not write to another Web computer after the root route cookie changes within the same document", async () => {
-  const fixture = await setup("Web");
+  const fixture = await setup("Web", { rootDocument: true });
   const entered = fixture.editor();
   fireEvent.change(entered, { target: { value: "after-switch" } });
   fixture.switchCookie();
@@ -188,6 +197,6 @@ it("rechecks the linked Web Space scope after hosted identity and credential pre
   expect(await fixture.contents()).toEqual([]);
   expect(fixture.openTab).not.toHaveBeenCalled();
   expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
-    "/api/system/info", "/api/system/info",
+    explicitGateway + "/api/system/info", explicitGateway + "/api/system/info",
   ]);
 });

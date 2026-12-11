@@ -61,6 +61,7 @@ import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { createWebSpaceFolderAction, webInlineCreateModes } from "./web-inline-create-modes";
+import { consumeWebCreatedFolder } from "./web-folder-create-navigation";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
@@ -538,6 +539,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       useWebStudioShell.getState().setLayout({ rightPanel: { ...rightPanel, open: true, tab } });
     },
   }), [chat, openSettings]);
+  useEffect(() => {
+    if (startupSettled) consumeWebCreatedFolder(terminalBinding);
+  }, [startupSettled, terminalBinding]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.key === "?" && !event.metaKey && !event.ctrlKey && !isTypingTarget(event.target)) {
