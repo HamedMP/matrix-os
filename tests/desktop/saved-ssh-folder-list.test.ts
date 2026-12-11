@@ -90,6 +90,20 @@ it("resumes a bounded page on the exact binding and rejects stale or differently
   expect(run).toHaveBeenCalledTimes(2);
 });
 
+it("refuses a fresh listing on a retired selection before dispatching to the replacement", async () => {
+  const { listFolders, run, replaceBinding } = fixture();
+  await mkdir(join(home, "replacement"));
+  const request = { computerId: "ssh:ci", path: "" };
+  replaceBinding();
+
+  await expect(listFolders(request, undefined, "binding-a")).resolves.toEqual({ status: "error", code: "target_changed" });
+  expect(run).not.toHaveBeenCalled();
+  await expect(listFolders(request, undefined, "binding-b")).resolves.toMatchObject({
+    status: "ok", entries: [{ name: "replacement", isDir: true }],
+  });
+  expect(run).toHaveBeenCalledOnce();
+});
+
 it("rejects continuation on a replaced remote directory even when the binding and names match", async () => {
   const { listFolders } = fixture();
   const names = Array.from({ length: 501 }, (_, i) => `dir-${i}`);
