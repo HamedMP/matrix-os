@@ -165,6 +165,10 @@ function ProjectPage({ projectId, host, catalog, active }: {
 export function StudioProjectPageSurface({ tabRef, active }: TabSurfaceProps) {
   const host = useContext(StudioProjectPageContext);
   const projectId = studioProjectPageId(tabRef);
-  if (!projectId || !host?.catalog) return <EmptyState icon={Folder} title="Project unavailable" />;
-  return <ProjectPage key={JSON.stringify([host.catalog.key, projectId])} projectId={projectId} host={host} catalog={host.catalog} active={active} />;
+  const computerId = tabRef?.kind === "builtin" ? tabRef.computerId : null;
+  const catalog = host?.catalog;
+  if (!projectId || !host || !catalog || (catalog.computerId ?? "local") !== computerId) {
+    return <EmptyState icon={Folder} title="Project unavailable" />;
+  }
+  return <ProjectPage key={JSON.stringify([catalog.key, computerId, projectId])} projectId={projectId} host={host} catalog={catalog} active={active} />;
 }

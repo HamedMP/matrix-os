@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StudioProjectCheckoutError, type StudioCloneHereInput, type StudioCloneResult, type StudioProject } from "@matrix-os/contracts/studio";
+import { studioTabKey, StudioProjectCheckoutError, type StudioCloneHereInput, type StudioCloneResult, type StudioProject } from "@matrix-os/contracts/studio";
 import * as studio from "@matrix-os/ui/studio";
 
 const projectId = "proj_matrix";
@@ -45,9 +45,9 @@ function fixture(project: StudioProject = initial) {
   return { host, owner, target, readProject, cloneHere, getCloneHere, openCheckout, onCheckoutConfirmed, fixComputer };
 }
 
-function mount(host: studio.StudioProjectPageHost) {
+function mount(host: studio.StudioProjectPageHost, computerId = local) {
   studio.registerStudioBuiltins();
-  const ref = { kind: "builtin" as const, path: "__project__", computerId: "local", instance: projectId };
+  const ref = { kind: "builtin" as const, path: "__project__", computerId, instance: projectId };
   const registered = studio.resolveTabSurface(ref);
   expect(registered?.title).toBe("Project");
   if (!registered) throw new Error("Project tab has no registered surface");
@@ -72,6 +72,42 @@ const getAttempt = (cloneHere: ReturnType<typeof fixture>["cloneHere"]) => {
 afterEach(cleanup);
 
 describe("V1 registered Project Checkouts and Clone here", () => {
+  it("gives equal Project IDs separate native and hosted tab keys", () => {
+    const native = studio.studioProjectPageRef(projectId);
+    const hosted = studio.studioProjectPageRef(projectId, cloud);
+    const preview = studio.studioProjectPageRef(projectId, "computer:preview");
+    expect(native?.computerId).toBe(local);
+    expect(hosted?.computerId).toBe(cloud);
+    expect(preview?.computerId).toBe("computer:preview");
+    if (!native || !hosted || !preview) throw new Error("Project references were not resolved");
+    expect(new Set([native, hosted, preview].map(studioTabKey)).size).toBe(3);
+    expect(studio.studioProjectPageId(hosted)).toBe(projectId);
+    expect(studio.studioProjectPageId({ ...hosted, computerId: "computer:" })).toBeNull();
+    expect(studio.studioProjectPageRef(projectId, ci)).toBeNull();
+  });
+
+  it("reads a hosted Project only from its matching catalog", async () => {
+    const checkoutRef = { ...localRef, computerId: cloud };
+    const checkout = { ...checkoutRef, runtimeProjectId: projectId, path: "projects/matrix-os", git: localCheckout.git };
+    const hosted = fixture({ ...initial, name: "Hosted Matrix", homeComputerId: null, homeState: "unset",
+      checkouts: [checkout], targets: [{ computerId: cloud, state: { status: "ready", checkouts: [checkoutRef] } }] });
+    if (!hosted.host.catalog) throw new Error("Missing test catalog");
+    mount({ ...hosted.host, catalog: { ...hosted.host.catalog, computerId: cloud } }, cloud);
+    expect(await screen.findByRole("heading", { name: "Hosted Matrix" })).toBeVisible();
+    expect(hosted.readProject).toHaveBeenCalledExactlyOnceWith(projectId, expect.any(AbortSignal));
+  });
+
+  it("does not fall back to an ambient hosted or native catalog", async () => {
+    const { host, readProject } = fixture();
+    if (!host.catalog) throw new Error("Missing test catalog");
+    const { replaceHost } = mount(host, cloud);
+    expect(screen.getByText("Project unavailable")).toBeVisible();
+    replaceHost({ ...host, catalog: { ...host.catalog, computerId: "computer:preview" } });
+    await act(async () => {});
+    expect(screen.getByText("Project unavailable")).toBeVisible();
+    expect(readProject).not.toHaveBeenCalled();
+  });
+
   it("shows a verified checkout, an eligible absent checkout and an offline target distinctly", async () => {
     const port = fixture();
     mount(port.host);
