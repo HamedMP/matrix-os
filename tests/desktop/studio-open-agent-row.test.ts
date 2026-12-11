@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openAgentTerminal = vi.hoisted(() => vi.fn(async (
-  _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void,
+  _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void, _signal?: AbortSignal,
 ) => undefined));
 vi.mock("@desktop/renderer/src/features/agents/open-agent-terminal", () => ({ openAgentTerminal }));
 
@@ -30,7 +30,7 @@ afterEach(() => {
 describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("another computer's agent row opens through the Agents opener on its runtime slot", () => {
     openStudioRow(agentRow("computer:qa"), "computer:primary");
-    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa", expect.any(Function));
+    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa", expect.any(Function), expect.any(AbortSignal));
     openAgentTerminal.mock.lastCall?.[2]?.("tws_x:tt_y");
     expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)).toMatchObject({ kind: "terminal", sessionName: "tws_x:tt_y" });
     expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminals")).toBe(false);

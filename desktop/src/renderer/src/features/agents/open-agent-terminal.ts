@@ -18,6 +18,7 @@ export async function openAgentTerminal(
   target: Extract<InboxTarget, { workspaceId: string; tabId: string }>,
   computerId: string | undefined,
   open: (sessionName: string) => void = openTerminalSession,
+  signal?: AbortSignal,
 ): Promise<void> {
   const ref = TerminalRefSchema.safeParse({ workspaceId: target.workspaceId, tabId: target.tabId });
   if (!ref.success) {
@@ -25,7 +26,7 @@ export async function openAgentTerminal(
     return;
   }
   const sessionName = `${ref.data.workspaceId}:${ref.data.tabId}`;
-  return onAgentComputer(computerId, "terminal", () => open(sessionName));
+  return onAgentComputer(computerId, "terminal", () => open(sessionName), signal);
 }
 
 export function openAgentChat(id: string, computerId: string, open: (chatId: string) => void): Promise<void> {
@@ -36,7 +37,8 @@ export function openAgentChat(id: string, computerId: string, open: (chatId: str
   return onAgentComputer(computerId, "chat", () => open(id));
 }
 
-async function onAgentComputer(computerId: string | undefined, kind: "chat" | "terminal", open: () => void): Promise<void> {
+async function onAgentComputer(computerId: string | undefined, kind: "chat" | "terminal", open: () => void, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
   const before = useConnection.getState();
   if (before.status !== "signed-in" || !before.userId) {
     toast.error(`Couldn't open that ${kind}.`);
@@ -57,14 +59,17 @@ async function onAgentComputer(computerId: string | undefined, kind: "chat" | "t
     if (state.status === "signed-out" || (state.userId !== null && state.userId !== owner.userId) || state.platformHost !== owner.platformHost) ownerChanged = true;
   });
   try {
-    await useConnection.getState().selectRuntime(computerId);
+    if (signal) await useConnection.getState().selectRuntime(computerId, signal);
+    else await useConnection.getState().selectRuntime(computerId);
   } catch (error: unknown) {
+    if (signal?.aborted) return;
     console.warn("[agents] computer switch failed:", error instanceof Error ? error.name : "UnknownError");
     toast.error("Couldn't switch to that computer.");
     return;
   } finally {
     unsubscribe();
   }
+  if (signal?.aborted) return;
   const after = useConnection.getState();
   if (ownerChanged || after.status !== "signed-in" || after.userId !== owner.userId || after.platformHost !== owner.platformHost) {
     toast.error(`Couldn't open that ${kind}.`);

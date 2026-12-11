@@ -59,7 +59,7 @@ interface ConnectionState {
   organizationListingFailed: (listing: { request: number; forUserId: string }) => void;
   /** Numbers a membership listing request so a slower, older response cannot undo a newer one. */
   beginOrganizationListing: () => number;
-  selectRuntime: (slot: string) => Promise<void>;
+  selectRuntime: (slot: string, signal?: AbortSignal) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -198,20 +198,28 @@ export const useConnection = create<ConnectionState>()((set, get) => ({
     }));
   },
 
-  selectRuntime: async (slot) => {
+  selectRuntime: async (slot, signal) => {
     // The trusted core emits runtime:changed before the runtime:select invoke
     // resolves. If the wired listener refreshed immediately, the new slot and
     // API would become observable before reconciliation, letting surfaces load
     // the new computer under the old runtime generation only to be wiped.
     runtimeSwitchesInFlight += 1;
     let selectionStarted = false;
+    const selectionId = signal ? crypto.randomUUID() : null;
+    const cancel = () => {
+      if (selectionId) void invoke("runtime:cancel-selection", { selectionId }).catch((error: unknown) => {
+        console.warn("[connection] could not cancel computer selection:", error instanceof Error ? error.name : "UnknownError");
+      });
+    };
     try {
       // Finish note persistence before the trusted core replaces the credential
       // used by the currently selected runtime. A failed save leaves the user on
       // the current computer with their dirty editor state still mounted.
       await flushActiveNotesBeforeIdentityChange();
+      if (signal?.aborted) return;
       selectionStarted = true;
-      await invoke("runtime:select", { slot });
+      signal?.addEventListener("abort", cancel, { once: true });
+      await invoke("runtime:select", selectionId ? { slot, selectionId } : { slot });
       // Clear previous-computer state only after the trusted core confirms the
       // switch, and before the new slot becomes observable to the UI.
       clearDesktopQueryCache();
@@ -222,11 +230,13 @@ export const useConnection = create<ConnectionState>()((set, get) => ({
       // while the UI already identifies itself as the replacement computer.
       set({ runtimeSlot: slot, api: null });
     } catch (err: unknown) {
+      if (signal?.aborted) return;
       // The switch never happened: keep every surface on the still-selected
       // computer and refresh the auth snapshot so the API client stays valid.
       if (selectionStarted) await get().refresh();
       throw err;
     } finally {
+      signal?.removeEventListener("abort", cancel);
       runtimeSwitchesInFlight -= 1;
     }
     // Publish the post-switch snapshot (handle, authGeneration, API) now that

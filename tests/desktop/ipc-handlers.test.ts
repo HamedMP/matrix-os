@@ -127,6 +127,25 @@ describe("registerIpcHandlers", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
+  it("only cancels the exact pending Studio runtime selection", async () => {
+    const harness = makeHarness();
+    const id = "e37b53c6-2232-4c12-8d21-e4b45cdba403";
+    let activeSignal!: AbortSignal;
+    vi.mocked(harness.ctx.auth.selectRuntime).mockImplementation((_slot, signal) => {
+      activeSignal = signal!;
+      return new Promise((_resolve, reject) => {
+        activeSignal.addEventListener("abort", () => reject(new Error("Computer switch failed. Try again.")), { once: true });
+      });
+    });
+    const selection = expect(harness.invoke("runtime:select", { slot: "review", selectionId: id })).rejects.toThrow("internal error");
+    await harness.invoke("runtime:cancel-selection", { selectionId: "e37b53c6-2232-4c12-8d21-e4b45cdba404" });
+    expect(activeSignal.aborted).toBe(false);
+    await harness.invoke("runtime:cancel-selection", { selectionId: id });
+    await selection;
+    expect(activeSignal.aborted).toBe(true);
+    expect(harness.ctx.onRuntimeChanged).not.toHaveBeenCalled();
+  });
+
   it("allows local kernel alerts while the gateway owns routing and blocks managed targets on legacy IPC", async () => {
     const sockets: TestSocket[] = [];
     class TestSocket extends EventTarget {

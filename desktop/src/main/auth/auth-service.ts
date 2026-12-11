@@ -464,8 +464,8 @@ export class AuthService {
     }
   }
 
-  async selectRuntime(slot: string): Promise<void> {
-    if (this.deps.previewContext && slot !== this.deps.previewContext.runtimeSlot) throw new Error(RUNTIME_SELECTION_ERROR);
+  async selectRuntime(slot: string, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted || (this.deps.previewContext && slot !== this.deps.previewContext.runtimeSlot)) throw new Error(RUNTIME_SELECTION_ERROR);
     this.expireCredentialIfNeeded();
     const currentCredential = this.credential;
     const currentProfile = this.profile;
@@ -478,6 +478,7 @@ export class AuthService {
       nonce === this.flowNonce
       && this.credential === currentCredential
       && this.profile === currentProfile
+      && !signal?.aborted
     );
 
     try {
