@@ -13,7 +13,7 @@ import {
 } from "@matrix-os/ui/studio";
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
-import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
+import { isNativeProjectComputer, useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
 import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "../studio/use-native-project-ingress";
 import { useStudioDeviceId } from "../studio/use-studio-device-id";
 import { invoke, onEvent } from "../../lib/operator";
@@ -184,8 +184,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     setProjectActive(true);
     return true;
   };
-  const projectForScope = (scope: SidebarScope) => scope.kind === "project" && scope.computerId === "local"
-    ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined;
+  const projectForScope = (scope: SidebarScope) => scope.kind === "project" && isNativeProjectComputer(scope.computerId)
+    ? nativeProjects.projects.find(({ projectId, homeComputerId }) => projectId === scope.id && homeComputerId === scope.computerId) : undefined;
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: computers[0]?.label ?? "This computer",
     computers, machines, scopeKey: studioSidebarV1ScopeKey(activeScope), selectedComputerId: activeSelection, focusedComputerId: activeComputer?.id,
     foreground: projectActive ? projectTab?.id ?? null : activeId,

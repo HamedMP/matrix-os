@@ -10,6 +10,7 @@ import type { SidebarComputerSource } from "@matrix-os/ui/studio/model";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { LocalMachine } from "../../../../shared/local-terminals";
 import type { SavedSshFolderBinding } from "../../../../shared/local-folder-listing-ipc";
+import type { StudioSavedSshProjectBinding } from "../../../../shared/project-checkout-ipc";
 import type { DesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
@@ -95,7 +96,10 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
   useLayoutEffect(() => { liveSshBindings.current = sshBindings; }, [sshBindings]);
   // Re-read the visible Project after the producer acknowledges the first open.
   const host = useMemo<StudioProjectPageHost>(() => {
-    const computerFor: StudioProjectPageHost["computerFor"] = (id) => id === STUDIO_LOCAL_COMPUTER_ID ? { name: computerName } : null;
+    const computerFor: StudioProjectPageHost["computerFor"] = (id) => {
+      if (id === STUDIO_LOCAL_COMPUTER_ID) return { name: computerName };
+      return id.startsWith("ssh:") ? { name: id.slice(4) } : null;
+    };
     if (!binding) return { catalog: null, computerFor, cloneBindingFor: () => null };
     return createDesktopProjectPageHost({
       computerFor,
@@ -155,35 +159,27 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         return { status: "error", code: current() ? "unavailable" : "target_changed" };
       }
     };
-  const local: StudioFolderBrowserBinding | null = binding && catalog && !/^win/i.test(navigator.platform) ? {
-    key: catalog.key,
-    signal: binding.signal,
-    listFolders: listNative(STUDIO_LOCAL_COMPUTER_ID),
-    async normalizeAbsolutePath(path, signal) {
-      const current = requestCurrent(signal);
-      if (!current()) return null;
-      const result = await invoke("deeplink:resolve-open-folder", { path });
-      return current() ? result.path : null;
-    },
-    async openProject(path, signal) {
-      const current = requestCurrent(signal);
+  const projectOpener = (target: StudioComputerId, expectedBinding?: StudioSavedSshProjectBinding, isTargetCurrent?: () => boolean): NonNullable<StudioFolderBrowserBinding["openProject"]> =>
+    async (path, signal) => {
+      const current = requestCurrent(signal, isTargetCurrent);
       if (!current()) return { status: "error", code: "target_changed" };
       let opened = false;
+      const lease = expectedBinding ? { expectedBinding } : {};
       try {
         if (!path) return { status: "error", code: "invalid_path" };
-        const reply = await invoke("studio:project-checkout-resolve", { computerId: STUDIO_LOCAL_COMPUTER_ID, path });
+        const reply = await invoke("studio:project-checkout-resolve", { computerId: target, path, ...lease });
         if (!current()) return { status: "error", code: "target_changed" };
-        if (reply.status !== "ok" || reply.result.computerId !== STUDIO_LOCAL_COMPUTER_ID) {
-          return { status: "error", code: "unavailable" };
-        }
+        if (reply.status === "error") return { status: "error", code: reply.code === "wrong_target" ? "target_changed" : "unavailable" };
+        if (reply.result.computerId !== target) return { status: "error", code: "target_changed" };
         const { projectId, checkoutId, computerId } = reply.result;
-        const project = await catalog.readProject(projectId, signal);
+        const read = await invoke("studio:project-checkout-read", { projectId, ...lease });
         if (!current()) return { status: "error", code: "target_changed" };
-        if (!matchStudioProjectCheckout(STUDIO_LOCAL_COMPUTER_ID, reply.result, project)) return { status: "error", code: "target_changed" };
-        opened = openProject({ projectId, title: project.name });
-        if (!opened || !authorityCurrent()) return { status: "error", code: "target_changed" };
+        if (read.status === "error") return { status: "error", code: read.code === "wrong_target" ? "target_changed" : "unavailable" };
+        if (!matchStudioProjectCheckout(target, reply.result, read.result)) return { status: "error", code: "target_changed" };
+        opened = openProject({ projectId, title: read.result.name });
+        if (!opened || !authorityCurrent() || isTargetCurrent?.() === false) return { status: "error", code: "target_changed" };
         const ref = { projectId, checkoutId, computerId };
-        const accepted = await invoke("studio:project-checkout-opened", ref);
+        const accepted = await invoke("studio:project-checkout-opened", { ...ref, ...lease });
         if (authorityCurrent() && accepted.status === "ok" && accepted.result.projectId === projectId) {
           setCatalogRevision((revision) => revision + 1);
           await onAcceptedHome(ref, accepted.result);
@@ -196,7 +192,18 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         if (opened && authorityCurrent()) toast.error("Couldn't save this Project's home.");
         return opened ? { status: "opened" } : { status: "error", code: current() ? "unavailable" : "target_changed" };
       }
+    };
+  const local: StudioFolderBrowserBinding | null = binding && catalog && !/^win/i.test(navigator.platform) ? {
+    key: catalog.key,
+    signal: binding.signal,
+    listFolders: listNative(STUDIO_LOCAL_COMPUTER_ID),
+    async normalizeAbsolutePath(path, signal) {
+      const current = requestCurrent(signal);
+      if (!current()) return null;
+      const result = await invoke("deeplink:resolve-open-folder", { path });
+      return current() ? result.path : null;
     },
+    openProject: projectOpener(STUDIO_LOCAL_COMPUTER_ID),
   } : null;
 
   const bindingFor = (id: StudioComputerId): StudioFolderBrowserBinding | null => {
@@ -215,15 +222,25 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         const signal = AbortSignal.any([binding.signal, lifetime.signal, ...(dialog ? [dialog] : [])]);
         const current = requestCurrent(signal, retained);
         const list = listNative(id, current, proof.bindingId);
-        return { key, signal, async listFolders(request, observer) {
-          const reply = await list(request, observer);
-          if (current() && !observer?.aborted && reply.status === "error" && reply.code === "target_changed") {
-            lifetime.abort();
-            setInventory(undefined);
-            refreshInventory((revision) => revision + 1);
-          }
-          return reply;
-        } };
+        const open = projectOpener(id, proof, retained);
+        const retire = (reply: { status: string; code?: string }, observer?: AbortSignal) => {
+          if (!current() || observer?.aborted || reply.status !== "error" || reply.code !== "target_changed") return;
+          lifetime.abort();
+          setInventory(undefined);
+          refreshInventory((revision) => revision + 1);
+        };
+        return { key, signal,
+          async listFolders(request, observer) {
+            const reply = await list(request, observer);
+            retire(reply, observer);
+            return reply;
+          },
+          async openProject(path, observer) {
+            const reply = await open(path, observer);
+            retire(reply, observer);
+            return reply;
+          },
+        };
       },
     };
   };

@@ -23,7 +23,7 @@ import {
 import { invoke } from "../../lib/operator";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
-import { useNativeStudioProjects, withAcceptedNativeProjects } from "./use-native-studio-projects";
+import { isNativeProjectComputer, useNativeStudioProjects, withAcceptedNativeProjects } from "./use-native-studio-projects";
 import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
@@ -645,8 +645,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const openFolderBrowser = () => nativeProject.open();
   useDesktopOpenFolderCommand(openFolderBrowser);
   useLayoutEffect(() => { browseFolders.current = nativeProject.browseFolders; return () => { browseFolders.current = null; }; }, [nativeProject.browseFolders]);
-  const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID
-    ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined, [nativeProjects.projects]);
+  const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && isNativeProjectComputer(scope.computerId)
+    ? nativeProjects.projects.find(({ projectId, homeComputerId }) => projectId === scope.id && homeComputerId === scope.computerId) : undefined, [nativeProjects.projects]);
   const openScope = useCallback((scope: SidebarScope) => {
     const project = nativeProjectFor(scope);
     if (project) openNativeProject({ projectId: project.projectId, title: project.name });
