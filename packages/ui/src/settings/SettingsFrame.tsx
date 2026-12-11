@@ -89,7 +89,8 @@ export function SettingsPageArea({ activeId, context, onClose, onNavigate, ...re
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">
           <SettingsSubpageContext.Provider value={setPageSubpage}>
-            <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)} onNavigate={onNavigate} />
+            <SettingsPageView key={active.id} page={active} context={context} tab={deepLinkTab(active, activeId)}
+              onNavigate={onNavigate} onReturnToApp={onClose} />
           </SettingsSubpageContext.Provider>
         </div>
       </div>

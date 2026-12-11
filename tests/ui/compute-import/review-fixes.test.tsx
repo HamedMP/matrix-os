@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComputeNodesClient, SetupImportClient } from "@matrix-os/client";
 import type { InstallCommand, Readiness } from "@matrix-os/contracts/compute-nodes";
+import type { ScanResult } from "@matrix-os/contracts/setup-import";
 import { AddComputerView, ComputeNodesList, FixIssuesView, PairingPanel, createComputeNodesFixtureClient } from "../../../packages/ui/src/compute-onboarding/index.js";
 import { BringYourSetupView, createSetupImportFixtureClient } from "../../../packages/ui/src/setup-import/index.js";
 
@@ -159,9 +160,65 @@ describe("UI review fixes on section 87", () => {
   });
 
   // Fault: on Electron "local" means this computer, but the scan runs on the Matrix computer.
-  it("scans the computer the server names and says which one it is", async () => {
-    render(<BringYourSetupView client={createSetupImportFixtureClient()} />);
+  it("names the active computer while scanning and clears the progress copy when results arrive", async () => {
+    render(<BringYourSetupView client={createSetupImportFixtureClient({ latencyMs: 40 })} />);
     expect(await screen.findByText("Scanning This computer, where your Matrix runs.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "This computer · 6 tools found" }).getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findAllByTestId("detected-tool")).toHaveLength(12);
+    expect(screen.queryByText("Scanning This computer, where your Matrix runs.")).toBeNull();
+  });
+
+  it("keeps the Matrix computer location explicit when the server offers one target", async () => {
+    const client = createSetupImportFixtureClient();
+    client.targets = async () => [{ computerId: "local", computerName: "Main computer", toolsFound: 6 }];
+    render(<BringYourSetupView client={client} />);
+    expect(await screen.findAllByTestId("detected-tool")).toHaveLength(12);
+    expect(screen.getByText("Tools were scanned on Main computer, where your Matrix runs.")).toBeTruthy();
+  });
+
+  it("withdraws the previous computer's tool choices while the selected computer scans", async () => {
+    const client = createSetupImportFixtureClient();
+    const scan = client.scan;
+    const second = Promise.withResolvers<ScanResult>();
+    client.scan = (input, options) => input.computerId === "node-thinkpad" ? second.promise : scan(input, options);
+    render(<BringYourSetupView client={client} />);
+
+    await screen.findByRole("checkbox", { name: "Import Claude Code" });
+    fireEvent.click(screen.getByRole("button", { name: "old-thinkpad · 3 tools" }));
+
+    expect(screen.queryByRole("checkbox", { name: "Import Claude Code" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview", exact: true })).toBeNull();
+    await act(async () => {
+      const result = await scan({ computerId: "node-thinkpad" });
+      second.resolve({ ...result, tools: result.tools.filter((tool) => tool.source === "codex") });
+    });
+    expect(await screen.findAllByTestId("detected-tool")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: "Import Codex CLI" })).toBeTruthy();
+  });
+
+  it("offers Retry after the selected computer fails, then previews only that computer's tools", async () => {
+    const client = createSetupImportFixtureClient();
+    const scan = client.scan;
+    let attempts = 0;
+    client.scan = async (input, options) => {
+      if (input.computerId !== "node-thinkpad") return scan(input, options);
+      attempts += 1;
+      if (attempts === 1) throw new Error("unavailable");
+      const result = await scan(input, options);
+      return { ...result, tools: result.tools.filter((tool) => tool.source === "herdr") };
+    };
+    const create = vi.spyOn(client.runs, "create");
+    render(<BringYourSetupView client={client} />);
+
+    await screen.findByRole("checkbox", { name: "Import Claude Code" });
+    fireEvent.click(screen.getByRole("button", { name: "old-thinkpad · 3 tools" }));
+    expect(await screen.findByText("Scan unavailable")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Preview", exact: true })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    expect(await screen.findAllByTestId("detected-tool")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Preview", exact: true }));
+    expect(create).toHaveBeenCalledWith({ computerId: "node-thinkpad", sources: ["herdr"] });
+    expect(await screen.findByRole("heading", { name: "Review import" })).toBeTruthy();
   });
 });

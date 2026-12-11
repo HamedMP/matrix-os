@@ -24,6 +24,8 @@ export interface SettingsPageProps {
   tab?: string;
   /** Opens another Settings page by id, so the header and nav follow instead of the page drawing a second location. */
   onNavigate?: (pageId: string) => void;
+  /** The Studio host's Back to app action, when Settings is hosted in the workspace. */
+  onReturnToApp?: () => void;
 }
 
 export interface SettingsPage {
