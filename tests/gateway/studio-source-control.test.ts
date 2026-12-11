@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStudioSourceControl, SourceControlError } from "../../packages/gateway/src/studio-source-control/git-repo.js";
 import { createStudioSourceControlRoutes, createProjectResolver } from "../../packages/gateway/src/studio-source-control/routes.js";
+import * as gitRunner from "../../packages/gateway/src/studio-source-control/run-bounded.js";
 
 const OWNER = { type: "user" as const, id: "owner-1" };
 const roots: string[] = [];
@@ -126,6 +127,33 @@ describe("studio source control: diff", () => {
     writeFileSync(join(s.project, "new.ts"), "x\ny\n");
     const diff = await sc(s).diff(s.project, "new.ts");
     expect(diff.hunks[0]!.lines.map((line) => [line.kind, line.newLine, line.text])).toEqual([["add", 1, "x"], ["add", 2, "y"]]);
+  });
+
+  it.each(["a.ts", "new.ts"])("keeps Git helpers disabled for an automatic preview of %s", async (path) => {
+    const s = setup(); seedRepo(s);
+    writeFileSync(join(s.project, path), "preview line\n");
+    const run = vi.spyOn(gitRunner, "runBounded");
+    try {
+      const sourceControl = sc(s);
+      const preview = await sourceControl.diff(s.project, path, { readOnlyPreview: true });
+      expect(preview.hunks.flatMap((hunk) => hunk.lines)).toContainEqual({
+        kind: "add", oldLine: null, newLine: 1, text: "preview line",
+      });
+      const commands = run.mock.calls.map(([, args]) => args);
+      expect(commands).toHaveLength(3);
+      const [root, status, diff] = commands;
+      expect(root).toEqual(expect.arrayContaining(["rev-parse", "core.fsmonitor=false"]));
+      expect(status).toEqual(expect.arrayContaining(["status", "core.fsmonitor=false"]));
+      expect(diff).toEqual(expect.arrayContaining(["diff", "core.fsmonitor=false", "--literal-pathspecs", "--no-ext-diff", "--no-textconv"]));
+
+      run.mockClear();
+      expect(await sourceControl.diff(s.project, path)).toEqual(preview);
+      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("core.fsmonitor=false");
+      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("--no-textconv");
+      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("--literal-pathspecs");
+    } finally {
+      run.mockRestore();
+    }
   });
 
   // Fault: the diff route reads any path it is given (outside the repo, or an unchanged file).
