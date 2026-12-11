@@ -80,8 +80,10 @@ function AddMachineForm({ onAdd, onOpenSsh, loadPeers, onInstall, onClose }: Add
   const [port, setPort] = useState("");
   const [identity, setIdentity] = useState("");
   const [jump, setJump] = useState("");
+  const [tailscaleHost, setTailscaleHost] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [failure, setFailure] = useState<LocalMachineAddFailure | null>(null);
+  const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const [peers, setPeers] = useState<TailscalePeersState>({ status: "loading" });
   // The last attempt, so Open in terminal uses exactly what was tried.
@@ -97,12 +99,13 @@ function AddMachineForm({ onAdd, onOpenSsh, loadPeers, onInstall, onClose }: Add
     return () => { alive.current = false; };
   }, [loadPeers]);
 
-  // One request at a time: while an add or an install runs, the form waits.
-  const busy = adding || installing;
+  // One request at a time, including opening a recovery terminal.
+  const busy = adding || installing || opening;
   const attempt = async (address: string, label: string | undefined, ssh: SshOptions | undefined) => {
     if (busy) return;
     setAdding(true);
     setFailure(null);
+    setOpenFailed(false);
     setTried({ target: address, ...(label ? { name: label } : {}), ...(ssh ? { ssh } : {}) });
     const outcome = await onAdd(address, label, ssh);
     if (!alive.current) return;
@@ -113,22 +116,37 @@ function AddMachineForm({ onAdd, onOpenSsh, loadPeers, onInstall, onClose }: Add
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const address = target.trim();
     const label = name.trim().toLowerCase();
+    const destination = address.slice(address.lastIndexOf("@") + 1);
+    const host = destination.replace(/:\d+$/, "");
+    const tailscaleSsh = tailscaleHost === host.toLowerCase();
     const options = SshOptionsSchema.safeParse({
       ...(port.trim() ? { port: Number(port.trim()) } : {}),
       ...(identity.trim() ? { identity: identity.trim() } : {}),
       ...(jump.trim() ? { jump: jump.trim() } : {}),
+      ...(tailscaleSsh ? { tailscaleSsh: true } : {}),
     });
-    if (!SshTargetSchema.safeParse(address).success || (label && !LocalMachineNameSchema.safeParse(label).success) || !options.success) {
+    // Tailscale SSH has no custom port. Reject one before it can be ignored.
+    if (!SshTargetSchema.safeParse(address).success || (label && !LocalMachineNameSchema.safeParse(label).success)
+      || !options.success || (tailscaleSsh && destination !== host)) {
       setFailure("invalid");
       return;
     }
+    if (!tailscaleSsh) setTailscaleHost(null);
     await attempt(address, label || undefined, Object.keys(options.data).length > 0 ? options.data : undefined);
   };
 
   const addPeer = (peer: TailscalePeer) => {
-    void attempt(peer.dnsName, peerMachineName(peer), peer.tailscaleSsh ? { tailscaleSsh: true } : undefined);
+    const label = peerMachineName(peer);
+    setTarget(peer.dnsName);
+    setName(label ?? "");
+    setPort("");
+    setIdentity("");
+    setJump("");
+    setTailscaleHost(peer.tailscaleSsh ? peer.dnsName.toLowerCase() : null);
+    void attempt(peer.dnsName, label, peer.tailscaleSsh ? { tailscaleSsh: true } : undefined);
   };
 
   const install = async () => {
@@ -144,10 +162,12 @@ function AddMachineForm({ onAdd, onOpenSsh, loadPeers, onInstall, onClose }: Add
   };
 
   const openSsh = async () => {
-    if (!tried) return;
+    if (!tried || busy) return;
+    setOpening(true);
     setOpenFailed(false);
     const opened = await onOpenSsh(tried.target, tried.ssh);
     if (!alive.current) return;
+    setOpening(false);
     if (opened) onClose();
     else setOpenFailed(true);
   };
@@ -186,7 +206,9 @@ function AddMachineForm({ onAdd, onOpenSsh, loadPeers, onInstall, onClose }: Add
       {installFailed ? <p role="alert" className="text-[12px]">Couldn't install the core there. Check that ssh works, then try again.</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
         {failure === "unreachable" && tried ? (
-          <Button type="button" variant="secondary" size="sm" onClick={() => { void openSsh(); }}>Open in terminal</Button>
+          <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { void openSsh(); }}>
+            {opening ? "Opening…" : "Open in terminal"}
+          </Button>
         ) : null}
         {(failure === "hc_missing" || failure === "incompatible") && tried ? (
           <Button type="button" variant="secondary" size="sm" disabled={installing} onClick={() => { void install(); }}>
