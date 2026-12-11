@@ -30,7 +30,7 @@ const computers: StudioFolderBrowserHost["computers"] = [
   { computerId: "computer:primary", name: "Main computer", availability: "offline" },
 ];
 
-function mount(host: StudioFolderBrowserHost, initial?: StudioFolderBrowserInitialContext) {
+function mount(host: StudioFolderBrowserHost, initial?: StudioFolderBrowserInitialContext, strict = false) {
   function Root({ adapter }: { adapter: StudioFolderBrowserHost }) {
     const controller = useStudioFolderBrowser();
     return <>
@@ -38,11 +38,12 @@ function mount(host: StudioFolderBrowserHost, initial?: StudioFolderBrowserIniti
       <StudioFolderBrowserDialog controller={controller} host={adapter} />
     </>;
   }
-  const view = render(<Root adapter={host} />);
+  const tree = (adapter: StudioFolderBrowserHost) => strict ? <React.StrictMode><Root adapter={adapter} /></React.StrictMode> : <Root adapter={adapter} />;
+  const view = render(tree(host));
   const trigger = screen.getByRole("button", { name: "Projects add" });
   trigger.focus();
   fireEvent.click(trigger);
-  return { trigger, replace: (adapter: StudioFolderBrowserHost) => view.rerender(<Root adapter={adapter} />) };
+  return { trigger, replace: (adapter: StudioFolderBrowserHost) => view.rerender(tree(adapter)) };
 }
 
 const modal = () => within(screen.getByRole("dialog", { name: "Open folder" }));
@@ -154,6 +155,55 @@ describe("shared Studio Open folder", () => {
     expect(await modal().findByText("local-replacement")).toBeVisible();
     expect(pathField()).toHaveValue("~");
     expect(replacement.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }, expect.any(AbortSignal));
+  });
+
+  it("keeps one confirmed folder binding across Retry and paging, then requires a new choice after retirement", async () => {
+    const local = binding("local-main");
+    const remote = binding("ci-inventory");
+    const first = binding("ci-first-choice");
+    const second = binding("ci-second-choice");
+    const onChoose = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    first.listFolders.mockResolvedValueOnce({ status: "error", code: "timeout" }).mockResolvedValueOnce({
+      status: "ok", computerId: "ssh:ci", path: "", entries: [], truncated: true, nextCursor: "more",
+    });
+    mount({ computers, bindingFor: (id) => id === "local" ? local : { ...remote, onChoose } });
+    fireEvent.click(modal().getByRole("button", { name: /^ci/ }));
+    expect(onChoose).not.toHaveBeenCalled();
+    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+    expect(await modal().findByRole("alert")).toHaveTextContent(/timed out/);
+    fireEvent.click(modal().getByRole("button", { name: "Retry" }));
+    fireEvent.click(await modal().findByRole("button", { name: "More folders" }));
+    expect(await modal().findByText("ci-first-choice")).toBeVisible();
+    expect(first.listFolders).toHaveBeenLastCalledWith({ computerId: "ssh:ci", path: "", cursor: "more" }, expect.any(AbortSignal));
+    expect(onChoose).toHaveBeenCalledOnce();
+    expect(remote.listFolders).not.toHaveBeenCalled();
+
+    act(() => first.retire());
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
+    expect(second.listFolders).not.toHaveBeenCalled();
+    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+    expect(await modal().findByText("ci-second-choice")).toBeVisible();
+    expect(onChoose).toHaveBeenCalledTimes(2);
+    act(() => remote.retire());
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(second.listFolders.mock.calls[0]?.[1]?.aborted).toBe(true);
+  });
+
+  it("captures a sole ready choice once when Strict Mode replays mount effects", async () => {
+    const local = binding("local-inventory");
+    const chosen = binding("chosen-local");
+    const onChoose = vi.fn(() => chosen);
+    const source = { ...local, onChoose };
+    const host = { computers: computers.slice(0, 1), bindingFor: () => source };
+    const { replace } = mount(host, undefined, true);
+    expect(await modal().findByText("chosen-local")).toBeVisible();
+    expect(onChoose).toHaveBeenCalledOnce();
+    expect(local.listFolders).not.toHaveBeenCalled();
+    source.key = "new-local-inventory";
+    replace({ ...host });
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(onChoose).toHaveBeenCalledOnce();
   });
 
   it("skips the chooser when the only verified computer arrives after the dialog opens", async () => {
