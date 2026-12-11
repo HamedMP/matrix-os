@@ -79,6 +79,7 @@ import { DesktopAnalyticsDetailSchema } from "./desktop-analytics";
 import { TerminalClipboardResultSchema } from "./terminal-clipboard";
 import { TERMINAL_WINDOW_EVENTS, TERMINAL_WINDOW_INVOKE } from "./terminal-window";
 import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
+import { STUDIO_HERDR_DISCOVERY_INVOKE } from "./studio-herdr-discovery";
 import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
 import { INSTALLED_APPS_EVENTS, INSTALLED_APPS_INVOKE } from "./installed-apps-ipc";
 import { EMBED_PRESENTATION_INVOKE } from "./studio-presentation";
@@ -183,6 +184,7 @@ export const INVOKE_CHANNELS = {
   ...SHARED_APP_DEEP_LINK_INVOKE,
   ...OPEN_FOLDER_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
+  ...STUDIO_HERDR_DISCOVERY_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
   ...LOCAL_CHAT_IMPORT_INVOKE,

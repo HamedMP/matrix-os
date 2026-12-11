@@ -1,0 +1,94 @@
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "@desktop/main/local-terminals/studio-herdr-discovery";
+import { windowMayInvoke } from "@desktop/shared/terminal-window";
+import { fakeCore } from "./fixtures/fake-herdr-core";
+
+const uid = process.getuid?.() ?? -1;
+
+async function socketAt(path: string): Promise<Server> {
+  const server = createServer();
+  await new Promise<void>((ready, fail) => { server.once("error", fail); server.listen(path, ready); });
+  return server;
+}
+
+it("only lists verified local Herdr cores for the main Studio window and keeps exact identities", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-"));
+  const paths = join(root, "herdr-core");
+  await mkdir(paths, { mode: 0o700 });
+  const personal = join(paths, "personal.sock");
+  const offline = join(paths, "offline.sock");
+  const privateMatrix = join(paths, "mx.sock");
+  const holder = join(paths, "personal.holder.01234567.sock");
+  const servers = await Promise.all([personal, offline, privateMatrix, holder].map(socketAt));
+  try {
+    await symlink(personal, join(paths, "alias.sock"));
+    await writeFile(join(paths, "config.sock"), "not a socket");
+    const core = fakeCore();
+    core.onCall(({ id, method }) => {
+      if (method === "server.status") core.reply(id, { result: { core: { id: "67b2ae55" } } });
+      if (method === "terminal.list") core.reply(id, { result: { terminals: [
+        { address: "t7", state: "live", created_ms: 123, name: "Builder", title: "shell", parent: "t1", labels: { "herdr.space": "sp_2", "herdr.tab": "tb_4", where: "Factory / Build" }, foreground: { name: "codex" } },
+        { address: "ci/t7", state: "live", created_ms: 123, name: "Mirrored" },
+        { address: "t8", state: "finished", created_ms: 125, name: "Ended" },
+        { address: "t9", state: "live", created_ms: 0, name: "Unverifiable" },
+      ] } });
+    });
+    const opened: string[] = [];
+    const discover = createStudioHerdrDiscovery({
+      home: root, uid, env: { XDG_RUNTIME_DIR: root }, privateSocket: privateMatrix,
+      openSocket(path) {
+        opened.push(path);
+        if (path === personal) return core.socket;
+        const error = new Error("Unavailable socket");
+        Object.assign(error, { code: "ECONNREFUSED" });
+        throw error;
+      },
+    });
+    let invoke: ((event: unknown, payload: unknown) => Promise<unknown>) | undefined;
+    registerStudioHerdrDiscoveryIpc({ handle(channel, handler) {
+      expect(channel).toBe("studio:herdr-discover"); invoke = handler;
+    } }, discover, (event, channel) => (event === "main" || event === "terminal") && windowMayInvoke(event, channel));
+    if (!invoke) throw new Error("Discovery is not registered");
+    await expect(invoke("terminal", {})).rejects.toThrow("invalid request");
+    await expect(invoke("main", { path: personal })).rejects.toThrow("invalid request");
+    expect(await invoke("main", {})).toEqual({ status: "ready", sessions: [
+      { session: "offline", status: "unavailable" },
+      { session: "personal", status: "ready", coreId: "67b2ae55", terminals: [
+        { address: "t7", createdAtMs: 123, name: "Builder", parentAddress: "t1", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_4", name: "Build" }, agent: "codex" },
+      ] },
+    ] });
+    expect(opened.sort()).toEqual([offline, personal]);
+    expect(core.sent.calls.map(({ method }) => method)).toEqual(["server.status", "terminal.list"]);
+    expect(core.socket.destroyed).toBe(true);
+  } finally {
+    await Promise.all(servers.map(server => new Promise<void>((done) => server.close(() => done()))));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("reads the owner state fallback and refuses a shared runtime directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-"));
+  await mkdir(join(root, "herdr-core", "default"), { recursive: true, mode: 0o700 });
+  const socket = join(root, "herdr-core", "default", "default.sock");
+  const server = await socketAt(socket);
+  const openSocket = (path: string) => {
+    expect(path).toBe(socket);
+    const core = fakeCore();
+    core.onCall(({ id, method }) => core.reply(id, { result: method === "server.status" ? { core: { id: "67b2ae55" } } : { terminals: [] } }));
+    return core.socket;
+  };
+  try {
+    const discovery = createStudioHerdrDiscovery({ home: root, uid, env: { XDG_STATE_HOME: root }, openSocket, loginRuntimeDir: join(root, "no-run") });
+    expect(await discovery()).toEqual({ status: "ready", sessions: [{ session: "default", status: "ready", coreId: "67b2ae55", terminals: [] }] });
+    await chmod(join(root, "herdr-core"), 0o777);
+    const invalid = createStudioHerdrDiscovery({ home: root, uid, env: { XDG_RUNTIME_DIR: root }, openSocket });
+    expect(await invalid()).toEqual({ status: "unavailable" });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,31 @@
+import { z } from "zod/v4";
+import { HerdrImportTerminalSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
+import { MachineCoreIdSchema } from "./local-terminals";
+
+export const STUDIO_HERDR_MAX_SESSIONS = 16;
+export const STUDIO_HERDR_MAX_TERMINALS = 512;
+export const StudioHerdrSessionNameSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/);
+export const StudioHerdrDiscoveryTerminalSchema = HerdrImportTerminalSchema.pick({ space: true, tab: true }).extend({
+  address: HcTerminalIdSchema,
+  createdAtMs: z.number().int().positive(),
+  name: z.string().min(1).max(120),
+  parentAddress: HcTerminalIdSchema.optional(),
+  agent: z.string().min(1).max(32).optional(),
+});
+
+export const StudioHerdrDiscoverySessionSchema = z.discriminatedUnion("status", [
+  z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("ready"), coreId: MachineCoreIdSchema,
+    terminals: z.array(StudioHerdrDiscoveryTerminalSchema).max(STUDIO_HERDR_MAX_TERMINALS), truncated: z.literal(true).optional() }),
+  z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("unavailable") }),
+]);
+
+export const StudioHerdrDiscoverySchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("ready"), sessions: z.array(StudioHerdrDiscoverySessionSchema).max(STUDIO_HERDR_MAX_SESSIONS) }),
+  z.strictObject({ status: z.literal("unavailable") }),
+]);
+export type StudioHerdrDiscovery = z.infer<typeof StudioHerdrDiscoverySchema>;
+
+export const STUDIO_HERDR_DISCOVERY_INVOKE = {
+  "studio:herdr-discover": { request: z.strictObject({}), response: StudioHerdrDiscoverySchema },
+} as const;
