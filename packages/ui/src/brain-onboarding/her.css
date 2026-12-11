@@ -82,10 +82,26 @@
 .her-done__list li { display: flex; align-items: center; gap: 8px; }
 .her-done__privacy { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 6px; background: var(--her-ok-muted); color: var(--her-ok-text); margin: 4px 0; }
 .her-done__actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.matrix-dialog.her-completion-shell { width: min(460px, calc(100vw - 32px)); max-width: none; padding: 0; background: transparent; box-shadow: none; overflow: visible; }
+.matrix-dialog.her-completion-shell {
+  width: min(460px, calc(100vw - 32px)); max-width: none; padding: 0; border: 0;
+  background: transparent; box-shadow: none; overflow: visible;
+}
 .matrix-dialog-overlay:has(.her-completion-shell)::backdrop { background: transparent; backdrop-filter: none; }
 .her-root.her-completion-overlay { position: static; display: block; background: transparent; }
-.her-completion-overlay .her-done { max-height: calc(100dvh - 32px); overflow: auto; }
+.her-completion-overlay .her-done {
+  max-width: none; max-height: calc(100dvh - 32px); overflow: auto;
+  padding: clamp(16px, 5vw, 28px); border-radius: 14px; gap: 14px;
+  box-shadow: var(--studio-shadow-dialog);
+}
+.her-completion-overlay .her-done__head { display: flex; align-items: center; gap: 18px; }
+.her-completion-overlay .her-done__badge {
+  flex: none; display: grid; place-items: center; width: 56px; height: 56px;
+  border-radius: 50%; background: var(--her-ok-muted); color: var(--her-ok-text);
+}
+@media (min-height: 700px) {
+  .matrix-dialog-overlay:has(.her-completion-shell) { translate: 0 -46px; }
+  .her-completion-overlay .her-done { max-height: calc(100dvh - 124px); }
+}
 .her-footnote { color: var(--her-muted); font-size: 12px; margin: 0; }
 .her-card--live { border-color: var(--her-ok); }
 .her-card__caption { margin: 0 0 8px; font-size: 16px; font-weight: 500; line-height: 1.5; }
