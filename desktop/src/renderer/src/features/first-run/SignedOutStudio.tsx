@@ -123,25 +123,31 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const visibleComputers = useMemo(() => activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection), [sidebar, activeSelection]);
   const rows = useMemo(() => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy, thenBy: SIGNED_OUT_THEN_BY }, { ...sidebar, computers: visibleComputers }, { collapsed, filter: search }).rows,
     [groupBy, sidebar, visibleComputers, collapsed, search]);
-  const activeComputer = activeId ? visibleComputers.find((computer) => computer.terminals.some((terminal) => terminal.id === activeId)) : undefined;
+  const tabs = openIds.flatMap((id) => {
+    const origin = localSessionName(id);
+    const saved = trees[signedOutPaneTabId(id)];
+    const terminals = saved?.origin === origin ? leaves(saved.tab.root).map((pane) => pane.terminal) : [origin];
+    const representative = terminals.includes(origin) && byId.has(id)
+      ? origin
+      : terminals.find((terminal) => byId.has(nativeAddress(terminal))) ?? (byId.has(id) ? origin : undefined);
+    if (!representative) return [];
+    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(byId.get(nativeAddress(representative))) }];
+  });
+  const activeTab = tabs.find(({ id }) => id === activeId);
+  const activeAddress = activeTab ? nativeAddress(activeTab.key) : activeId;
+  const activeComputer = activeAddress ? visibleComputers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
   const activeTree = activeId ? trees[signedOutPaneTabId(activeId)]?.tab : undefined;
   const focused = activeTree ? leaves(activeTree.root).find(({ id }) => id === activeTree.focus) : undefined;
-  const focusedAddress = focused ? nativeAddress(focused.terminal) : activeId;
+  const focusedAddress = focused && byId.has(nativeAddress(focused.terminal)) ? nativeAddress(focused.terminal) : activeAddress;
   const selectedKey = focusedAddress && activeComputer ? sidebarTerminalKey(activeComputer.id, focusedAddress) : null;
-  const tabs = openIds.filter((id) => byId.has(id)).map((id) => ({ id, title: nativeTerminalDisplayName(byId.get(id)) }));
-  const activeSpace = activeId ? byId.get(activeId)?.space : undefined;
-  const spaceComputer = activeId ? computers.find((computer) => computer.id === nativeComputerId(activeId)) : undefined;
+  const activeSpace = activeAddress ? byId.get(activeAddress)?.space : undefined;
+  const spaceComputer = activeAddress ? computers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
   const space = activeSpace?.name && spaceComputer
     ? { label: activeSpace.name, machine: spaceComputer.label, color: defaultSpaceColor(activeSpace.name) }
     : null;
-  const tabsInSpace = activeSpace && spaceComputer
-    ? tabs.filter(({ id }) => nativeComputerId(id) === spaceComputer.id && byId.get(id)?.space?.id === activeSpace.id)
+  const paneTabs = activeSpace && spaceComputer
+    ? tabs.filter(({ key }) => nativeComputerId(nativeAddress(key)) === spaceComputer.id && byId.get(nativeAddress(key))?.space?.id === activeSpace.id)
     : tabs;
-  const paneTabs = tabsInSpace.map(({ id }) => {
-    const key = localSessionName(id);
-    const saved = trees[signedOutPaneTabId(id)];
-    return { id, key, terminals: saved?.origin === key ? leaves(saved.tab.root).map((pane) => pane.terminal) : [key] };
-  });
   const describe = (sessionName: string) => {
     const id = nativeAddress(sessionName);
     const fact = byId.get(id);
@@ -211,6 +217,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         setActiveId(id);
         return;
       }
+      const tabId = signedOutPaneTabId(row.session.id);
+      // The hidden origin still identifies its tab. Restore it beside the surviving pane.
+      if (openIds.includes(row.session.id) && useStudioPaneTrees.getState().trees[tabId]?.origin === key) {
+        useStudioPaneTrees.getState().requestBeside(tabId, key);
+      }
       openTerminal(row.session.id);
     }
     else if (row.type === "computer") setSelection(row.computer.id);
@@ -252,9 +263,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         )}
         main={(
           <>
-            <TerminalTabBar tabs={paneTabs} space={space} selectedKey={paneTabs.find(({ id }) => id === activeId)?.terminals[0] ?? null}
+            <TerminalTabBar tabs={paneTabs} space={space} selectedKey={activeTab?.key ?? null}
               row={tabRow} icon={(row) => <HerdrAgentMark agent={row?.agent} decorative />}
-              onSelect={(key) => setActiveId(nativeAddress(key))} onClose={closeTab}
+              onSelect={(key) => { const tab = paneTabs.find((item) => item.key === key); if (tab) setActiveId(tab.id); }} onClose={closeTab}
               onNew={tabs.length ? () => newTerminalInComputer(activeSelection) : undefined} />
             <div className="st-tab-panels">
               {tabs.length === 0 ? (

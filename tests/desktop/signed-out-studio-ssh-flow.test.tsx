@@ -291,7 +291,7 @@ it("creates a terminal on the selected SSH computer and attaches the address ret
   expect(screen.getByText("Terminal session local:linux-fixture/t21")).toHaveAttribute("data-focused", "true");
 });
 
-it("keeps a signed-out SSH split in its verified space and reopens its existing pane by address", async () => {
+async function openSignedOutSshSplit() {
   machines = [machine];
   const space = { id: "build-space", name: "Build workspace" };
   const origin = { ...terminal("linux-fixture/t7", "Build shell"), space };
@@ -314,6 +314,11 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
   const split = await screen.findByText("Terminal session local:linux-fixture/t8");
   expect(split).toHaveAttribute("data-focused", "true");
   expect(tabs.getAllByRole("tab")).toHaveLength(1);
+  return { sessions, tabs, source, split };
+}
+
+it("keeps a signed-out SSH split in its verified space and reopens its existing pane by address", async () => {
+  const { sessions, tabs, source, split } = await openSignedOutSshSplit();
   fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
   expect(source).toHaveAttribute("data-focused", "true");
   fireEvent.click(sessions.getByRole("treeitem", { name: /^Build helper/ }));
@@ -321,6 +326,29 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
   expect(split).toHaveAttribute("data-focused", "true");
   expect(tabs.getAllByRole("tab")).toHaveLength(1);
   expect(ipc.invoke.mock.calls.filter(([channel]) => channel === "local-terminal:create")).toHaveLength(1);
+});
+
+it("reattaches a hidden signed-out SSH origin in the same split tab", async () => {
+  const { sessions, tabs, source, split } = await openSignedOutSshSplit();
+  fireEvent.click(screen.getByRole("button", { name: "Close pane Build shell" }));
+  expect(source).not.toBeInTheDocument();
+  expect(split).toBeVisible();
+  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build shell/ }));
+  const reopened = await screen.findByText("Terminal session local:linux-fixture/t7");
+  expect(reopened).toHaveAttribute("data-focused", "true");
+  expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(split);
+  expect(tabs.getAllByRole("tab")).toHaveLength(1);
+  expect(ipc.invoke.mock.calls.filter(([channel]) => channel === "local-terminal:create")).toHaveLength(1);
+});
+
+it("keeps a signed-out SSH sibling mounted when the original address leaves inventory", async () => {
+  const { sessions, tabs, split } = await openSignedOutSshSplit();
+  act(() => terminalListener?.({ terminals: [existingTerminal, createdTerminal] }));
+  expect(split).toBeVisible();
+  expect(tabs.getByRole("tab", { name: /Build helper/ })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(sessions.getByRole("treeitem", { name: /^Build helper/ }));
+  expect(screen.getByText("Terminal session local:linux-fixture/t8")).toBe(split);
+  expect(split).toHaveAttribute("data-focused", "true");
 });
 
 it.each(["Studio", "Welcome"])("focuses the exact SSH login terminal after recovery from %s", async (entry) => {
