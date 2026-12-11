@@ -74,7 +74,8 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, studioScopeToken, terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
@@ -209,7 +210,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       const tabName = session?.savedTabName ?? session?.title;
       return {
         ...terminal,
-        title: terminalDisplayName({ tabName, cwd: terminal.currentFolder ?? terminal.cwd, paneId: ref?.tabId ?? terminal.id }),
+        title: webTerminalPaneName(terminal.id, { tabName, cwd: terminal.currentFolder ?? terminal.cwd }),
         ...(ref ? { workspaceTab: { ...ref, tabName } } : {}),
       };
     });
@@ -284,14 +285,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     }
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: paneConnection },
-      titleOf: (sessionId) => {
-        if (!sessionId) return null;
-        const session = byName.get(sessionId);
-        const imported = importedById.get(sessionId);
-        return terminalDisplayName({ tabName: session?.savedTabName ?? session?.title ?? imported?.herdrTab,
-          cwd: terminalFolderNow(liveByName.get(sessionId) ?? session) ?? imported?.cwd,
-          paneId: parseTerminalRefKey(sessionId)?.tabId ?? sessionId });
-      },
+      titleOf: webTerminalTitleOf(byName, liveByName, importedById),
       workspaceNameOf: (workspaceId) => workspaceNames.get(workspaceId) ?? null,
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
       terminalNames: () => listedSessions.flatMap((session) => (session.title ? [session.title] : [])),

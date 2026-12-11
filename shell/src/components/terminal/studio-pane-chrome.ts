@@ -12,8 +12,8 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 export interface StudioPaneChrome {
   windowId?: string;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
-  /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
-  titleOf: (sessionId: string | undefined) => string | null;
+  /** Display title for the exact terminal, including the pane's working folder when inventory is incomplete. */
+  titleOf: (sessionId: string | undefined, paneCwd?: string) => string | null;
   workspaceNameOf?: (workspaceId: string) => string | null;
   /** Names of this computer's terminals the host already lists: a split's new terminal is numbered past them. */
   terminalNames?: () => readonly string[];

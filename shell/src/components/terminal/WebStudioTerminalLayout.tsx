@@ -30,8 +30,8 @@ function sendPaneInput(paneId: string, action: "clear" | "search") {
 }
 
 function displayPaneTitle(chrome: StudioPaneChrome, terminal?: string, cwd?: string): string {
-  return terminalDisplayName({ tabName: chrome.titleOf(terminal), cwd: chrome.cwdOf?.(terminal) ?? cwd,
-    paneId: parseTerminalRefKey(terminal)?.tabId ?? terminal ?? "Starting shell" });
+  return chrome.titleOf(terminal, cwd)
+    ?? terminalDisplayName({ cwd: chrome.cwdOf?.(terminal) ?? cwd, paneId: terminal ?? "Starting shell" });
 }
 
 interface HeaderExtrasProps {
@@ -186,12 +186,13 @@ function WebStudioTerminalTabs({ tabs, activeTabId, focusedPaneId, chrome, onSel
   const rows = new Map<string, TerminalSidebarRow>();
   const spaces = new Map<string, { firstTab: string; label: string }>();
   const views = tabs.map((tab) => {
-    const panes = leaves(studioHerdrTab(tab, null, null).view.root);
+    const layout = studioHerdrTab(tab, null, null);
+    const panes = leaves(layout.view.root);
     const workspaceId = parseTerminalRefKey(panes[0]?.terminal ?? "")?.workspaceId ?? null;
     if (workspaceId && !spaces.has(workspaceId)) spaces.set(workspaceId, { firstTab: tab.id, label: chrome.workspaceNameOf?.(workspaceId) ?? "Workspace" });
     for (const pane of panes) {
       const presence = chrome.presenceOf?.(pane.terminal);
-      rows.set(pane.id, { key: pane.id, name: displayPaneTitle(chrome, pane.terminal), machine: { id: workspaceId ?? tab.id, name: chrome.computer.name, remote: true },
+      rows.set(pane.id, { key: pane.id, name: displayPaneTitle(chrome, pane.terminal, layout.panes.get(pane.id)?.cwd), machine: { id: workspaceId ?? tab.id, name: chrome.computer.name, remote: true },
         ...(presence?.status === "working" ? { status: "working" } : {}), ...(presence?.agent ? { agent: presence.agent } : {}) });
     }
     return { id: tab.id, key: panes[0]!.id, terminals: panes.map(({ id }) => id), workspaceId };

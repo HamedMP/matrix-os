@@ -75,6 +75,7 @@ import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalS
 import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "../../shell/src/components/terminal/terminal-input-event.js";
 import { useTheme } from "../../shell/src/hooks/useTheme.js";
+import { webTerminalSessions, webTerminalTitleOf } from "../../shell/src/components/studio/web-studio-terminals.js";
 
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
 const TAB_ID = "tt_00000000000000000000000000000001";
@@ -132,9 +133,15 @@ async function renderStudioTerminal(paneChrome: React.ContextType<typeof StudioP
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
   it("replaces a generic pane header with the working folder name without changing the attach key", async () => {
-    await renderStudioTerminal({ ...chrome, titleOf: () => "Terminal", cwdOf: () => "projects/scratchpad" });
+    const [session] = webTerminalSessions({ workspaces: [{ ...workspace, tabs: [{ ...tab(TAB_ID), name: "Terminal", cwd: "projects/scratchpad" }] }] });
+    await renderStudioTerminal({ ...chrome, titleOf: webTerminalTitleOf(new Map([[REF_KEY, session!]]), new Map(), new Map()) });
     const pane = screen.getByRole("region", { name: "scratchpad" });
     expect(pane.getAttribute("data-terminal")).toBe(REF_KEY);
+  });
+  it("uses the pane's folder before a missing owner inventory row falls back to the exact ref", async () => {
+    await renderStudioTerminal({ ...chrome, titleOf: webTerminalTitleOf(new Map(), new Map(), new Map()) });
+    const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)!;
+    expect(pane.getAttribute("aria-label")).toBe("projects");
   });
   it("masks portalled terminal status explanations and children before and after the tooltip opens", async () => {
     await renderStudioTerminal({ ...chrome, presenceOf: () => ({

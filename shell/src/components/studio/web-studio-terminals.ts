@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
-import { buildCurrentComputer, sidebarLiveFolder, terminalDisplayName, type ProjectLike, type SessionSummaryLike, type TreeComputer } from "@matrix-os/ui/studio/model";
+import { buildCurrentComputer, sidebarLiveFolder, terminalDisplayLabel, terminalDisplayName, terminalFolderNow, type ProjectLike, type SessionSummaryLike, type SidebarTerminalSource, type TreeComputer } from "@matrix-os/ui/studio/model";
 
 // Read leniently: a newer gateway may add fields; a malformed workspace or tab is skipped, never fatal.
 const TabSchema = z.object({
@@ -37,6 +37,26 @@ const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) 
 /** A sidebar terminal plus the revision a rename must name (`PATCH …/tabs/:tabId` `baseRevision`). */
 export type WebTerminalSession = SessionSummaryLike & { savedTabName?: string; revision?: number; cwd?: string; themeOverrideId?: string };
 
+export function webTerminalPaneName(terminalRef: string, facts: { tabName?: string | null; cwd?: string | null; agentSessionTitle?: string | null }): string {
+  return terminalDisplayName({ ...facts, paneId: terminalRef });
+}
+
+export function webTerminalTitleOf(
+  listed: ReadonlyMap<string, WebTerminalSession>,
+  live: ReadonlyMap<string, SessionSummaryLike>,
+  imported: ReadonlyMap<string, Pick<SidebarTerminalSource, "herdrTab" | "cwd">>,
+) {
+  return (terminalRef: string | undefined, paneCwd?: string): string | null => {
+    if (!terminalRef) return null;
+    const session = listed.get(terminalRef);
+    const adopted = imported.get(terminalRef);
+    return webTerminalPaneName(terminalRef, {
+      tabName: terminalDisplayLabel(session?.savedTabName) ?? adopted?.herdrTab,
+      cwd: terminalFolderNow(live.get(terminalRef) ?? session) ?? adopted?.cwd ?? paneCwd,
+    });
+  };
+}
+
 /** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
 export function webTerminalSessions(body: unknown): WebTerminalSession[] {
   const parsed = WorkspacesSchema.safeParse(body);
@@ -51,9 +71,10 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
       const cwd = sidebarLiveFolder(tab.data.incarnation, tab.data.currentFolder) ?? tab.data.cwd;
+      const name = `${workspace.data.id}:${tab.data.id}`;
       sessions.push({
-        name: `${workspace.data.id}:${tab.data.id}`,
-        title: terminalDisplayName({ tabName: tab.data.name, cwd, paneId: tab.data.id }),
+        name,
+        title: webTerminalPaneName(name, { tabName: tab.data.name, cwd }),
         savedTabName: tab.data.name,
         incarnation: tab.data.incarnation,
         ...(tab.data.uiState?.pinned !== undefined ? { pinned: tab.data.uiState.pinned } : {}),
@@ -65,7 +86,7 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
         ...(tab.data.agent ? { agent: tab.data.agent.providerId } : {}),
         ...(tab.data.updatedAt ? { updatedAt: tab.data.updatedAt } : {}),
         ...(tab.data.revision !== undefined ? { revision: tab.data.revision } : {}),
-        ...(tab.data.cwd ? { cwd: tab.data.cwd } : {}),
+        ...(tab.data.cwd !== undefined ? { cwd: tab.data.cwd } : {}),
         ...(tab.data.currentFolder !== undefined ? { currentFolder: tab.data.currentFolder } : {}),
         ...(tab.data.exitCode !== undefined ? { exitCode: tab.data.exitCode } : {}),
       });
