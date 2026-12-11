@@ -8,6 +8,7 @@
 import { getGatewayUrl } from "@/lib/gateway";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import type { TerminalTabUiStatePatch } from "@matrix-os/contracts";
+import type { HostedWebTerminalBinding } from "./web-terminal-binding";
 
 /** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
 export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
@@ -68,15 +69,26 @@ export async function readStudioHerdrInventory(binding?: ComputerBinding | null,
   return { discovered, adopted: await read("/api/terminal/workspaces?scopes=herdr") };
 }
 
-/** `PATCH …/tabs/:tab` rename at `baseRevision`; throws when the gateway refuses it. */
-export async function renameStudioTerminalTab(workspaceId: string, tabId: string, name: string, baseRevision: number): Promise<void> {
-  const response = await fetch(tabUrl(workspaceId, tabId), {
+export interface StudioTerminalRenameTarget {
+  binding: HostedWebTerminalBinding;
+  isCurrent(): boolean;
+}
+
+/** `PATCH …/tabs/:tab` rename at `baseRevision`; a retired bound pane skips dispatch. */
+export async function renameStudioTerminalTab(workspaceId: string, tabId: string, name: string, baseRevision: number, target?: StudioTerminalRenameTarget): Promise<boolean> {
+  const body = { name, baseRevision };
+  const response = target ? await target.binding.requestWhen(
+    `/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}`,
+    { method: "PATCH", body, timeoutMs: API_TIMEOUT_MS }, target.isCurrent,
+  ) : await fetch(tabUrl(workspaceId, tabId), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, baseRevision }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
+  if (!response) return false;
   if (!response.ok) throw new Error(`Rename failed (${response.status})`);
+  return true;
 }
 
 /**
