@@ -6,6 +6,7 @@
  * 800 ms and "offline" after 5 s (coyote time), never on a blip.
  */
 import type { ActivityInboxItem, AgentNode, AgentsServerFrame, InboxActRequest, InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+import type { FolderAgentTaskTarget } from "./folder-agent-task.js";
 import { createInventoryReads } from "./inventory-reads.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import {
@@ -33,12 +34,14 @@ export interface AgentsInboxComputer {
 export type ActivityReviewTarget = { computerId: string; itemId: string };
 export type RunningCommand = "space-tree" | "swarm-list" | "send-to-several";
 export type AgentsStatusFilter = "working" | "needs-you";
-type PageCommand = RunningCommand | AgentsStatusFilter | "new-task" | "activity";
+type PageCommand = RunningCommand | AgentsStatusFilter | "new-task" | "activity" | { kind: "folder-task"; target: FolderAgentTaskTarget };
 
 export interface AgentsInboxStore {
   /** A toast can select a row before the host mounts its Agents page. Scoped to this store and owner. */
   activityReview?: { current(): ActivityReviewTarget | null; select(target: ActivityReviewTarget | null): void };
   runningCommand?: { current(): PageCommand | null; select(command: PageCommand | null): void };
+  /** A stopped store retires its UI effects before a host remounts on the new runtime. */
+  readonly scopeSignal?: AbortSignal;
   getSnapshot(): readonly ComputerInboxState[];
   subscribe(listener: () => void): () => void;
   start(): void;
@@ -326,6 +329,7 @@ export function createAgentsInboxStore(options: {
       current: () => runningCommand,
       select(command) { if (runningCommand !== command) { runningCommand = command; publish(); } },
     },
+    get scopeSignal() { return lifecycle.signal; },
     getSnapshot: () => states,
     subscribe(listener) {
       listeners.add(listener);

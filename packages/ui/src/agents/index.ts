@@ -6,6 +6,7 @@ export { approvalFor, type InboxOpenHandler } from "./inbox-actions.js";
 export { AgentsPage } from "./AgentsPage.js";
 export { InboxEmpty } from "./InboxEmpty.js";
 export { InboxRow, InboxCard } from "./InboxRow.js";
+export { queueFolderAgentTask, useFolderAgentTaskReady, type FolderAgentTaskTarget } from "./folder-agent-task.js";
 export { approvalShortcutHint, registerRunningCommands } from "./running-commands.js";
 export { registerAgentStatusSegments } from "./agent-status-segments.js";
 export { useAgentsInbox } from "./use-agents-inbox.js";
