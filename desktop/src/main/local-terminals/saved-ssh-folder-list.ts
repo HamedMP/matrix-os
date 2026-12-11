@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import {
   STUDIO_FOLDER_LIST_MAX_ENTRIES, StudioFolderEntrySchema, StudioFolderPathSchema, StudioListFoldersRequestSchema,
-  type StudioFolderListPort, type StudioListFoldersResult,
+  type StudioListFoldersRequest, type StudioListFoldersResult,
 } from "@matrix-os/contracts/studio";
 import { SAVED_SSH_FOLDER_COMMAND } from "./saved-ssh-folder-command";
 
@@ -59,10 +59,10 @@ function parsePage(encoded: string) {
 
 const fail = (code: ListingError): StudioListFoldersResult => ({ status: "error", code });
 
-export function createSavedSshFolderLister(withSavedSshRead: WithSavedSshRead): StudioFolderListPort["listFolders"] {
+export function createSavedSshFolderLister(withSavedSshRead: WithSavedSshRead) {
   const cursors = new Map<string, Page>();
   let activeReads = 0;
-  return async (request, callerSignal) => {
+  return async (request: StudioListFoldersRequest, callerSignal?: AbortSignal, expectedBindingId?: string): Promise<StudioListFoldersResult> => {
     const parsed = StudioListFoldersRequestSchema.safeParse(request);
     if (!parsed.success) return fail(StudioFolderPathSchema.safeParse(request?.path).success ? "invalid_request" : "invalid_path");
     const { computerId, path, includeHidden, cursor } = parsed.data;
@@ -79,7 +79,9 @@ export function createSavedSshFolderLister(withSavedSshRead: WithSavedSshRead): 
     try {
       signal.throwIfAborted();
       const observed = await withSavedSshRead<CommandRead>(computerId, async ({ bindingId, run }) => {
-        if (prior && prior.bindingId !== bindingId) return { status: "error", code: "target_changed" };
+        if ((expectedBindingId !== undefined && expectedBindingId !== bindingId) || (prior && prior.bindingId !== bindingId)) {
+          return { status: "error", code: "target_changed" };
+        }
         const reply = ExecReply.safeParse(await run([
           "/bin/bash", "--noprofile", "--norc", "-p", "-c", SAVED_SSH_FOLDER_COMMAND,
           "matrix-list-folders", path, hidden ? "1" : "0", prior?.after ?? "", prior?.identity ?? "",
