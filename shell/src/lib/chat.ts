@@ -27,6 +27,7 @@ export function hydrateMessages(messages: PersistedMessage[]): ChatMessage[] {
 }
 
 export interface ChatMessage {
+  terminalDiscovery?: import("@matrix-os/ui/herdr-sessions").TerminalDiscoveryPage;
   routineReceipt?: import("@matrix-os/contracts").RoutineChatReceiptPart;
   slackRuleReceipt?: import("@matrix-os/ui").SlackRuleNotice;
   scheduledMessage?: import("@matrix-os/ui/chat-scheduled-message").ScheduledMessagePresentation;

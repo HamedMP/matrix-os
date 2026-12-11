@@ -4,6 +4,7 @@ export const CODEX_TERMINAL_MCP_INSTRUCTIONS: string;
 export const CODEX_DISCOVERY_INSTRUCTIONS: string;
 export const CodexTerminalMcpLeaseSchema: z.ZodObject<{
   discoveryOnly: z.ZodOptional<z.ZodLiteral<true>>;
+  desktopLink: z.ZodOptional<z.ZodLiteral<true>>;
   attemptId: z.ZodString;
   token: z.ZodString;
   gatewayPort: z.ZodNumber;
@@ -11,6 +12,7 @@ export const CodexTerminalMcpLeaseSchema: z.ZodObject<{
 }>;
 export const CodexTerminalMcpBindSchema: z.ZodObject<{
   discoveryOnly: z.ZodOptional<z.ZodLiteral<true>>;
+  desktopLink: z.ZodOptional<z.ZodLiteral<true>>;
   attemptId: z.ZodString;
   token: z.ZodString;
   gatewayPort: z.ZodNumber;

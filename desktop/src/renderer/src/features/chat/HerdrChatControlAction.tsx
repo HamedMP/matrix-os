@@ -2,7 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { LEGACY_TERMINAL_CONTROL_COMMAND, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
 import { Button } from "@matrix-os/ui";
-import { HerdrControlPicker } from "@matrix-os/ui/herdr-sessions";
+import {
+  HerdrControlPicker, requestedTerminalChoice, TerminalDiscoveryResults, type TerminalDiscoveryPage,
+} from "@matrix-os/ui/herdr-sessions";
 import type { ApiClient } from "../../lib/api";
 import { herdrSessionsRequest } from "../terminal/herdr-desktop-session";
 import type { ComposerMentionAction } from "./ComposerMentionActions";
@@ -14,6 +16,9 @@ export interface HerdrControlContext {
   runtimeSlot: string;
   requestedTarget?: string;
   computerName?: string;
+  readOnly?: boolean;
+  draftText?: string;
+  terminalDiscovery?: TerminalDiscoveryPage;
 }
 
 export interface HerdrControlDraft {
@@ -49,10 +54,17 @@ export function HerdrChatControlAction({ control, children }: {
   const scope = control?.scope;
   const generation = control?.authGeneration;
   const slot = control?.runtimeSlot;
-  const request = useMemo(() => api && generation !== undefined && slot
-    ? herdrSessionsRequest(api.forSession({ authGeneration: generation, runtimeSlot: slot })) : null, [api, generation, slot]);
-  const identity = useMemo(() => request && scope ? { request, scope } : null, [request, scope]);
-  const requestedTarget = control?.requestedTarget;
+  const readOnly = control?.readOnly;
+  const request = useMemo(() => api && generation !== undefined && slot && !readOnly
+    ? herdrSessionsRequest(api.forSession({ authGeneration: generation, runtimeSlot: slot })) : null, [api, generation, slot, readOnly]);
+  const discovery = control?.terminalDiscovery;
+  const discoveryAddress = !readOnly && !control?.requestedTarget
+    ? requestedTerminalChoice(control?.draftText ?? "", discovery) : undefined;
+  const discoveryChoice = discovery?.choices.find(choice => choice.address === discoveryAddress);
+  const discoveryId = discoveryChoice ? discovery?.id : undefined;
+  const identity = useMemo(() => request && scope && !readOnly ? { request, scope, discoveryId } : null,
+    [request, scope, readOnly, discoveryId]);
+  const requestedTarget = control?.requestedTarget ?? discoveryChoice?.address.replace(/^gateway\//, "");
   const [choice, setChoice] = useState<{
     identity: NonNullable<typeof identity>;
     target: CanonicalChatResourceReference | null;
@@ -77,8 +89,9 @@ export function HerdrChatControlAction({ control, children }: {
   const choosing = Boolean(identity && (currentChoice || requestedTarget) && !target && !currentChoice?.dismissed);
   const dismiss = () => setChoice(identity && requestedTarget ? { identity, requestedTarget, target: null, dismissed: true } : null);
   return <>
-    {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, requestedTarget])}
-      request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName}
+    {discovery && <TerminalDiscoveryResults page={discovery} canChoose={Boolean(identity)} />}
+    {identity && choosing && <HerdrControlPicker key={JSON.stringify([identity.scope, discoveryId, requestedTarget])}
+      request={identity.request} requestedTarget={requestedTarget} computerName={control?.computerName} discoveryChoice={discoveryChoice}
       onCancel={dismiss}
       onSelect={(value, address) => setChoice({ identity, target: value, requestedTarget, address })} />}
     {target && <div className="flex items-center gap-2 px-2 pb-1 text-sm">

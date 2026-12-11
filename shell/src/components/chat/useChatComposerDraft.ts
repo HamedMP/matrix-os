@@ -4,6 +4,7 @@ import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
 import { ATTACHMENT_COUNT_LIMIT } from "@/components/ai-elements/attachments-utils";
 import type { AttachmentFile } from "@/components/ai-elements/attachments";
 import type { ChatSubmitOptions } from "@/hooks/useChatState";
+import type { ManagedTerminalChatScope } from "@/hooks/managed-terminal-chat-turn";
 
 export type PreparedChatSubmission = Omit<ChatSubmitOptions, "onAccepted" | "onShown" | "onAdmissionUnconfirmed">;
 export type WebChatSubmitOptions = ChatSubmitOptions & {
@@ -30,8 +31,11 @@ type Draft = {
   attachments: readonly AttachmentFile[];
   requestId: string;
   permissionIdentity: string;
+  managedTerminalRecovery?: ManagedTerminalChatScope & {
+    upload: { requestId: string; attachments: readonly AttachmentFile[] };
+  };
 };
-type DraftEntry = Draft & { failure?: { binding: string; send: FailedChatSend } };
+type DraftEntry = Draft & { failure?: { binding: string; send: FailedChatSend; managedDraft?: Draft } };
 const emptyDraft: Draft = { text: "", resources: [], attachments: [], requestId: "", permissionIdentity: "" };
 const hasContent = (draft?: Draft) => Boolean(draft && (draft.text.trim() || draft.resources.length || draft.attachments.length));
 
@@ -70,6 +74,7 @@ export function useChatComposerDraft(scope: string, identity: unknown, retryBind
   });
   return {
     ...draft,
+    hasDraftContent: hasContent(draft),
     addAttachments: (files: readonly File[]) => {
       if (!files.length || files.length > ATTACHMENT_COUNT_LIMIT) return;
       const additions = files.map(file => ({ file, id: randomUUID() }));
@@ -105,6 +110,38 @@ export function useChatComposerDraft(scope: string, identity: unknown, retryBind
       const { failure: _sent, ...remaining } = saved;
       return { identity, drafts: { ...current.drafts, [scope]: remaining } };
     }),
+    requireManagedTerminalSelection: (selection: ManagedTerminalChatScope, requestId: string) => setStore(current => {
+      const saved = current.drafts[scope];
+      if (current.identity !== identity || !saved || saved.requestId !== draft.requestId
+        || saved.attachments !== draft.attachments) return current;
+      return { identity, drafts: saveDraft(current.drafts, scope, {
+        ...saved,
+        managedTerminalRecovery: {
+          ...selection,
+          upload: { requestId, attachments: saved.attachments },
+        },
+      }) };
+    }),
+    restoreFailedTerminalDraft: (failedRequestId: string) => {
+      const requestId = `req_${randomUUID().replaceAll("-", "")}`;
+      setStore(current => {
+        if (current.identity !== identity) return current;
+        const saved = current.drafts[scope];
+        const failure = saved?.failure;
+        const selection = failure?.send.submission?.managedTerminalControl;
+        if (!selection || !failure?.managedDraft || failure.binding !== retryBinding
+          || failure.send.options.clientRequestId !== failedRequestId || hasContent(saved)) return current;
+        const { chatId, projectId, worktreeId } = selection;
+        const restored: Draft = {
+          ...failure.managedDraft, requestId, permissionIdentity: requestId,
+          managedTerminalRecovery: {
+            chatId, projectId, worktreeId,
+            upload: { requestId: selection.attachmentRequestId ?? failedRequestId, attachments: failure.managedDraft.attachments },
+          },
+        };
+        return { identity, drafts: saveDraft(current.drafts, scope, restored) };
+      });
+    },
     /** Carry the follow-up draft into the Chat opened by an accepted send. */
     moveDraft: (target: string) => setStore(current => {
       if (current.identity !== identity || target === scope) return current;
@@ -123,7 +160,8 @@ export function useChatComposerDraft(scope: string, identity: unknown, retryBind
       const separate = keepForRetry || newerDraft(existing, sent);
       if (!separate && !hasContent(sent)) return current;
       const next = separate
-        ? { ...(existing ?? emptyDraft), failure: { binding: retryBinding, send } }
+        ? { ...(existing ?? emptyDraft), failure: { binding: retryBinding, send,
+          ...(send.submission?.managedTerminalControl && !send.unconfirmed ? { managedDraft: sent } : {}) } }
         : { ...existing, ...sent };
       return { identity, drafts: saveDraft(current.drafts, scope, next) };
     }),

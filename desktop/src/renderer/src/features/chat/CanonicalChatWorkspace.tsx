@@ -101,7 +101,7 @@ import { useChatCredentialDisclosure } from "./use-chat-credential-disclosure";
 import { ChatCredentialDisclosure } from "./ChatCredentialDisclosure";
 import { chatElectronPreviewWorktree, isChatElectronPreviewDraft, type StageChatWorktreeDraft } from "./ChatElectronPreview";
 import { canSendBackgroundMacCheck, isMacTerminalProbeDraft } from "./ChatMacTerminalProbe";
-import { herdrControlParts } from "@matrix-os/ui/herdr-sessions";
+import { herdrControlParts, terminalDiscoveryChoices } from "@matrix-os/ui/herdr-sessions";
 import { requestedHerdrTerminal, type HerdrControlDraft } from "./HerdrChatControlAction";
 import { ChatWorktreeActions } from "./ChatWorktreeActions";
 import { isMacVerificationReceiptRun } from "../../../../shared/chat-electron-preview";
@@ -538,16 +538,18 @@ function CanonicalChatWorkspaceContent({
     ? canonicalChatFollowUp(controller.detail)
     : undefined;
   const privateOwner = controller.detail?.record.chat.ownerScope;
+  const terminalDiscovery = useMemo(() => terminalDiscoveryChoices(controller.detail, "desktop"), [controller.detail]);
   const herdrControl = api && live && nativeChatChecksActive && chatConnection === "open"
     && !explicitSharedRoute && !sharedScopeId && controller.detail?.record.chat.collaboration?.mode !== "shared"
     && privateOwner?.type === "personal" && privateOwner.ownerId === actorId
     && controller.detail?.record.chat.lifecycle === "active" && !activeRun && !editingQueuedTurn
     && providerSelectionScopeReady && selectionAvailable && selection?.interactionMode === "default"
-    && mentionPermission.permissionMode === "full_access" && selection.permissionMode === "full_access"
     && providerCatalog.instances.find(instance => instance.id === selection.instanceId)?.driverKind === "codex"
-    && chatWorktree ? {
+    ? {
       api, authGeneration, runtimeSlot, computerName: computerName ?? undefined, requestedTarget: requestedHerdrTerminal(draft),
-      scope: JSON.stringify([admissionIdentity, draftRequestIdentity, chatWorktree.projectId, chatWorktree.worktreeId]),
+      draftText: draft, terminalDiscovery,
+      readOnly: !chatWorktree || mentionPermission.permissionMode !== "full_access" || selection.permissionMode !== "full_access",
+      scope: JSON.stringify([admissionIdentity, draftRequestIdentity, chatWorktree?.projectId, chatWorktree?.worktreeId]),
     } : undefined;
   const existingFilesScope = slashRecord && controller.detail ? resolveWorkFilesScope(controller.detail, projects) : null;
   const draftAttachmentProject = !routedComposerChatId
@@ -730,7 +732,7 @@ function CanonicalChatWorkspaceContent({
       // Confirmation can settle the original request while the retry prepares its parts.
       if (pendingReply && pendingReply.requestId !== pendingChatReply()?.requestId) return;
       const worktreeRequest = terminalRequest || previewRequest;
-      if (herdr && (!herdr.isCurrent() || !herdrControl || !composerOwner.current.worktree
+      if (herdr && (!herdr.isCurrent() || !herdrControl || herdrControl.readOnly || !composerOwner.current.worktree
         || worktreeRequest || verification || submission.projectSkill || submission.invocations.length || submission.resources.length)) {
         setSubmissionError("Select the terminal again in this worktree before sending.");
         return;

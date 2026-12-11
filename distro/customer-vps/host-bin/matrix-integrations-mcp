@@ -85,6 +85,7 @@ has_hermes_chat_ancestor() {
   return 1
 }
 gateway_url="http://127.0.0.1:4000"
+desktop_link=""
 if [ "$tool_surface" = chat-herdr ] || [ "$tool_surface" = chat-herdr-discovery ]; then
   # This standalone stdio server may coexist with Core MCP on the same Codex run.
   # It must never inherit Core/host authority, even if its own grant is missing.
@@ -97,6 +98,10 @@ if [ "$tool_surface" = chat-herdr ] || [ "$tool_surface" = chat-herdr-discovery 
   if [[ ! "$gateway_url" =~ ^http://127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || (( BASH_REMATCH[1] > 65535 )); then
     echo "matrix-integrations-mcp: invalid local gateway" >&2
     exit 3
+  fi
+  # A deadline hint only. The scoped bearer still determines the selected target.
+  if [ "$tool_surface" = chat-herdr ] && [ "${MATRIX_HERDR_DESKTOP_LINK:-}" = 1 ]; then
+    desktop_link=1
   fi
 elif [ "${MATRIX_AGENT_INTEGRATIONS_TOKEN+x}" = x ]; then
   scoped_token="$MATRIX_AGENT_INTEGRATIONS_TOKEN"
@@ -124,6 +129,7 @@ if [ -n "$scoped_token" ]; then
     PATH="/opt/matrix/runtime/node/bin:/usr/local/bin:/usr/bin:/bin" \
     GATEWAY_URL="$gateway_url" \
     MATRIX_AGENT_INTEGRATIONS_TOKEN="$scoped_token" \
+    ${desktop_link:+MATRIX_HERDR_DESKTOP_LINK="$desktop_link"} \
     ${harness:+MATRIX_MCP_HARNESS="$harness"} \
     "$NODE_BIN" "$SERVER_PATH" "--tool-surface=$tool_surface"
 fi
