@@ -93,7 +93,7 @@ describe("Web 25.1 chooser", () => {
     expect(screen.getByText("New terminal on")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Installed"));
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Claude/ })); });
-    await waitFor(() => expect(openWebAgentRow).toHaveBeenCalledWith({ computerId: "computer:owned-9a7e0001", runtimeSlot: "owned-9a7e0001", workspaceId, tabId }, "owned-9a7e0001"));
+    await waitFor(() => expect(openWebAgentRow).toHaveBeenCalledWith({ computerId: "computer:owned-9a7e0001", runtimeSlot: "owned-9a7e0001", workspaceId, tabId, titleHint: "Claude" }, "owned-9a7e0001"));
   });
 
   it("discards a late inventory from the old binding and opens only the second computer's shell", async () => {

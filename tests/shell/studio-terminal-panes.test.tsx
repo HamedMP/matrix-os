@@ -21,6 +21,17 @@ vi.mock("../../shell/src/components/terminal/PaneGrid.js", () => ({
     return <div data-testid="terminal-pane-grid" />;
   },
 }));
+vi.mock("../../shell/src/components/terminal/WebStudioTerminalLayout.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../shell/src/components/terminal/WebStudioTerminalLayout.js")>();
+  return { WebStudioTerminalLayout: (props: React.ComponentProps<typeof real.WebStudioTerminalLayout>) => {
+    grid.props.push({ paneTree: props.tab.paneTree, focusedPaneId: props.focusedPaneId, zoomedPaneId: props.zoomedPaneId });
+    grid.run.push(useContext(StudioClientPaneActionsContext));
+    return <real.WebStudioTerminalLayout {...props} />;
+  } };
+});
+vi.mock("../../shell/src/components/terminal/TerminalPane.js", () => ({
+  TerminalPane: (props: { paneId: string; sessionId?: string }) => <div data-terminal-instance={props.paneId} data-bound-ref={props.sessionId} />,
+}));
 vi.mock("@/components/projects/ProjectSharing", () => ({ ProjectSharing: () => null }));
 vi.mock("@/hooks/useTheme", () => ({
   useTheme: () => ({ name: "matrix-dark", mode: "dark", colors: { background: "#1C2019", foreground: "#F0EFE5", primary: "#9CB77A" }, fonts: { mono: "monospace", sans: "sans-serif" }, radius: "0.75rem" }),
@@ -158,7 +169,7 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     expect(lastTree()).toMatchObject({ type: "split", direction: "vertical", children: [{ id: paneId }, { sessionId: NEW_REF_KEY }] });
   });
 
-  it("Close pane removes a split pane and keeps its terminal running; the last pane stays", async () => {
+  it("Close pane removes a split pane and keeps its terminal running", async () => {
     const paneId = await renderStudioTerminal();
     act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
     await settle();
@@ -167,9 +178,6 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     await settle();
     expect(lastTree()).toMatchObject({ type: "pane", id: paneId, sessionId: REF_KEY });
     expect(grid.props.at(-1)!.focusedPaneId).toBe(paneId);
-    act(() => lastRun()!(paneId, { type: "close" }));
-    await settle();
-    expect(lastTree()).toMatchObject({ type: "pane", id: paneId });
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
   });
 
@@ -283,6 +291,38 @@ describe("Studio New terminal", () => {
     expect(JSON.parse(String(tabPosts()[0]![1]!.body))).not.toHaveProperty("command");
     expect(JSON.parse(String(tabPosts()[0]![1]!.body))).toMatchObject({ name: "projects", cwd: "projects" });
     expect(lastTree()).toMatchObject({ type: "pane", sessionId: NEW_REF_KEY });
+  });
+
+  it("renders the new terminal in Studio's shared Herdr pane tree with its exact ref", async () => {
+    await renderStudioTerminal();
+    await act(async () => { enqueueTerminalLaunch("shell", "studio-terminal"); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    const layout = document.querySelector("[data-terminal-pane-layout]");
+    expect(layout?.querySelector(`[data-terminal="${NEW_REF_KEY}"]`)).toBeTruthy();
+    expect(screen.queryByTestId("terminal-pane-grid")).toBeNull();
+  });
+
+  it("keeps the existing terminal instance and ref through split, keyboard resize, move and zoom", async () => {
+    const paneId = await renderStudioTerminal();
+    const instance = () => document.querySelector(`[data-terminal-instance="${paneId}"]`);
+    const original = instance();
+    expect(original?.getAttribute("data-bound-ref")).toBe(REF_KEY);
+    fireEvent.click(screen.getByRole("button", { name: /Split right pane/ }));
+    await settle();
+    const separator = screen.getByRole("separator");
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(lastTree()).toMatchObject({ type: "split", ratio: 0.55 });
+    expect(instance()).toBe(original);
+    const originalPane = document.querySelector(`[data-pane="${paneId}"]`)!;
+    const otherPane = Array.from(document.querySelectorAll<HTMLElement>("[data-pane]")).find((pane) => pane !== originalPane)!;
+    vi.spyOn(otherPane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 200));
+    fireEvent.dragStart(originalPane.querySelector('[draggable="true"]')!);
+    fireEvent(otherPane, new MouseEvent("dragover", { bubbles: true, clientX: 399, clientY: 100 }));
+    fireEvent.drop(otherPane);
+    expect(lastTree()).toMatchObject({ type: "split", children: [{ sessionId: NEW_REF_KEY }, { sessionId: REF_KEY }] });
+    expect(instance()).toBe(original);
+    fireEvent.click(Array.from(originalPane.querySelectorAll("button")).find((button) => button.getAttribute("aria-label")?.startsWith("Zoom pane"))!);
+    expect(originalPane.getAttribute("data-zoomed")).toBe("true");
+    expect(instance()).toBe(original);
   });
 
   it("New terminal focuses the Terminal tab and queues a plain terminal for it", () => {

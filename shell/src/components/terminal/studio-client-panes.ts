@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -13,6 +14,7 @@ import { paneRects } from "./pane-grid-layout";
 import { StudioPaneChromeContext } from "./studio-pane-chrome";
 import { closePaneInTree, genId, getFirstPaneId, hasPaneId, splitPaneWithPane, terminalSessionName, type Tab } from "./terminal-layout";
 import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
+import { studioHerdrTab, studioPaneTree } from "./studio-herdr-layout";
 
 /** Spec 2706 "Panes": a tab holds at most 16 leaves; split is refused beyond that. */
 export const MAX_STUDIO_PANES = 16;
@@ -127,6 +129,44 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const latestChrome = useRef(chrome);
   useLayoutEffect(() => { latest.current = options; latestChrome.current = chrome; });
 
+  const closeTabView = useCallback((tabId: string) => {
+    const current = latest.current;
+    const tabs = current.tabsRef.current;
+    if (!tabs.some((tab) => tab.id === tabId)) return;
+    const remaining = tabs.filter((tab) => tab.id !== tabId);
+    if (remaining.length === 0 && current.launchTargetId) {
+      const windows = useWindowManager.getState();
+      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+      windows.closeWindow(current.launchTargetId);
+      return;
+    }
+    current.markDirty();
+    current.tabsRef.current = remaining;
+    current.setTabs(remaining);
+    if (current.activeTabId === tabId) {
+      current.setActiveTabId(remaining[0]?.id ?? "");
+      current.requestPaneFocus(remaining[0] ? getFirstPaneId(remaining[0].paneTree) : null);
+      setZoomed(null);
+    }
+  }, []);
+
+  const editLayout = (tabId: string, edit: (tab: PaneTab) => PaneTab) => {
+    const current = latest.current;
+    const tab = current.tabsRef.current.find((entry) => entry.id === tabId);
+    if (!tab || current.activeTabId !== tabId) return;
+    const { view, panes } = studioHerdrTab(tab, current.focusedPaneId, zoomed);
+    const next = edit(view);
+    if (next === view) return;
+    const paneTree = studioPaneTree(next.root, panes);
+    if (!paneTree) return;
+    current.markDirty();
+    const tabs = current.tabsRef.current.map((entry) => entry.id === tabId ? { ...entry, paneTree } : entry);
+    current.tabsRef.current = tabs;
+    current.setTabs(tabs);
+    if (next.focus !== view.focus) current.requestPaneFocus(next.focus);
+    setZoomed(next.zoom);
+  };
+
   const run = useCallback((paneId: string, action: TerminalPaneAction) => {
     const { tabsRef, setTabs, requestPaneFocus, markDirty } = latest.current;
     const tabOf = () => tabsRef.current.find((tab) => hasPaneId(tab.paneTree, paneId));
@@ -167,7 +207,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       }
       case "close": {
         const next = closePaneInTree(tab.paneTree, paneId);
-        if (!next) return;
+        if (!next) { closeTabView(tab.id); return; }
         commit(tab.id, next);
         setZoomed(null);
         requestPaneFocus(getFirstPaneId(next));
@@ -184,7 +224,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       default:
         return;
     }
-  }, []);
+  }, [closeTabView]);
 
   const requestClose = useEffectEvent((event: Event) => {
     const { launchTargetId, activeTabId, focusedPaneId, tabsRef } = latest.current;
@@ -202,20 +242,8 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       if (mountedWindow.current !== launchTargetId || !target || !leaf || leaf.sessionId !== pane.sessionId) return;
       if (target.paneTree.type === "split") {
         run(pane.id, { type: "close" });
-      } else if (tabs.length === 1) {
-        const windows = useWindowManager.getState();
-        // Explicit view-only close also releases the setup window's teardown ownership.
-        if (windows.windows.find((win) => win.id === launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
-        windows.closeWindow(launchTargetId);
       } else {
-        const remaining = tabs.filter((entry) => entry.id !== tab.id);
-        current.markDirty();
-        current.tabsRef.current = remaining;
-        current.setTabs(remaining);
-        if (current.activeTabId === tab.id) {
-          current.setActiveTabId(remaining[0].id);
-          current.requestPaneFocus(getFirstPaneId(remaining[0].paneTree));
-        }
+        closeTabView(tab.id);
       }
     };
     const presence = chrome.presenceOf?.(pane.sessionId);
@@ -284,5 +312,5 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
 
   /** The pane PaneGrid shows over the others while one is zoomed; the others stay mounted behind it. */
   const zoomedIn = (tree: PaneNode): string | null => (zoomed && findLeaf(tree, zoomed) ? zoomed : null);
-  return { run: inStudio ? run : null, zoomedIn };
+  return { run: inStudio ? run : null, zoomedIn, editLayout, closeTabView };
 }
