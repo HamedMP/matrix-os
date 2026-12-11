@@ -7,6 +7,7 @@ use std::io::Write;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::capacity::{self, Monitor};
 use crate::config::Config;
 use crate::enroll::Transport;
 use crate::env::EnvLookup;
@@ -27,6 +28,7 @@ Commands:
   pair [--pair CODE] [--qr] [--tailscale] [--json]
                     Add this machine to your Matrix (alias: join)
   status [--json]   Show whether this machine is paired and where its files live
+  capacity [--json] Show memory, pressure, CPU, disk and power headroom right now
   disconnect --yes [--local]
                     Remove this machine from your Matrix and revoke its key
   self-check        Verify this binary runs here and its config is readable
@@ -47,6 +49,7 @@ pub enum Command {
     Version,
     Status { json: bool },
     SelfCheck,
+    Capacity { json: bool },
     Pair(PairOptions),
     Disconnect { local: bool },
 }
@@ -79,7 +82,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Short('h') | Long("help") => return Ok(Invocation { command: Command::Help, allow_root }),
             Short('V') | Long("version") => return Ok(Invocation { command: Command::Version, allow_root }),
             Long("allow-root") => allow_root = true,
-            Long("json") if matches!(command, Some("status" | "pair")) => json = true,
+            Long("json") if matches!(command, Some("status" | "pair" | "capacity")) => json = true,
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
             Long("pair") if command == Some("pair") => {
@@ -103,6 +106,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let command = match name.as_deref() {
         Some("status") => Command::Status { json },
         Some("self-check") => Command::SelfCheck,
+        Some("capacity") => Command::Capacity { json },
         Some("pair") => Command::Pair(PairOptions {
             pair_code,
             qr,
@@ -190,6 +194,18 @@ fn execute(
             pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
         }
         Command::Disconnect { local } => pairing::disconnect(&ctx, local, stdout),
+        Command::Capacity { json } => {
+            let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
+            let mut monitor = Monitor::new(capacity::system_sampler(&ctx.paths.config_dir), arch);
+            let report = monitor.tick(0, std::time::SystemTime::now())?;
+            if json {
+                let text = serde_json::to_string_pretty(&report)
+                    .map_err(|err| Error::local(format!("Could not encode the capacity report: {err}")))?;
+                print(stdout, &format!("{text}\n"))
+            } else {
+                print(stdout, &capacity::text::render(&report))
+            }
+        }
         Command::Help | Command::Version => Ok(()),
     }
 }
