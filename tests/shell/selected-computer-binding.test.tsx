@@ -5,15 +5,65 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useComputerBinding } from "@matrix-os/ui/computers";
-import { useWebTerminalBinding, useWebTerminalBindingRequired } from "../../shell/src/lib/web-terminal-binding";
+import { hasHostedWebChatBinding, useWebTerminalBinding, useWebTerminalBindingRequired, type HostedWebChatBinding } from "../../shell/src/lib/web-terminal-binding";
 import { useWebStudioTerminals } from "../../shell/src/components/studio/use-web-studio-terminals";
 import { useWebSidebarHerdr } from "../../shell/src/components/studio/use-web-sidebar-sources";
 import { useWebTerminalEvents } from "../../shell/src/components/studio/use-web-terminal-events";
 import { WebComputerBindingProvider } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
 import { createBoundWebProviderSettingsTransport } from "../../shell/src/lib/provider-settings-transport";
+import { createCanonicalShellChatClient } from "../../shell/src/lib/canonical-chat-client";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { disconnectedSnapshot } from "../ui/chat-provider-settings-fixture";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("keeps canonical Chat on the host's authenticated route through first create and stream resume", async () => {
+  const documentUrl = `${window.location.origin}/vm/first`;
+  const gateway = `${documentUrl}/~runtime/primary`;
+  const target = { ownerId: "owner-a", machineId: "first-node", runtimeSlot: "primary" };
+  const fetchFn = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "first", runtimeSlot: "primary", machineId: "first-node" } });
+    if (url.startsWith(`${gateway}/api/chats/events`)) return new Response("data: {}\n\n");
+    return Response.json({ error: "fixture refusal" }, { status: 409 });
+  });
+  vi.stubGlobal("fetch", fetchFn);
+  let binding: HostedWebChatBinding | null = null;
+  function Consumer() {
+    const snapshot = useComputerBinding();
+    binding = snapshot.status === "bound" && hasHostedWebChatBinding(snapshot.binding) ? snapshot.binding : null;
+    return null;
+  }
+  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  render(<WebComputerBindingProvider gatewayUrl={documentUrl} ownerId={target.ownerId} session={session}><Consumer /></WebComputerBindingProvider>);
+  await waitFor(() => expect(binding?.target).toEqual(target));
+  const client = createCanonicalShellChatClient({ binding: binding! });
+  await expect(client.create({ clientRequestId: "req_bound_chat", title: "A bound draft" })).rejects.toMatchObject({ status: 409 });
+  await client.openEventStream({ cursor: 15, signal: new AbortController().signal });
+  const requests = fetchFn.mock.calls.filter(([url]) => url.includes("/api/chats"));
+  expect(requests.map(([url]) => new URL(url).pathname)).toEqual([
+    "/vm/first/~runtime/primary/api/chats", "/vm/first/~runtime/primary/api/chats/events",
+  ]);
+  const [writeHeaders, streamHeaders] = requests.map(([, init]) => new Headers(init?.headers));
+  expect(writeHeaders?.get(CHAT_EXPECTED_TARGET_HEADER)).toBe(encodeChatExpectedTargetHeader(target));
+  expect(writeHeaders?.get("authorization")).toBe("Bearer fixture-token");
+  expect(streamHeaders?.get("authorization")).toBe("Bearer fixture-token");
+  expect(streamHeaders?.get("last-event-id")).toBe("15");
+  const host = binding! as HostedWebChatBinding;
+  const signal = new AbortController().signal;
+  const beforeUnexpected = fetchFn.mock.calls.length;
+  for (const path of ["/api/system/health", "/api/chats/%2fwrong-target", "/api/chats/./chat_test"]) {
+    await expect(host.requestChat(path, { signal })).rejects.toBeInstanceOf(TypeError);
+  }
+  expect(fetchFn).toHaveBeenCalledTimes(beforeUnexpected);
+  await host.requestChat("/api/chat-providers", { signal, headers: { Accept: "application/json", "x-unnegotiated": "no" } });
+  const [, catalogInit] = fetchFn.mock.calls.at(-1)!;
+  expect(new Headers(catalogInit?.headers).get("x-unnegotiated")).toBeNull();
+  expect(new Headers(catalogInit?.headers).get("accept")).toBe("application/json");
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(catalogInit?.signal?.aborted).toBe(true);
+  await expect(client.create({ clientRequestId: "req_retired_chat", title: "Retired draft" })).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchFn.mock.calls.filter(([url]) => url.includes("/api/chats"))).toHaveLength(2);
+});
 
 it("aborts both features on switch and rejects a retained write after disconnect", async () => {
   const origin = window.location.origin;

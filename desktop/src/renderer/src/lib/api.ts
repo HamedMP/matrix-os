@@ -2,7 +2,7 @@
 // Authorization header injected by the trusted core at the network layer —
 // this module never sees the credential. Every call has a timeout.
 import { AppError, classifyHttpStatus, classifyTransportError, safeErrorDetail } from "../../../shared/app-error";
-import { CanonicalChatRunIdSchema, chatFundingVersionUrl } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, CanonicalChatRunIdSchema, chatFundingVersionUrl, encodeChatExpectedTargetHeader, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import { isRoutineOriginPath, botCreationFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../../shared/request-session";
 
@@ -29,12 +29,15 @@ export function buildGatewayUrl(baseUrl: string, path: string, runtimeSlot: stri
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
+type DesktopChatBinding = { target: ChatDefaultsWriteTarget; signal: AbortSignal };
+
 export interface ApiClientOptions {
   baseUrl: string;
   getRuntimeSlot: () => string;
   fetchFn?: FetchFn;
   /** Immutable account/credential generation and runtime for private follow-up requests. */
   session?: DesktopRequestSession;
+  chatBinding?: DesktopChatBinding;
   /** Shared with this client's session-bound copies, which reach the same computer. */
   computer?: object;
   // Invoked once when the gateway rejects the request with 401 (token expired
@@ -89,7 +92,7 @@ export interface ApiClient {
   /** Returns a client whose requests remain bound to one runtime slot. */
   forRuntime(runtimeSlot: string): ApiClient;
   /** The trusted core cancels this client's requests after an account/runtime switch. */
-  forSession(session: DesktopRequestSession): ApiClient;
+  forSession(session: DesktopRequestSession, chatBinding?: DesktopChatBinding): ApiClient;
   baseUrl: string;
   /** The same object for this client and its session-bound copies: per-computer caches key on it. */
   readonly computer?: object;
@@ -98,6 +101,11 @@ export interface ApiClient {
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchFn: FetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   const sessionScope = options.session ? { ...options.session } : undefined;
+  const { chatBinding } = options;
+  if (chatBinding && chatBinding.target.runtimeSlot !== sessionScope?.runtimeSlot) {
+    throw new TypeError("Chat binding requires its original desktop session");
+  }
+  const expectedChatTarget = chatBinding && encodeChatExpectedTargetHeader(chatBinding.target);
   const computer = options.computer ?? {};
 
   function signalWithTimeout(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal {
@@ -110,9 +118,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     init: RequestInit,
     requestOptions?: RequestTimeoutOptions,
   ): Promise<Response> {
-    const negotiateChatResponse = /^\/api\/chats(?:[/?]|$)/.test(path) && !isRoutineOriginPath(path);
+    chatBinding?.signal.throwIfAborted();
+    const chatRoute = /^\/api\/chats(?:[/?]|$)/.test(path);
+    const negotiateChatResponse = chatRoute && !isRoutineOriginPath(path);
     const url = buildGatewayUrl(options.baseUrl, negotiateChatResponse ? chatFundingVersionUrl(path) : path, sessionScope?.runtimeSlot ?? options.getRuntimeSlot());
-    const callerSignals = [init.signal, requestOptions?.signal].filter(
+    const callerSignals = [init.signal, requestOptions?.signal, chatBinding?.signal].filter(
       (signal): signal is AbortSignal => signal !== null && signal !== undefined,
     );
     const callerSignal = callerSignals.length === 0
@@ -125,9 +135,10 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       response = await fetchFn(url, {
         ...init,
         ...(sessionScope ? { redirect: "error" as const } : {}),
-        ...(/^\/api\/chats(?:[/?]|$)/.test(path) || sessionScope ? {
+        ...(chatRoute || sessionScope ? {
           headers: { ...Object.fromEntries(new Headers(init.headers)),
-            ...(/^\/api\/chats(?:[/?]|$)/.test(path) ? { "X-Matrix-Chat-Metadata": "1" } : {}),
+            ...(chatRoute ? { "X-Matrix-Chat-Metadata": "1" } : {}),
+            ...(chatRoute && expectedChatTarget && init.method !== "GET" ? { [CHAT_EXPECTED_TARGET_HEADER]: expectedChatTarget } : {}),
             ...(sessionScope ? { [DESKTOP_REQUEST_SESSION_HEADER]: desktopRequestSessionKey(sessionScope) } : {}) },
         } : {}),
         signal: signalWithTimeout(callerSignal, requestOptions?.timeoutMs ?? (path.endsWith("/rewind") ? REWIND_REQUEST_TIMEOUT_MS : API_TIMEOUT_MS)),
@@ -135,6 +146,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     } catch (err: unknown) {
       throw new AppError(classifyTransportError(err), { cause: err });
     }
+    chatBinding?.signal.throwIfAborted();
     if (!response.ok) {
       if (response.status === 401 && !(init.method === "GET" && requestOptions?.retainSessionOnReadDenial)) {
         options.onUnauthorized?.();
@@ -262,7 +274,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       getRuntimeSlot: () => runtimeSlot,
       session: sessionScope ? { ...sessionScope, runtimeSlot } : undefined,
     }),
-    forSession: (session) => createApiClient({ ...options, computer, session }),
+    forSession: (session, binding) => {
+      if (chatBinding && (
+        session.runtimeSlot !== sessionScope?.runtimeSlot || session.authGeneration !== sessionScope?.authGeneration ||
+        (binding !== undefined && binding !== chatBinding)
+      )) throw new TypeError("Chat binding requires its original desktop session");
+      return createApiClient({ ...options, computer, session, chatBinding: binding ?? chatBinding });
+    },
     get: (path, requestOptions) => request(path, { method: "GET", ...(requestOptions?.cache ? { cache: requestOptions.cache } : {}) }, requestOptions),
     getText: (path, boundedOptions) => requestText(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),
     getBlob: (path, boundedOptions) => requestBlob(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),

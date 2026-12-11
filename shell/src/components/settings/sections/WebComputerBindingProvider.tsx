@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, type ReactNode } from "react";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
-import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import type { HostedWebChatBinding, HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { validateChatBindingRequest } from "@/lib/web-chat-binding-request";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
 
@@ -36,9 +38,9 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
         if (!current()) return;
         if (!selected?.machineId) { disconnect(); return; }
         const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
-        const requestFor = (canDispatch?: () => boolean) => createBindingRequest({ target, signal: lifetime.signal, transport: async (path, init) => {
+        const dispatch = async (path: string, init: RequestInit & { signal: AbortSignal }, canDispatch?: () => boolean) => {
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
-          if (init.method !== "GET") {
+          if (init.method && init.method !== "GET") {
             const latest = await resolveHostedSettingsComputer(gatewayUrl, init.signal);
             if (!latest || latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
               if (current()) disconnect();
@@ -54,10 +56,21 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
             credentials: "same-origin", redirect: "error", cache: "no-store", signal: init.signal });
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           return response;
-        } });
-        const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
+        };
+        const requestFor = (canDispatch?: () => boolean) => createBindingRequest({ target, signal: lifetime.signal,
+          transport: (path, init) => dispatch(path, init, canDispatch) });
+        const expectedTarget = encodeChatExpectedTargetHeader(target);
+        const binding: HostedWebTerminalBinding & HostedWebChatBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
           generation: ++generation, target, request: requestFor(), signal: lifetime.signal,
           documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl,
+          async requestChat(path, init) {
+            const method = init.method ?? "GET";
+            const headers = validateChatBindingRequest(path, method, init.headers);
+            if (method !== "GET") headers.set(CHAT_EXPECTED_TARGET_HEADER, expectedTarget);
+            const signal = AbortSignal.any([lifetime.signal, init.signal]);
+            signal.throwIfAborted();
+            return dispatch(path, { method, headers, body: init.body, signal });
+          },
           async requestWhen(path, init, canDispatch) {
             try {
               return await requestFor(canDispatch)(path, init);

@@ -1,15 +1,25 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { z } from "zod/v4";
 import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { ComputerBindingContext, computerBindingKey, createBindingRequest, createComputerBindingStore, type ComputerBinding } from "@matrix-os/ui/computers";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "../../../../shared/request-session";
-import { buildGatewayUrl } from "../../lib/api";
+import { buildGatewayUrl, type ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useStudioTarget } from "../studio/studio-actions";
+import { ProviderCatalogCache } from "../chat/provider-catalog-cache";
 
 const RuntimeInfo = z.object({ runtime: z.object({ machineId: z.string().min(1).max(200), runtimeSlot: MatrixComputerRuntimeSlotSchema }) });
 // Settings caches snapshots across provider remounts in this renderer.
 let generation = 0;
+
+export interface DesktopHostedComputerBinding extends ComputerBinding {
+  readonly kind: "hosted";
+  readonly authGeneration: number;
+  readonly chatApi: ApiClient;
+  readonly chatCatalog: ProviderCatalogCache;
+  startChatCatalog(): void;
+}
 
 export function DesktopComputerBindingProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   const [store] = useState(() => createComputerBindingStore({ status: "unbound", computerId: "", reason: "signed_out" }));
@@ -53,8 +63,30 @@ export function DesktopComputerBindingProvider({ enabled, children }: { enabled:
           init.signal.throwIfAborted();
           return response;
         } });
-        store.set({ status: "bound", binding: { kind: "hosted", computerId, target, request,
-          generation: ++generation, signal: lifetime.signal } });
+        const chatCatalog = new ProviderCatalogCache(new QueryClient());
+        const chatApi = api.forSession(session, { target, signal: lifetime.signal });
+        let catalogStarted = false;
+        const binding: DesktopHostedComputerBinding = { kind: "hosted", computerId, target, request, chatCatalog,
+          generation: ++generation, signal: lifetime.signal, authGeneration, chatApi,
+          startChatCatalog() {
+            if (catalogStarted || lifetime.signal.aborted) return;
+            catalogStarted = true;
+            const identityKey = computerBindingKey(binding);
+            const updateCatalog = (state: ReturnType<typeof useConnection.getState>) => {
+              if (!lifetime.signal.aborted) chatCatalog.observe({ identityKey, api: chatApi,
+                generation: state.providerCatalogGeneration, affectedInstanceIds: state.providerCatalogAffectedInstanceIds,
+                forceRefresh: state.providerCatalogForceRefresh });
+            };
+            const unsubscribe = useConnection.subscribe((next, previous) => {
+              if (next.providerCatalogGeneration !== previous.providerCatalogGeneration) updateCatalog(next);
+            });
+            lifetime.signal.addEventListener("abort", () => {
+              unsubscribe();
+              chatCatalog.clear();
+            }, { once: true });
+            updateCatalog(useConnection.getState());
+          } };
+        store.set({ status: "bound", binding });
       } catch (error) {
         if (lifetime.signal.aborted) return;
         console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");

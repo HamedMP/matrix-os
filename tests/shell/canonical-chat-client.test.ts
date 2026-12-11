@@ -21,6 +21,64 @@ const record = {
 };
 
 describe("canonical shell Chat client", () => {
+  const laptop = {
+    gatewayUrl: "https://matrix.test/vm/owner-shell/~runtime/owned-02c10001",
+  } as const;
+  const bind = (fetchFn: typeof fetch, signal: AbortSignal) => ({
+    signal,
+    requestChat: (path: string, init: RequestInit) => fetchFn(laptop.gatewayUrl + path, init),
+  });
+
+  it("keeps canonical create and resumed SSE on the verified gateway binding", async () => {
+    const lifetime = new AbortController();
+    const caller = new AbortController();
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(record, { status: 201 }))
+      .mockResolvedValueOnce(new Response("data: {}\n\n"));
+    const client = createCanonicalShellChatClient({ binding: bind(fetchFn, lifetime.signal) });
+
+    await expect(client.create({ clientRequestId: "req_laptop", title: "Laptop draft" })).resolves.toEqual(record);
+    await client.openEventStream({ cursor: 9, signal: caller.signal });
+
+    const [[createUrl, createInit], [streamUrl, streamInit]] = fetchFn.mock.calls;
+    expect(new URL(String(createUrl)).pathname).toBe("/vm/owner-shell/~runtime/owned-02c10001/api/chats");
+    expect(JSON.parse(String(createInit?.body))).toMatchObject({ clientRequestId: "req_laptop" });
+    expect(new URL(String(streamUrl)).pathname).toBe("/vm/owner-shell/~runtime/owned-02c10001/api/chats/events");
+    expect(new Headers(streamInit?.headers).get("last-event-id")).toBe("9");
+    lifetime.abort();
+    expect(streamInit?.signal?.aborted).toBe(true);
+  });
+
+  it("refuses new writes and late replies after the bound Chat computer retires", async () => {
+    const lifetime = new AbortController();
+    const lateRead = Promise.withResolvers<Response>();
+    const fetchFn = vi.fn<typeof fetch>().mockReturnValueOnce(lateRead.promise).mockResolvedValueOnce(Response.json(record));
+    const client = createCanonicalShellChatClient({ binding: bind(fetchFn, lifetime.signal) });
+
+    const pending = client.list();
+    expect(fetchFn).toHaveBeenCalledOnce();
+    lifetime.abort();
+    await expect(client.create({ clientRequestId: "req_retired", title: "Stale draft" })).rejects.toMatchObject({ name: "AbortError" });
+    lateRead.resolve(Response.json({ items: [], nextCursor: null }));
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchFn).toHaveBeenCalledOnce();
+  });
+
+  it("searches the selected computer with the project and its own continuation cursor", async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [record], nextCursor: "chatcur_next" }))
+      .mockResolvedValueOnce(Response.json({ items: [] }));
+    const client = createCanonicalShellChatClient({ binding: bind(fetchFn, new AbortController().signal) });
+    const first = await client.search("  reconnect  ", { projectId: "project_checkout_a" });
+    await client.search("reconnect", { projectId: "project_checkout_a", cursor: first.nextCursor });
+
+    const [initial, continued] = fetchFn.mock.calls.map(([url]) => new URL(String(url)));
+    expect(initial?.pathname).toBe("/vm/owner-shell/~runtime/owned-02c10001/api/chats/search");
+    expect(initial?.searchParams.get("query")).toBe("reconnect");
+    expect(initial?.searchParams.get("projectId")).toBe("project_checkout_a");
+    expect(continued?.searchParams.get("projectId")).toBe("project_checkout_a");
+    expect(continued?.searchParams.get("cursor")).toBe("chatcur_next");
+  });
+
   it("negotiates Schedule origin metadata without changing the legacy URL or retrying errors", async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [], pending: [], nextCursor: null }))
       .mockResolvedValueOnce(Response.json({ code: "invalid_request" }, { status: 400 }));

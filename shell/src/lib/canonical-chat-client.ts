@@ -1,5 +1,7 @@
 import { readChatApprovalDiff } from "@matrix-os/client";
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { isDirectChatAttachmentReference } from "./web-chat-binding-request";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
@@ -74,7 +76,7 @@ export interface CanonicalShellChatClient {
   navigation?():Promise<CanonicalChatNavigationResponse>;
   navigationPage(input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
   list(input?: { unreadOnly?: boolean; cursor?: string; projectId?: string; lifecycle?: "active" | "archived"; limit?: number }): Promise<CanonicalChatListResponse>;
-  search(query: string, input?: { lifecycle?: "active" | "archived"; limit?: number; cursor?: string }): Promise<CanonicalChatListResponse>;
+  search(query: string, input?: { projectId?: string | null; lifecycle?: "active" | "archived"; limit?: number; cursor?: string }): Promise<CanonicalChatListResponse>;
   openEventStream(input: { cursor?: number; signal: AbortSignal }): Promise<Response>;
   create(input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   /** The newest page, or the older page `cursor` names. */
@@ -127,16 +129,10 @@ const MAX_DATA_URL_LENGTH = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 133;
 const DATA_URL = /^data:([^;,]{1,120});base64,([A-Za-z0-9+/]*={0,2})$/;
 const SAFE_MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9.+/-]+$/;
 const SAFE_REFERENCE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const DIRECT_CHAT_ATTACHMENT_REFERENCE = /^temporary\/desktop-chat\/([^/\\\u0000-\u001f\u007f]{1,255})$/;
 
 function safeReference(value: string): string {
   if (!SAFE_REFERENCE.test(value)) throw new Error("InvalidCanonicalReference");
   return value;
-}
-
-function isDirectChatAttachmentReference(value: string): boolean {
-  const match = DIRECT_CHAT_ATTACHMENT_REFERENCE.exec(value);
-  return match !== null && match[1] !== "." && match[1] !== "..";
 }
 
 function attachmentBytes(file: ShellAttachmentInput): { bytes: Uint8Array<ArrayBuffer>; mimeType: string } {
@@ -228,17 +224,29 @@ export async function readShellChatNavigation(request: (path: string, init: Requ
   return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
 }
 
+export type CanonicalShellChatBinding = Pick<ComputerBinding, "signal"> & {
+  requestChat(path: string, init: RequestInit & { signal: AbortSignal }): Promise<Response>;
+};
+
 export function createCanonicalShellChatClient(options: {
-  gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
   followUpSuggestions?: boolean;
-}): CanonicalShellChatClient {
+} & ({ gatewayUrl: string; binding?: never } | { binding: CanonicalShellChatBinding; gatewayUrl?: never })): CanonicalShellChatClient {
   const fetchFn = options.fetchFn ?? fetch;
+  const fetchResponse = async (path: string, init: RequestInit) => {
+    const binding = options.binding;
+    if (!binding) return fetchFn(options.gatewayUrl + path, init);
+    const signal = init.signal ? AbortSignal.any([binding.signal, init.signal]) : binding.signal;
+    signal.throwIfAborted();
+    const response = await binding.requestChat(path, { ...init, signal });
+    signal.throwIfAborted();
+    return response;
+  };
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
     // Routine origin endpoints reject Chat projection flags; preserve their exact URL and body.
     const negotiateChatResponse = /^\/api\/chats(?:[/?]|$)/.test(path) && !isRoutineOriginPath(path);
-    return fetchFn(`${options.gatewayUrl}${negotiateChatResponse ? chatImportSourceVersionUrl(chatFundingVersionUrl(chatReadStateVersionUrl(path))) : path}`, {
+    return fetchResponse(negotiateChatResponse ? chatImportSourceVersionUrl(chatFundingVersionUrl(chatReadStateVersionUrl(path))) : path, {
       ...init,
       ...(negotiateChatResponse ? {
         headers: { ...Object.fromEntries(new Headers(init.headers)), "X-Matrix-Chat-Metadata": "1" },
@@ -263,8 +271,8 @@ export function createCanonicalShellChatClient(options: {
       cancelRun: (id, runId, requestId) => client.cancelRun(id, runId, requestId),
     }),
     async openEventStream({ cursor, signal }) {
-      const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
+      const path = chatFollowUpSuggestionsUrl("/api/chats/events", options.followUpSuggestions === true);
+      const response = await fetchResponse(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",
@@ -277,7 +285,7 @@ export function createCanonicalShellChatClient(options: {
       if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
       return response;
     },
-    navigation: () => readShellChatNavigation((path, init) => fetchFn(options.gatewayUrl + path, init)),
+    navigation: () => readShellChatNavigation(fetchResponse),
     async navigationPage(input) {
       const parsed = CanonicalChatNavigationPageQuerySchema.parse(input);
       const query = new URLSearchParams({ group: parsed.group, limit: String(parsed.limit) });
@@ -298,6 +306,9 @@ export function createCanonicalShellChatClient(options: {
     async search(query, input = {}) {
       const normalized = z.string().trim().min(1).max(200).parse(query);
       const params = new URLSearchParams({ query: normalized, limit: String(input.limit ?? 50), lifecycle: input.lifecycle ?? "active" });
+      const projectId = CanonicalCreateChatRequestSchema.shape.projectId.nullable().parse(input.projectId);
+      if (projectId === null) params.set("scope", "global");
+      else if (projectId !== undefined) params.set("projectId", projectId);
       if (input.cursor) params.set("cursor", CanonicalChatApiCursorSchema.parse(input.cursor));
       return CanonicalChatListResponseSchema.parse(await request(`/api/chats/search?${params}`));
     },
