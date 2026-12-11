@@ -130,6 +130,18 @@ describe("SidebarInlineCreate", () => {
     expect(onClose).toHaveBeenCalledWith(undefined);
   });
 
+  it("Escape cancels from the mode picker without submitting", () => {
+    const submit = vi.fn();
+    const onClose = vi.fn();
+    render(<SidebarInlineCreate place={PLACE} modes={[mode("space", "Space", submit), mode("folder", "Folder", submit)]}
+      initialMode="space" computerLabel="Main computer" onClose={onClose} />);
+    const picker = screen.getByRole("radio", { name: "Space" });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith(undefined);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   // ui-review nit: the picker is a roving radio group: one tab stop (the checked mode), arrows move and choose.
   it("the mode picker is a roving radio group with arrow keys", () => {
     render(<SidebarInlineCreate place={PLACE} modes={[mode("folder", "Folder", vi.fn()), mode("terminal", "Terminal", vi.fn())]} initialMode="folder" computerLabel="Main computer" onClose={vi.fn()} />);

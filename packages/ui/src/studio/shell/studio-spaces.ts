@@ -95,8 +95,11 @@ export function createStudioSpacesController() {
       active.abort.signal.throwIfAborted();
       return result.memberships;
     },
-    async create(input: StudioSpaceCreateInput, options: { signal?: AbortSignal } = {}) {
-      return write((client, callOptions) => client.create(input, callOptions), upsert, options.signal);
+    async create(input: StudioSpaceCreateInput, options: { signal?: AbortSignal; canDispatch?: () => boolean } = {}) {
+      return write((client, callOptions) => {
+        if (options.canDispatch && !options.canDispatch()) throw new DOMException("Studio Space changed", "AbortError");
+        return client.create(input, callOptions);
+      }, upsert, options.signal);
     },
     async update(input: StudioSpaceUpdateInput) { return write((client, options) => client.update(input, options), upsert); },
     async delete(input: StudioSpaceDeleteInput) {

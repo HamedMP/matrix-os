@@ -18,7 +18,7 @@ const place = { computerId: "computer:owned-12345678", parentFolder: "projects/c
 
 describe("97.3 and sidebar Space create mode", () => {
   it("uses the bound placement and exact linked folder and reuses the request ID on a retry", async () => {
-    const create = vi.fn<(input: StudioSpaceCreateInput, options: { signal: AbortSignal }) => Promise<typeof created>>()
+    const create = vi.fn<(input: StudioSpaceCreateInput, options: { signal?: AbortSignal; canDispatch?: () => boolean }) => Promise<typeof created>>()
       .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(created);
     const onCreated = vi.fn();
     const authority = Symbol("owner");
@@ -31,11 +31,11 @@ describe("97.3 and sidebar Space create mode", () => {
     const signal = new AbortController().signal;
     await expect(mode!.submit("  Planning  ", place, signal)).resolves.toMatchObject({ ok: false });
     await expect(mode!.submit("Planning", place, signal)).resolves.toEqual({ ok: true });
-    expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+    expect(create.mock.calls[0]?.[0]).toEqual(create.mock.calls[1]?.[0]);
     expect(create).toHaveBeenLastCalledWith({
       requestId: expect.stringMatching(/^[\da-f-]{36}$/i), name: "Planning",
       placement: linked.placement, linkedProject: linked.linkedProject,
-    }, { signal });
+    }, { signal, canDispatch: expect.any(Function) });
     expect(onCreated).toHaveBeenCalledExactlyOnceWith(created);
   });
 
@@ -77,7 +77,8 @@ describe("97.3 and sidebar Space create mode", () => {
     expect(folderAction).toHaveBeenCalledExactlyOnceWith(linked.linkedProject?.folder, expect.any(Function));
     const signal = new AbortController().signal;
     await expect(actions.space?.mode.submit("Planning", actions.space.place, signal)).resolves.toEqual({ ok: true });
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ linkedProject: linked.linkedProject, placement: linked.placement }), { signal });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ linkedProject: linked.linkedProject, placement: linked.placement }),
+      { signal, canDispatch: expect.any(Function) });
     expect(onCreated).toHaveBeenCalledExactlyOnceWith(created);
   });
 
@@ -93,5 +94,41 @@ describe("97.3 and sidebar Space create mode", () => {
     record = { ...linked, revision: 2, linkedProject: null };
     await expect(action.mode.submit("Planning", action.place, new AbortController().signal)).resolves.toMatchObject({ ok: false });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch a queued create when an earlier write changes the linked Space revision", async () => {
+    const controller = studio.createStudioSpacesController();
+    const revised = { ...linked, revision: 2, linkedProject: null };
+    const updateReply = Promise.withResolvers<typeof revised>();
+    const updateStarted = Promise.withResolvers<void>();
+    const create = vi.fn(async () => created);
+    controller.bind("owner", {
+      list: async () => ({ spaces: [linked] }),
+      update: async () => {
+        updateStarted.resolve();
+        return updateReply.promise;
+      },
+      create,
+      delete: vi.fn(),
+      setMembership: vi.fn(),
+      members: vi.fn(),
+      mapHerdr: vi.fn(),
+      importLegacy: vi.fn(),
+    });
+    await controller.refresh();
+    const onCreated = vi.fn();
+    const actionsFor = studio.createStudioSpacePageInlineActions({
+      controller, authorityKey: "owner", folderAction: () => undefined, onCreated,
+    });
+    const action = actionsFor(`user:${linked.id}`).space!;
+    const updating = controller.update({ id: linked.id, baseRevision: linked.revision, linkedProject: null });
+    await updateStarted.promise;
+    const creating = action.mode.submit("Planning", action.place, new AbortController().signal);
+    updateReply.resolve(revised);
+    await updating;
+    await expect(creating).resolves.toMatchObject({ ok: false });
+    expect(create).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().spaces).toEqual([revised]);
   });
 });

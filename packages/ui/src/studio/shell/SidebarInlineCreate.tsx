@@ -82,7 +82,11 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   return (
     <div className="st-inline-create" role="group" aria-label={`New in ${computerLabel}`} data-busy={busy ? "true" : undefined}
       style={{ ...style, paddingLeft: 8 + indent }}
-      onKeyDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Escape") { event.preventDefault(); close(); }
+      }}
+      onClick={(event) => event.stopPropagation()}
       // Focus leaving the whole row with nothing typed cancels; moving between its own controls (Tab into the picker) never does.
       onBlur={(event) => {
         if (busy || value.trim() !== "") return;
@@ -134,7 +138,6 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter") { event.preventDefault(); void submit(); }
-            else if (event.key === "Escape") { event.preventDefault(); close(); }
           }}
         />
       </div>
