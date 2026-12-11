@@ -142,3 +142,5 @@ export * from "./shell/use-studio-chord-keys.js";
 export * from "./shell/terminal-pane-menu.js";
 export * from "./shell/pane-theme-drafts.js";
 export * from "./shell/PaneEndConfirm.js";
+export * from "./folder-browser/folder-browser-host.js";
+export { StudioFolderBrowserDialog } from "./folder-browser/StudioFolderBrowserDialog.js";

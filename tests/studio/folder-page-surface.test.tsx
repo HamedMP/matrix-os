@@ -104,6 +104,20 @@ const shareOn = { useFlagLookup: () => (flag: string) => flag === "studio_v2_fol
 const ref = { kind: "builtin" as const, computerId: "computer:primary", path: FOLDER_PAGE_PATH, params: { path: "code/kiki-tools" } };
 
 describe("FolderPageSurface", () => {
+
+  it("offers Browse folders only on the active page and supplies its exact target", () => {
+    const browseFolders = vi.fn();
+    const browser = host({ browseFolders });
+    const page = (active: boolean) => <StudioFolderPageContext.Provider value={browser}>
+      <FolderPageSurface tabId="folder" tabRef={ref} active={active} />
+    </StudioFolderPageContext.Provider>;
+    const { rerender } = render(page(true));
+    fireEvent.click(screen.getByRole("button", { name: "Browse folders" }));
+    expect(browseFolders).toHaveBeenCalledExactlyOnceWith("computer:primary", "code/kiki-tools");
+    rerender(page(false));
+    expect(screen.queryByRole("button", { name: "Browse folders" })).toBeNull();
+  });
+
   it("shows the empty folder's project note after metadata confirms it has no project", async () => {
     let reply: (info: { hasMetadata: boolean; git: boolean }) => void = () => undefined;
     const readFolder = vi.fn(() => new Promise<{ hasMetadata: boolean; git: boolean }>(resolve => { reply = resolve; }));

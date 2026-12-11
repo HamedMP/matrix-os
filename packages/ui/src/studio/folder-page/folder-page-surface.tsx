@@ -42,6 +42,7 @@ export interface StudioFolderPageHost {
   openTerminal?(computerId: string, path: string): void;
   openNew?(computerId: string, path: string): void;
   showInFiles?(computerId: string, path: string): void;
+  browseFolders?(computerId: string, path: string): void;
   StartAgentAction?: ComponentType<FolderAgentTaskActionProps>;
   openChat?(computerId: string, chatId: string, title: string): void;
   /**
@@ -153,6 +154,7 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
       onOpenTerminal={at(host.openTerminal)}
       onNew={at(host.openNew)}
       onShowInFiles={at(host.showInFiles)}
+      onBrowseFolders={active ? at(host.browseFolders) : undefined}
       startAgentAction={StartAgentAction && isFlagOn("studio_v2_agents") ? <StartAgentAction computerId={computerId} path={path} active={active} onRegistered={refreshFolder} /> : undefined}
       onNewChat={folderChat.create}
       newChatStatus={folderChat.status}
