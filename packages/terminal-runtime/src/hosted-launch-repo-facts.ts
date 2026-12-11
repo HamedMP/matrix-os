@@ -32,6 +32,7 @@ export function hostedLaunchRepoRecorder(homePath: string, source: RepoSource, e
 }
 
 const MAX_FACTS = 4096;
+const MAX_PENDING_WRITES = 64;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const FactKey = z.string().regex(/^tws_[a-f0-9]{32}:tt_[a-f0-9]{32}:ti_[a-f0-9]{32}$/);
 const RepoFile = z.strictObject({ version: z.literal(1), entries: z.record(FactKey, StudioSpaceRepoKeySchema) });
@@ -71,10 +72,12 @@ async function readFileFacts(path: string): Promise<Map<string, string>> {
 export function createHostedLaunchRepoWriter(scope: HostedLaunchRepoScope, source: RepoSource): HostedLaunchRepoWriter {
   const path = fileOf(scope, source);
   let current = Promise.resolve();
+  let pending = 0;
   return (tab, raw) => {
     const key = FactKey.safeParse(`${tab.workspaceId}:${tab.id}:${tab.incarnation}`);
     const repo = StudioSpaceRepoKeySchema.safeParse(raw);
-    if (tab.accessScope !== "owner" || !key.success || !repo.success) return Promise.resolve();
+    if (tab.accessScope !== "owner" || !key.success || !repo.success || pending >= MAX_PENDING_WRITES) return Promise.resolve();
+    pending += 1;
 
     current = current.then(async () => {
       const entries = await readFileFacts(path);
@@ -87,9 +90,17 @@ export function createHostedLaunchRepoWriter(scope: HostedLaunchRepoScope, sourc
       await writeTextAtomic(path, `${JSON.stringify({ version: 1, entries: Object.fromEntries(entries) })}\n`);
     }).catch((error: unknown) => {
       console.warn("[terminal-runtime] launch repository facts write failed", error instanceof Error ? error.name : "unknown_error");
-    });
+    }).finally(() => { pending -= 1; });
     return current;
   };
+}
+
+/** Publish advisory metadata without delaying an acknowledged terminal or its workspace queue. */
+export function enqueueHostedLaunchRepo(recorder: HostedLaunchRepoRecorder | undefined, tab: LaunchTab, repoKey?: string): void {
+  if (!recorder || !repoKey) return;
+  void recorder.record(tab, repoKey).catch((error: unknown) => {
+    console.warn("[terminal-runtime] launch repository facts unavailable", error instanceof Error ? error.name : "unknown_error");
+  });
 }
 
 export async function readHostedLaunchRepoFacts(scope: HostedLaunchRepoScope): Promise<ReadonlyMap<string, string>> {

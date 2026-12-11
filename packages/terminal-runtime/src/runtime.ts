@@ -53,7 +53,7 @@ import {
   type TerminalRuntimeWorkspaceState,
   type TerminalSnapshot,
 } from "./workspace-store.js";
-import type { HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
+import { enqueueHostedLaunchRepo, type HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
 /** Bounds a Zellij call; `deadline` is an absolute epoch-ms time after which it fails. */
 export interface ZellijOperationOptions {
   deadline?: number;
@@ -450,7 +450,7 @@ export class TerminalRuntime {
         }
         const tab = await this.store.activateTab({ workspaceId, tabId: stagedTab.id }, runtimeIds);
         await this.restartObserver(workspaceId);
-        if (launchRepoKey) await this.launchRepo?.record(tab, launchRepoKey);
+        enqueueHostedLaunchRepo(this.launchRepo, tab, launchRepoKey);
         return tab;
       } catch (error) {
         if (stagedTab?.nativeHost) {
