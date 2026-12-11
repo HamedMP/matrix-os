@@ -1,8 +1,9 @@
 import { isAllowedAppGalleryBridgeRequest, isAppGalleryIdentity, isAppGalleryInventoryIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
 import { APP_FILES_BRIDGE_PATH } from "@matrix-os/contracts/app-files";
+import { OFFICE_HOME_BRIDGE_PATH } from "@matrix-os/contracts/office-home";
 
 /** Bridge routes that take no subpath, query or fragment. */
-const EXACT_BRIDGE_PATHS: readonly string[] = ["/api/bridge/capabilities", "/api/bridge/service", "/api/bridge/query", "/api/bridge/data", APP_FILES_BRIDGE_PATH];
+const EXACT_BRIDGE_PATHS: readonly string[] = ["/api/bridge/capabilities", "/api/bridge/service", "/api/bridge/query", "/api/bridge/data", APP_FILES_BRIDGE_PATH, OFFICE_HOME_BRIDGE_PATH];
 const RESOURCE_MANAGER_ACTIVITY_PATH = /^\/api\/system\/activity(?:[?#]|$)/;
 
 function appSlugFromName(appName: string): string {

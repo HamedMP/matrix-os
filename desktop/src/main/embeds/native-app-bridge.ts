@@ -2,6 +2,7 @@ import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, Collabo
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
 import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
+import { registerNativeAppOfficeHomeIpc, type NativeAppOfficeHomeRequester } from "./native-app-office-home";
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
@@ -80,6 +81,7 @@ interface NativeAppBridgeOptions {
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
   filesRequest?: NativeAppFilesRequester;
+  officeHomeRequest?: NativeAppOfficeHomeRequester;
   dataRequest?: NativeAppDataRequester;
   /** The gateway `data:change` subscription, held open while any app view is registered. */
   dataChanges?: NativeAppDataChangeStream;
@@ -574,6 +576,7 @@ export class NativeAppBridge {
       });
     }
     if (this.options.filesRequest) registerNativeAppFilesIpc(ipcMain, this.options.filesRequest, (sender) => this.authorizeCapability(sender));
+    if (this.options.officeHomeRequest) registerNativeAppOfficeHomeIpc(ipcMain, this.options.officeHomeRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.dataRequest) registerNativeAppDataIpc(ipcMain, this.options.dataRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.resolveApp || this.options.openApp) {
       if (!this.options.resolveApp || !this.options.openApp) throw new Error("App launch dependencies are required");

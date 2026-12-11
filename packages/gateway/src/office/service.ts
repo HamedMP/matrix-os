@@ -20,6 +20,8 @@ import { KeyedMutex } from "./path-mutex.js";
 
 type In<S extends z.ZodType> = z.output<S>;
 
+export type OfficeEditPublisher = (path: string, modifiedAt: string) => Promise<void>;
+
 export interface OfficeDocumentServiceOptions {
   /** The owner's home directory. */
   homePath: string;
@@ -35,6 +37,12 @@ export interface OfficeDocumentServiceOptions {
   writeGuard?: ProjectWriteGuard;
   /** Where the engine runs. Defaults to the gateway's shared pool of engine threads. */
   engine?: OfficeEngine;
+  /**
+   * Called after an edit saved a file, once its path lock is released (spec
+   * 2788 §5 "agent writes"): the office home marks the file edited by the
+   * agent. A failure is logged and never fails the edit.
+   */
+  onEdited?: OfficeEditPublisher;
 }
 
 const UNTRUSTED = "untrusted" as const;
@@ -59,8 +67,10 @@ export class OfficeDocumentService {
   private readonly mutex: KeyedMutex;
   private readonly clock: () => Date;
   private readonly engine: OfficeEngine;
+  private readonly onEdited: OfficeEditPublisher | undefined;
 
   constructor(options: OfficeDocumentServiceOptions) {
+    this.onEdited = options.onEdited;
     this.store = new OfficeFileStore({
       homePath: options.homePath,
       maxFileBytes: options.maxFileBytes ?? OFFICE_DOCUMENT_MAX_BYTES,
@@ -97,16 +107,23 @@ export class OfficeDocumentService {
     run: (file: LoadedOfficeFile) => Promise<EngineEdit<R>>,
   ): Promise<R & { version: string; saved: boolean }> {
     await this.store.assertAvailable();
-    return this.mutex.run(path, async () => {
+    const outcome = await this.mutex.run(path, async () => {
       const file = await this.store.read(path);
       if (ifVersion !== undefined && ifVersion !== file.version) throw new OfficeDocumentError("version_conflict", "stale ifVersion");
       deadline.check("the engine run");
       const { changed, result, bytes } = await run(file);
-      if (!changed || !bytes) return { ...result, version: file.version, saved: false };
+      if (!changed || !bytes) return { result, version: file.version, modifiedAt: null };
       deadline.check("the save");
       const committed = await this.store.commit(path, bytes, file.version, deadline);
-      return { ...result, version: committed.version, saved: true };
+      return { result, version: committed.version, modifiedAt: committed.modifiedAt };
     }, { deadline });
+    // Outside the path lock: no WS-10 operation holds two locks (spec 2788 §4 Deadlock freedom).
+    if (outcome.modifiedAt !== null && this.onEdited) {
+      this.onEdited(path, outcome.modifiedAt).catch((error: unknown) => {
+        console.warn("[office] home update after an edit failed", error instanceof Error ? error.name : "UnknownError");
+      });
+    }
+    return { ...outcome.result, version: outcome.version, saved: outcome.modifiedAt !== null };
   }
 
   /** Creates a file that must not exist yet, with the same deadline checks as an edit. */
