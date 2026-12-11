@@ -4,6 +4,7 @@ import { brainErrorCopy, type BrainGraph, type BrainGraphNodeType } from "@matri
 import { GraphFilters, type GraphFilterState } from "./GraphFilters.js";
 import { GraphHoverCard } from "./GraphHoverCard.js";
 import { GRAPH_TYPE_VARS, GRAPH_TYPES, layoutInputFor, nodeRadius, type Viewport } from "./graph-model.js";
+import { placeGraphLabels, type GraphLabelPoint } from "./graph-labels.js";
 import { useGraphLayout } from "./use-graph-layout.js";
 import { useGraphPointer, type GraphHover } from "./use-graph-pointer.js";
 import "./graph.css";
@@ -53,9 +54,7 @@ function drawGraph(canvas: HTMLCanvasElement, wrap: HTMLElement, graph: BrainGra
     context.lineTo(positions[b * 2]!, positions[b * 2 + 1]!);
   }
   context.stroke();
-  const font = getComputedStyle(wrap).fontFamily || "system-ui";
-  context.font = `${11 / viewport.scale}px ${font}`;
-  context.textAlign = "center";
+  const labels: GraphLabelPoint[] = [];
   graph.nodes.forEach((node, i) => {
     const x = positions[i * 2]!;
     const y = positions[i * 2 + 1]!;
@@ -71,11 +70,19 @@ function drawGraph(canvas: HTMLCanvasElement, wrap: HTMLElement, graph: BrainGra
       context.arc(x, y, radius + 3, 0, Math.PI * 2);
       context.stroke();
     }
-    if (node.linkCount >= 2 || viewport.scale > 1.4 || i === selectedIndex) {
-      context.fillStyle = colors.label;
-      context.fillText(node.title.slice(0, 40), x, y + radius + 13 / viewport.scale);
-    }
+    const selected = i === selectedIndex;
+    if (node.linkCount < 2 && viewport.scale <= 1.4 && !selected) return;
+    labels.push({ title: node.title.slice(0, 40), x: viewport.x + x * viewport.scale, y: viewport.y + y * viewport.scale,
+      radius: radius * viewport.scale, priority: selected ? Number.MAX_SAFE_INTEGER : node.linkCount });
   });
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const font = getComputedStyle(wrap).fontFamily || "system-ui";
+  context.font = `11px ${font}`;
+  context.textAlign = "center";
+  context.fillStyle = colors.label;
+  for (const label of placeGraphLabels(labels, width, height, (text) => context.measureText(text).width)) {
+    context.fillText(label.title, label.x, label.y);
+  }
 }
 
 function readColors(element: HTMLElement): Record<BrainGraphNodeType | "edge" | "label" | "ring", string> {

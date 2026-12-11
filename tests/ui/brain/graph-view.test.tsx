@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainGraph } from "@matrix-os/contracts/brain";
 import { GraphView } from "../../../packages/ui/src/brain/graph/GraphView.js";
+import * as graphLayout from "../../../packages/ui/src/brain/graph/use-graph-layout.js";
 
 const graph = (overrides: Partial<BrainGraph> = {}): BrainGraph => ({
   nodes: [
@@ -66,14 +67,43 @@ describe("GraphView", () => {
     expect(await screen.findByText(/No notes to show yet/)).toBeTruthy();
   });
 
+  it("keeps nearby default graph labels readable without losing the selected note's label", async () => {
+    const layout = vi.spyOn(graphLayout, "useGraphLayout").mockReturnValue({ positions: new Float32Array([0, 0, 8, 1]), settled: true });
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const context = {
+      setTransform: vi.fn(), clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(), beginPath: vi.fn(),
+      moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+      measureText: vi.fn(() => ({ width: 60 })), fillText: vi.fn<(label: string, x: number, y: number) => void>(),
+    };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    try {
+      render(<GraphView loadGraph={vi.fn().mockResolvedValue(graph())} currentPath="People/Maya.md" onOpenNote={vi.fn()} />);
+      await waitFor(() => expect(context.fillText).toHaveBeenCalledTimes(2));
+      expect(context.fillText.mock.calls.map(([label]) => label)).toContain("Maya");
+      const [, , firstY] = context.fillText.mock.calls[0]!;
+      const [, , secondY] = context.fillText.mock.calls[1]!;
+      expect(Math.abs(firstY - secondY)).toBeGreaterThan(12);
+    } finally {
+      cleanup();
+      getContext.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+      layout.mockRestore();
+    }
+  });
+
   it("repaints settled graph labels when Studio Appearance changes", async () => {
     const root = document.documentElement;
     const context = {
       fillStyle: "", setTransform: vi.fn(), clearRect: vi.fn(), translate: vi.fn(), scale: vi.fn(),
       beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+      measureText: vi.fn(() => ({ width: 24 })),
       fillText: vi.fn(function (this: { fillStyle: string }) { return this.fillStyle; }),
     };
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     const loadGraph = vi.fn().mockResolvedValue(graph());
     try {
       root.dataset.studioV2 = "";
@@ -94,6 +124,8 @@ describe("GraphView", () => {
       delete root.dataset.studioTheme;
       delete root.dataset.studioV2;
       getContext.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
     }
   });
 });
