@@ -1,0 +1,13 @@
+[
+  { "status": "pending" },
+  { "status": "slow_down" },
+  { "status": "expired" },
+  { "status": "denied" },
+  {
+    "status": "ready",
+    "nodeId": "0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77",
+    "ownerId": "user_2abcDEF",
+    "displayName": "old-thinkpad",
+    "revision": 1
+  }
+]

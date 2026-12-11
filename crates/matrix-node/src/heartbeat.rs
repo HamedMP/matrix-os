@@ -237,6 +237,51 @@ mod tests {
     }
 
     #[test]
+    fn the_body_matches_the_shared_fixture() {
+        use crate::capacity::{AgentFootprint, Power, PressureReading};
+        use crate::reach::{HostKey, SshReach, TailscaleReach};
+        let mut s = sample();
+        s.pressure = PressureReading::LinuxPsi { some_avg10: 12.5, full_avg10: 2.25 };
+        s.power = Power { on_ac: false, battery_pct: Some(81), lid_inhibit_active: false };
+        s.agent_footprints = vec![
+            AgentFootprint { node_id: "node_01HZX8K2".into(), rss_bytes: 1_610_612_736 },
+            AgentFootprint { node_id: "node_01HZX8K3".into(), rss_bytes: 805_306_368 },
+        ];
+        let wall = std::time::UNIX_EPOCH + Duration::from_millis(1_796_752_805_123);
+        let capacity = Monitor::new(Box::new(Scripted(vec![s])), "x86_64").tick(0, wall).unwrap();
+        let reach = Reach {
+            user: Some("hamed".into()),
+            ssh: Some(SshReach {
+                listening: true,
+                host_keys: vec![HostKey {
+                    algorithm: "ssh-ed25519".into(),
+                    fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".into(),
+                }],
+            }),
+            tailscale: Some(TailscaleReach {
+                online: true,
+                ips: vec!["100.101.102.103".into()],
+                dns_name: Some("old-thinkpad.tail1234.ts.net".into()),
+            }),
+        };
+        let body: serde_json::Value =
+            serde_json::from_slice(&encode_body(3600, &capacity, &reach).unwrap()).unwrap();
+        crate::fixtures::check("heartbeat-request.json", &body);
+    }
+
+    #[test]
+    fn platform_replies_in_the_shared_fixture_are_understood() {
+        let replies = crate::fixtures::read("heartbeat-responses.json");
+        let ok: Vec<OkReply> = serde_json::from_value(replies["ok"].clone()).unwrap();
+        assert_eq!(ok[0].display_name, None);
+        assert_eq!(ok[1].display_name.as_deref(), Some("study-laptop"));
+        let errors: Vec<ErrorReply> = serde_json::from_value(replies["errors"].clone()).unwrap();
+        assert_eq!(errors[0].error.as_deref(), Some("revoked"));
+        assert_eq!(errors[1].error.as_deref(), Some("clock_skew"));
+        assert_eq!(errors[1].server_time_ms, Some(1_796_752_805_123));
+    }
+
+    #[test]
     fn body_has_the_documented_top_level_shape() {
         let body: serde_json::Value =
             serde_json::from_slice(&encode_body(42, &report(1), &reach()).unwrap()).unwrap();

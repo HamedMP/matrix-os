@@ -1,0 +1,10 @@
+{
+  "ok": [
+    { "status": "ok" },
+    { "status": "ok", "displayName": "study-laptop" }
+  ],
+  "errors": [
+    { "error": "revoked" },
+    { "error": "clock_skew", "serverTimeMs": 1796752805123 }
+  ]
+}

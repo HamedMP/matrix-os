@@ -1,0 +1,16 @@
+{
+  "footprint": "lightweight",
+  "host": {
+    "agentVersion": "0.1.0",
+    "arch": "x86_64",
+    "diskFreeBytes": 120034123776,
+    "hostname": "old-thinkpad",
+    "os": "linux",
+    "ramBytes": 8201940992,
+    "uid": 1000,
+    "wsl": false
+  },
+  "pairCode": "K7M4-P9Q2",
+  "publicKey": "6oW7m3Yw1Qx0b2n4c6d8e0f2g4h6i8j0k2l4m6n8o0A",
+  "transport": "ssh"
+}
