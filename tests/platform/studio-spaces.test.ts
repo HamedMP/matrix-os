@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { KyselyPGlite } from 'kysely-pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPlatformDb, type PlatformDB } from '../../packages/platform/src/db.js';
@@ -108,6 +108,22 @@ describe('Studio space persistence', () => {
     await repository.create(alice, { requestId: '9630c1db-0ac6-4988-afba-c93e45d186c5', name: 'Another legacy link', linkedProject });
     expect(await repository.ensureProjectSpace(alice, { projectId: 'proj_factory', name: 'Team', folder: linkedProject.folder })).toEqual(result);
     expect(await repository.list(alice)).toHaveLength(2);
+  });
+
+  it('keeps only the verified Project tombstone when a reused legacy Space is deleted', async () => {
+    const repository = repo();
+    const projectId = 'proj_factory';
+    const created = await repository.create(alice, { requestId: creation, name: 'Existing', linkedProject });
+    const backfilled = await repository.ensureProjectSpace(alice, { projectId, name: 'Team', folder: linkedProject.folder });
+    if (created.status !== 'ok' || backfilled.status !== 'ok') throw new Error('Expected Space reuse');
+    expect(created.value.id).toBe(backfilled.value.id);
+    await repository.delete(alice, { id: backfilled.value.id, baseRevision: backfilled.value.revision });
+    expect(await repository.ensureProjectSpace(alice, {
+      projectId, name: 'Another checkout', folder: { computer: { kind: 'runtime', runtimeSlot: 'laptop' }, path: 'checkouts/team' },
+    })).toEqual({ status: 'not_found' });
+    expect(await repo().list(alice)).toEqual([]);
+    const { rows } = await sql<{ settings: unknown }>`SELECT settings FROM studio_spaces WHERE owner = ${alice}`.execute(db.kysely);
+    expect(rows).toEqual([{ settings: { linkedProject: { projectId } } }]);
   });
 
   it('suppresses automatic creation when multiple legacy links match the exact folder', async () => {

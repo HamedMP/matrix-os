@@ -34,6 +34,15 @@ function fromRow(row: Selectable<SpacesTable>): StudioSpace {
   return StudioSpaceSchema.parse({ ...row.settings, id: row.id, revision: row.revision, updatedAt: row.updated_at.toISOString() });
 }
 
+type Folder = NonNullable<StudioSpace['linkedProject']>['folder'];
+function sameFolder(left: Folder, right: Folder): boolean {
+  return left.path === right.path && studioSpaceComputerKey(left.computer) === studioSpaceComputerKey(right.computer);
+}
+
+function editableLink(input: NonNullable<StudioSpaceCreateInput['linkedProject']>) {
+  return { folder: input.folder, repoKey: input.repoKey };
+}
+
 export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, now = () => new Date()) {
   function write<T>(owner: string, work: (trx: Tx) => Promise<T>): Promise<T> {
     return db.transaction().execute(async (trx) => {
@@ -124,7 +133,7 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
     create(owner: string, input: StudioSpaceCreateInput) {
       return create(owner, input.requestId, `created:${input.requestId}`, {
         name: input.name, color: input.color ?? null, placement: input.placement ?? { kind: 'all' },
-        linkedProject: input.linkedProject ?? null, pinned: false, source: { kind: 'created' },
+        linkedProject: input.linkedProject ? editableLink(input.linkedProject) : null, pinned: false, source: { kind: 'created' },
       });
     },
     /**
@@ -138,7 +147,6 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
       if (!parsed.success) return { status: 'invalid_request' };
       const { name, ...linkedProject } = parsed.data;
       const { projectId, folder } = linkedProject;
-      const computerKey = studioSpaceComputerKey(folder.computer);
       return write(owner, async (trx) => {
         const spaces = await trx.selectFrom('studio_spaces').selectAll()
           .where('owner', '=', owner).where('deleted_at', 'is', null).limit(MAX_STUDIO_SPACES).execute();
@@ -146,9 +154,16 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
         if (byProject.length > 1) return { status: 'ambiguous' };
         if (byProject[0]) return { status: 'ok', value: fromRow(byProject[0]) };
 
+        const deleted = await trx.selectFrom('studio_spaces').select('id').where('owner', '=', owner)
+          .where('deleted_at', 'is not', null)
+          .where((eb) => eb.or([
+            eb('source_key', '=', `project:${projectId}`), sql<boolean>`settings->'linkedProject'->>'projectId' = ${projectId}`,
+          ])).executeTakeFirst();
+        if (deleted) return { status: 'not_found' };
+
         const legacy = spaces.flatMap((row) => {
           const link = row.settings.linkedProject;
-          return link && !link.projectId && link.folder.path === folder.path && studioSpaceComputerKey(link.folder.computer) === computerKey
+          return link && !link.projectId && sameFolder(link.folder, folder)
             ? [{ row, link }] : [];
         });
         if (legacy.length > 1) return { status: 'ambiguous' };
@@ -174,16 +189,21 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
         source, name, color, placement, linkedProject: null, pinned: pinned ?? false,
       }, items);
     },
-    update(owner: string, { id, baseRevision, ...settings }: StudioSpaceUpdateInput) {
+    update(owner: string, { id, baseRevision, linkedProject, ...settings }: StudioSpaceUpdateInput) {
       return mutate(owner, { id, baseRevision }, async (trx, row) => {
-        const updated = await updateRow(trx, row).set({ settings: JSON.stringify({ ...row.settings, ...settings }) })
+        const current = row.settings.linkedProject;
+        const projectId = linkedProject && current?.projectId && sameFolder(current.folder, linkedProject.folder) ? current.projectId : undefined;
+        const link = linkedProject === undefined ? current : linkedProject && { ...editableLink(linkedProject), projectId };
+        const updated = await updateRow(trx, row).set({ settings: JSON.stringify({ ...row.settings, ...settings, linkedProject: link }) })
           .returningAll().executeTakeFirstOrThrow();
         return { status: 'ok', value: fromRow(updated) };
       });
     },
     delete(owner: string, request: StudioSpaceDeleteInput) {
       return mutate(owner, request, async (trx, row) => {
-        await updateRow(trx, row).set({ deleted_at: now(), settings: '{}' }).executeTakeFirstOrThrow();
+        const projectId = row.settings.linkedProject?.projectId;
+        const tombstone = projectId ? { linkedProject: { projectId } } : {};
+        await updateRow(trx, row).set({ deleted_at: now(), settings: JSON.stringify(tombstone) }).executeTakeFirstOrThrow();
         await trx.deleteFrom('studio_space_members').where('owner', '=', owner).where('space_id', '=', request.id).execute();
         return { status: 'ok', value: { id: request.id } };
       });

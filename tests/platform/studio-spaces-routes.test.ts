@@ -119,3 +119,29 @@ it('publishes the Web create result before opening and rereads the same linked f
     for (const instance of [web, cross, electron, other]) instance.dispose();
   }
 });
+
+it('allows legacy folder edits while only the verified writer can establish a Project link', async () => {
+  const repository = startStudioSpaces(db);
+  const target = createApp({
+    db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret-123', env,
+    clerkAuth: createClerkAuth({ verifyToken: async () => ({ sub: alice }) }),
+  } as never);
+  const write = async (operation: 'create' | 'update', body: unknown) =>
+    (await target.request(`${origin}/api/v1/studio.spaces.${operation}`, {
+      method: 'POST', headers: { authorization: 'Bearer electron-token', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })).json();
+  const input = { name: 'Factory', requestId: 'b6f1350d-5135-428b-a769-1cc6e3fcddde', linkedProject };
+  expect(await write('create', { ...input, linkedProject: { ...linkedProject, projectId: 'proj_unverified' } }))
+    .toMatchObject({ ok: false, error: { code: 'invalid_request' } });
+  expect(await repository.list(alice)).toEqual([]);
+  expect(await write('create', input)).toMatchObject({ ok: true, result: { revision: 1, linkedProject } });
+  const accepted = await repository.ensureProjectSpace(alice, { ...linkedProject, name: 'Factory', projectId: 'proj_verified' });
+  if (accepted.status !== 'ok') throw new Error('Expected a verified Project link');
+  const { id, revision } = accepted.value;
+  expect(await write('update', { id, baseRevision: revision, linkedProject: { ...linkedProject, projectId: 'proj_unverified' } }))
+    .toMatchObject({ ok: false, error: { code: 'invalid_request' } });
+  expect(await repository.list(alice)).toEqual([accepted.value]);
+  expect(await write('update', { id, baseRevision: revision, linkedProject }))
+    .toMatchObject({ ok: true, result: { linkedProject: { ...linkedProject, projectId: 'proj_verified' } } });
+});

@@ -19,12 +19,12 @@ export const StudioSpacePlacementSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("all") }),
   z.strictObject({ kind: z.literal("computer"), computer: StudioSpaceComputerSchema }),
 ]);
-export const StudioSpaceLinkedProjectSchema = z.strictObject({
-  projectId: StudioProjectIdSchema.optional(),
+const EditableProjectLink = z.strictObject({
   folder: z.strictObject({ computer: StudioSpaceComputerSchema, path: z.string().max(1024) }).refine(({ computer, path }) =>
     computer.kind === "runtime" ? isHomeRelativeFolderPath(path) : path.startsWith("/") && isHomeRelativeFolderPath(path.slice(1)), "Invalid folder path"),
   repoKey: z.string().max(300).regex(/^[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/).optional(),
 });
+export const StudioSpaceLinkedProjectSchema = EditableProjectLink.extend({ projectId: StudioProjectIdSchema.optional() });
 
 export const StudioSpaceHerdrSourceSchema = z.strictObject({
   kind: z.literal("herdr"), computer: StudioSpaceComputerSchema,
@@ -53,10 +53,10 @@ export const StudioSpaceSchema = z.strictObject({
 });
 export const StudioSpaceCreateInputSchema = z.strictObject({
   requestId: z.uuid(), name: Name, color: Settings.color.optional(), placement: Settings.placement.optional(),
-  linkedProject: Settings.linkedProject.optional(),
+  linkedProject: EditableProjectLink.nullable().optional(),
 });
 export const StudioSpaceUpdateInputSchema = z.strictObject({
-  ...Identity, ...z.strictObject(Settings).partial().shape,
+  ...Identity, ...z.strictObject({ ...Settings, linkedProject: EditableProjectLink.nullable() }).partial().shape,
 }).refine(({ id: _id, baseRevision: _revision, ...patch }) => Object.keys(patch).length > 0, "Empty space update");
 export const StudioSpaceDeleteInputSchema = z.strictObject(Identity);
 export const StudioSpaceMapHerdrInputSchema = z.strictObject({
