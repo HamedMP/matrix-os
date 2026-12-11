@@ -8,6 +8,8 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
+import type { HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
 import { useWebPaneSnapshots } from "../../shell/src/stores/studio/web-pane-snapshots";
 import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
 import type { WebTerminalSession } from "../../shell/src/components/studio/web-studio-terminals";
@@ -675,6 +677,9 @@ describe("Web Studio", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Open kiki" }));
       expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__"]);
       expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
+      const scopeRows = screen.getByRole("list", { name: "Items in kiki" });
+      expect(within(scopeRows).getByText("Idle", { exact: true })).toBeVisible();
+      expect(screen.getByRole("tree", { name: "Sessions" }).querySelector("[data-shelf-header]")).toBeNull();
       openWebTerminalRef.mockClear();
       fireEvent.click(within(screen.getByRole("list", { name: "Items in kiki" })).getByRole("button", { name: "Open" }));
       expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
@@ -697,6 +702,72 @@ describe("Web Studio", () => {
       delete api.project;
       delete api.cwd;
       terminalProjects.list = [];
+    }
+  });
+
+  it("keeps Older collapsed and attention ordered in the Web Workspace sidebar from a verified runtime snapshot", async () => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const ref = (digit: string) => `${workspaceId}:tt_${digit.repeat(32)}`;
+    const incarnation = `ti_${"1".repeat(32)}`;
+    const gateway = window.location.origin;
+    const lifetime = new AbortController();
+    const binding: HostedWebTerminalBinding = {
+      computerId: "computer:primary", kind: "hosted", generation: 42, documentGatewayUrl: gateway, gatewayUrl: `${gateway}/vm/owner/~runtime/primary`,
+      signal: lifetime.signal, target: { ownerId: "owner", machineId: "main-machine", runtimeSlot: "primary" },
+      request: vi.fn(), requestWhen: vi.fn(),
+    };
+    const source = createComputerBindingStore({ status: "bound", binding });
+    const sockets: TerminalSocket[] = [];
+    class TerminalSocket {
+      onmessage?: (event: { data: string }) => void;
+      constructor(readonly url: string) { sockets.push(this); }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", TerminalSocket);
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (request) => String(request).endsWith("/api/auth/ws-token")
+      ? Response.json({ token: "fixture-token", expiresAt: Date.now() + 60_000 })
+      : new Response(null, { status: 404 }));
+    const old = new Date(Date.now() - 10 * 86_400_000).toISOString();
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    const fixtures: WebTerminalSession[] = [
+      { name: ref("1"), title: "Older shell", savedTabName: "Older shell", status: "active", visualStatus: "idle", incarnation, updatedAt: old },
+      { name: ref("2"), title: "Recent shell", savedTabName: "Recent shell", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
+      { name: ref("3"), title: "Working build", savedTabName: "Working build", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
+      { name: ref("4"), title: "Approval pending", savedTabName: "Approval pending", status: "active", visualStatus: "idle", incarnation, updatedAt: old },
+    ];
+    terminalSessions.push(...fixtures);
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<ComputerBindingContext.Provider value={source}><WebViewHost /></ComputerBindingContext.Provider>);
+      await waitFor(() => expect(sockets.find(({ url }) => url.startsWith(`${binding.gatewayUrl.replace(/^http/, "ws")}/ws/terminal/events`))?.onmessage).toBeTypeOf("function"));
+      const events = sockets.find(({ url }) => url.includes("/~runtime/primary/ws/terminal/events"))!;
+      act(() => events.onmessage!({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: fixtures.map((terminal, index) => {
+        const tabId = terminal.name.split(":")[1];
+        return { ref: { workspaceId, tabId }, name: terminal.title, cwd: "projects", state: "live",
+          ...(index === 2 ? { agentStatus: "working" } : index === 3 ? { agentStatus: "blocked" } : {}),
+          sidebar: { incarnation, workspaceTab: { workspaceId, tabId, tabName: terminal.savedTabName } },
+        };
+      }) }) }));
+      expect(screen.getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
+      const sidebar = screen.getByRole("tree", { name: "Sessions" });
+      expect(sidebar.querySelector("[data-shelf-header]")).toBeNull();
+      const names = within(sidebar).getAllByRole("treeitem").map((row) => row.getAttribute("aria-label") ?? "");
+      expect(names.filter((label) => /^(Approval pending|Working build|Recent shell)/.test(label)).map((label) => label.split(",")[0]))
+        .toEqual(["Approval pending", "Working build", "Recent shell"]);
+      const older = within(sidebar).getByRole("treeitem", { name: /^Older · 1/ });
+      expect(older).toHaveAttribute("aria-expanded", "false");
+      expect(within(sidebar).queryByRole("treeitem", { name: /^Older shell/ })).toBeNull();
+      fireEvent.click(older);
+      const olderRow = terminalSidebarRow(ref("1"));
+      expect(olderRow).toHaveAccessibleName(/^Older shell, Idle/);
+      openWebTerminalRef.mockClear();
+      fireEvent.click(olderRow);
+      expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith(ref("1"));
+    } finally {
+      act(() => lifetime.abort());
+      fetcher.mockRestore();
+      vi.unstubAllGlobals();
+      terminalSessions.splice(-fixtures.length);
     }
   });
 
