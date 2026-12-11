@@ -87,6 +87,25 @@ describe("Studio V1 checkout wire", () => {
     expect(studio.StudioProjectIdSchema.safeParse(largest + "x").success).toBe(false);
   });
 
+  it("rejects Home and clone promises in a runtime-local hosted readback", () => {
+    const computerId = "computer:primary";
+    const ref = { projectId, checkoutId: mainCheckout.checkoutId, computerId };
+    const target = { computerId, state: { status: "ready", checkouts: [ref] } };
+    const project = {
+      projectId, name: "matrix-os", homeComputerId: null, homeState: "unset",
+      checkouts: [{ ...mainCheckout, ...ref, path: "work/matrix-os", runtimeProjectId: projectId }],
+      targets: [target],
+    };
+    const valid = (value: object) => studio.StudioHostedProjectCheckoutResponseSchema.safeParse({ project: value }).success;
+    expect(valid(project)).toBe(true);
+    expect(valid({ ...project, homeComputerId: computerId, homeState: "ready" })).toBe(false);
+    expect(valid({ ...project, targets: [{
+      ...target, state: { ...target.state, cloneDestination: {
+        parentFolder: "work", name: "matrix-os", recipeLabel: "owner/matrix-os",
+      } },
+    }] })).toBe(false);
+  });
+
   it("matches the resolved checkout to the exact selected computer and its ready Project readback", () => {
     const snapshot = studio.StudioProjectSchema.parse({
       projectId, name: "matrix-os", homeComputerId: main, homeState: "ready",

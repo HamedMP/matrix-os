@@ -99,9 +99,11 @@ export type StudioProject = z.infer<typeof StudioProjectSchema>;
 export const StudioHostedProjectCheckoutResponseSchema = z.strictObject({ project: StudioProjectSchema }).refine(({ project }) => {
   const [checkout] = project.checkouts;
   const [target] = project.targets;
-  return project.checkouts.length === 1 && project.targets.length === 1 && checkout !== undefined && target !== undefined
+  return project.homeState === "unset"
+    && project.checkouts.length === 1 && project.targets.length === 1 && checkout !== undefined && target !== undefined
     && checkout.computerId.startsWith("computer:") && checkout.runtimeProjectId === project.projectId
     && target.computerId === checkout.computerId && target.state.status === "ready"
+    && target.state.cloneDestination === undefined
     && target.state.checkouts.length === 1 && target.state.checkouts[0]?.checkoutId === checkout.checkoutId;
 });
 
