@@ -1,10 +1,12 @@
-import { Palette } from "lucide-react";
+import { Folder, Palette } from "lucide-react";
 import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import { computerIdentityStore } from "../computers/computer-identity-store.js";
-import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
+import { railItems, registerRailItem, registerSidebarRowMenu, registerTabSurface, sidebarRowMenus, tabSurfaces } from "./registries.js";
 import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
 import { registerStudioScopePageSurfaces } from "../shell/scope-page-register.js";
 import { registerFolderPageSurface } from "../folder-page/folder-page-surface.js";
+import { StudioProjectPageSurface } from "../project-page/StudioProjectPage.js";
+import { STUDIO_PROJECT_PAGE_PATH } from "../project-page/project-page-host.js";
 import { registerStudioSharedSurface } from "../shell/shared-register.js";
 import { registerFolderShareRowMenu } from "../shell/folder-share-menu.js";
 
@@ -38,6 +40,10 @@ export function registerStudioBuiltins(): void {
   registerStudioScopePageSurfaces();
   // Folder page (Figma 99.1, `__folder__` with params.path): its data comes from StudioFolderPageContext.
   registerFolderPageSurface();
+  const projectSurfaceId = `builtin:${STUDIO_PROJECT_PAGE_PATH}`;
+  if (!tabSurfaces.get(projectSurfaceId)) {
+    registerTabSurface({ id: projectSurfaceId, kind: "builtin", path: STUDIO_PROJECT_PAGE_PATH, title: "Project", icon: Folder, component: StudioProjectPageSurface });
+  }
   // Spec 2789 §19: a shared item (`{ kind: "shared" }`, Team rail); hosts re-authorize it through StudioSharedContext.
   registerStudioSharedSurface();
   // ENG-767: Share… on folder and project group rows (team sharing AND folder share).
