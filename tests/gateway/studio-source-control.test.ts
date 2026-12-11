@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { StudioSourceControlDiffSchema } from "@matrix-os/contracts/studio";
 import { createStudioSourceControl, SourceControlError } from "../../packages/gateway/src/studio-source-control/git-repo.js";
 import { createStudioSourceControlRoutes, createProjectResolver } from "../../packages/gateway/src/studio-source-control/routes.js";
 import * as gitRunner from "../../packages/gateway/src/studio-source-control/run-bounded.js";
@@ -129,28 +130,109 @@ describe("studio source control: diff", () => {
     expect(diff.hunks[0]!.lines.map((line) => [line.kind, line.newLine, line.text])).toEqual([["add", 1, "x"], ["add", 2, "y"]]);
   });
 
-  it.each(["a.ts", "new.ts"])("keeps Git helpers disabled for an automatic preview of %s", async (path) => {
+  it("previews raw bytes without invoking Git clean or process filters", async () => {
     const s = setup(); seedRepo(s);
-    writeFileSync(join(s.project, path), "preview line\n");
+    s.git(s.project, "config", "filter.preview.clean", "false");
+    s.git(s.project, "config", "filter.preview.process", "false");
+    s.git(s.project, "config", "filter.preview.required", "true");
+    writeFileSync(join(s.project, ".gitattributes"), "*.ts filter=preview\n");
+    writeFileSync(join(s.project, "a.ts"), "one\n2\nthree\n");
+    const runBounded = gitRunner.runBounded;
+    const run = vi.spyOn(gitRunner, "runBounded").mockImplementation((command, args, cwd, env, limits) => {
+      // Stop any regression before launching a Git command that can run filters.
+      expect(args).not.toContain("status");
+      expect(args).not.toContain("diff");
+      expect(["ls-tree", "cat-file"]).toContain(args.find((arg) => !arg.startsWith("--")));
+      return runBounded(command, args, cwd, env, limits);
+    });
+    try {
+      const preview = StudioSourceControlDiffSchema.parse(await sc(s).diff(s.project, "a.ts", { readOnlyPreview: true }));
+      expect(preview.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind !== "context")).toEqual([
+        { kind: "del", oldLine: 2, newLine: null, text: "two" },
+        { kind: "add", oldLine: null, newLine: 2, text: "2" },
+      ]);
+      expect(run.mock.calls.flatMap(([, args]) => args)).toEqual(expect.arrayContaining(["ls-tree", "cat-file"]));
+      for (const [, args, cwd, env] of run.mock.calls) {
+        expect(args).toContain(`--git-dir=${cwd}`);
+        expect(cwd).not.toBe(s.project);
+        expect(env).toMatchObject({ GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
+        expect(() => realpathSync(cwd)).toThrow();
+      }
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it("previews literal added and deleted paths and refuses symlink traversal", async () => {
+    const s = setup(); seedRepo(s);
+    s.git(s.project, "pack-refs", "--all");
+    const preview = (path: string) => sc(s).diff(s.project, path, { readOnlyPreview: true });
+    writeFileSync(join(s.project, "[new].ts"), "first\n");
+    rmSync(join(s.project, "gone.ts"));
+    symlinkSync(s.home, join(s.project, "outside"), "dir");
+    await expect(preview("[new].ts")).resolves.toMatchObject({ hunks: [{ lines: [{ kind: "add", newLine: 1, text: "first" }] }] });
+    await expect(preview("gone.ts")).resolves.toMatchObject({ hunks: [{ lines: [{ kind: "del", oldLine: 1, text: "bye" }] }] });
+    await expect(preview("outside/.gitconfig")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("refuses a missing blob without using the partial clone remote", async () => {
+    const s = setup(); seedRepo(s);
+    s.git(s.project, "config", "remote.origin.promisor", "true");
+    const blob = s.git(s.project, "rev-parse", "HEAD:a.ts").trim();
+    rmSync(join(s.project, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    writeFileSync(join(s.project, "a.ts"), "changed\n");
+    await expect(sc(s).diff(s.project, "a.ts", { readOnlyPreview: true })).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("bounds a raw preview and honors a cancelled request before launching Git", async () => {
+    const s = setup(); seedRepo(s);
+    const sourceControl = sc(s);
+    const signal = AbortSignal.abort(new Error("preview cancelled"));
     const run = vi.spyOn(gitRunner, "runBounded");
     try {
-      const sourceControl = sc(s);
-      const preview = await sourceControl.diff(s.project, path, { readOnlyPreview: true });
-      expect(preview.hunks.flatMap((hunk) => hunk.lines)).toContainEqual({
-        kind: "add", oldLine: null, newLine: 1, text: "preview line",
-      });
-      const commands = run.mock.calls.map(([, args]) => args);
-      expect(commands).toHaveLength(3);
-      const [root, status, diff] = commands;
-      expect(root).toEqual(expect.arrayContaining(["rev-parse", "core.fsmonitor=false"]));
-      expect(status).toEqual(expect.arrayContaining(["status", "core.fsmonitor=false"]));
-      expect(diff).toEqual(expect.arrayContaining(["diff", "core.fsmonitor=false", "--literal-pathspecs", "--no-ext-diff", "--no-textconv"]));
+      await expect(sourceControl.diff(s.project, "a.ts", { readOnlyPreview: true, signal })).rejects.toBe(signal.reason);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+    writeFileSync(join(s.project, "a.ts"), "changed\n".repeat(401));
+    await expect(sourceControl.diff(s.project, "a.ts", { readOnlyPreview: true })).resolves.toEqual({
+      path: "a.ts", hunks: [], truncated: true,
+    });
+  });
 
-      run.mockClear();
-      expect(await sourceControl.diff(s.project, path)).toEqual(preview);
-      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("core.fsmonitor=false");
-      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("--no-textconv");
-      expect(run.mock.calls.flatMap(([, args]) => args)).not.toContain("--literal-pathspecs");
+  it("accepts a registered linked worktree and refuses redirected gitdir or commondir", async () => {
+    const s = setup(); seedRepo(s);
+    const other = setup(); seedRepo(other);
+    const checkout = join(s.home, "linked");
+    s.git(s.project, "worktree", "add", "-q", "--detach", checkout);
+    s.git(other.project, "worktree", "add", "-q", "--detach", join(other.home, "linked"));
+    const dotGit = join(checkout, ".git");
+    const original = readFileSync(dotGit, "utf8");
+    const common = join(s.project, ".git", "worktrees", "linked", "commondir");
+    writeFileSync(join(checkout, "a.ts"), "linked edit\n");
+    const preview = () => sc(s).diff(checkout, "a.ts", { readOnlyPreview: true, repositoryRoot: s.project });
+    await expect(preview()).resolves.toMatchObject({ path: "a.ts", truncated: false });
+    writeFileSync(dotGit, readFileSync(join(other.home, "linked", ".git")));
+    await expect(preview()).rejects.toMatchObject({ code: "not_a_repository" });
+    writeFileSync(dotGit, original);
+    writeFileSync(common, join(other.project, ".git") + "\n");
+    await expect(preview()).rejects.toMatchObject({ code: "not_a_repository" });
+  });
+
+  it("discards a preview when the checkout is replaced during an object read", async () => {
+    const s = setup(); seedRepo(s);
+    writeFileSync(join(s.project, "a.ts"), "changed\n");
+    const runBounded = gitRunner.runBounded;
+    const run = vi.spyOn(gitRunner, "runBounded").mockImplementation((command, args, cwd, env, limits) => {
+      if (args.includes("cat-file")) {
+        renameSync(s.project, join(s.home, "moved-checkout"));
+        mkdirSync(s.project);
+      }
+      return runBounded(command, args, cwd, env, limits);
+    });
+    try {
+      await expect(sc(s).diff(s.project, "a.ts", { readOnlyPreview: true })).rejects.toMatchObject({ code: "not_a_repository" });
     } finally {
       run.mockRestore();
     }
