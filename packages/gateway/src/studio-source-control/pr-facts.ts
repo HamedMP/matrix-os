@@ -1,11 +1,14 @@
 import { realpath } from "node:fs/promises";
-import { relative, resolve, sep, isAbsolute } from "node:path";
-import { StudioPrFactSchema, type StudioPrFact } from "@matrix-os/contracts/studio";
+import { basename, dirname, relative, resolve, sep, isAbsolute } from "node:path";
+import { StudioPrCheckoutSchema, StudioPrFactSchema, type StudioPrCheckout, type StudioPrFact } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
+import { validateGitHubUrl } from "../github-project-clone.js";
 import { resolveWithinHome } from "../path-security.js";
+import { SourceControlError } from "./errors.js";
+import { withPreviewRepository } from "./preview-repository.js";
 import { runBounded } from "./run-bounded.js";
 
-export interface StudioPrFactsEntry { folder: string; branch: string | null; pr: StudioPrFact | null }
+export interface StudioPrFactsEntry { folder: string; branch: string | null; pr: StudioPrFact | null; checkout?: StudioPrCheckout }
 export interface StudioPrFacts { lookup(folders: readonly string[]): Promise<StudioPrFactsEntry[]> }
 
 const TTL_MS = 60_000;
@@ -16,6 +19,7 @@ const GH_BYTES = 64 * 1024;
 /** gh calls in flight at once per gateway; the rest wait. */
 const GH_CONCURRENCY = 4;
 const STATES = { OPEN: "open", MERGED: "merged", CLOSED: "closed" } as const;
+type PrHead = { repository: string; branch: string; head: string };
 
 const NONE = (folder: string): StudioPrFactsEntry => ({ folder, branch: null, pr: null });
 
@@ -24,8 +28,8 @@ function insideHome(realHome: string, real: string): boolean {
   return !(inside.startsWith(`..${sep}`) || inside === ".." || isAbsolute(inside));
 }
 
-/** gh's newest PR for the branch: an open one first, otherwise the most recent (gh lists newest first). */
-function pickPullRequest(stdout: string): StudioPrFact | null {
+/** Prefer the newest open PR whose source exactly matches the local checkout. */
+function pickPullRequest(stdout: string, expected: PrHead): StudioPrFact | null {
   let rows: unknown;
   try { rows = JSON.parse(stdout); }
   catch (error) {
@@ -34,12 +38,25 @@ function pickPullRequest(stdout: string): StudioPrFact | null {
   }
   if (!Array.isArray(rows)) return null;
   const parsed = rows.slice(0, 5).map((row) => {
-    const value = row as { number?: unknown; title?: unknown; url?: unknown; state?: unknown };
+    if (!row || typeof row !== "object") return null;
+    const value = row as {
+      number?: unknown; title?: unknown; url?: unknown; state?: unknown;
+      headRefName?: unknown; headRefOid?: unknown;
+      headRepository?: { name?: unknown } | null; headRepositoryOwner?: { login?: unknown } | null;
+    };
+    const owner = value.headRepositoryOwner?.login;
+    const repo = value.headRepository?.name;
+    const matches = value.headRefName === expected.branch && value.headRefOid === expected.head
+      && typeof owner === "string" && typeof repo === "string"
+      && `${owner}/${repo}`.toLowerCase() === expected.repository.toLowerCase();
+    if (!matches) return null;
     const state = typeof value.state === "string" ? STATES[value.state as keyof typeof STATES] : undefined;
     const result = StudioPrFactSchema.safeParse({
       state, number: value.number, url: value.url, title: typeof value.title === "string" ? value.title.slice(0, 300) : value.title,
     });
-    return result.success ? result.data : null;
+    if (!result.success) return null;
+    const url = `https://github.com/${expected.repository}/pull/${result.data.number}`;
+    return result.data.url.toLowerCase() === url.toLowerCase() ? result.data : null;
   }).filter((entry): entry is StudioPrFact => entry !== null);
   return parsed.find((entry) => entry.state === "open") ?? parsed[0] ?? null;
 }
@@ -47,8 +64,8 @@ function pickPullRequest(stdout: string): StudioPrFact | null {
 /**
  * The Review shelf's `pr` fact (t14m): for each folder, its branch and that branch's PR, read with the computer's
  * own git and gh under the owner's environment (no Matrix GitHub token). Only folders inside the Matrix home and
- * inside a repo other than the home repo answer; everything else, and every failure, reads as null. PRs are cached
- * per repo and branch for a minute (failures too, so a signed-out gh is not asked on every poll), bounded.
+ * inside a repo other than the home repo answer. PRs are scoped to the checkout, origin, branch and head SHA
+ * and cached for a minute (failures too, so a signed-out gh is not asked on every poll), bounded.
  */
 export function createStudioPrFacts(options: {
   homePath: string;
@@ -85,33 +102,31 @@ export function createStudioPrFacts(options: {
       console.warn("[studio-pr-facts] git did not run", error instanceof Error ? error.name : typeof error);
       return null;
     });
-    return result && result.code === 0 ? result.stdout.trim() : null;
+    return result && result.code === 0 && !result.truncated ? result.stdout.trimEnd() : null;
   }
 
-  /** The repo top and branch for a folder, or null when the folder may not answer. */
-  async function branchOf(folder: string, realHome: string): Promise<{ top: string; branch: string } | null> {
-    const real = await realpath(folder).catch((error: unknown) => {
+  function realFolder(folder: string): Promise<string | null> {
+    return realpath(folder).catch((error: unknown) => {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES") console.warn("[studio-pr-facts] folder unreadable", code ?? typeof error);
       return null;
     });
-    if (!real) return null;
-    if (!insideHome(realHome, real)) return null;
-    const topText = await git(real, ["rev-parse", "--show-toplevel"]);
-    if (!topText) return null;
-    const top = await realpath(topText).catch((error: unknown) => {
-      console.warn("[studio-pr-facts] work tree unreadable", (error as NodeJS.ErrnoException).code ?? typeof error);
-      return null;
-    });
-    // The Matrix home is itself a repo, and a home may sit inside another repo: neither is ever an item's PR.
-    if (!top || top === realHome || !insideHome(realHome, top)) return null;
-    const branch = await git(real, ["symbolic-ref", "-q", "--short", "HEAD"]);
-    if (!branch || branch.length > 255) return null;
-    return { top, branch };
   }
 
-  async function askGh(top: string, branch: string): Promise<StudioPrFact | null> {
-    const result = await slot(() => runBounded(ghCommand, ["pr", "list", `--head=${branch}`, "--state", "all", "--limit", "5", "--json", "number,title,url,state"], top, env, {
+  async function githubRepository(cwd: string): Promise<string | null> {
+    const origin = await git(cwd, ["remote", "get-url", "origin"]);
+    if (!origin) return null;
+    const parsed = validateGitHubUrl(origin.replace(/^ssh:\/\/git@github\.com\//, "git@github.com:"));
+    return parsed.ok ? `${parsed.owner}/${parsed.repo}` : null;
+  }
+
+  async function askGh(expected: PrHead): Promise<StudioPrFact | null> {
+    const args = [
+      "pr", "list", `--head=${expected.branch}`, "--state", "all", "--limit", "5",
+      "--repo", `github.com/${expected.repository}`,
+      "--json", "number,title,url,state,headRefName,headRefOid,headRepository,headRepositoryOwner",
+    ];
+    const result = await slot(() => runBounded(ghCommand, args, homePath, env, {
       timeoutMs: GH_TIMEOUT_MS, maxBytes: GH_BYTES,
     })).catch((error: unknown) => {
       console.warn("[studio-pr-facts] gh did not run", error instanceof Error ? error.name : typeof error);
@@ -121,16 +136,17 @@ export function createStudioPrFacts(options: {
       if (result) console.warn("[studio-pr-facts] gh pr list failed", result.code);
       return null;
     }
-    return pickPullRequest(result.stdout);
+    return pickPullRequest(result.stdout, expected);
   }
 
-  function pullRequestFor(top: string, branch: string): Promise<StudioPrFact | null> {
-    const key = `${top}\n${branch}`;
+  function pullRequestFor(top: string, expected: PrHead): Promise<StudioPrFact | null> {
+    const key = JSON.stringify([top, expected.repository, expected.branch, expected.head]);
     const hit = cache.get(key);
     if (hit && now() - hit.at < ttlMs) return Promise.resolve(hit.pr);
     const pending = inFlight.get(key);
     if (pending) return pending;
-    const request = askGh(top, branch).then((pr) => {
+    if (inFlight.size >= MAX_ENTRIES) return Promise.resolve(null);
+    const request = askGh(expected).then((pr) => {
       cache.delete(key);
       cache.set(key, { at: now(), pr });
       while (cache.size > maxEntries) {
@@ -144,16 +160,40 @@ export function createStudioPrFacts(options: {
     return request;
   }
 
+  async function lookupFolder(folder: string, realHome: string): Promise<StudioPrFactsEntry> {
+    const target = isAbsolute(folder) ? folder : resolveWithinHome(homePath, folder);
+    const real = target ? await realFolder(target) : null;
+    if (!target || !real || real === realHome || !insideHome(realHome, real)) return NONE(folder);
+    const result = await git(real, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+    const [top, common, ...extra] = result?.split("\n") ?? [];
+    if (!top || !common || extra.length || !isAbsolute(top) || !isAbsolute(common) || basename(common) !== ".git") return NONE(folder);
+    const root = dirname(common);
+    if (top === realHome || root === realHome || !insideHome(realHome, top) || !insideHome(realHome, root) || !insideHome(top, real)) return NONE(folder);
+
+    try {
+      return await withPreviewRepository(top, root, async ({ checkout, head, branch }) => {
+        if (!head || (branch !== null && (!branch || branch.length > 255))) return NONE(folder);
+        const repository = await githubRepository(checkout.path);
+        const local = StudioPrCheckoutSchema.safeParse({
+          root: relative(realHome, top), repositoryRoot: relative(realHome, root), head, githubRepository: repository,
+        });
+        if (!local.success) return NONE(folder);
+        const pr = branch && repository ? await pullRequestFor(top, { branch, repository, head }) : null;
+        if (await realFolder(target) !== real || (repository && await githubRepository(checkout.path) !== repository)) return NONE(folder);
+        return { folder, branch, checkout: local.data, pr };
+      });
+    } catch (error: unknown) {
+      if (!(error instanceof SourceControlError)) {
+        console.warn("[studio-pr-facts] checkout unreadable", error instanceof Error ? error.name : typeof error);
+      }
+      return NONE(folder);
+    }
+  }
+
   return {
     async lookup(folders) {
       const realHome = await realpath(homePath);
-      return Promise.all(folders.map(async (folder) => {
-        // Items carry home-relative folders; absolute project folders still pass the inside-the-home check below.
-        const target = folder.startsWith("/") ? folder : resolveWithinHome(homePath, folder);
-        const found = target ? await branchOf(target, realHome) : null;
-        if (!found) return NONE(folder);
-        return { folder, branch: found.branch, pr: await pullRequestFor(found.top, found.branch) };
-      }));
+      return Promise.all(folders.map((folder) => lookupFolder(folder, realHome)));
     },
   };
 }
