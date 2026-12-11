@@ -119,6 +119,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
+import { createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "./local-terminals/studio-herdr-discovery";
 import { createLocalTerminalStreams, type LocalTerminalStreams } from "./local-terminals/streams";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
@@ -840,6 +841,13 @@ if (!gotLock) {
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
       releaseWindowLocalTerminals = registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
+      if (process.platform !== "win32") {
+        const discoverHerdr = createStudioHerdrDiscovery({
+          home: homedir(), env: process.env, uid: userInfo().uid,
+          privateSocket: join(localRuntime.runtimeDir, "herdr-core", "mx.sock"),
+        });
+        registerStudioHerdrDiscoveryIpc(ipcMain, discoverHerdr, authorizeSender);
+      }
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
         transport: chatDeviceTransport,
