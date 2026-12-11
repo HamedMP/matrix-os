@@ -1,0 +1,8 @@
+sidebar.test.ts:
+✓ renders rows [0.41ms]
+✗ virtualises 10k rows [12.10ms]
+
+ 9 pass
+ 1 fail
+ 14 expect() calls
+Ran 10 tests across 2 files. [52.00ms]

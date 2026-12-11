@@ -6,14 +6,15 @@ import { createApprovalsService, type ApprovalsService } from "./approvals-servi
 import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
-import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
+import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
-import { AgentsError } from "./errors.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";
+import { AgentsError } from "./errors.js";
 
 const MAINTENANCE_MS = 60 * 60_000;
 
@@ -26,9 +27,10 @@ export interface AgentOrchestrationServices {
   approvalDecisions: ApprovalDecisionPort;
   spawn: SpawnService;
   nodes: NodesService;
-  sessions: SessionsService;
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
+  races: RaceService;
+  sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -47,10 +49,14 @@ export async function createAgentOrchestrationServices(options: {
   /** Starts agents in terminal tabs (terminal-agent `agents.run`); spawning is unavailable without it. */
   runner?: SpawnRunner;
   homePath?: string;
-  /** Terminal verbs for send/stop/interrupt (terminal-agent verbs and agents). */
+  /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
   terminate?: (ref: TabRef) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
+  /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
+  worktrees?: RaceWorktrees;
+  git?: RaceGit;
+  testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -75,12 +81,19 @@ export async function createAgentOrchestrationServices(options: {
     ...(options.interrupt ? { interrupt: options.interrupt } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
-  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const waitGraph = createWaitGraphService({ db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const watchdog = startWatchdog({
     db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     ...(options.watchdogAutostart === false ? { autostart: false } : {}),
   });
+  const races = createRaceService({
+    db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
+    ...(options.homePath ? { homePath: options.homePath } : {}),
+    ...(options.testRunner ? { testRunner: options.testRunner } : {}),
+    ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
+  await races.reconcile(ownerId);
+  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
@@ -111,9 +124,10 @@ export async function createAgentOrchestrationServices(options: {
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     spawn,
     nodes,
-    sessions,
     waitGraph,
     watchdog,
+    races,
+    sessions,
     stream,
     async close() {
       if (closed) return;
@@ -122,6 +136,7 @@ export async function createAgentOrchestrationServices(options: {
       clearInterval(maintenance);
       clearInterval(holdSweep);
       await watchdog.close();
+      await races.close();
       approvals.close();
       await spawn.close();
       await Promise.all(sources.map((source) => source.close()));
