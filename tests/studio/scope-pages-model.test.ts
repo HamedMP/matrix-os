@@ -76,7 +76,7 @@ describe("buildSpacePageModel", () => {
       type: "scope", scope: { kind: "space", id: `user:${id}` }, label: "Release queue",
     }));
     expect(buildSidebarModel(CONFIG, sources).rows).toContainEqual(expect.objectContaining({
-      type: "group", scope: { kind: "space", id: `user:${id}` }, label: "Release queue",
+      type: "group", scope: { kind: "space", id: `user:${id}`, computerId: MAIN.id }, label: "Release queue",
     }));
   });
 

@@ -58,7 +58,14 @@ it("New space in the sidebar opens the shared editor, restores focus on Escape, 
   expect(write).not.toHaveBeenCalled();
   fireEvent.click(button);
   const next = screen.getByRole("button", { name: "Next control" });
+  const queued: FrameRequestCallback[] = [];
+  const schedule = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    queued.push(callback);
+    return queued.length;
+  });
   act(() => next.focus());
+  act(() => { for (const callback of queued.splice(0)) callback(0); });
+  schedule.mockRestore();
   expect(next).toHaveFocus();
   expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
   expect(write).not.toHaveBeenCalled();
