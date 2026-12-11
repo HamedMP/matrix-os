@@ -111,13 +111,17 @@
   white-space: nowrap;
 }
 @media (max-width: 760px) {
-  .todo-app--studio-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px auto minmax(180px, 1fr) minmax(160px, 1fr); }
+  .todo-app--studio-details {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 48px auto minmax(180px, auto) auto;
+    overflow-y: auto;
+  }
+  .todo-app--studio-details .content, .todo-app--studio-details .inspector { overflow: visible; }
+  .todo-app--studio-details .task-list { flex: none; overflow: visible; }
   .todo-app--studio .inspector { grid-column: 1; grid-row: 4; border-left: 0; border-top: 1px solid var(--app-border); }
   .todo-app--studio .task-row { display: flex; }
   .todo-app--studio .task-source { max-width: 25%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 760px) and (max-height: 450px) {
-  .todo-app--studio { grid-template-rows: 48px auto auto; }
-  .todo-app--studio-details { grid-template-rows: 48px auto auto auto; }
-  .todo-app--studio .inspector { overflow: visible; }
+  .todo-app--studio:not(.todo-app--studio-details) { grid-template-rows: 48px auto auto; }
 }

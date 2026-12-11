@@ -13,7 +13,6 @@ interface MatrixOSDb {
   onChange(table: string, callback: (e: { table: string }) => void): () => void;
 }
 interface MatrixOS {
-  features?: Readonly<Record<string, boolean>>;
   db?: MatrixOSDb;
   theme?: Record<string, string>;
   app?: { name: string };

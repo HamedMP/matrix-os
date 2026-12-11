@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
 import {
@@ -160,8 +161,17 @@ function formatDue(iso: string | null, now: Date): { label: string; tone: "overd
 
 // --- component --------------------------------------------------------------
 
+function subscribeToPresentation(update: () => void): () => void {
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-studio-v2"] });
+  return () => observer.disconnect();
+}
+
+const isStudioPresented = () => document.documentElement.hasAttribute("data-studio-v2");
+const classicPresentation = () => false;
+
 export default function App() {
-  const studio = window.MatrixOS?.features?.studio_v2 === true;
+  const studio = useSyncExternalStore(subscribeToPresentation, isStudioPresented, classicPresentation);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [view, setView] = useState<View>("inbox");
   const [draft, setDraft] = useState("");

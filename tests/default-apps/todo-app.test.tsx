@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../home/apps/todo/src/App";
+import { createStudioPresentationReceiver } from "../../desktop/src/shared/studio-presentation";
 
 type DbRow = Record<string, unknown>;
 
@@ -14,7 +15,13 @@ function isoDaysFromNow(days: number): string {
   return d.toISOString();
 }
 
+function offerStudioPresentation(theme: "light" | "dark" | null) {
+  const receive = createStudioPresentationReceiver(window);
+  receive(null, { studio: theme ? { theme } : null, variables: {} });
+}
+
 function installMatrixDb(rows: DbRow[] = [], studio = false) {
+  if (studio) offerStudioPresentation("light");
   const store = [...rows];
   const db = {
     find: vi.fn(async () => [...store]),
@@ -39,7 +46,7 @@ function installMatrixDb(rows: DbRow[] = [], studio = false) {
   };
   Object.defineProperty(window, "MatrixOS", {
     configurable: true,
-    value: { db, features: { studio_v2: studio } },
+    value: { db, features: { studio_v2: !studio } },
   });
   return db;
 }
@@ -59,6 +66,8 @@ describe("Todo app", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     Reflect.deleteProperty(window, "MatrixOS");
+    document.documentElement.removeAttribute("data-studio-v2");
+    document.documentElement.removeAttribute("data-studio-theme");
   });
 
   it("renders tasks from the database", async () => {
@@ -69,6 +78,24 @@ describe("Todo app", () => {
     render(<App />);
     expect(await screen.findByText("Write the spec")).toBeTruthy();
     expect(screen.getByText("Review PR")).toBeTruthy();
+  });
+
+  it("uses the native host presentation on cold open and on later updates", async () => {
+    installMatrixDb([{ id: "task", title: "Pack for Lisbon", status: "open" }]);
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Inbox" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Todo", exact: true })).not.toBeInTheDocument();
+
+    act(() => offerStudioPresentation("light"));
+    expect(await screen.findByRole("heading", { name: "Todo", exact: true })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Pack for Lisbon", exact: true }));
+    expect(screen.getByRole("complementary", { name: "Details for Pack for Lisbon" })).toBeVisible();
+    act(() => offerStudioPresentation("dark"));
+    await waitFor(() => expect(document.documentElement).toHaveAttribute("data-studio-theme", "dark"));
+    expect(screen.getByRole("complementary", { name: "Details for Pack for Lisbon" })).toBeVisible();
+    act(() => offerStudioPresentation(null));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Todo", exact: true })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Details for Pack for Lisbon" })).toBeVisible();
   });
 
   it("shows saved Brain capture and linked note context in Studio", async () => {
