@@ -348,6 +348,8 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
     expect(await projects.findByRole("button", { name: title, exact: true })).toBeVisible();
     expect(app.getByText(`Home: ${machine.name}`)).toBeVisible();
     expect(app.getByText(path)).toBeVisible();
+    expect(app.getByText("ssh-release")).toBeVisible();
+    expect(app.getByText("Git status unavailable")).toBeVisible();
   }
 });
 
