@@ -153,7 +153,7 @@ export type SidebarRow =
       inert?: boolean;
     })
   | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
-  | (Pick<SidebarSpanDecoration, "computerChip" | "failed" | "review"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
+  | (Pick<SidebarSpanDecoration, "computerChip" | "failed" | "review" | "settled"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
   /** A zone (Pinned, Live): a quiet collapsible label. */
   | { type: "zone"; key: string; depth: 0; zone: "pinned" | "live"; label: string; count: number; expanded: boolean }
   | (SidebarRollupDecoration & {

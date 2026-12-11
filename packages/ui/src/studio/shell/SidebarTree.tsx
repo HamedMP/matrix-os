@@ -526,6 +526,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, agentsPane, 
       onFocusCapture={agentsPane ? onFocusCapture : undefined}
       scrollToIndex={focus}
       focusIndex={focus}
+      retainFocusedRow={agentsPane}
       initialHeight={initialHeight}
     />
   );

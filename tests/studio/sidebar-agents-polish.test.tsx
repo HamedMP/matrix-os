@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
 import type { SidebarComputerSource, SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
@@ -19,12 +19,12 @@ function fixture(terminals: SidebarComputerSource["terminals"], chats: SidebarSo
   return { now, computers: [{ ...computer, terminals }], chats };
 }
 
-function mount(sources: SidebarSources, collapsed: Readonly<Record<string, boolean>> = {}) {
+function mount(sources: SidebarSources, collapsed: Readonly<Record<string, boolean>> = {}, idleShelfDays = DEFAULT_SIDEBAR_CONFIG.idleShelfDays) {
   const onOpen = vi.fn();
   const onToggle = vi.fn();
   const onNewChat = vi.fn();
   const view = (input: SidebarSources) => {
-    const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, input, STUDIO_SIDEBAR_ALL, { collapsed });
+    const model = buildStudioSidebarV1({ ...DEFAULT_SIDEBAR_CONFIG, idleShelfDays }, input, STUDIO_SIDEBAR_ALL, { collapsed });
     return <StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={onOpen}
       search="" onSearch={vi.fn()} onToggle={onToggle} split={0.45} onNewChat={onNewChat}
       v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }} />;
@@ -106,13 +106,40 @@ it("ranks mixed Chats and agent siblings by attention and recency and preserves 
     "Waiting Chat", "Working Chat", "Parent", "Newer child", "Older child", "Recent agent", "Recent Chat",
   ]);
   const focused = row(/^Waiting Chat/);
-  fireEvent.focus(focused);
-  focused.focus();
+  act(() => focused.focus());
   rerender({ ...sources, chats: sources.chats?.map((chat) => chat.id === "waiting" ? { ...chat, status: "idle" } : chat) });
   expect(focused).toHaveFocus();
   expect(focused).toHaveAttribute("tabindex", "0");
   fireEvent.keyDown(focused, { key: "Enter" });
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "chat", chat: expect.objectContaining({ id: "waiting" }) }));
+});
+
+it("keeps keyboard focus on the same row when a live update moves it across the virtual window", () => {
+  const terminals = Array.from({ length: 60 }, (_, index) => ({
+    id: `ci/t${index + 10}`, title: `Working on item ${index}`, status: "working" as const, foregroundAgent: "codex" as const,
+  }));
+  const { onOpen, rerender } = mount(fixture(terminals, [{ id: "waiting", title: "Waiting Chat", status: "needs-you" }]));
+  const tree = screen.getByRole("tree", { name: "Sessions" });
+  Object.defineProperty(tree, "clientHeight", { value: 600 });
+  const focused = row(/^Waiting Chat/);
+  act(() => focused.focus());
+  expect(focused).toHaveFocus();
+  expect(pane().queryByText("Working on item 59")).toBeNull();
+
+  rerender(fixture(terminals, [{ id: "waiting", title: "Waiting Chat", status: "idle" }]));
+  expect(focused).toHaveFocus();
+  expect(focused).toHaveAttribute("tabindex", "0");
+  expect(tree.scrollTop).toBeGreaterThan(600);
+  fireEvent.scroll(tree);
+  expect(focused).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "chat", chat: expect.objectContaining({ id: "waiting" }) }));
+
+  const create = screen.getByRole("button", { name: "New chat", exact: true });
+  act(() => create.focus());
+  fireEvent.scroll(tree, { target: { scrollTop: 0 } });
+  expect(create).toHaveFocus();
+  expect(pane().queryByText("Waiting Chat")).toBeNull();
 });
 
 it("keeps settled completion quiet under Older and uses only verified context for a greeting Chat", () => {
@@ -123,8 +150,10 @@ it("keeps settled completion quiet under Older and uses only verified context fo
       root: "projects/release-checkout", repositoryRoot: "projects/release-checkout", head: "a".repeat(40), githubRepository: null,
     } } },
     { id: "unscoped", title: "Hi", status: "idle" },
-  ]), { [`older:${studioSidebarV1ScopeKey(STUDIO_SIDEBAR_ALL)}`]: true });
+    { id: "settled-chat", title: "Chat from last week", status: "done", updatedAt: "2026-12-06T10:00:00Z" },
+  ]), { [`older:${studioSidebarV1ScopeKey(STUDIO_SIDEBAR_ALL)}`]: true }, 3);
   expect(row(/^Done last week/).querySelector(".st-status")).toBeNull();
+  expect(row(/^Chat from last week/).querySelector(".st-status")).toBeNull();
   const fork = row(/^release-checkout/);
   fireEvent.click(fork);
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chat: expect.objectContaining({ id: "fork" }) }));
