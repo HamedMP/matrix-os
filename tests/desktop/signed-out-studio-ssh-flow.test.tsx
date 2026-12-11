@@ -150,6 +150,29 @@ it("ends a signed-out final pane on Cmd+W only after the running program is conf
   expect(root.queryByRole("treeitem", { name: /^Existing local terminal, node/ })).toBeNull();
 });
 
+it("retires a signed-out final-pane confirmation when the pane gets a sibling", async () => {
+  const busy = { ...existingTerminal, foreground: { name: "node" } };
+  createdTerminal = terminal("t8", "New sibling");
+  render(<FirstRunGate />);
+  const root = within(await studio());
+  act(() => terminalListener?.({ terminals: [busy] }));
+  fireEvent.click(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
+  const source = root.getByText("Terminal session local:t7");
+  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
+  expect(shortcut).toBeTypeOf("function");
+  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  const confirm = screen.getByRole("alertdialog");
+  const baseInvoke = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (channel, args) => channel === "local-terminal:kill" ? { ok: false } : baseInvoke(channel, args));
+  await act(async () => { fireEvent.click(root.getByRole("button", { name: "Split down pane Existing local terminal" })); });
+  act(() => terminalListener?.({ terminals: [busy, createdTerminal] }));
+  const sibling = await root.findByText("Terminal session local:t8");
+  await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "End" })); });
+  expect(source).toBeVisible();
+  expect(sibling).toBeVisible();
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
+});
+
 it("ends a signed-out running program from the row menu", async () => {
   render(<FirstRunGate />);
   const root = within(await studio());

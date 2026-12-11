@@ -4,7 +4,7 @@ import { closePane, leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
 import { onEvent } from "../../lib/operator";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
-import { useEndTerminalRequest } from "../studio/EndTerminalDialog";
+import { terminalEndProgram, useEndTerminalRequest } from "../studio/EndTerminalDialog";
 import { bindFocusedNativeTerminalEnd, bindGuardedTerminalEnd } from "../studio/guarded-terminal-end";
 import type { StudioPaneDescription } from "../studio/studio-pane-context";
 import type { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
@@ -57,14 +57,16 @@ export function useSignedOutTerminalClose(
     if (ownerId && !view) return;
     const currentTarget = () => {
       const live = scope.current?.facts.get(address);
-      return Boolean(live && !live.finished && (!view || view.currentTarget()));
+      const split = focused && ownerId && useStudioPaneTrees.getState().trees[paneTabId(ownerId)]?.tab.root.type === "split";
+      return Boolean(live && !live.finished && !split && (!view || view.currentTarget()));
     };
     if (!currentTarget()) return;
     const pane = describe(name);
     const closeView = () => view?.closeView();
-    if (pane.program) {
+    const program = focused && fact?.foreground ? terminalEndProgram({ program: fact.foreground }) : pane.program?.name;
+    if (program) {
       useEndTerminalRequest.getState().request({
-        tabId: confirmId, title: pane.title, program: pane.program.name, sessionName: name,
+        tabId: confirmId, title: pane.title, program, sessionName: name,
         shortcut: { currentTarget, closeView, end: endSession },
       });
     } else {

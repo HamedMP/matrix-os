@@ -180,7 +180,7 @@ describe("local terminal host against a scripted core", () => {
   it("ends exact local and SSH addresses and only acknowledges a matching finished observation", async () => {
     const proof = { createdAtMs: 1234, foreground: { name: "zsh" } };
     type Observation = { address: string; state: "live" | "finished"; created_ms?: number; foreground?: { name: string } };
-    let live: Observation = { address: "t7", state: "live", created_ms: 1234, foreground: { name: "vim" } };
+    let live: Observation = { address: "t7", state: "live", created_ms: 1234, foreground: { name: "zsh" } };
     let result: Observation = { ...live, state: "finished" };
     let readError = false;
     let killError = false;
@@ -220,6 +220,24 @@ describe("local terminal host against a scripted core", () => {
       await expect(host.endFocused("ci/t7", proof)).rejects.toThrow();
       expect(killed).toHaveLength(7);
       expect(cores).toHaveLength(1);
+    } finally { host.dispose(); }
+  });
+
+  it("refuses a known unconfirmed foreground change before ending the exact SSH pane", async () => {
+    const live = { address: "ci/t7", state: "live", foreground: { name: "vim" } };
+    const { host, cores } = start((core, call) => {
+      if (call.method === "terminal.list") core.reply(call.id, { result: { terminals: [] } });
+      if (call.method === "terminal.get") core.reply(call.id, { result: live });
+      if (call.method === "terminal.kill") core.reply(call.id, { result: { ...live, state: "finished" } });
+    });
+    try {
+      await host.list();
+      expect(await host.endFocused("ci/t7", { foreground: { name: "zsh" } })).toBe(false);
+      expect(await host.endFocused("ci/t7", { foreground: { name: "codex" } })).toBe(false);
+      expect(await host.endFocused("ci/t7", {})).toBe(false);
+      expect(cores[0]?.sent.calls.filter(({ method }) => method === "terminal.kill")).toHaveLength(0);
+      expect(await host.endFocused("ci/t7", { foreground: { name: "vim" } })).toBe(true);
+      expect(cores[0]?.sent.calls.filter(({ method }) => method === "terminal.kill")).toHaveLength(1);
     } finally { host.dispose(); }
   });
 
