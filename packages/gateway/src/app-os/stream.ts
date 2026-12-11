@@ -40,7 +40,14 @@ export interface AppOsStreamSink {
   confirm(): Promise<boolean>;
   /** True at once while the last check is current, otherwise `confirm()`. */
   confirmCurrent(): Promise<boolean>;
-  /** The source is live. Without it the open is answered `unavailable` at its deadline. */
+  /** Whether the stream is open and the last check is current, in this turn. An answer that was awaited can be overtaken. */
+  isCurrent(): boolean;
+  /** When the source must be ready, as `Date.now()`: 30 s from the app's request. */
+  deadline: number;
+  /**
+   * The source is live. Without it the open is answered `unavailable` at the
+   * deadline. A source that still has work to do then keeps to it itself.
+   */
   opened(): void;
   event(event: { type: string }): void;
   end(reason: AppOsSourceCloseReason, code?: AppOsRefusalCode): void;
@@ -54,6 +61,8 @@ export interface AppOsStreamHandle {
   /** Called at least every 5 s while the socket is alive and the app is still allowed. */
   touch(): void;
   close(): void;
+  /** Its setup has finished, or stopped after `close`. The stream keeps its slot until then. */
+  settled?: Promise<void>;
 }
 
 export interface AppOsStream {
@@ -64,6 +73,8 @@ export interface AppOsStream {
 }
 
 const MAX_HELD_FRAMES = 32;
+/** One that a later change overtook, and the next. Any more wait for an answer. */
+const MAX_RUNNING_CHECKS = 2;
 
 /**
  * One stream: authorize, open its source, and keep checking. The app's input
@@ -72,6 +83,7 @@ const MAX_HELD_FRAMES = 32;
  * has 5 s from the first unanswered one: a revoke therefore ends output within
  * 5 s, and a change nobody announces within 5 s of the next timed check. All
  * of this goes on after the source ended, until its last frame has been sent.
+ * At most two checks run at a time. Every change after that shares one more.
  */
 export function openAppOsStream(options: {
   app: string;
@@ -108,10 +120,15 @@ export function openAppOsStream(options: {
   let authorizedAt = 0;
   /** When the first check since then that has no answer started. */
   let unansweredSince: number | null = null;
+  let running = 0;
+  /** The check that has not started, so it covers every change until now. */
+  let waiting: Promise<boolean> | null = null;
+  let answered = Promise.withResolvers<void>();
   let pendingWork = 0;
   let recheckTimer: NodeJS.Timeout | undefined;
   let held: unknown[] = [];
   let heldBytes = 0;
+  const deadline = Date.now() + APP_OS_GATEWAY_TIMEOUT_MS;
   const openTimer = setTimeout(() => { end("unavailable"); }, APP_OS_GATEWAY_TIMEOUT_MS);
   openTimer.unref();
 
@@ -139,6 +156,7 @@ export function openAppOsStream(options: {
     if (closed) lane.discard();
     else {
       closed = true;
+      answered.resolve();
       clearTimeout(recheckTimer);
       closeSource();
       lane.discard(last, options.onClosed);
@@ -168,25 +186,39 @@ export function openAppOsStream(options: {
   function close(reason?: AppOsCloseReason): void { settle(reason && { type: "closed", id, reason }); }
 
   /** Counts as the stream's work until it settles, however long that takes. */
-  async function countedAuthorize(): ReturnType<AppOsAuthorize> {
+  async function countedAuthorize(answerBy: number): ReturnType<AppOsAuthorize> {
     pendingWork++;
-    try { return await options.authorize(app, operation, input, installation); }
+    let started = false;
+    try {
+      while (running >= MAX_RUNNING_CHECKS && !closed) await answered.promise;
+      waiting = null;
+      // Closed while it waited, or too late for an answer to count: there is nothing left to decide.
+      if (closed || Date.now() >= answerBy) return appOsFailure("unavailable");
+      started = true;
+      running++;
+      return await options.authorize(app, operation, input, installation);
+    }
     catch (error: unknown) {
       console.warn("[app-os] stream authorization failed", error instanceof Error ? error.name : "unknown_error");
       return appOsFailure("unavailable");
     } finally {
+      if (started) {
+        running--;
+        answered.resolve();
+        answered = Promise.withResolvers<void>();
+      }
       pendingWork--;
       releaseWhenIdle();
     }
   }
 
-  async function authorizeInTime(timeoutMs: number): ReturnType<AppOsAuthorize> {
+  async function authorizeInTime(answerBy: number): ReturnType<AppOsAuthorize> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
-        countedAuthorize(),
+        countedAuthorize(answerBy),
         new Promise<AppOsFailure>((resolve) => {
-          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, timeoutMs);
+          timer = setTimeout(() => { resolve(appOsFailure("unavailable")); }, Math.max(0, answerBy - Date.now()));
           timer.unref();
         }),
       ]);
@@ -202,7 +234,7 @@ export function openAppOsStream(options: {
     const startedAt = Date.now();
     clearTimeout(recheckTimer);
     const since = unansweredSince ??= startedAt;
-    const answer = await authorizeInTime(Math.max(0, since + APP_OS_REAUTHORIZE_MS - startedAt));
+    const answer = await authorizeInTime(since + APP_OS_REAUTHORIZE_MS);
     // The timer can be late, so the time itself decides.
     const elapsed = Date.now() - since;
     const result = elapsed >= 0 && elapsed < APP_OS_REAUTHORIZE_MS ? answer : answer.ok ? appOsFailure("unavailable") : answer;
@@ -233,7 +265,15 @@ export function openAppOsStream(options: {
   }
 
   /** A closed stream keeps its slot until its work settles, so reopening cannot pile work up. */
-  async function check(): Promise<boolean> {
+  function check(): Promise<boolean> {
+    if (waiting) return waiting;
+    const full = running >= MAX_RUNNING_CHECKS;
+    const decided = countedRecheck();
+    if (full) waiting = decided;
+    return decided;
+  }
+
+  async function countedRecheck(): Promise<boolean> {
     pendingWork++;
     try { return await recheck(); }
     finally {
@@ -262,6 +302,13 @@ export function openAppOsStream(options: {
       end("unavailable");
       return;
     }
+    if (started?.settled) {
+      pendingWork++;
+      void started.settled.then(() => {
+        pendingWork--;
+        releaseWhenIdle();
+      });
+    }
     if (closed || ending) { closeHandle(started); return; }
     handle = started;
     flush();
@@ -278,8 +325,10 @@ export function openAppOsStream(options: {
   }
 
   const sink: AppOsStreamSink = {
+    deadline,
     isOpen: () => !closed && !ending,
     confirm,
+    isCurrent: () => sink.isOpen() && current(),
     confirmCurrent: async () => current() ? sink.isOpen() : confirm(),
     opened() {
       if (!sink.isOpen() || opened) return;

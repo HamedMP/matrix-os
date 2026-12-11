@@ -193,6 +193,30 @@ describe("an app's exclusive lease", () => {
     expect(f.writer()).toBe("writer");
   });
 
+  it("is not claimed when the last check answers after those 30 s, also while no timer could run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const confirmLease = vi.fn(async () => { vi.setSystemTime(Date.now() + 30_000); return true; }).mockResolvedValueOnce(true);
+    const f = await fixture((run) => run(), confirmLease);
+    f.list();
+    const { emit } = await f.runtime();
+    emit("attached");
+    emit("replay-end", { nextSeq: 0 });
+    await vi.waitFor(() => expect(f.sink.close).toHaveBeenCalledOnce());
+    expect(f.sink.send.mock.calls.at(-1)![0]).toMatchObject({ type: "error", code: "attach_failed" });
+    expect(f.stream.close).toHaveBeenCalled();
+    expect(f.joined).not.toHaveBeenCalled();
+  });
+
+  it("asks for no second admission after the app detached during the replay", async () => {
+    const admission = vi.fn(async (run: () => Promise<unknown>) => run());
+    const f = await fixture(admission);
+    f.list();
+    (await f.runtime()).emit("attached");
+    f.session.close();
+    await f.session.settled;
+    expect(admission).toHaveBeenCalledOnce();
+  });
+
   it("is not ended by that limit once it is held", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const f = await fixture((run) => run());
