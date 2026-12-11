@@ -40,10 +40,12 @@ function webFolderBrowserComputers(
   return [...computers.values()];
 }
 
-function lazyFolderBinding({ computerId, ownerId, factory, signal, key, onProjectOpened }: {
-  computerId: StudioComputerId; ownerId: string; factory: HostedBindingFactory; signal: AbortSignal; key: string; onProjectOpened: OpenProject;
+function lazyFolderBinding({ computerId, ownerId, factory, dialog, key, onProjectOpened }: {
+  computerId: StudioComputerId; ownerId: string; factory: HostedBindingFactory; dialog: AbortSignal; key: string; onProjectOpened: OpenProject;
 }): StudioFolderBrowserBinding {
   const slot = computerId.slice("computer:".length);
+  const retired = new AbortController();
+  const signal = AbortSignal.any([dialog, retired.signal]);
   let bound: ComputerBinding | null = null;
   let connecting: Promise<ComputerBinding | null> | null = null;
 
@@ -52,7 +54,10 @@ function lazyFolderBinding({ computerId, ownerId, factory, signal, key, onProjec
     if (!bound) {
       connecting ??= factory(slot, signal).then((verified) => {
         if (!signal.aborted && verified?.computerId === computerId && verified.target.ownerId === ownerId
-          && verified.target.runtimeSlot === slot && !verified.signal.aborted) bound = verified;
+          && verified.target.runtimeSlot === slot && !verified.signal.aborted) {
+          bound = verified;
+          verified.signal.addEventListener("abort", () => retired.abort(), { once: true, signal });
+        }
         return bound;
       }).finally(() => { connecting = null; });
       await connecting;
@@ -99,6 +104,22 @@ function lazyFolderBinding({ computerId, ownerId, factory, signal, key, onProjec
       onProjectOpened(result, target.binding);
       return { status: "opened" };
     },
+  };
+}
+
+function webFolderBindings({ requestId, dialog, ownerId, factory, onProjectOpened }: {
+  requestId: number; dialog: AbortSignal; ownerId: string; factory: HostedBindingFactory; onProjectOpened: OpenProject;
+}) {
+  const bindings = new Map<StudioComputerId, StudioFolderBrowserBinding>();
+  let revision = 0;
+  return (computerId: StudioComputerId) => {
+    if (dialog.aborted || !computerId.startsWith("computer:")) return null;
+    const current = bindings.get(computerId);
+    if (current && !current.signal.aborted) return current;
+    // An old directory holds the retired wrapper. Only a fresh selection can use this new lazy wrapper.
+    const next = lazyFolderBinding({ computerId, ownerId, factory, dialog, key: `${requestId}:${computerId}:${++revision}`, onProjectOpened });
+    bindings.set(computerId, next);
+    return next;
   };
 }
 
@@ -149,17 +170,13 @@ export function useWebStudioFolderBrowser({ account, sidebar, documentAlias, doc
       void queryClient.invalidateQueries({ queryKey: ["web-studio-projects", documentBinding.gatewayUrl, documentBinding.generation], exact: true });
     }
   }, [documentBinding, queryClient]);
-  const host = useMemo<StudioFolderBrowserHost>(() => {
-    const bindings = new Map<StudioComputerId, StudioFolderBrowserBinding>();
-    if (request && factory && authenticatedOwner) {
-      for (const { computerId, availability } of computers) {
-        if (availability !== "ready" || !computerId.startsWith("computer:")) continue;
-        bindings.set(computerId, lazyFolderBinding({ computerId, ownerId: authenticatedOwner, factory, signal: request.signal,
-          key: `${request.id}:${computerId}`, onProjectOpened }));
-      }
-    }
-    return { computers, bindingFor: (computerId) => bindings.get(computerId) ?? null };
-  }, [authenticatedOwner, computers, factory, request, onProjectOpened]);
+  const bindingFor = useMemo(() => request && factory && authenticatedOwner ? webFolderBindings({
+    requestId: request.id, dialog: request.signal, ownerId: authenticatedOwner, factory, onProjectOpened,
+  }) : null, [authenticatedOwner, factory, request, onProjectOpened]);
+  const host = useMemo<StudioFolderBrowserHost>(() => ({
+    computers,
+    bindingFor: (id) => computers.some(({ computerId, availability }) => computerId === id && availability === "ready") ? bindingFor?.(id) ?? null : null,
+  }), [computers, bindingFor]);
 
   return { controller, host, openDefault, openOnComputer, browseFolders };
 }

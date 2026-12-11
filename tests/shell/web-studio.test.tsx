@@ -158,7 +158,7 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
-  it.each(["Projects header", "Projects empty state", "Command palette", "Folder page"] as const)("opens one in-app folder browser from the %s on a verified computer", async (entry) => {
+  it.each(["Projects header", "Projects empty state", "Command palette", "Folder page", "New menu before inventory"] as const)("opens one in-app folder browser from the %s", async (entry) => {
     const { openFolderPage } = await import("@matrix-os/ui/studio");
     const root = window.location.origin;
     const lifetime = new AbortController();
@@ -178,6 +178,11 @@ describe("Web Studio", () => {
         const palette = screen.getByRole("dialog", { name: "Command palette" });
         fireEvent.click(within(palette).getByRole("option", { name: /^Open folder/ }));
         expect(palette).not.toBeInTheDocument();
+      } else if (entry === "New menu before inventory") {
+        fireEvent.keyDown(screen.getByTestId("studio-new-menu"), { key: "Enter" });
+        const folders = screen.getByRole("menuitem", { name: "Open folder…", exact: true });
+        fireEvent.keyDown(folders, { key: "ArrowRight" });
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder…", exact: true }));
       } else if (entry === "Folder page") {
         act(() => openFolderPage({ computerId: "computer:primary", path: "projects/release" }));
         fireEvent.click(await screen.findByRole("button", { name: "Browse folders", exact: true }));
@@ -197,7 +202,7 @@ describe("Web Studio", () => {
     }
   });
 
-  it.each(["accepted", "dismissed", "retargeted"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
+  it.each(["accepted", "dismissed", "retargeted", "replaced"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
     const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
     const { MatrixComputerSchema, parseChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
@@ -211,7 +216,9 @@ describe("Web Studio", () => {
       { handle: "owner", runtimeSlot: "staging", gatewayPath: "/vm/owner?runtime=staging", kind: "owned", label: "Staging", availability: "available", capabilities: [] },
     ].map((computer) => MatrixComputerSchema.parse(computer));
     const inventory = vi.spyOn(getShellMatrixClient().computers, "list").mockResolvedValue({ items: computers, nextCursor: null });
-    const receipt = { path: "work", projectId: "proj_release", projectSlug: "release" };
+    const privateFolder = "synthetic-private-project-74";
+    const receipt = { path: privateFolder, projectId: "proj_release", projectSlug: "release" };
+    let mainMachine = "main-machine";
     let releaseReadback: (() => void) | undefined;
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(String(input), root);
@@ -220,10 +227,12 @@ describe("Web Studio", () => {
         return Response.json({ ok: true, result: computers.find(({ runtimeSlot }) => runtimeSlot === request.computer) });
       }
       if (url.pathname === stageRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "staging", machineId: "staging-machine" } });
-      if (url.pathname === mainRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "primary", machineId: "main-machine" } });
+      if (url.pathname === mainRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "primary", machineId: mainMachine } });
       if (url.pathname === mainRoute + "/api/files/list" && url.searchParams.get("view") === "folders") {
-        return Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
-          entries: [{ name: "work", isDir: true, isGitRepo: false }] });
+        const path = url.searchParams.get("path");
+        const name = mainMachine === "main-machine" ? privateFolder : "replacement-folder";
+        return Response.json({ status: "ok", computerId: "computer:primary", path, truncated: false,
+          entries: [{ name, isDir: true, isGitRepo: false }] });
       }
       if (url.pathname === mainRoute + "/api/projects/folder-open") return Response.json(receipt);
       if (url.pathname === mainRoute + "/api/projects/proj_release/studio-checkout") {
@@ -262,9 +271,33 @@ describe("Web Studio", () => {
       expect(await dialog.findByRole("button", { name: /Staging.*Online/ })).toHaveAttribute("aria-pressed", "true");
       fireEvent.click(dialog.getByRole("button", { name: /Main computer.*Online/ }));
       fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
-      expect(await dialog.findByRole("option", { name: /work/ })).toBeVisible();
-      fireEvent.click(dialog.getByRole("option", { name: /work/ }));
+      const firstFolder = await dialog.findByRole("option", { name: privateFolder });
+      expect(firstFolder).toBeVisible();
+      fireEvent.click(firstFolder);
       expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/projects/folder-open"))).toBe(false);
+      if (outcome === "replaced") {
+        const path = dialog.getByRole("textbox", { name: "Folder path" });
+        fireEvent.change(path, { target: { value: `~/${privateFolder}` } });
+        fireEvent.click(dialog.getByRole("button", { name: "Go", exact: true }));
+        await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(String(url), root).searchParams.get("path") === privateFolder)).toBe(true));
+        await dialog.findByRole("option", { name: privateFolder });
+        mainMachine = "replacement-machine";
+        fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+        expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
+        expect(dialog.queryByRole("option", { name: privateFolder })).toBeNull();
+        fireEvent.click(dialog.getByRole("button", { name: "Choose computer", exact: true }));
+        expect(dialog.getByRole("button", { name: /Main computer.*Online/ })).toHaveAttribute("aria-pressed", "true");
+        fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+        expect(await dialog.findByRole("option", { name: "replacement-folder", exact: true })).toBeVisible();
+        const lastList = fetcher.mock.calls.filter(([url]) => new URL(String(url), root).searchParams.get("view") === "folders").at(-1);
+        expect(new URL(String(lastList?.[0]), root).searchParams.get("path")).toBe("");
+        expect(parseChatExpectedTargetHeader(new Headers(lastList?.[1]?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
+          status: "present", target: { ownerId: "user_web", machineId: "replacement-machine", runtimeSlot: "primary" },
+        });
+        expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/projects/folder-open"))).toBe(false);
+        expect(useWindowManager.getState().windows).toHaveLength(0);
+        return;
+      }
       fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
       if (outcome !== "accepted") {
         await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
@@ -281,6 +314,12 @@ describe("Web Studio", () => {
           .toContainEqual({ kind: "project", computerId: "computer:primary", projectId: receipt.projectId }));
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
         expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
+        const tab = screen.getByRole("tab", { name: privateFolder, exact: true });
+        const tooltip = screen.getByTitle(privateFolder);
+        const close = screen.getByRole("button", { name: `Close ${privateFolder}`, exact: true });
+        for (const element of [within(tab).getByText(privateFolder), tooltip, close]) {
+          expect(element.closest(".ph-no-capture")).toBe(tooltip);
+        }
         const [opened] = useWindowManager.getState().windows;
         act(() => { useWindowManager.getState().closeWindow(opened!.id); });
         act(() => { useWindowManager.getState().openWindow(opened!.title, opened!.path, 0); });
@@ -294,7 +333,7 @@ describe("Web Studio", () => {
         ...(outcome === "accepted" ? [mainRoute + "/api/projects/proj_release/studio-checkout", mainRoute + "/api/projects/proj_release/studio-checkout"] : []),
       ]);
       expect(operations[0]?.url.searchParams.get("computerId")).toBe("computer:primary");
-      expect(JSON.parse(String(operations[1]?.init?.body))).toEqual({ path: "work" });
+      expect(JSON.parse(String(operations[1]?.init?.body))).toEqual({ path: privateFolder });
       if (outcome !== "accepted") expect(operations[2]?.init?.signal?.aborted).toBe(true);
       for (const { init } of operations) {
         expect(init?.credentials).toBe("omit");
@@ -1699,9 +1738,8 @@ describe("Web Studio", () => {
 
   // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
   // row under that computer (Folder · Terminal; no Chat/Agent path takes a folder yet), not a New project dialog; Esc
-  // closes it. Clone from a Git URL… (Open folder… flattens to it while there is no folder picker, ui-review) opens the
-  // same row in git-url mode, with no picker.
-  it("a computer row's New… > New folder opens the inline row under that computer; Clone from a Git URL… its git-url mode", async () => {
+  // closes it. Open folder… > From a Git URL still opens the same row in git-url mode.
+  it("a computer row's New… > New folder opens the inline row under that computer; From a Git URL opens its git-url mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const openPlus = async () => {
@@ -1723,8 +1761,8 @@ describe("Web Studio", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "New in Main computer" })).toHaveFocus());
 
     const again = await openPlus();
-    expect(again.queryByRole("menuitem", { name: "Open folder…" })).toBeNull();
-    await act(async () => { fireEvent.click(again.getByRole("menuitem", { name: "Clone from a Git URL…" })); });
+    fireEvent.keyDown(again.getByRole("menuitem", { name: "Open folder…", exact: true }), { key: "ArrowRight" });
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: "From a Git URL", exact: true })); });
     const git = screen.getByRole("group", { name: "New in Main computer" });
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
