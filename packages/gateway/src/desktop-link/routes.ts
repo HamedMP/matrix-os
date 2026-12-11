@@ -25,7 +25,9 @@ import { addDesktopLinkTerminalRoutes, type DesktopTerminalVerbs, type DesktopTe
 export const DESKTOP_LINK_API_PREFIX = "/api/desktop-link";
 const ADMISSION_TIMEOUT_MS = 10_000;
 const MAX_TIMER_MS = 2_147_483_647;
-const SESSION_EXPIRY_CONTEXT = "desktopLinkSessionExpiry";
+const SESSION_CONTEXT = "desktopLinkSession";
+const HerdrInventoryQuerySchema = z.tuple([z.literal("1")]).optional();
+type DesktopLinkSession = { expiresAt: number; herdrInventory: boolean };
 /** The largest binary frame a desktop may send: one herdr-core read, generously. */
 export const DESKTOP_LINK_MAX_BINARY_BYTES = 4 * 1024 * 1024;
 // Connection attempts, all devices together, per minute. A desktop reconnects with
@@ -151,7 +153,9 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
     if (!isPairingOwner(c, ownerId)) return c.json({ error: "forbidden" }, 403);
     const expiresAt = readSessionExpiry(c, config, options.admissionKey, now());
     if (expiresAt === null) return c.json({ error: "forbidden" }, 403);
-    c.set(SESSION_EXPIRY_CONTEXT as never, expiresAt);
+    const inventory = HerdrInventoryQuerySchema.safeParse(c.req.queries("herdrInventory"));
+    if (!inventory.success) return c.json({ error: "invalid_request" }, 400);
+    c.set(SESSION_CONTEXT as never, { expiresAt, herdrInventory: inventory.data !== undefined } satisfies DesktopLinkSession);
     await next();
   });
 
@@ -163,7 +167,7 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
   }
   const pairing = new DesktopPairingRepository(options.ownerDatabase, config);
   const registry = options.registry ?? createDesktopLinkRegistry({ now });
-  registry.usePairing(() => pairing.read());
+  registry.usePairing(() => pairing.read(), async (id, revision) => (await pairing.readReport(id, revision))?.name ?? null);
   const admissions: number[] = [];
   // When last-seen was last written for the paired device at its revision (D3):
   // at most once a minute. One entry: only the paired desktop links.
@@ -201,7 +205,7 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
   // --- The link -----------------------------------------------------------
 
   app.get(DESKTOP_LINK_PATH, options.upgradeWebSocket((c) => {
-    const expiresAt = c.get(SESSION_EXPIRY_CONTEXT as never) as number;
+    const { expiresAt, herdrInventory } = c.get(SESSION_CONTEXT as never) as DesktopLinkSession;
     let nonce = "";
     let link: DesktopLink | null = null;
     let admitting = false;
@@ -254,6 +258,7 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
       }
       const socket = ws.raw as { bufferedAmount?: number } | undefined;
       const admitted = createDesktopLink({
+        herdrInventory,
         info: { deviceId, revision, name, appVersion: client.version, os: client.os },
         transport: {
           sendText: (frame) => ws.send(frame),
@@ -273,7 +278,7 @@ export function registerDesktopLinkRoutes(options: RegisterDesktopLinkOptions): 
       }
       stop();
       link = admitted;
-      admitted.send({ t: "ready" });
+      admitted.send(herdrInventory ? { t: "ready", herdrInventory: true } : { t: "ready" });
       // The desktop's own name, stored for the paired device at this revision only (D3).
       pairing.describe(deviceId, revision, { name }, new Date(now())).catch((error: unknown) => {
         log(`device report update failed: ${error instanceof Error ? error.name : "UnknownError"}`);

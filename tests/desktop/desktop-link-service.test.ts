@@ -152,7 +152,7 @@ function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runti
   };
 }
 
-function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; savePreferences?: DesktopLinkPreferenceStore["save"]; credential?: DesktopLinkServiceOptions["credential"]; runtimeSlot?: string } = {}) {
+function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; readInventory?: DesktopLinkServiceOptions["readInventory"]; loadPreferences?: DesktopLinkPreferenceStore["load"]; savePreferences?: DesktopLinkPreferenceStore["save"]; credential?: DesktopLinkServiceOptions["credential"]; runtimeSlot?: string } = {}) {
   const userData = mkdtempSync(join(tmpdir(), "desktop-link-"));
   cleanup.push(() => rmSync(userData, { recursive: true, force: true }));
   const pairing = testPairing(origin, undefined, OWNER, options.runtimeSlot);
@@ -165,6 +165,7 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
     credential: options.credential ?? ((slot) => ownerJwt(OWNER, slot)),
     consent: ALLOW_ALL,
     openCore: async () => core.connect(),
+    readInventory: options.readInventory,
     preferences: { load: options.loadPreferences ?? preferences.load, save: options.savePreferences ?? preferences.save },
     home: tmpdir(),
     deviceName: "Hamed's MacBook Pro",
@@ -337,6 +338,22 @@ describe("Desktop link service", () => {
     expect(listed.sessions.map((session) => session.id)).toEqual(["t1"]);
     // The computer's own calls reached the desktop's core through the guard.
     expect(core.calls.some((call) => call.method === "terminal.list")).toBe(true);
+  });
+
+  it("sends only the paired owner's inventory after admission and clears it on Stop", async () => {
+    const gateway = await computer();
+    const machines = [{ name: "independent-mac", state: "unreachable" as const }];
+    const readInventory = vi.fn(async () => ({ machines, partial: true }));
+    const desktop = mac(gateway.origin, { readInventory });
+    await desktop.service.start();
+    expect(readInventory).not.toHaveBeenCalled();
+    await desktop.pairing.pair();
+    await desktop.service.enable("primary", "matrix-demo");
+    await until(() => gateway.registry.linked()[0]?.herdrMachines?.[0]?.name === "independent-mac");
+    expect(readInventory.mock.calls).toEqual([[OWNER]]);
+    expect(gateway.registry.linked()[0]).toMatchObject({ herdrMachines: machines, herdrMachinesPartial: true });
+    await desktop.service.disable("primary");
+    await until(() => gateway.registry.linked().length === 0);
   });
 
   it("switching off closes the link at once and does not reconnect", async () => {
