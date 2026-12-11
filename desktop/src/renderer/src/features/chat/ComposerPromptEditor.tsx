@@ -365,6 +365,7 @@ interface ComposerPromptEditorProps {
   onKeyDown: (event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "preventDefault">) => boolean | void;
   placeholder: string;
   ariaLabel: string;
+  testId?: string;
   disabled?: boolean;
   maxLength?: number;
   autoFocus?: boolean;
@@ -378,6 +379,7 @@ function ComposerPromptEditorInner({
   onKeyDown,
   placeholder,
   ariaLabel,
+  testId,
   disabled,
   maxLength,
   autoFocus,
@@ -663,6 +665,7 @@ function ComposerPromptEditorInner({
           <ContentEditable
             role="textbox"
             aria-label={ariaLabel}
+            data-testid={testId}
             aria-placeholder={placeholder}
             placeholder={<span />}
             data-slot="prompt-input-content"

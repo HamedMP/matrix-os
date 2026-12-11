@@ -1117,6 +1117,31 @@ describe("Web Studio", () => {
     }
   });
 
+  it("uses the mounted Studio launch controls to open a plain shell", async () => {
+    const { ComputerBindingContext, createComputerBindingStore } = await import("@matrix-os/ui/computers");
+    const store = createComputerBindingStore({ status: "connecting", computerId: "gw" });
+    openNewWebTerminal.mockClear();
+    useWebStudioShell.setState({ active: true });
+    render(<ComputerBindingContext.Provider value={store}><WebViewHost /></ComputerBindingContext.Provider>);
+
+    const opener = screen.getByTestId("studio-new-menu");
+    fireEvent.keyDown(opener, { key: "ArrowDown" });
+    const portal = await waitFor(() => {
+      const menu = document.getElementById(opener.getAttribute("aria-controls") ?? "");
+      expect(menu).toHaveAttribute("role", "menu");
+      return menu!;
+    });
+    const newTerminal = await within(portal).findByTestId("studio-new-terminal");
+    expect(newTerminal).toHaveAttribute("role", "menuitem");
+    fireEvent.click(newTerminal);
+    const shell = await within(portal).findByTestId("studio-terminal-shell");
+    expect(shell).toHaveAttribute("role", "menuitem");
+    fireEvent.click(shell);
+
+    expect(openNewWebTerminal).toHaveBeenCalledOnce();
+    expect(useWindowManager.getState().windows.map((entry) => entry.path)).toContain("__terminal__");
+  });
+
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.
   it("right-clicking a terminal row opens its menu on the first try", async () => {
     useWebStudioShell.setState({ active: true });

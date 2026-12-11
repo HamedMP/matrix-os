@@ -501,6 +501,7 @@ export function ChatInput({
           submitWhileBusy={mayQueue && !queueWhileRunning}
           canSubmit={canSend}
           sendLabel={busy && mayQueue && !queueWhileRunning ? "Queue next" : "Send"}
+          sendTestId={studio && !setupAnswer && !busy ? "studio-chat-send" : undefined}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -515,6 +516,7 @@ export function ChatInput({
               <div data-slot="prompt-input-content" className="px-4">
                 <textarea
                   aria-label="Message chat"
+                  data-testid={studio && !setupAnswer ? "studio-chat-composer" : undefined}
                   ref={textareaRef}
                   value={input}
                   onChange={(e) => {inputRef.current=e.target.value;setInput(e.target.value);setCursor(e.target.selectionStart);}}

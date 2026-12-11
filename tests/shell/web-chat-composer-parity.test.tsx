@@ -76,6 +76,36 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Web Chat composer matches Electron Desktop", () => {
+  it("exposes smoke targets on the visible Studio editor and Send action", async () => {
+    const onSubmit = vi.fn(async (_text: string) => true);
+    const onAbortCurrent = vi.fn();
+    const props = { ...base, messages: conversation, onSubmit, onAbortCurrent };
+    const { container, rerender } = render(<ChatApp {...props} />);
+    expect(screen.queryByTestId("studio-chat-composer")).toBeNull();
+    expect(screen.queryByTestId("studio-chat-send")).toBeNull();
+
+    const studioTab = { computerLabel: "Main computer" };
+    rerender(<ChatApp {...props} studioTab={studioTab} />);
+    const composer = within(container.querySelector<HTMLElement>("[data-studio-chat]")!);
+    const editor = composer.getByTestId("studio-chat-composer");
+    const send = composer.getByTestId("studio-chat-send");
+    expect(editor).toBe(composer.getByRole("textbox", { name: "Message chat" }));
+    expect(editor).toBeInstanceOf(HTMLTextAreaElement);
+    expect(editor).toBeVisible();
+    expect(editor).toBeEnabled();
+    expect(send).toBe(composer.getByRole("button", { name: "Send" }));
+    expect(send).toBeVisible();
+    expect(send).toBeDisabled();
+    fireEvent.change(editor, { target: { value: "A scoped smoke draft" } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(onSubmit.mock.calls[0]?.[0]).toBe("A scoped smoke draft"));
+
+    rerender(<ChatApp {...props} studioTab={studioTab} busy activeRunId="run_composer" />);
+    expect(composer.getByRole("button", { name: "Stop" })).toBeVisible();
+    expect(composer.queryByTestId("studio-chat-send")).toBeNull();
+  });
+
   it("puts attach, model, effort and access controls in the composer toolbar instead of the header", async () => {
     render(<ChatApp {...base} messages={conversation} />);
     await waitFor(() => expect(within(toolbar()).getByRole("button", { name: "Choose model and provider" })).toHaveTextContent("Claude Sonnet 5"));

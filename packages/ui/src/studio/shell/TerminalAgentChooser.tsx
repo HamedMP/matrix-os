@@ -73,7 +73,7 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
       </div>
       {note ? <p className="st-terminal-chooser-note" role="note">{note}</p>
         : reachable ? null : <p className="st-terminal-chooser-note" role="note">Reconnect to start a terminal</p>}
-      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" disabled={!(shellAvailable ?? reachable)} onSelect={() => onShell(opened.id)}>
+      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" data-testid="studio-terminal-shell" disabled={!(shellAvailable ?? reachable)} onSelect={() => onShell(opened.id)}>
         <HerdrAgentMark decorative size={14} />
         <span className="st-terminal-chooser-text"><span className="st-terminal-chooser-name">Shell</span></span>
         {shellShortcut ? <Kbd shortcut={shellShortcut} /> : null}

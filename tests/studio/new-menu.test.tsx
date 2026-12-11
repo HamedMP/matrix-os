@@ -4,7 +4,7 @@
 // create actions, hidden when their flag is off. Fault caught: a + that skips the menu, or flagged-off items shown.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { FileText, Rabbit } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TabBar, useNewMenuSections, type TabView } from "@matrix-os/ui/studio";
@@ -15,6 +15,29 @@ afterEach(() => { cleanup(); createActions.clear(); });
 const tabs: TabView[] = [{ id: "a", title: "Terminal", kind: "terminal", computer: { name: "Main computer", kind: "matrix", connection: "connected" } }];
 
 describe("New… menu (L7.1)", () => {
+  it("exposes the actual New chat action inside the menu opened by the tab strip", async () => {
+    const newChat = vi.fn();
+    const { result } = renderHook(() => useNewMenuSections({
+      isFlagOn: () => true,
+      newChat: { run: newChat, shortcut: "Alt+Shift+N" },
+      newTerminal: { run: vi.fn() },
+    }));
+    render(<TabBar tabs={tabs} activeId="a" onActivate={vi.fn()} onClose={vi.fn()} newMenu={result.current} />);
+    const opener = screen.getByTestId("studio-new-menu");
+    expect(screen.queryByTestId("studio-new-chat")).toBeNull();
+    fireEvent.keyDown(opener, { key: "ArrowDown" });
+    const menu = await waitFor(() => {
+      const portal = document.getElementById(opener.getAttribute("aria-controls") ?? "");
+      expect(portal).toHaveAttribute("role", "menu");
+      return portal!;
+    });
+    const action = within(menu).getByTestId("studio-new-chat");
+    expect(action).toHaveAttribute("role", "menuitem");
+    expect(action).toBeVisible();
+    await act(async () => { fireEvent.click(action); });
+    expect(newChat).toHaveBeenCalledOnce();
+  });
+
   it("groups host actions and registered create actions, hiding flagged-off ones", () => {
     registerCreateAction({ id: "rabbits.new", label: "New rabbit", icon: Rabbit, run: vi.fn(), flag: "rabbits" });
     registerCreateAction({ id: "docs.new", label: "New doc", icon: FileText, run: vi.fn(), group: "file", flag: "docs" });
