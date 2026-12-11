@@ -29,7 +29,7 @@ export async function hasNonPrivateChatScope(executor: Executor, owner: ChatOwne
 }
 
 /** Settings suggestions only use an owner's active direct Chat without a wider audience. */
-export async function privateBotSourceChat(db: Executor, owner: ChatOwner, chatId: string) {
+export async function privateBotSourceChat(db: Pick<Kysely<ChatDatabase>, "selectFrom">, owner: ChatOwner, chatId: string) {
   if (owner.type !== "personal" || isRoutineDirectChatId(chatId)) return undefined;
   return db.selectFrom("chats").select("title")
     .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", owner.ownerId)
