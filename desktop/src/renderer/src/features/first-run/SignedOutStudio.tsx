@@ -11,7 +11,7 @@ import {
   ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioProjectPageContext, StudioProjectPageSurface, studioProjectPageRef, StudioSidebar, TabBar, Titlebar, type SidebarScope, type TabView,
   useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarRow,
 } from "@matrix-os/ui/studio";
-import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
 import { projectFocusedPane, useNativeProjectIngress } from "../studio/use-native-project-ingress";
@@ -187,7 +187,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const projectForScope = (scope: SidebarScope) => scope.kind === "project" && scope.computerId === "local"
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined;
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: computers[0]?.label ?? "This computer",
-    localScope: activeScope.kind === "computer" && activeScope.id === "local" ? activeScope.id : undefined,
+    scopeKey: studioSidebarV1ScopeKey(activeScope), selectedComputerId: activeSelection,
     foreground: projectActive ? projectTab?.id ?? null : activeId,
     readFocusedPane: () => !projectActive && activeId ? projectFocusedPane(signedOutPaneTabId(activeId)) : null,
     openProject, onAcceptedHome: nativeProjects.onAcceptedHome });

@@ -158,11 +158,14 @@ describe("Electron Studio root", () => {
     }
   });
 
-  it("opens a picked local Project before recording Home and refreshing its sidebar", async () => {
+  it.each(["All", "This computer", "ci"])("opens a picked local Project from %s before recording Home", async (scopeName) => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { toast } = await import("sonner");
+    const notice = vi.spyOn(toast, "info").mockImplementation(() => "fixture-toast");
     const previous = useConnection.getState();
     const operator = vi.mocked(invoke);
     const before = operator.getMockImplementation()!;
+    operator.mockClear();
     const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: "local" };
     const path = "/home/fixture/projects/picked";
     let home = false;
@@ -201,25 +204,28 @@ describe("Electron Studio root", () => {
       const scopes = sidebarScopes();
       const projects = within(scopes.getByRole("region", { name: "Projects" }));
       const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
-      expect(picker).toBeDisabled();
-      fireEvent.click(await scopes.findByRole("button", { name: "ci", exact: true }));
-      expect(picker).toBeDisabled();
-      expect(requests).toEqual(["initial"]);
-      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      await scopes.findByRole("button", { name: "ci", exact: true });
+      const chooseScope = (name: string) => fireEvent.click(scopes.getByRole("button", { name, exact: true }));
+      chooseScope(scopeName);
       expect(picker).toBeEnabled();
+      expect(requests).toEqual(["initial"]);
       fireEvent.click(picker);
-      fireEvent.click(scopes.getByRole("button", { name: "ci", exact: true }));
+      if (scopeName === "ci") expect(notice).toHaveBeenCalledWith("Opening a folder on This computer.");
+      else expect(notice).not.toHaveBeenCalled();
+      chooseScope(scopeName === "ci" ? "This computer" : "ci");
       await act(async () => { firstPicker.resolve({ status: "selected", path: "projects/picked" }); });
       expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
       expect(requests).toEqual(["initial", "pick"]);
       delayPicker = false;
-      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      chooseScope(scopeName);
       fireEvent.click(picker);
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
       expect(await screen.findByText("Home: This computer")).toBeVisible();
-      expect(await projects.findByRole("button", { name: "Picked repository", exact: true })).toBeVisible();
+      const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
+      fireEvent.click(project);
+      expect(picker).toBeEnabled();
       expect(requests).toEqual(["initial", "pick", "pick", "accepted", "refresh"]);
-    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
+    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); notice.mockRestore(); }
   });
 
   it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
