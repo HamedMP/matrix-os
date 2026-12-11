@@ -350,6 +350,43 @@ it("selects a native V1 computer scope without opening work and then reopens an 
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
 });
 
+it("opens a named SSH Space shell from the upper tree and reuses the exact tab", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  await status(2);
+  act(() => terminalListener?.({ terminals: [
+    { ...existingTerminal, createdAtMs: 1712345678900, foreground: { name: "zsh" },
+      space: { id: "ws_local", name: "Local work" }, tab: { id: "tab_start", name: "Local scratch" } },
+    { ...terminal("linux-fixture/t7", "Home"), terminalName: undefined, createdAtMs: 1712345678910, foreground: { name: "bash" },
+      space: { id: "ws_release", name: "Release Ops" }, tab: { id: "tab_deploy", name: "Deploy shell" } },
+  ] }));
+
+  const tree = scopes();
+  const space = tree.getByRole("button", { name: "Release Ops", exact: true });
+  fireEvent.click(space);
+  expect(space).toHaveAttribute("aria-pressed", "true");
+  expect(app.queryByText(/^Terminal session /)).toBeNull();
+  act(() => space.focus());
+  fireEvent.keyDown(space, { key: "ArrowRight" });
+  const shell = tree.getByRole("button", { name: "Deploy shell", exact: true });
+  fireEvent.keyDown(space, { key: "ArrowRight" });
+  expect(shell).toHaveFocus();
+  fireEvent.click(shell);
+  const remotePane = await app.findByText("Terminal session local:linux-fixture/t7");
+  expect(remotePane).toHaveAttribute("data-focused", "true");
+  expect(app.queryByText("Terminal session local:t7")).toBeNull();
+
+  const localSpace = tree.getByRole("button", { name: "Local work", exact: true });
+  fireEvent.keyDown(localSpace, { key: "ArrowRight" });
+  fireEvent.click(tree.getByRole("button", { name: "Local scratch", exact: true }));
+  expect(await app.findByText("Terminal session local:t7")).toHaveAttribute("data-focused", "true");
+  fireEvent.click(shell);
+  expect(app.getByText("Terminal session local:linux-fixture/t7")).toBe(remotePane);
+  expect(remotePane).toHaveAttribute("data-focused", "true");
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
 it("groups local and SSH facts in the sidebar and reopens the exact prefixed child", async () => {
   machines = [machine];
   render(<FirstRunGate />);

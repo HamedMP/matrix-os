@@ -82,7 +82,7 @@ export function localStudioSidebarComputers(
           workspaceId: space?.id,
           workspaceName: space?.name,
           tabId: tab?.id,
-          tabName: terminalDisplayLabel(terminalName) ?? tab?.name,
+          tabName: terminalDisplayLabel(tab?.name) ?? terminalDisplayLabel(terminalName),
         } : undefined,
       };
     });
