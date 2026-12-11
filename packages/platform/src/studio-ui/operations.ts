@@ -1,7 +1,10 @@
 import { appOsFailure, type AppOsCallReply } from '@matrix-os/contracts/app-os';
-import type { UiConfigPatchInput, UiConfigSurface } from '@matrix-os/contracts/studio';
+import type { StudioUiSelection } from '@matrix-os/contracts/public-api';
+import type { UiConfigPatchInput } from '@matrix-os/contracts/studio';
 import { registerPlatformOperationHandler } from '../public-api/operation-handlers.js';
-import type { StudioUiRepository, StudioUiWrite } from './repository.js';
+import type { SidebarUiWrite, StudioUiRepository, StudioUiWrite } from './repository.js';
+
+type Repository = Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset' | 'getSidebar' | 'patchSidebar' | 'undoSidebar' | 'resetSidebar'>;
 
 /**
  * `studio.ui.get|patch|undo|reset` (composable UI). The platform route has validated the input
@@ -9,8 +12,8 @@ import type { StudioUiRepository, StudioUiWrite } from './repository.js';
  * `conflict`, an invalid patch `invalid_request` (its detail names a path, never a value), and
  * storage failures the generic `unavailable`.
  */
-export function createStudioUiHandlers(repository: Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset'>) {
-  const reply = (written: StudioUiWrite): AppOsCallReply => (written.status === 'committed'
+export function createStudioUiHandlers(repository: Repository) {
+  const reply = (written: StudioUiWrite | SidebarUiWrite): AppOsCallReply => (written.status === 'committed'
     ? { ok: true, result: written.config }
     : appOsFailure(written.status === 'invalid' ? 'invalid_request' : written.status));
   const guarded = async (what: string, work: () => Promise<AppOsCallReply>): Promise<AppOsCallReply> => {
@@ -22,19 +25,27 @@ export function createStudioUiHandlers(repository: Pick<StudioUiRepository, 'get
     }
   };
   return {
-    get: (owner: string, input: { surface: UiConfigSurface }) =>
-      guarded('read', async () => ({ ok: true, result: await repository.get(owner, input.surface) })),
-    patch: (owner: string, input: { surface: UiConfigSurface } & UiConfigPatchInput) =>
-      guarded('patch', async () => reply(await repository.patch(owner, input.surface, { baseRevision: input.baseRevision, patch: input.patch }))),
-    undo: (owner: string, input: { surface: UiConfigSurface; baseRevision: number }) =>
-      guarded('undo', async () => reply(await repository.undo(owner, input.surface, input))),
-    reset: (owner: string, input: { surface: UiConfigSurface; baseRevision: number }) =>
-      guarded('reset', async () => reply(await repository.reset(owner, input.surface, input))),
+    get: (owner: string, input: StudioUiSelection) =>
+      guarded('read', async () => ({
+        ok: true, result: 'sidebarConfigVersion' in input ? await repository.getSidebar(owner) : await repository.get(owner, input.surface),
+      })),
+    patch: (owner: string, input: StudioUiSelection & UiConfigPatchInput) =>
+      guarded('patch', async () => {
+        const patch = { baseRevision: input.baseRevision, patch: input.patch };
+        return reply('sidebarConfigVersion' in input
+          ? await repository.patchSidebar(owner, patch, 2) : await repository.patch(owner, input.surface, patch));
+      }),
+    undo: (owner: string, input: StudioUiSelection & { baseRevision: number }) =>
+      guarded('undo', async () => reply('sidebarConfigVersion' in input
+        ? await repository.undoSidebar(owner, input, 2) : await repository.undo(owner, input.surface, input))),
+    reset: (owner: string, input: StudioUiSelection & { baseRevision: number }) =>
+      guarded('reset', async () => reply('sidebarConfigVersion' in input
+        ? await repository.resetSidebar(owner, input, 2) : await repository.reset(owner, input.surface, input))),
   };
 }
 
 /** Called once at platform startup. */
-export function registerStudioUiOperations(repository: Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset'>): void {
+export function registerStudioUiOperations(repository: Repository): void {
   const handlers = createStudioUiHandlers(repository);
   registerPlatformOperationHandler('studio.ui.get', (owner, input) => handlers.get(owner.clerkUserId, input));
   registerPlatformOperationHandler('studio.ui.patch', (owner, input) => handlers.patch(owner.clerkUserId, input));
