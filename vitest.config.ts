@@ -93,6 +93,7 @@ export default defineConfig({
       "@matrix-os/contracts/terminal-engine": path.resolve(__dirname, "packages/contracts/src/terminal-engine.ts"),
       "@matrix-os/contracts/terminal-search": path.resolve(__dirname, "packages/contracts/src/terminal-search.ts"),
       "@matrix-os/contracts/terminal-agent-status": path.resolve(__dirname, "packages/contracts/src/terminal-agent-status.ts"),
+      "@matrix-os/contracts/terminal-program-status": path.resolve(__dirname, "packages/contracts/src/terminal-program-status.ts"),
       "@matrix-os/contracts/terminal-themes": path.resolve(__dirname, "packages/contracts/src/terminal-themes.ts"),
       "@matrix-os/contracts/terminal-appearance": path.resolve(__dirname, "packages/contracts/src/terminal-appearance.ts"),
       "@matrix-os/terminal-themes": path.resolve(__dirname, "packages/terminal-themes/src/index.ts"),

@@ -298,9 +298,11 @@ export async function registerAgentBridges(
       register: () => registerJsonHooks(join(options.homePath, ".codex", "hooks.json"), "codex", command, [
         "SessionStart",
         "UserPromptSubmit",
+        "PreToolUse",
         "PermissionRequest",
         "PostToolUse",
         "Stop",
+        "Interrupt",
       ], false),
     },
     {
@@ -347,15 +349,20 @@ async function registerJsonHooks(
   const hooks = { ...(config.hooks ?? {}) };
   for (const eventName of events) {
     const entries = [...(hooks[eventName] ?? [])];
-    const hookCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    const codexPreTool = agent === "codex" && eventName === "PreToolUse";
+    const bridgeCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    const hookCommand = codexPreTool
+      ? `/bin/sh -c ${shellQuote('if [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${ZELLIJ_SESSION_NAME:-}" ]; then ' + bridgeCommand + "; fi")}`
+      : bridgeCommand;
     // Exact command match (quoted), so the blocking variant and the status hook never shadow each other.
     if (!entries.some((entry) => JSON.stringify(entry).includes(JSON.stringify(hookCommand)))) {
+      const matcher = codexPreTool ? "Bash|apply_patch" : eventName.includes("Tool") ? "*" : undefined;
       entries.push({
-        ...(eventName.includes("Tool") ? { matcher: "*" } : {}),
+        ...(matcher ? { matcher } : {}),
         hooks: [{
           type: "command",
           command: hookCommand,
-          ...(asynchronous ? { async: true } : {}),
+          ...(asynchronous || codexPreTool ? { async: true } : {}),
           timeout: variant.timeoutSeconds,
         }],
       });

@@ -1,11 +1,10 @@
 import { lstat, open, mkdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { AgentKindSchema, AgentSessionStateStore, type AgentKind } from "./agent-session-state.js";
-import { normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
-import { agentStatusForHookEvent, writeTerminalPaneStatus } from "@matrix-os/terminal-runtime";
-import { encodeProgramStatus } from "@matrix-os/contracts/terminal-agent-status";
-import { claudePermissionOutput, localBridgeConnection, notifyPaneResolved, requestApproval } from "../agents/approval-bridge.js";
+import type { AgentSessionStateStore, AgentKind } from "./agent-session-state.js";
+import { codexTerminalHookAction, isOrderedCodexHookEvent } from "./codex-terminal-hook-action.js";
+import { withAgentBridgeTty } from "./agent-bridge-tty.js";
+import { encodeProgramStatus } from "@matrix-os/contracts/terminal-program-status";
 
 const MAX_BRIDGE_STDIN_BYTES = 65_536;
 const BRIDGE_LOCK_RETRIES = 50;
@@ -26,15 +25,17 @@ export interface IngestAgentBridgePayloadOptions {
 
 export async function ingestAgentBridgePayload(options: IngestAgentBridgePayloadOptions): Promise<void> {
   const { store, paneId, homePath, ...bridgeInput } = options;
+  const { normalizeAgentBridgeEvents } = await import("./agent-session-bridges.js");
   const events = normalizeAgentBridgeEvents(bridgeInput);
   for (const event of events) {
     await store.apply(event);
   }
   // Canonical workspaces hold many tabs in one zellij session, so the
   // session-keyed store above cannot say which tab is working; the pane can.
-  const status = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
-  if (status && paneId && homePath && /^[0-9]{1,9}$/.test(paneId) && /^matrix-(?:w-|rt_)[0-9a-f]{32}$/.test(options.sessionName)) {
-    await writeTerminalPaneStatus({ homePath, sessionName: options.sessionName, paneId, status, source: "hook" });
+  if (events.length && paneId && homePath && /^[0-9]{1,9}$/.test(paneId) && /^matrix-(?:w-|rt_)[0-9a-f]{32}$/.test(options.sessionName)) {
+    const { agentStatusForHookEvent, writeTerminalPaneStatus } = await import("@matrix-os/terminal-runtime");
+    const status = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
+    if (status) await writeTerminalPaneStatus({ homePath, sessionName: options.sessionName, paneId, status, source: "hook" });
   }
 }
 
@@ -100,23 +101,21 @@ async function readBoundedStdin(): Promise<Record<string, unknown>> {
  * (spec 2772 agent-status S5). Claude Code speaks 7501 itself; null for it,
  * outside hc, and for hooks that change no state.
  */
-export function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): string | null {
+export async function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): Promise<string | null> {
   if (agent === "claude" || !env.HC_TERMINAL_ID) return null;
+  if (eventName === "Interrupt") {
+    return agent === "codex" && payload.hook_event_name === eventName ? encodeProgramStatus({ state: "idle", app: agent }) : null;
+  }
+  const msg = agent === "codex" ? codexTerminalHookAction(eventName, payload) : undefined;
+  if (eventName === "PreToolUse") return msg ? encodeProgramStatus({ state: "working", app: agent, msg }) : null;
+  const { normalizeAgentBridgeEvents } = await import("./agent-session-bridges.js");
   const events = normalizeAgentBridgeEvents({ agent, eventName, sessionName: "herdr", occurredAt: new Date().toISOString(), payload });
+  if (!events.length) return null;
+  const { agentStatusForHookEvent } = await import("@matrix-os/terminal-runtime");
   const state = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
   if (!state) return null;
   const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : eventName === "Elicitation" ? "question" : undefined) : undefined;
-  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent });
-}
-
-/** Writes a 7501 report to the controlling terminal; agents capture hook stdout. Best effort, bounded. */
-async function reportToTerminal(sequence: string): Promise<void> {
-  const tty = await open("/dev/tty", "w");
-  try {
-    await tty.write(sequence);
-  } finally {
-    await tty.close();
-  }
+  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent, ...(msg ? { msg } : {}) });
 }
 
 /** Hooks that mean the pane moved past any prompt it was showing (APR-5). */
@@ -128,6 +127,7 @@ const PANE_MOVED_ON = new Set(["PostToolUse", "PostToolUseFailure", "UserPromptS
  */
 async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, sessionName: string, paneId: string, homePath: string): Promise<void> {
   if (agent !== "claude") return;
+  const { claudePermissionOutput, localBridgeConnection, requestApproval } = await import("../agents/approval-bridge.js");
   // No token at all means no gateway for this home: the pane prompts as before.
   if (!await localBridgeConnection(process.env)) return;
   // Read again before every call: a gateway restart during the hold writes a new token.
@@ -136,6 +136,7 @@ async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, 
 }
 
 async function notePaneMovedOn(sessionName: string, paneId: string, payload: Record<string, unknown>, homePath: string): Promise<void> {
+  const { localBridgeConnection, notifyPaneResolved } = await import("../agents/approval-bridge.js");
   const connection = await localBridgeConnection(process.env);
   if (!connection) return;
   await notifyPaneResolved({ connection, caller: { sessionName, paneId }, payload, homePath });
@@ -143,12 +144,21 @@ async function notePaneMovedOn(sessionName: string, paneId: string, payload: Rec
 
 async function main(): Promise<void> {
   try {
-    const agent = AgentKindSchema.parse(process.argv[2]);
     const eventName = process.argv[3];
     const sessionName = process.env.ZELLIJ_SESSION_NAME;
+    const agent = process.argv[2] === "codex" ? "codex" : (await import("./agent-session-state.js")).AgentKindSchema.parse(process.argv[2]);
+    if (agent === "codex" && (eventName === "PreToolUse" || eventName === "Interrupt") && (sessionName || !process.env.HC_TERMINAL_ID)) return;
     if (eventName && !sessionName && process.argv[4] !== "approval") {
-      const sequence = programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
-      if (sequence) await reportToTerminal(sequence);
+      const payload = await readBoundedStdin();
+      const sequence = await programStatusForHook(agent, eventName, payload, process.env);
+      if (sequence) await withAgentBridgeTty(agent === "codex", async tty => {
+        if (agent === "codex" && isOrderedCodexHookEvent(eventName)) {
+          const { writeOrderedCodexAction } = await import("./codex-terminal-action-order.js");
+          await writeOrderedCodexAction(eventName, payload, tty, sequence);
+        } else {
+          await tty.write(sequence);
+        }
+      });
       return;
     }
     if (!eventName || !sessionName) return;
@@ -165,6 +175,7 @@ async function main(): Promise<void> {
         console.warn("[matrix-agent-bridge] pane note skipped:", error instanceof Error ? error.name : "unknown_error");
       });
     }
+    const { AgentSessionStateStore } = await import("./agent-session-state.js");
     const store = new AgentSessionStateStore({ homePath });
     await withBridgeFileLock(homePath, () => ingestAgentBridgePayload({
       agent,
