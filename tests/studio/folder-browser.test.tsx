@@ -139,6 +139,34 @@ describe("shared Studio Open folder", () => {
     expect(open()).toBeDisabled();
   });
 
+  it("skips the chooser when the only verified computer arrives after the dialog opens", async () => {
+    const remote = binding("ci-release");
+    const remoteOnly = computers.filter(({ computerId }) => computerId === "ssh:ci");
+    const { replace } = mount({ computers: [], bindingFor: () => null }, { computerId: "ssh:ci", path: "work" });
+    expect(modal().queryByRole("textbox", { name: "Folder path" })).toBeNull();
+    replace({ computers: remoteOnly, bindingFor: () => remote });
+    expect(await modal().findByText("No folders here.")).toBeVisible();
+    expect(pathField()).toHaveValue("~/work");
+    expect(remote.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "ssh:ci", path: "work" }, expect.any(AbortSignal));
+  });
+
+  it("defaults to a late preferred computer until the user chooses another", () => {
+    const local = binding("local-main");
+    const remote = binding("ci-release");
+    const cloud = binding("main-hosted");
+    const targets = computers.map((computer) => ({ ...computer, availability: "ready" as const }));
+    const bindingFor = (id: string) => id === "local" ? local : id === "ssh:ci" ? remote : cloud;
+    const { replace } = mount({ computers: targets.slice(0, 2), bindingFor }, { computerId: "computer:primary" });
+    expect(modal().getByRole("button", { name: /This computer/, pressed: true })).toBeVisible();
+    replace({ computers: targets, bindingFor });
+    expect(modal().getByRole("button", { name: /Main computer/, pressed: true })).toBeVisible();
+    fireEvent.click(modal().getByRole("button", { name: /^ci/ }));
+    replace({ computers: targets.slice(0, 2), bindingFor });
+    replace({ computers: targets, bindingFor });
+    expect(modal().getByRole("button", { name: /^ci/, pressed: true })).toBeVisible();
+    expect(modal().getByRole("button", { name: "Browse ci" })).toBeEnabled();
+  });
+
   it("requires authorization for slash-only absolute input instead of listing home again", async () => {
     const local = binding("local-main");
     const normalizeAbsolutePath = vi.fn<NonNullable<StudioFolderBrowserBinding["normalizeAbsolutePath"]>>().mockResolvedValue(null);
@@ -148,6 +176,22 @@ describe("shared Studio Open folder", () => {
     fireEvent.submit(pathField().closest("form")!);
     expect(await modal().findByRole("alert")).toHaveTextContent(/within this computer’s home/);
     expect(normalizeAbsolutePath).toHaveBeenCalledExactlyOnceWith("/", expect.any(AbortSignal));
+    expect(local.listFolders).toHaveBeenCalledOnce();
+    expect(open()).toBeDisabled();
+  });
+
+  it("refuses an over-limit path without submitting a truncated prefix", async () => {
+    const local = binding("local-main");
+    const normalizeAbsolutePath = vi.fn<NonNullable<StudioFolderBrowserBinding["normalizeAbsolutePath"]>>();
+    mount({ computers: computers.slice(0, 1), bindingFor: () => ({ ...local, normalizeAbsolutePath }) });
+    await modal().findByText("local-main");
+    const oversized = `/code/${"directory/".repeat(410)}`;
+    fireEvent.change(pathField(), { target: { value: oversized } });
+    fireEvent.submit(pathField().closest("form")!);
+    expect(await modal().findByRole("alert")).toHaveTextContent(/within this computer’s home/);
+    expect(pathField()).not.toHaveAttribute("maxlength");
+    expect(pathField()).toHaveValue(oversized);
+    expect(normalizeAbsolutePath).not.toHaveBeenCalled();
     expect(local.listFolders).toHaveBeenCalledOnce();
     expect(open()).toBeDisabled();
   });
