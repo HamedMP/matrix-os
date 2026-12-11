@@ -3,7 +3,7 @@ import { forestRow, sidebarTerminalKey } from "./sidebar-forest.js";
 import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
 import type { SidebarComputerSource, SidebarTerminalSource } from "./sidebar-model.js";
 import type { SidebarRow } from "./session-tree.js";
-import { terminalDisplayLabel } from "./terminal-display-name.js";
+import { terminalDisplayLabel, terminalDisplayName } from "./terminal-display-name.js";
 
 export interface StudioSidebarV1Tab {
   key: string;
@@ -38,8 +38,17 @@ export function sidebarV1Tabs(computer: SidebarComputerSource, userSpaceIds: Rea
     const nativeTab = terminal.herdrSession ? terminal.herdrTabId : terminal.workspaceTab?.tabId;
     const key = JSON.stringify([computer.id, terminal.herdrSession ?? null, space?.id ?? null, nativeTab ?? terminal.id]);
     const typedName = terminal.workspaceTab?.tabName;
-    const label = terminalDisplayLabel(typedName === undefined ? terminal.herdrTab : typedName)
-      ?? terminalDisplayLabel(terminal.title) ?? terminal.id;
+    const ownAddress = terminal.id.split("/").at(-1);
+    const named = (value?: string | null) => {
+      const label = terminalDisplayLabel(value);
+      return label === terminal.id || label === ownAddress ? undefined : label;
+    };
+    const label = terminalDisplayName({
+      tabName: named(typedName === undefined ? terminal.herdrTab : typedName),
+      agentSessionTitle: named(terminal.agentSessionTitle),
+      cwd: (terminal.currentFolder ?? terminal.cwd) || undefined,
+      paneId: named(terminal.title) ?? "Unnamed terminal",
+    });
     const row = forestRow({ kind: "terminal", key: sidebarTerminalKey(computer.id, terminal.id), computerId: computer.id,
       title: label, status: terminal.status, terminal: { ...terminal, title: label }, children: [],
     }, 0, {}, { looseProjectId: LOOSE_PROJECT_ID, projects });

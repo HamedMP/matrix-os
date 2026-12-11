@@ -154,6 +154,8 @@ describe("Web Studio", () => {
 
     const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
     const all = upper.getByRole("button", { name: "All" });
+    expect(upper.queryByRole("button", { name: "api", exact: true })).toBeNull();
+    fireEvent.click(upper.getByRole("button", { name: "Expand Main computer" }));
     fireEvent.click(upper.getByRole("button", { name: "api", exact: true }));
     expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith("tws_a:tt_api");
     expect(all).toHaveAttribute("aria-pressed", "true");
