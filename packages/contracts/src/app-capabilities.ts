@@ -19,6 +19,8 @@ export const APP_BRIDGE_STORED_VALUE_PREFIX = "__matrix_os_value_v1__:";
 /** Month views exceed the default; an oversized reply fails whole. */
 const LARGE_INTEGRATION_REPLY_BYTES: Readonly<Record<string, number>> = Object.freeze({
   "google_calendar/list_events": 1024 * 1024,
+  // Mail threads carry full bodies (WS-10 Mail, spec 2788).
+  "gmail/get_thread": 1536 * 1024, "gmail/get_message": 1536 * 1024,
 });
 export function appIntegrationReplyBytes(service: string, action: string): number {
   if (service === "gmail" && action === "get_attachment") return 1536 * 1024;

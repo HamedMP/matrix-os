@@ -212,9 +212,10 @@ describe("Gmail connector foundation", () => {
     expect(raw).not.toMatch(/[+/=]/);
   });
 
-  it("exposes only checked unused-label deletion, never message deletion, trash, or bulk actions", () => {
+  it("restricts the catalog to the reviewed draft, label deletion, and batch actions", () => {
     const actions = getService("gmail")!.actions;
-    expect(Object.keys(actions).filter(name => name !== "delete_unused_label").join(" ")).not.toMatch(/delete|trash|batch|bulk/);
+    expect(Object.keys(actions).filter(name => /delete|trash|batch|bulk/.test(name)).sort())
+      .toEqual(["batch_modify", "delete_draft", "delete_unused_label"]);
     expect(actions.delete_unused_label.risk).toBe("destructive");
     expect(actions.delete_unused_label.directApi).toBeUndefined();
     expect(actions.delete_unused_label.paramsSchema!.safeParse({ labelId: "Label_test", expectedName: "Test" }).success).toBe(true);

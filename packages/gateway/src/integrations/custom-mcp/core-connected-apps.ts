@@ -44,7 +44,7 @@ export interface CoreConnectedAppSource {
   }): Promise<unknown>;
 }
 
-type ConnectionStore = Pick<PlatformDb, "listConnectedServices" | "getUserById" | "touchServiceUsage">;
+type ConnectionStore = Pick<PlatformDb, "listConnectedServices" | "getUserById" | "touchServiceUsage" | "googleData">;
 
 export class CoreConnectedAppError extends Error {
   constructor(readonly code: "forbidden" | "invalid" | "unavailable") {
@@ -164,6 +164,7 @@ export function createCoreConnectedApps(options: {
       const running = execute({
         pipedream: options.pipedream, externalUserId: user.pipedream_external_id, connection, def, actionDef,
         serviceId: def.id, actionId: input.action, params: input.arguments ?? {},
+        draftLocks: options.db.googleData?.requestLedger,
       });
       // A dispatched write is never abandoned: the provider helpers take no signal, so a
       // cancelled caller would otherwise be told "cancelled" while the write still lands.

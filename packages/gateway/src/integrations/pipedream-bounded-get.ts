@@ -1,6 +1,7 @@
 import { admitGmailSend, type BeforeGmailSend } from "./gmail-send-admission.js";
 import { z } from "zod/v4";
 import { JevInboxGmailIdSchema } from "@matrix-os/contracts";
+import { GMAIL_API_BASE, GMAIL_MAX_URL_LENGTH, gmailInboxThreadsUrl } from "./gmail-url.js";
 
 const Identity = {
   externalUserId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/),
@@ -62,15 +63,9 @@ export function createBoundedPipedreamGet(options: {
     callerSignal?.throwIfAborted();
     const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(10_000)])
       : AbortSignal.timeout(10_000);
-    const target = new URL("https://gmail.googleapis.com/gmail/v1/users/me/profile");
+    const target = input.kind === "threads" ? gmailInboxThreadsUrl(input.pageToken) : new URL(`${GMAIL_API_BASE}/profile`);
     let maxBytes = 32 * 1024;
-    if (input.kind === "threads") {
-      target.pathname = "/gmail/v1/users/me/threads";
-      target.searchParams.set("labelIds", "INBOX");
-      target.searchParams.set("maxResults", "30");
-      if (input.pageToken) target.searchParams.set("pageToken", input.pageToken);
-      target.searchParams.set("fields", "threads(id,snippet),nextPageToken");
-    } else if (input.kind === "thread-ids") {
+    if (input.kind === "thread-ids") {
       maxBytes = 64 * 1024;
       target.pathname = `/gmail/v1/users/me/threads/${input.id}`;
       target.searchParams.set("format", "full");
@@ -85,6 +80,7 @@ export function createBoundedPipedreamGet(options: {
       maxBytes = Math.ceil((1024 * 1024) / 3) * 4 + 1024;
       target.pathname = `/gmail/v1/users/me/messages/${input.id}/attachments/${input.attachmentId}`;
     }
+    if (target.href.length > GMAIL_MAX_URL_LENGTH) throw new BoundedPipedreamReadError();
     const url = new URL(`https://api.pipedream.com/v1/connect/${projectId}/proxy/${Buffer.from(target.href).toString("base64url")}`);
     url.searchParams.set("external_user_id", input.externalUserId);
     url.searchParams.set("account_id", input.accountId);

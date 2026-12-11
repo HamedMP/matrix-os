@@ -589,6 +589,18 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection,
   }));
 
+  // A runtime reports that an app's local grant changed while its signed Gmail call is still in flight.
+  app.post("/gmail/app-grant", bodyLimit({ maxSize: 1024 }), async (c) => {
+    try {
+      if (!opts.googleCollection?.reportAppGrant) throw new Error("App grant reports are not configured");
+      await opts.googleCollection.reportAppGrant(c);
+      return c.json({ ok: true });
+    } catch (err: unknown) {
+      console.warn("[integrations] app grant report refused:", err instanceof Error ? err.name : "UnknownError");
+      return c.json({ error: "Integration service unavailable" }, 503);
+    }
+  });
+
   // -----------------------------------------------------------------------
   // GET /:id/status -- check connection health
   // -----------------------------------------------------------------------

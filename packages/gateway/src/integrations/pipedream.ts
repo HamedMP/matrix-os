@@ -1,5 +1,5 @@
 import type { createNativeUnusedLabelDelete } from './native-gmail/unused-label.js';
-import { createGuardedPipedreamGmailRequest } from "./pipedream-gmail-request.js";
+import { createGuardedPipedreamGmailRequest, isGuardedLegacyGmailRequest } from "./pipedream-gmail-request.js";
 import type { BeforeGmailSend } from "./gmail-send-admission.js";
 import { createBoundedFinanceAction } from "./finance-write-request.js";
 import { createBoundedManagedAction } from "./bounded-managed-action.js";
@@ -289,7 +289,7 @@ export async function createPipedreamClient(
 
     async proxyGet(opts, beforeSend, parentSignal) {
       assertLegacyAccountId(opts.accountId);
-      if (beforeSend) return guardedGmail(opts, "GET", beforeSend, parentSignal);
+      if (beforeSend || isGuardedLegacyGmailRequest(opts.url, "GET")) return guardedGmail(opts, "GET", beforeSend, parentSignal);
       const read = () => (sdk.proxy as any).get(
         {
           url: opts.url,
@@ -305,7 +305,7 @@ export async function createPipedreamClient(
 
     async proxyPost(opts, beforeSend, parentSignal) {
       assertLegacyAccountId(opts.accountId);
-      if (beforeSend) return guardedGmail(opts, "POST", beforeSend, parentSignal);
+      if (beforeSend || isGuardedLegacyGmailRequest(opts.url, "POST")) return guardedGmail(opts, "POST", beforeSend, parentSignal);
       const result = await (sdk.proxy as any).post(
         {
           url: opts.url,

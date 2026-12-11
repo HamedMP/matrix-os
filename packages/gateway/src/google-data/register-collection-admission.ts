@@ -2,9 +2,12 @@ import type { Context } from 'hono';
 import { z } from 'zod/v4';
 import type { PlatformDb, UsersTable, ConnectedServicesTable } from '../platform-db.js';
 import { GoogleCollectionRefusedError, type GoogleCollectionAdmission } from '../integrations/collection-hook.js';
+import { connectedAccountMethod } from '../integrations/connection-projection.js';
 import { createGoogleCollectionAdmission } from './runtime/collection-admission.js';
+import { nativeGmailAppCollectionRoute } from './runtime/app-collection.js';
 
-type CanonicalConnection = Pick<ConnectedServicesTable, 'id' | 'user_id' | 'service' | 'status'>;
+type CanonicalConnection = Pick<ConnectedServicesTable, 'id' | 'user_id' | 'service' | 'status'>
+  & Partial<Pick<ConnectedServicesTable, 'pipedream_account_id'>>;
 type CanonicalUser = Pick<UsersTable, 'id' | 'clerk_id'>;
 export interface GoogleCollectionPlatformDb extends Pick<PlatformDb, 'googleData'> {
   getUserById(id: string): Promise<CanonicalUser | null>;
@@ -27,12 +30,14 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
   db: GoogleCollectionPlatformDb;
   /** The machine token authenticated for this request's handle (owned computers sign with their own); never request JSON/headers. */
   machineTokenForHandle(handle: string, context: Context): string | Promise<string>;
+  gmailConfig?: { clientId: string };
   now?: () => Date;
 }): GoogleCollectionAdmission {
   const { db } = options; const services = db?.googleData;
   if (!services || ![services.repository?.snapshot, services.authority?.assertAuthorized, services.authority?.revalidate,
     services.requestLedger?.consume, db.getUserById, db.getUserByClerkId, db.getConnectedService,
     options.machineTokenForHandle].every(value => typeof value === 'function')) deny();
+  const appRoute = options.gmailConfig?.clientId ? nativeGmailAppCollectionRoute(options.gmailConfig.clientId) : undefined;
   return {
     async admit(c, rawConnection, path) {
       try {
@@ -48,6 +53,14 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
         if (!user || user.id !== connection.user_id || user.clerk_id !== expected.ownerId) deny();
         // Hono json() caches text; never JSON.stringify a parsed body before envelope verification.
         const body = await c.req.text(); current();
+        async function ownsGmailAccount(ownerId: string, googleAccountId: string, nativeOnly = false) {
+          current();
+          const [owner, account] = await Promise.all([db.getUserByClerkId(ownerId), db.getConnectedService(googleAccountId)]); current();
+          return Boolean(ownerId === expected.ownerId && googleAccountId === connection.id && owner && owner.id === connection.user_id
+            && owner.clerk_id === expected.ownerId && account && account.id === connection.id
+            && account.user_id === owner.id && account.service === 'gmail' && account.status === 'active'
+            && (!nativeOnly || c.get('internalContainerPersonalOwner') === ownerId && connectedAccountMethod(account) === 'matrix'));
+        }
         const receiver = createGoogleCollectionAdmission({ repository: services.repository, authority: services.authority,
           ledger: services.requestLedger, now: options.now,
           resolveRuntime: async context => {
@@ -56,17 +69,26 @@ export function createGoogleCollectionAdmissionForPlatform(options: {
             if (typeof machineToken !== 'string' || machineToken.length < 16 || machineToken.length > 4096) deny();
             return { ownerId: expected.ownerId, machineToken };
           },
-          ownsGmailAccount: async (ownerId, googleAccountId) => {
-            current();
-            const [owner, account] = await Promise.all([db.getUserByClerkId(ownerId), db.getConnectedService(googleAccountId)]); current();
-            return Boolean(ownerId === expected.ownerId && googleAccountId === connection.id && owner && owner.id === connection.user_id
-              && owner.clerk_id === expected.ownerId && account && account.id === connection.id
-              && account.user_id === owner.id && account.service === 'gmail' && account.status === 'active');
-          },
+          ownsGmailAccount,
+          ...(appRoute ? { app: { repository: services.repository, route: appRoute,
+            grantCurrent: claim => services.requestLedger.appGrantCurrent(claim),
+            ownsNativeGmailAccount: (ownerId, googleAccountId) => ownsGmailAccount(ownerId, googleAccountId, true) } } : {}),
         });
-        return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id, path, body });
+        return await receiver.admit({ context: c, ownerId: expected.ownerId, googleAccountId: connection.id,
+          activeGmailUserId: connection.user_id, path, body });
       } catch (error: unknown) {
         if (!(error instanceof GoogleCollectionRefusedError)) console.warn('[google-data] Collection admission unavailable', error instanceof Error ? 'Error' : 'UnknownError');
+        throw new GoogleCollectionRefusedError();
+      }
+    },
+    async reportAppGrant(c) {
+      try {
+        const { ownerId } = principal(c);
+        if (c.get('internalContainerPersonalOwner') !== ownerId) deny();
+        // The owner comes from the authenticated machine and signed delegation, never from the body.
+        await services.requestLedger.appGrantCurrent({ ...(await c.req.json() as object), ownerId });
+      } catch (error: unknown) {
+        if (!(error instanceof GoogleCollectionRefusedError)) console.warn('[google-data] App grant report unavailable', error instanceof Error ? 'Error' : 'UnknownError');
         throw new GoogleCollectionRefusedError();
       }
     },
