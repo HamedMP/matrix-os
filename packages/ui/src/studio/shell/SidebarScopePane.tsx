@@ -82,14 +82,15 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     return (
       <li key={row.key}>
         <div className="st-v1-scope-wrap" data-selected={selected}>
+          {expandable ? <button type="button" className="st-v1-disclosure" tabIndex={-1}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${row.label}`} aria-expanded={expanded}
+            onClick={() => toggle(row.key, !expanded)}>
+            <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />
+          </button> : <span className="st-v1-disclosure" />}
           <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={row.key} data-scope-identity={identity}
             aria-label={row.label} title={row.path || row.label} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row, expanded, parent)}
-            onClick={() => {
-              onSelect(scope);
-              if (expandable && (selected || !expanded)) toggle(row.key, selected ? !expanded : true);
-            }}>
-            {expandable ? <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden /> : <span className="st-v1-chevron" />}
+            onClick={() => onSelect(scope)}>
             {Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
             <span className="st-v1-scope-name">{row.label}</span>
