@@ -1,0 +1,131 @@
+import type { z } from "zod/v4";
+import { z as zod } from "zod/v4";
+import {
+  InterviewListSchema,
+  InterviewSchema,
+  InvitationBatchResultSchema,
+  InvitationListSchema,
+  RemindResultSchema,
+  type Interview,
+  type InterviewDraft,
+  type InvitationBatch,
+  DiscoveryEventPageSchema,
+  DiscoveryStatusSchema,
+  ProgrammeDetailSchema,
+  ProgrammeListSchema,
+  ProgrammeOverviewSchema,
+  discoveryErrorMessage,
+  isDiscoveryErrorCode,
+  type CreateProgrammeRequest,
+  type DiscoveryErrorCode,
+  type ProgrammeDetail,
+  type ProgrammeRabbitRole,
+  type UpdateProgrammeRequest,
+} from "@matrix-os/contracts/discovery";
+
+export const DISCOVERY_REQUEST_TIMEOUT_MS = 10_000;
+
+/** A failed Discover call. `code` is allowlisted; `message` is safe copy for the UI. */
+export class DiscoveryClientError extends Error {
+  constructor(readonly code: DiscoveryErrorCode, readonly status: number, readonly current?: ProgrammeDetail, readonly currentInterview?: Interview) {
+    super(discoveryErrorMessage(code));
+    this.name = "DiscoveryClientError";
+  }
+}
+
+export interface DiscoveryClientOptions {
+  /** Gateway origin plus any `/vm/<handle>` prefix; "" for same-origin. */
+  baseUrl: string;
+  fetch?: typeof fetch;
+  headers?: () => Record<string, string>;
+  timeoutMs?: number;
+  /** Maps `/api/discovery/...` to a URL (Electron adds its runtime selector). Defaults to baseUrl + path. */
+  resolveUrl?: (path: string) => string;
+}
+
+/**
+ * swarm-stub: client.discovery from WS-2 (`@matrix-os/client`). Same method
+ * names and page shapes, over plain fetch; the integrator swaps the transport.
+ */
+export function createDiscoveryClient(options: DiscoveryClientOptions) {
+  const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(DISCOVERY_REQUEST_TIMEOUT_MS) }));
+  const base = options.baseUrl.replace(/\/$/, "");
+  const resolveUrl = options.resolveUrl ?? ((path: string) => `${base}${path}`);
+
+  async function call<T>(schema: z.ZodType<T>, path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? DISCOVERY_REQUEST_TIMEOUT_MS);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    let response: Response;
+    try {
+      response = await doFetch(resolveUrl(`/api/discovery${path}`), {
+        method: init.method ?? "GET",
+        credentials: "include",
+        headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(options.headers?.() ?? {}) },
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        signal,
+      });
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "AbortError" && init.signal?.aborted) throw error;
+      throw new DiscoveryClientError("unavailable", 0);
+    }
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch (error: unknown) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (!response.ok) {
+      const record = (body && typeof body === "object" ? body : {}) as { error?: unknown; current?: unknown };
+      const code = isDiscoveryErrorCode(record.error) ? record.error : "server_error";
+      const current = code === "revision_conflict" ? ProgrammeDetailSchema.safeParse(record.current) : null;
+      const currentInterview = code === "revision_conflict" ? InterviewSchema.safeParse(record.current) : null;
+      throw new DiscoveryClientError(code, response.status, current?.success ? current.data : undefined, currentInterview?.success ? currentInterview.data : undefined);
+    }
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) throw new DiscoveryClientError("server_error", response.status);
+    return parsed.data;
+  }
+
+  return {
+    status: (signal?: AbortSignal) => call(DiscoveryStatusSchema, "/status", { signal }),
+    programmes: {
+      list: (params: { cursor?: string; limit?: number } = {}, signal?: AbortSignal) => {
+        const query = new URLSearchParams();
+        if (params.cursor) query.set("cursor", params.cursor);
+        if (params.limit) query.set("limit", String(params.limit));
+        const suffix = query.size ? `?${query}` : "";
+        return call(ProgrammeListSchema, `/programmes${suffix}`, { signal });
+      },
+      create: (body: CreateProgrammeRequest) => call(ProgrammeDetailSchema, "/programmes", { method: "POST", body }),
+      get: (programmeId: string, signal?: AbortSignal) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}`, { signal }),
+      update: (programmeId: string, body: UpdateProgrammeRequest) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}`, { method: "PATCH", body }),
+      overview: (programmeId: string, signal?: AbortSignal) => call(ProgrammeOverviewSchema, `/programmes/${encodeURIComponent(programmeId)}/overview`, { signal }),
+      events: (programmeId: string, after: number, signal?: AbortSignal) => call(DiscoveryEventPageSchema, `/programmes/${encodeURIComponent(programmeId)}/events?after=${after}`, { signal }),
+      personas: (signal?: AbortSignal) => call(PersonaListSchema, "/voice/personas", { signal }),
+      retryHatch: (programmeId: string, role: ProgrammeRabbitRole) => call(ProgrammeDetailSchema, `/programmes/${encodeURIComponent(programmeId)}/rabbits/${role}/retry-hatch`, { method: "POST", body: {} }),
+    },
+    interviews: {
+      list: (programmeId: string, signal?: AbortSignal) => call(InterviewListSchema, `/programmes/${enc(programmeId)}/interviews`, { signal }),
+      get: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}`, { signal }),
+      create: (programmeId: string, draft: InterviewDraft) => call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews`, { method: "POST", body: { draft } }),
+      update: (programmeId: string, interviewId: string, baseRevision: number, draft: InterviewDraft) =>
+        call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}`, { method: "PUT", body: { baseRevision, draft } }),
+      publish: (programmeId: string, interviewId: string, baseRevision: number) =>
+        call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/publish`, { method: "POST", body: { baseRevision } }),
+      archive: (programmeId: string, interviewId: string, baseRevision: number) =>
+        call(InterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/archive`, { method: "POST", body: { baseRevision } }),
+    },
+    invitations: {
+      list: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(InvitationListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { signal }),
+      send: (programmeId: string, interviewId: string, batch: InvitationBatch) =>
+        call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
+      remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
+        call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+  };
+}
+
+const enc = encodeURIComponent;
+const PersonaListSchema = zod.strictObject({ items: zod.array(zod.string().max(40)).max(20) });
+
+export type DiscoveryClient = ReturnType<typeof createDiscoveryClient>;
