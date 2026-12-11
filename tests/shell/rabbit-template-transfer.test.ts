@@ -95,6 +95,24 @@ it("refuses discovery that disagrees with the document's declared slot", async (
   expect(session.token).not.toHaveBeenCalled();
 });
 
+it("returns the verified machine ID across route aliases and picks up a replacement at the same route", async () => {
+  const { options, fetchRequest } = fixture();
+  const alias = `${options.gatewayUrl}/vm/alice`;
+  const explicit = `${alias}/~runtime/primary`;
+  const bind = (gatewayUrl: string, machineId: string) => {
+    const computer = { ...runtime, runtimeSlot: "primary", machineId };
+    const expectedTarget = encodeChatExpectedTargetHeader({ ownerId, machineId, runtimeSlot: computer.runtimeSlot });
+    fetchRequest.mockResolvedValueOnce(Response.json({ runtime: computer }))
+      .mockResolvedValueOnce(Response.json({ runtime: computer }, { headers: { [CHAT_EXPECTED_TARGET_HEADER]: expectedTarget } }));
+    return createShellRabbitTemplateTransferClient({ ...options, gatewayUrl });
+  };
+  const original = await bind(alias, runtime.machineId);
+  expect(original).toMatchObject({ machineId: runtime.machineId, runtimeSlot: "primary" });
+  expect(await bind(explicit, runtime.machineId)).toMatchObject({ machineId: runtime.machineId, runtimeSlot: "primary" });
+  const replacementId = "1276334c-623d-49c7-8abc-6ef715f70cfa";
+  expect(await bind(explicit, replacementId)).toMatchObject({ machineId: replacementId, runtimeSlot: "primary" });
+});
+
 it("limits the binding to registered Rabbit calls and the existing verification and transfer routes", () => {
   expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.life_events.list")).toBe(true);
   expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.unknown")).toBe(false);

@@ -1,6 +1,9 @@
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { isRabbitTemplateBrowserBindingPath } from "@matrix-os/contracts/public-api";
-import { createMatrixClient, createRabbitTemplateTransferClient, DEFAULT_CALL_TIMEOUT_MS, MatrixClientError } from "@matrix-os/client";
+import {
+  createMatrixClient, createRabbitTemplateTransferClient, DEFAULT_CALL_TIMEOUT_MS, MatrixClientError,
+  type ComputerClient, type RabbitTemplateTransferClient,
+} from "@matrix-os/client";
 import type { SettingsSession } from "../components/settings/sections/chat-defaults-session";
 import { resolveHostedSettingsComputer } from "../components/settings/sections/hosted-settings-gateway";
 
@@ -12,8 +15,17 @@ interface ShellRabbitTemplateBinding {
   isCurrent(): boolean;
 }
 
+interface ShellRabbitTemplateClients {
+  transfer: RabbitTemplateTransferClient;
+  rabbits: ComputerClient["rabbits"];
+  runtimeSlot: string;
+  readonly machineId: string;
+}
+
 /** Once verified, the transfer and pinned Hatch client share one explicit host, owner and slot. */
-export async function createShellRabbitTemplateTransferClient({ gatewayUrl, ownerId, session, signal, isCurrent }: ShellRabbitTemplateBinding) {
+export async function createShellRabbitTemplateTransferClient({
+  gatewayUrl, ownerId, session, signal, isCurrent,
+}: ShellRabbitTemplateBinding): Promise<ShellRabbitTemplateClients> {
   const origin = window.location.origin;
   const documentGateway = new URL(gatewayUrl, origin);
   if (documentGateway.origin !== origin || documentGateway.username || documentGateway.password || documentGateway.search || documentGateway.hash) {
@@ -75,5 +87,6 @@ export async function createShellRabbitTemplateTransferClient({ gatewayUrl, owne
     transfer: createRabbitTemplateTransferClient((path, init) => boundFetch(`${selected.gatewayUrl}${path}`, init)),
     rabbits: matrix.computer(selected.runtimeSlot).rabbits,
     runtimeSlot: selected.runtimeSlot,
+    machineId: selected.machineId,
   };
 }
