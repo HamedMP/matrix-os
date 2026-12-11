@@ -19,13 +19,14 @@ const RowKey = z.string().min(1).max(160).regex(/^[A-Za-z0-9:_./-]+$/);
 const SegmentId = z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const MAX_PINS = 64;
 const MAX_SEGMENTS = 32;
+export const SidebarSectionV1KindSchema = z.enum(["pinned", "live", "idle", "spaces", "scoped-list", "chats"]);
 
 const SidebarFields = {
   groupBy: z.enum(["workspace", "space", "project", "computer", "status", "folder"]),
   /** Lenses (Figma 97.2): within a group, subheaders by status (Needs you · Running · Idle · Done), by folder, or none. */
   thenBy: z.enum(["status", "folder", "none"]),
   // Zones pinned | live | idle; the earlier ids stay valid so saved configs keep loading.
-  sections: z.array(z.strictObject({ kind: z.enum(["pinned", "live", "idle", "spaces", "scoped-list", "chats"]), collapsed: z.boolean().optional() })).max(8),
+  sections: z.array(z.strictObject({ kind: SidebarSectionV1KindSchema, collapsed: z.boolean().optional() })).max(8),
   decorations: z.strictObject({
     agentIcon: z.boolean(), status: z.boolean(), meta: z.boolean(), badges: z.boolean(), treeLines: z.boolean(),
   }),

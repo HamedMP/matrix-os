@@ -9,6 +9,10 @@ import {
   parseUiConfigFile,
   UiConfigEventSchema,
 } from "../../packages/contracts/src/studio/ui-config.js";
+import {
+  applySidebarUiConfigPatch, parseSidebarUiConfig, preservesSidebarV2Fields, projectSidebarUiConfig,
+  SidebarUiConfigV2Schema,
+} from "../../packages/contracts/src/studio/ui-config-sidebar-v2.js";
 
 describe("ui-config schemas", () => {
   it("has a valid default for every surface, at revision 0", () => {
@@ -62,5 +66,61 @@ describe("ui-config schemas", () => {
   it("broadcasts only the surface and revision", () => {
     expect(UiConfigEventSchema.parse({ type: "ui.config.changed", surface: "sidebar", revision: 2 })).toBeTruthy();
     expect(UiConfigEventSchema.safeParse({ type: "ui.config.changed", surface: "sidebar", revision: 2, config: {} }).success).toBe(false);
+  });
+});
+
+describe("versioned owner sidebar configuration", () => {
+  const legacy = { ...defaultUiConfig("sidebar"), revision: 14, sections: [
+    { kind: "pinned" }, { kind: "live", collapsed: true }, { kind: "idle" },
+  ] } as const;
+  const deploys = {
+    kind: "custom", id: "deploys", title: "Deploys",
+    filter: { computerIds: ["ssh:ci"], itemKinds: ["terminal"], statuses: ["working"], titleContains: "deploy" },
+  } as const;
+
+  it("normalizes historical config and projects strict v1 replies with the canonical revision", () => {
+    const current = parseSidebarUiConfig(legacy)!;
+    expect(current).toMatchObject({ version: 2, revision: 14, density: "comfortable", style: { spaceMark: "color" }, layout: { split: 50 } });
+    expect(projectSidebarUiConfig(current)).toEqual(legacy);
+    const candidate = applySidebarUiConfigPatch(current, {
+      baseRevision: 14, patch: { density: "compact", style: { spaceMark: "star" }, layout: { split: 60 },
+        sections: [legacy.sections[0], { kind: "projects" }, deploys, { ...legacy.sections[1], hidden: true }, legacy.sections[2]] },
+    });
+    expect(candidate).toMatchObject({ ok: true, config: { version: 2, revision: 15, density: "compact" } });
+    if (!candidate.ok) throw new Error("Missing sidebar edit");
+    const projected = projectSidebarUiConfig(candidate.config);
+    expect(parseUiConfigFile("sidebar", projected)).toEqual({ ok: true, config: { ...legacy, revision: 15 } });
+    expect(SidebarUiConfigV2Schema.safeParse(projected).success).toBe(false);
+  });
+
+  it("validates custom section IDs, filter identities, search text and split policy", () => {
+    const current = parseSidebarUiConfig(legacy)!;
+    const invalid = [
+      { sections: [deploys, { ...deploys, title: "Duplicates split identity" }] },
+      { sections: [{ ...deploys, id: "projects" }] },
+      { sections: [{ ...deploys, filter: { computerIds: ["Build server"] } }] },
+      { sections: [{ ...deploys, filter: { spaceIds: ["Factory"] } }] },
+      { sections: [{ ...deploys, filter: { statuses: ["busy"] } }] },
+      { sections: [{ ...deploys, filter: { titleContains: "x".repeat(81) } }] },
+      { layout: { split: 10 } },
+    ];
+    for (const patch of invalid) {
+      expect(applySidebarUiConfigPatch(current, { baseRevision: 14, patch })).toMatchObject({ ok: false, reason: "invalid" });
+    }
+  });
+
+  it("preserves protected section positions and v2 fields during compatible legacy edits", () => {
+    const current = SidebarUiConfigV2Schema.parse({ ...parseSidebarUiConfig(legacy), density: "compact",
+      sections: [legacy.sections[0], deploys, { ...legacy.sections[1], hidden: true }, legacy.sections[2]] });
+    const applyLegacy = (sections: unknown, baseRevision = 14) => applySidebarUiConfigPatch(current, { baseRevision, patch: { sections } }, 1);
+    const applied = applyLegacy([{ kind: "pinned", collapsed: true }, { kind: "live" }, { kind: "chats" }]);
+    expect(applied).toMatchObject({ ok: true, config: { revision: 15, density: "compact",
+      sections: [{ kind: "pinned", collapsed: true }, deploys, { kind: "live", hidden: true }, { kind: "chats" }] } });
+    expect(applyLegacy([{ kind: "live" }, { kind: "pinned" }, { kind: "idle" }])).toMatchObject({ ok: false, reason: "invalid" });
+    expect(applyLegacy([{ kind: "live" }, { kind: "pinned" }], 13)).toEqual({ ok: false, reason: "conflict" });
+    expect(preservesSidebarV2Fields(current, { ...current, density: "comfortable" })).toBe(false);
+    expect(preservesSidebarV2Fields(current, { ...current, sections: [deploys, current.sections[0]!, ...current.sections.slice(2)] })).toBe(false);
+    if (!applied.ok) throw new Error("Missing legacy update");
+    expect(preservesSidebarV2Fields(current, applied.config)).toBe(true);
   });
 });
