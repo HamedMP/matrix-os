@@ -28,9 +28,12 @@ export function registerNativeProjectCheckoutIpc(
     });
   }
   register("studio:project-checkout-list", contract["studio:project-checkout-list"], (port) => port.listProjects());
-  register("studio:project-checkout-read", contract["studio:project-checkout-read"], (port, { projectId }) => port.readProject(projectId));
-  register("studio:project-checkout-resolve", contract["studio:project-checkout-resolve"], (port, request) => port.resolveProjectCheckout(request));
-  register("studio:project-checkout-opened", contract["studio:project-checkout-opened"], (port, request) => port.recordCheckoutOpened(request));
+  register("studio:project-checkout-read", contract["studio:project-checkout-read"], (port, { projectId, expectedBinding }) =>
+    port.readProject(projectId, undefined, expectedBinding));
+  register("studio:project-checkout-resolve", contract["studio:project-checkout-resolve"], (port, { expectedBinding, ...request }) =>
+    port.resolveProjectCheckout(request, undefined, expectedBinding));
+  register("studio:project-checkout-opened", contract["studio:project-checkout-opened"], (port, { expectedBinding, ...request }) =>
+    port.recordCheckoutOpened(request, undefined, expectedBinding));
   register("studio:project-checkout-clone", contract["studio:project-checkout-clone"], (port, request) => port.cloneHere(request));
   register("studio:project-checkout-clone-read", contract["studio:project-checkout-clone-read"], (port, request) => port.getCloneHere(request));
 }

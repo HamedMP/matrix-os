@@ -12,6 +12,7 @@ import { createMachineCore, runCoreCli } from "../../desktop/src/main/local-term
 import { connectHc } from "../../desktop/src/main/local-terminals/hc-client";
 import { createSavedSshRead } from "../../desktop/src/main/local-terminals/saved-ssh-read";
 import { createSavedSshFolderLister } from "../../desktop/src/main/local-terminals/saved-ssh-folder-list";
+import { createSavedSshCheckoutBinder } from "../../desktop/src/main/project-checkouts/saved-ssh-binding";
 
 const exec = promisify(execFile);
 const expected = "a".repeat(32);
@@ -125,6 +126,7 @@ exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
       ensure: async () => connection, isCurrent: (candidate) => candidate === core, serialize: async (_name, work) => work(),
     });
     const list = createSavedSshFolderLister(withSavedSshRead);
+    const bindCheckout = createSavedSshCheckoutBinder(withSavedSshRead);
     const request = { computerId: "ssh:box", path: "checkouts" };
     await pointAt(first);
     const assignedA = JSON.parse((await cli("machine", "add", "--json", "--name", "box", "--via", via)).stdout);
@@ -138,6 +140,11 @@ exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
     if (continuation.status !== "ok") throw new Error("Bound continuation failed");
     expect([...firstPage.entries, ...continuation.entries]).toContainEqual({ name: "same-name", isDir: true, isGitRepo: true, branch: "computer-a" });
     await expect(list({ ...request, path: "escape" })).resolves.toEqual({ status: "error", code: "forbidden" });
+    const boundA = await bindCheckout(request.computerId);
+    if (!boundA) throw new Error("First saved SSH checkout has no verified binding");
+    const checkoutPath = "checkouts/same-name";
+    const checkoutA = await boundA.inspect(checkoutPath);
+    expect(checkoutA).toMatchObject({ path: checkoutPath, git: { branch: "computer-a", status: "clean" } });
 
     await cli("machine", "rm", "box");
     await pointAt(second);
@@ -148,6 +155,13 @@ exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
     await expect(list({ ...request, cursor: firstPage.nextCursor })).resolves.toEqual({ status: "error", code: "target_changed" });
     await expect(list(request)).resolves.toEqual({ status: "ok", computerId: "ssh:box", path: "checkouts", truncated: false,
       entries: [{ name: "same-name", isDir: true, isGitRepo: true, branch: "computer-b" }] });
+    await expect(checkoutA.assertCurrent?.()).rejects.toMatchObject({ code: "wrong_target" });
+    const boundB = await bindCheckout(request.computerId);
+    if (!boundB) throw new Error("Replacement saved SSH checkout has no verified binding");
+    const checkoutB = await boundB.inspect(checkoutPath);
+    expect(checkoutB).toMatchObject({ path: checkoutPath, git: { branch: "computer-b", status: "clean" } });
+    expect(boundB.authorityId).not.toBe(boundA.authorityId);
+    expect(checkoutB.checkoutIdentity).not.toBe(checkoutA.checkoutIdentity);
   } finally {
     core?.close();
     await cli("server", "stop");

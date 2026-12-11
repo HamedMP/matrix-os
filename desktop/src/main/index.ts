@@ -856,6 +856,7 @@ if (!gotLock) {
       registerLocalProjectCheckoutIpc(ipcMain, {
         directory: userData, home: homedir(), authorize: authorizeSender,
         profileId: () => store.getStudioDeviceId(), listMachines: () => localTerminalHost.machines(),
+        withSavedSshRead: localTerminalHost.withSavedSshRead,
       });
       registerLocalFolderListingIpc(ipcMain, {
         home: homedir(), profileId: () => store.getStudioDeviceId(), protectedPaths: [userData],
