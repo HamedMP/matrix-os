@@ -24,6 +24,7 @@ export function useTerminalFocusRequest(
   focusRequestId: number,
   isFocused: boolean,
   suppressNativeKeyboard: boolean,
+  viewportRef?: RefObject<HTMLElement | null>,
 ) {
   useEffect(() => {
     if (!isFocused || suppressNativeKeyboard) return;
@@ -31,6 +32,8 @@ export function useTerminalFocusRequest(
     let waited = 0;
     const attempt = () => {
       timer = null;
+      const active = document.activeElement;
+      if (viewportRef?.current?.contains(active) && active?.closest("[data-terminal-search]")) return;
       const terminal = terminalRef.current;
       if (isFocusableTerminal(terminal)) {
         terminal.focus();
@@ -45,5 +48,5 @@ export function useTerminalFocusRequest(
     return () => {
       if (timer) clearTimeout(timer);
     };
-  }, [focusRequestId, isFocused, suppressNativeKeyboard, terminalRef]);
+  }, [focusRequestId, isFocused, suppressNativeKeyboard, terminalRef, viewportRef]);
 }

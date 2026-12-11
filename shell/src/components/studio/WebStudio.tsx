@@ -248,31 +248,34 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const { savePaneTheme } = terminals;
   const paneThemesEnabled = shellFlagLookup("studio_v2_terminals");
   const shareRuntimeId = useWebCollaborationRuntimeId(shellFlagLookup("studio_v2_team_org") && shellFlagLookup("studio_v2_team_sharing"));
+  const { sessions: listedSessions, projects: listedProjects } = terminals;
+  const importedTerminals = sidebarHerdr.terminals;
+  const paneConnection = chip.connection;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
-    const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
+    const byName = new Map(listedSessions.map((session) => [session.name, session]));
     const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
     const projectNames = new Map<string, string>();
-    for (const project of terminals.projects) {
+    for (const project of listedProjects) {
       projectNames.set(project.slug, project.name);
       if (project.id) projectNames.set(project.id, project.name);
     }
     const workspaceNames = new Map<string, string>();
-    for (const session of terminals.sessions) {
+    for (const session of listedSessions) {
       if (!session.projectId) continue;
       const workspaceId = parseTerminalRefKey(session.name)?.workspaceId;
       const name = projectNames.get(session.projectId);
       if (workspaceId && name) workspaceNames.set(workspaceId, name);
     }
-    for (const terminal of sidebarHerdr.terminals) {
+    for (const terminal of importedTerminals) {
       const workspaceId = parseTerminalRefKey(terminal.id)?.workspaceId;
       if (workspaceId && terminal.herdrSpace) workspaceNames.set(workspaceId, terminal.herdrSpace);
     }
     return {
-      computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
+      computer: { name: COMPUTER_LABEL, kind: "matrix", connection: paneConnection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       workspaceNameOf: (workspaceId) => workspaceNames.get(workspaceId) ?? null,
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
-      terminalNames: () => terminals.sessions.flatMap((session) => (session.title ? [session.title] : [])),
+      terminalNames: () => listedSessions.flatMap((session) => (session.title ? [session.title] : [])),
       // The header names where the terminal is NOW: WS-1's live folder for this incarnation (list + events), else where
       // it started (a project's repo), never the pane tree's default.
       cwdOf: (sessionId) => (sessionId ? terminalFolderNow(liveByName.get(sessionId) ?? byName.get(sessionId)) : null),
@@ -317,7 +320,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, terminals.projects, liveSessions, sidebarHerdr.terminals, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, paneConnection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {

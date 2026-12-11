@@ -3,8 +3,8 @@
 // app's own pane tree (Matrix splits are client-side views), and New terminal starts a new terminal.
 // Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
 // a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
-import React, { useContext } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import React, { useContext, useEffect, useRef, useState } from "react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
@@ -30,7 +30,25 @@ vi.mock("../../shell/src/components/terminal/WebStudioTerminalLayout.js", async 
   } };
 });
 vi.mock("../../shell/src/components/terminal/TerminalPane.js", () => ({
-  TerminalPane: (props: { paneId: string; sessionId?: string }) => <div data-terminal-instance={props.paneId} data-bound-ref={props.sessionId} />,
+  TerminalPane: (props: { paneId: string; sessionId?: string; focusRequestId: number; isFocused: boolean }) => {
+    const [find, setFind] = useState(false);
+    const viewport = useRef<HTMLDivElement>(null);
+    const textarea = useRef<HTMLTextAreaElement>(null);
+    const terminal = useRef({ focus: () => textarea.current?.focus() });
+    useTerminalFocusRequest(terminal, props.focusRequestId, props.isFocused, false, viewport);
+    useEffect(() => {
+      const onInput = (event: Event) => {
+        const detail = (event as CustomEvent<TerminalInputEventDetail>).detail;
+        if (detail.paneId === props.paneId && detail.action === "search") setFind(true);
+      };
+      window.addEventListener(TERMINAL_INPUT_EVENT, onInput);
+      return () => window.removeEventListener(TERMINAL_INPUT_EVENT, onInput);
+    }, [props.paneId]);
+    return <div ref={viewport} data-terminal-instance={props.paneId} data-bound-ref={props.sessionId}>
+      <textarea ref={textarea} aria-label={`xterm ${props.paneId}`} onKeyDown={(event) => terminalKeys(event.key)} />
+      {find ? <TerminalSearchBar searchAddon={searchAddon} theme={searchTheme} isOpen onClose={() => setFind(false)} /> : null}
+    </div>;
+  },
 }));
 vi.mock("@/components/projects/ProjectSharing", () => ({ ProjectSharing: () => null }));
 vi.mock("@/hooks/useTheme", () => ({
@@ -53,6 +71,10 @@ import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
 import { WebEndTerminalConfirm, useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
 import { dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
+import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
+import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
+import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "../../shell/src/components/terminal/terminal-input-event.js";
+import { useTheme } from "../../shell/src/hooks/useTheme.js";
 
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
 const TAB_ID = "tt_00000000000000000000000000000001";
@@ -62,6 +84,9 @@ const NEW_REF_KEY = `${WORKSPACE_ID}:${NEW_TAB_ID}`;
 const OTHER_REF_KEY = `${WORKSPACE_ID}:tt_00000000000000000000000000000003`;
 
 const chrome = { computer: { name: "Main computer", kind: "matrix" as const, connection: "connected" as const }, titleOf: () => null };
+const searchTheme = { colors: { foreground: "#f0efe5" } } as ReturnType<typeof useTheme>;
+const terminalKeys = vi.fn();
+const searchAddon = { findNext: vi.fn(() => true), findPrevious: vi.fn(() => true), clearDecorations: vi.fn() };
 
 function json(body: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) } as Response;
@@ -80,6 +105,8 @@ const tabPosts = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => Str
 const serverPaneCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes("pane"));
 
 beforeEach(() => {
+  terminalKeys.mockClear();
+  searchAddon.findNext.mockClear();
   grid.props.length = 0;
   grid.run.length = 0;
   window.sessionStorage.clear();
@@ -96,14 +123,47 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); useWebEndTerminalRequest.getState().clear(); vi.unstubAllGlobals(); });
 
-async function renderStudioTerminal() {
-  render(<StudioPaneChromeContext.Provider value={chrome}><TerminalApp launchTargetId="studio-terminal" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
+async function renderStudioTerminal(paneChrome: React.ContextType<typeof StudioPaneChromeContext> = chrome) {
+  render(<StudioPaneChromeContext.Provider value={paneChrome}><TerminalApp launchTargetId="studio-terminal" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
   await settle();
   expect(lastTree()).toMatchObject({ type: "pane", sessionId: REF_KEY });
   return (lastTree() as { id: string }).id;
 }
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("keeps typing in Find when opening it on an unselected split", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    const pane = document.querySelector<HTMLElement>(`[data-pane="${paneId}"]`)!;
+    expect(grid.props.at(-1)?.focusedPaneId).not.toBe(paneId);
+    fireEvent.click(within(pane).getByRole("button", { name: "Find in terminal" }));
+    const field = within(pane).getByRole("textbox", { name: "Search terminal" });
+    expect(grid.props.at(-1)?.focusedPaneId).toBe(paneId);
+    const destination = document.activeElement!;
+    fireEvent.keyDown(destination, { key: "f" });
+    fireEvent.change(destination, { target: { value: "find me" } });
+    expect(terminalKeys).not.toHaveBeenCalled();
+    expect(destination).toBe(field);
+    expect(searchAddon.findNext).toHaveBeenLastCalledWith("find me", { caseSensitive: false });
+  });
+
+  it("renames the exact pane from its context menu", async () => {
+    const rename = vi.fn();
+    const paneId = await renderStudioTerminal({ ...chrome, rename });
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    const pane = document.querySelector<HTMLElement>(`[data-pane="${paneId}"]`)!;
+    const body = pane.querySelector(".st-terminal-pane-body")!;
+    fireEvent.contextMenu(body, { clientX: 20, clientY: 20, button: 2 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Rename pane/ }));
+    const field = within(pane).getByRole("textbox", { name: "Rename terminal" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "Build" } });
+    fireEvent.submit(field.closest("form")!);
+    expect(rename).toHaveBeenCalledWith(REF_KEY, "Build");
+  });
+
   it("splits the active local pane only for its Terminal window's palette request", async () => {
     const paneId = await renderStudioTerminal();
     const request = (windowId: string) => window.dispatchEvent(new CustomEvent("matrix:studio-split-focused-pane", { detail: windowId }));
