@@ -117,7 +117,7 @@ function ClerkShellHome(props: ShellHomeProps) {
   const studioChat = useWebStudioV2Chat();
   const studioLifecycle = useStudioLifecycleEnabled();
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
-  return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
+  return <HostedChatDefaultsSession userId={userId} sessionId={sessionId} session={session}>
     <WebComputerBindingProvider enabled={studioLifecycle || studioChat === true} gatewayUrl={gatewayUrl} ownerId={userId} session={session}>
       <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
     </WebComputerBindingProvider>

@@ -12,6 +12,11 @@ import {
   RabbitTemplateVersionSchema, type RabbitTemplateLink,
 } from '@matrix-os/contracts/rabbits';
 import { authMiddleware } from '../../../packages/gateway/src/auth.js';
+import { createAppOsDispatch } from '../../../packages/gateway/src/app-os/dispatch.js';
+import { createAppOsOwnerResolver } from '../../../packages/gateway/src/app-os/owner.js';
+import { createGatewayHostFeatureGate } from '../../../packages/gateway/src/public-api/feature-gate.js';
+import { createOperationHandlerLookup } from '../../../packages/gateway/src/public-api/operation-handlers.js';
+import { createPublicApiRoutes } from '../../../packages/gateway/src/public-api/routes.js';
 import { requireRequestPrincipal } from '../../../packages/gateway/src/request-principal.js';
 import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
 import { createPlatformCollaboration } from '../../../packages/platform/src/collaboration/wiring.js';
@@ -26,6 +31,7 @@ import { createTestPlatformDb, destroyTestPlatformDb } from '../../platform/plat
 import { stubOrchestrator } from '../../platform/proxy-routing-test-utils.js';
 import { createRabbitHarness, FLAGS_ON, OWNER, OTHER } from './support.js';
 import { RECIPIENT_MACHINE, SOURCE_MACHINE } from './template-support.js';
+import { createShellRabbitTemplateTransferClient } from '../../../shell/src/lib/rabbit-template-transfer';
 
 const secret = 'fixture-only-opaque-store-and-proof-platform-secret';
 const jwtSecret = 'fixture-only-clerk-device-session-signing-secret';
@@ -54,6 +60,8 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
   let collaboration: Awaited<ReturnType<typeof createPlatformCollaboration>>;
   let organizations: Awaited<ReturnType<typeof createPlatformOrganizations>>;
   let restoreProxy: (() => void) | undefined;
+  let closePublicApi: (() => Promise<void>) | undefined;
+  let browserCookieOwner: string | undefined;
   const runtimes: Awaited<ReturnType<typeof createRabbitHarness>>[] = [];
   const gateways = new Map<string, Hono>();
   const relay: Array<{ path: string; slot: string | null; status: number }> = [];
@@ -107,6 +115,20 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
       runtimes.push(harness);
       const gateway = new Hono();
       gateway.use('*', authMiddleware(runtimeAuth));
+      gateway.get('/api/system/info', (c) => c.json({ runtime: {
+        handle: machine.handle, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot,
+      } }));
+      if (machine === recipient) {
+        harness.rabbits.registerOperations();
+        const env = { MATRIX_FLAGS: 'studio_v2,studio_v2_api,studio_v2_rabbits', MATRIX_USER_ID: machine.clerkUserId };
+        const gate = createGatewayHostFeatureGate(env);
+        const api = createPublicApiRoutes({
+          dispatch: createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: createOperationHandlerLookup(gate) }),
+          gate, runtimeSlot: machine.runtimeSlot, resolveOwner: createAppOsOwnerResolver(env),
+        });
+        gateway.route('/api/v1', api.routes);
+        closePublicApi = api.closeStreams;
+      }
       gateway.route('/', harness.rabbits.routes);
       gateways.set(machine.publicIPv4, gateway);
     }
@@ -122,6 +144,13 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
     // The test replaces sockets only. Both real HTTP apps see the exact request produced by the other.
     const proxyFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const target = new URL(String(input));
+      if (target.host === 'app.matrix-os.com' && browserCookieOwner) {
+        const headers = new Headers(init?.headers);
+        headers.set('host', target.host);
+        if (init?.method === 'POST') headers.set('origin', target.origin);
+        if (init?.credentials !== 'omit') headers.set('cookie', `__session=fixture-session-${browserCookieOwner}`);
+        return app.request(new Request(target, { ...init, headers }));
+      }
       const gateway = gateways.get(target.hostname);
       if (!gateway) throw new Error('Unexpected non-fixture proxy destination');
       return gateway.request(new Request(target, init));
@@ -139,6 +168,7 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
 
   afterAll(async () => {
     restoreProxy?.();
+    await closePublicApi?.();
     await app?.shutdownStore();
     await app?.shutdownPostHog();
     await collaboration?.shutdown();
@@ -323,5 +353,34 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
     await expect(destination.importLink(linkInput)).rejects.toMatchObject({ code: 'not_found' });
     expect(await draftIds(recipient)).toHaveLength(before.length + 2);
     expect(await draftIds(publisher)).toEqual([]);
+  });
+
+  it('keeps the Web import, exact draft read and revision write on the authenticated recipient after the browser cookie switches', async () => {
+    const link = await publish('req_bound_browser_publish');
+    const before = await draftIds(recipient);
+    const otherBefore = await draftIds(outside);
+    const gatewayUrl = `https://app.matrix-os.com/vm/${recipient.handle}/~runtime/${recipient.runtimeSlot}`;
+    const lifetime = new AbortController();
+    browserCookieOwner = recipient.clerkUserId;
+    vi.stubGlobal('window', { location: new URL(gatewayUrl) });
+    try {
+      const { transfer, rabbits } = await createShellRabbitTemplateTransferClient({
+        gatewayUrl, ownerId: recipient.clerkUserId, isCurrent: () => true, signal: lifetime.signal,
+        session: { key: 'captured-recipient', isCurrent: () => true, token: async () => `fixture-session-${recipient.clerkUserId}` },
+      });
+      browserCookieOwner = outside.clerkUserId;
+      const draft = await transfer.importLink({ clientRequestId: 'req_bound_browser_import', url: `${RABBIT_TEMPLATE_LINK_PREFIX}${link.slug}` });
+      expect((await rabbits.drafts.get({ draftId: draft.draftId })).draft).toEqual(draft);
+      const patch = { baseRevision: draft.revision, step: 'personality' as const };
+      const result = await rabbits.drafts.update({ draftId: draft.draftId, patch });
+      expect(result.draft).toMatchObject({ draftId: draft.draftId, step: 'personality', revision: draft.revision + 1 });
+      await expect(rabbits.drafts.update({ draftId: draft.draftId, patch })).rejects.toMatchObject({ code: 'conflict' });
+      expect(await draftIds(recipient)).toHaveLength(before.length + 1);
+      expect(await draftIds(outside)).toEqual(otherBefore);
+    } finally {
+      lifetime.abort();
+      browserCookieOwner = undefined;
+      vi.unstubAllGlobals();
+    }
   });
 });

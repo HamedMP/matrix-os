@@ -1,5 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { parseChatExpectedTargetHeader } from '@matrix-os/contracts';
 import {
   RABBIT_TEMPLATE_SESSION_HEADER, RABBIT_TEMPLATE_SESSION_MAX_PROOF, RABBIT_TEMPLATE_SESSION_TTL_MS,
   RabbitTemplateSessionTupleSchema, RabbitTemplateSessionVerifyResponseSchema, isRabbitTemplateSessionPath,
@@ -31,6 +32,15 @@ function positiveSessionExpiry(identity: AppDomainIdentity, machine: TargetMachi
     return identity.verifiedHumanDevice?.expiresAt;
   }
   return undefined;
+}
+
+/** The expected target is an assertion to compare, never a credential or a routing selector. */
+export function matchesRabbitTemplateBrowserTarget(header: string, identity: AppDomainIdentity, machine: TargetMachine): boolean {
+  const expected = parseChatExpectedTargetHeader(header);
+  if (expected.status !== 'present' || identity.sessionProvenance !== 'clerk-browser'
+    || (positiveSessionExpiry(identity, machine) ?? 0) <= Date.now() / 1000) return false;
+  return expected.target.ownerId === machine.clerkUserId && expected.target.machineId === machine.machineId
+    && expected.target.runtimeSlot === machine.runtimeSlot;
 }
 
 /** Attach a proof only after the session router authorized the selected runtime. */

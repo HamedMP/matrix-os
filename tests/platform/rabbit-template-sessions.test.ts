@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from '@matrix-os/contracts';
 import { RABBIT_TEMPLATE_SESSION_HEADER, type RabbitTemplateSessionTuple } from '@matrix-os/contracts/rabbits';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
@@ -148,6 +149,48 @@ describe('rabbit template session proof on the internal platform route', () => {
       upstream.mockRestore();
       await app.shutdownPostHog();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('verifies the bound browser machine for transfer and draft calls before forwarding runtime credentials', async () => {
+    const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: secret,
+      clerkAuth: createClerkAuth({ verifyToken: async token => {
+        if (token !== 'browser-owner') throw new Error('Invalid test token');
+        return { sub: machine.clerkUserId, sid: 'sess_fixture', exp: Math.floor(Date.now() / 1000) + 35 };
+      } }) });
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ upstream: 'fixture' }));
+    const scope = { ownerId: machine.clerkUserId, machineId: machine.machineId, runtimeSlot: machine.runtimeSlot };
+    const target = encodeChatExpectedTargetHeader(scope);
+    const prefix = `/vm/${machine.handle}/~runtime/${machine.runtimeSlot}`;
+    const send = (path: string, method: string, expected: string) => app.request(`${prefix}${path}`, { method, headers: {
+      host: 'app.matrix-os.com', authorization: 'Bearer browser-owner', [CHAT_EXPECTED_TARGET_HEADER]: expected,
+      cookie: 'matrix_app_session__another-computer=ambient-session',
+    } });
+    try {
+      for (const [path, method] of [[tuple.path, 'POST'], ['/api/v1/rabbits.drafts.update', 'POST'], ['/api/system/info', 'GET']]) {
+        for (const wrong of [{ ...scope, ownerId: 'other_owner' }, { ...scope, machineId: sibling.machineId }, { ...scope, runtimeSlot: sibling.runtimeSlot }]) {
+          expect((await send(path!, method!, encodeChatExpectedTargetHeader(wrong))).status).toBe(403);
+        }
+      }
+      const cookieOnly = await app.request(`${prefix}/api/system/info`, { headers: {
+        host: 'app.matrix-os.com', cookie: '__session=browser-owner', [CHAT_EXPECTED_TARGET_HEADER]: target,
+      } });
+      expect(cookieOnly.status).toBe(403);
+      expect(upstream).not.toHaveBeenCalled();
+      const verified = await send('/api/system/info', 'GET', target);
+      expect(verified.headers.get(CHAT_EXPECTED_TARGET_HEADER)).toBe(target);
+      expect(verified.headers.get('cache-control')).toContain('no-store');
+      const reply = await send(`${tuple.path}${tuple.query}`, 'POST', target);
+      expect(reply.status).toBe(200);
+      const headers = new Headers(upstream.mock.lastCall?.[1]?.headers);
+      expect(headers.get('authorization')).toBeTruthy();
+      expect(headers.get('authorization')).not.toBe('Bearer browser-owner');
+      expect(headers.has('cookie')).toBe(false);
+      expect(headers.has(CHAT_EXPECTED_TARGET_HEADER)).toBe(false);
+      expect(headers.get(RABBIT_TEMPLATE_SESSION_HEADER)).toBeTruthy();
+    } finally {
+      upstream.mockRestore();
+      await app.shutdownPostHog();
     }
   });
 

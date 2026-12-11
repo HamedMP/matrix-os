@@ -4,8 +4,8 @@ import {
   apiAccessBearer, verifyLiveApiAccessJwt, type ApiAccessKeys,
 } from './api-tokens/access-keys.js';
 import { recordProxyComputerDenial } from './public-api/external-action-log.js';
-import { isSharedAppOpenPath } from "@matrix-os/contracts";
-import { isRabbitTemplateSessionPath } from '@matrix-os/contracts/rabbits';
+import { CHAT_EXPECTED_TARGET_HEADER, isSharedAppOpenPath } from "@matrix-os/contracts";
+import { isRabbitTemplateBrowserBindingPath, isRabbitTemplateSessionPath } from '@matrix-os/contracts/rabbits';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
@@ -17,7 +17,7 @@ import {
 } from "./preview-terminal-access.js";
 import { randomBytes } from 'node:crypto';
 import { authenticatedApprovalProxyProofs } from './owner-approval-proofs.js';
-import { attachRabbitTemplateSessionProof } from './rabbit-template-sessions.js';
+import { attachRabbitTemplateSessionProof, matchesRabbitTemplateBrowserTarget } from './rabbit-template-sessions.js';
 import { setGmailHostedConsentProof } from './gmail-hosted-revocation-proof.js';
 import type { BrowserApprovalMachineLookup } from './browser-approval-machine-lookup.js';
 import type { BrowserApprovalPolicy } from './browser-dev-approval-policy.js';
@@ -868,6 +868,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         applyNoStoreHeaders(c);
         return c.text('Matrix OS computer unavailable', 404);
       }
+      const rabbitBrowserTarget = isRabbitTemplateBrowserBindingPath(c.req.method, explicitVmRoute.upstreamPath)
+        ? c.req.header(CHAT_EXPECTED_TARGET_HEADER) : undefined;
+      if (rabbitBrowserTarget !== undefined
+        && (!authHeader?.startsWith('Bearer ') || !matchesRabbitTemplateBrowserTarget(rabbitBrowserTarget, identity, machine))) {
+        applyNoStoreHeaders(c);
+        return c.json({ error: 'Denied' }, 403);
+      }
       if (accessClaims?.cmp && !accessClaims.cmp.includes(machine.runtimeSlot)) {
         await recordProxyComputerDenial(db, accessClaims, explicitVmRoute.upstreamPath, machine.runtimeSlot)
           .catch((error: unknown) => logRouteError('runtime API computer denial audit', error));
@@ -947,12 +954,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         method: c.req.method, path: explicitVmRoute.upstreamPath, machine, identity, platformSecret });
       if (turnProof && typeof turnProof === 'object') return c.json({ error: 'Turn request unavailable' }, turnProof.status);
       const headers = buildForwardedProxyHeaders(c.req.header());
+      if (rabbitBrowserTarget !== undefined) headers.delete(CHAT_EXPECTED_TARGET_HEADER);
       const consentError = await setGmailHostedConsentProof(headers, { request: c.req.raw, path: explicitVmRoute.upstreamPath,
         forwardedQuery: qs, target: machine, identity, secret: platformSecret });
       if (consentError) return c.json({ error: 'Gmail consent request unavailable' }, consentError.status);
       for (const proof of approvalProof) headers.set(browserApprovalProofHeader(proof), proof);
       if (typeof turnProof === 'string') headers.set(PREVIEW_DRIVE_TURN_PROOF_HEADER, turnProof);
-      const rawCookie = scopedBearer ? undefined : c.req.header('cookie');
+      const rawCookie = scopedBearer || rabbitBrowserTarget !== undefined ? undefined : c.req.header('cookie');
       if (rawCookie) {
         const forwarded = rawCookie
           .split(';')
@@ -1019,9 +1027,12 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         }
         const responseHeaders = sanitizeProxyResponseHeaders(upstream.headers);
         stripUpstreamCredentials(responseHeaders, resolution.upstream);
-        if (scopedBearer) {
+        if (scopedBearer || rabbitBrowserTarget !== undefined) {
           responseHeaders.delete('set-cookie');
           applyNoStoreResponseHeaders(responseHeaders);
+          if (rabbitBrowserTarget !== undefined && explicitVmRoute.upstreamPath === '/api/system/info' && upstream.ok) {
+            responseHeaders.set(CHAT_EXPECTED_TARGET_HEADER, rabbitBrowserTarget);
+          }
           return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
         }
         scopeExplicitVmAppSessionCookie(responseHeaders, explicitVmRoute);

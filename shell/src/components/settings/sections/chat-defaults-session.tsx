@@ -8,13 +8,13 @@ export interface SettingsSession {
   isCurrent(): boolean;
   token(): Promise<string>;
 }
-type HostedIdentity = { userId: string | null | undefined; sessionId: string | null | undefined };
+type HostedIdentity = { userId: string | null | undefined; sessionId: string | null | undefined; session?: SettingsSession };
 const Context = createContext<HostedIdentity | null>(null);
 export const useChatDefaultsIdentity = () => useContext(Context);
 
 /** Mounted only by the managed, Clerk-authenticated shell. Native and self-hosted runtimes use their existing transport. */
-export function HostedChatDefaultsSession({ userId, sessionId, children }: HostedIdentity & { children: ReactNode }) {
-  const identity = useMemo(() => ({ userId, sessionId }), [userId, sessionId]);
+export function HostedChatDefaultsSession({ userId, sessionId, session, children }: HostedIdentity & { children: ReactNode }) {
+  const identity = useMemo(() => ({ userId, sessionId, session }), [userId, sessionId, session]);
   return <Context.Provider value={identity}>{children}</Context.Provider>;
 }
 
