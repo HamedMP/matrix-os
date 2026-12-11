@@ -2,7 +2,7 @@
 // core is started. Kept apart from the host so the host stays unit-testable.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describeError } from "./describe-error";
 
@@ -12,6 +12,21 @@ export interface LocalTerminalRuntime {
   noticesPath: string | null;
   runtimeDir: string;
   dataDir: string;
+}
+
+/** The local terminal host uses a Unix socket and the bundled or explicit Unix core. */
+export function hasLocalTerminalBackend(platform: NodeJS.Platform, binaryPath: string | null): boolean {
+  if ((platform !== "darwin" && platform !== "linux") || !binaryPath) return false;
+  try {
+    if (!statSync(binaryPath).isFile()) return false;
+    accessSync(binaryPath, constants.X_OK);
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && !["ENOENT", "EACCES", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      console.warn("[local-terminals] executable could not be checked:", error.name);
+    }
+    return false;
+  }
 }
 
 /**

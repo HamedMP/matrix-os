@@ -22,6 +22,8 @@ export interface DesktopLinkConsentOptions {
   ask(request: DesktopLinkConsentRequest, signal: AbortSignal): Promise<boolean>;
   /** The owner's Full Access for this desktop at the current pairing revision. */
   fullAccess(): Promise<boolean>;
+  /** All links in the desktop service use one native dialog queue. */
+  approvalQueue?: ReturnType<typeof createDesktopLinkApprovalQueue>;
   /** How long an approval may wait for the owner. */
   timeoutMs?: number;
   /** Pause between dialogs; replaced in tests. */
@@ -34,7 +36,7 @@ export interface DesktopLinkConsentOptions {
 
 /** Terminals remembered as started or approved; older ones are forgotten first. */
 const MAX_TERMINALS = 256;
-/** Approvals waiting behind the one on screen; more are refused at once. */
+/** Bound the queue, including the approval currently on screen. */
 const MAX_WAITING = 4;
 const DEFAULT_TIMEOUT_MS = DESKTOP_LINK_APPROVAL_TIMEOUT_MS;
 /** The longest command the approval shows; a longer one is refused, never shortened. */
@@ -102,13 +104,17 @@ export function describeRun(params: { argv?: readonly string[]; line?: string },
   return renderVisible(text);
 }
 
+export function createDesktopLinkApprovalQueue() {
+  return { tail: Promise.resolve(), pending: 0, lastClosed: Number.NEGATIVE_INFINITY };
+}
+
 export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const dialogGapMs = options.dialogGapMs ?? DIALOG_GAP_MS;
   const backoffMs = options.backoffMs ?? BACKOFF_MS;
   const now = options.now ?? Date.now;
-  // When the last dialog closed, refusals since the last Allow, and until when to ask nothing.
-  let lastClosed = Number.NEGATIVE_INFINITY;
+  const approvalQueue = options.approvalQueue ?? createDesktopLinkApprovalQueue();
+  // Refusals since the last Allow, and until when this computer may ask again.
   let refusals = 0;
   let quietUntil = 0;
   // When recent dialogs opened (at most MAX_DIALOGS_PER_MINUTE entries).
@@ -119,8 +125,6 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
   const terminals = new Set<string>();
   let lifetime = new AbortController();
   let fullAccessLifetime = new AbortController();
-  let queue: Promise<unknown> = Promise.resolve();
-  let waiting = 0;
 
   function remember(terminal: string): void {
     terminals.delete(terminal);
@@ -142,11 +146,6 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
     }
   }
 
-  /**
-   * One approval on screen at a time, and Stop ends them all. Each request's
-   * deadline starts when it arrives, not when its dialog shows, so one waiting
-   * behind another never outlives the computer's call (spec 2716 deadlines).
-   */
   /** Waits `ms`, or until `signal` aborts. */
   function pause(ms: number, signal: AbortSignal): Promise<void> {
     if (ms <= 0 || signal.aborted) return Promise.resolve();
@@ -159,20 +158,18 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
   }
 
   /**
-   * One approval on screen at a time, a pause after each closes, and Stop ends
-   * them all. Each request's deadline starts when it arrives, not when its dialog
-   * shows (spec 2716 deadlines); `ended` (the stream it came on ended) cancels it
-   * too, and an answer after any of these counts as no. After several refusals
-   * in a row, requests are refused without a dialog for a while.
+   * The queue and pause are shared by the desktop. The deadline starts on
+   * arrival (spec 2716), and Stop or stream end cancels its own link's requests.
+   * After several refusals, this computer's requests are refused for a while.
    */
   function approve(request: DesktopLinkConsentRequest, ended: AbortSignal | undefined, stopped: AbortSignal): Promise<boolean> {
-    if (stopped.aborted || waiting >= MAX_WAITING || now() < quietUntil) return Promise.resolve(false);
-    waiting += 1;
+    if (stopped.aborted || approvalQueue.pending >= MAX_WAITING || now() < quietUntil) return Promise.resolve(false);
+    approvalQueue.pending += 1;
     const deadline = now() + timeoutMs;
     const signal = AbortSignal.any([stopped, AbortSignal.timeout(timeoutMs), ...(ended ? [ended] : [])]);
-    const shown = queue.then(async () => {
+    const shown = approvalQueue.tail.then(async () => {
       // Never under the owner's next click: always a pause after the last dialog closed.
-      await pause(lastClosed + dialogGapMs - now(), signal);
+      await pause(approvalQueue.lastClosed + dialogGapMs - now(), signal);
       // Refusals may have started a quiet spell while this one waited; and a dialog
       // with almost no time left is never flashed up.
       if (signal.aborted || now() < quietUntil || deadline - now() < Math.min(SEEN_MS, timeoutMs / 2)) return false;
@@ -186,14 +183,15 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
       } catch (error: unknown) {
         if (!signal.aborted) log(`approval failed: ${error instanceof Error ? error.name : "UnknownError"}`);
       }
-      lastClosed = now();
+      const lastClosed = now();
+      approvalQueue.lastClosed = lastClosed;
       // Don't Allow, no answer, or the computer closing it counts; Stop does not, nor one closed before the owner could answer.
       const cancelled = stopped.aborted || (signal.aborted && lastClosed - openedAt < SEEN_MS);
       if (allowed) refusals = 0;
       else if (!cancelled && (refusals += 1) >= REFUSALS_BEFORE_BACKOFF) { refusals = 0; quietUntil = now() + backoffMs; }
       return allowed;
     });
-    queue = shown.then(() => { waiting -= 1; });
+    approvalQueue.tail = shown.then(() => { approvalQueue.pending -= 1; });
     // Past its deadline a request is a no at once, even while it still waits for its turn.
     return new Promise<boolean>((resolve) => {
       if (signal.aborted) { resolve(false); return; }
@@ -250,7 +248,7 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
     },
     /** Revoking Full Access leaves individual terminal approvals intact. */
     revokeFullAccess,
-    /** Stop, disconnect or a new pairing revision: every approval on screen ends, nothing is remembered. */
+    /** Stop, disconnect or a new revision cancels this computer's approvals and forgets its grants. */
     reset(): void {
       lifetime.abort();
       lifetime = new AbortController();

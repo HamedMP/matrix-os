@@ -225,6 +225,7 @@ function installMenu(overrides: { terminalFocused?: boolean } = {}) {
     restoreMain: vi.fn(),
     checkForUpdates: vi.fn(),
     openTerminalWindow,
+    desktopLinkAvailable: true,
     thirdPartyNoticesPath: null,
     shortcuts: shortcuts as never,
     sendTerminalCommand: vi.fn(),

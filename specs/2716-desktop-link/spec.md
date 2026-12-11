@@ -10,6 +10,11 @@ Related: [ENG-521](https://linear.app/matrix-os/issue/ENG-521) (Terminal window)
 This spec is the transport half of 2698: see [One system with 2698](#one-system-with-2698-hamed-2026-11-25).
 Builds on: `specs/651-desktop-terminal-window`, `specs/2706-terminal-window-herdr`.
 
+**Current rollout.** Desktop Link requires a local terminal backend. The
+Windows package currently lacks one, so it cannot create a Desktop Link pairing
+or grant Desktop Link Full Access. An existing Windows pairing can still be
+disconnected. The Windows terminal design below remains future work.
+
 ## Goal
 
 A person's Matrix computer (a cloud VPS, or an owned machine enrolled with the
@@ -155,11 +160,12 @@ keeps the affected grant blocked and offers a retry.
 - A declined screenshot answers `capture-failed` with reason `declined`
   (`denied` to API, CLI and Chat); a declined start or terminal call gets the
   guard's `denied` JSON-RPC error and never reaches the core.
-- Activity: on macOS, where 2698's Mac Activity indicator runs, the link is one
-  entry (kind `desktop-link`, no worktree) while it is on, recorded as stopped,
-  revoked or failed when it ends; the indicator's Stop closes the link and keeps
-  the pairing. On Windows and Linux, Stop is the File menu's **Stop Computers
-  Using This Device** and the pairing dialog; a tray indicator there is a follow-up.
+- Activity: on macOS, the native Mac Activity indicator shows a device-wide
+  entry (kind `desktop-link`, no worktree) while any of the signed-in owner's
+  links are active, including while switching between computers. Stop closes
+  those links and keeps the pairings. The entry ends when the last link stops.
+  On supported Linux builds, use **Stop Computers Using This Device** in the
+  File menu. A tray indicator there is a follow-up.
 
 ### Pairing on Linux and Windows
 
@@ -167,10 +173,11 @@ keeps the affected grant blocked and offers a retry.
 
 - `desktop/src/main/index.ts` creates `createDesktopPairing` on every platform,
   not only `darwin`.
-- Menu: macOS app menu **Mac Pairing…** (unchanged); File menu **Pair This PC…**
-  (Windows) and **Pair This Desktop…** (Linux). Dialog copy uses the same noun
-  (this Mac, this PC, this desktop). Chat Full Access for Mac Verification stays
-  macOS-only.
+- Menu: macOS app menu **Mac Pairing…**. On Linux with an available backend,
+  use File → **Pair This Desktop…**. If the build lacks a terminal backend, the
+  **Desktop Pairing…** File menu only manages an existing pairing or explains
+  that the link is unavailable. Mac Verification pairing stays available on
+  the Mac independently of Desktop Link.
 - The Terminal window panel shows the link's state with Turn off / Turn on and,
   when unpaired, **Pair this device with your computer…**, which opens the same
   native dialog (IPC `desktop-link:pair`).
@@ -255,10 +262,10 @@ node-pty ships in the Windows package only.
 
 ## Journey
 
-1. **Pair on the desktop.** The person pairs the desktop with their primary
-   computer through 2698's pairing dialog (Mac Pairing… on macOS, Pair This PC…
-   on Windows, Pair This Desktop… on Linux, or from the Terminal window panel).
-   Pairing opens the link. Off by default; never paired implicitly.
+1. **Pair on the desktop.** With a supported terminal backend, the person
+   pairs the desktop with the selected eligible computer through Mac Pairing… on
+   macOS, Pair This Desktop… on Linux, or the Terminal window panel. Pairing
+   opens the link. It is off by default and requires explicit consent.
 2. **See it on the computer.** Within 5 s the computer's Terminal app (Web
    Desktop, Web Canvas, Electron OS view) shows a **Desktops** group with
    "Hamed's MacBook Pro · macOS arm64 · Online", its terminals with status, and
@@ -305,8 +312,14 @@ A terminal started from the Desktops group opens at once.
 
 Terminals on a desktop use their own workspace id per desktop in every `TerminalRef`:
 `tws_000000000064736b` + the first 16 hex digits of the device id. Two desktops
-never collide, and every OS view picks the `/ws/desktop-link/terminal` socket by
-the id alone.
+never collide. A linked `tabId` identifies the selected terminal instance, is
+stable across reconnects to the same pairing and process, and changes when the
+terminal is replaced. Web and Electron reuse this saved ref on
+`/ws/desktop-link/terminal-v2`. The desktop verifies the current signed process
+revision before admitting a viewer and before ending a terminal. Refresh the
+list and select a terminal again after an old ref becomes unavailable. Ending a
+kept terminal from the linked client requires a supported instance-safe Core
+operation. Use the local Terminal for that action on the pinned Core.
 
 ## Architecture
 
@@ -376,17 +389,33 @@ gets a fresh guard on its own connection to the core.
   handshake are capped at 1 MiB. The computer's own first line must be exactly
   `hello` with `framed: true` (≤ 64 KiB); the guard answers it with the core's
   version and features and only the four methods below, and never forwards it.
-- **Channel 0** carries JSON-RPC. The guard accepts exactly the four calls the
+- **Channel 0** carries JSON-RPC. The guard accepts the four terminal calls the
   computer's Herdr session host makes (`HERDR_SESSION_METHODS`,
   `DESKTOP_LINK_METHODS` in contracts), each through a strict schema that lists
-  every allowed parameter:
+  every allowed parameter. It also answers the negotiated timing request
+  `matrix.start_clock` itself. It never forwards that request to the core:
 
 | Method | Allowed parameters |
 | --- | --- |
 | `terminal.list` | none |
-| `terminal.run` | `argv` (1-64 entries, each ≤ 4 KiB) or `line` (≤ 16 KiB), never both; `cwd`, which must resolve (realpath) inside the user's home; `name`; `size`; `env` from `TERM`, `COLORTERM`, `LANG`, `LC_*`; `no_parent: true`, `no_notify: true`, `wait: false` |
+| `terminal.run` | `argv` (1-64 entries, each ≤ 4 KiB) or `line` (≤ 16 KiB), never both; `cwd`, which must resolve (realpath) inside the user's home; `name`; `size`; `env` from `TERM`, `COLORTERM`, `LANG`, `LC_*`; `no_parent: true`, `no_notify: true`, `wait: false`; negotiated `start_clock_token` and `start_budget_ms`, or legacy `start_deadline_ms` |
 | `terminal.attach` | `terminal` (a local address `tN`), `cols`, `rows`, `history`, `observe` |
 | `terminal.kill` | `terminal` (a local address `tN`) |
+| `matrix.start_clock` | none; the guard returns an opaque, single-use sample token |
+
+When the guard advertises `matrix_start_clock`, the computer samples the guard
+before sending a start. The sample reply and start request share one caller
+budget. The run carries the sample token and the remaining budget, reduced by
+one percent and rounded down to leave margin for relative clock drift. The
+guard measures that budget from when it recorded the sample, before sending the
+reply. It rejects expired, unknown, and reused samples before requesting or
+forwarding approval. Samples are scoped to one stream, bounded to 16, and
+expire within 75 s. Neither peer sends a host timestamp in this exchange.
+Both peers check elapsed monotonic time along with elapsed local wall time so
+a backward wall adjustment cannot extend the cutoff and a forward adjustment
+or suspension can expire it early. The margin assumes the two clocks differ
+in elapsed rate by less than one percent. Older peers continue to negotiate
+the legacy absolute start deadline.
 
 A call with any other method, any other parameter (top level or nested), an
 address on another machine (`vps/t1`) or a name instead of an address is
@@ -477,14 +506,14 @@ as a link proof and the reverse.
 | `GET /api/desktop-link/machines` | Owner shells, CLI, agents | Owner principal or local terminal token | Name, state, last seen, this computer's id; never keys |
 | `GET /api/desktop-link/machines/:deviceId/terminals` | Owner shells, CLI, agents | Owner principal or local terminal token | |
 | `POST /api/desktop-link/machines/:deviceId/terminals` | Owner shells, CLI, agents | Same | `bodyLimit` 96 KiB; `{cols, rows, agent? \| argv?, cwd?, name?}`; 10 per minute per desktop |
-| `DELETE /api/desktop-link/machines/:deviceId/terminals/:address` | Owner shells, CLI, agents | Same | `bodyLimit` 1 KiB |
+| `DELETE /api/desktop-link/machines/:deviceId/terminals/:address/selected?tabId=` | Owner shells, CLI, agents | Same | Requires the exact selected linked ref. `bodyLimit` 1 KiB |
 | `GET /api/desktop-link/machines/:deviceId/terminals/:address/screen?lines=` | CLI, agents | Same | ≤ 2,000 lines |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/input` | CLI, agents | Same | `bodyLimit` 96 KiB, ≤ 64 KiB of input |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/keys` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; named keys only |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/interrupt` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB |
 | `POST /api/desktop-link/machines/:deviceId/terminals/:address/wait` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; `{output?, timeoutMs?}` bounded by the terminal-wait maximum |
 | `POST /api/desktop-link/machines/:deviceId/screenshot` | CLI, agents, Chat | Same | `bodyLimit` 1 KiB; 6 per minute per desktop; JPEG ≤ 8 MiB; owner approval or Full Access on the desktop |
-| `GET /ws/desktop-link/terminal?workspaceId=&tabId=\|id=&lease=` | Owner shells | Owner principal; path added to `WS_QUERY_TOKEN_PATHS` | 2701's Herdr viewer socket per desktop; observe by default; write lease as `/ws/terminal/tab` |
+| `GET /ws/desktop-link/terminal-v2?workspaceId=&tabId=&lease=` | Owner shells | Owner principal; path added to `WS_QUERY_TOKEN_PATHS` | 2701's Herdr viewer socket per desktop; observe by default; write lease as `/ws/terminal/tab` |
 
 Who can open a terminal on the desktop:
 
@@ -675,7 +704,7 @@ their link. No temp files.
    call, `cwd` outside home and a framed `hello` are all refused by the desktop
    guard against the real pinned herdr-core.
 7. An org member or collaborator principal gets `403` on every `desktop-link`
-   route and cannot open `/ws/desktop-link/terminal`.
+   route and cannot open `/ws/desktop-link/terminal-v2`.
 8. A fresh Claude on the test computer, asked "do you see my desktop?", runs
    `matrix shell machine ls`, opens a page on the desktop and takes a screenshot
    it then describes. Without Screen Recording permission it asks the person

@@ -1,6 +1,6 @@
 # Pair a Mac with a Matrix Computer
 
-> **Transport (2026-11-25).** [2716](../2716-desktop-link/spec.md) is the transport half of this spec: the desktop link admits only the paired device at the current revision, and pairing extends to Linux and Windows. "One Mac" below reads as one paired desktop.
+> **Transport (2026-11-25).** [2716](../2716-desktop-link/spec.md) is the transport half of this spec: the desktop link admits only the paired device at the current revision. Desktop Link pairing requires a supported terminal backend. "One Mac" below reads as one paired desktop.
 
 Tracking [ENG-495](https://linear.app/matrix-os/issue/ENG-495/cloud-matrix-controls-the-desktop-computer-terminals-and-apps). Builds on the native Mac activity stack.
 

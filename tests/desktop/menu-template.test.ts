@@ -52,6 +52,18 @@ function accelerators(template: MenuItemConstructorOptions[], platform: Platform
 }
 
 describe("createAppMenuTemplate", () => {
+  it("only offers to pair from the File menu if a terminal backend is available", () => {
+    const openMacPairing = vi.fn();
+    const linux = submenu(createAppMenuTemplate(options({ platform: "linux", openMacPairing, desktopLinkAvailable: true })), "File");
+    click(find(linux, "Pair This Desktop…"));
+
+    const windows = submenu(createAppMenuTemplate(options({ platform: "win32", openMacPairing, desktopLinkAvailable: false })), "File");
+    expect(find(windows, "Pair This PC…")).toBeUndefined();
+    click(find(windows, "Desktop Pairing…"));
+    expect(openMacPairing).toHaveBeenCalledTimes(2);
+  });
+
+
   it("opens Mac pairing directly in installed and development Matrix clients", () => {
     const openMacPairing = vi.fn();
     const send = vi.fn();

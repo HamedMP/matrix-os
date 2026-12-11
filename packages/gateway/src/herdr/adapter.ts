@@ -12,7 +12,7 @@ import {
 import { HcCallError, HcProtocolError, type HcSocket } from "@matrix-os/herdr-core-client/client";
 import { ZodError } from "zod/v4";
 import { createAttachmentSlots } from "@matrix-os/herdr-core-client/sessions";
-import { createHerdrSessionHost, type HerdrSessionHostStatus } from "@matrix-os/herdr-core-client/session-host";
+import { createHerdrSessionHost, type HerdrLaunch, type HerdrSessionHostStatus } from "@matrix-os/herdr-core-client/session-host";
 import type { TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
 import { createHerdrRefMap, herdrTerminalRef } from "./refs.js";
 
@@ -273,6 +273,18 @@ export function createHerdrAdapter(options: {
     if (!listed.sessions.some((session) => session.id === id)) throw new HerdrAdapterError("not_found");
   }
 
+  async function linkedInventory() {
+    if (closed) throw new HerdrAdapterError("unavailable");
+    return (await host.listLinked()).slice(0, HERDR_SESSION_LIST_MAX).map(({ terminal, linkedTabId, selectionRevision }) => ({
+      ...terminal, tabId: linkedTabId, revision: selectionRevision,
+    }));
+  }
+
+  async function linkedSession(tabId: string, id?: string) {
+    const matches = (await linkedInventory()).filter((session) => session.tabId === tabId && (id === undefined || session.id === id));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   function rememberSize(id: string, size: { cols: number; rows: number }): void {
     sizes.delete(id);
     sizes.set(id, size);
@@ -285,7 +297,7 @@ export function createHerdrAdapter(options: {
 
   async function attach(
     id: string, size: { cols: number; rows: number }, handlers: HerdrAttachmentHandlers,
-    stream: { history?: number; observe?: boolean } = {},
+    stream: { history?: number; observe?: boolean; selectionRevision?: string } = {},
   ): Promise<HerdrAttachment> {
     if (closed) throw new HerdrAdapterError("unavailable");
     let attachId: number;
@@ -446,6 +458,44 @@ export function createHerdrAdapter(options: {
 
     /** A writer's size for this terminal, so verb input attaches at the same size. */
     rememberSize,
+
+    /**
+     * Starts a terminal: the computer's shell at home, or `launch` there.
+     * Returns its id, or null when too many were started just now.
+     */
+    async create(size: { cols: number; rows: number }, launch: HerdrLaunch = {}): Promise<string | null> {
+      if (closed) throw new HerdrAdapterError("unavailable");
+      const id = await host.create(size, launch);
+      cache = null;
+      return id;
+    },
+
+    linkedSession,
+
+    async listForLinkedViewers(): Promise<HerdrSessionList> {
+      try {
+        const sessions = (await linkedInventory()).map(({ revision: _revision, ...terminal }) => terminal);
+        return { available: true, status: "ready", sessions };
+      } catch (error: unknown) {
+        console.warn("[herdr] linked terminal listing failed", listingFailureKind(error));
+        return unavailable(coarse(host.status()));
+      }
+    },
+
+    async createLinked(size: { cols: number; rows: number }, launch: HerdrLaunch = {}) {
+      if (closed) throw new HerdrAdapterError("unavailable");
+      const started = await host.createLinked(size, launch);
+      if (!started) return null;
+      if (!started.tab_id) throw new HerdrAdapterError("unavailable");
+      return { id: started.address, tabId: started.tab_id };
+    },
+
+    async killLinked(id: string, tabId: string): Promise<void> {
+      const selected = await linkedSession(tabId, id);
+      if (!selected) throw new HerdrAdapterError("not_found");
+      await host.kill(id, selected.revision);
+      cache = null;
+    },
 
     async kill(id: string): Promise<void> {
       await requireListed(id);

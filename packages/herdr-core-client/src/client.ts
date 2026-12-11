@@ -3,7 +3,10 @@
 // `herdr-core connect` on a Matrix computer (spec 651 J6). The first exchange
 // is the handshake; nothing else is spoken to a core that is not accepted.
 import { z } from "zod/v4";
-import { encodeCredit, encodeFacts, encodeFocus, encodeFrame, encodeResize, HC_FRAME, HcFrameDecoder, type HcDisplayFacts } from "#protocol";
+import {
+  elapsedHcStartClock, encodeCredit, encodeFacts, encodeFocus, encodeFrame, encodeResize, HC_FRAME,
+  HC_START_CLOCK_METHOD, HC_START_CLOCK_TOKEN, HcFrameDecoder, sampleHcStartClock, type HcDisplayFacts,
+} from "#protocol";
 
 const CALL_TIMEOUT_MS = 5_000;
 const MAX_PENDING_CALLS = 64;
@@ -18,6 +21,8 @@ const HelloSchema = z.object({
   framed: z.literal(true),
   features: z.array(z.string().max(64)).max(64),
   methods: z.array(z.string().max(64)).max(256).optional(),
+  matrix_start_deadline: z.literal(true).optional(),
+  matrix_start_clock: z.literal(true).optional(),
   matrix_linked_terminal_ref: z.literal(true).optional(),
 });
 /** What a core says about itself in the handshake. */
@@ -42,6 +47,7 @@ export class HcProtocolError extends Error {
   constructor() { super("local terminal runtime protocol error"); this.name = "HcProtocolError"; }
 }
 const AttachedSchema = z.object({ channel: z.number().int().min(1).max(0xffff_ffff) });
+const StartClockReply = z.strictObject({ token: z.string().regex(HC_START_CLOCK_TOKEN) });
 export class HcCallError extends Error {
   constructor(readonly kind: string) { super("local terminal call failed"); this.name = "HcCallError"; }
 }
@@ -121,6 +127,8 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
     const disconnectListeners: Array<() => void> = [];
     let hello: Buffer = Buffer.alloc(0);
     let framed = false;
+    let guardedStartDeadline = false;
+    let guardedStartClock = false;
     let closed = false;
     let nextId = 2;
     let settled = false;
@@ -147,6 +155,10 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
       if (closed) return Promise.reject(new Error("local terminal runtime disconnected"));
       if (pending.size >= MAX_PENDING_CALLS) return Promise.reject(new Error("local terminal runtime busy"));
       const id = nextId++;
+      // Keep the old cutoff for a guard that has no timing exchange.
+      const wireParams = method === "terminal.run" && guardedStartDeadline && !guardedStartClock
+        ? { ...params, start_deadline_ms: Math.floor(Date.now() + callTimeout) - 1 }
+        : params;
       return new Promise<unknown>((resolveCall, rejectCall) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -157,14 +169,28 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           rejectCall(new Error("local terminal call timed out"));
         }, callTimeout);
         pending.set(id, { resolve: resolveCall, reject: rejectCall, timer, accept });
-        socket.write(encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }))));
+        socket.write(encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params: wireParams }))));
       });
     };
+
+    async function startWithGuardClock(params: Record<string, unknown>, callTimeout: number): Promise<unknown> {
+      const started = sampleHcStartClock();
+      const { token } = StartClockReply.parse(await call(HC_START_CLOCK_METHOD, {}, callTimeout));
+      const remaining = Math.floor(callTimeout - elapsedHcStartClock(started));
+      // The sample predates its receipt here, so transit never extends the
+      // window. Leave one percent for relative clock drift within the short
+      // start window, plus one ms for rounding before the caller timer fires.
+      const budget = Math.floor(remaining * 0.99) - 1;
+      if (budget <= 0) throw new Error("terminal start expired");
+      return call("terminal.run", { ...params, start_clock_token: token, start_budget_ms: budget }, remaining);
+    }
 
     const connection: HcConnection = {
       get version() { return version; },
       get linkedTerminalRefs() { return linkedTerminalRefs; },
-      call: (method, params, callTimeout) => call(method, params, callTimeout),
+      call: (method, params, callTimeout = timeoutMs) => method === "terminal.run" && guardedStartClock
+        ? startWithGuardClock(params, callTimeout)
+        : call(method, params, callTimeout),
       async attach(params, handlers) {
         if (streams.size >= MAX_STREAMS) throw new Error("too many local terminal streams");
         // The channel's first frames (the history replay) can share a socket
@@ -259,6 +285,8 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           framed = true;
           clearTimeout(handshakeTimer);
           version = parsed.data.version;
+          guardedStartDeadline = parsed.data.matrix_start_deadline === true;
+          guardedStartClock = parsed.data.matrix_start_clock === true;
           linkedTerminalRefs = parsed.data.matrix_linked_terminal_ref === true;
           const rest = hello.subarray(newline + 1);
           hello = Buffer.alloc(0);
