@@ -92,3 +92,8 @@ export const HerdrDiscoveryQuerySchema = z.strictObject({
   query: z.string().trim().min(1).max(100).optional(),
   offset: z.number().int().min(0).max(4096).optional(),
 });
+
+/** An exact, potentially selectable route from Terminal Control inventory. */
+export const HerdrCandidateInputSchema = z.strictObject({
+  address: z.string().regex(/^(?:gateway|matrix:[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}|machine:[a-z0-9][a-z0-9._-]{0,31}|desktop:[0-9a-f]{64}(?:\/machine:[a-z0-9][a-z0-9._-]{0,31})?)\/t[0-9]{1,6}[a-z]{0,2}$/),
+});

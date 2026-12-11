@@ -60,7 +60,7 @@ export function createIntegrationsMcpServer(
   const surface = IntegrationsMcpToolSurfaceSchema.parse(options.toolSurface ?? "full");
   if (surface === "chat-herdr" || surface === "chat-herdr-discovery") {
     const discoveryOnly = surface === "chat-herdr-discovery";
-    const server = new McpServer({ name: TERMINAL_CONTROL_MCP_SERVER_NAME, version: "1.0.0" }, { instructions: discoveryOnly ? "Use terminal_discover for computer and terminal questions. Summarize counts; expand only as requested." : HERDR_TOOL_INSTRUCTIONS });
+    const server = new McpServer({ name: TERMINAL_CONTROL_MCP_SERVER_NAME, version: "1.0.0" }, { instructions: discoveryOnly ? "Use terminal_discover to find eligible computers and sessions. When the user asks to continue a task, compare a small shortlist with terminal_inspect and recommend one clear match with terminal_recommend. Explain what matched and leave input to the confirmed terminal turn." : HERDR_TOOL_INSTRUCTIONS });
     registerHerdrTerminalTools(server, fetcher, discoveryOnly);
     return server;
   }
