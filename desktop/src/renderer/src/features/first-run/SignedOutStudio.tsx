@@ -7,10 +7,12 @@ import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import {
-  buildSidebarModel, ContextMenu, DEFAULT_SIDEBAR_CONFIG, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
+  createSessionUiConfigSource, useUiConfig, ContextMenu, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
   ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioSidebar, Titlebar,
-  useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarGroupBy, type SidebarRow,
+  useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarRow,
 } from "@matrix-os/ui/studio";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
+import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { invoke } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import type { SshMachinesState } from "../terminal-window/use-ssh-machines";
@@ -31,9 +33,6 @@ import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDispla
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalMachine, type LocalTerminalAgent, type LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
-const SIGNED_OUT_LENSES = ["workspace", "computer", "status"] as const;
-const SIGNED_OUT_FOLDER_LENSES = ["workspace", "project", "computer", "status"] as const;
-const SIGNED_OUT_THEN_BY = "none";
 const NO_MACHINES: readonly LocalMachine[] = [];
 const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
   { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
@@ -103,8 +102,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const trees = useStudioPaneTrees((state) => state.trees);
   const mountId = useId();
   const signedOutPaneTabId = (id: string) => `signed-out:${mountId}:${id}`;
-  const [selection, setSelection] = useState<"all" | string>("all");
-  const [groupBy, setGroupBy] = useState<SidebarGroupBy>("workspace");
+  const [sidebarScope, setSidebarScope] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
+  const [sidebarSource] = useState(createSessionUiConfigSource);
+  const sidebarUi = useUiConfig(sidebarSource, "sidebar");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
@@ -122,12 +122,13 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     const sources = localStudioSidebarComputers(computers, byId, now);
     return { computers: sources.map((computer) => withNativeFolders(computer, facts)), now };
   }, [computers, byId, facts]);
-  const activeSelection = computers.some((computer) => computer.id === selection) ? selection : "all";
-  const visibleComputers = useMemo(() => activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection), [sidebar, activeSelection]);
-  const hasVerifiedFolder = visibleComputers.some((computer) => computer.terminals.some((terminal) => terminal.currentFolder != null));
-  const visibleGroupBy = !hasVerifiedFolder && groupBy === "project" ? "workspace" : groupBy;
-  const rows = useMemo(() => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: visibleGroupBy, thenBy: SIGNED_OUT_THEN_BY }, { ...sidebar, computers: visibleComputers }, { collapsed, filter: search }).rows,
-    [visibleGroupBy, sidebar, visibleComputers, collapsed, search]);
+  const selectedComputer = sidebarScopeComputer(sidebarScope);
+  const activeScope = selectedComputer !== "all" && !computers.some((computer) => computer.id === selectedComputer)
+    ? STUDIO_SIDEBAR_ALL : sidebarScope;
+  const activeSelection = sidebarScopeComputer(activeScope);
+  const visibleComputers = activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection);
+  const sidebarV1 = useMemo(() => buildStudioSidebarV1(sidebarUi.config, sidebar, activeScope, { collapsed, filter: search }),
+    [sidebarUi.config, sidebar, activeScope, collapsed, search]);
   const tabs = openIds.flatMap((id) => {
     const origin = localSessionName(id);
     const saved = trees[signedOutPaneTabId(id)];
@@ -141,7 +142,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   });
   const activeTab = tabs.find(({ id }) => id === activeId);
   const activeAddress = activeTab ? nativeAddress(activeTab.key) : activeId;
-  const activeComputer = activeAddress ? visibleComputers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
+  const activeComputer = activeAddress ? sidebar.computers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
   const activeTree = activeId ? trees[signedOutPaneTabId(activeId)]?.tab : undefined;
   const focused = activeTree ? leaves(activeTree.root).find(({ id }) => id === activeTree.focus) : undefined;
   const focusedAddress = focused && byId.has(nativeAddress(focused.terminal)) ? nativeAddress(focused.terminal) : activeAddress;
@@ -240,7 +241,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       }
       openTerminal(row.session.id);
     }
-    else if (row.type === "computer") setSelection(row.computer.id);
+    else if (row.type === "computer") setSidebarScope({ kind: "computer", id: row.computer.id });
   };
 
   useEffect(() => { observe("computer-connected"); }, [observe]);
@@ -256,7 +257,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
           <nav className="st-rail" aria-label="Studio">
             <RailButton icon={STUDIO_RAIL_ICONS.studio} label="Studio" active={!activeId} onClick={() => {
               setLayout({ sidebarCollapsed: false });
-              setSelection("all");
+              setSidebarScope(STUDIO_SIDEBAR_ALL);
             }} />
             <RailButton icon={STUDIO_KIND_ICONS.terminal} label="Terminal" active={Boolean(activeId)} onClick={focusTerminal} />
             <RailButton icon={STUDIO_KIND_ICONS.chat} label="Chat (sign in required)" onClick={onSignIn} />
@@ -270,8 +271,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         ) : undefined}
         sidebar={(
           <StudioSidebar
-            computers={computers} rows={rows} selection={activeSelection} onSelect={setSelection} selectedKey={selectedKey}
-            signedIn={false} search={search} onSearch={setSearch} groupBy={visibleGroupBy} groupByOptions={hasVerifiedFolder ? SIGNED_OUT_FOLDER_LENSES : SIGNED_OUT_LENSES} onGroupByChange={setGroupBy} thenBy={SIGNED_OUT_THEN_BY}
+            computers={computers} rows={sidebarV1.rows} selection={activeSelection} selectedKey={selectedKey}
+            onSelect={(id) => setSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
+            v1={{ model: sidebarV1, selection: activeScope, onSelect: setSidebarScope,
+              onPinScope: (scope, pinned) => { void writeDesktopSidebarScopePin(scope, pinned, sidebarUi.patch); } }}
+            signedIn={false} search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })} onOpen={openRow}
             wrapRow={(row, element) => row.type === "session" && byId.has(row.session.id) ? (
               <ContextMenu label="Terminal actions" sections={[{ id: "terminal", items: [{

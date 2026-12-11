@@ -1,6 +1,6 @@
 import { bindDesktopInlineFolder } from "./desktop-studio-host";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
-import { sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
@@ -24,6 +24,7 @@ import {
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
+import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
 import { createDesktopSpaceFolderAction, desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { createDesktopInlineSpaceEditor, type DesktopInlineSpaceTarget, type DesktopSidebarInlineEditor } from "./desktop-space-inline-editor";
@@ -242,6 +243,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The sidebar selection is shared with ⌘T, + and the palette, so New terminal targets it (item 15).
   const selection = useStudioTarget((s) => s.selection);
   const setSelection = useStudioTarget((s) => s.setSelection);
+  const [sidebarScope, setSidebarScope] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
+  const selectSidebarScope = useCallback((scope: StudioSidebarV1Scope) => {
+    setSidebarScope(scope);
+    setSelection(sidebarScopeComputer(scope));
+  }, [setSelection]);
   // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
@@ -398,7 +404,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ];
   }, [computerId, data.label, data.runtimeSlot, computers, currentSidebar, hosted, sidebarSplits, sidebarHerdr, localComputers, localFactsById, localFacts, hostName]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
-  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  const [sidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const baseSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => ({
@@ -441,7 +447,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
-  const rows = sidebar.rows;
+  const sidebarV1 = useMemo(() => buildStudioSidebarV1({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, sidebarScope, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, sidebarScope, collapsed, search]);
+  const rows = sidebarV1.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const panelTabs = useMemo(() => mainTerminal ? [...visibleTabs, mainTerminal.tab] : visibleTabs, [visibleTabs, mainTerminal]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -527,19 +535,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = useCallback((row: SidebarRow, inTab = false) => {
-    if (row.type === "computer") { setSelection(row.computer.id); return; }
+    if (row.type === "computer") { selectSidebarScope({ kind: "computer", id: row.computer.id }); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
     if (inTab) openStudioRow(row, computerId);
     else selectStudioRow(row, computerId);
-  }, [setSelection, attention, computerId]);
+  }, [selectSidebarScope, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const activeChatId = activeTabEntry?.sharedScopeId ? undefined : activeTabEntry?.chatId;
   const activeChatView = activeTabEntry?.chatView ?? (activeChatId ? "conversation" : "index");
   const selectedChatKey = activeChatView === "conversation" && activeChatId ? sidebarChatKey(activeChatId) : null;
-  useNextNeedingYouCommand(rows, selectedTerminalKey ?? selectedChatKey, openRow, toast);
+  useNextNeedingYouCommand(sidebar.rows, selectedTerminalKey ?? selectedChatKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
   const runtimeComputers = useRuntimeComputers((s) => s.computers);
@@ -865,12 +873,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             computers={sidebarTreeComputers}
             onNewChat={newChat}
             rows={rows}
-            groupBy={sidebarConfig.groupBy}
-            onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
-            thenBy={sidebarThenBy}
-            onThenByChange={setSidebarThenBy}
+            v1={{ model: sidebarV1, selection: sidebarScope, onSelect: selectSidebarScope,
+              onPinScope: (scope, pinned) => { void writeDesktopSidebarScopePin(scope, pinned, patchSidebar, spacesController); } }}
             selection={selection}
-            onSelect={setSelection}
+            onSelect={(id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
             signedIn={status === "signed-in"}
             notice={status === "signed-in" && deviceId ? <StudioLegacySpacesImport controller={spacesController}
               authorityKey={spacesAuthorityKey} deviceId={deviceId} sources={sidebarSources} items={spaceItems} documentSource="export" /> : null}
@@ -878,7 +884,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onSearch={setSearch}
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow}
+            onOpen={(row) => openRow(row, true)}
             onOpenTerminalInTab={(row) => openRow(row, true)}
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.

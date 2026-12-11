@@ -3,6 +3,8 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { useStudioShell } from "../../stores/studio/studio-shell";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
+import { desktopTabScope } from "./desktop-tab-views";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { agentRowTerminalTarget, sidebarTerminalKey, studioCommands, studioKeyboardModalOpen, studioKeyboardNativeCommand, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
@@ -370,7 +372,11 @@ export function openStudioChatTab(chatId: string, title: string): void {
 /** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
 export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
   if (!tab) return null;
-  if (tab.kind === "terminal" && tab.sessionName) return sidebarTerminalKey(computerId, tab.sessionName);
+  if (tab.kind === "terminal" && tab.sessionName) {
+    if (!tab.sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return sidebarTerminalKey(computerId, tab.sessionName);
+    const { computerId: nativeComputerId } = desktopTabScope(tab, computerId);
+    return sidebarTerminalKey(nativeComputerId, tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length));
+  }
   if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
   return null;
 }
