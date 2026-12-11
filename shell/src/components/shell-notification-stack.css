@@ -1,0 +1,69 @@
+/* Keep the passive host click-through in every view. */
+.shell-notification-adaptive [data-sonner-toast][data-visible="true"][data-mounted="true"][data-removed="false"] {
+  pointer-events: auto;
+}
+
+/* Studio Toast 3032:319. Sonner joins the same normal-flow column as portal cards. */
+[data-studio-active] .shell-notification-adaptive {
+  top: auto;
+  right: 12px;
+  bottom: 36px;
+  width: min(340px, calc(100vw - 24px));
+  max-width: none;
+}
+
+[data-studio-active] .shell-notification-adaptive > * {
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+[data-studio-active] .shell-notification-adaptive > section[aria-live][aria-relevant] {
+  width: 100%;
+  pointer-events: none;
+}
+
+/* Keep Sonner's live region exposed before its first announcement. */
+[data-studio-active] .shell-notification-adaptive > section[aria-live][aria-relevant]:empty {
+  position: absolute;
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toaster] {
+  position: static;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toaster] [data-sonner-toast] {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  height: auto;
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toaster] [data-sonner-toast][data-visible="false"] {
+  display: none;
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toast][data-styled="true"] {
+  background: var(--studio-surface-raised);
+  border-color: var(--studio-border-default);
+  box-shadow: var(--studio-shadow-float);
+  backdrop-filter: none;
+}
+
+/* Each Studio toast has its own row, including those Sonner would collapse. */
+[data-studio-active] .shell-notification-adaptive [data-sonner-toast][data-styled="true"][data-expanded="false"][data-front="false"] > * {
+  opacity: 1;
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toast] [data-title] {
+  color: var(--studio-text-primary);
+}
+
+[data-studio-active] .shell-notification-adaptive [data-sonner-toast] [data-description] {
+  color: var(--studio-text-muted);
+}

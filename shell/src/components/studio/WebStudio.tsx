@@ -6,6 +6,7 @@ import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
+import { approvalShortcutHint } from "@matrix-os/ui/agents";
 import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { webStudioConnectorsSource } from "./web-studio-connectors";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
@@ -55,7 +56,6 @@ import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compu
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
-import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
@@ -764,11 +764,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup}
+        omitShortcuts={BROWSER_RESERVED_SHORTCUTS} hostShortcuts={agentsOn || masterChatOn ? [approvalShortcutHint()] : undefined} /> : null}
       {chatDeleteDialog}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
-    <ShellNotificationStack placement="studio" />
     </WebProjectAgentContextNavigation.Provider>
   );
 }

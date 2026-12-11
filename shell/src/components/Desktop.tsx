@@ -37,7 +37,7 @@ import { OsSessionHost } from "./os-session/OsSessionHost";
 import { CanvasToolbar } from "./canvas/CanvasToolbar";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
 import { RuntimeIdentityBanner } from "./RuntimeIdentityBanner";
-import { ShellNotificationStack } from "./ShellNotificationStack";
+import { ShellNotificationPortal } from "./ShellNotificationPortal";
 import { ShellAccountEvents } from "./settings/ShellAccountEvents";
 import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
@@ -854,9 +854,9 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   if (firstRunStatus === "checking") {
     return (
       <TooltipProvider delayDuration={300}>
-        <ShellNotificationStack>
+        <ShellNotificationPortal>
           <RuntimeIdentityBanner />
-        </ShellNotificationStack>
+        </ShellNotificationPortal>
         <MatrixLoadingScreen />
       </TooltipProvider>
     );
@@ -865,11 +865,11 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <TooltipProvider delayDuration={300}>
-      <ShellNotificationStack>
+      <ShellNotificationPortal>
         <RuntimeIdentityBanner />
         <ConnectionIndicator />
         <ShellExternalMcpApprovalsPill openSettings={openSettings} />
-      </ShellNotificationStack>
+      </ShellNotificationPortal>
       {desktopMode !== "desktop" && (isWindowsDesign ? (
         <WindowsTaskbar
           themeStyle={themeStyle}
