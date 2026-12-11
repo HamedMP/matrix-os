@@ -1,5 +1,8 @@
 import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
-import { TerminalAgentWireFactsSchema, TerminalFolderPathSchema, TerminalFolderSampleSchema, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import {
+  TerminalAgentWireFactsSchema, TerminalFolderPathSchema, TerminalFolderSampleSchema, TerminalSidebarBindingSchema,
+  type HerdrImportTerminal, type TerminalAgentWireFacts, type TerminalSidebarBinding,
+} from "@matrix-os/contracts/terminal-agent-status";
 import { tabSessionName } from "./engine-routing-adapter.js";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -186,6 +189,7 @@ export interface HerdrStatusFact {
 export interface HerdrAgentFact {
   facts: TerminalAgentWireFacts;
   parentPaneId?: string;
+  binding?: { session: string; internalName: string; location?: Pick<HerdrImportTerminal, "space" | "tab"> };
   // Carried only inside the runtime; these are the labels and raw OS path on the same core record.
   directory?: { session: string; internalName: string; path: string };
 }
@@ -202,12 +206,16 @@ export interface TerminalAgentFactsEntry {
   ref: TerminalRef;
   facts: TerminalAgentWireFacts;
   folder?: z.infer<typeof TerminalFolderSampleSchema> | undefined;
+  sidebarBinding?: TerminalSidebarBinding;
 }
+
+export interface TerminalAgentFactsOptions { includeCwd?: boolean; includeSidebar?: boolean }
 
 export const TerminalAgentFactsEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
   facts: TerminalAgentWireFactsSchema,
   folder: TerminalFolderSampleSchema.optional(),
+  sidebarBinding: TerminalSidebarBindingSchema.optional(),
 }).strict();
 
 const HERDR_SESSION = /^matrix-h-[0-9a-f]{32}$/;
@@ -271,7 +279,7 @@ export function createTerminalAgentStatusIndex(options: {
      * A failed read throws, so the gateway keeps its last facts. Zellij tabs have
      * none; their status still comes from `list`.
      */
-    async agentFacts({ includeCwd }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+    async agentFacts({ includeCwd, includeSidebar }: TerminalAgentFactsOptions = {}): Promise<TerminalAgentFactsEntry[]> {
       const tabs: Array<{ ref: TerminalRef; paneId: string; source: HerdrStatusSource; session: string; internalName?: string }> = [];
       const sessionsBySource = new Map<HerdrStatusSource, Set<string>>();
       for (const workspace of await options.store.listRuntimeWorkspaces()) {
@@ -294,10 +302,17 @@ export function createTerminalAgentStatusIndex(options: {
       for (const [source, sessions] of sessionsBySource) factsBySource.set(source, await source.agentFacts!([...sessions]));
       // Parents are terminals on the same core: pane ids are looked up per source.
       const keyByPane = new Map<HerdrStatusSource, Map<string, string>>();
-      for (const { ref, paneId, source } of tabs) {
+      const verifiedByPane = new Map<HerdrStatusSource, Map<string, NonNullable<TerminalSidebarBinding["parent"]>>>();
+      for (const { ref, paneId, source, session, internalName } of tabs) {
         let panes = keyByPane.get(source);
         if (!panes) { panes = new Map(); keyByPane.set(source, panes); }
-        panes.set(paneId, `${ref.workspaceId}:${ref.tabId}`);
+        const key = `${ref.workspaceId}:${ref.tabId}`;
+        panes.set(paneId, key);
+        const binding = factsBySource.get(source)?.get(paneId)?.binding;
+        if (!includeSidebar || !internalName || binding?.session !== session || binding.internalName !== internalName) continue;
+        let verified = verifiedByPane.get(source);
+        if (!verified) { verified = new Map(); verifiedByPane.set(source, verified); }
+        verified.set(paneId, { key, incarnation: terminalTabIncarnation({ zellijTabName: internalName }) });
       }
       const entries: TerminalAgentFactsEntry[] = [];
       for (const { ref, paneId, source, session, internalName } of tabs) {
@@ -313,7 +328,19 @@ export function createTerminalAgentStatusIndex(options: {
         const folder = path !== undefined && internalName
           ? { cwd: path, incarnation: terminalTabIncarnation({ zellijTabName: internalName }) }
           : undefined;
-        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) }, ...(folder ? { folder } : {}) });
+        const verified = verifiedByPane.get(source);
+        const bound = verified?.get(paneId);
+        const parent = fact.parentPaneId !== paneId && fact.parentPaneId ? verified?.get(fact.parentPaneId) : undefined;
+        const location = fact.binding?.location;
+        const sidebarBinding = bound?.key === `${ref.workspaceId}:${ref.tabId}` ? {
+          incarnation: bound.incarnation,
+          paneId,
+          ...(parent ? { parent } : {}),
+          ...(location?.space ? { space: location.space } : {}),
+          ...(location?.tab ? { tab: location.tab } : {}),
+        } : undefined;
+        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) }, ...(folder ? { folder } : {}),
+          ...(sidebarBinding ? { sidebarBinding } : {}) });
       }
       return entries;
     },
