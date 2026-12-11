@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { MAX_NOTIFICATION_DISMISS_IDS } from "@matrix-os/contracts";
-import { NotificationDeferredError } from "./copy.js";
+import { NotificationDeferredError, NotificationPermanentError } from "./copy.js";
 import type { NotificationDatabase } from "./schema.js";
 
 export type NotificationDismissal = { tokenHash: string; notificationId: string };
@@ -64,6 +64,10 @@ export function createNotificationDismissalWorker(options: {
       if (error instanceof NotificationDeferredError) {
         await claimed.set({ dismiss_claim_token: null, dismiss_after: new Date(error.retryAt),
           dismiss_attempts: sql`dismiss_attempts - 1` }).execute();
+      } else if (error instanceof NotificationPermanentError) {
+        warn(error);
+        // A refused relay request is never retried: spend the remaining attempts without marking it dismissed.
+        await claimed.set({ dismiss_claim_token: null, dismiss_after: null, dismiss_attempts: MAX_ATTEMPTS }).execute();
       } else {
         warn(error);
         await claimed.set({ dismiss_claim_token: null, dismiss_after: new Date(now() + 8000) }).execute();
