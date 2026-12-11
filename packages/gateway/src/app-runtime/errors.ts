@@ -20,6 +20,7 @@ export class ManifestError extends Error {
 export type BuildErrorCode =
   | "install_failed"
   | "build_failed"
+  | "prebuilt_required"
   | "timeout"
   | "lockfile_tampered"
   | "disk_full"

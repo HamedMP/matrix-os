@@ -116,7 +116,7 @@ beforeEach(async () => {
   });
   registerFileRoutes(app, { homePath: home });
   registerIconRoutes(app, home);
-  registerHomeUtilityRoutes({ app, homePath: home } as never);
+  await registerHomeUtilityRoutes({ app, homePath: home } as never);
   manager = registerAppRuntimeRoutes(app, {
     homePath: home, appSessionMasterSecret: TOKEN, devAppAuthBypass: false, publicHost: "gateway.test", onAppError: () => {},
   });

@@ -1,0 +1,298 @@
+import type { Context, Hono } from "hono";
+import { z } from "zod/v4";
+import { bodyLimit } from "hono/body-limit";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import type { AppGalleryService } from "../app-gallery/service.js";
+import { GalleryError } from "../app-gallery/filesystem.js";
+import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
+import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
+import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
+import { createStoreInstallPlans } from "./install-plan.js";
+import { createStoreInstalled } from "./installed.js";
+import { keyringFromEnv } from "./artifact-verify.js";
+import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
+import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
+import { createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { createStoreStagingSweeper } from "./staging.js";
+
+export interface StoreRouteOptions {
+  homePath: string;
+  ownerIds?: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  gallery: AppGalleryService;
+  /** null: no platform configured (local dev, self-host without a platform). */
+  platform?: StorePlatformClient | null;
+  catalog?: StoreCatalogService;
+  /** The target computer's display name and Matrix version (R-DT-1, R-ER-4). */
+  computer?: { name: string; version: string };
+  /**
+   * The owner database's app registry. Installs and updates create an app's tables through it
+   * before the app is published. null or absent: this computer has no owner database, so an app
+   * that declares tables is not installed (an app without tables still is).
+   */
+  appRegistry?: StoreAppRegistry | null;
+  installJobTiming?: StoreInstallJobTiming;
+  namespaceExists?: StoreNamespaceLookup;
+}
+
+/**
+ * `ready` resolves once the start-up recovery of interrupted installs has run (it never rejects).
+ * `close()` is called from the gateway's shutdown: it stops the staging sweeper, and the job
+ * runner accepts nothing new.
+ */
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; ready: Promise<void>; close(): Promise<void> }
+
+function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
+  const url = env.PLATFORM_INTERNAL_URL;
+  if (!url) return null;
+  const token = env.MATRIX_SYNC_RUNTIME_TOKEN;
+  const handle = env.MATRIX_HANDLE;
+  try { return createStorePlatformClient({ url, ...(token && handle ? { machine: { token, handle, ...(env.MATRIX_RUNTIME_SLOT ? { runtimeSlot: env.MATRIX_RUNTIME_SLOT } : {}) } } : {}) }); }
+  catch (error) {
+    console.warn("[store] Platform catalog misconfigured", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+/** One mapper: auth, validation and misconfiguration never look like a missing listing. */
+export function mapStoreError(c: Context, error: unknown): Response {
+  if (error instanceof Error && error.name === "BodyLimitError") return c.json({ error: "too_large" }, 413);
+  if (isRequestPrincipalError(error)) {
+    const mapped = mapRequestPrincipalError(error);
+    if (mapped.log) console.error("[store] Principal configuration error", error);
+    return c.json(mapped.body, mapped.status);
+  }
+  if (error instanceof StoreError) {
+    if (error.code === "unavailable" || error.code === "busy") console.warn("[store] request failed", error.code, error.internalCause instanceof Error ? error.internalCause.name : "");
+    return c.json({ error: error.code }, storeErrorStatus(error.code));
+  }
+  if (error instanceof GalleryError) {
+    const code = error.status === 404 ? "not_found" : error.status === 400 ? "invalid_request" : error.status === 403 ? "forbidden" : error.status === 409 ? "conflict" : "unavailable";
+    if (code === "unavailable") console.warn("[store] gallery failure", error.name);
+    return c.json({ error: code }, storeErrorStatus(code));
+  }
+  console.error("[store] Request failed", error instanceof Error ? error.name : "UnknownError");
+  return c.json({ error: "unavailable" }, 503);
+}
+
+export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): StoreRuntime {
+  const env = options.env ?? process.env;
+  const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
+  const gallery = options.gallery;
+  const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
+  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath });
+
+  const smallBody = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
+  const UuidSchema = z.uuid();
+
+  async function readBody(c: Context): Promise<unknown> {
+    try { return await c.req.json(); }
+    catch (error) {
+      if (error instanceof SyntaxError) throw new StoreError("invalid_request");
+      throw error;
+    }
+  }
+  const authorize = (c: Context): void => {
+    const principal = requireRequestPrincipal(c, { isLocalDevelopment: false });
+    // No dev fallback: only this home's owner identities may use its Store.
+    if (!owners.includes(principal.userId)) throw new StoreError("forbidden");
+  };
+
+  // swarm-stub: client.flags.get from WS-2. Lets hosts hide the Store entry when the gate is off.
+  app.get("/api/store/flags", c => {
+    try { authorize(c); return c.json({ enabled: isStoreEnabled(env) }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.use("/api/store/*", async (c, next) => {
+    if (!isStoreEnabled(env)) return c.json({ error: "unavailable" }, 503);
+    try { authorize(c); }
+    catch (error) { return mapStoreError(c, error); }
+    await next();
+  });
+
+  app.get("/api/store/catalog/home", async c => {
+    try { return c.json(await catalog.home()); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/catalog", async c => {
+    try {
+      const query = StoreCatalogQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.list(query.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/search", async c => {
+    try {
+      const query = StoreSearchQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.search(query.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/listings/:id/reviews", async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      const cursor = z.string().regex(/^o\d{1,4}$/).optional().safeParse(c.req.query("cursor"));
+      if (!id.success || !cursor.success) throw new StoreError("invalid_request");
+      if (!platform?.reviews) return c.json({ rating: { average: 0, count: 0 }, items: [], nextCursor: null });
+      return c.json(await platform.reviews(id.data, cursor.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.put("/api/store/listings/:id/rating", smallBody, async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      const body = StoreRatingSetSchema.safeParse(await readBody(c));
+      if (!id.success || !body.success) throw new StoreError("invalid_request");
+      if (!platform?.setRating) throw new StoreError("unavailable");
+      return c.json(await platform.setRating(id.data, body.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/listings/:id", async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      if (!id.success) throw new StoreError("invalid_request");
+      const { minMatrixVersion: _minimum, ...listing } = await catalog.listing(id.data);
+      return c.json(listing);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  const computer = options.computer ?? { name: env.MATRIX_HANDLE || "This computer", version: "unknown" };
+  const plans = createStoreInstallPlans({ computer });
+  let keyCache: { at: number; keys: Map<string, string> } | null = null;
+  const keyring = async () => {
+    if (keyCache && Date.now() - keyCache.at < 10 * 60_000) return keyCache.keys;
+    const keys = keyringFromEnv(env);
+    // Development pins the platform's ephemeral key; production trusts only bundled and configured keys.
+    if (env.NODE_ENV !== "production" && platform?.keys) for (const key of await platform.keys()) keys.set(key.id, key.publicKeyPem);
+    keyCache = { at: Date.now(), keys };
+    return keys;
+  };
+  // Restore interrupted app mutations before resuming job polling or accepting new installs.
+  const recovered = reconcileInterruptedInstalls(options.homePath).then(result => {
+    if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
+  }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
+  const reports = platform && (platform.recordInstall || platform.recordUninstall)
+    ? createStoreInstallReports(options.homePath, platform) : null;
+  const report = async (listingId: string, installed: boolean): Promise<void> => {
+    if (installed ? !platform?.recordInstall : !platform?.recordUninstall) return;
+    try { await reports?.enqueue(listingId, installed); }
+    catch (error) { console.warn("[store] could not queue install report", error instanceof StoreError ? error.code : "UnknownError"); }
+  };
+  const mutateApp = createStoreAppMutationGuard();
+  const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
+  const jobs = createStoreInstallJobs({
+    gallery,
+    homePath: options.homePath,
+    tables: options.appRegistry ?? null,
+    recovered, timing: options.installJobTiming, mutateApp,
+    canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId, signal) => platform.artifact!(listingId, signal), keyring, namespaceExists } } : {}),
+    onInstalled: job => report(job.listingId, true),
+  });
+  const ready = jobs.ready;
+  const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
+
+  app.post("/api/store/installs/plan", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      const listing = await catalog.listing(body.data.listingId);
+      return c.json(plans.create(listing, listing.minMatrixVersion ?? null));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installs", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const body = StoreInstallStartSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      const stored = plans.take(body.data.planId, body.data.planRevision);
+      await ready;
+      return c.json(await jobs.start(stored, body.data.skipped), 202);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => report(app.listingId, false), onRestored: app => report(app.listingId, true) });
+
+  app.get("/api/store/installed", async c => {
+    try { return c.json({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computer.name } }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.delete("/api/store/installed/:slug", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = StoreUninstallSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
+      return c.json(await mutateApp(slug.data, () => installed.uninstall(slug.data)));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null });
+  // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
+  // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
+  // it): only those actions are approved, so access that became new since then asks again.
+  const UpdateSchema = z.strictObject({
+    type: z.literal("update"), allowNewAccess: z.boolean(), version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).optional(),
+    newAccess: z.array(z.string().regex(/^[a-z0-9_-]{1,64}\.[a-z0-9_-]{1,64}$/)).max(128).optional(),
+  });
+  // Up to 128 approved actions do not fit the 4 KB default.
+  const updateBody = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
+
+  app.get("/api/store/updates", async c => {
+    try { return c.json({ items: await updates.list() }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installed/:slug/update", updateBody, async c => {
+    try {
+      requireInstallSwitch();
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = UpdateSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
+      return c.json(await mutateApp(slug.data, () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess)));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installed/:slug/restore", smallBody, async c => {
+    try {
+      const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
+      const body = StoreRestoreSchema.safeParse(await readBody(c));
+      if (!slug.success || !body.success) throw new StoreError("invalid_request");
+      await ready;
+      await mutateApp(slug.data, () => installed.restore(slug.data, body.data.trashPath, body.data.entryId));
+      return c.json({ slug: slug.data, restored: true });
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/installs/:jobId", async c => {
+    try {
+      const id = UuidSchema.safeParse(c.req.param("jobId"));
+      if (!id.success) throw new StoreError("invalid_request");
+      await ready;
+      const job = jobs.get(id.data);
+      if (!job) throw new StoreError("not_found");
+      return c.json(job);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  // Publishing routes ship in the publishing stack layer.
+
+  // Install staging a crash or restart left behind (a failed install removes its own).
+  const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
+  stagingSweeper.start();
+
+  return { catalog, gallery, jobs, ready, close: async () => { stagingSweeper.close(); try { await jobs.close(); } finally { await reports?.close(); } } };
+}
+
+export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

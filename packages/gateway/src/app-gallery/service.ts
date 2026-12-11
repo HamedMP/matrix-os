@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod/v4";
 import { AppGalleryCatalogSchema, type GalleryApp, type GalleryAppListing, type GalleryInstallResult } from "@matrix-os/contracts/app-gallery";
+// The Matrix Store creates these tables before it installs a starter, so both read one definition.
+import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import { createPrivateStage, DEFAULT_LIMITS, GalleryError, isFsError, pinDirectory, readLimited, readTemplate, type GalleryLimits } from "./filesystem.js";
 import type { PinnedDirectory } from "./pinned-directory.js";
@@ -30,7 +32,7 @@ function manifestFor(definition: GalleryApp) {
     category: definition.category, icon: `gallery-${definition.id}`, author: "Matrix OS", version: "1.0.0",
     runtime: "vite", runtimeVersion: "^24.0.0", database: "postgres", scope: "personal", listingTrust: "first_party",
     permissions: [], build: { command: "pnpm exec vite build", output: "dist" },
-    storage: { tables: { records: { columns: { payload: "jsonb", source_id: "text" } } } },
+    storage: { tables: GALLERY_APP_TABLES },
   });
 }
 function injectedFiles(files: Map<string, Buffer>, definition: GalleryApp, icon: Buffer): Map<string, Buffer> {

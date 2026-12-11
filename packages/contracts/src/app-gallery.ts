@@ -23,6 +23,8 @@ export const AppGalleryCatalogSchema = z.strictObject({ version: z.literal(1), a
 });
 export type GalleryApp = z.infer<typeof GalleryAppSchema>;
 export type GalleryField = z.infer<typeof GalleryFieldSchema>;
+/** The database tables every bundled starter's manifest declares (`storage.tables`). */
+export const GALLERY_APP_TABLES = { records: { columns: { payload: "jsonb", source_id: "text" } } };
 export interface GalleryConnection { service: string; account_label: string; account_email?: string | null; status: string }
 export interface GalleryAppListing extends GalleryApp { installed: boolean; launchPath?: string; installedName?: string }
 export interface GalleryInstallResult { status: "installed" | "already_installed"; slug: string; name: string; path: string }

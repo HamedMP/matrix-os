@@ -9,7 +9,9 @@ import { SiteAccessLinkCreateRequestSchema, SiteAccessLinksQuerySchema, SiteIdSc
 import { requireRequestPrincipal, isRequestPrincipalError } from '../request-principal.js';
 import { resolveAppBySlug } from '../app-runtime/app-index.js';
 import { BuildOrchestrator } from '../app-runtime/build-orchestrator.js';
-import { parseManifest, type AppManifest } from '../app-runtime/manifest-schema.js';
+import { withAppBuildLock } from '../app-runtime/build-lock.js';
+import { BuildError } from '../app-runtime/errors.js';
+import { parseManifest, requiresPrebuiltArtifacts, type AppManifest } from '../app-runtime/manifest-schema.js';
 import { collectSiteFiles, type SiteFile } from './bundle.js';
 import { SitePlatformError, type SitePlatformClient } from './platform-client.js';
 import { createPublicationDeadline } from './publish-deadline.js';
@@ -20,7 +22,7 @@ const MAX_PUBLISH_MANIFEST_BYTES=1024*1024;
 interface AppDirectoryBinding {path:string;dev:bigint;ino:bigint}
 function publicationInputs(manifest:AppManifest){
  return {slug:manifest.slug,runtime:manifest.runtime,runtimeVersion:manifest.runtimeVersion,
-  scope:manifest.scope,build:manifest.build,publishing:SitePublishingSchema.parse(manifest.publishing??{})};
+  scope:manifest.scope,build:manifest.build,prebuilt:requiresPrebuiltArtifacts(manifest),publishing:SitePublishingSchema.parse(manifest.publishing??{})};
 }
 async function sameAppDirectory(appDir:string,binding:AppDirectoryBinding):Promise<boolean>{
  if(await realpath(appDir)!==binding.path)return false;
@@ -86,7 +88,8 @@ export function createSiteRoutes(options:SiteRouteOptions):Hono {
    const [appsReal,appReal]=await Promise.all([realpath(join(options.homePath,'apps')),realpath(appDir)]);
    if(!appReal.startsWith(appsReal+sep))return c.json({error:'Site changed; reload and try again'},409);
    const info=await stat(appReal,{bigint:true}),binding={path:appReal,dev:info.dev,ino:info.ino};
-   if(manifest.runtime!=='vite'||manifest.scope!=='personal'||!manifest.build)return c.json({error:'App needs a public build'},400);
+   const prebuilt=requiresPrebuiltArtifacts(manifest);
+   if(manifest.scope!=='personal'||(prebuilt?manifest.runtime==='node':manifest.runtime!=='vite'||!manifest.build))return c.json({error:'App needs a public build'},400);
    const config=SitePublishingSchema.parse(manifest.publishing??{});
    if(config.forms.length&&!options.submissions)return c.json({error:'Site unavailable'},503);
    const {reviewedConfig,...metadata}=parsed.data as z.infer<typeof SitePublishRequestSchema>;
@@ -97,21 +100,25 @@ export function createSiteRoutes(options:SiteRouteOptions):Hono {
    // deadline. BuildOrchestrator applies the manifest timeout independently to
    // each install/build command within that overall budget.
    const buildDeadlineAt=deadline.deadlineAt;
-   const building=build.buildWithSnapshot<Snapshot>(manifest.slug,appDir,{deadlineAt:buildDeadlineAt},async()=>{
+   const capture=async():Promise<Snapshot>=>{
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
     let files:SiteFile[];
-    try{files=await collectSiteFiles(binding.path,manifest.build!.output);}
+    try{files=await collectSiteFiles(binding.path,prebuilt?'dist':manifest.build!.output);}
     catch(error){console.warn('[sites] Production artifact rejected',error instanceof Error?error.name:'UnknownError');return {ok:false,reason:'artifacts'};}
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
     deadline.check();
     return {ok:true,files};
-   });
+   };
+   const building=prebuilt
+    ? withAppBuildLock(appDir,async()=>({ok:true as const,snapshot:await capture()}),{deadlineAt:buildDeadlineAt})
+      .catch((error:unknown)=>{if(error instanceof BuildError)return {ok:false as const,error};throw error;})
+    : build.buildWithSnapshot(manifest.slug,appDir,{deadlineAt:buildDeadlineAt},capture);
    pendingBuild=building;
    const result=await deadline.wait(building);
-   if(!result.ok)return c.json({error:'App needs a public build'},400);
-   if(!result.snapshot.ok)return result.snapshot.reason==='changed'?c.json({error:'Site changed; reload and try again'},409):c.json({error:'App needs a public build'},400);
+   if(!result.ok)return c.json({error:'App needs a public build',...(result.error?.code==='prebuilt_required'?{code:'prebuilt_required'}:{})},400);
+   if(!result.snapshot.ok)return result.snapshot.reason==='changed'?c.json({error:'Site changed; reload and try again'},409):c.json({error:'App needs a public build',...(prebuilt?{code:'prebuilt_required'}:{})},400);
    // Captured bytes no longer depend on dist, so transport runs after ownership releases.
    deadline.check();
    return await call(c,'POST',{title:manifest.name,description:manifest.description??'',...metadata,config,files:result.snapshot.files},'',deadline.signal,deadline.deadlineAt);

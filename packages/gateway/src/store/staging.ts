@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
+import { resolveWithinHome } from "../path-security.js";
+import { z } from "zod/v4";
+import { StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
+
+/** Installs and updates staging at once on this computer; one more is `busy`. */
+export const STAGING_SLOTS = 4;
+/** Install staging nobody is writing for this long was left by a crash or a stopped gateway. */
+export const STAGING_MAX_AGE_MS = 60 * 60_000;
+const SWEEP_INTERVAL_MS = 10 * 60_000;
+const SWEEP_MAX_ENTRIES = 500;
+const JOB_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// Early update attempts used a millisecond timestamp instead of a UUID.
+const INSTALL_STAGE_NAME = new RegExp(`^(?:${JOB_UUID}|update-[a-z][a-z0-9-]{0,47}-(?:${JOB_UUID}|[0-9]{13}))$`);
+
+/**
+ * The staging folders an install or update is writing right now (absolute paths). Bounded by
+ * STAGING_SLOTS; an entry leaves when its install settles, so nothing here outlives its work.
+ */
+const activeStages = new Set<string>();
+
+/** Reserves a staging folder for a running install; call the returned function when it settles. */
+export function enterStage(stage: string): () => void {
+  if (activeStages.size >= STAGING_SLOTS) throw new StoreError("busy");
+  activeStages.add(stage);
+  return () => { activeStages.delete(stage); };
+}
+
+/** Small gateway state files. All IO uses pinned directories and one crash-recoverable temp name. */
+export function createStoreStateFile<T>(
+  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json", schema: z.ZodType<T>, maxBytes: number,
+) {
+  async function access<R>(create: boolean, operation: (directory: PinnedDirectory) => Promise<R>): Promise<R | undefined> {
+    const directories: PinnedDirectory[] = [];
+    try {
+      let directory = await pinDirectory(homePath);
+      directories.push(directory);
+      for (const component of ["data", "store-staging", ...(area ? [area] : [])]) {
+        directory = await (create ? directory.ensureChild(component) : directory.child(component));
+        directories.push(directory);
+      }
+      return await operation(directory);
+    } catch (error) {
+      if (!create && isFsError(error, "ENOENT")) return undefined;
+      throw error;
+    } finally {
+      for (const directory of directories.reverse()) await directory.close();
+    }
+  }
+
+  return {
+    read: () => access(false, async directory => schema.parse(JSON.parse((await directory.readFile(name, maxBytes)).toString("utf8")))),
+    async write(value: T): Promise<void> {
+      const serialized = JSON.stringify(value);
+      if (Buffer.byteLength(serialized) > maxBytes) throw new StoreError("busy");
+      await access(true, async directory => {
+        const path = join(directory.path, name);
+        const temporary = `${path}.tmp`;
+        const info = await lstat(temporary).catch((error: unknown) => {
+          if (isFsError(error, "ENOENT")) return null;
+          throw error;
+        });
+        if (info) {
+          if (!info.isFile() || info.nlink !== 1) throw new StoreError("unavailable");
+          await rm(temporary);
+        }
+        let written = false;
+        try {
+          await writeFile(temporary, serialized, { flag: "wx", mode: 0o600 });
+          await rename(temporary, path);
+          written = true;
+        } finally {
+          if (!written) await rm(temporary, { force: true });
+        }
+      });
+    },
+  };
+}
+
+/**
+ * What an install or update changes besides the app folder, saved before the first change so a
+ * gateway that stops before the publish can put it back at its next start
+ * (reconcileInterruptedInstalls). One file per app: data/store-staging/checkpoints/<slug>.json,
+ * written tmp + rename, removed after the publish or after a complete rollback.
+ */
+const CheckpointSchema = z.strictObject({
+  slug: StoreSlugSchema,
+  listingId: z.string().min(1).max(96),
+  startedAt: z.iso.datetime(),
+  /** An update: the previous app is moved to Trash before the new one is published. */
+  replacing: z.boolean(),
+  /** The app's grant entry and install record (the file's text) as they were; null: there was none. */
+  previousGrant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+  previousRecord: z.string().max(4 * 1024 * 1024).nullable(),
+  /** Where the previous app went, known only once the move returned. */
+  trash: z.strictObject({ trashPath: z.string().regex(/^\.trash\/[0-9a-f-]{36}$/), entryId: z.uuid() }).nullable(),
+});
+export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
+
+const MAX_CHECKPOINT_BYTES = 5 * 1024 * 1024;
+const MAX_CHECKPOINTS = 50;
+const CHECKPOINT_FILE = /^([a-z][a-z0-9-]{0,47})\.json$/;
+const CHECKPOINT_TMP = /^[a-z][a-z0-9-]{0,47}\.json\.[0-9a-f-]{36}\.tmp$/;
+const checkpointDir = (homePath: string) => join(homePath, "data/store-staging/checkpoints");
+
+export async function writeInstallCheckpoint(homePath: string, checkpoint: InstallCheckpoint): Promise<void> {
+  const dir = checkpointDir(homePath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${checkpoint.slug}.json`);
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  let renamed = false;
+  try {
+    await writeFile(tmp, JSON.stringify(checkpoint), { mode: 0o600, flag: "wx" });
+    await rename(tmp, path);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true });
+  }
+}
+
+export async function removeInstallCheckpoint(homePath: string, slug: string): Promise<void> {
+  await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
+}
+
+/**
+ * The checkpoints a stopped gateway left (at most 50). A file that is not a readable checkpoint
+ * (a symlink, oversized, not JSON, another shape) is reported with `checkpoint: null`. Temporary
+ * files a crash left behind are removed.
+ */
+export async function readInstallCheckpoints(homePath: string): Promise<{ slug: string; checkpoint: InstallCheckpoint | null }[]> {
+  const dir = checkpointDir(homePath);
+  let names: string[];
+  try { names = await readdir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  const found: { slug: string; checkpoint: InstallCheckpoint | null }[] = [];
+  for (const name of names.sort()) {
+    if (CHECKPOINT_TMP.test(name)) { await rm(join(dir, name), { force: true }); continue; }
+    const slug = CHECKPOINT_FILE.exec(name)?.[1];
+    if (!slug || found.length >= MAX_CHECKPOINTS) continue;
+    let checkpoint: InstallCheckpoint | null = null;
+    try {
+      const info = await lstat(join(dir, name));
+      if (info.isFile() && info.size <= MAX_CHECKPOINT_BYTES) {
+        const parsed = CheckpointSchema.safeParse(JSON.parse(await readFile(join(dir, name), "utf8")));
+        if (parsed.success && parsed.data.slug === slug) checkpoint = parsed.data;
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") continue;
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    found.push({ slug, checkpoint });
+  }
+  return found;
+}
+
+/**
+ * Removes abandoned install staging: folders under data/store-staging/installs that no running
+ * install owns and that were last written more than an hour ago. A failed install removes its own
+ * staging; this covers a crash or a restart in the middle of one.
+ * - Only `installs` is swept. Drafts (data/store-staging/drafts) belong to the drafts module and
+ *   are never removed by age; install checkpoints are removed by the reconcile at start.
+ * - Symlink-safe: every entry is lstat-ed. A symlink is neither followed nor removed, a staging
+ *   root that is not a real folder is not swept at all, and removal never follows a link inside.
+ * - Bounded: at most 500 entries a run. The timer is unref'd and cleared by close().
+ */
+export function createStoreStagingSweeper(options: { homePath: string; intervalMs?: number; maxAgeMs?: number; now?: () => number }) {
+  const root = resolveWithinHome(options.homePath, "data/store-staging/installs")!;
+  const now = options.now ?? Date.now;
+  const maxAgeMs = options.maxAgeMs ?? STAGING_MAX_AGE_MS;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let running: Promise<number> | null = null;
+  let closed = false;
+
+  async function sweep(): Promise<number> {
+    if (closed || process.platform !== "linux") return 0;
+    let directory: PinnedDirectory;
+    try { directory = await pinDirectory(root); }
+    catch (error) {
+      if (isFsError(error, "ENOENT") || isFsError(error, "ELOOP") || isFsError(error, "ENOTDIR")) return 0;
+      throw error;
+    }
+    try {
+      let removed = 0;
+      let seen = 0;
+      for await (const entry of await directory.entries()) {
+        if (closed || (seen += 1) > SWEEP_MAX_ENTRIES) break;
+        if (!INSTALL_STAGE_NAME.test(entry.name) || activeStages.has(join(root, entry.name))) continue;
+        const path = join(directory.path, entry.name);
+        let info;
+        try { info = await lstat(path); }
+        catch (error) { if (isFsError(error, "ENOENT")) continue; throw error; }
+        if (!info.isDirectory() || now() - info.mtimeMs < maxAgeMs) continue;
+        if (closed || activeStages.has(join(root, entry.name))) continue;
+        await rm(path, { recursive: true, force: true });
+        removed += 1;
+      }
+      return removed;
+    } finally { await directory.close(); }
+  }
+
+  /** One sweep at a time: a run that is still going is the run a second caller gets. */
+  function sweepOnce(): Promise<number> {
+    running ??= sweep().finally(() => { running = null; });
+    return running;
+  }
+
+  return {
+    sweepOnce,
+    start(): void {
+      if (closed || timer) return;
+      timer = setInterval(() => {
+        sweepOnce().catch((error: unknown) => console.warn("[store] staging sweep failed", error instanceof Error ? error.name : "UnknownError"));
+      }, options.intervalMs ?? SWEEP_INTERVAL_MS);
+      timer.unref();
+    },
+    close(): void {
+      closed = true;
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}
+
+export type StoreStagingSweeper = ReturnType<typeof createStoreStagingSweeper>;
