@@ -8,12 +8,13 @@ import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import {
   createSessionUiConfigSource, useUiConfig, ContextMenu, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
-  ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioSidebar, Titlebar,
+  ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioProjectPageContext, StudioProjectPageSurface, studioProjectPageRef, StudioSidebar, TabBar, Titlebar, type SidebarScope, type TabView,
   useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
+import { projectFocusedPane, useNativeProjectIngress } from "../studio/use-native-project-ingress";
 import { useStudioDeviceId } from "../studio/use-studio-device-id";
 import { invoke } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
@@ -102,7 +103,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const nativeProjects = useNativeStudioProjects(deviceId);
   const observe = useFirstRun((s) => s.observe);
   const checklistFacts = useFirstRun((s) => s.state.facts);
-  const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
+  const { openIds, activeId, closeTab } = terminalTabs;
+  const [projectTab, setProjectTab] = useState<{ id: string; title: string; ref: NonNullable<ReturnType<typeof studioProjectPageRef>> } | null>(null);
+  const [projectActive, setProjectActive] = useState(false);
+  const openTerminal = (id: string) => { setProjectActive(false); terminalTabs.openTerminal(id); };
+  const setActiveId = (id: string) => { setProjectActive(false); terminalTabs.setActiveId(id); };
   const trees = useStudioPaneTrees((state) => state.trees);
   const mountId = useId();
   const signedOutPaneTabId = (id: string) => `signed-out:${mountId}:${id}`;
@@ -171,8 +176,23 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       computer: computer ? { name: computer.label, kind: computer.kind, connection: computer.connection } : undefined,
     };
   };
+  const closeProject = () => { setProjectActive(false); setProjectTab(null); };
+  const openProject = ({ projectId, title }: { projectId: string; title: string }) => {
+    const ref = studioProjectPageRef(projectId);
+    if (!ref) return false;
+    setProjectTab({ id: `project:${projectId}`, title, ref });
+    setProjectActive(true);
+    return true;
+  };
+  const projectForScope = (scope: SidebarScope) => scope.kind === "project" && scope.computerId === "local"
+    ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined;
+  const nativeProject = useNativeProjectIngress({ deviceId, computerName: computers[0]?.label ?? "This computer",
+    localScope: activeScope.kind === "computer" && activeScope.id === "local" ? activeScope.id : undefined,
+    foreground: projectActive ? projectTab?.id ?? null : activeId,
+    readFocusedPane: () => !projectActive && activeId ? projectFocusedPane(signedOutPaneTabId(activeId)) : null,
+    openProject, onAcceptedHome: nativeProjects.onAcceptedHome });
   const closeConfirmId = `signed-out-end:${mountId}`;
-  const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe);
+  const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe, projectActive ? closeProject : undefined);
   const endRow = (address: string) => {
     const name = localSessionName(address);
     const owner = openIds.find((id) => {
@@ -187,8 +207,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     return { key: sessionName, name: pane.title, agent: pane.agent ?? undefined, status: pane.status === "working" ? "working" : undefined,
       machine: { id: nativeComputerId(nativeAddress(sessionName)), name: pane.computer.name, remote: pane.computer.kind === "ssh" } };
   };
-  const wantsLook = showTerminalLooks && lookTerminalId !== null && activeId === lookTerminalId && firstLook.selection === null;
-  const wantsAgentPrompt = !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const wantsLook = !projectActive && showTerminalLooks && lookTerminalId !== null && activeId === lookTerminalId && firstLook.selection === null;
+  const wantsAgentPrompt = !projectActive && !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
   const firstAgents = useFirstAgents(wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
@@ -287,18 +307,36 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
               }] }]}><div style={{ display: "contents" }}>{element}</div></ContextMenu>
             ) : element}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
+            onOpenScope={(scope) => { const project = projectForScope(scope); if (project) openProject({ projectId: project.projectId, title: project.name }); }}
+            canOpenScope={(scope) => Boolean(projectForScope(scope))}
+            onAddProject={nativeProject.pick}
             onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => newTerminalInComputer(activeSelection)} onNewInComputer={newTerminalInComputer}
           />
         )}
         main={(
           <>
-            <TerminalTabBar tabs={paneTabs} space={space} selectedKey={activeTab?.key ?? null}
+            {projectTab ? <TabBar tabs={[
+              ...tabs.map((tab): TabView => {
+                const pane = describe(tab.key);
+                return { id: tab.id, title: tab.title, kind: "terminal", agent: pane.agent,
+                  computer: pane.computer ?? { name: computers[0]!.label, kind: "local", connection: "connected" } };
+              }),
+              { id: projectTab.id, title: projectTab.title, kind: "project", computer: { name: computers[0]!.label, kind: "local", connection: "connected" } },
+            ]} activeId={projectActive ? projectTab.id : activeId}
+              onActivate={(id) => { if (id === projectTab.id) setProjectActive(true); else setActiveId(id); }}
+              onClose={(id) => { if (id === projectTab.id) closeProject(); else closeTab(id); }}
+              onNew={() => newTerminalInComputer(activeSelection)} /> : <TerminalTabBar tabs={paneTabs} space={space} selectedKey={activeTab?.key ?? null}
               row={tabRow} icon={(row) => <HerdrAgentMark agent={row?.agent} decorative />}
               onSelect={(key) => { const tab = paneTabs.find((item) => item.key === key); if (tab) setActiveId(tab.id); }} onClose={closeTab}
-              onNew={tabs.length ? () => newTerminalInComputer(activeSelection) : undefined} />
+              onNew={tabs.length ? () => newTerminalInComputer(activeSelection) : undefined} />}
             <div className="st-tab-panels">
               <EndTerminalConfirm tabId={closeConfirmId} />
-              {tabs.length === 0 ? (
+              {projectTab ? <div className="st-tab-panel" role="tabpanel" aria-label={projectTab.title} hidden={!projectActive}>
+                <StudioProjectPageContext.Provider value={nativeProject.host}>
+                  <StudioProjectPageSurface tabId={projectTab.id} tabRef={projectTab.ref} active={projectActive} />
+                </StudioProjectPageContext.Provider>
+              </div> : null}
+              {tabs.length === 0 && !projectActive ? (
                 <div className="st-empty-with-checklist">
                 <EmptyState
                   icon={Terminal}
@@ -312,12 +350,12 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
                   <SetupChecklist facts={checklistFacts.filter((fact) => fact !== "signed-in")} />
                 </div>
               ) : tabs.map((tab) => (
-                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-label={tab.title} hidden={tab.id !== activeId}
+                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-label={tab.title} hidden={projectActive || tab.id !== activeId}
                   inert={wantsLook || undefined} style={wantsLook ? { visibility: "hidden" } : undefined}>
                   <StudioPaneActionsContext.Provider value={{ title: tab.title, hideTab: () => closeTab(tab.id), endPane: (name) => endTerminal(name, tab.id) }}>
                     <StudioPaneDescribeContext.Provider value={describe}>
                       <StudioTerminalPanes tabId={signedOutPaneTabId(tab.id)} sessionName={localSessionName(tab.id)}
-                        active={tab.id === activeId} ownAttachment followAppTheme acceptsFocus={!wantsLook} paneTheme={firstLook.theme} snapshotKeyFor={nativeAddress} />
+                        active={!projectActive && tab.id === activeId} ownAttachment followAppTheme acceptsFocus={!wantsLook} paneTheme={firstLook.theme} snapshotKeyFor={nativeAddress} />
                     </StudioPaneDescribeContext.Provider>
                   </StudioPaneActionsContext.Provider>
                 </div>

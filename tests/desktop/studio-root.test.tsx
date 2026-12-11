@@ -15,7 +15,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, isStudioQueuePageRef, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, isStudioQueuePageRef, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface, studioProjectPageId, StudioProjectPageSurface } = await import("@matrix-os/ui/studio");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
@@ -32,6 +32,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
+    if (tab.studioRef && studioProjectPageId(tab.studioRef)) return <StudioProjectPageSurface tabId="fixture" tabRef={tab.studioRef} active={active} />;
     // The real shared-item surface (spec 2789 §19), so the host's StudioSharedContext is exercised.
     if (tab.studioRef && isStudioSharedRef(tab.studioRef)) return <StudioSharedSurface tabRef={tab.studioRef} />;
     // The real status queue page (97.6), so the host's StudioInboxContext reaches it.
@@ -153,6 +154,136 @@ describe("Electron Studio root", () => {
     } finally {
       cleanup();
       useConnection.setState({ status: previousStatus });
+      operator.mockImplementation(before);
+    }
+  });
+
+  it("opens a picked local Project before recording Home and refreshing its sidebar", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: "local" };
+    const path = "/home/fixture/projects/picked";
+    let home = false;
+    const firstPicker = Promise.withResolvers<{ status: "selected"; path: string }>();
+    let delayPicker = true;
+    const requests: string[] = [];
+    operator.mockImplementation(async (method, args) => {
+      switch (method) {
+        case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
+        case "local-terminal:machines": return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+        case "studio:pick-local-project-folder":
+          requests.push("pick");
+          return delayPicker ? firstPicker.promise as never : { status: "selected", path: "projects/picked" } as never;
+        case "studio:project-checkout-resolve":
+          expect(args).toEqual({ computerId: "local", path: "projects/picked" });
+          return { status: "ok", result: { ...ref, path } } as never;
+        case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: "Picked repository", homeComputerId: home ? "local" : null, homeState: home ? "ready" : "unset",
+          checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+          targets: [{ computerId: "local", state: { status: "ready", checkouts: [ref] } }],
+        } } as never;
+        case "studio:project-checkout-opened":
+          expect(args).toEqual(ref);
+          expect(useTabs.getState().tabs.find((item) => item.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ path: "__project__", instance: ref.projectId });
+          requests.push("accepted");
+          home = true;
+          return { status: "ok", result: { projectId: ref.projectId, homeComputerId: "local" } } as never;
+        case "studio:project-checkout-list":
+          requests.push(home ? "refresh" : "initial");
+          return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: "Picked repository", homeComputerId: "local" }] : [] } } as never;
+        default: return before(method, args);
+      }
+    });
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = sidebarScopes();
+      const projects = within(scopes.getByRole("region", { name: "Projects" }));
+      const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
+      expect(picker).toBeDisabled();
+      fireEvent.click(await scopes.findByRole("button", { name: "ci", exact: true }));
+      expect(picker).toBeDisabled();
+      expect(requests).toEqual(["initial"]);
+      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      expect(picker).toBeEnabled();
+      fireEvent.click(picker);
+      fireEvent.click(scopes.getByRole("button", { name: "ci", exact: true }));
+      await act(async () => { firstPicker.resolve({ status: "selected", path: "projects/picked" }); });
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
+      expect(requests).toEqual(["initial", "pick"]);
+      delayPicker = false;
+      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      fireEvent.click(picker);
+      expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
+      expect(await screen.findByText("Home: This computer")).toBeVisible();
+      expect(await projects.findByRole("button", { name: "Picked repository", exact: true })).toBeVisible();
+      expect(requests).toEqual(["initial", "pick", "pick", "accepted", "refresh"]);
+    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
+  });
+
+  it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
+    const { useStudioMainTerminal } = await import("@desktop/renderer/src/features/studio/studio-main-terminal");
+    const { useStudioPaneTrees } = await import("@desktop/renderer/src/stores/studio/studio-pane-trees");
+    const { singlePaneTab, splitPane } = await import("@matrix-os/ui/terminal-pane-tree");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previousConnection = useConnection.getState();
+    const previousMain = useStudioMainTerminal.getState();
+    const previousTrees = useStudioPaneTrees.getState();
+    const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    const checkout = { projectId: "proj_delayed", checkoutId: "checkout_delayed", computerId: "local" };
+    const path = "/home/fixture/projects/delayed";
+    const read = Promise.withResolvers<unknown>();
+    const terminals = ["First agent", "Second agent"].map((title, index) => ({ id: `t${71 + index}`, title, terminalName: title,
+      status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false, foreground: { name: "codex" } }));
+    operator.mockImplementation(async (method, args) => {
+      switch (method) {
+        case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
+        case "local-terminal:watch": return { status: "ready", terminals } as never;
+        case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } } as never;
+        case "studio:pick-local-project-folder": return { status: "selected", path: "projects/delayed" } as never;
+        case "studio:project-checkout-resolve": return { status: "ok", result: { ...checkout, path } } as never;
+        case "studio:project-checkout-read": return read.promise as never;
+        default: return before(method, args);
+      }
+    });
+    const anchor = useTabs.getState().openTab({ kind: "terminal", title: "First agent", sessionName: "local:t71" });
+    const initial = singlePaneTab("local:t71", () => crypto.randomUUID());
+    const split = splitPane(initial, initial.focus, "right", "local:t72", () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(anchor, { origin: "local:t71", tab: split });
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = sidebarScopes();
+      fireEvent.click(await scopes.findByRole("button", { name: "This computer", exact: true }));
+      await screen.findByRole("treeitem", { name: /^Second agent/ });
+      const next = () => fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: true });
+      next();
+      const initialView = useStudioMainTerminal.getState().selection;
+      expect(initialView?.rowKey).toBe("t:local:t72");
+      const projects = within(scopes.getByRole("region", { name: "Projects" }));
+      fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
+      await waitFor(() => expect(operator).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: checkout.projectId }));
+      next();
+      const newer = useStudioMainTerminal.getState().selection;
+      expect(newer?.rowKey).toBe("t:local:t71");
+      expect(newer?.tab.id).toBe(initialView?.tab.id);
+      expect(useTabs.getState().activeTabId).toBe(anchor);
+      await act(async () => { read.resolve({ status: "ok", result: { projectId: checkout.projectId, name: "Late Project", homeComputerId: null, homeState: "unset",
+        checkouts: [{ ...checkout, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+        targets: [{ computerId: "local", state: { status: "ready", checkouts: [checkout] } }],
+      } }); });
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-opened", checkout);
+      expect(screen.queryByRole("heading", { name: "Late Project" })).toBeNull();
+      expect(useStudioMainTerminal.getState().selection).toBe(newer);
+    } finally {
+      view.unmount();
+      useConnection.setState(previousConnection);
+      useStudioMainTerminal.setState(previousMain);
+      useStudioPaneTrees.setState(previousTrees);
+      platform.mockRestore();
       operator.mockImplementation(before);
     }
   });

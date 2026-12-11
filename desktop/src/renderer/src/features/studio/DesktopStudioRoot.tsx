@@ -14,7 +14,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
-  sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  sidebarSelectedFolderKey, studioScopeOpener, StudioProjectPageContext, studioProjectPageRef, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, scopePageToken, studioScopeToken, STUDIO_SPACE_PAGE_PATH,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
@@ -51,6 +51,7 @@ import { presenceBadge, presenceStale, terminalPresence } from "./terminal-prese
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { projectFocusedPane, useNativeProjectIngress } from "./use-native-project-ingress";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
@@ -99,6 +100,14 @@ const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getS
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 /** Shows the tab an open just made active (scope and folder pages open through the bound host). */
 const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+function readProjectForeground() {
+  const id = useTabs.getState().activeTabId;
+  return activeStudioMainTerminal(useStudioMainTerminal.getState().selection, id) ?? id;
+}
+function readProjectFocusedPane() {
+  const foreground = readProjectForeground();
+  return projectFocusedPane(typeof foreground === "string" ? foreground : foreground?.tab.id);
+}
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
 const desktopRailClient = (): RailSdkClient | null => {
   const api = useConnection.getState().api;
@@ -602,7 +611,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
     && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const openScope = useCallback((scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); }, [scopeOpener]);
+  const openNativeProject = useCallback(({ projectId, title }: { projectId: string; title: string }) => {
+    const ref = studioProjectPageRef(projectId);
+    if (!ref) return false;
+    const id = useTabs.getState().openTab({ kind: "studio", title, studioRef: ref });
+    activateStudioTab(id);
+    return useTabs.getState().activeTabId === id;
+  }, []);
+  const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
+    localScope: sidebarScope.kind === "computer" && sidebarScope.id === STUDIO_LOCAL_COMPUTER_ID ? sidebarScope.id : undefined,
+    foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
+    onAcceptedHome: nativeProjects.onAcceptedHome });
+  const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID
+    ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined, [nativeProjects.projects]);
+  const openScope = useCallback((scope: SidebarScope) => {
+    const project = nativeProjectFor(scope);
+    if (project) openNativeProject({ projectId: project.projectId, title: project.name });
+    else { scopeOpener.open(scope); showActiveTab(); }
+  }, [scopeOpener, nativeProjectFor, openNativeProject]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
@@ -691,6 +717,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioInboxContext.Provider value={inboxHost}>
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
+      <StudioProjectPageContext.Provider value={nativeProject.host}>
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
       <StudioHostedTerminalFactsContext.Provider value={{ titleOf: displayNameOf, presenceOf }}>
       <InStudioPaneContext.Provider value>
@@ -758,6 +785,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       </InStudioPaneContext.Provider>
       </StudioHostedTerminalFactsContext.Provider>
       </DesktopStudioSharedProvider>
+      </StudioProjectPageContext.Provider>
       </StudioScopePageContext.Provider>
       </StudioFolderPageContext.Provider>
       </StudioInboxContext.Provider>
@@ -832,11 +860,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
+            onAddProject={nativeProject.pick}
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
-            onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
+            onOpenScope={openScope} canOpenScope={(scope) => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
           />
         )}
         main={main}

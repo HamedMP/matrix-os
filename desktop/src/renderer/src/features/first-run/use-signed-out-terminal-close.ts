@@ -15,6 +15,7 @@ export function useSignedOutTerminalClose(
   paneTabId: (id: string) => string,
   facts: ReadonlyMap<string, LocalTerminalFact>,
   describe: (sessionName: string) => StudioPaneDescription,
+  closeForegroundProject?: () => void,
 ) {
   const scope = useRef<{ facts: ReadonlyMap<string, LocalTerminalFact>; openIds: readonly string[] } | null>(null);
   useLayoutEffect(() => { scope.current = { facts, openIds: tabs.openIds }; });
@@ -78,6 +79,10 @@ export function useSignedOutTerminalClose(
   };
 
   const handleShortcut = useEffectEvent((id: string) => {
+    if (closeForegroundProject) {
+      if (id === "tabs.close") closeForegroundProject();
+      return;
+    }
     if (!tabs.activeId || (id !== "tabs.close" && id !== "terminal.end")) return;
     const saved = useStudioPaneTrees.getState().trees[paneTabId(tabs.activeId)]?.tab;
     const name = saved ? leaves(saved.root).find((pane) => pane.id === saved.focus)?.terminal : `${LOCAL_TERMINAL_SESSION_PREFIX}${tabs.activeId}`;

@@ -26,6 +26,14 @@ export const OPEN_FOLDER_DEEP_LINK_INVOKE = {
     request: z.strictObject({}),
     response: z.strictObject({ link: OpenFolderDeepLinkSchema.nullable() }),
   },
+  "studio:pick-local-project-folder": {
+    request: z.strictObject({}),
+    response: z.discriminatedUnion("status", [
+      z.strictObject({ status: z.literal("selected"), path: z.string().refine(isHomeRelativeFolderPath) }),
+      z.strictObject({ status: z.literal("cancelled") }),
+      z.strictObject({ status: z.literal("unavailable") }),
+    ]),
+  },
   "deeplink:resolve-open-folder": {
     request: z.strictObject({ path: AbsoluteFolderPath }),
     response: z.strictObject({ path: z.string().refine(isHomeRelativeFolderPath).nullable() }),

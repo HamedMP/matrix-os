@@ -14,6 +14,8 @@ export * from "./primitives/PageTab.js";
 export * from "./primitives/AgentMark.js";
 export * from "./primitives/MachineChip.js";
 export * from "./primitives/ComputerMark.js";
+export * from "./project-page/project-page-host.js";
+export { StudioProjectPageSurface } from "./project-page/StudioProjectPage.js";
 export * from "./primitives/StatusItem.js";
 export * from "./primitives/WorkSteps.js";
 export * from "./primitives/SidebarSearch.js";

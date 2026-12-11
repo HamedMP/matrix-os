@@ -902,6 +902,12 @@ if (!gotLock) {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.openFolders.take(),
         home: () => app.getPath("home"),
+        chooseFolder: async () => {
+          const win = mainWindow;
+          if (!win || win.isDestroyed()) throw new Error("Folder picker is unavailable");
+          const picked = await dialog.showOpenDialog(win, { title: "Open folder", properties: ["openDirectory"] });
+          return picked.canceled ? null : picked.filePaths[0] ?? null;
+        },
       });
       registerDesktopNotificationIpc(ipcMain, {
         isMainWindowSender: event => senderRole(windowSenders, event) === "main",
