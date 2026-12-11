@@ -14,3 +14,4 @@ export * from "#studio/ui-config";
 export * from "#studio/attention";
 export * from "#studio/spaces";
 export * from "#studio/project-checkouts";
+export * from "#studio/folder-listing";
