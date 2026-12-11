@@ -67,6 +67,80 @@ export interface AgentApprovalsTable {
   applied_at: Timestamp | null;
 }
 
+export interface AgentNodesTable {
+  id: string;
+  owner_id: string;
+  computer_id: string | null;
+  workspace_id: string;
+  tab_id: string;
+  incarnation: string;
+  parent_node_id: string | null;
+  space_id: string | null;
+  name: string;
+  labels: ColumnType<unknown, string, string>;
+  harness: string | null;
+  template: string | null;
+  placement: string;
+  focus: boolean;
+  pin_side: boolean;
+  lifetime: string;
+  keep: boolean;
+  state: string;
+  exit_code: number | null;
+  created_by: string;
+  depth: number;
+  agent_status: ColumnType<string | null, string | null | undefined, string | null>;
+  status_message: ColumnType<string | null, string | null | undefined, string | null>;
+  display_name: string | null;
+  pinned: boolean;
+  archived_at: Timestamp | null;
+  deleted_at: Timestamp | null;
+  revision: number;
+  last_progress_at: Timestamp;
+  created_at: Timestamp;
+  finished_at: Timestamp | null;
+}
+
+export interface AgentSpacesTable {
+  id: string;
+  owner_id: string;
+  name: string;
+  project_id: string | null;
+  revision: number;
+  archived_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface AgentSpawnRequestsTable {
+  owner_id: string;
+  client_request_id: string;
+  node_id: string | null;
+  created_at: Timestamp;
+}
+
+export interface AgentRemoteChildrenTable {
+  owner_id: string;
+  parent_node_id: string;
+  child_computer_id: string;
+  child_node_id: string;
+  created_at: Timestamp;
+}
+
+export interface AgentSpaceNotesTable {
+  id: string;
+  owner_id: string;
+  scope: string;
+  author: string;
+  text: string;
+  created_at: Timestamp;
+}
+
+export interface AgentNoteScopesTable {
+  owner_id: string;
+  scope: string;
+  evicted: number;
+}
+
 interface AgentsSchemaMigrationsTable {
   version: number;
   name: string;
@@ -77,6 +151,12 @@ export interface AgentsDatabase {
   agent_events: AgentEventsTable;
   agent_inbox_items: AgentInboxItemsTable;
   agent_approvals: AgentApprovalsTable;
+  agent_nodes: AgentNodesTable;
+  agent_spaces: AgentSpacesTable;
+  agent_spawn_requests: AgentSpawnRequestsTable;
+  agent_remote_children: AgentRemoteChildrenTable;
+  agent_space_notes: AgentSpaceNotesTable;
+  agent_note_scopes: AgentNoteScopesTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -161,10 +241,92 @@ async function createApprovals(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_approvals_pending ON agent_approvals(owner_id, hold_until) WHERE state = 'pending'`.execute(trx);
 }
 
+async function createNodes(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_spaces (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
+    project_id text CHECK (char_length(project_id) <= 64),
+    revision integer NOT NULL CHECK (revision >= 1),
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_nodes (
+    id text PRIMARY KEY CHECK (char_length(id) <= 400),
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    computer_id text CHECK (char_length(computer_id) <= 64),
+    workspace_id text NOT NULL CHECK (char_length(workspace_id) <= 128),
+    tab_id text NOT NULL CHECK (char_length(tab_id) <= 128),
+    incarnation text NOT NULL CHECK (char_length(incarnation) <= 64),
+    parent_node_id text CHECK (char_length(parent_node_id) <= 400),
+    space_id uuid REFERENCES agent_spaces(id) ON DELETE SET NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
+    labels jsonb NOT NULL,
+    harness text CHECK (char_length(harness) <= 32),
+    template text CHECK (char_length(template) <= 64),
+    placement text NOT NULL CHECK (placement IN ('split_right','split_below','tab','space','computer')),
+    focus boolean NOT NULL,
+    pin_side boolean NOT NULL,
+    lifetime text NOT NULL CHECK (lifetime IN ('outlive','end_with_parent')),
+    keep boolean NOT NULL,
+    state text NOT NULL CHECK (state IN ('starting','live','finished','removed','failed')),
+    exit_code integer,
+    created_by text NOT NULL CHECK (created_by IN ('user','agent')),
+    depth integer NOT NULL CHECK (depth BETWEEN 0 AND 4),
+    display_name text CHECK (char_length(display_name) <= 64),
+    pinned boolean NOT NULL DEFAULT false,
+    archived_at timestamptz,
+    deleted_at timestamptz,
+    revision integer NOT NULL CHECK (revision >= 1),
+    last_progress_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    UNIQUE (owner_id, workspace_id, tab_id, incarnation)
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_nodes_parent ON agent_nodes(owner_id, parent_node_id) WHERE deleted_at IS NULL`.execute(trx);
+  await sql`CREATE INDEX agent_nodes_tab ON agent_nodes(owner_id, workspace_id, tab_id) WHERE deleted_at IS NULL`.execute(trx);
+  await sql`CREATE TABLE agent_spawn_requests (
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    node_id text CHECK (char_length(node_id) <= 400),
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (owner_id, client_request_id)
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_remote_children (
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    parent_node_id text NOT NULL CHECK (char_length(parent_node_id) <= 400),
+    child_computer_id text NOT NULL CHECK (char_length(child_computer_id) <= 64),
+    child_node_id text NOT NULL CHECK (char_length(child_node_id) <= 400),
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (owner_id, parent_node_id, child_computer_id, child_node_id)
+  )`.execute(trx);
+}
+
+async function createNotes(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_space_notes (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    scope text NOT NULL CHECK (char_length(scope) <= 420),
+    author text NOT NULL CHECK (char_length(author) BETWEEN 1 AND 80),
+    text text NOT NULL CHECK (octet_length(text) BETWEEN 1 AND 2048),
+    created_at timestamptz NOT NULL
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_space_notes_scope ON agent_space_notes(owner_id, scope, created_at, id)`.execute(trx);
+  await sql`CREATE TABLE agent_note_scopes (
+    owner_id text NOT NULL, scope text NOT NULL CHECK (char_length(scope) <= 420),
+    evicted integer NOT NULL CHECK (evicted >= 0), PRIMARY KEY (owner_id, scope)
+  )`.execute(trx);
+  // Live status on each node (LIV-1): what the child card and the watchdog read.
+  await sql`ALTER TABLE agent_nodes ADD COLUMN agent_status text CHECK (char_length(agent_status) <= 16),
+    ADD COLUMN status_message text CHECK (char_length(status_message) <= 180)`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
   { version: 2, name: "approvals", up: createApprovals },
+  { version: 3, name: "nodes_and_spaces", up: createNodes },
+  { version: 4, name: "notes_and_node_status", up: createNotes },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

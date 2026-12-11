@@ -59,3 +59,41 @@ describe("terminal status inbox source", () => {
     hub.shutdown();
   });
 });
+
+// Fault detected: a blocked Claude tab with a structured approval shows two Activity items
+// (the terminal's "blocked" and the approval), so the person answers twice or misses one.
+describe("terminal status vs structured approvals: one item per blocked tab", () => {
+  it("an approval replaces the tab's blocked item, and blocked updates do not bring it back", async () => {
+    const { createApprovalsService } = await import("../../../packages/gateway/src/agents/approvals-service.js");
+    const fixture = await createAgentsTestDb();
+    try {
+      await bootstrapAgentsDatabase(fixture.db);
+      const inbox = createInboxService({ db: fixture.db });
+      const approvals = createApprovalsService({ db: fixture.db, inbox, computerId: "main" });
+      const fake = fakeRuntime();
+      fake.tabs.set("t1", { status: "running", name: "fix-ci" });
+      fake.statuses.set("t1", { status: "blocked", message: "Bash: git push" });
+      const hub = createTerminalEventHub({ runtime: fake.runtime as never, status: { list: async () => new Map((await fake.runtime.listAgentStatuses()).map((entry) => [`w1:${entry.ref.tabId}`, entry])) } as never, pollMs: 10_000 });
+      const source = createTerminalStatusInboxSource({ hub, inbox, ownerId: OWNER, computerId: "main", hasOpenApproval: (ref) => approvals.hasOpenItemForTab(OWNER, ref) });
+      source.start();
+      await hub.tick();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect((await inbox.list(OWNER, { filter: "all", limit: 50 })).items.map((item) => item.source)).toEqual(["terminal"]);
+
+      await approvals.register(OWNER, { workspaceId: "w1", tabId: "t1", title: "fix-ci" }, {
+        caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude", requestId: "req-1", sessionGeneration: "gen-1",
+        actionSummary: "Bash: git push", actionDigest: "a".repeat(64),
+      });
+      expect((await inbox.list(OWNER, { filter: "all", limit: 50 })).items.map((item) => item.source)).toEqual(["approval"]);
+
+      fake.statuses.set("t1", { status: "blocked", message: "Bash: git push --force" });
+      await hub.tick();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect((await inbox.list(OWNER, { filter: "all", limit: 50 })).items.map((item) => item.source)).toEqual(["approval"]);
+      await source.close();
+      approvals.close();
+    } finally {
+      await fixture.close();
+    }
+  });
+});

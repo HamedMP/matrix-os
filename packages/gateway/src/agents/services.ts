@@ -4,6 +4,11 @@ import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
 import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
 import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
+import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
+import { createNodesService, type NodesService } from "./nodes-service.js";
+import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
+import { AgentsError } from "./errors.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";
@@ -17,6 +22,9 @@ export interface AgentOrchestrationServices {
   approvals: ApprovalsService;
   /** For WS-13 C5, WS-14 B4, WS-17 B1: the one way to decide an approval. */
   approvalDecisions: ApprovalDecisionPort;
+  spawn: SpawnService;
+  nodes: NodesService;
+  sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -32,6 +40,13 @@ export async function createAgentOrchestrationServices(options: {
   ownerId: string;
   computerId: string | null;
   terminalEvents?: TerminalEventHub;
+  /** Starts agents in terminal tabs (terminal-agent `agents.run`); spawning is unavailable without it. */
+  runner?: SpawnRunner;
+  homePath?: string;
+  /** Terminal verbs for send/stop/interrupt (terminal-agent verbs and agents). */
+  sendText?: (ref: TabRef, text: string) => Promise<void>;
+  terminate?: (ref: TabRef) => Promise<void>;
+  interrupt?: (ref: TabRef) => Promise<void>;
   /** Extra sources injected at startup (never imported). */
   inboxSources?: ReadonlyArray<(deps: { inbox: InboxService; ownerId: string }) => GatewayInboxSource>;
   now?: () => Date;
@@ -43,15 +58,27 @@ export async function createAgentOrchestrationServices(options: {
   const approvals = createApprovalsService({
     db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
+  const spawn = createSpawnService({
+    db, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
+    onChange: (owner) => stream.notify(owner),
+    runner: options.runner ?? { run: async () => { throw new AgentsError("unavailable"); } },
+  });
+  const unavailable = async () => { throw new AgentsError("unavailable"); };
+  const nodes = createNodesService({
+    db, sendText: options.sendText ?? unavailable, terminate: options.terminate ?? unavailable, envelope: terminalAgentEnvelope,
+    ...(options.interrupt ? { interrupt: options.interrupt } : {}),
+    ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
+  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();
 
   const maintenance = setInterval(() => {
-    void Promise.all([inbox.sweep(), stream.sweepEvents()]).catch((error: unknown) => {
+    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId)]).catch((error: unknown) => {
       console.warn("[agents] maintenance sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, MAINTENANCE_MS);
@@ -71,6 +98,9 @@ export async function createAgentOrchestrationServices(options: {
     inbox,
     approvals,
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
+    spawn,
+    nodes,
+    sessions,
     stream,
     async close() {
       if (closed) return;
@@ -79,6 +109,7 @@ export async function createAgentOrchestrationServices(options: {
       clearInterval(maintenance);
       clearInterval(holdSweep);
       approvals.close();
+      await spawn.close();
       await Promise.all(sources.map((source) => source.close()));
       await stream.settled(ownerId);
     },
