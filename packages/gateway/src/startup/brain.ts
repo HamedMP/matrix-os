@@ -27,6 +27,7 @@ import { HerVoiceBridge, type HerVoicePorts } from "../brain/onboarding/her-voic
 import { VOICE_INTERVIEW_PORT } from "../voice/live/studio.js";
 import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainEntityRepository } from "../brain/entities/repository.js";
+import { registerBrainEntityOperations } from "../brain/entities/operations.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
 
@@ -260,15 +261,18 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     },
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
   });
+  let stopEntityOperations: (() => void) | undefined;
   try {
+    stopEntityOperations = registerBrainEntityOperations({ repository: brain.runtime?.entities ?? null, ownerIds: ctx.ownerIds, flags });
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     if (brain.dailyPort) ctx.ports.provide(BRAIN_DAILY_PORT, brain.dailyPort);
     if (brain.entitiesPort) ctx.ports.provide(BRAIN_ENTITIES_PORT, brain.entitiesPort);
   } catch (error: unknown) {
+    stopEntityOperations?.();
     await brain.close();
     throw error;
   }
   ctx.app.route("/", routes);
-  return { close: () => brain.close() };
+  return { close: () => { stopEntityOperations?.(); return brain.close(); } };
 }

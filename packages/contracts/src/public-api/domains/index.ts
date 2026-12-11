@@ -26,6 +26,7 @@ import * as rabbitEmployees from "#public-api/domains/rabbit-employees";
 import * as tasks from "#public-api/domains/tasks";
 import * as schedules from "#public-api/domains/schedules";
 import * as agentResume from "#public-api/domains/agent-resume";
+import * as brain from "#public-api/domains/brain";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -45,6 +46,7 @@ export const DOMAIN_SCOPES = {
   ...tasks.SCOPES,
   ...schedules.SCOPES,
   ...agentResume.SCOPES,
+  ...brain.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -65,6 +67,7 @@ export const DOMAIN_OPERATIONS = {
   ...tasks.OPERATIONS,
   ...schedules.OPERATIONS,
   ...agentResume.OPERATIONS,
+  ...brain.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -85,4 +88,5 @@ export const DOMAIN_BINDINGS = {
   ...tasks.BINDINGS,
   ...schedules.BINDINGS,
   ...agentResume.BINDINGS,
+  ...brain.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;
