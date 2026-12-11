@@ -172,7 +172,7 @@ describe("Studio terminal panes", () => {
         if (intent === "explicit") openStudioRow(remote, "computer:primary");
         else selectStudioRow(remote, "computer:primary");
       });
-      expect(selectRuntime).toHaveBeenCalledWith("owned-7");
+      expect(selectRuntime).toHaveBeenCalledWith("owned-7", expect.any(AbortSignal));
       if (intent === "explicit") fireEvent.click(screen.getByRole("treeitem", { name: /^first, Idle/ }));
       else { view.unmount(); view = render(<DesktopStudioRoot onViewChange={vi.fn()} />); }
       await act(async () => { finishSwitch(); });
@@ -180,6 +180,63 @@ describe("Studio terminal panes", () => {
       expect(useStudioMainTerminal.getState().selection?.tab.sessionName).not.toBe(`${workspaceId}:${tabId}`);
     } finally { view.unmount(); useConnection.setState(previousConnection); }
   });
+
+  it.each(["select current", "close before primary", "close before explicit"] as const)(
+    "cancels the actual runtime transition when navigation changes (%s)", async (intent) => {
+      const current = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current" };
+      const remote: SidebarRow = { type: "session", key: "remote", depth: 1, computerId: "computer:owned-7", projectId: "",
+        session: { id: session(2), title: "Remote agent", kind: "agent", status: "idle" },
+        node: { nodeId: "agent-2", role: "agent", name: "Remote agent", runtimeSlot: "owned-7" } };
+      const previousConnection = useConnection.getState();
+      const foreground: Tab = { id: "last-foreground", title: "Foreground", kind: "apps", closable: true };
+      let actualRuntime = "primary";
+      let activeId: string | undefined;
+      let finishSwitch!: () => void;
+      let refuseSwitch!: (error: Error) => void;
+      vi.mocked(invoke).mockImplementation(async (channel, payload) => {
+        if (channel === "runtime:select") {
+          activeId = (payload as { selectionId?: string }).selectionId;
+          return await new Promise((resolve, reject) => {
+            finishSwitch = () => { actualRuntime = "owned-7"; resolve({ ok: true }); };
+            refuseSwitch = reject;
+          });
+        }
+        if (String(channel) === "runtime:cancel-selection" && (payload as { selectionId?: string }).selectionId === activeId) {
+          refuseSwitch(new Error("Terminal selection canceled"));
+          return { ok: true } as never;
+        }
+        if (channel === "auth:status") return { signedIn: true, handle: "fixture", userId: "owner", runtimeSlot: actualRuntime,
+          authGeneration: 1, platformHost: "https://gateway.test" } as never;
+        return { value: null } as never;
+      });
+      useConnection.setState({ status: "signed-in", userId: "owner", handle: "fixture", runtimeSlot: "primary", api: null,
+        platformHost: "https://gateway.test", authGeneration: 1, selectRuntime: useConnection.getInitialState().selectRuntime });
+      useTabs.setState({ tabs: [foreground], activeTabId: foreground.id });
+      useShellSessions.setState({ sessions: [current] });
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ workspaces: [], projects: [] }), { status: 200 }));
+      const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      try {
+        act(() => {
+          if (intent === "close before primary") selectStudioRow(remote, "computer:primary");
+          else openStudioRow(remote, "computer:primary");
+        });
+        await waitFor(() => expect(finishSwitch).toBeDefined());
+        if (intent === "select current") fireEvent.click(screen.getByRole("treeitem", { name: /^current, Idle/ }));
+        else fireEvent.click(screen.getByRole("button", { name: "Close Foreground" }));
+        const canceled = vi.mocked(invoke).mock.calls.some(([channel]) => String(channel) === "runtime:cancel-selection");
+        if (!canceled) await act(async () => { finishSwitch(); });
+        await waitFor(() => expect(useConnection.getState().runtimeSlot).toBe("primary"));
+        expect(canceled).toBe(true);
+        if (intent === "select current") {
+          expect(screen.getByRole("region", { name: "current" })).toContainElement(paneOf(current.name));
+          expect(useTabs.getState().tabs).toEqual([foreground]);
+        } else {
+          expect(useTabs.getState().tabs).toEqual([]);
+          expect(useStudioMainTerminal.getState().selection).toBeNull();
+        }
+      } finally { view.unmount(); useConnection.setState(previousConnection); fetch.mockRestore(); }
+    },
+  );
 
   it("uses the sidebar as the main terminal switcher without opening Studio tabs", async () => {
     const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first" };

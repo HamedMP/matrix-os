@@ -94,7 +94,7 @@ describe("IPC sender policy", () => {
   });
 
   it("keeps privileged channels away from the Terminal window", () => {
-    for (const channel of ["auth:sign-out", "runtime:select", "state:set", "embed:open", "shell:open-external",
+    for (const channel of ["auth:sign-out", "runtime:select", "runtime:cancel-selection", "state:set", "embed:open", "shell:open-external",
       "runtime:save-file-content", "terminal-window:open"]) {
       expect(terminalAllowed.has(channel), channel).toBe(false);
     }

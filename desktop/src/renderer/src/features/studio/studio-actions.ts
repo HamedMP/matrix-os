@@ -12,14 +12,23 @@ import { activeStudioMainTerminal, copyMainTerminalLayout, showStudioMainTermina
 
 const MAX_HIDDEN = 50;
 let pendingRowSelection = 0;
+let pendingRuntimeSwitch: AbortController | null = null;
+
+function retireStudioRowIntent() {
+  pendingRowSelection += 1;
+  const pending = pendingRuntimeSwitch;
+  pendingRuntimeSwitch = null;
+  pending?.abort();
+}
 
 function clearMainTerminal() {
-  pendingRowSelection += 1;
+  retireStudioRowIntent();
   if (useStudioMainTerminal.getState().selection) useStudioMainTerminal.setState({ selection: null });
 }
 
 function bindStudioRowIntent(open: (sessionName: string) => void): (sessionName: string) => void {
-  const sequence = ++pendingRowSelection;
+  retireStudioRowIntent();
+  const sequence = pendingRowSelection;
   const initialTabId = useTabs.getState().activeTabId;
   return (sessionName) => {
     if (sequence !== pendingRowSelection || !useStudioTabsView.getState().mounted) return;
@@ -29,6 +38,20 @@ function bindStudioRowIntent(open: (sessionName: string) => void): (sessionName:
     pendingRowSelection += 1;
     open(sessionName);
   };
+}
+
+function openRemoteStudioRow(target: { workspaceId: string; tabId: string; runtimeSlot: string }, open: (sessionName: string) => void) {
+  const apply = bindStudioRowIntent(open);
+  const controller = new AbortController();
+  pendingRuntimeSwitch = controller;
+  const done = () => { if (pendingRuntimeSwitch === controller) pendingRuntimeSwitch = null; };
+  void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, (sessionName) => {
+    done();
+    apply(sessionName);
+  }, controller.signal).then(done, (error: unknown) => {
+    done();
+    console.warn("[studio] remote terminal could not open:", error instanceof Error ? error.name : "UnknownError");
+  });
 }
 
 interface StudioTabsView {
@@ -72,10 +95,12 @@ export function isStudioPageTab(tab: Pick<Tab, "kind" | "studioRef">): boolean {
 
 /** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */
 export function closeStudioTab(id: string): void {
-  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, useTabs.getState().activeTabId);
+  const activeTabId = useTabs.getState().activeTabId;
+  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
   if (main?.tab.id === id) { clearMainTerminal(); return; }
   const tab = useTabs.getState().tabs.find((candidate) => candidate.id === id);
   if (!tab) return;
+  if (!main && activeTabId === id) retireStudioRowIntent();
   if (!tab.closable) useStudioTabsView.getState().hide(id);
   closeApp(tab);
   const remaining = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
@@ -272,10 +297,9 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
     // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
     const target = agentRowTerminalTarget(row)!;
-    const open = bindStudioRowIntent((sessionName) => {
+    openRemoteStudioRow(target, (sessionName) => {
       openStudioRowTerminal(sessionName, row.session.title);
     });
-    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, open);
     return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
     openStudioRowTerminal(row.session.id, row.session.title);
@@ -303,12 +327,12 @@ function openStudioRowTerminal(sessionName: string, title: string): void {
 export function selectStudioRow(row: SidebarRow, currentComputerId: string): void {
   if (row.type !== "session") { openStudioRow(row, currentComputerId); return; }
   if (row.inert) return;
-  const select = bindStudioRowIntent((sessionName) => showStudioMainTerminal(sessionName, row.session.title, row.key));
-  if (row.computerId === "local" || row.computerId.startsWith("ssh:")) select(localSessionName(row.session.id));
-  else if (row.computerId === currentComputerId) select(row.session.id);
+  const select = (sessionName: string) => showStudioMainTerminal(sessionName, row.session.title, row.key);
+  if (row.computerId === "local" || row.computerId.startsWith("ssh:")) bindStudioRowIntent(select)(localSessionName(row.session.id));
+  else if (row.computerId === currentComputerId) bindStudioRowIntent(select)(row.session.id);
   else {
     const target = agentRowTerminalTarget(row);
-    if (target) void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, select);
+    if (target) openRemoteStudioRow(target, select);
   }
 }
 

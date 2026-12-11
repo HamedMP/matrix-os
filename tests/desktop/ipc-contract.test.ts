@@ -64,6 +64,7 @@ describe("IPC contract", () => {
       "runtime:get-project-workspace",
       "runtime:list-computers",
       "runtime:select",
+      "runtime:cancel-selection",
       "state:get",
       "state:set",
       "embed:open",
@@ -939,6 +940,8 @@ describe("IPC contract", () => {
   it("bounds runtime:select slot", () => {
     const schema = INVOKE_CHANNELS["runtime:select"].request;
     expect(schema.safeParse({ slot: "primary" }).success).toBe(true);
+    expect(schema.safeParse({ slot: "primary", selectionId: "e37b53c6-2232-4c12-8d21-e4b45cdba403" }).success).toBe(true);
+    expect(schema.safeParse({ slot: "primary", selectionId: "unbounded" }).success).toBe(false);
     expect(schema.safeParse({ slot: "" }).success).toBe(false);
     expect(schema.safeParse({ slot: "x".repeat(65) }).success).toBe(false);
     expect(schema.safeParse({ slot: "../private" }).success).toBe(false);

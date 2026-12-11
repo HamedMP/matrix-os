@@ -253,9 +253,10 @@ export const INVOKE_CHANNELS = {
     response: MatrixComputerListSchema,
   },
   "runtime:select": {
-    request: RuntimeSelectionRequestSchema,
+    request: RuntimeSelectionRequestSchema.extend({ selectionId: z.uuid().optional() }),
     response: Ok,
   },
+  "runtime:cancel-selection": { request: z.strictObject({ selectionId: z.uuid() }), response: Ok },
   "runtime:get-summary": {
     request: Empty,
     response: RuntimeSummarySchema,
