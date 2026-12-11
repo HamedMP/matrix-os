@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
 const openTab = vi.fn();
+const openTabInBackground = vi.fn();
 const requestTerminalSession = vi.fn();
 const activateSurface = vi.fn();
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground: openTab, requestTerminalSession }) } }));
+vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground, requestTerminalSession }) } }));
 vi.mock("@desktop/renderer/src/stores/desktop-surfaces", () => ({ useDesktopSurfaces: { getState: () => ({ activateSurface }) } }));
 vi.mock("@desktop/renderer/src/stores/connection", () => ({ useConnection: { getState: () => ({
   status: "signed-in", userId: "user_owner", runtimeSlot: "primary",
@@ -25,8 +26,16 @@ import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/u
 import { Menu, SourcedTerminalChooserMenu } from "@matrix-os/ui/studio";
 import { localTerminalChooserSource, useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "@desktop/renderer/src/features/studio/desktop-terminal-chooser";
 import { openLocalTerminalTab } from "@desktop/renderer/src/features/terminal/open-single-terminal-tab";
+import { toast } from "sonner";
 
-afterEach(() => { cleanup(); invoke.mockReset(); openTab.mockReset(); openNewStudioTerminal.mockReset(); });
+afterEach(() => {
+  cleanup();
+  invoke.mockReset();
+  openTab.mockReset();
+  openTabInBackground.mockReset();
+  openNewStudioTerminal.mockReset();
+  vi.mocked(toast.error).mockClear();
+});
 
 const thisComputer = { id: "local", name: "This computer", kind: "local" as const, connection: "connected" as const };
 
@@ -60,6 +69,21 @@ describe("openLocalTerminalTab with an agent", () => {
     await expect(openLocalTerminalTab(undefined, { agent: "opencode" })).resolves.toBe(true);
     expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, agent: "opencode" });
     expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ kind: "terminal", title: "OpenCode" }));
+  });
+
+  it("retries the chosen agent in the background if the user moved on", async () => {
+    invoke.mockResolvedValueOnce({ status: "unavailable" }).mockResolvedValueOnce({ status: "ready", id: "lt_retry" });
+    const background = vi.fn(() => true);
+    await expect(openLocalTerminalTab(undefined, { agent: "opencode", background })).resolves.toBe(false);
+    expect(openTab).not.toHaveBeenCalled();
+    expect(openTabInBackground).not.toHaveBeenCalled();
+    const action = vi.mocked(toast.error).mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing retry action");
+    await act(async () => { action.onClick(new MouseEvent("click")); });
+    const expected = ["local-terminal:create", { cols: 100, rows: 30, agent: "opencode" }];
+    expect(invoke.mock.calls).toEqual([expected, expected]);
+    expect(openTab).not.toHaveBeenCalled();
+    expect(openTabInBackground).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "OpenCode" }));
   });
 });
 

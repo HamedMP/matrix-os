@@ -72,7 +72,7 @@ export async function openLocalTerminalTab(machine?: string, options: OpenTermin
     console.warn("[terminal] local terminal start failed:", error instanceof Error ? error.name : "UnknownError");
   }
   toast.error(machine ? `Couldn't start a terminal on ${machine}.` : "Couldn't start a terminal on this computer.", {
-    action: { label: "Try again", onClick: () => { void openLocalTerminalTab(machine); } },
+    action: { label: "Try again", onClick: () => { void openLocalTerminalTab(machine, options); } },
   });
   return false;
 }
