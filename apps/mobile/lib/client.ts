@@ -1,0 +1,180 @@
+// swarm-stub: createMatrixClient, client.computers.list, client.computer(slot) from WS-2
+// swarm-stub: studio.computerSummary from WS-3
+// The React Native adapter for @matrix-os/client (spec 2794 MB-F4). Screens use
+// only this module; until WS-2 ships the SDK, it reads today's endpoints.
+import { useAuth } from "@clerk/clerk-expo";
+import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
+import type { MatrixComputerList } from "@matrix-os/contracts";
+
+import { fetchComputers } from "@/lib/requests/computers";
+import { fetchTerminalSessions, type TerminalSession } from "@/lib/requests/terminals";
+import {
+  HOSTED_GATEWAY_URL,
+  getSelectedGatewayConnection,
+  isHostedGatewayUrl,
+  type GatewayConnection,
+} from "@/lib/storage";
+import {
+  SUMMARY_MAX_IN_FLIGHT,
+  computerIdOf,
+  sessionStatusFromTerminal,
+  type ComputerSummary,
+  type StudioComputer,
+  type StudioSession,
+} from "@/lib/studio/model";
+
+export interface MobileClientDeps {
+  getToken: () => Promise<string | null>;
+  getConnection: () => Promise<GatewayConnection>;
+  isHosted: (url: string) => boolean;
+  hostedUrl: string;
+  listInventory: (token: string) => Promise<MatrixComputerList>;
+  listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
+  now: () => number;
+}
+
+export interface ComputerClient {
+  studio: { computerSummary(): Promise<ComputerSummary> };
+}
+
+export interface MobileMatrixClient {
+  computers: { list(): Promise<StudioComputer[]> };
+  computer(computerId: string): ComputerClient;
+}
+
+const COMPUTER_UNAVAILABLE = "Computer unavailable.";
+
+/** A counting semaphore: at most `limit` tasks run at once. */
+function createLimiter(limit: number) {
+  let active = 0;
+  const queue: (() => void)[] = [];
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      active -= 1;
+      queue.shift()?.();
+    }
+  };
+}
+
+function toSession(computerId: string, terminal: TerminalSession): StudioSession {
+  return {
+    id: terminal.id,
+    computerId,
+    kind: "terminal",
+    name: terminal.name,
+    agent: terminal.agent,
+    project: terminal.projectId,
+    status: sessionStatusFromTerminal(terminal),
+    revision: terminal.revision,
+  };
+}
+
+export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
+  const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
+  // Bounded by the inventory limit (20) plus one self-hosted entry.
+  let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
+
+  async function list(): Promise<StudioComputer[]> {
+    const connection = await deps.getConnection();
+    const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
+    if (!deps.isHosted(connection.url)) {
+      const computer: StudioComputer = {
+        id: computerIdOf("self", "primary"),
+        handle: "self",
+        slot: "primary",
+        label: connection.name || "My computer",
+        kind: "self_hosted",
+        availability: "available",
+        baseUrl: connection.url,
+      };
+      next.set(computer.id, { computer, token: async () => connection.token ?? null });
+    } else {
+      const token = await deps.getToken();
+      if (!token) throw new Error(COMPUTER_UNAVAILABLE);
+      const inventory = await deps.listInventory(token);
+      for (const item of inventory.items) {
+        const computer: StudioComputer = {
+          id: computerIdOf(item.handle, item.runtimeSlot),
+          handle: item.handle,
+          slot: item.runtimeSlot,
+          label: item.label,
+          kind: item.kind,
+          availability: item.availability,
+          baseUrl: `${deps.hostedUrl}${item.gatewayPath}`,
+        };
+        next.set(computer.id, { computer, token: deps.getToken });
+      }
+    }
+    known = next;
+    return [...next.values()].map((entry) => entry.computer);
+  }
+
+  function computer(computerId: string): ComputerClient {
+    return {
+      studio: {
+        computerSummary: () => limit(async () => {
+          const entry = known.get(computerId);
+          if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+          const terminals = await deps.listTerminals(entry.computer.baseUrl, entry.token);
+          const sessions = terminals.map((terminal) => toSession(computerId, terminal));
+          return {
+            computerId,
+            running: sessions.filter((session) => session.status === "working").length,
+            needsYou: sessions.filter((session) => session.status === "needs_you").length,
+            sessions,
+            asOf: deps.now(),
+          };
+        }),
+      },
+    };
+  }
+
+  return { computers: { list }, computer };
+}
+
+/**
+ * `getLive` is the app's live gateway connection: for a self-hosted computer it
+ * holds the Basic Auth value, which storage deliberately never keeps.
+ */
+export function defaultMobileClientDeps(getToken: () => Promise<string | null>, getLive: () => GatewayConnection | null = () => null): MobileClientDeps {
+  return {
+    getToken,
+    getConnection: async () => getLive() ?? getSelectedGatewayConnection(),
+    isHosted: isHostedGatewayUrl,
+    hostedUrl: HOSTED_GATEWAY_URL,
+    // fetchComputers asks for paired computers too (include=owned), so Studio lists every computer.
+    listInventory: (token) => fetchComputers(token),
+    listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
+    now: Date.now,
+  };
+}
+
+/** The latest Clerk token getter; set by the provider after each render that changes it. */
+const clerkTokenSource: { get: () => Promise<string | null> } = { get: async () => null };
+/** The live gateway connection; set by the provider from the app's gateway context. */
+const liveConnectionSource: { get: () => GatewayConnection | null } = { get: () => null };
+
+const MobileClientContext = createContext<MobileMatrixClient | null>(null);
+
+/** Holds the app's one client for the Studio v2 screens; it always asks the latest Clerk session for a token. */
+export function MobileClientProvider({ children, liveConnection = null }: { children: ReactNode; liveConnection?: GatewayConnection | null }) {
+  const { getToken } = useAuth();
+  useEffect(() => {
+    clerkTokenSource.get = getToken;
+  }, [getToken]);
+  useEffect(() => {
+    liveConnectionSource.get = () => liveConnection;
+  }, [liveConnection]);
+  const [client] = useState(() => createMobileMatrixClient(defaultMobileClientDeps(() => clerkTokenSource.get(), () => liveConnectionSource.get())));
+  return createElement(MobileClientContext.Provider, { value: client }, children);
+}
+
+export function useMobileClient(): MobileMatrixClient {
+  const client = useContext(MobileClientContext);
+  if (!client) throw new Error("useMobileClient needs MobileClientProvider");
+  return client;
+}
