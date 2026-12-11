@@ -1,4 +1,5 @@
 import type { ComputerColor } from "../computers/computer-identity.js";
+import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, SidebarScope } from "./session-tree.js";
 import { SIDEBAR_ROW_CAP } from "./session-tree.js";
 import { sidebarPinnedScopes, type SidebarModelConfig, type SidebarPinnedScope } from "./sidebar-config.js";
@@ -7,6 +8,7 @@ import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, p
 import { sidebarItems, sidebarSpaceId, type SidebarComputerSource, type SidebarModelState, type SidebarSources } from "./sidebar-model.js";
 import { spaceColor } from "./sidebar-lens.js";
 import { studioScopeToken } from "./scope-pages.js";
+import { mostUrgentTabStatus, sidebarV1Tabs, sidebarV1TerminalSpace, type StudioSidebarV1Tab } from "./sidebar-v1-tabs.js";
 
 export type StudioSidebarV1Scope =
   | { kind: "all"; id: "all" }
@@ -38,6 +40,8 @@ export interface StudioSidebarV1ScopeRow {
   pinned?: boolean;
   unavailable?: boolean;
   children?: StudioSidebarV1ScopeRow[];
+  tabs?: StudioSidebarV1Tab[];
+  status?: StudioStatusKind;
 }
 
 export interface StudioSidebarV1Section {
@@ -74,12 +78,13 @@ function occurrence(row: Omit<StudioSidebarV1ScopeRow, "key">, parent: string): 
 }
 
 function nativeHerdrSpace(node: ForestItem) {
-  const session = node.herdr?.session ?? node.anchor?.herdrSession;
-  const spaceId = node.herdr?.spaceId ?? node.anchor?.herdrSpaceId;
+  if (node.anchor) return sidebarV1TerminalSpace(node.computerId, node.anchor);
+  const session = node.herdr?.session;
+  const spaceId = node.herdr?.spaceId;
   if (!session || !spaceId) return null;
   return {
     id: `herdr:${node.computerId}:${session}:${spaceId}`,
-    label: node.herdr?.spaceName ?? node.anchor?.herdrSpace ?? spaceId,
+    label: node.herdr?.spaceName ?? spaceId,
   };
 }
 
@@ -179,8 +184,10 @@ export function buildStudioSidebarV1(
 ): StudioSidebarV1Model {
   const { ctx, nodes, chats } = sidebarItems({ ...config, groupBy: "space", thenBy: "none" }, sources, state);
   const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
-  const herdrSpaces = new Map<string, Map<string, string>>();
+  const discoveredSpaces = new Map<string, Map<string, string>>();
   const memberSpaces = new Map<string, Set<string>>();
+  const chatStatus = new Map<string, StudioStatusKind>();
+  const chatStatusKey = (id: string, computerId?: string) => JSON.stringify([id, computerId ?? null]);
   const addMemberships = (computerId: string, ids: readonly string[]) => {
     if (!ids.length) return;
     let known = memberSpaces.get(computerId);
@@ -189,16 +196,23 @@ export function buildStudioSidebarV1(
   };
   visit(nodes, (node) => {
     addMemberships(node.computerId, spaceMemberships(node));
+    if (!node.herdr) return;
     const space = nativeHerdrSpace(node);
     if (!space) return;
-    let labels = herdrSpaces.get(node.computerId);
-    if (!labels) { labels = new Map(); herdrSpaces.set(node.computerId, labels); }
+    const labels = discoveredSpaces.get(node.computerId) ?? new Map<string, string>();
     labels.set(space.id, space.label);
+    discoveredSpaces.set(node.computerId, labels);
   });
   for (const item of chats) {
     if (item.kind !== "chat") continue;
     const id = chatComputerId(item.chat);
-    if (id) addMemberships(id, chatSpaceMemberships(item.chat));
+    const memberships = chatSpaceMemberships(item.chat);
+    if (id) addMemberships(id, memberships);
+    if (isHiddenFromSidebar(ctx, item) || isStaleChat(ctx, item)) continue;
+    for (const spaceId of memberships) {
+      const key = chatStatusKey(spaceId, id);
+      chatStatus.set(key, mostUrgentTabStatus([chatStatus.get(key), item.status]) ?? item.status);
+    }
   }
   const ownerRecords = sources.ownerSpaces?.spaces ?? [];
   const representedOwners = new Set<string>();
@@ -223,25 +237,42 @@ export function buildStudioSidebarV1(
         representedOwners.add(space.id);
       }
     }
+    const tabGroups = sidebarV1Tabs(computer, knownUserSpaces);
+    const tabProps = (group?: ReadonlyMap<string, StudioSidebarV1Tab>, chat?: StudioStatusKind) => {
+      const tabs = [...(group?.values() ?? [])];
+      return { tabs, status: mostUrgentTabStatus([chat, ...tabs.map(({ status }) => status)]) };
+    };
     const userSpaces = [...knownUserSpaces.values()].map((space) => occurrence({
       scope: { kind: "space", id: `user:${space.id}`, computerId: computer.id,
         ...(space.placement?.kind === "computer" ? { boundComputer: space.placement.computer } : {}) },
       label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
+      ...tabProps(tabGroups.members.get(space.id), chatStatus.get(chatStatusKey(space.id, computer.id))),
     }, row.key));
-    const nativeSpaces = [...(herdrSpaces.get(computer.id) ?? [])].map(([id, label]) => occurrence({
-      scope: { kind: "space", id, computerId: computer.id }, label, color: spaceColor(id),
+    const nativeNames = new Map(discoveredSpaces.get(computer.id));
+    for (const [id, group] of tabGroups.native) nativeNames.set(id, group.label);
+    const nativeSpaces = [...nativeNames].map(([id, label]) => occurrence({
+      scope: { kind: "space", id, computerId: computer.id }, label, color: spaceColor(id), ...tabProps(tabGroups.native.get(id)?.tabs),
     }, row.key));
+    row.tabs = [...tabGroups.loose.values()];
     row.children = [...userSpaces, ...nativeSpaces, ...projects.map((project) => occurrence(project, row.key))];
     return row;
   });
 
+  const representedStatus = new Map<string, StudioStatusKind>();
+  for (const row of computerRows) for (const child of row.children ?? []) {
+    if (child.scope.kind !== "space" || !child.status) continue;
+    const { id } = child.scope;
+    representedStatus.set(id, mostUrgentTabStatus([representedStatus.get(id), child.status]) ?? child.status);
+  }
   const ownerSpaces = ownerRecords.map((space) => {
     const boundComputer = space.placement?.kind === "computer" ? space.placement.computer : undefined;
     const unavailable = boundComputer && !sources.computers.some(({ id }) => sameSpaceComputer(sources.ownerSpaces?.computers?.[id], boundComputer));
+    const id = `user:${space.id}`;
     return {
       row: occurrence({
-        scope: { kind: "space", id: `user:${space.id}`, ...(boundComputer ? { boundComputer } : {}) },
-        label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
+        scope: { kind: "space", id, ...(boundComputer ? { boundComputer } : {}) },
+        label: space.name, color: space.color ?? spaceColor(id),
+        status: mostUrgentTabStatus([representedStatus.get(id), chatStatus.get(chatStatusKey(space.id))]),
         ...(unavailable ? { unavailable: true } : {}),
       }, "pinned"),
       pinned: space.pinned,

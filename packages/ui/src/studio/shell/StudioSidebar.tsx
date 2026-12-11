@@ -256,6 +256,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       <div className="st-v1-panes" ref={container}>
         <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
           <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject}
+            onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen}
             rowActions={({ scope, label }) => {
               if (scope.kind === "all" || scope.kind === "space") return null;
               const computerId = scope.kind === "computer" ? scope.id : scope.computerId;

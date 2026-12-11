@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus } from "lucide-react";
+import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus, Terminal } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 import {
   studioSidebarV1ScopeKey, type StudioSidebarV1Model, type StudioSidebarV1Scope, type StudioSidebarV1ScopeRow,
 } from "../model/sidebar-v1.js";
 import { IconButton } from "../primitives/IconButton.js";
+import { Status } from "../primitives/Status.js";
+import { statusLabel } from "../primitives/primitive-model.js";
+import type { StudioSidebarV1Tab } from "../model/sidebar-v1-tabs.js";
 import type { SidebarTreeProps } from "./SidebarTree.js";
 
 export interface StudioSidebarV1Props {
@@ -17,12 +20,13 @@ export interface StudioSidebarV1Props {
 type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope" | "canOpenScope"> & {
   onAddComputer?: () => void;
   onAddProject?: () => void;
+  onOpenTerminalInTab?: SidebarTreeProps["onOpenTerminalInTab"];
   rowActions?: (row: StudioSidebarV1ScopeRow) => ReactNode;
 };
 
 const SECTION_LABEL = { pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
-export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, rowActions }: ScopePaneProps) {
+export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, rowActions }: ScopePaneProps) {
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const region = useRef<HTMLDivElement>(null);
@@ -42,13 +46,19 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     target?.focus();
   }, [model]);
 
-  const visible = (rows: readonly StudioSidebarV1ScopeRow[]): StudioSidebarV1ScopeRow[] =>
-    rows.flatMap((row) => [row, ...(expansion[row.key] !== false ? visible(row.children ?? []) : [])]);
+  const isExpanded = (row: StudioSidebarV1ScopeRow) => expansion[row.key] ?? row.scope.kind !== "space";
+  const tabKeyFor = (parent: string, key: string) => JSON.stringify([parent, key]);
+  const visible = (rows: readonly StudioSidebarV1ScopeRow[]): string[] => rows.flatMap((row) => [row.key, ...(isExpanded(row) ? [
+    ...visible(row.children ?? []), ...(row.tabs ?? []).flatMap((tab) => {
+      const key = tabKeyFor(row.key, tab.key);
+      return expansion[key] ? [key, ...tab.rows.map((pane) => tabKeyFor(key, pane.key))] : [key];
+    }),
+  ] : [])]);
   const activeSections = model.sections.filter((section) => section.id !== "pinned" || section.rows.length > 0);
   const available = activeSections.flatMap((section) => (expansion[section.id] ?? !section.collapsed) ? visible(section.rows) : []);
-  const tabKey = available.some((row) => row.key === focusKey) ? focusKey : available[0]?.key;
+  const tabKey = focusKey && available.includes(focusKey) ? focusKey : available[0];
 
-  const keyDown = (event: KeyboardEvent<HTMLButtonElement>, row: StudioSidebarV1ScopeRow, expanded: boolean, parent: string | null) => {
+  const keyDown = (event: KeyboardEvent<HTMLButtonElement>, key: string, expandable: boolean, expanded: boolean, parent: string | null) => {
     const entries = buttons();
     const i = entries.indexOf(event.currentTarget);
     let next: HTMLButtonElement | undefined;
@@ -58,12 +68,12 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
       case "Home": next = entries[0]; break;
       case "End": next = entries.at(-1); break;
       case "ArrowLeft":
-        if (expanded) toggle(row.key, false);
+        if (expanded) toggle(key, false);
         else next = entries.find((button) => button.dataset.scopeRow === parent);
         break;
       case "ArrowRight":
-        if (expanded && row.children?.length) next = entries[i + 1];
-        else if (row.children?.length) toggle(row.key, true);
+        if (expanded) next = entries[i + 1];
+        else if (expandable) toggle(key, true);
         break;
       default: return;
     }
@@ -72,12 +82,35 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     next?.focus();
   };
 
+  const renderTab = (tab: StudioSidebarV1Tab, parent: string): ReactNode => {
+    const key = tabKeyFor(parent, tab.key);
+    const [row] = tab.rows;
+    const expandable = tab.rows.length > 1;
+    const expanded = expandable && expansion[key] === true;
+    return (
+      <li key={key}>
+        <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={key} tabIndex={key === tabKey ? 0 : -1}
+          aria-expanded={expandable ? expanded : undefined} aria-label={tab.label} aria-description={statusLabel(tab.status)} title={tab.label}
+          onFocus={() => setFocusKey(key)} onKeyDown={(event) => keyDown(event, key, expandable, expanded, parent)}
+          onClick={() => { if (expandable) toggle(key, !expanded); else if (row) onOpenTerminalInTab?.(row); }}>
+          {expandable ? <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden /> : <Terminal aria-hidden />}
+          <span className="st-v1-scope-name">{tab.label}</span>
+          <span className="st-v1-scope-spacer" />
+          <Status status={tab.status} dot />
+        </button>
+        {expanded ? <ul>{tab.rows.map((pane, index) => renderTab({ key: pane.key, label: `${pane.session.title} · ${index + 1}`,
+          status: pane.session.status, rows: [pane],
+        }, key))}</ul> : null}
+      </li>
+    );
+  };
+
   const renderRow = (row: StudioSidebarV1ScopeRow, parent: string | null): ReactNode => {
     const scope = row.scope;
     const identity = studioSidebarV1ScopeKey(scope);
     const selected = identity === selectedKey;
-    const expandable = Boolean(row.children?.length);
-    const expanded = expandable && expansion[row.key] !== false;
+    const expandable = Boolean(row.children?.length || row.tabs?.length);
+    const expanded = expandable && isExpanded(row);
     const Computer = row.computer && STUDIO_COMPUTER_ICONS[row.computer.kind];
     return (
       <li key={row.key}>
@@ -89,8 +122,9 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
           </button> : <span className="st-v1-disclosure" />}
           <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={row.key} data-scope-identity={identity}
             aria-label={row.unavailable ? `${row.label}, computer unavailable` : row.label} title={row.path || row.label}
+            aria-description={row.status ? statusLabel(row.status) : undefined}
             data-dim={row.unavailable ? "true" : undefined} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
-            tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row, expanded, parent)}
+            tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row.key, expandable, expanded, parent)}
             onClick={() => onSelect(scope)}>
             {Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
@@ -98,11 +132,13 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
             {row.unavailable || row.path || row.computer?.meta ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
             <span className="st-v1-scope-spacer" />
+            {row.status ? <Status status={row.status} dot /> : null}
             {row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
           </button>
           {scope.kind !== "all" ? (
             <div className="st-v1-scope-actions">
-              {onOpenScope && (canOpenScope?.(scope) ?? true) ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
+              {onOpenScope && !(scope.kind === "space" && scope.id.startsWith("workspace:")) && (canOpenScope?.(scope) ?? true)
+                ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
               {rowActions?.(row)}
               {onPinScope ? <button type="button" className="st-icon-btn" data-size="sm" aria-pressed={Boolean(row.pinned)}
                 aria-label={`${row.pinned ? "Unpin" : "Pin"} ${row.label}`}
@@ -113,7 +149,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             </div>
           ) : null}
         </div>
-        {expanded ? <ul>{row.children?.map((child) => renderRow(child, row.key))}</ul> : null}
+        {expanded ? <ul>{row.children?.map((child) => renderRow(child, row.key))}{row.tabs?.map((tab) => renderTab(tab, row.key))}</ul> : null}
       </li>
     );
   };

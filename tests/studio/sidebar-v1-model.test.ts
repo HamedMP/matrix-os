@@ -84,6 +84,48 @@ it("reads persisted owner pins, including an empty Space, and ignores a retired 
   expect(occurrences?.filter((row) => row.scope.id === space.id).map((row) => row.pinned)).toEqual([false, false]);
 });
 
+it("keeps exact terminal tabs under their verified Space and rolls up the most urgent tab", () => {
+  const first = { workspaceId: "native-space", workspaceName: "Ship room", tabId: "tab-build", tabName: "Release build" };
+  const second = { ...first, tabId: "tab-watch", tabName: "Release watch" };
+  const computers = [laptop, server].map((computer, index) => ({
+    ...computer,
+    terminals: [
+      { id: index ? "ci/t1" : "t1", title: "Home", status: "working" as const, workspaceTab: first },
+      { id: index ? "ci/t2" : "t2", title: "Home", status: "needs-you" as const, workspaceTab: second },
+      { id: index ? "ci/t4" : "t4", title: "Home", status: "idle" as const, workspaceTab: second },
+      { id: index ? "ci/t3" : "t3", title: "Unassigned shell", status: "idle" as const },
+    ],
+  }));
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers, now: 0 }, STUDIO_SIDEBAR_ALL);
+  const rows = model.sections.find(({ id }) => id === "computers")!.rows;
+  const local = rows.find(({ scope }) => scope.id === A)!;
+  const ssh = rows.find(({ scope }) => scope.id === B)!;
+  const localSpace = local.children!.find(({ label }) => label === "Ship room")!;
+  const sshSpace = ssh.children!.find(({ label }) => label === "Ship room")!;
+  expect(localSpace.scope.id).not.toBe(sshSpace.scope.id);
+  expect(localSpace.status).toBe("needs-you");
+  expect(localSpace.tabs).toMatchObject([
+    { label: "Release build", rows: [{ computerId: A, session: { id: "t1" } }] },
+    { label: "Release watch", rows: [{ computerId: A, session: { id: "t2" } }, { computerId: A, session: { id: "t4" } }] },
+  ]);
+  expect(sshSpace.tabs).toMatchObject([
+    { label: "Release build", rows: [{ computerId: B, session: { id: "ci/t1" } }] },
+    { label: "Release watch", rows: [{ computerId: B, session: { id: "ci/t2" } }, { computerId: B, session: { id: "ci/t4" } }] },
+  ]);
+  expect(ssh.tabs).toMatchObject([{ label: "Unassigned shell", rows: [{ session: { id: "ci/t3" } }] }]);
+});
+
+it("rolls up a member Chat on its exact computer and in the pinned owner Space", () => {
+  const idle = { ...server, terminals: [{ id: "ci/t1", title: "Shell", spaceId: workspace.id, status: "idle" as const }] };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
+    computers: [idle], now: 0, ownerSpaces: { spaces: [{ ...workspace, pinned: true }] },
+    chats: [{ id: "blocked", title: "Approval", computerId: B, status: "needs-you", spaceIds: [workspace.id] }],
+  }, STUDIO_SIDEBAR_ALL);
+  expect(model.sections.find(({ id }) => id === "pinned")?.rows[0]?.status).toBe("needs-you");
+  const serverRow = model.sections.find(({ id }) => id === "computers")?.rows.find(({ scope }) => scope.id === B);
+  expect(serverRow?.children?.find(({ scope }) => scope.id === space.id)?.status).toBe("needs-you");
+});
+
 it("places owner Spaces from exact computer binding and memberships rather than legacy computer spaces", () => {
   const local = { kind: "native" as const, deviceId: "device", sshHost: null };
   const remote = { kind: "native" as const, deviceId: "device", sshHost: "build" };
