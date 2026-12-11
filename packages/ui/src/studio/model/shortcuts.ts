@@ -91,7 +91,7 @@ export function studioShortcut(id: string, mac = isMacPlatform(), platform = nat
   return entry ? coreShortcut(entry, mac, platform) : "";
 }
 
-interface ChordEvent { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }
+interface ChordEvent { target?: EventTarget | null; key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }
 
 /** Whether the event is exactly this shortcut ("Mod+Alt+B", "Ctrl+Shift+K"): same modifiers, same physical key. */
 export function matchesShortcut(event: ChordEvent, shortcut: string, mac = isMacPlatform()): boolean {
@@ -155,7 +155,10 @@ export function studioRegisteredKeyboardAction(
     const entry = studioKeyboardDefinition(command.id);
     if (!entry || command.flag && !isFlagOn(command.flag)) continue;
     const binding = studioKeyboardBindings(entry, host, mac).find(({ shortcut, native }) => (!deferToNativeCatalog || !native) && matchesShortcut(event, shortcut, mac));
-    if (binding && command.canRun?.() !== false) return { command, argument: binding.argument };
+    const desktopPaletteKey = entry.id === "studio.palette" && host === "web" && !mac
+      && !(event.target instanceof Element && event.target.closest(".xterm, [data-terminal]"))
+      && matchesShortcut(event, "Ctrl+K", false);
+    if ((binding || desktopPaletteKey) && command.canRun?.() !== false) return { command, argument: binding?.argument };
   }
   return null;
 }

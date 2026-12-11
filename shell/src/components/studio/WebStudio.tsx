@@ -14,7 +14,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -666,18 +666,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     },
     view: onViewChange,
   });
-  // Off macOS bare Ctrl+K is a focused terminal's (kill-line). Anywhere else in Studio it still opens Studio's
-  // palette, never the Desktop palette that the shell's global handler would open.
-  useEffect(() => {
-    const onCapture = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || isMacPlatform() || !matchesShortcut(event, "Ctrl+K", false)) return;
-      if (event.target instanceof Element && event.target.closest(".xterm, [data-terminal]")) return;
-      event.preventDefault();
-      setPaletteOpen((current) => !current);
-    };
-    window.addEventListener("keydown", onCapture, true);
-    return () => window.removeEventListener("keydown", onCapture, true);
-  }, []);
   const registeredPaletteActions = useStudioCommandItems(shellFlagLookup, "web");
   const settingsPaletteItems = useStudioSettingsPaletteItems(shellFlagLookup);
   const activePaletteTerminal = activeWindow?.path === "__terminal__" && !activeWindow.sharedTerminalScopeId ? activeWindow.id : null;

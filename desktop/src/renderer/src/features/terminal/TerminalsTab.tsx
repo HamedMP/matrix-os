@@ -11,6 +11,7 @@ import {
   useShellSessions,
 } from "../../stores/shell-sessions";
 import { useConnection } from "../../stores/connection";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useTabs } from "../../stores/tabs";
 import {
   reconcileShellSessionSnapshot,
@@ -432,10 +433,19 @@ export default function TerminalsTab({
     const computer = { name: runtimeSlot === "primary" ? "Main computer" : runtimeSlot, kind: "matrix" as const, connection: api ? "connected" as const : "offline" as const };
     const describe = (name: string) => {
       const shell = knownShells.find((candidate) => candidate.name === name);
+      const generation = captureRuntimeGeneration();
+      const authGeneration = useConnection.getState().authGeneration;
+      const incarnation = shell?.incarnation;
+      const onRename = api && incarnation && shell?.status === "active" ? (nextName: string) => {
+        const live = useConnection.getState();
+        if (live.api !== api || live.authGeneration !== authGeneration || !isCurrentRuntimeGeneration(generation)
+          || useShellSessions.getState().sessions.find((entry) => entry.name === name)?.incarnation !== incarnation) return;
+        void rename(api, name, nextName);
+      } : undefined;
       return {
         ...studioFacts?.presenceOf(name),
         title: studioFacts?.titleOf(name) ?? terminalDisplayName({ tabName: shell?.subtitle, cwd: shell?.cwd, paneId: name }),
-        cwd: shell?.cwd, computer,
+        cwd: shell?.cwd, computer, onRename,
       };
     };
     return (

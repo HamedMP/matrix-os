@@ -15,7 +15,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, registerStudioCommand, studioKeyboardDefinition, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, useStudioKeyboardCommands } from "@matrix-os/ui/studio";
+import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, registerStudioCommand, studioKeyboardDefinition, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneActionsContext, StudioPaneDescribeContext } from "./studio-pane-context";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -29,8 +29,6 @@ import { LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_SESSION_PREFIX } from ".
 import { currentStudioTerminalView } from "./studio-actions";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
-import { useTabs } from "../../stores/tabs";
-import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
   studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
@@ -226,21 +224,8 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
   const space = describe?.(focusedTerminal).space;
   const [renameRequest, setRenameRequest] = useState<{ terminal: string; sequence: number } | null>(null);
-  const renameTarget = () => {
-    const current = latest();
-    const leaf = leaves(current.root).find(({ id }) => id === current.focus);
-    if (!active || !leaf || currentStudioTerminalView()?.id !== tabId) return null;
-    return describe?.(leaf.terminal).onRename || leaf.terminal === sessionName && host?.rename ? leaf.terminal : null;
-  };
-  useStudioKeyboardCommands(active ? {
-    "terminal.rename": {
-      canRun: () => Boolean(renameTarget()),
-      run: () => {
-        const terminal = renameTarget();
-        if (terminal) setRenameRequest((previous) => ({ terminal, sequence: (previous?.sequence ?? 0) + 1 }));
-      },
-    },
-  } : {});
+  const canRename = useEffectEvent((terminal: string) => Boolean(describe?.(terminal).onRename
+    || terminal === sessionName && host?.rename));
 
   const splitFocused = useEffectEvent(() => onPaneAction(focusedTerminal, { type: "split", direction: "right" }));
   useEffect(() => {
@@ -259,16 +244,13 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     if (!active || !acceptsFocus) return;
     const split = studioKeyboardDefinition("terminal.split-right");
     const focus = studioKeyboardDefinition("terminal.focus");
-    if (!split || !focus) return;
+    const rename = studioKeyboardDefinition("terminal.rename");
+    if (!split || !focus || !rename) return;
     let registered = true;
 
     function commandTerminal(): string | null {
       if (!registered) return null;
-      if (!ownAttachment) {
-        const { activeTabId } = useTabs.getState();
-        const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
-        if ((main?.tab.id ?? activeTabId) !== tabId) return null;
-      }
+      if (!ownAttachment && currentStudioTerminalView()?.id !== tabId) return null;
       const current = latest();
       const terminal = leaves(current.root).find(({ id }) => id === current.focus)?.terminal;
       if (!terminal) return null;
@@ -301,7 +283,18 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         if (terminal && typeof direction === "string") onPaneAction(terminal, { type: "focus", direction });
       },
     });
-    return () => { registered = false; unregisterFocus(); unregisterSplit(); };
+    const unregisterRename = registerStudioCommand({
+      id: rename.id, title: rename.title, group: rename.group, keyboardOnly: true,
+      canRun() {
+        const terminal = commandTerminal();
+        return terminal !== null && canRename(terminal);
+      },
+      run() {
+        const terminal = commandTerminal();
+        if (terminal && canRename(terminal)) setRenameRequest((previous) => ({ terminal, sequence: (previous?.sequence ?? 0) + 1 }));
+      },
+    });
+    return () => { registered = false; unregisterRename(); unregisterFocus(); unregisterSplit(); };
   }, [active, acceptsFocus, latest, onPaneAction, binding, ownAttachment, tabId]);
 
   // The host and the header can request find independently. Each request reaches only its intended terminal.

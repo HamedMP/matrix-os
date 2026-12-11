@@ -106,6 +106,7 @@ beforeEach(() => {
   paneActions.clear();
   useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
   useStudioMainTerminal.setState({ selection: null });
+  useStudioTabsView.setState({ mounted: false, hidden: [] });
   created = 1;
   create = vi.fn(async () => {
     created += 1;
@@ -135,6 +136,7 @@ describe("Studio terminal panes", () => {
     useShellSessions.setState({ sessions: [first, second] });
     useConnection.setState({ runtimeSlot: "primary" });
     useTabs.setState({ tabs: [tab(), tab(second.name, "other")], activeTabId: "tab-1" });
+    useStudioTabsView.setState({ mounted: true });
     const mount = render(<WithBoundEnd request={vi.fn()}><StudioTab tab={tab()} slot={document.createElement("div")} /></WithBoundEnd>);
     const split = studioCommands.get("terminal.split-right");
     expect(split?.canRun?.()).toBe(true);
@@ -258,6 +260,30 @@ describe("Studio terminal panes", () => {
       expect(useTabs.getState().tabs).toEqual([]);
       expect(screen.queryByRole("alertdialog")).toBeNull();
     } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
+  it("renames the active restored terminal through the shared F2 binding", async () => {
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const shell = { ...ref, name: ORIGIN, cwd: "projects/current", incarnation: `ti_${hex(11)}`, status: "active",
+      revision: 1, workspaceRevision: 1, subtitle: "Work shell" } satisfies ShellSessionSummary;
+    const restored: Tab = { id: "rename-aggregate", kind: "terminals", title: "Terminals", closable: true };
+    const previousConnection = useConnection.getState();
+    const priorRename = useShellSessions.getState().rename;
+    const rename = vi.fn(async () => true);
+    const runtimeApi = { ...api, forRuntime: () => api };
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: runtimeApi as never });
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [shell], rename });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    const view = render(<WithBoundEnd request={vi.fn()}><DesktopStudioRoot onViewChange={vi.fn()} /></WithBoundEnd>);
+    try {
+      const terminal = await screen.findByTestId("terminal");
+      fireEvent.keyDown(terminal, { key: "F2", code: "F2" });
+      const input = screen.getByRole("textbox", { name: "Terminal name" });
+      fireEvent.change(input, { target: { value: "Release shell" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(rename).toHaveBeenCalledExactlyOnceWith(runtimeApi, ORIGIN, "Release shell");
+    } finally { view.unmount(); useConnection.setState(previousConnection); useShellSessions.setState({ rename: priorRename }); }
   });
 
   it.each(["typed", "legacy"] as const)("confirms the exact aggregate foreground from a %s stream before End", async (source) => {
