@@ -1,6 +1,6 @@
 import type { TeamTerminalOwnerEntry, TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import { currentTerminalFolder, terminalRefKey, type AgentFactsRead, type TerminalAgentStatusSource } from "./status-source.js";
-import { terminalSidebarFacts } from "./sidebar-facts.js";
+import { nativeSidebarTopics, terminalSidebarFacts, type NativeSidebarTopicReader } from "./sidebar-facts.js";
 import type { TerminalSidebarFacts } from "@matrix-os/contracts/terminal-agent-status";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
@@ -150,7 +150,7 @@ interface Listed {
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
   status: TerminalAgentStatus; message?: string; reportedAt?: string;
-}>, agentFacts: AgentFactsRead, parents: ReadonlyMap<string, string>, includeSidebar: boolean): Listed {
+}>, agentFacts: AgentFactsRead, parents: ReadonlyMap<string, string>, includeSidebar: boolean, topics: ReadonlyMap<string, string>): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
@@ -178,7 +178,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
     const currentFolder = currentTerminalFolder(agentFacts, ref, tab);
-    const sidebar = includeSidebar ? terminalSidebarFacts(workspace, tab, agentFacts, liveIncarnations) : undefined;
+    const sidebar = includeSidebar ? terminalSidebarFacts(workspace, tab, agentFacts, liveIncarnations, topics.get(terminalRefKey(ref))) : undefined;
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
@@ -306,6 +306,7 @@ export function createTerminalEventHub(options: {
   seen?: TerminalSeenStore;
   /** Child tab key → parent tab key from the agent registry, for children herdr-core has no parent for. */
   parents?: () => Promise<ReadonlyMap<string, string>>;
+  nativeTopic?: NativeSidebarTopicReader;
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
@@ -416,7 +417,9 @@ export function createTerminalEventHub(options: {
     const listedHerdr = workspaces.filter((workspace) => workspace.scope === "herdr").map((workspace) => workspace.id);
     herdrWorkspaces = new Set([...listedHerdr, ...previousHerdr]);
     previousHerdr = new Set(listedHerdr);
-    const listed = factsFrom(workspaces, statuses, agentFacts, parents, [...subscribers].some((subscriber) => subscriber.includeSidebar));
+    const includeSidebar = [...subscribers].some(subscriber => subscriber.includeSidebar);
+    const topics = await nativeSidebarTopics(workspaces, includeSidebar ? options.nativeTopic : undefined);
+    const listed = factsFrom(workspaces, statuses, agentFacts, parents, includeSidebar, topics);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;

@@ -33,19 +33,23 @@ it("bundles persistent host/service/attach/protocol code without mutable package
     broker.listen(socketPath, resolve);
   });
   try {
-    const child = spawn(process.execPath, [join(root, "terminal-claude-session-hook.mjs")], {
-      stdio: ["pipe", "ignore", "ignore"], env: { MATRIX_TERMINAL_ROUTINE_SOCKET: socketPath },
-    });
-    const exit = new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", resolve);
-    });
     const nativeSessionId = "e167c027-eaeb-414c-ae73-e66e10625983";
-    child.stdin.end(JSON.stringify({ hook_event_name: "SessionStart", session_id: nativeSessionId, cwd: root,
-      source: "startup", transcript_path: "/tmp/example-transcript.jsonl", session_title: "private fixture title" }));
-    expect(await exit).toBe(0);
-    expect(JSON.parse(received)).toEqual({
-      type: "claude-session-start", observation: { nativeSessionId, cwd: root },
-    });
+    const transcriptPath = join(root, ".claude", "projects", "fixture", nativeSessionId + ".jsonl");
+    for (const locator of ["/tmp/example-transcript.jsonl", transcriptPath]) {
+      received = "";
+      const child = spawn(process.execPath, [join(root, "terminal-claude-session-hook.mjs")], {
+        stdio: ["pipe", "ignore", "ignore"], env: { HOME: root, MATRIX_TERMINAL_ROUTINE_SOCKET: socketPath },
+      });
+      const exit = new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", resolve);
+      });
+      child.stdin.end(JSON.stringify({ hook_event_name: "SessionStart", session_id: nativeSessionId, cwd: root,
+        source: "startup", transcript_path: locator, session_title: "private fixture title" }));
+      expect(await exit).toBe(0);
+      expect(JSON.parse(received)).toEqual({
+        type: "claude-session-start", observation: { nativeSessionId, cwd: root, ...(locator === transcriptPath ? { transcriptPath } : {}) },
+      });
+    }
   } finally { broker.close(); }
 }, 15000);
