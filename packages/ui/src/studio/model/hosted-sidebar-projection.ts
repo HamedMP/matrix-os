@@ -31,7 +31,7 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     const parentTerminalId = parent && parent.key !== terminal.id && matched.get(parent.key)?.incarnation === parent.incarnation ? parent.key : null;
     const tab = facts?.workspaceTab ?? terminal.workspaceTab;
     const displayFolder = terminal.currentFolder ?? terminal.cwd;
-    const title = workspaceTerminalTitle(tab?.tabName ?? terminal.herdrTab, facts?.agentSessionTitle, displayFolder);
+    const title = workspaceTerminalTitle(tab ? tab.tabName : terminal.herdrTab, facts?.agentSessionTitle, displayFolder);
     titles.set(terminal.id, title);
     const presence = facts && event ? presenceFromAgentStatus(tabAgentStatus(event, { nowMs })) : null;
     if (presence) {
