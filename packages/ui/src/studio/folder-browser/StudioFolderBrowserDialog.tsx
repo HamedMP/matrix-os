@@ -1,0 +1,132 @@
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Check } from "lucide-react";
+import { Button } from "../../Button.js";
+import { Dialog } from "../../Dialog.js";
+import { isHomeRelativeFolderPath, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { computerKind, FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
+import { Status } from "../primitives/Status.js";
+import { FolderBrowserDirectory } from "./FolderBrowserDirectory.js";
+import { folderBrowserError } from "./folder-browser-directory.js";
+import type {
+  StudioFolderBrowserBinding, StudioFolderBrowserComputer, StudioFolderBrowserController, StudioFolderBrowserHost,
+} from "./folder-browser-host.js";
+import "./folder-browser.css";
+
+interface FolderChoice {
+  computerId: StudioComputerId;
+  binding: StudioFolderBrowserBinding;
+  path: string;
+}
+
+function computerStatus(computer: StudioFolderBrowserComputer) {
+  switch (computer.availability) {
+    case "ready": return "Online";
+    case "offline": return "Offline · Reconnect to browse";
+    case "ssh_auth_required": return "SSH authentication needed";
+    case "unavailable": return "Folder browsing unavailable";
+  }
+}
+
+function choiceFor(host: StudioFolderBrowserHost, id: StudioComputerId | null, path?: string): FolderChoice | null {
+  if (!id || !host.computers.some(({ computerId, availability }) => computerId === id && availability === "ready")) return null;
+  const binding = host.bindingFor(id);
+  if (!binding || binding.signal.aborted) return null;
+  return { computerId: id, binding, path: isHomeRelativeFolderPath(path) ? path : "" };
+}
+
+type Request = NonNullable<StudioFolderBrowserController["request"]>;
+
+function BrowserSession({ host, request, close }: {
+  host: StudioFolderBrowserHost;
+  request: Request;
+  close: StudioFolderBrowserController["close"];
+}) {
+  const { initial } = request;
+  const [selected, setSelected] = useState<StudioComputerId | null>(() =>
+    choiceFor(host, initial.computerId ?? null)?.computerId
+      ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
+  const [choice, setChoice] = useState<FolderChoice | null>(() => {
+    const only = host.computers.length === 1 ? host.computers[0] : undefined;
+    if (!only) return null;
+    return choiceFor(host, only.computerId, initial.computerId === only.computerId ? initial.path : undefined);
+  });
+
+  useLayoutEffect(() => {
+    const lostScope = () => close(false);
+    if (request.signal.aborted) { lostScope(); return; }
+    request.signal.addEventListener("abort", lostScope, { once: true });
+    return () => request.signal.removeEventListener("abort", lostScope);
+  }, [close, request.signal]);
+
+  const targetSignal = choice?.binding.signal;
+  const subscribeToTarget = useCallback((update: () => void) => {
+    targetSignal?.addEventListener("abort", update, { once: true });
+    return () => targetSignal?.removeEventListener("abort", update);
+  }, [targetSignal]);
+  const targetRetired = useSyncExternalStore(subscribeToTarget, () => targetSignal?.aborted === true, () => false);
+  const selectedComputer = host.computers.find((row) => row.computerId === selected);
+  const choiceComputer = host.computers.find((row) => row.computerId === choice?.computerId);
+  const latest = choice ? choiceFor(host, choice.computerId)?.binding : null;
+  const valid = Boolean(!targetRetired && choice && latest?.key === choice.binding.key && latest.signal === choice.binding.signal);
+  if (choice && choiceComputer && valid) return <FolderBrowserDirectory
+    computer={choiceComputer} initialPath={choice.path} binding={choice.binding} request={request.signal}
+    onChangeComputer={host.computers.length > 1 ? () => setChoice(null) : undefined}
+    onCancel={() => close()} onOpened={() => close(false)} />;
+
+  if (choice) return <>
+    <div className="st-folder-browser-body">
+      <p role="alert">{folderBrowserError("target_changed")}</p>
+    </div>
+    <div className="st-folder-browser-footer">
+      <Button tone="studio" variant="outline" size="sm" onClick={() => close()}>Cancel</Button>
+      <Button tone="studio" variant="outline" size="sm" disabled>Open as project</Button>
+      <Button tone="studio" variant="primary" size="sm" onClick={() => setChoice(null)}>Choose computer</Button>
+    </div>
+  </>;
+
+  return <form onSubmit={(event) => {
+    event.preventDefault();
+    if (request.signal.aborted) return;
+    const target = choiceFor(host, selected, selected === initial.computerId ? initial.path : undefined);
+    if (target) setChoice(target);
+  }}>
+    <div className="st-folder-browser-body">
+      <p className="st-dialog-desc">Choose the computer where the folder lives.</p>
+      {host.computers.length ? <ul className="st-folder-browser-computers">
+        {host.computers.map((computer) => {
+          const enabled = choiceFor(host, computer.computerId) !== null;
+          const status = !enabled && computer.availability === "ready" ? "Folder browsing unavailable" : computerStatus(computer);
+          return <li key={computer.computerId}>
+            <button type="button" className="st-folder-browser-computer" aria-pressed={selected === computer.computerId}
+              disabled={!enabled} onClick={() => setSelected(computer.computerId)}>
+              <span className="st-folder-browser-computer-mark"><FolderBrowserComputerMark computer={computer} /></span>
+              <span className="st-folder-browser-computer-label">
+                <strong>{computer.name}</strong>
+                <span>{computerKind(computer.computerId).title} · {status}</span>
+              </span>
+              <Status status={enabled ? "done" : "offline"} label={status} dot />
+              {selected === computer.computerId ? <Check className="st-folder-browser-computer-check" size={16} aria-hidden /> : null}
+            </button>
+          </li>;
+        })}
+      </ul> : <p role="status">No computers are available to browse.</p>}
+    </div>
+    <div className="st-folder-browser-footer">
+      <Button type="button" tone="studio" variant="outline" size="sm" onClick={() => close()}>Cancel</Button>
+      <Button type="submit" tone="studio" variant="primary" size="sm" disabled={!choiceFor(host, selected)}>
+        {selectedComputer ? `Browse ${selectedComputer.name}` : "Browse folders"}
+      </Button>
+    </div>
+  </form>;
+}
+
+export function StudioFolderBrowserDialog({ controller, host }: {
+  controller: StudioFolderBrowserController;
+  host: StudioFolderBrowserHost;
+}) {
+  const { request, close } = controller;
+  return <Dialog open={request !== null} onClose={close} tone="studio" aria-label="Open folder" className="st-folder-browser">
+    <h2 className="st-dialog-title st-folder-browser-title">Open folder</h2>
+    {request ? <BrowserSession key={request.id} host={host} request={request} close={close} /> : null}
+  </Dialog>;
+}
