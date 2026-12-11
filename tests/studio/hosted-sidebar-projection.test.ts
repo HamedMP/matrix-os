@@ -14,7 +14,9 @@ const previous = `ti_${"3".repeat(32)}`;
 const now = Date.parse("2026-12-11T12:00:00Z");
 
 const terminal = (id: string, incarnation: string): SidebarTerminalSource => ({ id, incarnation, title: "user@host:~", status: "idle", cwd: "projects/repo", agent: "claude", process: "claude" });
-const listed = [terminal(parentId, first), terminal(childId, second)];
+const listed = [terminal(parentId, first), {
+  ...terminal(childId, second), herdrSession: "shell", herdrSpaceId: "old-space", herdrTabId: "old-tab", herdrTab: "Stale imported title",
+}];
 function events(parentIncarnation = first, childIncarnation = second) {
   return reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [
     { ref: parentRef, name: "legacy parent", cwd: "projects/repo", state: "live", sidebar: {
@@ -43,7 +45,7 @@ describe("hosted Studio presentation", () => {
     expect(stale.terminals[0]).toMatchObject({ id: parentId, incarnation: first, foregroundAgent: null, agent: null, process: null });
     expect(stale.terminals[1]?.parentTerminalId).toBeNull();
     expect(stale.presenceOf(parentId)?.children).toBeUndefined();
-    expect(hostedSidebarProjection(listed, events(first, previous), now).titleOf(childId)).toBe("repo");
+    expect(hostedSidebarProjection(listed, events(first, previous), now).titleOf(childId)).toBe("Stale imported title");
     expect(hostedSidebarProjection(listed, null, now).titleOf(parentId)).toBe("repo");
   });
 });
