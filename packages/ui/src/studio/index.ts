@@ -39,6 +39,7 @@ export type { StudioSpaceProjectRepoResolver } from "./shell/StudioSpaceSettings
 export * from "./shell/use-studio-space-memberships.js";
 export * from "./shell/sidebar-space-actions.js";
 export * from "./shell/studio-spaces-migration.js";
+export * from "./shell/StudioLegacySpacesImport.js";
 export * from "./shell/panel-context.js";
 export * from "./shell/ports.js";
 export * from "./shell/StudioSubheader.js";
