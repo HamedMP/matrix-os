@@ -1,4 +1,5 @@
-import type { StudioCheckoutRef, StudioProjectCatalog, StudioProjectHome } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, type StudioCheckoutRef, type StudioProjectCatalog, type StudioProjectHome } from "@matrix-os/contracts/studio";
+import type { SidebarComputerSource } from "@matrix-os/ui/studio/model";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../../lib/operator";
 
@@ -6,6 +7,14 @@ type DeviceAuthority = { deviceId: string };
 type ReadScope = { authority: DeviceAuthority; revision: number };
 type Snapshot = { authority: DeviceAuthority; status: "ready" | "unavailable"; projects: StudioProjectCatalog["projects"] };
 const EMPTY_PROJECTS: readonly StudioProjectCatalog["projects"][number][] = [];
+
+export function withAcceptedNativeProjects(computer: SidebarComputerSource, catalog: typeof EMPTY_PROJECTS): SidebarComputerSource {
+  if (computer.id !== STUDIO_LOCAL_COMPUTER_ID) return computer;
+  const projects = catalog.flatMap(({ projectId, name, homeComputerId }) => (
+    homeComputerId === computer.id && !computer.projects.some(({ id }) => id === projectId) ? [{ id: projectId, name }] : []
+  ));
+  return projects.length ? { ...computer, projects: [...computer.projects, ...projects] } : computer;
+}
 
 /** Use the verified installation ID from useStudioDeviceId, shared with the host's accepted-open action. */
 export function useNativeStudioProjects(deviceId: string | undefined) {

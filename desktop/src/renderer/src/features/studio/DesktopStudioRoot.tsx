@@ -23,6 +23,7 @@ import {
 import { invoke } from "../../lib/operator";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
+import { useNativeStudioProjects, withAcceptedNativeProjects } from "./use-native-studio-projects";
 import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
@@ -255,6 +256,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
   const deviceId = useStudioDeviceId();
+  const nativeProjects = useNativeStudioProjects(deviceId);
   const deviceKey = deviceId ? `device:${deviceId}` : undefined;
   const { controller: spacesController, snapshot: spacesSnapshot, authorityKey: spacesAuthorityKey } = useDesktopStudioSpaces();
   useComputerIdentitySync(useConnection((s) => s.userId), desktopIdentityClient, deviceKey);
@@ -395,13 +397,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return [
       { ...currentSidebar, deviceName: data.runtimeSlot === "primary" ? "Main computer" : data.label, machineId: computerId, terminals: hosted?.terminals ?? [...currentSidebar.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
       ...localStudioSidebarComputers(localComputers, localFactsById, Date.now()).map((source) => ({
-        ...withNativeFolders(source, localFacts), deviceName: source.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : source.label, machineId: source.id,
+        ...withAcceptedNativeProjects(withNativeFolders(source, localFacts), nativeProjects.projects),
+        deviceName: source.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : source.label, machineId: source.id,
       })),
       ...computers.slice(1 + localComputers.length).map((tree) => ({
         ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id,
       })),
     ];
-  }, [computerId, data.label, data.runtimeSlot, computers, currentSidebar, hosted, sidebarSplits, sidebarHerdr, localComputers, localFactsById, localFacts, hostName]);
+  }, [computerId, data.label, data.runtimeSlot, computers, currentSidebar, hosted, sidebarSplits, sidebarHerdr, localComputers, localFactsById, localFacts, nativeProjects.projects, hostName]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
