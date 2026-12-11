@@ -27,7 +27,11 @@ import { githubClonePrerequisiteResult } from "../helpers/github-clone-prerequis
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, execFile: vi.fn(actual.execFile), spawn: vi.fn(actual.spawn) };
+  const { promisify } = await import("node:util");
+  const execFile = Object.assign(vi.fn(actual.execFile), {
+    [promisify.custom]: vi.fn(promisify(actual.execFile)),
+  });
+  return { ...actual, execFile, spawn: vi.fn(actual.spawn) };
 });
 
 const ownerScope = { type: "user", id: "fixture-owner" } as const;
@@ -249,9 +253,14 @@ describe("folder-first projects", () => {
     const folder = join(homePath, "work", "sample");
     await promisify(execFile)("/usr/bin/git", ["init", "--quiet", "-b", "qa-topic", folder], { timeout: 5_000 });
     await writeFile(join(folder, "untracked.txt"), "fixture change");
-    const launchesBeforeCatalog = [vi.mocked(execFile).mock.calls.length, vi.mocked(spawn).mock.calls.length];
+    const launches = () => [
+      vi.mocked(execFile).mock.calls.length,
+      vi.mocked(promisify(execFile)).mock.calls.length,
+      vi.mocked(spawn).mock.calls.length,
+    ];
+    const launchesBeforeCatalog = launches();
     const ready = await catalog(here);
-    expect([vi.mocked(execFile).mock.calls.length, vi.mocked(spawn).mock.calls.length]).toEqual(launchesBeforeCatalog);
+    expect(launches()).toEqual(launchesBeforeCatalog);
     expect(ready.status).toBe(200);
     expect(ready.headers.get("cache-control")).toBe("no-store");
     const { project } = await ready.json();
