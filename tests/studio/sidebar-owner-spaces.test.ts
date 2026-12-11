@@ -39,6 +39,37 @@ const sources: SidebarSources = {
 };
 
 describe("Owner space membership", () => {
+  it("places an individually assigned worker in its Space without duplicating it under the coordinator", () => {
+    const managedId = "computer:main";
+    const managed = {
+      ...sources,
+      agents: [
+        { nodeId: "coordinator", computerId: managedId, runtimeSlot: "primary", terminalId: ref("1"), incarnation, title: "Coordinator", status: "working" as const, live: true },
+        { nodeId: "worker", computerId: managedId, runtimeSlot: "primary", terminalId: ref("2"), incarnation, parentNodeId: "coordinator", title: "Worker", status: "working" as const, live: true },
+      ],
+    };
+    const facts = sidebarStudioSpaceFacts(managed, scopeIds);
+    const worker = facts.find(({ item }) => item.kind === "agent" && item.nodeId === "worker")!.item;
+    const coordinator = facts.find(({ item }) => item.kind === "agent" && item.nodeId === "coordinator")!.item;
+    const view = (memberships: StudioSpaceMembership[]) => withSidebarOwnerSpaces(managed, ownerSpaces, facts, memberships);
+    const input = { spaceId: manualId, item: worker, present: true };
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "workspace" as const, thenBy: "none" as const };
+    const sidebar = buildSidebarModel(config, view([input])).rows;
+    const scope = sidebar.findIndex((row) => row.type === "group" && row.scope?.id === `user:${manualId}`);
+    const rows = sidebar.filter((row) => row.type === "session" && row.node?.nodeId === "worker");
+    expect(rows).toHaveLength(1);
+    expect(sidebar[scope + 1]).toBe(rows[0]);
+    const alone = buildSpacePageModel(config, view([input]), `user:${manualId}`)!;
+    expect(alone.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["worker"]);
+    const together = buildSpacePageModel(config, view([input, { ...input, item: coordinator }]), `user:${manualId}`)!;
+    const parent = together.rows.find((row) => row.type === "session" && row.node?.nodeId === "coordinator");
+    const child = together.rows.find((row) => row.type === "session" && row.node?.nodeId === "worker");
+    expect(parent).toBeDefined();
+    expect(child?.depth).toBe(parent!.depth + 1);
+    const withoutWorker = buildSpacePageModel(config, view([{ ...input, present: false }, { ...input, item: coordinator }]), `user:${manualId}`)!;
+    expect(withoutWorker.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["coordinator"]);
+  });
+
   it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {
     const laptopSource = sources.computers[1]!;
     const projectLaptop = (observed: string) => {

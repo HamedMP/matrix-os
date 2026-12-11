@@ -35,6 +35,7 @@ export const SIDEBAR_MAX_NESTING = 6;
 /** One WS-4 inventory node (agent or subagent), as the host adapters map it (`sidebarAgentsFromNodes`). */
 export interface SidebarAgentSource extends Pick<TreeSession, "git"> {
   spaceIds?: readonly string[] | null;
+  spaceExclusions?: readonly string[];
   /** The sidebar computer id (`computer:<slot>`). */
   computerId: string;
   /** The runtime slot whose inventory listed it; parents only adopt within the same slot. */
@@ -126,6 +127,7 @@ export interface ForestTerminal extends Pick<TreeSession, "currentAction" | "git
   spaceId?: string | null;
   /** Every user space holding it (WS-1 multi-membership); wins over `spaceId` when set. */
   spaceIds?: readonly string[] | null;
+  spaceExclusions?: readonly string[];
   /** The checkout (worktree) it runs in; null or absent is the project's main checkout. */
   checkout?: string | null;
 }

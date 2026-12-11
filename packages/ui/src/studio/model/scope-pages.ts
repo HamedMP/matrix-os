@@ -9,6 +9,7 @@ import { builder, isShelved, isStaleChat, itemComputers, itemLifecycle, itemShel
 import { lensGroups, pushGroup, sidebarFolderLabel, type GroupSpec } from "./sidebar-lens.js";
 import type { ForestItem } from "./sidebar-forest.js";
 import { sidebarItems, sidebarSpaceId, type SidebarSources } from "./sidebar-model.js";
+import { scopedSpaceNodes } from "./sidebar-space-trees.js";
 
 /**
  * Sidebar slice 5 (fid-shell; requests/sidebar-option-a.md "MODEL v2", Figma 97.3 space page, 97.5 computer page): the
@@ -62,7 +63,7 @@ export interface ScopePageState {
 function pageLens(config: SidebarModelConfig, sources: SidebarSources, groupBy: SidebarGroupBy, state: ScopePageState) {
   const { ctx, nodes, chats } = sidebarItems({ ...config, groupBy, thenBy: "status" }, sources, { collapsed: state.collapsed ?? {} });
   const live = [...nodes, ...chats].filter((item) => !isStaleChat(ctx, item) && !isShelved(ctx, item));
-  return { ctx, lens: lensGroups(ctx, sources, live, chats, groupBy === "space") };
+  return { ctx, live, lens: lensGroups(ctx, sources, live, chats, groupBy === "space") };
 }
 
 function groupRows(ctx: Ctx, group: GroupSpec): ScopePageRows {
@@ -178,13 +179,20 @@ function persistedSpaceIntake(space: StudioSpace): SpaceIntakeRule[] {
 
 /** The space page for a space id or its tab token, or null when no such space exists any more. */
 export function buildSpacePageModel(config: SidebarModelConfig, sources: SidebarSources, match: string, state: ScopePageState = {}): SpacePageModel | null {
-  const { ctx, lens } = pageLens(config, sources, "space", state);
-  const group = lens.groups.find((entry) => entry.scope.kind === "space" && matchesScope(entry.scope.id, match));
-  if (!group) return null;
-  const id = group.scope.id;
+  const { ctx, lens, live } = pageLens(config, sources, "space", state);
+  const scoped = lens.groups.find((entry) => entry.scope.kind === "space" && matchesScope(entry.scope.id, match));
+  if (!scoped) return null;
+  const id = scoped.scope.id;
   const kind = spaceKind(id);
   const userSpace = kind === "user" ? sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => `user:${space.id}` === id) : undefined;
   const persisted = kind === "user" ? sources.ownerSpaces?.spaces.find((space) => `user:${space.id}` === id) : undefined;
+  const group = persisted ? {
+    ...scoped,
+    items: [
+      ...scopedSpaceNodes(live, persisted.id, new Set(sources.ownerSpaces?.spaces.map((space) => space.id)), new Map(sources.computers.map((computer) => [computer.id, computer]))),
+      ...scoped.items.filter((item) => item.kind === "chat"),
+    ],
+  } : scoped;
   const project = persisted ? persistedSpaceProject(persisted, sources)
     : kind === "project" ? linkedProject(sources, group.label) : userSpace?.repo ? linkedProject(sources, userSpace.repo) : null;
   const pinned = persisted?.pinned ?? sidebarPinnedScopes(config).some((pin) => pin.kind === "space" && sidebarSpaceId(pin.id) === id);

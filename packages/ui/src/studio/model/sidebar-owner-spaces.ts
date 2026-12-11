@@ -66,19 +66,24 @@ export function withSidebarOwnerSpaces(
 ): SidebarSources {
   const manual = new Map(memberships.map((entry) => [`${entry.spaceId}|${studioSpaceItemKey(entry.item)}`, entry]));
   const knownSpaces = new Set(ownerSpaces.spaces.map(({ id }) => id));
-  const spacesByRow = new Map<string, string[]>();
+  const spacesByRow = new Map<string, { assigned: string[]; excluded: string[] }>();
   for (const fact of facts) {
     const key = studioSpaceItemKey(fact.item);
-    const assigned = ownerSpaces.spaces.filter((space) => studioSpaceMembershipProvenance(space, fact.item, {
-      manual: manual.get(`${space.id}|${key}`), launch: fact.launch, herdr: fact.herdr,
-    }).length > 0).map(({ id }) => id);
-    if (assigned.length > 0) spacesByRow.set(fact.rowKey, assigned);
+    const assigned: string[] = [];
+    const excluded: string[] = [];
+    for (const space of ownerSpaces.spaces) {
+      const membership = manual.get(`${space.id}|${key}`);
+      if (membership?.present === false) excluded.push(space.id);
+      else if (studioSpaceMembershipProvenance(space, fact.item, { manual: membership, launch: fact.launch, herdr: fact.herdr }).length > 0) assigned.push(space.id);
+    }
+    if (assigned.length || excluded.length) spacesByRow.set(fact.rowKey, { assigned, excluded });
   }
-  const assign = <T extends { spaceIds?: readonly string[] | null }>(value: T, key: string, legacy = value.spaceIds) => {
-    const assigned = spacesByRow.get(key) ?? [];
+  const assign = <T extends { spaceIds?: readonly string[] | null; spaceExclusions?: readonly string[] }>(value: T, key: string, legacy = value.spaceIds) => {
+    const membership = spacesByRow.get(key);
     const previouslyManaged = legacy?.some((id) => knownSpaces.has(id));
-    if (assigned.length === 0 && !previouslyManaged) return value;
-    return { ...value, spaceIds: [...assigned, ...(legacy ?? []).filter((id) => !knownSpaces.has(id))] };
+    if (!membership && !previouslyManaged && !value.spaceExclusions?.length) return value;
+    return { ...value, spaceIds: [...(membership?.assigned ?? []), ...(legacy ?? []).filter((id) => !knownSpaces.has(id))],
+      spaceExclusions: membership?.excluded };
   };
   return {
     ...sources, ownerSpaces,
