@@ -1,5 +1,8 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
 import { registerWorkspaceProjectMetadataRoutes } from "./project-metadata-routes.js";
+import { refuseUnverifiedProjectFolderTarget } from "./project-folder-routes.js";
+import { processRuntimeIdentity } from "./chat/expected-target.js";
+import { StudioCreateFolderNameSchema, StudioCreateFolderRequestIdSchema, StudioFolderPathSchema } from "@matrix-os/contracts/studio";
 import { createStudioProjectDiscovery } from "./studio-project-discovery.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
@@ -107,10 +110,23 @@ const CloneProjectSchema = z.object({
 });
 
 const MkdirFolderSchema = z.object({
+  mode: z.undefined().optional(),
   name: z.string().trim().regex(PROJECT_SLUG_REGEX),
   parent: z.string().trim().min(1).max(1024).optional(),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/).optional(),
 });
+
+// Old gateways require a top-level name. The nested form prevents a guarded
+// request from running the legacy mkdir on a version-skewed target.
+const BrowserMkdirFolderSchema = z.strictObject({
+  mode: z.literal("studio-folder-browser"),
+  folder: z.strictObject({
+    parent: StudioFolderPathSchema.min(1),
+    name: StudioCreateFolderNameSchema,
+    clientRequestId: StudioCreateFolderRequestIdSchema,
+  }).refine(({ parent, name }) => StudioFolderPathSchema.safeParse(`${parent}/${name}`).success),
+});
+const MkdirRequestSchema = z.union([BrowserMkdirFolderSchema, MkdirFolderSchema]);
 
 const CreateWorktreeSchema = z.object({
   branch: z.string().min(1).max(200).optional(),
@@ -474,13 +490,23 @@ export function createWorkspaceRoutes(options: {
   });
 
   app.post("/api/projects/mkdir", limited, async (c) => {
-    const body = await parseJson(c, MkdirFolderSchema);
+    const body = await parseJson(c, MkdirRequestSchema);
     if (!body.ok) return c.json(errorBody(body.code, body.message), status(body.status));
     let ownerScope: OwnerScope;
     try {
       ownerScope = getOwnerScope(c);
     } catch (err: unknown) {
       return principalError(c, err);
+    }
+    if (body.value.mode === "studio-folder-browser") {
+      c.header("Cache-Control", "no-store");
+      const refused = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.folderRuntimeOwnerId);
+      if (refused) return refused;
+      const result = await projectFolders.createBrowserFolder({
+        ...body.value.folder, ownerScope, runtime: processRuntimeIdentity(), signal: c.req.raw.signal,
+      });
+      if (!result.ok) return c.json({ error: result.error }, status(result.status));
+      return c.json({ path: result.path }, status(result.status ?? 201));
     }
     const result = await projectFolders.createFolder({
       name: body.value.name,
