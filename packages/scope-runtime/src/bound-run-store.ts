@@ -113,8 +113,12 @@ export function createBoundRunStore(stateRoot: string) {
     },
     async advance(binding: ScopeRuntimeLaunchBinding, identity: ScopeRuntimeIdentity, state: "launched" | "stopped"): Promise<void> {
       const previous = await read(binding);
-      if (!sameRuntimeIdentity(previous.identity, identity)
-        || previous.state !== (state === "launched" ? "launching" : "launched")) {
+      if (!sameRuntimeIdentity(previous.identity, identity)) throw new Error("Scope runtime binding identity changed");
+      if (previous.state === state) {
+        await syncDirectory(directory);
+        return;
+      }
+      if (previous.state !== (state === "launched" ? "launching" : "launched")) {
         throw new Error("Scope runtime binding state changed");
       }
       await replace({ ...previous, state });

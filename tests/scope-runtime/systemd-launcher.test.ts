@@ -92,14 +92,17 @@ describe("hosted bound Stop", () => {
   const unit = `matrix-scope-runtime-${RUNTIME_HANDLE.slice(8)}.service`;
 
   it.each([
-    { surface: "native Chat", interrupted: false, observedAtStartup: false, orphanReady: false },
-    { surface: "Matrix Bot group", interrupted: false, observedAtStartup: false, orphanReady: false },
-    { surface: "native Chat interrupted during submission", interrupted: true, observedAtStartup: true, orphanReady: false },
-    { surface: "Matrix Bot group with late manager visibility", interrupted: true, observedAtStartup: false, orphanReady: false },
-    { surface: "native Chat worker exited before restart", interrupted: true, observedAtStartup: false, orphanReady: true },
+    ["native Chat", false, false, false, undefined],
+    ["Matrix Bot group", false, false, false, undefined],
+    ["native Chat interrupted during submission", true, true, false, undefined],
+    ["Matrix Bot group with late manager visibility", true, false, false, undefined],
+    ["native Chat worker exited before restart", true, false, true, undefined],
+    ["startup unit journal write failure", true, true, false, "restart"],
+    ["orphan readiness journal write failure", true, false, true, "restart"],
+    ["native launch journal write failure", false, false, false, "launch"],
   ] as const)(
-    "$surface recovers exact Stop proof across restarts",
-    async ({ surface, interrupted, observedAtStartup, orphanReady }) => {
+    "%s recovers exact Stop proof across restarts",
+    async (surface, interrupted, observedAtStartup, orphanReady, failedWrite) => {
       const bot = surface.startsWith("Matrix Bot");
       const scopeHandle = bot
         ? `scope_${createHash("sha256").update("bot-group:user_stop_fixture:group_scope:chat_fixture:bot_fixture").digest("hex").slice(0, 32)}`
@@ -180,12 +183,15 @@ describe("hosted bound Stop", () => {
       await expect(original.handle({ ...create, binding: { ...binding, scopeHandle: `scope_${"f".repeat(32)}` } }))
         .resolves.toMatchObject({ ok: false, error: "invalid_request" });
       const pending = original.handle(create);
+      let scratchPath: string | undefined;
       try {
         expect(await Promise.race([pending, submitted.promise.then(() => "submitted")])).toBe("submitted");
         const receipts = join(paths.stateRoot, "bound-runs");
         const [record, ...otherRecords] = await readdir(receipts);
         expect(record).toBeDefined();
         expect(otherRecords).toEqual([]);
+        scratchPath = join(receipts, `${record}.pending`);
+        if (failedWrite === "launch") await mkdir(scratchPath);
         expect(JSON.parse(await readFile(join(receipts, record!), "utf8")))
           .toMatchObject({ binding, identity: known, state: "launching" });
         await expect(original.handle(stop)).resolves.toMatchObject({ ok: false });
@@ -193,18 +199,31 @@ describe("hosted bound Stop", () => {
       } finally {
         finishLaunch.resolve();
       }
-      await expect(pending).resolves.toMatchObject(interrupted
+      await expect(pending).resolves.toMatchObject(interrupted || failedWrite === "launch"
         ? { ok: false } : { ok: true, state: "running", ...known });
-      if (!interrupted) {
+      if (!interrupted && !failedWrite) {
         await expect(original.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
       }
 
       // Reconstruct from only durable state and the manager after the old
       // process has lost its response. The gateway has no persisted handle.
+      if (failedWrite === "restart") await mkdir(scratchPath!);
       reportStartupUnit = observedAtStartup;
-      const restarted = await controller("8");
+      let restarted = failedWrite === "launch" ? original : await controller("8");
       reportStartupUnit = false;
-      if (observedAtStartup) managerHasUnit = false;
+      if (observedAtStartup || failedWrite === "launch") managerHasUnit = false;
+      if (failedWrite) {
+        await expect(lstat(runtimeRoot)).resolves.toEqual(expect.anything());
+        if (failedWrite === "restart") {
+          restarted = await controller("9");
+          await expect(lstat(runtimeRoot)).resolves.toEqual(expect.anything());
+        }
+        await writeFile(join(cgroup, "cgroup.events"), "populated 0\n");
+        await writeFile(join(cgroup, "cgroup.procs"), "");
+        await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
+        await expect(lstat(runtimeRoot)).resolves.toEqual(expect.anything());
+        await rm(scratchPath!, { recursive: true });
+      }
       expect(restarted.size()).toBe(0);
       runCommand.mockClear();
       await expect(restarted.handle({ ...stop, binding: { ...binding, runId: "run_other" }, known }))
@@ -230,7 +249,7 @@ describe("hosted bound Stop", () => {
       await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: true, state: "stopped", ...known });
       await expect(lstat(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
 
-      const replay = await controller("9");
+      const replay = await controller("10");
       runCommand.mockClear();
       await expect(replay.handle({ ...stop, requestId: randomUUID(), known }))
         .resolves.toMatchObject({ ok: true, state: "stopped", ...known });

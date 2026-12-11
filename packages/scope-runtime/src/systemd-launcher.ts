@@ -63,6 +63,7 @@ import {
 import { resolveManagedPiMountSources } from "./registered-project-preflight.js";
 import { stopSystemdRuntime, type SystemdStopInspection } from "./systemd-stop.js";
 import { boundRunKey, createBoundRunStore, sameRuntimeIdentity } from "./bound-run-store.js";
+import { createSubmissionEvidence, hasSubmissionWitness } from "./submission-witness.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -622,7 +623,7 @@ async function cleanupSubmittedUnit(
 async function cleanupOrphanedRuntimeRoots(
   stateRoot: string,
   retainedSuffixes: ReadonlySet<string>,
-  beforeRemove?: (runtimeRoot: string, runtimeHandle: string) => Promise<void>,
+  canRemove?: (runtimeRoot: string, runtimeHandle: string) => Promise<boolean>,
 ): Promise<void> {
   const runtimesRoot = join(stateRoot, "runtimes");
   let directory;
@@ -641,8 +642,9 @@ async function cleanupOrphanedRuntimeRoots(
     }
     if (!retainedSuffixes.has(entry.name)) {
       const runtimeRoot = join(runtimesRoot, entry.name);
-      await beforeRemove?.(runtimeRoot, `runtime_${entry.name}`);
-      await rm(runtimeRoot, { recursive: true, force: true });
+      if (!canRemove || await canRemove(runtimeRoot, `runtime_${entry.name}`)) {
+        await rm(runtimeRoot, { recursive: true, force: true });
+      }
     }
   }
 }
@@ -672,21 +674,13 @@ export function createSystemdScopeRuntimeLauncher(
   }
 
   const bindings = createBoundRunStore(paths.stateRoot);
+  const submission = createSubmissionEvidence(bindings);
   // A bounded supervisor handles one receipt write per runtime; release on every outcome.
   const boundStops = new Set<string>();
 
-  async function rememberObservedSubmission(provenance: HostRuntimeProvenance, currentGeneration: string) {
-    if (!provenance.bindingKey || BigInt(provenance.executionGeneration) >= BigInt(currentGeneration)) return;
-    try {
-      const bound = await bindings.readByKey(provenance.bindingKey);
-      if (bound.state === "launching" && sameRuntimeIdentity(bound.identity, provenance)
-        && bound.profileId === (provenance.profileId ?? SCOPE_RUNTIME_PROFILE_ID)) {
-        await bindings.advance(bound.binding, bound.identity, "launched");
-      }
-    } catch (error: unknown) {
-      console.warn("[scope-runtime] prior launch witness unavailable:",
-        error instanceof Error ? error.name : "UnknownError");
-    }
+  async function hasLaunchEvidence(runtimeRoot: string, runtimeHandle: string): Promise<boolean> {
+    return await hasSubmissionWitness(runtimeRoot, runtimeHandle)
+      || await readinessPublished(join(runtimeRoot, "ready"), runtimeHandle);
   }
 
   return {
@@ -772,10 +766,12 @@ export function createSystemdScopeRuntimeLauncher(
         // Preserve the manager's positive observation before ordinary startup
         // cleanup can remove a deactivating unit and its disposable provenance.
         const observed = currentGeneration !== undefined
-          && (loadState === "loaded" || ready || await readinessPublished(readinessFile, runtimeHandle));
+          && (loadState === "loaded" || ready || await hasLaunchEvidence(runtimeRoot, runtimeHandle));
         const provenance = ready || observed ? await readRuntimeProvenance(runtimeRoot, runtimeHandle) : undefined;
-        if (provenance && currentGeneration && observed) {
-          await rememberObservedSubmission(provenance, currentGeneration);
+        if (provenance && currentGeneration && observed
+          && !await submission.rememberObserved(runtimeRoot, provenance, currentGeneration)) {
+          retainedSuffixes.add(suffix);
+          continue;
         }
         if (!ready || !provenance) {
           if (!await cleanupSubmittedUnit(runCommand, name)) {
@@ -798,9 +794,10 @@ export function createSystemdScopeRuntimeLauncher(
           // A worker can finish and disappear from systemd before the restart.
           // Its exact, private readiness marker still witnesses submission.
           const provenance = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
-          if (provenance?.bindingKey && await readinessPublished(join(runtimeRoot, "ready"), runtimeHandle)) {
-            await rememberObservedSubmission(provenance, currentGeneration);
+          if (provenance?.bindingKey && await hasLaunchEvidence(runtimeRoot, runtimeHandle)) {
+            return submission.rememberObserved(runtimeRoot, provenance, currentGeneration);
           }
+          return true;
         });
       return handles;
     },
@@ -813,6 +810,7 @@ export function createSystemdScopeRuntimeLauncher(
       if (binding) await bindings.reserve(binding, identity, request.profileId ?? SCOPE_RUNTIME_PROFILE_ID);
       const { root, readinessFile, commandDirectory } = await prepareRuntimeRoot(paths.stateRoot, request);
       let submitted = false;
+      let witnessPending = false;
       try {
         const bot = isPiLaunch(request);
         const chatSources = bot ? undefined : await validateRuntimeSources(paths, request.adapterId, runCommand);
@@ -835,7 +833,11 @@ export function createSystemdScopeRuntimeLauncher(
           : buildFixedSystemdRunArgs(request, { ...common, ...chatSources! }, sandboxProperties ? { sandboxProperties } : {});
         submitted = true;
         await runCommand("/usr/bin/systemd-run", args);
-        if (binding) await bindings.advance(binding, identity, "launched");
+        if (binding) {
+          witnessPending = true;
+          await submission.persist(dirname(root), binding, identity);
+          witnessPending = false;
+        }
         await waitUntilReady(
           runCommand,
           unitName(request.runtimeHandle),
@@ -843,6 +845,7 @@ export function createSystemdScopeRuntimeLauncher(
           request.runtimeHandle,
         );
       } catch (error: unknown) {
+        if (witnessPending) throw error;
         const cleaned = !submitted
           || await cleanupSubmittedUnit(runCommand, unitName(request.runtimeHandle));
         if (cleaned) await rm(dirname(root), { recursive: true, force: true });
@@ -867,22 +870,32 @@ export function createSystemdScopeRuntimeLauncher(
       const interrupted = saved.state === "launching";
       const generation = BigInt(executionGeneration);
       const current = BigInt(currentGeneration);
-      if (generation > current || (interrupted && generation === current)
-        || (known && !sameRuntimeIdentity(saved.identity, known))) {
+      if (generation > current || (known && !sameRuntimeIdentity(saved.identity, known))) {
         throw new Error("Scope runtime Stop identity unavailable");
       }
       if (boundStops.has(runtimeHandle)) throw new Error("Scope runtime Stop already pending");
-      if (saved.state === "stopped") return saved.identity;
+      if (saved.state === "stopped") {
+        await bindings.advance(binding, saved.identity, "stopped");
+        return saved.identity;
+      }
       if (boundStops.size >= 32) throw new Error("Scope runtime Stop capacity unavailable");
       boundStops.add(runtimeHandle);
       const runtimesRoot = join(paths.stateRoot, "runtimes");
       const runtimeRoot = join(runtimesRoot, runtimeHandle.slice("runtime_".length));
       const bindingKey = boundRunKey(binding);
       try {
+        const provenance = interrupted ? await readRuntimeProvenance(runtimeRoot, runtimeHandle) : undefined;
+        const persistedWitness = provenance?.bindingKey === bindingKey
+          && sameRuntimeIdentity(provenance, saved.identity)
+          && (provenance.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === saved.profileId
+          && await hasLaunchEvidence(runtimeRoot, runtimeHandle);
+        const needsManagerWitness = interrupted && !persistedWitness;
+        if (needsManagerWitness && generation === current) throw new Error("Scope runtime launch is unconfirmed");
+        if (!needsManagerWitness) await submission.persist(runtimeRoot, binding, saved.identity);
         await stopSystemdRuntime({
           runtimeHandle, expectedGeneration: executionGeneration, runCommand, inspection: input.stopInspection,
-          ...(interrupted ? {
-            recordObservedSubmission: () => bindings.advance(binding, saved.identity, "launched"),
+          ...(needsManagerWitness ? {
+            recordObservedSubmission: () => submission.persist(runtimeRoot, binding, saved.identity),
           } : {}),
           async readProvenance() {
             const current = await bindings.read(binding);
