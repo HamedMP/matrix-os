@@ -10,6 +10,7 @@ import { useState, type DragEvent, type ReactNode } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ChevronDown, ChevronRight, MoreHorizontal } from "lucide-react";
 import { Input } from "../Input.js";
+import { POPOVER_LAYER } from "../layering.js";
 import { SPACE_COLORS, type SpaceStyle } from "./space-style.js";
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
@@ -164,7 +165,7 @@ export interface SpaceListProps {
 }
 
 /** Rows select or expand a space. The menu and drag actions modify the viewer's preferences. */
-export function SpaceList({ label, entries, styles, expanded, onToggleExpanded, onStyle, onReorder, indent = false, popoverZIndex = 100 }: SpaceListProps) {
+export function SpaceList({ label, entries, styles, expanded, onToggleExpanded, onStyle, onReorder, indent = false, popoverZIndex = POPOVER_LAYER }: SpaceListProps) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const open = new Set(expanded);

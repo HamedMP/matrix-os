@@ -5,7 +5,9 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { TerminalPaneTree } from "@desktop/renderer/src/features/terminal-window/TerminalPaneTree";
 import { TerminalTabBar } from "@desktop/renderer/src/features/terminal-window/TerminalTabBar";
+import { SpaceList, TerminalTabBar as SharedTerminalTabBar } from "@matrix-os/ui/terminal-pane-layout";
 import { leaves, movePane, resizeSplit, singlePaneTab, splitPane, toggleZoom, type PaneLeaf } from "@matrix-os/ui/terminal-pane-tree";
+import { POPOVER_LAYER } from "../../packages/ui/src/layering.js";
 
 it("embeds the Herdr tree with host shortcuts and stable terminal instances across layout changes", () => {
   let next = 0;
@@ -88,4 +90,23 @@ it("keeps a pending terminal mounted when its host binds the exact session ref",
   expect(screen.getByRole("textbox", { name: "Web terminal" })).toBe(terminal);
   expect(terminal.value).toBe("preserved terminal output");
   expect(terminal.closest("[data-terminal]")?.getAttribute("data-terminal")).toBe(ref);
+});
+
+it("shows only the active host's tab bar shortcuts", () => {
+  const props = { overview: { open: false, onToggle: vi.fn() }, space: null, tabs: [], selectedKey: null,
+    row: () => undefined, icon: () => null, onSelect: vi.fn(), onClose: vi.fn(), onNew: vi.fn() };
+  const { rerender } = render(<SharedTerminalTabBar {...props} shortcutHints={{ newTerminal: "Ctrl+T" }} />);
+  expect(screen.getByRole("button", { name: "New terminal tab" }).getAttribute("title")).toBe("New terminal (Ctrl+T)");
+  expect(screen.getByRole("button", { name: "Overview" }).getAttribute("title")).toBe("Overview of every terminal here");
+  expect(screen.getByRole("status", { name: "All spaces" }).getAttribute("title")).toBe("All spaces");
+
+  rerender(<TerminalTabBar {...props} />);
+  expect(screen.getByRole("button", { name: "New terminal tab" }).getAttribute("title")).toBe("New terminal (⌘N)");
+});
+
+it("opens shared space menus above Web windows", () => {
+  render(<SpaceList label="Spaces" entries={[{ id: "vps", name: "Dev", selected: false, available: true, count: 1, onSelect: vi.fn() }]}
+    styles={{}} expanded={[]} onToggleExpanded={vi.fn()} onStyle={vi.fn()} onReorder={vi.fn()} />);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Dev options" }), { button: 0, ctrlKey: false });
+  expect(screen.getByRole("menu", { name: "Dev options" }).style.zIndex).toBe(String(POPOVER_LAYER));
 });
