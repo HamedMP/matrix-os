@@ -19,13 +19,15 @@ it("discloses a Space's named tab and opens its exact terminal without changing 
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, STUDIO_SIDEBAR_ALL);
   const onSelect = vi.fn();
   const onOpen = vi.fn();
+  const onOpenScope = vi.fn();
   const onOpenTerminalInTab = vi.fn();
   render(<StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={onOpen}
-    onOpenTerminalInTab={onOpenTerminalInTab} search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
+    onOpenTerminalInTab={onOpenTerminalInTab} onOpenScope={onOpenScope} search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
     v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect }} />);
 
   const scopes = within(screen.getByRole("region", { name: "Sidebar scopes" }));
   const space = scopes.getByRole("button", { name: "Build" });
+  expect(scopes.queryByRole("button", { name: "Open Build in tab" })).toBeNull();
   expect(scopes.queryByRole("button", { name: /Unit tests/ })).toBeNull();
   space.focus();
   fireEvent.keyDown(space, { key: "ArrowRight" });

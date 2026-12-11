@@ -137,7 +137,8 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
           </button>
           {scope.kind !== "all" ? (
             <div className="st-v1-scope-actions">
-              {onOpenScope && (canOpenScope?.(scope) ?? true) ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
+              {onOpenScope && !(scope.kind === "space" && scope.id.startsWith("workspace:")) && (canOpenScope?.(scope) ?? true)
+                ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
               {rowActions?.(row)}
               {onPinScope ? <button type="button" className="st-icon-btn" data-size="sm" aria-pressed={Boolean(row.pinned)}
                 aria-label={`${row.pinned ? "Unpin" : "Pin"} ${row.label}`}
