@@ -48,7 +48,19 @@ it("keeps canonical Chat on the host's authenticated route through first create 
   expect(writeHeaders?.get("authorization")).toBe("Bearer fixture-token");
   expect(streamHeaders?.get("authorization")).toBe("Bearer fixture-token");
   expect(streamHeaders?.get("last-event-id")).toBe("15");
+  const host = binding! as HostedWebChatBinding;
+  const signal = new AbortController().signal;
+  const beforeUnexpected = fetchFn.mock.calls.length;
+  for (const path of ["/api/system/health", "/api/chats/%2fwrong-target", "/api/chats/./chat_test"]) {
+    await expect(host.requestChat(path, { signal })).rejects.toBeInstanceOf(TypeError);
+  }
+  expect(fetchFn).toHaveBeenCalledTimes(beforeUnexpected);
+  await host.requestChat("/api/chat-providers", { signal, headers: { Accept: "application/json", "x-unnegotiated": "no" } });
+  const [, catalogInit] = fetchFn.mock.calls.at(-1)!;
+  expect(new Headers(catalogInit?.headers).get("x-unnegotiated")).toBeNull();
+  expect(new Headers(catalogInit?.headers).get("accept")).toBe("application/json");
   act(() => window.dispatchEvent(new Event("offline")));
+  expect(catalogInit?.signal?.aborted).toBe(true);
   await expect(client.create({ clientRequestId: "req_retired_chat", title: "Retired draft" })).rejects.toMatchObject({ name: "AbortError" });
   expect(fetchFn.mock.calls.filter(([url]) => url.includes("/api/chats"))).toHaveLength(2);
 });

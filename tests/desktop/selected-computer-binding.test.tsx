@@ -15,22 +15,30 @@ import { TabPane } from "../../desktop/src/renderer/src/features/mission-control
 import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { openDesktopStudioChatRef } from "../../desktop/src/renderer/src/features/chat/studio-chat-ref";
 import { closeApp } from "../../desktop/src/renderer/src/features/desktop-shell/app-switching";
+import { useChatProviderCatalog } from "../../desktop/src/renderer/src/features/chat/chat-provider-catalog";
+import { startDesktopProviderCatalogCoordinator, stopDesktopProviderCatalogCoordinator } from "../../desktop/src/renderer/src/features/chat/provider-catalog-coordinator";
+import { DESKTOP_REQUEST_SESSION_HEADER } from "../../desktop/src/shared/request-session";
+import { createCanonicalProviderCatalogFixture } from "../contracts/fixtures/canonical-chat";
 
-const opened = vi.hoisted(() => ({ api: null as ApiClient | null }));
+const opened = vi.hoisted(() => ({ api: null as ApiClient | null, observeCatalog: false }));
+const catalogFixture = createCanonicalProviderCatalogFixture();
 vi.mock("../../desktop/src/renderer/src/features/work/WorkTab", () => ({
   default: ({ initialChatId, boundApi }: { initialChatId: string; boundApi?: ApiClient }) => {
     opened.api = boundApi ?? null;
-    return <span>Mounted {initialChatId}</span>;
+    const catalog = useChatProviderCatalog(catalogFixture, { api: boundApi, active: opened.observeCatalog });
+    return <><span>Mounted {initialChatId}</span>{opened.observeCatalog && <span data-testid="row-catalog">{catalog.catalog.revision}</span>}</>;
   },
 }));
 
 afterEach(() => {
   cleanup();
+  stopDesktopProviderCatalogCoordinator();
   useStudioTarget.setState(useStudioTarget.getInitialState(), true);
   useConnection.setState(useConnection.getInitialState(), true);
   useTabs.setState(useTabs.getInitialState(), true);
   vi.unstubAllGlobals();
   opened.api = null;
+  opened.observeCatalog = false;
 });
 
 it("keeps an exact Chat row unavailable until its own hosted slot is verified", async () => {
@@ -60,6 +68,7 @@ it("keeps an exact Chat row unavailable until its own hosted slot is verified", 
   act(() => useConnection.setState({ runtimeSlot: slot, authGeneration: 4 }));
   expect(await screen.findByText("Mounted chat_exact")).toBeVisible();
   const bound = opened.api!;
+  expect(() => bound.forSession({ runtimeSlot: slot, authGeneration: 3 })).toThrow();
   await bound.post("/api/chats/chat_exact/turns", {});
   await bound.openStream("/api/chats/events", { accept: "text/event-stream", headers: { "Last-Event-ID": "12" } });
   const [, write] = fetcher.mock.calls.find(([url]) => url.includes("/api/chats/chat_exact/turns"))!;
@@ -83,6 +92,39 @@ it("keeps an exact Chat row unavailable until its own hosted slot is verified", 
   openDesktopStudioChatRef(ref, "Exact Chat");
   expect(useTabs.getState().tabs[0]?.studioRef).toEqual(ref);
   expect(fetcher.mock.calls.filter(([url]) => url.includes("/api/chats"))).toHaveLength(before);
+});
+
+it("keeps the mounted Chat catalog on a fresh machine binding while the app-owned catalog remains active", async () => {
+  opened.observeCatalog = true;
+  const lateCatalog = Promise.withResolvers<Response>();
+  const catalog = (revision: string) => Response.json({ ...catalogFixture, revision,
+    instances: catalogFixture.instances.map(instance => ({ ...instance, catalogRevision: revision })) });
+  let machineId = "first-machine";
+  const boundCalls: AbortSignal[] = [];
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/api/system/info")) return Response.json({ runtime: { machineId, runtimeSlot: "primary" } });
+    if (url.includes("/api/chat-providers")) {
+      if (!new Headers(init?.headers).has(DESKTOP_REQUEST_SESSION_HEADER)) return catalog("global-route");
+      boundCalls.push(init?.signal as AbortSignal);
+      return machineId === "first-machine" ? lateCatalog.promise : catalog("replacement-catalog");
+    }
+    return new Response("data: {}\n\n");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const connect = () => createApiClient({ baseUrl: "https://app.example.test", getRuntimeSlot: () => "primary" });
+  useConnection.setState({ status: "signed-in", userId: "owner-a", runtimeSlot: "primary", authGeneration: 3, api: connect() });
+  startDesktopProviderCatalogCoordinator();
+  openDesktopStudioChatRef({ kind: "chat", computerId: "computer:primary", chatId: "chat_exact" }, "Exact Chat");
+  render(<DesktopComputerBindingProvider enabled><TabPane tab={useTabs.getState().tabs[0]!} active /></DesktopComputerBindingProvider>);
+  await waitFor(() => expect(boundCalls).toHaveLength(1));
+  expect(screen.getByTestId("row-catalog")).not.toHaveTextContent("global-route");
+
+  machineId = "replacement-machine";
+  act(() => useConnection.setState({ api: connect() }));
+  await waitFor(() => expect(screen.getByTestId("row-catalog")).toHaveTextContent("replacement-catalog"));
+  expect(boundCalls[0]?.aborted).toBe(true);
+  await act(async () => lateCatalog.resolve(catalog("retired-catalog")));
+  expect(screen.getByTestId("row-catalog")).toHaveTextContent("replacement-catalog");
 });
 
 it("aborts a hosted read and refuses further writes when This Mac has only a terminal", async () => {

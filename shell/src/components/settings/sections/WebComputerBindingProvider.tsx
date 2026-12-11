@@ -4,6 +4,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
 import type { HostedWebChatBinding, HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { validateChatBindingRequest } from "@/lib/web-chat-binding-request";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
 
@@ -59,17 +60,16 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
         const requestFor = (canDispatch?: () => boolean) => createBindingRequest({ target, signal: lifetime.signal,
           transport: (path, init) => dispatch(path, init, canDispatch) });
         const expectedTarget = encodeChatExpectedTargetHeader(target);
-        const apiPrefix = new URL(selected.gatewayUrl).pathname + "/api/";
         const binding: HostedWebTerminalBinding & HostedWebChatBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
           generation: ++generation, target, request: requestFor(), signal: lifetime.signal,
           documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl,
           async requestChat(path, init) {
-            if (!path.startsWith("/api/") || !new URL(selected.gatewayUrl + path).pathname.startsWith(apiPrefix)) {
-              throw new TypeError("Chat requests take a path on the bound computer");
-            }
-            const headers = new Headers(init.headers);
-            if (init.method && init.method !== "GET") headers.set(CHAT_EXPECTED_TARGET_HEADER, expectedTarget);
-            return dispatch(path, { ...init, headers });
+            const method = init.method ?? "GET";
+            const headers = validateChatBindingRequest(path, method, init.headers);
+            if (method !== "GET") headers.set(CHAT_EXPECTED_TARGET_HEADER, expectedTarget);
+            const signal = AbortSignal.any([lifetime.signal, init.signal]);
+            signal.throwIfAborted();
+            return dispatch(path, { method, headers, body: init.body, signal });
           },
           async requestWhen(path, init, canDispatch) {
             try {

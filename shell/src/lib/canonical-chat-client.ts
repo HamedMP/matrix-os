@@ -1,6 +1,7 @@
 import { readChatApprovalDiff } from "@matrix-os/client";
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { isDirectChatAttachmentReference } from "./web-chat-binding-request";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
@@ -128,16 +129,10 @@ const MAX_DATA_URL_LENGTH = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 133;
 const DATA_URL = /^data:([^;,]{1,120});base64,([A-Za-z0-9+/]*={0,2})$/;
 const SAFE_MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9.+/-]+$/;
 const SAFE_REFERENCE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const DIRECT_CHAT_ATTACHMENT_REFERENCE = /^temporary\/desktop-chat\/([^/\\\u0000-\u001f\u007f]{1,255})$/;
 
 function safeReference(value: string): string {
   if (!SAFE_REFERENCE.test(value)) throw new Error("InvalidCanonicalReference");
   return value;
-}
-
-function isDirectChatAttachmentReference(value: string): boolean {
-  const match = DIRECT_CHAT_ATTACHMENT_REFERENCE.exec(value);
-  return match !== null && match[1] !== "." && match[1] !== "..";
 }
 
 function attachmentBytes(file: ShellAttachmentInput): { bytes: Uint8Array<ArrayBuffer>; mimeType: string } {
