@@ -16,6 +16,38 @@ describe("platform fallback sign-up page on the Free plan", () => {
     await cleanupProxyRoutingTest(db);
   });
 
+  it("renders the effective Free setup sleep threshold after the rollout flag closes", async () => {
+    let enabled = true;
+    const evaluate = vi.fn(async () => enabled);
+    const provisioner = {} as NonNullable<NonNullable<Parameters<typeof createApp>[0]["freeTier"]>["provisioner"]>;
+    const env = {
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_matrix",
+      MATRIX_FLAGS: "studio_v2,studio_v2_lifecycle",
+      MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: "360",
+    };
+    vi.stubEnv("MATRIX_FLAGS", env.MATRIX_FLAGS);
+    vi.stubEnv("MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES", env.MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES);
+    try {
+      const app = createApp({
+        db, env,
+        orchestrator: stubOrchestrator(),
+        clerkAuth: createClerkAuth({ verifyToken: vi.fn().mockResolvedValue(null) }),
+        platformSecret: "platform-secret-123",
+        freeTier: { config: { maxRuntimes: 10, inviteRequired: false }, provisioner },
+        flags: { configured: true, evaluate, onFlagChange: () => () => undefined, shutdown: async () => undefined },
+      });
+      const page = async () => (await app.request("/sign-up", { headers: { host: "app.matrix-os.com" } })).text();
+      expect(await page()).toContain('"sleep":"Your free computer sleeps after 6 hours without use');
+      enabled = false;
+      const rolledBack = await page();
+      expect(rolledBack).toContain('"sleep":"Your free computer sleeps after 60 minutes without use');
+      expect(rolledBack).not.toContain("sleeps after 6 hours");
+      expect(evaluate).toHaveBeenLastCalledWith("studio-v2-lifecycle", { distinctId: "platform:studio-v2-lifecycle" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("describes the Free plan on the fallback sign-up page only when a free provisioner is configured (ENG-520)", async () => {
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_test_matrix";
     const page = async (freeTier?: NonNullable<Parameters<typeof createApp>[0]["freeTier"]>) => {

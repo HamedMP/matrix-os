@@ -201,11 +201,18 @@ describe('free owner paid checkout compensation', () => {
       expect(JSON.stringify(body)).not.toContain('checkout.stripe.com');
     });
 
-    it('still returns the URL to a paid or new owner', async () => {
-      await openAttempt(PAID, '22222222-2222-4222-8222-222222222222');
-      const response = await routes(PAID).request('/billing/checkout/status?attemptId=22222222-2222-4222-8222-222222222222');
+    it('still returns the URL to a paid or new owner after resolving the legacy plan', async () => {
+      const id = '22222222-2222-4222-8222-222222222222';
+      const sessionId = sessionFor(id);
+      const url = `https://checkout.stripe.com/c/pay/${sessionId}`;
+      await openAttempt(PAID, id);
+      vi.mocked(stripe.retrieveCheckoutSession).mockResolvedValueOnce({
+        status: 'open', url, clerkUserId: PAID, priceId: 'price_starter_monthly', regionSlug: 'region_fsn1',
+      });
+      const response = await routes(PAID).request(`/billing/checkout/status?attemptId=${id}`);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_22222222_2222_4222_8222_222222222222' });
+      expect(await response.json()).toEqual({ url });
+      expect(stripe.retrieveCheckoutSession).toHaveBeenCalledExactlyOnceWith(sessionId);
     });
   });
 

@@ -194,7 +194,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
 
         // Checkout session lifecycle drives the settling-attempt status: a
         // confirmed payment marks the attempt `paid` (sticky), an expiry marks
-        // it `expired`. Both only transition `open` rows.
+        // it `expired` while open. Confirmed completion supersedes expiry.
         if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') {
           const sessionId = readStripeObjectId(event.data.object);
           const sessionOwner = event.type === 'checkout.session.completed'

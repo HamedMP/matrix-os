@@ -1,0 +1,11 @@
+{
+  "source": "Figma USFVlYYFZ3WKJBAzFZSceC L4.1 (3183:123715) and Website Page · Pricing (3156:118480); pricing per Hamed 2026-12-08: no Max plan, 64 GB is contact us",
+  "currency": "USD",
+  "interval": "monthly",
+  "plans": [
+    { "slug": "matrix_starter", "label": "Starter", "monthlyUsd": 20, "memoryGb": 4, "agents": "about 1-2 agents", "alwaysOn": true },
+    { "slug": "matrix_builder", "label": "Builder", "monthlyUsd": 100, "memoryGb": 32, "agents": "about 12 agents", "alwaysOn": true }
+  ],
+  "largeShape": { "memoryGb": 64, "contactOnly": true, "headline": "Need 64 GB?" },
+  "free": { "monthlyUsd": 0, "sleepsAfterHours": 6, "hosting": "Runs in Europe" }
+}

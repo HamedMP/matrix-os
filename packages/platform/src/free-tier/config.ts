@@ -1,3 +1,6 @@
+import { featureGateOpen, lifecycleSwitchOpen } from '../lifecycle/feature-gate.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from '@matrix-os/contracts/free-plan-copy';
 import { z } from 'zod/v4';
 
 /**
@@ -70,4 +73,28 @@ export function loadConfiguredFreeTier(
   if (loaded.ok) return loaded.config;
   if (loaded.reason === 'incomplete') log(`[platform] free tier disabled; invalid settings: ${loaded.invalid.join(', ')}`);
   return undefined;
+}
+
+/** Spec 2792 LC-4 / Q1: the free computer sleeps after 6 h idle under Studio v2; 60 min before it. */
+export { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 };
+export const FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY = 60;
+const IdleSleepMinutesSchema = z.coerce.number().int().min(15).max(1440);
+
+function loadStudioIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
+  const raw = env.MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES?.trim();
+  const parsed = raw ? IdleSleepMinutesSchema.safeParse(raw) : undefined;
+  if (parsed && !parsed.success) throw new Error('MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES must be a whole number from 15 to 1440');
+  return parsed?.data ?? FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2;
+}
+
+/** Threshold for callers without a runtime flag service. */
+export function loadFreeTierIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
+  const studioMinutes = loadStudioIdleSleepMinutes(env);
+  return featureGateOpen(env) ? studioMinutes : FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
+}
+
+/** Validate the override at startup and resolve the platform-wide policy when used. */
+export function createFreeTierIdleSleepMinutesResolver(deps: { env: NodeJS.ProcessEnv; flags?: ServerFeatureFlags }) {
+  const studioMinutes = loadStudioIdleSleepMinutes(deps.env);
+  return async () => await lifecycleSwitchOpen(deps) ? studioMinutes : FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
 }

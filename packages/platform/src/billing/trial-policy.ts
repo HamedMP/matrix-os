@@ -1,5 +1,23 @@
 import { MATRIX_HOSTED_BILLING_PLAN_SLUGS, type MatrixHostedBillingPlanSlug, type MatrixBillingStatus } from '@matrix-os/contracts';
 import { MATRIX_CARD_TRIAL_DAYS, MATRIX_STARTER_TRIAL_DAYS } from './checkout-schemas.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { lifecycleSwitchOpen } from '../lifecycle/feature-gate.js';
+
+/**
+ * Whether a new card trial may be offered to, or created for, this owner.
+ * Studio v2 has no card trials (spec 2792 LC-6): while the lifecycle switch is
+ * on for the owner, `MATRIX_CARD_TRIALS_ENABLED` is ignored. The status
+ * route's offer and checkout's claim both ask here, so they cannot disagree.
+ * A trial Checkout already reserved, and existing trial subscriptions, are
+ * untouched: this decides new offers only.
+ */
+export async function newCardTrialsEnabledFor(
+  deps: { env: NodeJS.ProcessEnv; flags?: ServerFeatureFlags },
+  clerkUserId: string,
+): Promise<boolean> {
+  if (deps.env.MATRIX_CARD_TRIALS_ENABLED !== 'true') return false;
+  return !await lifecycleSwitchOpen(deps, clerkUserId);
+}
 
 /** New offers only. Persisted Checkout promises take precedence over this policy. */
 export function resolveNewCardTrialDays(
