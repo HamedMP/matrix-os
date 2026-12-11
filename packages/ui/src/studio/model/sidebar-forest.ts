@@ -188,9 +188,14 @@ function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
   const byId = new Map<string, ForestItem>();
   for (const item of items) {
     if (item.kind === "terminal" && item.terminal) byId.set(item.terminal.id, item);
+    if (item.kind === "split") {
+      for (const pane of item.children) {
+        if (pane.terminal) byId.set(pane.terminal.id, pane);
+      }
+    }
   }
   const parentOf = (item: ForestItem) => {
-    const id = item.terminal?.parentTerminalId;
+    const id = item.kind === "terminal" ? item.terminal?.parentTerminalId : null;
     return id ? byId.get(id) : undefined;
   };
   return items.filter((item) => {
@@ -201,6 +206,7 @@ function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
     for (let ancestor: ForestItem | undefined = parent; ancestor; ancestor = parentOf(ancestor)) {
       if (ancestor === item || depth > SIDEBAR_MAX_NESTING) return true;
       depth += 1;
+      if (ancestor.kind === "pane" && depth > SIDEBAR_MAX_NESTING) return true;
     }
     parent.children.push(item);
     return false;
