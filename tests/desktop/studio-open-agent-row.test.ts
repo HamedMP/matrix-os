@@ -5,7 +5,9 @@
 // opened on this computer; an inert row (no terminal ref) opening anything.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const openAgentTerminal = vi.hoisted(() => vi.fn(async () => undefined));
+const openAgentTerminal = vi.hoisted(() => vi.fn(async (
+  _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void,
+) => undefined));
 vi.mock("@desktop/renderer/src/features/agents/open-agent-terminal", () => ({ openAgentTerminal }));
 
 import type { SidebarRow } from "@matrix-os/ui/studio";
@@ -23,7 +25,10 @@ afterEach(() => { openAgentTerminal.mockClear(); });
 describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("another computer's agent row opens through the Agents opener on its runtime slot", () => {
     openStudioRow(agentRow("computer:qa"), "computer:primary");
-    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa");
+    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa", expect.any(Function));
+    openAgentTerminal.mock.lastCall?.[2]?.("tws_x:tt_y");
+    expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)).toMatchObject({ kind: "terminal", sessionName: "tws_x:tt_y" });
+    expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminals")).toBe(false);
   });
 
   it("this computer's unlisted agent row opens its terminal tab by ref", () => {

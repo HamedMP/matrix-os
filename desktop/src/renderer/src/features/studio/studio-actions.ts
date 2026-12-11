@@ -6,7 +6,7 @@ import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
-import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
+import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
 
 const MAX_HIDDEN = 50;
@@ -194,10 +194,13 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
-    if (id === "tabs.close" && tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId) {
+    if (id === "tabs.close" && (tab?.kind === "terminals" || (tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId))) {
       // The mounted pane supplies live facts, including those from This computer and SSH.
       const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
-      if (window.dispatchEvent(request)) requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
+      if (window.dispatchEvent(request)) {
+        if (tab.kind === "terminal") requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
+        else closeStudioTab(tab.id);
+      }
       return true;
     }
     if (active) closeStudioTab(active);
@@ -231,7 +234,11 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
     // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
     const target = agentRowTerminalTarget(row)!;
-    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot);
+    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, (sessionName) => {
+      openExistingStudioTerminalTab(sessionName, row.session.title);
+      const active = useTabs.getState().activeTabId;
+      if (active) activateStudioTab(active);
+    });
     return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
     open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });

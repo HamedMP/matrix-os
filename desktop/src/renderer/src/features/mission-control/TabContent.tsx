@@ -95,7 +95,7 @@ export function TabPane({
     case "chat":
       return <WorkTab tabId={tab.id} route="chat" active={active} visible={visible} initialChatId={tab.chatId} initialChatView={tab.chatView} initialChatTitle={tab.chatTitle} sharedScopeId={tab.sharedScopeId} />;
     case "terminals":
-      return <TerminalsTab active={active} visible={visible} visualScale={visualScale} />;
+      return <TerminalsTab active={active} visible={visible} visualScale={visualScale} studioTabId={inStudio ? tab.id : undefined} />;
     case "files":
       return <FilesWorkspace />;
     case "editor":

@@ -50,8 +50,9 @@ import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminal
 import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
-import { runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
+import { openNewStudioTerminal, runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost } from "@matrix-os/ui/studio";
+import { singlePaneTab, splitPane } from "@matrix-os/ui/terminal-pane-tree";
 import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
@@ -110,6 +111,97 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the Herdr tree for a restored aggregate Terminal tab only when Studio hosts it", async () => {
+    const restored: Tab = { id: "restored-terminals", kind: "terminals", title: "Terminal", closable: true };
+    const listed = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current", subtitle: "Restored shell" };
+    useConnection.setState({ api: null });
+    useShellSessions.setState({ sessions: [listed] });
+    const studio = render(<InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>);
+    await screen.findByTestId("terminal");
+    expect(studio.container.querySelector("[data-terminal-pane-layout]")).toBeInTheDocument();
+    expect(sessionsShown()).toEqual([ORIGIN]);
+    studio.unmount();
+    const classic = render(<TabPane tab={restored} active />);
+    await screen.findByTestId("terminal");
+    expect(classic.container.querySelector("[data-terminal-pane-layout]")).toBeNull();
+    expect(classic.container.querySelector("[data-terminal-detail]")).toBeInTheDocument();
+  });
+
+  it("retries a failed first terminal creation from the empty Studio aggregate", async () => {
+    const listed = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current", subtitle: "New shell" };
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useStudioTarget.getState().setSelection("all");
+    create.mockResolvedValueOnce(null).mockImplementationOnce(async () => {
+      useShellSessions.setState({ sessions: [listed] });
+      return listed;
+    });
+    await openNewStudioTerminal();
+    const aggregate = useTabs.getState().tabs[0]!;
+    expect(aggregate.kind).toBe("terminals");
+    render(<InStudioPaneContext.Provider value><TabPane tab={aggregate} active /></InStudioPaneContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("terminal").closest("[data-terminal-pane-layout]")).toBeInTheDocument();
+  });
+
+  it("confirms the focused busy restored aggregate pane and leaves its sibling attached", async () => {
+    const restored: Tab = { id: "restored-split", kind: "terminals", title: "Terminal", closable: true };
+    const origin: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "projects/current", subtitle: "Busy shell", agent: "codex", visualStatus: "running" };
+    const sibling = { ...origin, name: session(2), tabId: session(2).split(":")[1]!, subtitle: "Sibling shell", agent: undefined, visualStatus: "idle" as const };
+    const deletion = vi.fn(async () => true);
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [origin, sibling], deleteSession: deletion });
+    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", sibling.name, () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(restored.id, { origin: ORIGIN, tab: { ...split, focus: solo.focus } });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>);
+      const liveSibling = within(paneOf(sibling.name)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      const confirm = within(paneOf(ORIGIN)).getByRole("alertdialog");
+      expect(confirm).toHaveTextContent("codex is still running.");
+      expect(deletion).not.toHaveBeenCalled();
+      fireEvent.click(within(confirm).getByRole("button", { name: "End" }));
+      await waitFor(() => expect(sessionsShown()).toEqual([sibling.name]));
+      expect(screen.getByTestId("terminal")).toBe(liveSibling);
+      expect(deletion).toHaveBeenCalledWith(api, ORIGIN);
+      expect(useTabs.getState().activeTabId).toBe(restored.id);
+    } finally { useStudioTabsView.getState().setMounted(false); }
+  });
+
+  it.each(["terminals", "terminal"] as const)("a late End does not close the %s tab after its target pane was hidden", async (kind) => {
+    const restored: Tab = { id: "split-late-end", kind, title: "Terminal", closable: true, ...(kind === "terminal" ? { sessionName: ORIGIN } : {}) };
+    const sibling: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "projects/current", subtitle: "Original shell", visualStatus: "idle" };
+    const busy = { ...sibling, name: session(2), tabId: session(2).split(":")[1]!, subtitle: "Busy shell", agent: "codex" as const, visualStatus: "running" as const };
+    let finishEnd!: (value: boolean) => void;
+    const deletion = vi.fn(() => new Promise<boolean>((resolve) => { finishEnd = resolve; }));
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [sibling, busy], deleteSession: deletion });
+    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", busy.name, () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(restored.id, { origin: ORIGIN, tab: split });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      const pane = <InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>;
+      const computer = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const };
+      render(kind === "terminals" ? pane : <StudioTerminalPane sharedChrome tabId={restored.id} title={restored.title} computer={computer}
+        describe={(name) => ({ title: name })} onClose={() => useTabs.getState().closeTab(restored.id)}>{pane}</StudioTerminalPane>);
+      const originalNode = within(paneOf(sibling.name)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      fireEvent.click(within(paneOf(busy.name)).getByRole("button", { name: "End" }));
+      expect(deletion).toHaveBeenCalledWith(api, busy.name);
+      await act$(busy.name, { type: "close" });
+      expect(sessionsShown()).toEqual([sibling.name]);
+      await act(async () => { finishEnd(true); });
+      expect(useTabs.getState().activeTabId).toBe(restored.id);
+      expect(useTabs.getState().tabs.some((tab) => tab.id === restored.id)).toBe(true);
+      expect(screen.getByTestId("terminal")).toBe(originalNode);
+    } finally { useStudioTabsView.getState().setMounted(false); }
+  });
   it.each([
     { selection: "local", machine: undefined, origin: "t1", split: "t2" },
     { selection: "ssh:fixture-box", machine: "fixture-box", origin: "fixture-box/t1", split: "fixture-box/t2" },
