@@ -7,6 +7,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { waitingChats } from "../studio/fixtures/waiting-chats";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
@@ -92,6 +93,38 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  it("Next needing you advances from the active waiting Chat and wraps on Electron", async () => {
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const { createApiClient } = await import("@desktop/renderer/src/lib/api");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const items = waitingChats();
+    const [first, second] = items.map((item) => item.chat.id);
+    const previous = useConnection.getState();
+    const api = createApiClient({
+      baseUrl: "https://matrix.test",
+      getRuntimeSlot: () => "primary",
+      fetchFn: async (url) => new URL(url).pathname === "/api/chat-navigation"
+        ? Response.json({ version: 1, truncated: false, items })
+        : new Response(null, { status: 404 }),
+    });
+    try {
+      useConnection.setState({ api, runtimeSlot: "primary" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await screen.findByText(items[0]!.chat.title);
+      const next = () => { act(() => { studioCommands.get("studio.next-needing-you")!.run(); }); };
+      const activeChat = () => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.chatId;
+      next();
+      expect(activeChat()).toBe(first);
+      next();
+      expect(activeChat()).toBe(second);
+      next();
+      expect(activeChat()).toBe(first);
+    } finally {
+      cleanup();
+      useConnection.setState(previous);
+    }
+  });
+
   // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
   // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
   // same-origin client (no platform host), a previous computer's client reused after a switch.
