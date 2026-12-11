@@ -1,0 +1,329 @@
+# Spec 2796: Apple In-App Purchase on Native Mobile (iOS)
+
+**Status**: Draft for Hamed's review. **Ticket**: [ENG-778](https://linear.app/matrix-os/issue/ENG-778). **Plan**: [`plan.md`](./plan.md). **Design**: Figma Mobile app `DaaEbN79NQHN4HXa5Upgg5`, page `3732:2`, sections "iOS · 6 · Plans and purchase" (`4001:1762`) and "iOS · 7 · Billing and credit" (`4001:1763`), plus edited frames 3.1, 3.4, 3.7, 3.8 and dark 5.5. Node IDs are listed under Journeys and frames.
+
+## Goal
+
+Owners on iPhone and iPad can buy a Starter, Builder or Max computer and Matrix AI credit with Apple In-App Purchase (IAP), restore it, and manage it. The platform verifies every purchase and Apple notification on the server and keeps one source of truth for entitlements and credit. Web checkout through Stripe does not change.
+
+**Why now**: App Review rejected iOS build 1.0 (21) on 2026-11-19 under guideline **3.1.1**. The app gives access to subscriptions bought on the web that cannot be bought in the app. Guideline **3.1.3(b)** (multiplatform services) allows that access only when the same items are also offered with IAP.
+
+## Supersedes for iOS
+
+This spec replaces these statements for Native Mobile on iOS. They still apply to Android.
+
+| Statement | Where |
+| --- | --- |
+| Store Purchase Policy: native builds show no prices, purchase links or purchase copy | `docs/dev/mobile-shell.md` § Store Purchase Policy. Rewritten in plan layer E5 together with the mobile code, not in the spec PR |
+| LC-9: Native Mobile Billing shows no price, purchase link or purchase copy | spec 2792 |
+| MB-A3 "Native Mobile shows only the free plan" and parity exception 2 "Native has no purchase UI (App Store 3.1.3(f))" | spec 2794 |
+| Non-goal "In-app purchase on Native Mobile" | spec 2727 |
+
+## Non-goals
+
+- Google Play Billing (see Surfaces).
+- Buying extra computers (a second runtime slot) in the app (open question Q3).
+- Annual plans (spec 2792 Q10). They can be added to the same subscription group later.
+- Moving an existing Stripe subscriber to the App Store, or the other way round. The App Store takeover under Double-billing guards only resolves a purchase race; it is not a migration path.
+- Free-to-paid upgrade through IAP. It waits for ENG-606 (see Dependencies).
+- Link-outs to web checkout on the US storefront (Q6).
+- Sending consumption data for refund requests (`sendConsumptionInformation`). Apple accepts it only with `customerConsented: true` and requires valid opt-in consent from the customer first, so it needs an in-app consent flow before it can be added. Until then Apple decides refunds without our data.
+
+## Product catalog
+
+One subscription group, **Matrix computer**, so an Apple ID has at most one active plan. Apple applies upgrades at once (prorated) and downgrades at the next renewal. Family Sharing is off for every product, because shared purchases arrive without our `appAccountToken`.
+
+| Product ID | Type | Matrix item | Group level |
+| --- | --- | --- | --- |
+| `com.matrixos.mobile.plan.max.monthly` | Auto-renewable, 1 month | `matrix_max` | 1 (highest) |
+| `com.matrixos.mobile.plan.builder.monthly` | Auto-renewable, 1 month | `matrix_builder` | 2 |
+| `com.matrixos.mobile.plan.starter.monthly` | Auto-renewable, 1 month | `matrix_starter` | 3 |
+| `com.matrixos.mobile.credit.usd5` | Consumable | AI credit pack `usd_5` | — |
+| `com.matrixos.mobile.credit.usd10` | Consumable | AI credit pack `usd_10` | — |
+| `com.matrixos.mobile.credit.usd25` | Consumable | AI credit pack `usd_25` | — |
+
+- The mapping lives in one contract, `packages/contracts/src/app-store-catalog.ts`. The server rejects any product ID that is not in it.
+- Plan shapes, regions and AI allowances are the catalog entries in `billing-catalog.ts`, including the spec 2792 LC-3 changes. The App Store product decides the plan only. The region comes from the purchase intent.
+- Prices shown in the app always come from StoreKit (localized), never from our server. The iOS price points are open question Q1.
+- Credit never expires (3.1.1). It is granted to the owner's account, so it shows on every surface and needs no restore.
+- No introductory offers in v1 (Q5).
+
+## Journeys and frames
+
+| Frame | Name | Node |
+| --- | --- | --- |
+| Section 6 | iOS · 6 · Plans and purchase | `4001:1762` |
+| 6.1 | Choose your computer | `4002:1762` |
+| 6.2 | App Store purchase sheet | `4004:1788` |
+| 6.3 | Waiting for approval | `4007:1853` |
+| 6.4 | Confirming your purchase | `4007:2066` |
+| 6.5 | Purchase didn't go through | `4007:2094` |
+| 6.6a | Nothing to restore | `4004:1908` |
+| 6.6b | Subscription belongs to another account | `4007:2213` |
+| 6.7a | Plans didn't load | `4007:2332` |
+| 6.7b | Purchases are turned off | `4007:2455` |
+| 6.8 | Already billed on the web (read-only Settings → Billing) | `4009:2545` |
+| 6.9 | iPad (6.1) | `4013:2241` |
+| 6.10a | Dark 6.1 | `4013:2432` |
+| 6.10b | Dark 6.4 | `4013:2530` |
+| Section 7 | iOS · 7 · Billing and credit | `4001:1763` |
+| 7.1 | Billing for an App Store subscriber | `4009:2168` |
+| 7.2 | Change plan | `4011:2111` |
+| 7.3a | Apple couldn't renew | `4009:2285` |
+| 7.3b | Plan has ended | `4009:2403` |
+| 7.4 | Billing for a Free owner | `4009:2508` |
+| 7.5 | Buy AI credit | `4011:2322` |
+| 7.6 | Credit added | `4011:2474` |
+| 7.7 | Delete account with an App Store subscription | `4011:2624` |
+| 3.1, 3.8, dark 5.5 (edited) | Set up your free computer; its account menu (3.8) and dark version (5.5) gain "See paid plans" | `3813:1528`, `3813:2131`, `3818:2213` |
+| 3.4 (edited) | Free computers are at capacity, gains "Choose a paid plan" | `3813:1686` |
+| 3.7 (edited) | Free computers are invite-only for now, gains "Choose a paid plan" | `3813:2051` |
+
+| # | Journey | Entry | Frames | Outcome |
+| --- | --- | --- | --- | --- |
+| J1 | New account picks a paid computer before free setup | 3.1 "Set up your free computer" (also 3.8 and dark 5.5), new "See paid plans" button | 6.1 → 6.2 → 6.4 → provisioning | Paid entitlement and provisioning start; the free computer is never created |
+| J2 | No active plan (`plan_required`) | `PlanRequired` in `JourneyGate.tsx` | 6.1 → 6.2 → 6.4 | Same as J1 |
+| J3 | Free computers at capacity (`busy`) | 3.4, new "Choose a paid plan" | 6.1 → 6.2 → 6.4 | Same as J1 |
+| J4 | Free computers invite-only (`invite_required`) | 3.7, new "Choose a paid plan" | 6.1 → 6.2 → 6.4 | Same as J1 |
+| J5 | Ask to Buy, or a purchase waiting for the bank | 6.2 | 6.3 "Waiting for approval" | The app can be closed. The purchase is fulfilled when Apple approves it, through the listener or the notification |
+| J6 | Purchase fails or is cancelled | 6.2 | 6.5 | Nothing is charged or granted. Cancel returns to 6.1 silently |
+| J7 | Restore | "Restore purchases" on 6.1, 7.1 and 7.4 | 6.6a, 6.6b | Active subscription linked to this account: Billing refreshes. A purchase made outside the app that no account has claimed yet is claimed for this account (see Binding), then Billing refreshes. Linked to another Matrix account: 6.6b says to sign in with that account. Nothing found: 6.6a "Nothing to restore" |
+| J8 | Billing for an App Store subscriber | Settings → Billing | 7.1, 7.2 | Shows plan, computer, renewal date and "Billed by the App Store". "Change plan" opens 7.2: an upgrade applies at once, a downgrade at the next renewal. "Manage subscription" opens Apple's subscription sheet |
+| J9 | Renewal problem or expiry | Billing, journey | 7.3a, 7.3b | 7.3a (grace period): "Update your payment in the App Store", access continues. 7.3b (after grace or expiry): the computer is paused and the owner can choose a plan again (J2). How long files are kept is open question 7 |
+| J10 | Buy AI credit (paid owners) | Billing 7.1, the model picker "Buy credit" (page `1:2`, C3 `30:1139`), out-of-credit notice (2794 MB-C7) | 7.5 → 6.2 → 7.6 | Credit added to the ledger and shown on every surface |
+| J11 | Free owner opens Billing | Settings → Billing | 7.4 | Restore purchases is offered (J7). "See plans" stays hidden until ENG-606 opens free-to-paid upgrade. No Buy credit. A restored active subscription on a free computer follows the iOS Settings resubscribe row under Double-billing guards |
+| J12 | Already billed on the web | Settings → Billing for a Stripe subscriber, and any purchase entry point that gets `billed_elsewhere` | 6.8 | A read-only Billing page: the plan is billed on the web and is managed from a computer. No purchase button, no web link |
+| J13 | Purchases unavailable | Any purchase entry point | 6.7a, 6.7b | 6.7a "Plans didn't load" (StoreKit or our server unreachable) with Try again. 6.7b "Purchases are turned off" (`canPurchaseInApp` false: flag or capability off). Existing access is unchanged |
+| J14 | Delete account with an active App Store subscription | Settings → Delete account | 7.7 | Before confirming: "Apple keeps billing until you cancel" plus a "Manage subscription" button (5.1.1(v)). Deletion is never blocked by the subscription |
+| J15 | Refund or revoke | Apple notification | — | Subscription: access ends now, like a lapsed plan. Credit: the unspent part of that pack is removed |
+
+iPad uses the same flow (6.9). Dark mode: 6.10a (6.1) and 6.10b (6.4). Every frame follows `docs/dev/mobile-shell.md` and the existing onboarding components.
+
+**Paywall disclosure (3.1.2)** on 6.1 and 7.2: plan name, "1 month", the renewal price as the most prominent price, auto-renew terms, Terms of Use (EULA) and Privacy links, and Restore purchases.
+
+## Surfaces
+
+| Surface | What it gets |
+| --- | --- |
+| Native Mobile (iOS, iPhone and iPad) | Full purchase UI: J1–J15 |
+| Native Mobile (Android) | No change: consumption only, no prices, no purchase buttons or links. Google Play allows apps that only use access bought elsewhere when they show no purchase calls to action. Selling on Android would need Play Billing outside the US, which is a separate later stack |
+| Web Desktop, Web Canvas, Electron Desktop, Web Mobile | Stripe checkout unchanged. An App Store subscriber sees the plan read-only with "Billed by the App Store, manage it on your iPhone or iPad" and a link to Apple's subscription page. The Stripe portal and Stripe checkout are hidden for that owner |
+
+### Surface matrix
+
+| Surface | UI | Behavior | State/recovery | Automated tests | Real evidence |
+| --- | --- | --- | --- | --- | --- |
+| Web Canvas | pass: read-only App Store plan | pass | pass | Vitest on the shared Billing derivation | preview VPS capture |
+| Web Desktop | pass: read-only App Store plan | pass | pass | Vitest + Playwright | preview VPS capture |
+| Electron Desktop | pass: read-only App Store plan | pass | pass | Vitest | Mac capture |
+| Web Mobile | pass: read-only App Store plan | pass | pass | Playwright iPhone viewport | preview VPS capture |
+| Native Mobile | pass: iOS purchase UI; Android unchanged | pass | pass | Jest on real screens; platform route tests | sandbox purchases on a physical iPhone and iPad |
+
+## Data model
+
+New entitlement source **`app_store`**, beside `stripe`, `override` and `free` (`billing.ts`). `getRuntimeAccessDecision` stays source-agnostic. The existing grace rule applies: access lasts until the period end plus 3 days, so Apple's Billing Grace Period is set to **3 days** to match.
+
+New tables (`packages/platform/src/database/migrations/app-store.ts`):
+
+| Table | Key | Holds |
+| --- | --- | --- |
+| `app_store_accounts` | `clerk_user_id` PK, `app_account_token` UUID UNIQUE | The per-owner UUID sent as `appAccountToken`. Generated once on the server (Clerk IDs are not UUIDs) |
+| `app_store_purchase_intents` | `intent_id` UUID PK | Owner, product, plan or pack, region, runtime slot (`primary`), status, `expires_at` (24 h) |
+| `app_store_subscriptions` | `original_transaction_id` PK | Owner, product, plan, status, `expires_at`, `grace_expires_at`, `auto_renew`, `environment`, `last_signed_at`, `revision` |
+| `app_store_transactions` | `transaction_id` PK | `original_transaction_id`, owner, product, type, purchase and revocation dates, `environment`, outcome |
+| `app_store_notifications` | `notification_uuid` PK | Type, subtype, `original_transaction_id`, `environment`, `signed_date`, `received_at`, `processed_at`, outcome (`applied`, `unclaimed`, `refused`, `recorded`) |
+
+Changes to existing tables:
+
+- `billing_entitlements.source` accepts `app_store`. `upsertBillingEntitlement` refuses to replace an active entitlement from another paid source. The one exception is the App Store takeover of a Stripe slot (see Double-billing guards), which is its own named write, never a plain upsert.
+- `billing_runtime_actions`: `stripe_subscription_id` becomes nullable and `app_store_original_transaction_id` is added, with a CHECK that exactly one is set.
+- The ENG-520 compensation rows (`billing_free_owner_compensations`, `free-tier/free-owner-compensation.ts`) gain a reason, `app_store_conflict`, keyed by the Stripe subscription. For that reason the refund target is the subscription's latest paid invoice instead of the checkout session's first invoice. Lifecycle, leasing, retries and alerts stay as they are.
+- Credit grants reuse `ai_funded_credit_ledger` with `kind = 'addon_grant'`, `entry_id = 'appstore:<transactionId>'`, `source_reference = <transactionId>`, no expiry.
+
+**Status response versioning**: released app builds parse `MatrixBillingPublicEntitlementSchema` strictly, so `GET /billing/status` adds `entitlementSourceVersion=2`, the same pattern as `trialOfferVersion`. Without it, an `app_store` entitlement is projected as `override` with `portalAvailable: false`. With it, the response adds `source: 'app_store'`, an `appStore` block (product, `autoRenew`, `expiresAt`, `inGracePeriod`) and `canPurchaseInApp`.
+
+## Endpoints
+
+All routes are under `/billing` in `billing-routes.ts`. Owner routes take the owner from the Clerk session only, never from the body.
+
+| Route | Caller | Auth | Body limit |
+| --- | --- | --- | --- |
+| `GET /billing/status` (existing, versioned) | Owner, every surface | Clerk session | — |
+| `POST /billing/app-store/intents` | Owner on Native Mobile (iOS) | Clerk session | 4 KB |
+| `POST /billing/app-store/transactions` | Owner on Native Mobile (iOS) | Clerk session, then JWS verification | 32 KB |
+| `POST /billing/app-store/restore` | Owner on Native Mobile (iOS) | Clerk session, then JWS verification | 384 KB |
+| `POST /billing/webhooks/app-store` | Apple | No auth header; the signed payload is the credential | 64 KB |
+| `POST /billing/checkout`, `POST /billing/portal` (existing) | Owner, web surfaces | Clerk session (existing) | existing |
+
+- The three `app-store` owner routes are the only `/billing` mutations open to the Native Mobile session. Spec 2792 limits that session to GET on every other billing route.
+- **intents**: Zod discriminated union on `kind`: `{ kind: 'plan', planSlug, regionSlug }` or `{ kind: 'credit', pack }`, with enums from the catalogs. The server checks the flag, free-owner rules, double billing and region capacity (the checks web checkout uses), then returns `{ intentId, productId, appAccountToken }`. At most 10 per owner per hour.
+- **transactions**: `{ signedTransaction: string (≤ 16 KB), intentId?: uuid }`. Verifies, binds, fulfills, and returns `{ status: 'active' | 'pending' | 'credited' | 'already_processed' | 'unclaimed' }`. `unclaimed` means the transaction has no `appAccountToken` and no owner yet; this route never claims it, because only Restore counts as the owner's consent.
+- **restore**: `{ signedTransactions: string[] (≤ 20) }`. Each must verify. A transaction with this owner's token is restored; one with no token is claimed under the rules in Binding. Returns `{ restored, linkedElsewhere, nothingFound }` counts only (claimed purchases count as restored).
+- **webhook**: `{ signedPayload: string }`. Returns 200 only after the effect commits, and 5xx on failure so Apple retries.
+
+**Error policy**: generic codes only: `unavailable`, `capacity_unavailable`, `billed_elsewhere`, `billed_by_app_store`, `free_upgrade_unavailable`, `linked_to_another_account`, `invalid_purchase`, `rate_limited`. Apple API errors, JWS details, Postgres errors and Zod issues are logged on the server and never returned. The app maps unknown codes to the generic 6.5 message.
+
+## Verification and binding
+
+- `@apple/app-store-server-library` `SignedDataVerifier` checks every JWS (transaction, renewal info, notification) against Apple's root certificates, the bundle ID `com.matrixos.mobile` and the App Apple ID. Online revocation checks stay on.
+- Environments: verify as Production first. If the payload says Sandbox, verify with the Sandbox verifier. Xcode and local-testing environments are refused outside tests (Xcode StoreKit configuration purchases fail server verification by design).
+- **Binding**: a purchase made in the app carries the owner's token, which must equal the signed-in owner's `app_store_accounts.app_account_token`. A token that belongs to another owner returns `linked_to_another_account`; an unknown token returns `invalid_purchase`.
+- **Purchases without a token**: Apple sends no `appAccountToken` for purchases made outside the app, for example an offer code redeemed in the App Store. Promoted purchases and win-back offers reach the app as a purchase intent and finish inside the app, so they carry the token. A tokenless purchase is claimed only when the signed-in owner taps Restore, which is their consent:
+  - In one Postgres transaction under the owner lock, a verified transaction whose `original_transaction_id` has no owner yet is linked to this owner (`ON CONFLICT DO NOTHING`, so the first claim wins) and fulfilled like a new purchase. A transaction already linked to another owner returns `linked_to_another_account`.
+  - After commit, the server calls Set App Account Token (`setAppAccountToken` in `@apple/app-store-server-library`, 10 s timeout) with the owner's token. Apple then puts the token on the current and every later renewal, including upgrades and downgrades. If the call fails, the claim stands (our link is the source of truth) and the reconciler retries it.
+  - Apple does not support the call for Family Sharing transactions, which are off for every product.
+- **Owner resolution for notifications**: by `appAccountToken`, or by the claimed `original_transaction_id` link when the token is missing. If the two disagree, the notification is recorded, not applied, and support is alerted. A notification for an `original_transaction_id` with no owner is stored as `unclaimed` and has no effect. When someone claims it, the claim fetches the current state from Apple (as every notification does) and marks those rows applied.
+- **Sandbox in production**: App Review and TestFlight buy in the sandbox, where purchases are free. Sandbox fulfilment touches test data only:
+  - The production platform fulfills sandbox purchases only for owners on a sandbox allowlist held as a capability setting. The allowlist holds dedicated test accounts only (the App Review accounts and team test accounts), never a staff member's real account.
+  - An allowlisted account is test-only: Stripe checkout returns `unavailable` for it, and Production App Store purchases are refused. Every plan and credit on it is test data.
+  - A Sandbox purchase on any other account, a Production purchase on an allowlisted account, and a Stripe event for an allowlisted account are refused and logged. A refused Production purchase or Stripe payment also alerts support, because real money was taken (Stripe payments go through the conflict compensation below; Apple charges are refunded through Apple).
+  - Sandbox renewals, expiries, refunds and the 24 h cleanup act only on sandbox rows (`environment = 'Sandbox'`) of allowlisted accounts: the entitlement, computer and `appstore:` credit entries that a sandbox purchase created. They never change a Production entitlement, an `override` or `free` entitlement, or credit granted any other way.
+  - Sandbox computers are tagged and removed 24 h after their sandbox subscription ends.
+  - Test-only accounts were chosen over separating test and real records inside the shared tables. Entitlements, the credit ledger and runtime access are read by many paths (`getRuntimeAccessDecision`, the ledger balance, `verify-funded-ai-ledger`), and every one of them would need an environment filter. With test-only accounts those readers stay unchanged, and the `environment` columns on the `app_store_*` rows still scope every sandbox effect.
+- The app calls `finishTransaction` only after the server answers `active`, `credited` or `already_processed`, so StoreKit redelivers anything unconfirmed.
+
+## Notifications (App Store Server Notifications V2)
+
+Each verified notification is a trigger. Before opening the database transaction, the handler fetches the current state from the App Store Server API (`getAllSubscriptionStatuses` or `getTransactionInfo`, 10 s timeout) and writes that state, so delivery order does not matter.
+
+| Type | Effect |
+| --- | --- |
+| `SUBSCRIBED` | Activate the entitlement if the transactions route has not already; start provisioning |
+| `DID_RENEW` (including `BILLING_RECOVERY`) | Extend the period; clear grace |
+| `DID_CHANGE_RENEWAL_PREF` | Upgrade: new plan now. Downgrade: recorded, applied at renewal (Q4) |
+| `DID_CHANGE_RENEWAL_STATUS` | Store `autoRenew`; Billing shows "Ends on <date>" |
+| `DID_FAIL_TO_RENEW` | `past_due`; access continues through grace |
+| `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; the existing lapse path pauses (suspends) the computer, as 7.3b shows. File retention is open question 7 |
+| `ONE_TIME_CHARGE` | Grant credit if the transactions route has not already |
+| `REFUND`, `REVOKE` | Subscription: end the entitlement now. Credit: an `addon_reversal` removes the unspent part of that pack, by the same rule as the Stripe path (`reverseClaimCredit`) |
+| `REFUND_REVERSED` | Restore what the refund removed |
+| `CONSUMPTION_REQUEST` | Recorded only. No reply is sent, so Apple decides the refund without our data (see Non-goals) |
+| Other types (`TEST`, `PRICE_INCREASE`, `RENEWAL_EXTENDED`, …) | Recorded only |
+
+## Idempotency and atomicity
+
+- `app_store_notifications` insert with `ON CONFLICT (notification_uuid) DO NOTHING`. A conflict on a processed row returns 200 at once.
+- `transaction_id` is unique, so a purchase posted by the app and announced by a notification is fulfilled once. Each renewal has its own `transaction_id`. `original_transaction_id` identifies the subscription.
+- Each fulfillment is **one Postgres transaction** under the owner's billing advisory lock: the notification or transaction row, the subscription upsert, the `billing_entitlements` upsert, the ledger entry, and the provisioning intent. No network call runs inside it.
+- Subscription updates carry `WHERE last_signed_at <= :signedAt`, so an older state never overwrites a newer one.
+- Every write path uses `ON CONFLICT` upserts, never check-then-insert.
+
+## Double-billing guards
+
+| Direction | Guard |
+| --- | --- |
+| Stripe subscriber opens an iOS paywall | `intents` returns `billed_elsewhere` for an owner with a Stripe subscription that is active, trialing or past due, or with an open Stripe checkout attempt. The app opens the read-only Billing page (6.8) |
+| App Store subscriber opens web checkout or the portal | `checkout` and `portal` return `billed_by_app_store`. Web Billing shows the read-only App Store state |
+| Stripe finished first and provisioned a computer, then an Apple purchase lands on the same slot | The App Store purchase is kept, because we cannot cancel or refund it. In one Postgres transaction under the owner lock, the App Store purchase takes over the computer: the slot's entitlement switches to `app_store` with Apple's plan and period, the `billing_runtime_actions` link moves to the `original_transaction_id`, and an `app_store_conflict` compensation row is queued for the Stripe subscription. The computer keeps running and is not reprovisioned. After commit, the compensation sweep cancels the Stripe subscription at once (no further charges) and refunds its latest paid invoice in full. Stripe's later cancellation webhook ends nothing, because the slot's source is no longer `stripe`. If Apple's plan is larger, the computer is resized up in place with the existing resize primitive (a short restart). If it is smaller, the current computer is kept, because disks cannot shrink, and the case is recorded for support (open question 4) |
+| Apple finished first, then a Stripe checkout that was already open completes | Stripe provisions nothing. The Stripe checkout webhook queues an `app_store_conflict` compensation row, and the sweep cancels the subscription and refunds it in full |
+| The Stripe refund fails | The cancellation stands. The compensation sweep retries the refund up to `MAX_REFUND_ROUNDS` (3) rounds. The conflict stays open until Stripe confirms the refund succeeded; after the last round the row is `refund_failed` and support is paged. A disputed charge goes straight to support. Access never depends on the refund |
+| Free owner | `intents` keeps the `ownerOnFreePlan` refusal (`free_upgrade_unavailable`) until ENG-606 ships |
+| Owner resubscribes from iOS Settings while on a free computer | Apple charges outside our app. If the transaction carries the owner's token (Apple does not document whether a resubscription keeps the earlier one), the entitlement is recorded and support is paged. Without a token it waits as `unclaimed` until the owner taps Restore, then the same happens. When ENG-606 ships, its upgrade move runs instead |
+
+## Credit
+
+- Credit packs are sold only to owners with an active paid entitlement from any source. This keeps the closed free-owner credit purchase closed (`MATRIX_FREE_AI_CREDIT_UNAVAILABLE`).
+- Grants write `addon_grant` entries in the same transaction as the `app_store_transactions` row. Refunds write `addon_reversal` entries for the unspent part only, by the same rule as the Stripe credit refund (`reverseClaimCredit` in `ai-credit-checkout-store.ts`).
+- Any change to `packages/platform/src/ai-funded-*.ts` or the `ai_funded_*` tables must pass the **`verify-funded-ai-ledger`** check (TLA+ model) before merge.
+
+## Feature flag and config
+
+- Capability: `APP_STORE_PURCHASES_ENABLED` plus the secrets `APP_STORE_SERVER_API_KEY` (.p8), `APP_STORE_SERVER_KEY_ID`, `APP_STORE_ISSUER_ID` in Secret Manager. Bundle ID and App Apple ID (6785629815) are config. A Zod schema validates them at startup; invalid config fails startup.
+- Rollout: PostHog flag `app-store-purchases` (`PLATFORM_FEATURE_FLAGS.appStorePurchases`), read per owner through `resolveRuntimeSwitch`, fail closed. The effective state is capability AND flag. Status reports it as `canPurchaseInApp`; no client reads the flag itself.
+- Flag off stops **new** intents only. Verification, notifications, renewals, restore and refunds keep working, because the money has already been taken.
+- The flag must be on for the App Review accounts when a build is submitted, or the build fails 3.1.1 again.
+
+## Client
+
+- **`expo-iap`** (StoreKit 2 on iOS; MIT; Expo config plugin; supports Expo SDK 58 and React Native 0.88) for products, purchase, the transaction listener, restore (`getAvailablePurchases`), and Apple's manage-subscription sheet. The version must pass the 7-day `minimumReleaseAge`.
+- Server-side verification uses `@apple/app-store-server-library`.
+- **Not RevenueCat**: it would be a second source of truth beside Stripe and our Postgres entitlements, it charges 1% of tracked revenue above $2.5K a month, its current iOS SDK installs only through Swift Package Manager (an Expo preview feature), and provisioning has to run on our server anyway. `expo-in-app-purchases` is deprecated.
+- Restore sends the current entitlements plus any unfinished transactions, so an unfinished tokenless credit pack can be claimed too. An `unclaimed` answer from the transactions route leaves the transaction unfinished until Restore claims it.
+- `lib/store-policy.ts` `allowsExternalPurchaseLinks()` is replaced by a purchase mode: `app_store` on iOS when `canPurchaseInApp` is true, `external` on Web Mobile, `none` on Android or when purchases are unavailable.
+
+## Failure modes
+
+| Failure | Handling |
+| --- | --- |
+| App closes after Apple charges, before the server confirms | The transaction stays unfinished. StoreKit redelivers it at launch and the notification arrives too. Both paths are idempotent |
+| Webhook delivery fails or is lost | We return 5xx and Apple retries. An hourly reconciler checks subscriptions in grace, in billing retry, or past `expires_at` with `getAllSubscriptionStatuses`. A daily job backfills from `getNotificationHistory` |
+| Apple API slow or down | 10 s timeout. Notifications return 5xx and are retried. Purchases show 6.4 "Confirming purchase" and retry with backoff. Existing access never changes because Apple is unreachable |
+| No open intent when a first purchase arrives (intent expired, or bought on another device) | Activate the entitlement; the app asks for a region (6.1's region step) before provisioning starts |
+| Region full after Apple charged | The entitlement stays active and the app shows provisioning progress. Provisioning retries the chosen region and pages support after 30 minutes |
+| Notifications arrive out of order | State is re-fetched; `last_signed_at` guards the write |
+| Account deleted while subscribed | App Store rows are deleted with the account except a tombstone (`original_transaction_id` only, kept 1 year), so later notifications are recorded and ignored. Support points the owner to Apple's refund request page |
+| Platform crash during fulfillment | The transaction rolls back; the retry (redelivery or Apple's retry) fulfills once |
+| A purchase made outside the app is never claimed | Its notifications stay `unclaimed`. The daily job alerts support about any active subscription that is still unclaimed after 7 days, so a paying customer is not left without a computer |
+| Set App Account Token fails after a claim | The claim stands. Notifications resolve the owner through the `original_transaction_id` link, and the reconciler retries the call |
+
+## Resource management
+
+- No purchase state is held in memory. Intents expire after 24 h and are swept hourly. Notification rows, including `unclaimed` ones, are kept 400 days, then deleted. A claim after that still works, because it fetches the current state from Apple.
+- Rate limits: 10 intents per owner per hour, 20 transactions per owner per hour (both in Postgres, not in memory).
+- Every Apple API call has `AbortSignal.timeout(10_000)`. The reconciler handles at most 500 subscriptions per run.
+- **Data sent to Apple**: only `appAccountToken`, a random UUID with no personal data, at purchase and through Set App Account Token. No consumption data in v1 (see Non-goals).
+
+## Integration wiring
+
+- `packages/platform/src/main.ts` mounts the routes beside the billing routes. `createAppStoreVerifier(config)` and the App Store API client are created once at startup and passed in; nothing uses `globalThis`.
+- The reconciler and the intent sweeper start in `platform-startup.ts` only when `shouldEnablePlatformBackgroundWorkers` is true, and register with the shutdown cleanup.
+- The platform deploys first (Cloud Run). The mobile layers need a new native binary; OTA cannot add StoreKit.
+
+## App Store Connect setup and sandbox testing
+
+1. Paid Apps agreement, tax and banking active.
+2. Create the subscription group and the six products with review screenshots and descriptions. Billing Grace Period: 3 days. Family Sharing off.
+3. App Store Server Notifications V2: production and sandbox URLs pointing to `/billing/webhooks/app-store`.
+4. An In-App Purchase API key for the server.
+5. Sandbox Apple IDs for the team, used only with Matrix test accounts on the sandbox allowlist. Test with the sandbox renewal rate: a monthly plan renews every few minutes and stops after 12 renewals.
+6. App Review uses the sandbox. The review notes give two dedicated test accounts, both on the sandbox allowlist: the existing demo account with a ready computer, and a fresh account with no computer for the purchase flow. The demo account's computer runs on an `override` entitlement (allowlisted accounts cannot hold Stripe plans), and sandbox events never change it, so a sandbox expiry, refund or the 24 h cleanup cannot pause or remove that computer.
+7. Submit the products together with the build.
+
+## Open questions for Hamed
+
+1. **iOS price points**: keep $20 / $100 / $200 and absorb Apple's fee, or use higher App Store prices (Figma placeholders show $19.99 / $99.99 / $199.99)? The same question applies to the credit packs.
+2. **Small Business Program**: enroll to pay 15% instead of 30% while under $1M a year?
+3. **Extra computers**: v1 sells one computer per Apple ID (one subscription group). Is web-only for extra computers acceptable, given the 3.1.3(b) review risk?
+4. **Downgrades and disks**: Apple lets owners downgrade from iOS Settings, and Hetzner disks cannot shrink. Keep the larger computer at the lower price, move data to a new smaller computer, or ask support? The same choice applies when a smaller App Store plan takes over a larger Stripe computer (Double-billing guards); v1 keeps the computer and records it for support.
+5. **Trials**: no App Store free trial in v1, in line with spec 2792 removing card trials?
+6. **US storefront**: add a link to web checkout for US users now that link-outs are allowed, or wait for the Supreme Court case (argument 2027-01-11)?
+7. **Files after a plan ends**: 7.3b says the computer is paused. How long are its files kept, and what should 7.3b promise? The same gap exists for lapsed Stripe plans; spec 2792 LC-22 only keeps export available for 30 days after cancellation.
+
+## Dependencies
+
+- **ENG-606** (spec 2727, free-to-paid upgrade): free owners can buy a plan in the app only after it ships. Until then 7.4 hides "See plans".
+- **Free-owner credit purchase**: still closed on the web; iOS follows the same rule.
+- **Spec 2792 (WS-15)** owns most billing files this work touches. The plan lists them.
+
+## PR plan
+
+This spec merges first as a docs-only PR. The code ships as one GitHub native stack from `main`, detailed in [`plan.md`](./plan.md):
+
+1. E1 `feat(platform)`: the App Store billing source (contracts, migration, entitlement guard, versioned status).
+2. E2 `feat(platform)`: verification, intents, restore, the notifications webhook, the reconciler and credit grants.
+3. E3 `feat(shell)`: read-only App Store billing on Web Desktop, Web Canvas, Electron Desktop and Web Mobile.
+4. E4 `feat(mobile)`: StoreKit through `expo-iap` and the purchase mode.
+5. E5 `feat(mobile)`: paywalls, credit, Billing, the deletion notice and the `docs/dev/mobile-shell.md` policy update.
+
+## Acceptance checks
+
+1. On a physical iPhone and iPad with a sandbox tester, J1–J4 each buy Starter, Builder and Max, and the computer provisions in the chosen region.
+2. Killing the app between the App Store sheet and confirmation still fulfills the purchase exactly once (one entitlement, one computer, one ledger entry).
+3. Replaying the same notification and the same transaction changes nothing.
+4. A Stripe subscriber gets 6.8 on iOS, and an App Store subscriber cannot open web checkout or the portal. When Stripe completes first, the Apple purchase takes over the same running computer, and Stripe is canceled and refunded in full. When Apple completes first, the Stripe checkout provisions nothing and is canceled and refunded. A failed Stripe refund is retried, then pages support, and access is unchanged throughout.
+5. Restore works on a second device signed in to the same account and reports `linked_to_another_account` on a different account. A purchase without a token (simulated offer-code redemption) is claimed on Restore, its earlier `unclaimed` notifications are applied, and the next renewal arrives with the owner's token.
+6. Grace, expiry, refund and refund-reversed notifications move access as specified, using App Store Connect's sandbox test notifications. `CONSUMPTION_REQUEST` is recorded and gets no reply.
+7. Credit packs add credit visible on Web Desktop, and a refunded pack removes only the unspent part. `verify-funded-ai-ledger` passes.
+8. With the flag off or unreadable, iOS shows 6.7b and renewals still extend access.
+9. Released app builds (no `entitlementSourceVersion`) still parse the status of an App Store subscriber.
+10. Android shows no price, purchase button or purchase link (Jest on the real screens).
+11. Account deletion with an active subscription shows 7.7 and completes.
+12. A build submitted with this flow passes App Review.
+13. A sandbox purchase on an account outside the allowlist is refused. On the demo account, a sandbox expiry, refund and the 24 h cleanup leave its `override` computer and any credit not bought in the sandbox untouched.
+
+## Risks
+
+1. **Review**: Apple may still object that extra computers are web-only (Q3), or to thin-client rules (4.2.7(e)).
+2. **Sandbox abuse and test leakage**: TestFlight purchases are free. Only dedicated test accounts on the allowlist get sandbox fulfilment. They cannot hold real plans or credit, and sandbox events act only on what sandbox purchases created.
+3. **Disk downgrades** need a decision before launch (Q4).
+4. **Two billing systems** raise support load; double-billing alerts go to support from day one.

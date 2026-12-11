@@ -23,6 +23,7 @@ A free owner upgrades from Settings > Billing to **Starter ($20/month)**, **Buil
 - Live migration, or moving existing Hetzner owners to metal.
 - Paid to paid plan changes (Builder to Max is spec 2726 journey 3).
 - In-app purchase on Native Mobile.
+  - On iOS, [spec 2796](../2796-ios-in-app-purchases/spec.md) adds Apple In-App Purchase; free-to-paid upgrade through it waits for this spec.
 
 ## Placement decision
 
