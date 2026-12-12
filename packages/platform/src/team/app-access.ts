@@ -138,7 +138,11 @@ export class TeamAppAccess {
     }
   }
 
-  /** The app plus proof the actor may see it at all; anything else is the generic no-access answer. */
+  /**
+   * The app plus proof the actor may see it at all; anything else is the generic no-access answer.
+   * A caller may send the same UUID in any case. Everything after this lookup (locks, caps, the
+   * stored subject, request lookups, answers) uses the row's own `scope_id`, which is lower case.
+   */
   private async visibleApp(actorId: string, scopeId: string) {
     const app = await this.app(scopeId);
     if (!app || !app.organization_id || !app.organization_name) return null;
@@ -146,9 +150,10 @@ export class TeamAppAccess {
     return { ...app, organization_id: app.organization_id, organization_name: app.organization_name };
   }
 
-  async viewer(actorId: string, scopeId: string): Promise<AppViewer> {
-    const app = await this.visibleApp(actorId, scopeId);
+  async viewer(actorId: string, requestedScopeId: string): Promise<AppViewer> {
+    const app = await this.visibleApp(actorId, requestedScopeId);
     if (!app) return { state: "no_access" };
+    const scopeId = app.scope_id;
     const names = await this.names([app.owner_id]);
     const base = {
       scopeId,
@@ -156,9 +161,11 @@ export class TeamAppAccess {
       sharedBy: names.get(app.owner_id) ?? "The owner",
       organizationName: app.organization_name,
     };
-    // The shared launch route only serves an active share; otherwise the owner opens it from their Desktop.
+    // The shared launch route serves an active share to current members of its organization only. An
+    // owner outside that (the share is off, or they left the organization) opens it from their Desktop.
     if (app.owner_id === actorId) {
-      return app.app_state === "active"
+      const launchable = app.app_state === "active" && await this.deps.isCurrentMember({ organizationId: app.organization_id, actorId });
+      return launchable
         ? { state: "open", ...base, level: "Owner", openPath: `/shared/app/${scopeId}` }
         : { state: "owner", scopeId, appName: base.appName, organizationName: base.organizationName };
     }
@@ -184,33 +191,34 @@ export class TeamAppAccess {
     const app = await this.visibleApp(input.actorId, input.scopeId);
     if (!app) throw new TeamOrgError("not_found", "App not found");
     if (app.owner_id === input.actorId) throw new TeamOrgError("invalid", "Invalid request");
+    const scopeId = app.scope_id;
     const now = this.now();
     const row = await this.db.transaction().execute(async (trx) => {
-      await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-app-requests:${input.scopeId}`}))`.execute(trx);
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-app-requests:${scopeId}`}))`.execute(trx);
       // The share may have come on since the read above. A member who can already open the app has
       // nothing to ask for, and such rows would use up the cap that real requests need later.
-      const share = await lockShare(trx, input.scopeId);
+      const share = await lockShare(trx, scopeId);
       if (!share) throw new TeamOrgError("not_found", "App not found");
       if (share.open) throw new TeamOrgError("conflict", "You already have access");
       // Overdue requests expire here, not only in the sweeper, so they never block a fresh request.
       await trx.updateTable("organization_access_requests").set({ state: "expired", revision: sql`revision + 1` })
-        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
+        .where("kind", "=", "app_access").where("subject_ref", "=", scopeId)
         .where("state", "in", OPEN_STATES).where("expires_at", "<=", now).execute();
       // An approval in flight is still this requester's one open request.
       const existing = await trx.selectFrom("organization_access_requests").selectAll()
-        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
+        .where("kind", "=", "app_access").where("subject_ref", "=", scopeId)
         .where("requester_actor_id", "=", input.actorId).where("state", "in", OPEN_STATES)
         .executeTakeFirst();
       if (existing) return { row: existing, created: false };
       const count = await trx.selectFrom("organization_access_requests").select((eb) => eb.fn.countAll<string>().as("count"))
-        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId).where("state", "in", OPEN_STATES)
+        .where("kind", "=", "app_access").where("subject_ref", "=", scopeId).where("state", "in", OPEN_STATES)
         .executeTakeFirstOrThrow();
       if (Number(count.count) >= ACCESS_REQUESTS_PER_APP) throw new TeamOrgError("limit", "Too many pending requests");
       const inserted = await trx.insertInto("organization_access_requests").values({
         request_id: randomUUID(),
         organization_id: app.organization_id,
         kind: "app_access",
-        subject_ref: input.scopeId,
+        subject_ref: scopeId,
         requester_actor_id: input.actorId,
         requester_email: null,
         requested_level: input.level,
@@ -223,7 +231,7 @@ export class TeamAppAccess {
       if (inserted) return { row: inserted, created: true };
       // The pending-request unique index already holds this requester's request: return it.
       const winner = await trx.selectFrom("organization_access_requests").selectAll()
-        .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
+        .where("kind", "=", "app_access").where("subject_ref", "=", scopeId)
         .where("requester_actor_id", "=", input.actorId).where("state", "=", "pending")
         .executeTakeFirstOrThrow();
       return { row: winner, created: false };
@@ -246,10 +254,11 @@ export class TeamAppAccess {
   }
 
   /** The owner's open requests on one app, approvals in flight included. */
-  async listRequests(actorId: string, scopeId: string): Promise<AccessRequest[]> {
-    const app = await this.visibleApp(actorId, scopeId);
+  async listRequests(actorId: string, requestedScopeId: string): Promise<AccessRequest[]> {
+    const app = await this.visibleApp(actorId, requestedScopeId);
     if (!app) throw new TeamOrgError("not_found", "App not found");
     this.requireOwner(actorId, app);
+    const scopeId = app.scope_id;
     await this.settleActivations({ scopeId });
     const rows = await this.db.selectFrom("organization_access_requests").selectAll()
       .where("kind", "=", "app_access").where("subject_ref", "=", scopeId)

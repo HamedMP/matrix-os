@@ -9,7 +9,7 @@ import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platfor
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
 import { ACTIVATION_MAX_ATTEMPTS, TeamAppAccess, type OrgAudienceActivation } from "../../../packages/platform/src/team/app-access.js";
-import type { TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
+import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
 
@@ -27,6 +27,8 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
   let actor: string;
   let scopeId: string;
   let clerkDown = false;
+  /** Who Clerk lists as members of the organization. */
+  let orgMembers: string[];
 
   beforeEach(async () => {
     fixture = await createTestPlatformDb();
@@ -38,17 +40,18 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     projection = createOrganizationMembershipProjection({
       repository, now: () => clock,
       upstream: {
-        listOrganizationsForActor: async (actorId) => ([owner, admin, member].includes(actorId) ? [org] : []),
+        listOrganizationsForActor: async (actorId) => (orgMembers.includes(actorId) ? [org] : []),
         listMembers: async () => {
           if (clerkDown) throw new Error("Clerk upstream responded 503");
           return {
             organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-            members: [owner, admin, member].map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
+            members: orgMembers.map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
           };
         },
       },
     });
     clerkDown = false;
+    orgMembers = [owner, admin, member];
     await projection.reconcile(org);
     scopeId = randomUUID();
     await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state, app_access)
@@ -380,5 +383,72 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     const call = await app();
     actor = owner;
     expect(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).toEqual({ state: "owner", scopeId, appName: "Expense approvals", organizationName: "Northwind" });
+  });
+
+  describe("codex #4128 round 3", () => {
+    it("P1-6: an owner who is no longer in the organization gets their own app's card, not a shared Open link", async () => {
+      const call = await app();
+      actor = owner;
+      expect(await viewerCard(call)).toMatchObject({ state: "open", level: "Owner" });
+      // The owner leaves the organization while the share is still published as active.
+      orgMembers = [admin, member];
+      await projection.reconcile(org);
+      expect(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).toEqual({ state: "owner", scopeId, appName: "Expense approvals", organizationName: "Northwind" });
+    });
+
+    it("P1-4: a scope id in upper case is the same app: one request, stored and listed under the directory's id", async () => {
+      await stopSharing();
+      const { call, access } = await compose();
+      const upper = scopeId.toUpperCase();
+      const first = await call("POST", `/api/team/apps/${upper}/access-requests`, { message: "please" });
+      expect(first.status).toBe(201);
+      const created = AccessRequestSchema.parse(await first.json());
+      expect(created.scopeId).toBe(scopeId);
+      // The same person asking with the lower-case id gets the same request, not a second one.
+      const again = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+      expect(again.requestId).toBe(created.requestId);
+      expect(await db.selectFrom("organization_access_requests").select("subject_ref").execute()).toEqual([{ subject_ref: scopeId }]);
+      expect(await viewerCard(call)).toMatchObject({ state: "request", pendingRequest: { requestId: created.requestId } });
+      expect(AppViewerSchema.parse(await (await call("GET", `/api/team/apps/${upper}/viewer`)).json())).toMatchObject({ state: "request", scopeId, pendingRequest: { requestId: created.requestId } });
+      actor = owner;
+      for (const path of [`/api/team/access-requests`, `/api/team/apps/${upper}/access-requests`]) {
+        expect(AccessRequestListSchema.parse(await (await call("GET", path)).json()).requests.map((request) => request.requestId)).toEqual([created.requestId]);
+      }
+      // An approval settles when the share comes on, whatever case the request arrived in.
+      expect((await (await approve(call, created.requestId, created.revision)).json()).state).toBe("approving");
+      await publishOrgAudience();
+      await access.sweep();
+      expect((await requestRow(created.requestId)).state).toBe("approved");
+      actor = member;
+      expect(AppViewerSchema.parse(await (await call("GET", `/api/team/apps/${upper}/viewer`)).json())).toMatchObject({ state: "open", scopeId, openPath: `/shared/app/${scopeId}` });
+    });
+
+    it("P1-4: the migration moves requests stored under another case to the directory's id, keeping one open request per person", async () => {
+      await compose(); // bootstraps the current generation
+      const scopeId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+      await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
+        VALUES (${scopeId}, 'vps:owner', ${owner}, 'app', ${org}, NULL, 1, 1, ${randomUUID()}, ${clock}, 'budget', 'Budget', 'stopped')`.execute(db);
+      const upper = scopeId.toUpperCase();
+      const mixed = `${scopeId.slice(0, 18).toUpperCase()}${scopeId.slice(18)}`;
+      const row = (subjectRef: string, requester: string, state: string, minutesAgo: number) => ({
+        request_id: randomUUID(), organization_id: org, kind: "app_access" as const, subject_ref: subjectRef, requester_actor_id: requester, requester_email: null,
+        requested_level: "use", message: null, state: state as "pending", expires_at: new Date(clock.getTime() + 86_400_000), decided_by: null, created_at: new Date(clock.getTime() - minutesAgo * 60_000),
+      });
+      const rows = [row(scopeId, member, "pending", 30), row(upper, member, "pending", 20), row(mixed, member, "pending", 10), row(upper, admin, "pending", 5), row(mixed, admin, "denied", 4)];
+      await db.insertInto("organization_access_requests").values(rows).execute();
+      const rerun = async () => {
+        await sql`UPDATE platform_schema_revisions SET generation = 8, fingerprint = 'ws11-team-org-b2-access-approval-activation-v8' WHERE scope = 'team-org'`.execute(db);
+        await bootstrapTeamOrgDatabase(db);
+        return db.selectFrom("organization_access_requests").select(["request_id", "subject_ref", "state", "revision"]).orderBy("created_at").execute();
+      };
+      const migrated = await rerun();
+      expect(migrated.map((entry) => entry.subject_ref)).toEqual(Array.from({ length: 5 }, () => scopeId));
+      // Each person keeps their oldest open request; a later duplicate under another case is closed.
+      expect(migrated.map((entry) => entry.state)).toEqual(["pending", "expired", "expired", "pending", "denied"]);
+      expect(await rerun()).toEqual(migrated);
+      actor = owner;
+      const listed = AccessRequestListSchema.parse(await (await (await compose()).call("GET", `/api/team/apps/${scopeId}/access-requests`)).json());
+      expect(listed.requests.map((request) => request.requestId).sort()).toEqual([rows[0]!.request_id, rows[3]!.request_id].sort());
+    });
   });
 });

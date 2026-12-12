@@ -33,7 +33,7 @@ export interface MembershipRecord {
   actorId: string;
   membershipId: string;
   role: string;
-  state: OrganizationMembershipState;
+  state: OrganizationMembershipState | "quarantined";
   membershipEpoch: number;
   sourceUpdatedAt: Date;
   displayName: string | null;
@@ -86,11 +86,24 @@ function asNumber(value: number | string): number {
   return typeof value === "number" ? value : Number(value);
 }
 
+/**
+ * Runs inside the transaction that removes or replaces a membership, whichever path ended it:
+ * the Clerk webhook, a reconciliation, or the organization's deletion. It gets that transaction and
+ * must not call out. If it throws, the membership change rolls back with it.
+ */
+export type MembershipEndedHook = (executor: Executor, ended: EndedMembership & { membershipId: string }) => Promise<void>;
+type ReconciledMembershipHook = (executor: Executor, member: MembershipSnapshot & { organizationId: string }) => Promise<void>;
+type PrepareMembershipReconcile = (organizationId: string, members: readonly MembershipSnapshot[]) => Promise<ReconciledMembershipHook>;
+type MembershipHooks = { membershipEnded?: MembershipEndedHook; prepareReconcile?: PrepareMembershipReconcile };
+
 export class PlatformOrganizationRepository {
   private readonly now: () => Date;
+  /** Shared with every transaction-scoped copy, so a hook set later still runs in their transactions. */
+  private readonly hooks: MembershipHooks;
 
-  constructor(private readonly db: Executor, options: { now?: () => Date } = {}) {
+  constructor(private readonly db: Executor, options: { now?: () => Date; hooks?: MembershipHooks } = {}) {
     this.now = options.now ?? (() => new Date());
+    this.hooks = options.hooks ?? {};
   }
 
   /** The connection or transaction this repository writes through (for a `MembershipProjectionHook`). */
@@ -98,9 +111,29 @@ export class PlatformOrganizationRepository {
     return this.db;
   }
 
+  /** Registers what else ends with a membership (WS-11: the person's team places, spec 2789 R-18). */
+  setMembershipEndedHook(hook: MembershipEndedHook): void {
+    this.hooks.membershipEnded = hook;
+  }
+
+  setMembershipReconcileHook(prepare: PrepareMembershipReconcile): void {
+    this.hooks.prepareReconcile = prepare;
+  }
+
   async transaction<T>(fn: (repository: PlatformOrganizationRepository) => Promise<T>): Promise<T> {
     if (this.db.isTransaction) return fn(this);
-    return (this.db as Kysely<OrganizationPlatformDatabase>).transaction().execute(async (trx) => fn(new PlatformOrganizationRepository(trx, { now: this.now })));
+    return (this.db as Kysely<OrganizationPlatformDatabase>).transaction().execute(async (trx) => fn(new PlatformOrganizationRepository(trx, { now: this.now, hooks: this.hooks })));
+  }
+
+  /**
+   * Runs several reads against one snapshot (a read-only REPEATABLE READ transaction), so an epoch
+   * and the rows it describes are read as one committed state even while memberships change.
+   * Reads only: no writes and no outside calls inside `fn`.
+   */
+  async readSnapshot<T>(fn: (repository: PlatformOrganizationRepository) => Promise<T>): Promise<T> {
+    if (this.db.isTransaction) return fn(this);
+    return (this.db as Kysely<OrganizationPlatformDatabase>).transaction().setIsolationLevel("repeatable read").setAccessMode("read only")
+      .execute(async (trx) => fn(new PlatformOrganizationRepository(trx, { now: this.now, hooks: this.hooks })));
   }
 
   async getOrganization(organizationId: string): Promise<OrganizationRecord | null> {
@@ -123,11 +156,11 @@ export class PlatformOrganizationRepository {
       .leftJoin("organization_memberships as m", (join) => join
         .onRef("m.organization_id", "=", "o.organization_id")
         .on("m.actor_id", "=", input.actorId))
-      .select(["o.lifecycle", "o.verified_at", "m.state"])
+      .select(["o.lifecycle", "o.verified_at", "m.state", "m.quarantined"])
       .where("o.organization_id", "=", input.organizationId)
       .executeTakeFirst();
     if (!row) return null;
-    return { lifecycle: row.lifecycle, verifiedAt: asDate(row.verified_at), membershipState: row.state ?? null };
+    return { lifecycle: row.lifecycle, verifiedAt: asDate(row.verified_at), membershipState: effectiveMembershipState(row.state, row.quarantined) };
   }
 
   async getMembership(input: { organizationId: string; actorId: string }): Promise<MembershipRecord | null> {
@@ -178,7 +211,8 @@ export class PlatformOrganizationRepository {
         return { outcome: "stale", membershipEpoch: existing.membershipEpoch, ended: false };
       }
       if (existing && existing.sourceUpdatedAt.getTime() === input.sourceUpdatedAt.getTime()
-        && existing.state === input.state && existing.role === input.role && existing.membershipId === input.membershipId) {
+        && (existing.state === "quarantined" ? "active" : existing.state) === input.state
+        && existing.role === input.role && existing.membershipId === input.membershipId) {
         // A renamed person keeps the same membership: refresh the display profile only, never the
         // epoch, which would end every activation the member holds.
         // Written even when the values match, so the observation time advances and a report
@@ -213,24 +247,40 @@ export class PlatformOrganizationRepository {
         // A change that reports no profile, or an older one, keeps the stored profile.
         ...profileColumns(profile),
       })).execute();
-      const ended = input.state === "removed" && existing?.state === "active";
+      const ended = input.state === "removed" && (existing?.state === "active" || existing?.state === "quarantined");
       if (ended) {
-        // Durable revocation intent in the same transaction: a fence can be created
-        // later by the control authority's drain even if this request fails afterwards.
-        await repo.db.insertInto("organization_revocation_outbox").values({
-          intent_id: randomUUID(),
-          organization_id: input.organizationId,
-          actor_id: input.actorId,
-          membership_epoch: epoch,
-          created_at: now,
-          denial_id: null,
-          next_attempt_at: now,
-          claimed_by: null,
-          claimed_until: null,
-        }).execute();
+        await repo.queueMembershipRevocation(input, epoch, now);
+      }
+      if (existing && existing.state !== "removed" && (ended || existing.membershipId !== input.membershipId)) {
+        await repo.hooks.membershipEnded?.(repo.db, {
+          organizationId: input.organizationId, actorId: input.actorId, membershipId: existing.membershipId,
+        });
       }
       return { outcome: "applied", membershipEpoch: epoch, ended };
     });
+  }
+
+  /** Changes access alongside the caller's review write, while preserving Clerk event ordering. */
+  async setMembershipQuarantine(input: EndedMembership & { quarantined: boolean }): Promise<void> {
+    await this.transaction(async (repo) => {
+      const org = await repo.lockOrganization(input.organizationId);
+      const member = await repo.db.updateTable("organization_memberships").set({ quarantined: input.quarantined })
+        .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.actorId)
+        .where("quarantined", "<>", input.quarantined).returning("state").executeTakeFirst();
+      if (!member || member.state !== "active") return;
+      const epoch = await repo.bumpEpoch(input.organizationId, org.membershipEpoch);
+      await repo.db.updateTable("organization_memberships").set({ membership_epoch: epoch })
+        .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.actorId).execute();
+      if (input.quarantined) await repo.queueMembershipRevocation(input, epoch, repo.now());
+    });
+  }
+
+  private async queueMembershipRevocation(input: EndedMembership, epoch: number, now: Date): Promise<void> {
+    await this.db.insertInto("organization_revocation_outbox").values({
+      intent_id: randomUUID(), organization_id: input.organizationId, actor_id: input.actorId,
+      membership_epoch: epoch, created_at: now, denial_id: null, next_attempt_at: now,
+      claimed_by: null, claimed_until: null,
+    }).execute();
   }
 
   /** Full upstream snapshot: listed members become active, unlisted active members are tombstoned, verification time is recorded. */
@@ -238,6 +288,7 @@ export class PlatformOrganizationRepository {
     endedMemberships: EndedMembership[];
     membershipEpoch: number;
   }> {
+    const inspect = await this.hooks.prepareReconcile?.(snapshot.organization.organizationId, snapshot.members);
     return this.transaction(async (repo) => {
       await repo.applyOrganization(snapshot.organization);
       const org = await repo.lockOrganization(snapshot.organization.organizationId);
@@ -245,7 +296,12 @@ export class PlatformOrganizationRepository {
       const listed = new Set<string>();
       for (const member of snapshot.members) {
         listed.add(member.actorId);
-        await repo.applyMembership({ ...member, organizationId: org.organizationId, state: "active" });
+        const input = { ...member, organizationId: org.organizationId };
+        const previous = inspect && await repo.getMembership(input);
+        const result = await repo.applyMembership({ ...input, state: "active" });
+        if (result.outcome !== "stale" && (previous?.state === "removed" || previous?.membershipId !== member.membershipId)) {
+          await inspect?.(repo.db, input);
+        }
       }
       const active = await repo.db.selectFrom("organization_memberships").select("actor_id")
         .where("organization_id", "=", org.organizationId).where("state", "=", "active").execute();
@@ -316,7 +372,7 @@ export class PlatformOrganizationRepository {
       .innerJoin("organizations as o", "o.organization_id", "m.organization_id")
       .selectAll("m")
       .select(["o.name", "o.slug", "o.ai_submission", "o.lifecycle", "o.source_updated_at as org_source_updated_at", "o.verified_at", "o.membership_epoch as org_epoch"])
-      .where("m.actor_id", "=", actorId).where("m.state", "=", "active").where("o.lifecycle", "=", "active")
+      .where("m.actor_id", "=", actorId).where("m.state", "=", "active").where("m.quarantined", "=", false).where("o.lifecycle", "=", "active")
       .orderBy("m.organization_id").limit(boundedLimit + 1).execute();
     const organizations = rows.slice(0, boundedLimit).map((row) => ({
       organization: {
@@ -341,7 +397,7 @@ export class PlatformOrganizationRepository {
   async listMembers(organizationId: string, page: { limit: number; afterActorId?: string }): Promise<{ members: MembershipRecord[]; nextActorId?: string }> {
     const limit = Math.min(Math.max(page.limit, 1), MEMBERSHIP_PAGE_LIMIT);
     let query = this.db.selectFrom("organization_memberships").selectAll()
-      .where("organization_id", "=", organizationId).where("state", "=", "active").orderBy("actor_id").limit(limit + 1);
+      .where("organization_id", "=", organizationId).where("state", "=", "active").where("quarantined", "=", false).orderBy("actor_id").limit(limit + 1);
     if (page.afterActorId) query = query.where("actor_id", ">", page.afterActorId);
     const rows = await query.execute();
     const members = rows.slice(0, limit).map(toMembership);
@@ -355,6 +411,7 @@ export class PlatformOrganizationRepository {
       .select((eb) => eb.fn.count<number>("actor_id").as("member_count"))
       .where("organization_id", "in", [...organizationIds])
       .where("state", "=", "active")
+      .where("quarantined", "=", false)
       .groupBy("organization_id")
       .execute();
     return new Map(rows.map((row) => [row.organization_id, asNumber(row.member_count)]));
@@ -571,8 +628,12 @@ function toOrganization(row: {
   };
 }
 
+function effectiveMembershipState(state: OrganizationMembershipState | null, quarantined: boolean | null): MembershipRecord["state"] | null {
+  return state === "active" && quarantined ? "quarantined" : state;
+}
+
 function toMembership(row: {
-  organization_id: string; actor_id: string; membership_id: string; role: string; state: OrganizationMembershipState;
+  organization_id: string; actor_id: string; membership_id: string; role: string; state: OrganizationMembershipState; quarantined: boolean;
   membership_epoch: number | string; source_updated_at: Date | string;
   display_name?: string | null; email?: string | null; image_url?: string | null;
   display_name_observed_at?: Date | string | null; email_observed_at?: Date | string | null; image_url_observed_at?: Date | string | null;
@@ -582,7 +643,7 @@ function toMembership(row: {
     actorId: row.actor_id,
     membershipId: row.membership_id,
     role: row.role,
-    state: row.state,
+    state: effectiveMembershipState(row.state, row.quarantined)!,
     membershipEpoch: asNumber(row.membership_epoch),
     sourceUpdatedAt: asDate(row.source_updated_at)!,
     displayName: row.display_name ?? null,

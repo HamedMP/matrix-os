@@ -1,30 +1,29 @@
 /**
  * Clerk cleanup queue (spec 2789 §11; review #4128 P0-1..P0-3).
  *
- * Some Matrix changes must also change Clerk: a revoked or replaced email invite
- * must lose its Clerk invitation, and a membership a join created must be removed
- * when that join does not stand. The work row is written in the same transaction
- * as the Matrix change, and Clerk is called after the commit. A failed call stays
+ * A revoked or replaced email invite must lose its Clerk invitation. A membership
+ * a failed join may have created is quarantined. The work row is written in the
+ * same transaction as the Matrix change, and Clerk is called after the commit. A failed call stays
  * `pending` and is retried by the callers and by the sweeper, up to
  * CLERK_CLEANUP_MAX_ATTEMPTS; then it is marked `failed` and logged.
  *
  * An invitation revoke stays on record until Clerk confirms it. When Clerk answers
  * that the invitation is no longer pending, it may have been accepted, so the row
- * is kept as `failed` (unresolved): the membership webhook reads it and removes a
- * membership that invitation made (`membership-hook.ts`).
+ * is kept as `failed` (unresolved): the membership webhook reads it and quarantines
+ * the possible membership (`membership-hook.ts`).
  *
- * A membership removal is tied to one Clerk membership, never to "whatever
- * membership the person has now". Either the join learned the id, or (a lost
- * answer) the cleanup identifies the membership Clerk created at or after the
- * join's first claim and stores its id before deleting. A different, older or
- * undated membership is left alone, and so is one a finished join stands on.
+ * The worker can confirm absence; a live membership needs review. Clerk's
+ * user-addressed DELETE cannot enforce membership-id provenance atomically.
  *
  * Each attempt is claimed with one UPDATE at the time its own call begins, and
  * its result is written only if no later claim took the row. No Clerk call runs
  * inside a transaction.
  */
 import { sql, type Kysely } from "kysely";
+import type { OrganizationPlatformDatabase } from "../organizations/database.js";
+import { PlatformOrganizationRepository } from "../organizations/repository.js";
 import type { ClerkCleanupKind, TeamOrgDatabase } from "./database.js";
+import { lockMembershipProjection, queueMembershipReview, recordMembershipAbsent } from "./membership-reviews.js";
 
 export const CLERK_CLEANUP_MAX_ATTEMPTS = 20;
 /** Longer than one cleanup's Clerk calls (10 s timeout each), so a claimed attempt has ended before the next. */
@@ -43,31 +42,30 @@ const INVITATION_NOT_PENDING: readonly number[] = [400, 409, 422];
 export interface ClerkCleanupUpstream {
   /** A refusal should carry Clerk's HTTP status as `status`. 401, 403, 408, 429 and 5xx are retried. */
   revokeInvitation?(organizationId: string, invitationId: string): Promise<void>;
-  /** Must treat an already missing membership as success. */
-  removeMembership?(organizationId: string, actorId: string): Promise<void>;
   /** The person's current membership, its Clerk id and when Clerk created it, or null. */
   getMembership?(organizationId: string, actorId: string): Promise<{ membershipId: string; createdAt: Date | null } | null>;
 }
-
-type CleanupRow = { cleanup_id: string; organization_id: string; kind: ClerkCleanupKind; target_id: string; membership_id: string | null; created_since: Date | null };
+type CleanupRow = { organization_id: string; kind: ClerkCleanupKind; target_id: string };
 
 /**
  * Call inside the transaction that makes the cleanup necessary. One pending row per target. A
- * membership removal names the membership (`membershipId`) or, when the join never learned it, the
- * time since which Clerk must have created it (`createdSince`). A known id replaces an unknown one;
- * of two unknown ones the earlier time is kept.
+ * membership's id is accepted only from a confirmed creation response; an unknown outcome is
+ * kept as evidence for review.
  */
-export async function enqueueClerkCleanup(db: Kysely<TeamOrgDatabase>, entry: { organizationId: string; kind: ClerkCleanupKind; targetId: string; membershipId?: string; createdSince?: Date; now: Date }): Promise<void> {
+export async function enqueueClerkCleanup(db: Kysely<TeamOrgDatabase>, entry: {
+  organizationId: string; kind: ClerkCleanupKind; targetId: string; membershipId?: string; createdSince?: Date; inviteId?: string; now: Date;
+}): Promise<void> {
+  if (entry.kind === "remove_membership") {
+    return queueMembershipReview(db, { ...entry, actorId: entry.targetId });
+  }
   await db.insertInto("organization_clerk_cleanups")
     .values({
       organization_id: entry.organizationId, kind: entry.kind, target_id: entry.targetId,
-      membership_id: entry.membershipId ?? null, created_since: entry.membershipId ? null : entry.createdSince ?? null,
+      invite_id: entry.inviteId ?? null,
       created_at: entry.now, updated_at: entry.now,
     })
     .onConflict((conflict) => conflict.columns(["organization_id", "kind", "target_id"]).where("state", "=", "pending").doUpdateSet({
-      membership_id: sql`COALESCE(EXCLUDED.membership_id, organization_clerk_cleanups.membership_id)`,
-      created_since: sql`CASE WHEN COALESCE(EXCLUDED.membership_id, organization_clerk_cleanups.membership_id) IS NOT NULL THEN NULL
-        ELSE LEAST(organization_clerk_cleanups.created_since, EXCLUDED.created_since) END`,
+      invite_id: sql`COALESCE(EXCLUDED.invite_id, organization_clerk_cleanups.invite_id)`,
     }))
     .execute();
 }
@@ -89,14 +87,15 @@ export class ClerkCleanups {
     const upstream = this.deps.upstream;
     const kinds: ClerkCleanupKind[] = [
       ...(upstream?.revokeInvitation ? ["revoke_invitation" as const] : []),
-      ...(upstream?.removeMembership && upstream.getMembership ? ["remove_membership" as const] : []),
+      "remove_membership",
     ];
     if (!upstream || kinds.length === 0) return result;
     const db = this.deps.db;
     try {
       const leaseStart = new Date(this.now().getTime() - CLERK_CLEANUP_LEASE_MS);
-      let query = db.selectFrom("organization_clerk_cleanups").select(["cleanup_id", "organization_id", "kind", "target_id", "membership_id", "created_since"])
+      let query = db.selectFrom("organization_clerk_cleanups").select(["cleanup_id", "organization_id", "kind"])
         .where("state", "=", "pending").where("kind", "in", kinds)
+        .where("review_resolution", "is", null)
         .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", leaseStart)]))
         .orderBy("attempts").orderBy("updated_at").limit(input.limit ?? (input.organizationId ? CLERK_CLEANUP_INLINE_LIMIT : 50));
       if (input.organizationId) query = query.where("organization_id", "=", input.organizationId);
@@ -107,23 +106,37 @@ export class ClerkCleanups {
           .set({ attempts: sql`attempts + 1`, updated_at: at })
           .where("cleanup_id", "=", row.cleanup_id).where("state", "=", "pending")
           .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", new Date(at.getTime() - CLERK_CLEANUP_LEASE_MS))]))
-          .returning("attempts").executeTakeFirst();
+          .returning(["attempts", "organization_id", "target_id", "kind", "review_revision", "observed_membership_id"]).executeTakeFirst();
         if (!claimed) continue;
         // Every write below applies only while this claim is still the row's latest.
         const mine = () => db.updateTable("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id)
-          .where("state", "=", "pending").where("attempts", "=", claimed.attempts);
+          .where("state", "=", "pending").where("attempts", "=", claimed.attempts).where("review_revision", "=", claimed.review_revision);
         let outcome: "done" | "unresolved" | "retry";
         try {
-          outcome = await this.send(upstream, row, (membershipId) => mine().set({ membership_id: membershipId, created_since: null }).execute());
+          outcome = await this.send(upstream, claimed);
+          if (outcome === "done" && claimed.kind === "remove_membership") {
+            outcome = await db.transaction().execute(async (trx) => {
+              await lockMembershipProjection(trx, claimed.organization_id);
+              const cleared = await trx.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id)
+                .where("state", "=", "pending").where("attempts", "=", claimed.attempts)
+                .where("review_revision", "=", claimed.review_revision).returning("cleanup_id").executeTakeFirst();
+              if (!cleared) return "retry";
+              await recordMembershipAbsent(new PlatformOrganizationRepository(trx as unknown as Kysely<OrganizationPlatformDatabase>, { now: this.now }), {
+                organizationId: claimed.organization_id, actorId: claimed.target_id,
+                observedMembershipId: claimed.observed_membership_id, observedAt: at,
+              });
+              return "done";
+            });
+          }
         } catch (error: unknown) {
           console.warn("[team] Clerk cleanup failed", row.kind, error instanceof Error ? error.name : "UnknownError");
           outcome = Number(claimed.attempts) >= CLERK_CLEANUP_MAX_ATTEMPTS ? "unresolved" : "retry";
         }
         if (outcome === "done") {
-          await db.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id).where("attempts", "=", claimed.attempts).execute();
+          if (row.kind === "revoke_invitation") await db.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id).where("attempts", "=", claimed.attempts).execute();
           result.done += 1;
         } else if (outcome === "unresolved") {
-          await mine().set({ state: "failed", updated_at: this.now() }).execute();
+          await mine().set({ state: "failed", updated_at: this.now(), review_revision: sql`review_revision + 1` }).execute();
           console.error("[team] Clerk cleanup unresolved", row.kind);
           result.failed += 1;
         }
@@ -135,7 +148,7 @@ export class ClerkCleanups {
   }
 
   /** One cleanup's Clerk calls. Throwing means the attempt failed and is retried. */
-  private async send(upstream: ClerkCleanupUpstream, row: CleanupRow, identified: (membershipId: string) => Promise<unknown>): Promise<"done" | "unresolved"> {
+  private async send(upstream: ClerkCleanupUpstream, row: CleanupRow): Promise<"done" | "unresolved"> {
     if (row.kind === "revoke_invitation") {
       try {
         await upstream.revokeInvitation!(row.organization_id, row.target_id);
@@ -147,31 +160,7 @@ export class ClerkCleanups {
       }
       return "done";
     }
-    const current = await upstream.getMembership!(row.organization_id, row.target_id);
-    if (!current) return "done";
-    let membershipId = row.membership_id;
-    if (!membershipId) {
-      // A lost answer: only a membership Clerk dates at or after the join's first claim can be the join's own.
-      if (!row.created_since || !current.createdAt || current.createdAt.getTime() < row.created_since.getTime()) return "done";
-      membershipId = current.membershipId;
-      await identified(membershipId);
-    }
-    // A different id is a later membership of the same person: not this cleanup's to remove.
-    if (current.membershipId !== membershipId) return "done";
-    const standsOn = await this.deps.db.selectFrom("organization_invite_redemptions as r")
-      .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id").select("r.invite_id")
-      .where("i.organization_id", "=", row.organization_id).where("r.actor_id", "=", row.target_id)
-      .where("r.state", "=", "joined").where("r.membership_id", "=", membershipId).limit(1).executeTakeFirst();
-    if (standsOn) return "done";
-    await upstream.removeMembership!(row.organization_id, row.target_id);
-    return "done";
+    if (!upstream.getMembership) return "unresolved";
+    return await upstream.getMembership(row.organization_id, row.target_id) ? "unresolved" : "done";
   }
-}
-
-/** True while a membership removal for this person is still owed to Clerk. */
-export async function membershipRemovalPending(db: Kysely<TeamOrgDatabase>, organizationId: string, actorId: string): Promise<boolean> {
-  const row = await db.selectFrom("organization_clerk_cleanups").select("cleanup_id")
-    .where("organization_id", "=", organizationId).where("kind", "=", "remove_membership").where("target_id", "=", actorId)
-    .where("state", "=", "pending").executeTakeFirst();
-  return Boolean(row);
 }

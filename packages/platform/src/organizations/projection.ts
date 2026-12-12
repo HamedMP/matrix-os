@@ -2,7 +2,7 @@
  * Membership projection consumed by the S20 organization precondition and
  * the identifier resolver (S03 / T016, T019).
  *
- * Positive evidence needs two things: an active membership row and a
+ * Positive evidence needs two things: an active, unquarantined membership row and a
  * recent upstream verification of that organization. Evidence expires at a
  * fixed deadline anchored to the upstream request start, never to receipt
  * time. Reconciliations are coalesced per organization, run on a recurring

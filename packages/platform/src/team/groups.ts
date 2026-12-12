@@ -5,6 +5,8 @@
  * - Delete is a soft delete plus member rows in one transaction; a repeat
  *   delete of a deleted group is a no-op.
  * - Only active organization members may be added.
+ * - A person's places end with their organization membership, in the same
+ *   transaction (`clearTeamPlaces`), so rejoining never brings old teams back.
  */
 import { randomUUID } from "node:crypto";
 import { TEAM_GROUPS_PER_ORG, TEAM_MAX_MEMBERS, type OrganizationGroup } from "@matrix-os/contracts";
@@ -25,14 +27,16 @@ export class TeamGroups {
       .limit(TEAM_GROUPS_PER_ORG)
       .execute();
     if (groups.length === 0) return [];
-    // Only active members count; a removed member keeps their row until cleanup but never shows.
+    // Only active members count; someone joining through an invite has their row before the projection shows them.
     const members = await this.db.selectFrom("organization_group_members as gm")
       .innerJoin("organization_memberships as m", (join) => join
         .on("m.organization_id", "=", organizationId)
-        .onRef("m.actor_id", "=", "gm.actor_id"))
+        .onRef("m.actor_id", "=", "gm.actor_id")
+        .onRef("m.membership_id", "=", "gm.membership_id"))
       .select(["gm.group_id", "gm.actor_id"])
       .where("gm.group_id", "in", groups.map((group) => group.group_id))
       .where("m.state", "=", "active")
+      .where("m.quarantined", "=", false)
       .orderBy("gm.actor_id")
       .execute();
     const byGroup = new Map<string, string[]>();
@@ -117,17 +121,24 @@ export class TeamGroups {
 
   async addMember(input: { organizationId: string; groupId: string; memberActorId: string; actorId: string }): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
+      // The membership row is share-locked, and before the team row. A membership that is ending at
+      // this moment (`clearTeamPlaces` runs in its transaction) is waited for and then seen as ended,
+      // so no place is added after the person's places were cleared. Membership first, team second,
+      // is also the order the membership webhook takes them in when it applies an invite's teams.
+      const member = await trx.selectFrom("organization_memberships").select("membership_id")
+        .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.memberActorId)
+        .where("state", "=", "active").where("quarantined", "=", false)
+        .forShare().executeTakeFirst();
       const group = await trx.selectFrom("organization_groups").select("group_id")
         .where("group_id", "=", input.groupId).where("organization_id", "=", input.organizationId).where("deleted_at", "is", null)
         .forUpdate().executeTakeFirst();
       if (!group) throw new TeamOrgError("not_found", "Team not found");
-      const member = await trx.selectFrom("organization_memberships").select("actor_id")
-        .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.memberActorId).where("state", "=", "active")
-        .executeTakeFirst();
       if (!member) throw new TeamOrgError("not_found", "Organization member not found");
       await trx.insertInto("organization_group_members")
-        .values({ group_id: input.groupId, actor_id: input.memberActorId, added_by: input.actorId, added_at: this.now() })
-        .onConflict((conflict) => conflict.columns(["group_id", "actor_id"]).doNothing())
+        .values({ group_id: input.groupId, actor_id: input.memberActorId, membership_id: member.membership_id, added_by: input.actorId, added_at: this.now() })
+        .onConflict((conflict) => conflict.columns(["group_id", "actor_id"])
+          .doUpdateSet({ membership_id: member.membership_id, added_by: input.actorId, added_at: this.now() })
+          .where(sql<boolean>`organization_group_members.membership_id IS DISTINCT FROM EXCLUDED.membership_id`))
         .execute();
       await trx.updateTable("organization_groups").set({ revision: sql`revision + 1` }).where("group_id", "=", input.groupId).execute();
       await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.member_added", subjectRef: input.groupId, detail: { member: input.memberActorId } });
@@ -157,6 +168,18 @@ export class TeamGroups {
       .execute();
     return new Set(rows.map((row) => row.group_id));
   }
+}
+
+/**
+ * Ends every team place a person holds in one organization. Runs in the transaction that ends their
+ * organization membership (the repository's membership-ended hook), so a later membership of the
+ * same person starts with no teams from the old one. No team row is locked or changed here.
+ */
+export async function clearTeamPlaces(executor: Kysely<TeamOrgDatabase>, input: { organizationId: string; actorId: string; membershipId: string }): Promise<void> {
+  await executor.deleteFrom("organization_group_members").where("actor_id", "=", input.actorId)
+    .where((eb) => eb.or([eb("membership_id", "=", input.membershipId), eb("membership_id", "is", null)]))
+    .where("group_id", "in", (eb) => eb.selectFrom("organization_groups").select("group_id").where("organization_id", "=", input.organizationId))
+    .execute();
 }
 
 async function findLiveByName(db: Kysely<TeamOrgDatabase>, organizationId: string, name: string) {
