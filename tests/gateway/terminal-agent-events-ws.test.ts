@@ -1,10 +1,11 @@
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono, type Context } from "hono";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } from "../../packages/ui/src/terminal-agents/events-state.js";
 import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
@@ -41,12 +42,17 @@ function memorySeen(): TerminalSeenStore & { marked: string[] } {
   };
 }
 
-async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore } = {}) {
+async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; incarnation?: string } = {}) {
+  let incarnation = options.incarnation;
   const hub = createTerminalEventHub({
     runtime: {
-      listWorkspaces: async () => [
-        workspace(matrixWorkspace, matrixTab, options.tabStatus), workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
-      ] as never,
+      listWorkspaces: async () => {
+        const matrix = workspace(matrixWorkspace, matrixTab, options.tabStatus);
+        return [
+          { ...matrix, tabs: [{ ...matrix.tabs[0], ...(incarnation ? { incarnation } : {}) }] },
+          workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
+        ] as never;
+      },
     },
     status: { get: async () => undefined, list: async () => new Map() },
     ...(options.seen ? { seen: options.seen } : {}),
@@ -83,6 +89,8 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore }
   }
   return {
     connect,
+    setIncarnation: (value: string) => { incarnation = value; },
+    tick: () => hub.tick(),
     async snapshot(search: string) {
       return (await connect(search, "snapshot")).frame as { tabs: Array<{ ref: { workspaceId: string } }> };
     },
@@ -91,6 +99,45 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore }
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("publishes a current canonical birth only by owner opt-in and replaces that proof on reuse", async () => {
+    const original = `ti_${"a".repeat(32)}`;
+    const replacement = `ti_${"b".repeat(32)}`;
+    const { connect, setIncarnation, tick } = await gateway({ incarnation: original });
+    const owner = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const legacy = await connect(`user=${OWNER}`, "snapshot");
+    const preview = await connect(`user=user_collaborator&previewOwner=${OWNER}&sidebar=herdr`, "snapshot");
+    expect(owner.frame.tabs).toEqual([
+      expect.objectContaining({ sidebar: {
+        incarnation: original, workspaceTab: { workspaceId: matrixWorkspace, tabId: matrixTab, tabName: "shell" },
+      } }),
+      expect.not.objectContaining({ sidebar: expect.anything() }),
+    ]);
+    expect(legacy.frame.tabs).toEqual([
+      expect.not.objectContaining({ sidebar: expect.anything() }),
+      expect.not.objectContaining({ sidebar: expect.anything() }),
+    ]);
+    expect(preview.frame.tabs).toEqual([expect.not.objectContaining({ sidebar: expect.anything() })]);
+    const snapshot = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, owner.frame);
+    const key = `${matrixWorkspace}:${matrixTab}`;
+    expect(snapshot.tabs[key]?.sidebar?.incarnation).toBe(original);
+
+    setIncarnation(replacement);
+    await tick();
+    await vi.waitFor(() => expect(owner.frames).toContainEqual(expect.objectContaining({
+      type: "event", event: {
+        kind: "sidebar", ref: { workspaceId: matrixWorkspace, tabId: matrixTab },
+        facts: { incarnation: replacement, workspaceTab: { workspaceId: matrixWorkspace, tabId: matrixTab, tabName: "shell" } },
+      },
+    })));
+    const projected = owner.frames.reduce(reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE);
+    expect(projected.tabs[key]?.sidebar?.incarnation).toBe(replacement);
+    for (const oldClient of [legacy, preview]) {
+      oldClient.socket.send(JSON.stringify({ type: "ping" }));
+      await vi.waitFor(() => expect(oldClient.frames).toContainEqual({ type: "pong" }));
+      expect(oldClient.frames.some((frame) => frame.type === "event")).toBe(false);
+    }
+  });
+
   it("streams Herdr terminals to the owner but not to a delegated preview collaborator", async () => {
     const { snapshot } = await gateway();
     const owner = await snapshot(`user=${OWNER}`);

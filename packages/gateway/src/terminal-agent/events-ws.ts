@@ -57,6 +57,7 @@ export function registerTerminalEventWebSocket(options: {
         }
         try {
           handle = options.hub.subscribe({
+            ...(ownerItself && !previewOwnerOf(c) && c.req?.query?.("sidebar") === "herdr" ? { includeSidebar: true } : {}),
             send: (frame) => ws.send(JSON.stringify(frame)),
             close: () => ws.close(1001, "Terminal events closed"),
             backlog: () => {

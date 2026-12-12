@@ -1,4 +1,5 @@
 import { ProjectIdSchema, SafeDisplayStringSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { TerminalSidebarFactsSchema } from "@matrix-os/contracts/studio";
 import { z } from "zod/v4";
 import { terminalFactsKey, type TerminalTabFacts } from "./attention.js";
 
@@ -23,10 +24,12 @@ const TabFactsSchema = z.strictObject({
   agentStatus: WordSchema.optional(),
   statusMessage: z.string().max(200).optional(),
   statusAt: z.string().max(64).optional(),
+  sidebar: TerminalSidebarFactsSchema.optional(),
 });
 
 const EventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("created"), ref: RefSchema, tab: TabFactsSchema }),
+  z.strictObject({ kind: z.literal("sidebar"), ref: RefSchema, facts: TerminalSidebarFactsSchema.nullable() }),
   z.strictObject({ kind: z.literal("removed"), ref: RefSchema }),
   z.strictObject({ kind: z.literal("finished"), ref: RefSchema, exitCode: z.number().int().nullable() }),
   z.strictObject({ kind: z.literal("status"), ref: RefSchema, status: WordSchema.nullable(), message: z.string().max(200).optional() }),
@@ -105,12 +108,18 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     void _previous;
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
+  if (frame.type === "missed" || frame.type === "shutdown") return { ...state, connected: false, seq: frame.seq };
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
   if (frame.type !== "event") return state;
   const { event, seq } = frame;
   const key = terminalFactsKey(event.ref);
   const current = state.tabs[key];
   switch (event.kind) {
+    case "sidebar": {
+      if (!current) return state;
+      const { sidebar: _sidebar, ...tab } = current;
+      return { ...state, seq, tabs: { ...state.tabs, [key]: { ...tab, ...(event.facts ? { sidebar: event.facts } : {}) } } };
+    }
     case "created": {
       if (Object.keys(state.tabs).length < MAX_TABS) return { ...state, seq, tabs: { ...state.tabs, [key]: event.tab } };
       // At the cap, finished history makes room; a live tab is never dropped for history.

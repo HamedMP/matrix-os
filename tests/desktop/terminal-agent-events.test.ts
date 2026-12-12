@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { TerminalEventsSocket } from "@matrix-os/ui/terminal-agents";
+import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents, type TerminalEventsSocket } from "@matrix-os/ui/terminal-agents";
 import {
   buildTerminalEventsWsUrl,
   useTerminalAgentEvents,
@@ -26,6 +26,20 @@ let dispose: (() => void) | null = null;
 afterEach(() => { dispose?.(); dispose = null; });
 
 describe("desktop terminal events connection", () => {
+  it.each(["missed", "shutdown"])("retires the exact row proof until a new snapshot after %s", (type) => {
+    const snapshot = {
+      type: "snapshot", seq: 1, tabs: [{
+        ref: { workspaceId, tabId }, name: "review", cwd: "", state: "live",
+        sidebar: { incarnation: `ti_${"a".repeat(32)}`, workspaceTab: { workspaceId, tabId } },
+      }],
+    };
+    const connected = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, snapshot);
+    const interrupted = reduceTerminalEvents(connected, { type, seq: 2 });
+    expect(connected.connected).toBe(true);
+    expect(interrupted.connected).toBe(false);
+    expect(reduceTerminalEvents(interrupted, { ...snapshot, seq: 3 }).connected).toBe(true);
+  });
+
   // Fault detected: Electron connects to the wrong computer's events stream, or drops the
   // runtime slot so a secondary computer's agents never report.
   it("builds the events URL for the selected computer like the kernel socket", () => {
