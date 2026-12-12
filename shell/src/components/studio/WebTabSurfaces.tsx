@@ -59,7 +59,7 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;
   if (win.path === "__preview-window__") return <PreviewWindow />;
   if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
-  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} /> : null;
+  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} windowId={win.id} /> : null;
   // Remote browser surfaces (Browser, Cloud desktop) render through AppViewer's RemoteBrowserView.
   if (remoteBrowserSurfaceForPath(win.path)) return <AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />;
   if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} />;

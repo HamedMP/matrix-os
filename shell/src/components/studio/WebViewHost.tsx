@@ -6,7 +6,8 @@ import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
-import { useShellStudioFlags } from "./use-shell-studio-flags";
+import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { useWebNewRabbitLauncher } from "./new-rabbit";
 
 /**
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
@@ -14,6 +15,9 @@ import { useShellStudioFlags } from "./use-shell-studio-flags";
  */
 export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   const flags = useShellStudioFlags();
+  const isFlagOn = useShellFlagLookup();
+  const rabbitsEnabled = isFlagOn("studio_v2_rabbits");
+  useWebNewRabbitLauncher(props.chat, flags.shell === true && rabbitsEnabled);
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
 
