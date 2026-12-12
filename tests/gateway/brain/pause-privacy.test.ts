@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrainPrivacyFactsSchema, BrainSettingsSchema } from "@matrix-os/contracts/brain";
@@ -39,6 +39,21 @@ describe("Brain pause and privacy facts", () => {
     const pausedEvents = () => h.db.selectFrom("brain_events").select("payload").where("owner_id", "=", OWNER).where("type", "=", "brain.paused").orderBy("seq").execute();
     expect(await until(async () => (await pausedEvents()).length === 2, 2_000)).toBe(true);
     expect((await pausedEvents()).map((row) => (row.payload as { paused: boolean }).paused)).toEqual([true, false]);
+  });
+
+  it("resumes learning from a vault created by external sync after startup", async () => {
+    expect(h.brain.runtime?.vault).toBeDefined();
+    expect(await h.brain.runtime!.vault.isInitialized()).toBe(false);
+    const current = BrainSettingsSchema.parse(await (await h.request("/settings")).json());
+    const paused = BrainSettingsSchema.parse(await (await h.request("/pause", {
+      method: "POST", body: json({ baseRevision: current.revision }),
+    })).json());
+    await mkdir(join(h.home, "brain/Inbox"), { recursive: true });
+    await writeFile(join(h.home, "brain/Inbox/External.md"), "external sync copy: hummingbird");
+    expect(await search("hummingbird")).toBe(0);
+    const response = await h.request("/resume", { method: "POST", body: json({ baseRevision: paused.revision }) });
+    expect(response.status).toBe(200);
+    expect(await until(async () => (await search("hummingbird")) === 1, 2_500)).toBe(true);
   });
 
   it("renders privacy facts from runtime state", async () => {

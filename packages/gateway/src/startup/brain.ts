@@ -63,7 +63,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   let closed = false;
   let initializing: Promise<void> | null = null;
   let needsRescan = false;
-  let resumeWatcher: (() => boolean) | undefined;
+  let resumeWatcher: (() => Promise<boolean>) | undefined;
   let searchPort: BrainSearchPort | null = null;
 
   const isEnabled: BrainFeatureGate["isEnabled"] = async (flag) => {
@@ -72,7 +72,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (closed) return false;
     if (flag !== "studio_v2_brain") return on;
     if (!on) needsRescan = true;
-    else if (needsRescan && resumeWatcher?.()) needsRescan = false;
+    else if (needsRescan && await resumeWatcher?.()) needsRescan = false;
     return on;
   };
 
@@ -111,7 +111,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       const captures = new BrainCaptureService({ db, vault });
       const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
       // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
-      const stopLearning = async () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached()) || !(await enabled());
+      const indexBlocked = () => closed || isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
+      const stopLearning = async () => indexBlocked() || !(await enabled());
       if (settings) {
         await settings.get();
         // Pause events carry the committed row and are appended in commit order (one chain).
@@ -120,7 +121,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           pauseEvents = pauseEvents.then(() => events.append(ownerId!, { type: "brain.paused", payload: { paused: committed.paused, revision: committed.revision } }))
             .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
           if (!committed.paused) {
-            if (await enabled()) resumeWatcher?.();
+            if (await enabled()) await resumeWatcher?.();
             return;
           }
           // Indexing checks the pause before every file; wait for the in-flight batch to notice.
@@ -171,13 +172,19 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             });
             watcher.start();
           };
-          const initialized = await vault.isInitialized();
-          resumeWatcher = () => {
-            if ((!initialized && !watcher) || isBrainIngestKilled(env) || settings?.isPausedCached()) return false;
-            const existed = watcher !== null;
-            ensureWatcher();
-            if (existed) watcher?.requestRescan();
-            return true;
+          resumeWatcher = async () => {
+            if (indexBlocked()) return false;
+            try {
+              if (!watcher && !(await vault.isInitialized())) return false;
+              if (indexBlocked()) return false;
+              const existed = watcher !== null;
+              ensureWatcher();
+              if (existed) watcher?.requestRescan();
+              return true;
+            } catch (error: unknown) {
+              console.warn("[brain] watcher resume failed:", error instanceof Error ? error.name : typeof error);
+              return false;
+            }
           };
           // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
           vault.setHooks({
@@ -191,7 +198,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
               await indexPath(path);
             },
           });
-          if (initialized && !(await stopLearning())) ensureWatcher();
+          if (await vault.isInitialized() && !(await stopLearning())) ensureWatcher();
           let indexedCount = 0;
           const search = new BrainSearchService({ db, index, computerName });
           searchPort = createBrainSearchPort(search);

@@ -360,8 +360,9 @@ it("opens an indexed note through the real Web provider for a typed hosted Brain
   }
 });
 
-it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore"] as const)("classic DesktopViewHost preserves the exact Brain entry via %s", async (entry) => {
-  nativeFlags.brain = entry !== "off" && entry !== "brain-off-restore";
+it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore", "navigate-desktop", "navigate-canvas"] as const)("classic DesktopViewHost preserves the exact Brain entry via %s", async (entry) => {
+  const navigationMode = entry === "navigate-desktop" ? "desktop" : entry === "navigate-canvas" ? "canvas" : null;
+  nativeFlags.brain = entry !== "off" && entry !== "brain-off-restore" && !navigationMode;
   const previousOperator = window.operator;
   window.operator = {
     invoke: vi.fn(async (channel: string) => channel === "state:get" ? { value: { mode: "desktop" } } : { ok: true }),
@@ -370,14 +371,20 @@ it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore"]
   const document = createDefaultOsViewDocument();
   const savedBrain = { path: "__brain__", title: "Brain", state: "open" } as const;
   const savedBounds = { path: "__brain__", x: 120, y: 120, width: 650, height: 480 };
-  if (entry === "restore" || entry.endsWith("-restore")) {
+  const savedCanvasBounds = { ...savedBounds, x: -180, y: 310, width: 720 };
+  if (entry === "restore" || entry.endsWith("-restore") || navigationMode) {
     document.apps = [savedBrain];
     document.desktop.windows = [savedBounds];
+    document.canvas.windows = [savedCanvasBounds];
   }
   const osView = { revision: 1, document, updatedAt: "2026-09-30T00:00:00.000Z" };
+  const initialRead = Promise.withResolvers<void>();
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const { pathname } = new URL(url);
-    if (pathname === "/api/os-view-state") return Response.json(osView);
+    if (pathname === "/api/os-view-state") {
+      if (navigationMode && init?.method !== "PATCH") await initialRead.promise;
+      return Response.json(osView);
+    }
     if (pathname === "/api/apps") return Response.json({ apps: [] });
     if (pathname === "/api/system/info") return Response.json({ runtime: target });
     if (pathname.startsWith("/api/brain/")) return through(selected, url, init);
@@ -389,7 +396,7 @@ it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore"]
   useDesktopSurfaces.setState(useDesktopSurfaces.getInitialState(), true);
   useStudioShell.setState({ ...useStudioShell.getInitialState(), active: false, hydrated: true }, true);
   useDesktopStudioGate.setState({ shell: entry !== "studio-off-restore" });
-  useNativeDesktopMode.setState({ ...useNativeDesktopMode.getInitialState(), hydrated: true }, true);
+  useNativeDesktopMode.setState({ ...useNativeDesktopMode.getInitialState(), mode: navigationMode ?? "desktop", hydrated: true }, true);
   useConnection.setState({ status: "signed-in", userId: OWNER, runtimeSlot: target.runtimeSlot, authGeneration: 7, api });
   const unbind = bindDesktopStudioHost();
   const unregisterBrain = registerElectron(studioHost.host);
@@ -397,6 +404,25 @@ it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore"]
   try {
     const view = render(<DesktopViewHost overlayOpen={false} />);
     expect(view.container.querySelector("[data-native-desktop-shell]")).toBeTruthy();
+    if (navigationMode) {
+      await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(url).pathname === "/api/os-view-state")).toBe(true));
+      fireEvent.doubleClick(screen.getByRole("button", { name: "Terminal" }));
+      const terminal = useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId);
+      expect(terminal?.kind).toBe("terminals");
+      await act(async () => initialRead.resolve());
+      expect(useTabs.getState().activeTabId).toBe(terminal?.id);
+      expect(useNativeDesktopMode.getState().mode).toBe(navigationMode);
+      expect(useTabs.getState().tabs).toEqual([terminal]);
+      fireEvent.click(await screen.findByRole("button", { name: "Minimize" }));
+      await waitFor(() => {
+        const saved = fetcher.mock.calls.find(([url, init]) => new URL(url).pathname === "/api/os-view-state" && init?.method === "PATCH");
+        expect(saved).toBeDefined();
+        const patch = JSON.parse(String(saved?.[1]?.body)).patch;
+        expect(patch.apps).toContainEqual(savedBrain);
+        expect(patch[navigationMode].windows).toContainEqual(navigationMode === "desktop" ? savedBounds : savedCanvasBounds);
+      });
+      return;
+    }
     await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "work")).toBe(true));
     if (entry === "capture" || entry === "off") act(() => runShortcutAction("brain.capture"));
     if (entry === "off" || entry.endsWith("-restore")) {
@@ -438,6 +464,7 @@ it.each(["restore", "capture", "off", "brain-off-restore", "studio-off-restore"]
     expect(parseChatExpectedTargetHeader(headers.get("x-matrix-expected-target") ?? undefined)).toEqual({ status: "present", target });
     expect(headers.get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey({ runtimeSlot: target.runtimeSlot, authGeneration: 7 }));
   } finally {
+    initialRead.resolve();
     cleanup();
     unregisterLayout();
     unregisterBrain();

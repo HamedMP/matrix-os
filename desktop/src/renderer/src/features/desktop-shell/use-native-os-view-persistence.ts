@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { OsViewAppState, OsViewMode, OsViewStateResponse } from "@matrix-os/contracts";
+import { OS_VIEW_MODES, type OsViewAppState, type OsViewMode, type OsViewStateResponse } from "@matrix-os/contracts";
 import type { ApiClient } from "../../lib/api";
 import { loadNativeOsViewStateWithLegacyImport, patchNativeOsViewState } from "../../lib/os-view-state-client";
 import type { MatrixApp } from "../apps/apps.api";
@@ -144,7 +144,17 @@ export function useNativeOsViewPersistence(input: {
       // Keep gated paths durable until their tabs open, even if a flag changes between load and restore.
       deferredAppsRef.current = state.document.apps.filter((app) => nativeTabRestoreAvailable(app.path) !== undefined
         && !useTabs.getState().tabs.some((tab) => nativeTabOsViewPath(tab, installedAppsRef.current) === app.path));
-      if (input.navigationChangedRef?.current) return;
+      const navigationChanged = input.navigationChangedRef?.current === true;
+      if (navigationChanged) {
+        // Keep only unopened gated windows from the late response. Live windows keep their current bounds.
+        const deferredPaths = new Set(deferredAppsRef.current.map((app) => app.path));
+        for (const mode of OS_VIEW_MODES) {
+          for (const { path, ...bounds } of state.document[mode].windows) {
+            if (deferredPaths.has(path)) canonicalGeometryRef.current[mode][path] ??= bounds;
+          }
+        }
+        return;
+      }
       canonicalGeometryRef.current = {
         desktop: Object.fromEntries(state.document.desktop.windows.map(({ path, ...bounds }) => [path, bounds])),
         canvas: Object.fromEntries(state.document.canvas.windows.map(({ path, ...bounds }) => [path, bounds])),
