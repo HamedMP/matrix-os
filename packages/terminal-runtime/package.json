@@ -70,6 +70,7 @@
   },
   "dependencies": {
     "@matrix-os/contracts": "workspace:*",
+    "@matrix-os/herdr-core-client": "workspace:*",
     "node-pty": "^1.1.0",
     "zod": "^4.6.6"
   },

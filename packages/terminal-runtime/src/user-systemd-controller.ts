@@ -677,6 +677,14 @@ export function createUserSystemdTerminalRuntime(options: {
   }
 
   return {
+    /**
+     * Starts the owner's herdr-core unit (spec 2772 A1). Never required for
+     * Zellij terminals: a missing or failing unit only marks herdr unready.
+     */
+    async startHerdrCore(): Promise<void> {
+      await runSystemctl(["start", "--no-block", "matrix-herdr-core.service"]);
+    },
+
     async assertInstallationReady(): Promise<void> {
       const { stdout } = await runSystemctl([
         "list-unit-files",

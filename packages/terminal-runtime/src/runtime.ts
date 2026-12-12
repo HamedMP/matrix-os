@@ -54,8 +54,12 @@ export interface ZellijRuntimeAdapter {
   findTabByInternalNameReadOnly?(sessionName: string, internalName: string,
     expected?: { tabId: number | null; paneId: string | null }): Promise<{ tabId: number; paneId: string } | undefined>;
   getCommandState?(sessionName: string, tabId: number, paneId: string): Promise<TerminalCommandState>;
-  /** Plain text of a pane's viewport, or its whole scrollback when `full`. */
-  dumpPaneText?(sessionName: string, paneId: string, full: boolean): Promise<string>;
+  /**
+   * Plain text of a pane's viewport, or its whole scrollback when `full`.
+   * `internalName` (here, `openAttachment` and `writeToPane`) is the tab the
+   * caller means; herdr refuses a pane id that no longer names that tab.
+   */
+  dumpPaneText?(sessionName: string, paneId: string, full: boolean, internalName?: string): Promise<string>;
   getCommandResult?(sessionName: string, tabId: number, paneId: string): Promise<TerminalCommandResult>;
   listHeldPaneExits?(sessionName: string): Promise<HeldPaneExit[]>;
   ensureSession(
@@ -71,6 +75,7 @@ export interface ZellijRuntimeAdapter {
   }, options?: ZellijOperationOptions): Promise<{ tabId: number; paneId: string }>;
   openAttachment(sessionName: string, input: {
     paneId: string;
+    internalName?: string;
     size: { cols: number; rows: number };
     onData: (data: Uint8Array) => void;
     onExit: (exitCode: number | null) => void;
@@ -82,7 +87,8 @@ export interface ZellijRuntimeAdapter {
   findTabByInternalName?(
     sessionName: string,
     internalName: string,
-    options?: ZellijOperationOptions,
+    /** `includeEnded`: also find a tab whose program already exited (deletion only; restore wants live tabs). */
+    options?: ZellijOperationOptions & { includeEnded?: boolean },
   ): Promise<{ tabId: number; paneId: string } | undefined>;
   findTabsByInternalName?(
     sessionName: string,
@@ -94,7 +100,7 @@ export interface ZellijRuntimeAdapter {
   deleteSession?(sessionName: string): Promise<void>;
   scrollState?(sessionName: string, paneId: string, line?: number): Promise<TerminalScrollState>;
   resizeSession?(sessionName: string, size: { cols: number; rows: number }): Promise<void>;
-  writeToPane?(sessionName: string, paneId: string, data: Uint8Array): Promise<void>;
+  writeToPane?(sessionName: string, paneId: string, data: Uint8Array, internalName?: string): Promise<void>;
   paneAction?(
     sessionName: string,
     tabId: number,
@@ -628,9 +634,11 @@ export class TerminalRuntime {
         let zellijTabId = terminalAlreadyExited ? null : tab.zellijTabId;
         if (removeCanonicalRecord && terminalAlreadyExited) {
           if (!this.zellij.findTabByInternalName) throw new TerminalRuntimeError("unavailable");
+          // Deleting removes the ended terminal and its retained output too.
           zellijTabId = (await this.zellij.findTabByInternalName(
             workspace.zellijSessionName,
             tab.zellijTabName,
+            { includeEnded: true },
           ))?.tabId ?? null;
         }
         if (zellijTabId === null && tab.status === "starting") {
@@ -667,7 +675,7 @@ export class TerminalRuntime {
         && this.inputQueues.get(refKey(ref))?.nativeDrainIncarnation === terminalTabIncarnation(tab);
       if ((!draining && tab.status !== "running" && tab.status !== "idle") || !this.zellij.writeToPane)
         throw new TerminalRuntimeError("unavailable");
-      await this.zellij.writeToPane(workspace.zellijSessionName, tab.zellijPaneId, data);
+      await this.zellij.writeToPane(workspace.zellijSessionName, tab.zellijPaneId, data, tab.zellijTabName);
     });
   }
 
@@ -821,6 +829,7 @@ export class TerminalRuntime {
       try {
         bootstrap = await openBufferedAttachment((onData) => this.zellij.openAttachment(workspace.zellijSessionName, {
           paneId,
+          internalName: tab.zellijTabName,
           size: workspace.canonicalSize,
           onData: (data) => {
             next.mouseModes.observe(data);

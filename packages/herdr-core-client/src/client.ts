@@ -33,7 +33,8 @@ const ReplySchema = z.object({
 });
 
 export class HcVersionMismatchError extends Error {
-  constructor(readonly found: string) { super("local terminal runtime version mismatch"); this.name = "HcVersionMismatchError"; }
+  readonly found: string;
+  constructor(found: string) { super("local terminal runtime version mismatch"); this.name = "HcVersionMismatchError"; this.found = found; }
 }
 /** A herdr-core error, reduced to its stable kind. Messages never leave main. */
 /** The core answered, but not with a handshake this client understands. */
@@ -42,7 +43,8 @@ export class HcProtocolError extends Error {
 }
 const AttachedSchema = z.object({ channel: z.number().int().min(1).max(0xffff_ffff) });
 export class HcCallError extends Error {
-  constructor(readonly kind: string) { super("local terminal call failed"); this.name = "HcCallError"; }
+  readonly kind: string;
+  constructor(kind: string) { super("local terminal call failed"); this.name = "HcCallError"; this.kind = kind; }
 }
 
 export interface HcSocket {
