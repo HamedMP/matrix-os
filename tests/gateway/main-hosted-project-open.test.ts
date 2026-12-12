@@ -17,6 +17,9 @@ async function fixture(database = true) {
   onTestFinished(async () => { await rm(homePath, { recursive: true, force: true }); });
   const db = database ? new Kysely({ dialect: (await createTestPGlite()).dialect }) : null;
   if (db) onTestFinished(() => db.destroy());
+  vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+  vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
+  onTestFinished(() => vi.unstubAllEnvs());
   const routes = createWorkspaceRoutes({ homePath, folderRuntimeOwnerId: owner, folderOwnerDatabase: () => db });
   const app = new Hono().use("*", (c, next) => {
     markAuthContextReady(c);
@@ -24,9 +27,6 @@ async function fixture(database = true) {
     if (c.req.header("x-test-delegated")) markDelegatedRunPrincipal(c);
     return next();
   }).route("/", routes);
-  vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
-  vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
-  onTestFinished(() => vi.unstubAllEnvs());
 
   function headers(expected: typeof target | null, flags?: Record<string, string>) {
     return { ...flags, ...(expected ? { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(expected) } : {}) };
