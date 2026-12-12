@@ -19,6 +19,9 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 
 /** Every platform flag key. Add a key here to adopt a new flag. Values never carry secrets or limits. */
 export const PLATFORM_FEATURE_FLAGS = {
+  /** Studio and the personal vault rollout are both checked for the runtime owner. */
+  studioV2: 'studio_v2',
+  studioV2Brain: 'studio_v2_brain',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates creating and accepting preview Slack owner-mention summary proofs. */

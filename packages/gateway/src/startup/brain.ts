@@ -48,152 +48,192 @@ export interface BrainHandle {
 }
 
 /**
- * Starts Brain and mounts `/api/brain`. A failure in any step logs the cause and leaves the routes
- * answering 503 `unavailable`; it never blocks gateway start. Shutdown drains event subscribers;
+ * Mounts `/api/brain` and starts its vault work only while the owner gate is on. A cold off gate can
+ * start on the first authorized request after enablement. Shutdown drains event subscribers;
  * the gateway's pool owner closes the database afterwards.
  */
 export async function startBrain(options: StartBrainOptions): Promise<BrainHandle> {
   const env = options.env ?? process.env;
-  const flags = options.flags ?? createBrainFeatureGate(env);
+  const ownerFlags = options.flags ?? createBrainFeatureGate(env);
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
   let watcher: VaultWatcher | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
-  try {
-    if (!options.db) throw new Error("owner database is not configured");
-    const db = options.db as Kysely<BrainDatabase>;
-    await bootstrapBrainDatabase(db);
-    const events = new BrainEventBus({ db });
-    const ownerId = options.ownerIds[0];
-    const vault = new VaultService({
-      homePath: options.homePath,
-      onChange: (change) => {
-        if (!ownerId) return;
-        void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
-          console.warn("[brain] note event failed:", error instanceof Error ? error.name : typeof error);
-        });
-      },
-    });
-    const swept = await vault.sweepTemps();
-    if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
-    // Then every 10 min, single-flight, so a temp left just before a restart is still removed (P-1).
-    let sweeping = false;
-    sweepTimer = setInterval(() => {
-      if (sweeping) return;
-      sweeping = true;
-      void vault.sweepTemps()
-        .catch((error: unknown) => console.warn("[brain] temp sweep failed:", error instanceof Error ? error.name : typeof error))
-        .finally(() => { sweeping = false; });
-    }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
-    sweepTimer.unref();
-    const captures = new BrainCaptureService({ db, vault });
-    const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
-    // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
-    const stopLearning = () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
-    if (settings) {
-      await settings.get();
-      // Pause events carry the committed row and are appended in commit order (one chain).
-      let pauseEvents: Promise<unknown> = Promise.resolve();
-      settings.onChange(async (committed) => {
-        pauseEvents = pauseEvents.then(() => events.append(ownerId!, { type: "brain.paused", payload: { paused: committed.paused, revision: committed.revision } }))
-          .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
-        if (!committed.paused) { watcher?.requestRescan(); return; }
-        // Indexing checks the pause before every file; wait for the in-flight batch to notice.
-        await watcher?.idle();
-      });
+  let sweep: Promise<void> | null = null;
+  let closed = false;
+  let initializing: Promise<void> | null = null;
+  let needsRescan = false;
+  let searchPort: BrainSearchPort | null = null;
+
+  const isEnabled: BrainFeatureGate["isEnabled"] = async (flag) => {
+    if (closed) return false;
+    const on = await ownerFlags.isEnabled(flag);
+    if (closed) return false;
+    if (flag !== "studio_v2_brain") return on;
+    if (!on) needsRescan = true;
+    else if (needsRescan) {
+      needsRescan = false;
+      watcher?.requestRescan();
     }
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null };
-    if (ownerId) {
-      try {
-        const index = new VaultIndex(db, ownerId);
-        // Index work is ordered per path (save hooks and watcher share one queue) and always re-reads
-        // the file, so a delayed hook can never publish an older snapshot over a newer one.
-        const indexing = new Map<string, Promise<void>>();
-        const indexPath = (path: string): Promise<void> => {
-          // Bounded: past the cap the path is left to a rescan (which re-reads every file) rather than queued.
-          if (!indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) {
-            watcher?.requestRescan();
-            return Promise.resolve();
-          }
-          const next = (indexing.get(path) ?? Promise.resolve())
-            .then(async () => { await indexFromDisk(options.homePath, index, path); })
-            .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
-          indexing.set(path, next);
-          void next.finally(() => { if (indexing.get(path) === next) indexing.delete(path); });
-          return next;
-        };
-        let mode: VaultWatchMode | "off" = "off";
-        let limitReached = false;
-        const reconcile = async () => {
-          if (stopLearning()) return;
-          const result = await reconcileVault(options.homePath, vault, index, stopLearning);
-          if (!result.stopped) limitReached = result.truncated;
-        };
-        // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
-        const ensureWatcher = () => {
-          if (watcher) return;
-          watcher = new VaultWatcher({
-            root: vaultRoot(options.homePath),
-            onPaths: async (paths) => {
-              // Paused: nothing new is learned; resume rescans, so nothing is missed either.
-              for (const path of paths) {
-                if (stopLearning()) return;
-                await indexPath(path);
-              }
-            },
-            onRescan: reconcile,
-            onModeChange: (next) => { mode = next; },
+    return on;
+  };
+
+  const enabled = () => isEnabled("studio_v2_brain");
+
+  async function initialize() {
+    try {
+      if (!options.db) throw new Error("owner database is not configured");
+      const db = options.db as Kysely<BrainDatabase>;
+      await bootstrapBrainDatabase(db);
+      const events = new BrainEventBus({ db });
+      const ownerId = options.ownerIds[0];
+      const vault = new VaultService({
+        homePath: options.homePath,
+        onChange: (change) => {
+          if (!ownerId) return;
+          void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
+            console.warn("[brain] note event failed:", error instanceof Error ? error.name : typeof error);
           });
-          watcher.start();
-        };
-        // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
-        vault.setHooks({
-          afterWrite: async (path) => {
-            if (isBrainIngestKilled(env)) return;
-            await indexPath(path);
-            ensureWatcher();
-          },
-          afterRemove: async (path) => {
-            if (isBrainIngestKilled(env)) return;
-            await indexPath(path);
-          },
+        },
+      });
+      const sweepTemps = async () => {
+        if (!(await enabled())) return;
+        const count = await vault.sweepTemps();
+        if (count > 0) console.info(`[brain] removed ${count} stray note temp files`);
+      };
+      await sweepTemps();
+      // Then every 10 min, single-flight, so a temp left just before a restart is still removed (P-1).
+      sweepTimer = setInterval(() => {
+        if (sweep) return;
+        sweep = sweepTemps()
+          .catch((error: unknown) => console.warn("[brain] temp sweep failed:", error instanceof Error ? error.name : typeof error))
+          .finally(() => { sweep = null; });
+      }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
+      sweepTimer.unref();
+      const captures = new BrainCaptureService({ db, vault });
+      const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
+      // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
+      const stopLearning = async () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached()) || !(await enabled());
+      let resumeWatcher: (() => void) | undefined;
+      if (settings) {
+        await settings.get();
+        // Pause events carry the committed row and are appended in commit order (one chain).
+        let pauseEvents: Promise<unknown> = Promise.resolve();
+        settings.onChange(async (committed) => {
+          pauseEvents = pauseEvents.then(() => events.append(ownerId!, { type: "brain.paused", payload: { paused: committed.paused, revision: committed.revision } }))
+            .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
+          if (!committed.paused) {
+            if (await enabled()) resumeWatcher?.();
+            return;
+          }
+          // Indexing checks the pause before every file; wait for the in-flight batch to notice.
+          await watcher?.idle();
         });
-        if (await vault.isInitialized()) ensureWatcher();
-        let indexedCount = 0;
-        const search = new BrainSearchService({ db, index, computerName });
-        runtime.index = {
-          search,
-          graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
-          links: new BrainLinksService({ db, vault, index }),
-          state: () => {
-            void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
-              console.warn("[brain] index count failed:", error instanceof Error ? error.name : typeof error);
-            });
-            return { mode, indexed: indexedCount, limitReached };
-          },
-        };
-      } catch (error: unknown) {
-        console.warn("[brain] index startup failed; search answers unavailable:", error instanceof Error ? error.message : typeof error);
       }
+      runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null };
+      if (ownerId) {
+        try {
+          const index = new VaultIndex(db, ownerId);
+          // Index work is ordered per path (save hooks and watcher share one queue) and always re-reads
+          // the file, so a delayed hook can never publish an older snapshot over a newer one.
+          const indexing = new Map<string, Promise<void>>();
+          const indexPath = (path: string): Promise<void> => {
+            // Bounded: past the cap the path is left to a rescan (which re-reads every file) rather than queued.
+            if (!indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) {
+              watcher?.requestRescan();
+              return Promise.resolve();
+            }
+            const next = (indexing.get(path) ?? Promise.resolve())
+              .then(async () => { if (await enabled()) await indexFromDisk(options.homePath, index, path); })
+              .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
+            indexing.set(path, next);
+            void next.finally(() => { if (indexing.get(path) === next) indexing.delete(path); });
+            return next;
+          };
+          let mode: VaultWatchMode | "off" = "off";
+          let limitReached = false;
+          const reconcile = async () => {
+            if (await stopLearning()) return;
+            const result = await reconcileVault(options.homePath, vault, index, stopLearning);
+            if (!result.stopped) limitReached = result.truncated;
+          };
+          // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
+          const ensureWatcher = () => {
+            if (watcher) return;
+            watcher = new VaultWatcher({
+              root: vaultRoot(options.homePath),
+              onPaths: async (paths) => {
+                // Paused: nothing new is learned; resume rescans, so nothing is missed either.
+                for (const path of paths) {
+                  if (await stopLearning()) return;
+                  await indexPath(path);
+                }
+              },
+              onRescan: reconcile,
+              onModeChange: (next) => { mode = next; },
+            });
+            watcher.start();
+          };
+          resumeWatcher = () => { ensureWatcher(); watcher?.requestRescan(); };
+          // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
+          vault.setHooks({
+            afterWrite: async (path) => {
+              if (isBrainIngestKilled(env) || !(await enabled())) return;
+              await indexPath(path);
+              if (await enabled()) ensureWatcher();
+            },
+            afterRemove: async (path) => {
+              if (isBrainIngestKilled(env) || !(await enabled())) return;
+              await indexPath(path);
+            },
+          });
+          if (await vault.isInitialized() && !(await stopLearning())) ensureWatcher();
+          let indexedCount = 0;
+          const search = new BrainSearchService({ db, index, computerName });
+          searchPort = createBrainSearchPort(search);
+          runtime.index = {
+            search,
+            graph: new BrainGraphService(db, index),
+            ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
+            links: new BrainLinksService({ db, vault, index }),
+            state: () => {
+              void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
+                console.warn("[brain] index count failed:", error instanceof Error ? error.name : typeof error);
+              });
+              return { mode, indexed: indexedCount, limitReached };
+            },
+          };
+        } catch (error: unknown) {
+          console.warn("[brain] index startup failed; search answers unavailable:", error instanceof Error ? error.message : typeof error);
+        }
+      }
+    } catch (error: unknown) {
+      console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
     }
-  } catch (error: unknown) {
-    console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
   }
-  const started = runtime;
+
+  const ensureReady = async () => {
+    if (closed) return;
+    initializing ??= initialize();
+    await initializing;
+  };
+  if (await enabled()) await ensureReady();
   options.app.route("/api/brain", createBrainRoutes({
-    runtime: () => started, flags, ownerIds: options.ownerIds,
+    runtime: () => runtime, flags: { isEnabled }, ownerIds: options.ownerIds, ensureReady,
     computerName, runtimeIdentity: { machineId: env.MATRIX_MACHINE_ID, runtimeSlot: env.MATRIX_RUNTIME_SLOT ?? "primary" },
   }));
   return {
-    runtime: started,
-    capturePort: started?.capture.captures ?? null,
-    searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
+    get runtime() { return runtime; },
+    get capturePort() { return runtime?.capture.captures ?? null; },
+    get searchPort() { return searchPort; },
     idle: async () => { await watcher?.idle(); },
     async close() {
+      closed = true;
+      await initializing;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
-      started?.events.close();
+      await sweep;
+      runtime?.events.close();
       await watcher?.close();
     },
   };

@@ -36,6 +36,7 @@ export interface BrainRuntime {
 export interface BrainRouteOptions {
   runtime: () => BrainRuntime | null;
   flags: BrainFeatureGate;
+  ensureReady?: () => Promise<void>;
   /** Owners of this computer. Brain is the owner's; nobody else reaches it. */
   ownerIds: readonly string[];
   computerName: () => string;
@@ -90,6 +91,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       if (expected.target.ownerId !== principal.userId || expected.target.machineId !== runtime.machineId
         || expected.target.runtimeSlot !== runtime.runtimeSlot) throw new BrainError("forbidden");
     }
+    await options.ensureReady?.();
     await next();
   });
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -51,6 +51,74 @@ it("serves Company Brain onboarding beside the selected owner's personal vault",
     expect(await (await companyRead()).json()).toMatchObject({ status: "ready", items: [expect.objectContaining({ title: "Company context" })] });
   } finally {
     await studio.close();
+    await db.destroy();
+    await rm(homePath, { recursive: true, force: true });
+  }
+});
+
+it("keeps a pre-existing owner's vault idle while off and obeys the production snapshot after refresh", async () => {
+  const homePath = await mkdtemp(join(tmpdir(), "studio-brain-production-gate-"));
+  const db = new Kysely<{ brain_items: { path: string } }>({ dialect: (await createTestPGlite()).dialect });
+  const ownerId = "user_brain_owner";
+  const env = {
+    NODE_ENV: "production", MATRIX_FLAGS: "all", MATRIX_HANDLE: "brain-owner",
+    PLATFORM_INTERNAL_URL: "https://platform.invalid", UPGRADE_TOKEN: "fixture-runtime-bearer",
+  } satisfies NodeJS.ProcessEnv;
+  const inbox = join(homePath, "brain", "Inbox");
+  await mkdir(inbox, { recursive: true });
+  await writeFile(join(inbox, "Existing.md"), "# Existing vault note");
+  const stray = join(inbox, ".a.md.tmp-123e4567-e89b-42d3-a456-426614174000");
+  await writeFile(stray, "interrupted save");
+  const old = new Date(Date.now() - 20 * 60_000);
+  await utimes(stray, old, old);
+  let mode: "off" | "on" | "unavailable" = "off";
+  const snapshot = vi.fn(async (_url: URL, _init: RequestInit) => mode === "unavailable"
+    ? new Response(null, { status: 503 })
+    : Response.json({ flags: { studio_v2: true, studio_v2_brain: mode === "on" } }));
+  vi.stubGlobal("fetch", snapshot);
+  const realNow = Date.now.bind(Date);
+  let advance = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + advance);
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    markAuthContextReady(c);
+    setPlatformVerifiedPrincipal(c, ownerId);
+    await next();
+  });
+  const startup = await startStudioV2({ app, env, homePath, ownerId, ownerIds: [ownerId], ownerKysely: db } as StudioV2StartupContext, vi.fn());
+  const paths = async () => (await db.selectFrom("brain_items").select("path").orderBy("path").execute()).map(({ path }) => path);
+  try {
+    expect((await db.introspection.getTables()).map(({name}) => name)).not.toContain("brain_items");
+    expect(await readFile(stray, "utf8")).toBe("interrupted save");
+    expect((await app.request("/api/brain/status")).status).toBe(503);
+    expect(snapshot).toHaveBeenCalledWith(
+      new URL("https://platform.invalid/internal/containers/brain-owner/feature-flags"),
+      expect.objectContaining({ headers: expect.objectContaining({ authorization: "Bearer fixture-runtime-bearer" }), redirect: "error" }),
+    );
+    mode = "on";
+    advance += 61_000;
+    expect((await app.request("/api/brain/status")).status).toBe(200);
+    await expect(readFile(stray, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await vi.waitFor(async () => expect(await paths()).toEqual(["Inbox/Existing.md"]), { timeout: 2500 });
+
+    const polls = snapshot.mock.calls.length;
+    advance += 61_000;
+    mode = "unavailable";
+    await writeFile(join(inbox, "WhileUnavailable.md"), "# New note while disabled");
+    await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(polls + 1), { timeout: 2500 });
+    expect((await app.request("/api/brain/status")).status).toBe(503);
+    expect(await paths()).toEqual(["Inbox/Existing.md"]);
+
+    mode = "on";
+    advance += 16_000;
+    expect((await app.request("/api/brain/status")).status).toBe(200);
+    await vi.waitFor(async () => expect(await paths()).toEqual([
+      "Inbox/Existing.md", "Inbox/WhileUnavailable.md",
+    ]), { timeout: 2500 });
+  } finally {
+    await startup.close();
+    clock.mockRestore();
+    vi.unstubAllGlobals();
     await db.destroy();
     await rm(homePath, { recursive: true, force: true });
   }

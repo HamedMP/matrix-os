@@ -1,8 +1,5 @@
-// swarm-stub: featureGate from WS-2 (packages/gateway/src/public-api/feature-gate.ts, flags in
-// @matrix-os/contracts/public-api). This mirrors its contract so the swap is mechanical: the same
-// flag names, `isEnabled(flag): Promise<boolean>`, a flag is on only when its parents are on,
-// MATRIX_FLAGS is comma-separated with `all` and `-name`, and off answers 503, never 404.
-// The platform snapshot step of the real gate is not mirrored: only env decides here.
+import { z } from "zod/v4";
+import { readBoundedBody } from "../collaboration/scope-runtime-broker.js";
 
 const PARENTS = {
   studio_v2: null,
@@ -36,14 +33,70 @@ function parseMatrixFlags(raw: string | undefined): { all: boolean; on: Set<stri
   return { all, on, off };
 }
 
-/** Reads MATRIX_FLAGS at call time, so a flag flip needs no restart. */
-export function createBrainFeatureGate(env: Readonly<Record<string, string | undefined>> = process.env): BrainFeatureGate {
+const ProductionBrainFlags = z.object({
+  flags: z.object({ studio_v2: z.boolean(), studio_v2_brain: z.boolean() }),
+});
+type BrainFlagValues = z.infer<typeof ProductionBrainFlags>["flags"];
+
+const SNAPSHOT_TTL_MS = 60_000;
+const SNAPSHOT_RETRY_MS = 15_000;
+
+function snapshotUrl(env: NodeJS.ProcessEnv): URL | null {
+  const { MATRIX_HANDLE: handle, PLATFORM_INTERNAL_URL: origin, UPGRADE_TOKEN: token } = env;
+  if (!handle || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(handle) || !origin || !token) return null;
+  const url = URL.parse(origin);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+  return new URL(`/internal/containers/${handle}/feature-flags`, url);
+}
+
+function createProductionBrainSnapshot(env: NodeJS.ProcessEnv) {
+  const url = snapshotUrl(env);
+  let flags: BrainFlagValues | null = null;
+  let refreshAt = 0;
+  let inFlight: Promise<BrainFlagValues | null> | null = null;
+  async function refresh(url: URL) {
+    try {
+      const response = await fetch(url, {
+        headers: { authorization: `Bearer ${env.UPGRADE_TOKEN}`, accept: "application/json" },
+        signal: AbortSignal.timeout(5_000),
+        redirect: "error",
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      return ProductionBrainFlags.parse(JSON.parse(await readBoundedBody(response, 16 * 1024))).flags;
+    } catch (error: unknown) {
+      console.warn("[brain] owner feature flags unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  }
+  return async () => {
+    if (!url) return null;
+    if (inFlight) return inFlight;
+    if (Date.now() < refreshAt) return flags;
+    inFlight = refresh(url).then((next) => {
+      flags = next;
+      refreshAt = Date.now() + (next ? SNAPSHOT_TTL_MS : SNAPSHOT_RETRY_MS);
+      return next;
+    }).finally(() => { inFlight = null; });
+    return inFlight;
+  };
+}
+
+/** Production enablement requires the authenticated owner's platform values. Local overrides can only disable it. */
+export function createBrainFeatureGate(env: NodeJS.ProcessEnv = process.env): BrainFeatureGate {
+  const productionSnapshot = env.NODE_ENV === "production" ? createProductionBrainSnapshot(env) : null;
   return {
     async isEnabled(flag) {
       const parsed = parseMatrixFlags(env.MATRIX_FLAGS);
+      const ownerFlags = await productionSnapshot?.();
       let current: BrainFlag | null = flag;
       while (current) {
-        if (parsed.off.has(current) || !(parsed.all || parsed.on.has(current))) return false;
+        const on = productionSnapshot
+          ? (current === "studio_v2" || current === "studio_v2_brain") && ownerFlags?.[current] === true
+          : parsed.all || parsed.on.has(current);
+        if (parsed.off.has(current) || !on) return false;
         current = PARENTS[current];
       }
       return true;
