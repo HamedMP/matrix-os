@@ -48,7 +48,8 @@
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts",
     "./schedules": "./src/schedules.ts",
-    "./studio": "./src/studio/index.ts"
+    "./studio": "./src/studio/index.ts",
+    "./brain": "./src/brain/index.ts"
   },
   "imports": {
     "#computer-binding-target": "./src/computer-binding-target.ts",
