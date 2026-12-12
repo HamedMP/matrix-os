@@ -184,4 +184,89 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     expect(host.openTab).not.toHaveBeenCalled();
     lifetime.abort();
   });
+
+  it("refreshes the selected schedule’s exact history while keeping focus on Refresh", async () => {
+    let updated = false;
+    const historyPath = "/api/cron/daily/runs-for-computer";
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path) => {
+      if (path === historyPath) return json({ runs: [{ runId: "cr_1", scheduleId: "daily", startedAt: "2026-12-11T09:00:00Z",
+        durationMs: 2000, status: "succeeded", summary: updated ? "Fresh run" : "Initial run", exitCode: null, open: "chat", chatId: null }] });
+      if (path === "/api/cron/for-computer") return json([{ id: "daily", name: "Daily check", message: "Read status",
+        schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }]);
+      return json({ items: [], pending: [], nextCursor: null });
+    });
+    const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
+    const store = createComputerBindingStore({ status: "bound", binding });
+    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() });
+    const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
+    const Surface = resolveTabSurface(ref)!.component;
+    render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "More actions for Daily check" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Show runs" }));
+    const detail = await screen.findByRole("region", { name: "Runs for Daily check" });
+    expect(await within(detail).findByText("Initial run")).toBeVisible();
+    updated = true;
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(await within(detail).findByText("Fresh run")).toBeVisible();
+    expect(request.mock.calls.filter(([path]) => path === historyPath)).toHaveLength(2);
+    expect(refresh).toHaveFocus();
+    lifetime.abort();
+  });
+
+  it.each(["Back", "unmount"])("drops a pending cron Open after %s and allows a fresh Open on the same binding", async (exit) => {
+    let holdOpen = false;
+    let completeOpen: ((response: Response) => void) | undefined;
+    let heldSignal: AbortSignal | undefined;
+    const historyPath = "/api/cron/daily/runs-for-computer";
+    const run = { runId: "cr_1", scheduleId: "daily", startedAt: "2026-12-11T09:00:00Z", durationMs: 2000,
+      status: "succeeded", summary: "Verified run", exitCode: null, open: "chat", chatId: "chat_report" };
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path, init) => {
+      if (path === historyPath) {
+        if (!holdOpen) return json({ runs: [run] });
+        heldSignal = init.signal;
+        return new Promise((resolve) => { completeOpen = resolve; });
+      }
+      if (path === "/api/cron/for-computer") return json([{ id: "daily", name: "Daily check", message: "Read status",
+        schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }]);
+      return json({ items: [], pending: [], nextCursor: null });
+    });
+    const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
+    const store = createComputerBindingStore({ status: "bound", binding });
+    const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
+    unregister = register(host);
+    const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
+    const Surface = resolveTabSurface(ref)!.component;
+    const pane = (onBack: () => void) => <ComputerBindingContext.Provider value={store}>
+      <Surface tabId="schedule-tab" tabRef={ref} active onBack={onBack} />
+    </ComputerBindingContext.Provider>;
+    const openHistory = async () => {
+      fireEvent.keyDown(await screen.findByRole("button", { name: "More actions for Daily check" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Show runs" }));
+      return screen.findByRole("button", { name: "Open", exact: true });
+    };
+    const back = vi.fn();
+    const first = render(pane(back));
+    const open = await openHistory();
+    holdOpen = true;
+    fireEvent.click(open);
+    await waitFor(() => expect(completeOpen).toBeTypeOf("function"));
+    if (exit === "Back") {
+      fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+      expect(back).toHaveBeenCalledOnce();
+    } else first.unmount();
+    await act(async () => { completeOpen?.(json({ runs: [run] })); });
+    expect(lifetime.signal.aborted).toBe(false);
+    expect(host.openTab).not.toHaveBeenCalled();
+    expect(heldSignal?.aborted).toBe(true);
+    if (exit === "Back") first.unmount();
+
+    holdOpen = false;
+    render(pane(vi.fn()));
+    fireEvent.click(await openHistory());
+    await waitFor(() => expect(host.openTab).toHaveBeenCalledExactlyOnceWith(
+      { kind: "chat", computerId: binding.computerId, chatId: run.chatId }, { title: "Daily check" }));
+    lifetime.abort();
+  });
 });

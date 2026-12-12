@@ -45,6 +45,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, canOpenRun, canCreate
   const options = useSimpleData(useCallback((signal: AbortSignal) => client.options(signal), [client]));
   const [tab, setTab] = useState<Tab>("schedules");
   const [detail, setDetail] = useState<Schedule | null>(null);
+  const [detailRefresh, setDetailRefresh] = useState(0);
   const [filter, setFilter] = useState<ScheduleFilter>("all");
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<{ seed: ScheduleDraftSeed | null } | null>(null);
@@ -54,7 +55,14 @@ export function SchedulesPage({ client, onBack, onOpenRun, canOpenRun, canCreate
     setEditor({ seed: null });
   }
   const time: TimeContext = { now, timeZone };
-  const refresh = () => { list.reload(); runs.reload(); };
+  const refresh = () => {
+    if (detail) {
+      setDetailRefresh((version) => version + 1);
+      return;
+    }
+    list.reload();
+    runs.reload();
+  };
 
   const schedules = list.kind === "ready" ? list.data.items : NO_SCHEDULES;
   const runItems = runs.kind === "ready" ? runs.data.items : NO_RUNS;
@@ -107,7 +115,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, canOpenRun, canCreate
         <Input tone="studio" type="search" className="sch-search" aria-label={tab === "runs" ? "Search runs" : "Search schedules"} placeholder="Search…" value={query} maxLength={120} onChange={(e) => setQuery(e.target.value)} />
       </SchedulePageHeader>
       {tab === "schedules" ? schedulesView : detail && client.runsForSchedule ? (
-        <ScheduleRunDetail key={detail.id} load={client.runsForSchedule} schedule={detail} time={time} query={query} filter={filter}
+        <ScheduleRunDetail key={detail.id} load={client.runsForSchedule} schedule={detail} time={time} query={query} filter={filter} refreshVersion={detailRefresh}
           onClear={() => setDetail(null)} onOpen={onOpenRun} canOpen={canOpenRun} />
       ) : <>{runsView}{runsEmpty}</>}
       {canCreate && editor && options.kind === "ready" ? (
@@ -118,11 +126,12 @@ export function SchedulesPage({ client, onBack, onOpenRun, canOpenRun, canCreate
   );
 }
 
-function ScheduleRunDetail({ load, schedule, time, query, filter, onClear, onOpen, canOpen }: {
+function ScheduleRunDetail({ load, schedule, time, query, filter, refreshVersion, onClear, onOpen, canOpen }: {
   load: NonNullable<ScheduleClient["runsForSchedule"]>; schedule: Schedule; time: TimeContext; query: string; filter: ScheduleFilter;
+  refreshVersion: number;
   onClear: () => void; onOpen: (run: ScheduleRun) => void; canOpen?: (run: ScheduleRun) => boolean;
 }) {
-  const result = useSimpleData(useCallback((signal) => load(schedule, signal), [load, schedule]));
+  const result = useSimpleData(useCallback((signal) => load(schedule, signal), [load, schedule]), refreshVersion);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const items = result.kind === "ready" ? filterRuns(result.data.items, [schedule], query, filter) : NO_RUNS;

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { CalendarClock } from "lucide-react";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { CronRunListResponseSchema, type ScheduleRun } from "@matrix-os/contracts/schedules";
@@ -47,23 +47,34 @@ function BoundSchedules({ binding, host, onBack, supportsRunChat }: {
     return () => signal.removeEventListener("abort", listener);
   }, [signal]);
   const retired = useSyncExternalStore(subscribe, () => signal.aborted, () => false);
+  const occurrence = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    occurrence.current = lifetime;
+    return () => { lifetime.abort(); occurrence.current = null; };
+  }, []);
+  const leave = () => {
+    occurrence.current?.abort();
+    onBack();
+  };
   const canOpenRun = (run: ScheduleRun) => !signal.aborted && run.computer.computerId === computerId
     && Boolean(run.chatId) && supportsRunChat?.(binding) !== false;
   async function openRun(run: ScheduleRun) {
-    if (!run.chatId || !canOpenRun(run)) return;
+    const opening = occurrence.current?.signal;
+    if (!opening || opening.aborted || !run.chatId || !canOpenRun(run)) return;
     if (!run.scheduleId.startsWith("rt_")) {
       try {
-        const { runs } = CronRunListResponseSchema.parse(await gateway.cronRuns(run.scheduleId));
+        const { runs } = CronRunListResponseSchema.parse(await gateway.cronRuns(run.scheduleId, opening));
         if (!runs.some((current) => current.scheduleId === run.scheduleId && current.runId === run.runId && current.chatId === run.chatId)) return;
       } catch (error: unknown) {
-        if (!signal.aborted) console.warn("[schedules] Run unavailable:", error instanceof Error ? error.name : "UnknownError");
+        if (!opening.aborted && !signal.aborted) console.warn("[schedules] Run unavailable:", error instanceof Error ? error.name : "UnknownError");
         return;
       }
     }
-    if (canOpenRun(run)) host.openTab({ kind: "chat", computerId, chatId: run.chatId }, { title: run.scheduleName });
+    if (!opening.aborted && canOpenRun(run)) host.openTab({ kind: "chat", computerId, chatId: run.chatId }, { title: run.scheduleName });
   }
-  if (retired) return <ScheduleStatus message="This computer connection changed. Reconnect to load Schedules." onBack={onBack} />;
-  return <SchedulesPage client={client} canCreate={false} onBack={onBack} canOpenRun={canOpenRun} onOpenRun={(run) => { void openRun(run); }} />;
+  if (retired) return <ScheduleStatus message="This computer connection changed. Reconnect to load Schedules." onBack={leave} />;
+  return <SchedulesPage client={client} canCreate={false} onBack={leave} canOpenRun={canOpenRun} onOpenRun={(run) => { void openRun(run); }} />;
 }
 
 export function registerSchedulesStudio(host: StudioHost, options: SchedulesStudioOptions): () => void {
