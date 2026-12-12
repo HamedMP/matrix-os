@@ -482,6 +482,7 @@ export function createProjectManager(options: {
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
         const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope });
+        const indexed = Boolean(options.folderOwnerDatabase?.());
         const create = (): Promise<Result<{ project: ProjectConfig }> | Failure> => withProjectLock(slug, async () => {
           if (await registry.hasTombstone(slug)) {
             return genericError(409, "slug_conflict", "Project slug already exists");
@@ -493,7 +494,7 @@ export function createProjectManager(options: {
             description,
             slug,
             kind: "folder",
-            ...(options.folderOwnerDatabase && { folderRuntimeSlot: options.folderRuntimeSlot ?? "primary" }),
+            ...(indexed && { folderRuntimeSlot: options.folderRuntimeSlot ?? "primary" }),
             // Persist the fully resolved path: session launches use the stored
             // localPath as cwd/sandbox root without rerunning these checks, so
             // a symlink ancestor repointed at a protected subtree later must
@@ -520,7 +521,7 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
-        return options.folderOwnerDatabase
+        return indexed
           ? folderProjects.registerLegacyFolder({ path: realLocalPath, ownerScope, slug }, create)
           : create();
       }
