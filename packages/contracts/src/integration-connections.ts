@@ -92,6 +92,7 @@ function asHttpsUrl(value: unknown): string | undefined {
 }
 
 export function displayIntegrationName(value: string): string {
+  if (value === "posthog" || value === "posthog_oauth") return "PostHog";
   return value
     .split(/[_-]+/)
     .filter(Boolean)

@@ -20,10 +20,15 @@ export function connectedAccountMethod(account: Pick<ConnectedAccountSource, "se
   return /^apn_[A-Za-z0-9_-]{1,240}$/.test(account.pipedream_account_id) ? "pipedream" : undefined;
 }
 
+export function requiresMatrixReconnect(account: Pick<ConnectedAccountSource, "service" | "pipedream_account_id" | "status">): boolean {
+  return account.service === "posthog" && Boolean(account.pipedream_account_id) && account.status !== "revoked";
+}
+
 /** The list and sync routes share the same display-safe response boundary. */
 export function projectConnectedAccount(account: ConnectedAccountSource) {
   const { id, service, account_label, account_email, scopes, status, connected_at, last_used_at } = account;
   const method = connectedAccountMethod(account);
-  return { id, service, account_label, account_email, scopes, status, connected_at, last_used_at,
+  const actionableStatus = requiresMatrixReconnect(account) ? "reconnect_required" : status;
+  return { id, service, account_label, account_email, scopes, status: actionableStatus, connected_at, last_used_at,
     ...(method ? { connection_method: method } : {}) };
 }

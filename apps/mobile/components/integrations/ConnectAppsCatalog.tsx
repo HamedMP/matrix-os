@@ -27,7 +27,7 @@ export function ConnectAppsCatalog({ available, connected, isPending, isError, c
   const connectedServices = new Set(connectedIds);
   const catalog = groupPostHogMarketplaceEntries(available, connectedIds);
   const catalogSections = buildIntegrationSections(catalog.services, {
-    query, oauthOnly, connectedOnly, connectedIds: oauthOnly ? connectedIds : catalog.connectedIds,
+    query, oauthOnly, connectedOnly, connectedIds: oauthOnly && catalog.postHogApiKey ? connectedIds : catalog.connectedIds,
     postHogApiKey: catalog.postHogApiKey,
   });
   function renderService(service: IntegrationService) {

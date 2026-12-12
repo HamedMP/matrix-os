@@ -4,7 +4,7 @@ import type { ManagedMcpPresetBroker, GranolaPresetRuntime } from "./granola-pre
 
 interface Runtime extends Omit<GranolaPresetRuntime, "callSelectedTool"> {
   getPresetWriteAuthorization?(userId: string, presetId: string): Promise<ManagedWriteAuthorization>;
-  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; projectId?: number; arguments: Record<string, unknown> }): Promise<unknown>;
 }
 export function createManagedOAuthPresetBroker(deps: {
   broker: Runtime;
@@ -27,8 +27,21 @@ export function createManagedOAuthPresetBroker(deps: {
     listConnections: async userId => {
       const rows = await Promise.all(Object.values(MANAGED_INTEGRATIONS).map(async p => {
         const row = await ready(userId, p.id);
+        if (!row) return null;
         const grant = await authorization(userId, p.id);
-        return row ? { id: row.id, service: p.id, account_label: p.name, account_email: null, scopes: [...grant.scopes], status: row.status === "ready" && availableManagedActions(p.id, row.tools, grant).length ? "active" : row.status === "ready" ? "action_required" : row.status, connected_at: row.created_at, last_used_at: null } : null;
+        const status = row.status === "ready"
+          ? (availableManagedActions(p.id, row.tools, grant).length ? "active" : "action_required")
+          : row.status;
+        return {
+          id: row.id,
+          service: p.id,
+          account_label: p.name,
+          account_email: null,
+          scopes: [...grant.scopes],
+          status,
+          connected_at: row.discovered_at ?? row.created_at,
+          last_used_at: null,
+        };
       }));
       return rows.filter((row): row is NonNullable<typeof row> => row !== null);
     },

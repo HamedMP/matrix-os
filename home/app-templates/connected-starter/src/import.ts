@@ -10,7 +10,7 @@ export interface ImportSelection {
 }
 const contextLabels: Record<string, string> = {
   github: "Repository", linear: "Project", slack: "Channel", notion: "Source",
-  google_drive: "Source", google_docs: "Source", jira: "Project", posthog: "Project",
+  google_drive: "Source", google_docs: "Source", jira: "Project", posthog: "Project", posthog_oauth: "Project",
 };
 /** Scope is requested only for selected sources that require it. */
 export function importContextLabel(services: string[]): string | null {

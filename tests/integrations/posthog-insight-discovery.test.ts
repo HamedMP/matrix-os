@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
-import { POSTHOG_ACTIONS } from "../../packages/gateway/src/integrations/missing-managed-actions.js";
+import { MANAGED_INTEGRATIONS } from "../../packages/contracts/src/managed-integrations.js";
 import { describeServiceHandler } from "../../packages/kernel/src/tools/integrations.js";
 
 // Read the example out of the exact tool response an agent receives. A private
@@ -8,8 +8,9 @@ import { describeServiceHandler } from "../../packages/kernel/src/tools/integrat
 describe("PostHog insight discovery", () => {
   it("describes a complete valid nested insight query and all bounds to agents", async () => {
     const app = createIntegrationRoutes({ db: {} as never, pipedream: { getAppInfo: async () => null } as never,
-      webhookSecret: "test-only", resolveUserId: async () => "owner" });
-    const result = await describeServiceHandler({ service: "posthog" }, async () => app.request("/agent-catalog"));
+      webhookSecret: "test-only", resolveUserId: async () => "owner",
+      mcpPresetBroker: { listAvailableActions: async () => ["create_insight"] } as never });
+    const result = await describeServiceHandler({ service: "posthog_oauth" }, async () => app.request("/agent-catalog"));
     const text = result.content[0].text;
     const action = text.split("\n").find(line => line.startsWith("- create_insight "));
     expect(action).toBeDefined();
@@ -17,7 +18,7 @@ describe("PostHog insight discovery", () => {
     const exampleMatch = /Example: (`\{.*?\}`)/.exec(action!);
     expect(exampleMatch, "agent-visible query parameter must contain a JSON example").not.toBeNull();
     const example: unknown = JSON.parse(exampleMatch![1].slice(1, -1));
-    expect(POSTHOG_ACTIONS.create_insight.paramsSchema!.safeParse({ region: "eu", projectId: 1, name: "Page views", query: example }).success).toBe(true);
+    expect(MANAGED_INTEGRATIONS.posthog_oauth!.actions.create_insight.schema.safeParse({ projectId: 1, name: "Page views", query: example }).success).toBe(true);
     expect(action).toContain("InsightVizNode");
     expect(action).toContain("TrendsQuery");
     expect(action).toContain("EventsNode");

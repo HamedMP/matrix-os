@@ -47,6 +47,17 @@ describe("managed MCP final write grant enforcement", () => {
     await expect(f.broker.callManagedPresetTool(f.input)).rejects.toMatchObject({ code: "forbidden" });
     expect(f.remote).not.toHaveBeenCalled();
   });
+  it("requires a project pin and preserves the direct provider origin and tool allowlist", async () => {
+    const f = fixture("posthog_oauth", "insight-create");
+    await expect(f.broker.callManagedPresetTool(f.input)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(f.broker.callManagedPresetTool({ ...f.input, projectId: 0 })).rejects.toMatchObject({ code: "forbidden" });
+    expect(f.remote).not.toHaveBeenCalled();
+    await f.broker.callManagedPresetTool({ ...f.input, projectId: 23 });
+    const url = new URL(f.remote.mock.calls[0][0].url);
+    expect(url.origin).toBe("https://mcp.posthog.com");
+    expect(url.searchParams.get("project_id")).toBe("23");
+    expect(url.searchParams.get("tools")).toBe(new URL(f.row.url).searchParams.get("tools"));
+  });
   it("distinguishes shared Loops GET from POST independently of caller risk", async () => {
     const f = fixture("loops", "execute", { accessToken: "token", grantedScopes: ["mcp"] });
     await expect(f.broker.callManagedPresetTool({ ...f.input, arguments: { method: "GET", path: "/v1/lists" } })).resolves.toEqual({ ok: true });

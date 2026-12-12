@@ -553,6 +553,15 @@ export function buildBridgeScript(
 	        .then(function(r) { return r.json(); })
 	        .then(function(d) {
           if (!Array.isArray(d) || d.length > 2000) throw new Error("Connection inventory unavailable");
+          // Older installed Analytics definitions use the original service ID.
+          if (${inventoryIdentity === "analytics"}) {
+            var activePostHog = d.find(function(row) {
+              return row && row.service === "posthog_oauth" && row.status === "active";
+            });
+            if (activePostHog && d.length < 2000) {
+              return d.concat(Object.assign({}, activePostHog, { service: "posthog" }));
+            }
+          }
           return d;
         });
       }

@@ -57,7 +57,15 @@ function argumentsFor(serviceId: string, action: ManagedAction, input: Record<st
   }
   const body: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(input)) {
-    if (value === undefined) continue;
+    if (value === undefined || (action.pinProject && field === "projectId")) continue;
+    if (action.flattenQuery && field === "query" && object(value)) {
+      for (const [key, entry] of Object.entries(value)) {
+        if (entry === undefined || (key === "kind" && !Object.hasOwn(context.props, key))) continue;
+        if (!propertyAccepts(context, key, entry)) throw new Error("Integration tool parameters unavailable");
+        args[key] = entry;
+      }
+      continue;
+    }
     if (action.bodyFields?.includes(field)) { body[field] = value; continue; }
     const mapped = mappedValue(serviceId, field, value);
     const key = aliases(serviceId, action, field).find(key => propertyAccepts(context, key, mapped));
@@ -76,7 +84,8 @@ function witness(serviceId: string, action: ManagedAction, context: ToolSchema):
     param.type === "number" ? 1 : field === "email" ? "matrix-read@example.test" : "campaign1"]));
   Object.assign(input, action.witness);
   for (const [field, param] of Object.entries(action.params)) {
-    if (action.bodyFields?.includes(field)) continue;
+    if (action.bodyFields?.includes(field) || (action.pinProject && field === "projectId")
+      || (action.flattenQuery && field === "query")) continue;
     const keys = aliases(serviceId, action, field);
     if (!keys.some(key => Object.hasOwn(context.props, key))) {
       if (param.required) throw new Error("Integration tool parameters unavailable");
@@ -146,5 +155,6 @@ export function planManagedOAuthAction(serviceId: string, actionId: string, para
   const input = action.schema.parse(params ?? {});
   const selected = select(serviceId, action, tools, input, undefined, authorization);
   if (!selected) throw new Error("Integration tool parameters unavailable");
-  return { toolName: selected.context.tool.name, arguments: selected.arguments };
+  return { toolName: selected.context.tool.name, arguments: selected.arguments,
+    ...(action.pinProject && typeof input.projectId === "number" ? { projectId: input.projectId } : {}) };
 }

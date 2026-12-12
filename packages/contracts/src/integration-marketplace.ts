@@ -101,13 +101,13 @@ export function groupPostHogMarketplaceEntries<T extends IntegrationCatalogItem>
   services: readonly T[],
   connectedIds: readonly string[],
 ) {
-  const apiKey = services.some(service => service.id === POSTHOG_OAUTH_SERVICE_ID)
-    ? services.find(service => service.id === "posthog")
-    : undefined;
-  if (!apiKey) return { services, connectedIds, postHogApiKey: undefined };
+  if (!services.some(service => service.id === POSTHOG_OAUTH_SERVICE_ID)) {
+    return { services, connectedIds, postHogApiKey: undefined };
+  }
+  const apiKey = services.find(service => service.id === "posthog");
   return {
-    services: services.filter(service => service.id !== apiKey.id),
-    connectedIds: connectedIds.map(id => id === apiKey.id ? POSTHOG_OAUTH_SERVICE_ID : id),
+    services: apiKey ? services.filter(service => service.id !== apiKey.id) : services,
+    connectedIds: connectedIds.map(id => id === "posthog" ? POSTHOG_OAUTH_SERVICE_ID : id),
     postHogApiKey: apiKey,
   };
 }

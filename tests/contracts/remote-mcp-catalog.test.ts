@@ -27,7 +27,7 @@ describe("remote MCP catalog", () => {
     `], { cwd: new URL("../../packages/gateway/", import.meta.url), encoding: "utf8", stdio: "pipe", timeout: 10_000 });
     expect(JSON.parse(output)).toEqual([
       ["project:read", "organization:read", "insight:read"],
-      ["project:read", "organization:read", "insight:read"],
+      ["project:read", "organization:read", "insight:read", "query:read"],
     ]);
   });
 
