@@ -125,6 +125,7 @@ export interface StudioV2Module {
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+  { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

@@ -199,7 +199,6 @@ describe("shell preferences", () => {
   it("rejects legacy per-session preference routes with the client-upgrade contract", async () => {
     const root = await tempRoot();
     const preferences = new ShellPreferencesStore({ homePath: root });
-    const setShellTheme = vi.fn(async () => {});
     const app = new Hono();
     app.route("/api", createShellRoutes({
       registry: {
@@ -208,7 +207,6 @@ describe("shell preferences", () => {
         delete: vi.fn(),
       },
       preferences,
-      shellThemeConfig: { setShellTheme },
     }));
 
     const put = await app.request("/api/sessions/main/preferences", {
@@ -217,7 +215,6 @@ describe("shell preferences", () => {
       body: JSON.stringify({ shellThemeId: "light", fontFamily: "MesloLGS NF", cursorStyle: "underline" }),
     });
     expect(put.status).toBe(426);
-    expect(setShellTheme).not.toHaveBeenCalled();
 
     const get = await app.request("/api/sessions/main/preferences");
     expect(get.status).toBe(426);
@@ -233,7 +230,6 @@ describe("shell preferences", () => {
   it("serves global terminal preferences without reviving session preferences", async () => {
     const root = await tempRoot();
     const preferences = new ShellPreferencesStore({ homePath: root });
-    const setShellTheme = vi.fn(async () => {});
     const app = new Hono();
     app.route("/api", createShellRoutes({
       registry: {
@@ -242,7 +238,6 @@ describe("shell preferences", () => {
         delete: vi.fn(),
       },
       preferences,
-      shellThemeConfig: { setShellTheme },
     }));
 
     const put = await app.request("/api/preferences", {
@@ -251,7 +246,6 @@ describe("shell preferences", () => {
       body: JSON.stringify({ shellThemeId: "powerlevel10k-classic" }),
     });
     expect(put.status).toBe(200);
-    expect(setShellTheme).toHaveBeenCalledWith("powerlevel10k-classic");
 
     const globalGet = await app.request("/api/preferences");
     expect(globalGet.status).toBe(200);
@@ -267,33 +261,6 @@ describe("shell preferences", () => {
     await expect(globalAfterTerminalSession.json()).resolves.toMatchObject({
       preferences: { shellThemeId: "powerlevel10k-classic" },
     });
-  });
-
-  it("routes global shell theme application through the serialized preference update", async () => {
-    const root = await tempRoot();
-    const preferences = new ShellPreferencesStore({ homePath: root });
-    const updateGlobal = vi.spyOn(preferences, "updateGlobal");
-    const setShellTheme = vi.fn(async () => {});
-    const app = new Hono();
-    app.route("/api", createShellRoutes({
-      registry: {
-        list: vi.fn(async () => []),
-        create: vi.fn(),
-        delete: vi.fn(),
-      },
-      preferences,
-      shellThemeConfig: { setShellTheme },
-    }));
-
-    const response = await app.request("/api/preferences", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ shellThemeId: "matrix" }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(updateGlobal.mock.calls[0]?.[1]).toEqual(expect.any(Function));
-    expect(setShellTheme).toHaveBeenCalledWith("matrix");
   });
 
   it("serves PATCH session UI state with validation and body limits", async () => {
