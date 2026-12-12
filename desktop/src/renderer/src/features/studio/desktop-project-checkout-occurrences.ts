@@ -22,9 +22,17 @@ interface CheckoutOccurrence {
 const MAX_PROJECT_OCCURRENCES = 24;
 
 // Occurrences live only on the current Studio mount and are never restored from tab history.
-export function useDesktopProjectCheckoutOccurrences(visibleTabs: readonly { id: string }[]) {
+export function useDesktopProjectCheckoutOccurrences(visibleTabs: readonly { id: string }[], activeTabId: string | null) {
   const live = useRef(new Map<string, CheckoutOccurrence>());
+  const activeView = useRef<{ id: string; signal: AbortSignal } | null>(null);
   const [snapshot, setSnapshot] = useState<ReadonlyMap<string, CheckoutOccurrence>>(() => new Map());
+
+  useLayoutEffect(() => {
+    if (!activeTabId) return;
+    const lifetime = new AbortController();
+    activeView.current = { id: activeTabId, signal: lifetime.signal };
+    return () => { lifetime.abort(); activeView.current = null; };
+  }, [activeTabId]);
 
   const retire = useCallback((tabId: string) => {
     const previous = live.current.get(tabId);
@@ -63,7 +71,9 @@ export function useDesktopProjectCheckoutOccurrences(visibleTabs: readonly { id:
     const value: StudioProjectCheckoutOccurrence = {
       checkout: { projectId, computerId, checkoutId }, signal,
       ...(launchTerminal ? { async startTerminal(checkout, observer) {
-        const action = AbortSignal.any([signal, observer]);
+        const view = activeView.current;
+        if (view?.id !== tabId) return;
+        const action = AbortSignal.any([signal, observer, view.signal]);
         if (action.aborted || !isActive() || pending) return;
         if (checkout.projectId !== projectId || checkout.computerId !== computerId || checkout.checkoutId !== checkoutId
           || checkout.path !== path || checkout.runtimeProjectId !== runtimeProjectId) throw new StudioProjectCheckoutError("wrong_target");

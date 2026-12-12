@@ -625,7 +625,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
     && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const { checkoutForTab, remember: rememberCheckout } = useDesktopProjectCheckoutOccurrences(visibleTabs);
+  const { checkoutForTab, remember: rememberCheckout } = useDesktopProjectCheckoutOccurrences(visibleTabs, activeTabId);
   const openNativeProject = useCallback(({ projectId, title, computerId, accepted }: DesktopProjectOpen) => {
     const ref = studioProjectPageRef(projectId, computerId);
     if (!ref) return false;
