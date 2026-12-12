@@ -62,6 +62,38 @@ describe("Electron Studio tab host", () => {
     expect(screen.getByText("brain __brain__ active")).toBeInTheDocument();
   });
 
+  describe("canonical routine Chat", () => {
+    const runtimeSlot = "owned-laptop";
+    const api = createApiClient({ baseUrl: "https://example.test", getRuntimeSlot: () => runtimeSlot, fetchFn: vi.fn() });
+    const ref = { kind: "chat" as const, computerId: `computer:${runtimeSlot}`, chatId: "chat_routine_run" };
+
+    beforeEach(() => {
+      useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot, api });
+    });
+
+    afterEach(() => {
+      useConnection.setState(useConnection.getInitialState());
+    });
+
+    it("opens a matching run in the existing canonical Chat tab", () => {
+      useTabs.getState().openTab({ kind: "chat", title: "Chat", chatView: "draft" });
+      const previousTabId = useTabs.getState().activeTabId;
+      studioHost.host.openTab(ref, { title: "Daily routine" });
+      expect(useTabs.getState().tabs).toEqual([
+        expect.objectContaining({ id: previousTabId, kind: "work", workRoute: "chat", chatId: ref.chatId,
+          chatView: "conversation", chatTitle: "Daily routine" }),
+      ]);
+      expect(useTabs.getState().activeTabId).toBe(previousTabId);
+    });
+
+    it("ignores another runtime or a signed-in runtime without a connected client", () => {
+      studioHost.host.openTab({ ...ref, computerId: "computer:primary" });
+      useConnection.setState({ api: null });
+      studioHost.host.openTab(ref);
+      expect(useTabs.getState().tabs).toEqual([]);
+    });
+  });
+
   // Fault: each pane subscribed to PostHog itself; with several tabs the oldest lost its subscription and
   // kept showing after the flag went off (Greptile #4103). Panes now read one shared gate.
   it("every mounted pane follows the shared gate when the flag turns off", () => {
