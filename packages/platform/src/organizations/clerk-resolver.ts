@@ -17,6 +17,15 @@ const MAX_ACTOR_ORGANIZATIONS = 100;
 const MAX_MEMBERS = 2_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const InvitationIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
+const MembershipIdSchema = z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/);
+
+/** A Clerk response that was not OK. Carries only the status, so a caller can tell a final refusal from an outage. */
+export class ClerkUpstreamError extends Error {
+  constructor(readonly status: number) {
+    super(`Clerk upstream responded ${status}`);
+    this.name = "ClerkUpstreamError";
+  }
+}
 
 const ClerkOrganizationSchema = z.object({
   id: ClerkOrganizationIdSchema,
@@ -175,6 +184,80 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     return { invitationId: body.id };
   }
 
+  /**
+   * Adds a member directly (link invites, spec 2789 R-17). An existing membership is success, and
+   * `created` is true only when this call made it, so a caller undoes nothing it did not create.
+   * `membershipId` is Clerk's id of that one membership: a later one for the same person differs.
+   */
+  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ created: boolean; membershipId: string }> {
+    const id = ClerkOrganizationIdSchema.parse(organizationId);
+    const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ user_id: ClerkActorIdSchema.parse(actorId), role: OrganizationManagementRoleSchema.parse(role) }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+    });
+    if (response.ok) {
+      const body = z.object({ id: MembershipIdSchema }).loose().parse(JSON.parse(await readBounded(response, MAX_RESPONSE_BYTES)));
+      return { created: true, membershipId: body.id };
+    }
+    await response.body?.cancel();
+    // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
+    // any other 422 is a failure the caller retries.
+    const existing = response.status === 422 ? await this.getMembership(id, actorId) : null;
+    if (existing) return { created: false, membershipId: existing.membershipId };
+    throw new Error(`Clerk upstream responded ${response.status}`);
+  }
+
+  /** Undoes `createMembership`. A membership that is already gone (404) is success. */
+  async removeMembership(organizationId: string, actorId: string): Promise<void> {
+    const id = ClerkOrganizationIdSchema.parse(organizationId);
+    const actor = ClerkActorIdSchema.parse(actorId);
+    const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships/${encodeURIComponent(actor)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+    });
+    await response.body?.cancel();
+    if (!response.ok && response.status !== 404) throw new Error(`Clerk upstream responded ${response.status}`);
+  }
+
+  /**
+   * One person's membership, its Clerk id and when Clerk created it; null when they have none.
+   * `createdAt` is null when Clerk sent no creation time, so a caller that needs it treats it as unknown.
+   */
+  async getMembership(organizationId: string, actorId: string): Promise<{ membershipId: string; createdAt: Date | null } | null> {
+    const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(ClerkOrganizationIdSchema.parse(organizationId))}/memberships`);
+    url.searchParams.set("user_id", ClerkActorIdSchema.parse(actorId));
+    url.searchParams.set("limit", "1");
+    const page = z.object({
+      data: z.array(z.object({
+        id: MembershipIdSchema,
+        created_at: z.number().int().nonnegative().optional(),
+        public_user_data: z.object({ user_id: z.string().max(128) }).loose(),
+      }).loose()).max(10),
+    }).loose().parse(await this.getJson(url.toString()));
+    const entry = page.data.find((candidate) => candidate.public_user_data.user_id === actorId);
+    if (!entry) return null;
+    return { membershipId: entry.id, createdAt: entry.created_at === undefined ? null : new Date(entry.created_at) };
+  }
+
+  /** Lower-cased verified email addresses of a user (email invites must match one). */
+  async listVerifiedEmails(actorId: string): Promise<string[]> {
+    const body = await this.getJson(`${CLERK_API_BASE}/users/${encodeURIComponent(ClerkActorIdSchema.parse(actorId))}`);
+    const parsed = z.object({
+      email_addresses: z.array(z.object({
+        email_address: z.string().max(320),
+        verification: z.object({ status: z.string().max(64) }).loose().nullable().optional(),
+      }).loose()).max(100),
+    }).loose().parse(body);
+    return parsed.email_addresses
+      .filter((entry) => entry.verification?.status === "verified")
+      .map((entry) => entry.email_address.trim().toLowerCase());
+  }
+
   async resendInvitation(organizationId: string, invitationId: string): Promise<void> {
     const invitation = (await this.listPendingInvitations(organizationId))
       .find((candidate) => candidate.invitationId === InvitationIdSchema.parse(invitationId));
@@ -228,7 +311,7 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error(`Clerk upstream responded ${response.status}`);
+      throw new ClerkUpstreamError(response.status);
     }
     await response.body?.cancel();
   }

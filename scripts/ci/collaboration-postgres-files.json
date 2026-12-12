@@ -104,5 +104,6 @@
   "tests/platform/slack-delivery-recovery.test.ts",
   "tests/platform/slack-mention-summary.test.ts",
   "tests/platform/slack-repository.test.ts",
+  "tests/platform/team/invites-postgres.test.ts",
   "tests/ui/project-sharing-owner-generation-postgres.test.tsx"
 ]

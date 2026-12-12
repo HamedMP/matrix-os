@@ -62,6 +62,40 @@ export interface OrganizationInviteRedemptionsTable {
   decided_by: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+  /** Bumped on every state change; an admin decision applies only at the revision it read. */
+  revision: Generated<number>;
+  /**
+   * When this join first claimed a Clerk attempt, and whether the projection already showed the
+   * person as an active member then. Written by the first claim only; later claims keep them.
+   * They decide whether a membership of unknown origin may be removed after the join fails.
+   */
+  first_claimed_at: NullableTimestamp;
+  member_at_first_claim: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
+  /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
+
+/** Clerk work that must still happen after a Matrix change committed (retried until done). */
+export interface OrganizationClerkCleanupsTable {
+  cleanup_id: Generated<string>;
+  organization_id: string;
+  kind: ClerkCleanupKind;
+  /** The Clerk invitation id, or the actor whose membership is removed. */
+  target_id: string;
+  /**
+   * `remove_membership` only. The removal is fenced to one Clerk membership: `membership_id` when
+   * the join learned it, otherwise the membership Clerk created at or after `created_since` (a
+   * join's first claim), whose id is then stored here. Any other membership is left alone.
+   */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
+  created_since: NullableTimestamp;
+  /** `failed`: Clerk never confirmed it (gave up, or refused for good). The row stays as that record. */
+  state: Generated<"pending" | "failed">;
+  attempts: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 export interface OrganizationSettingsTable {
@@ -82,8 +116,29 @@ export interface OrganizationAuditTable {
   created_at: Generated<Date>;
 }
 
+export type AccessRequestKind = "app_access" | "new_invite";
+export type AccessRequestState = "pending" | "approved" | "denied" | "expired";
+
+export interface OrganizationAccessRequestsTable {
+  request_id: string;
+  organization_id: string;
+  kind: AccessRequestKind;
+  subject_ref: string;
+  requester_actor_id: string | null;
+  requester_email: string | null;
+  requested_level: string | null;
+  message: string | null;
+  state: AccessRequestState;
+  expires_at: Timestamp;
+  decided_by: string | null;
+  created_at: Timestamp;
+  revision: Generated<number>;
+}
+
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
+  organization_access_requests: OrganizationAccessRequestsTable;
   organization_audit: OrganizationAuditTable;
+  organization_clerk_cleanups: OrganizationClerkCleanupsTable;
   organization_groups: OrganizationGroupsTable;
   organization_group_members: OrganizationGroupMembersTable;
   organization_invites: OrganizationInvitesTable;
@@ -92,8 +147,9 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: "ws11-team-org-a2-groups-invites-audit-v1",
+  // 4 and 6 were taken by the access-request layer above this one.
+  generation: 7,
+  fingerprint: "ws11-team-org-a3-membership-identity-v7",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -176,6 +232,35 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       PRIMARY KEY (invite_id, actor_id)
     )
   `.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1
+    CHECK (revision > 0)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_clerk_cleanups (
+      cleanup_id BIGSERIAL PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      kind TEXT NOT NULL CHECK (kind IN ('revoke_invitation', 'remove_membership')),
+      target_id TEXT NOT NULL CHECK (char_length(target_id) BETWEEN 1 AND 128),
+      state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'failed')),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS first_claimed_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS member_at_first_claim BOOLEAN`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS created_since TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
+      ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_clerk_cleanups_due
+      ON organization_clerk_cleanups(updated_at) WHERE state = 'pending'
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_audit (
       entry_id BIGSERIAL PRIMARY KEY,
@@ -189,6 +274,36 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_org_created ON organization_audit(organization_id, created_at DESC)`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_access_requests (
+      request_id UUID PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      kind TEXT NOT NULL CHECK (kind IN ('app_access', 'new_invite')),
+      subject_ref TEXT NOT NULL CHECK (char_length(subject_ref) BETWEEN 1 AND 256),
+      requester_actor_id TEXT CHECK (requester_actor_id IS NULL OR char_length(requester_actor_id) BETWEEN 1 AND 128),
+      requester_email TEXT CHECK (requester_email IS NULL OR char_length(requester_email) BETWEEN 3 AND 320),
+      requested_level TEXT CHECK (requested_level IS NULL OR requested_level IN ('view', 'use', 'edit', 'own')),
+      message TEXT CHECK (message IS NULL OR char_length(message) <= 280),
+      state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'denied', 'expired')),
+      expires_at TIMESTAMPTZ NOT NULL,
+      decided_by TEXT CHECK (decided_by IS NULL OR char_length(decided_by) BETWEEN 1 AND 128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      CHECK (requester_actor_id IS NOT NULL OR requester_email IS NOT NULL)
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_access_requests_pending
+      ON organization_access_requests(kind, subject_ref, coalesce(requester_actor_id, requester_email)) WHERE state = 'pending'
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_access_requests_email_created
+      ON organization_access_requests(requester_email, created_at)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_access_requests_subject_created
+      ON organization_access_requests(subject_ref, created_at)
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_settings (
       organization_id TEXT PRIMARY KEY CHECK (char_length(organization_id) BETWEEN 1 AND 128),
