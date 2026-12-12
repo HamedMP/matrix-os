@@ -54,6 +54,8 @@
     "./date-picker": "./src/date-picker/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts",
     "./computers": "./src/computers/computer-binding.ts",
+    "./schedules": "./src/schedules/index.ts",
+    "./schedules.css": "./src/schedules/schedules.css",
     "./studio": "./src/studio/index.ts",
     "./studio/model": "./src/studio/model/index.ts",
     "./studio.css": "./src/studio/studio.css"
