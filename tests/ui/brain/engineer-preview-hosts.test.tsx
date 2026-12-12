@@ -2,16 +2,24 @@
 import React, { Suspense } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBinding } from "@matrix-os/ui/computers";
 import { railItems, sidebarPanes, studioCommands, tabSurfaces, visibleEntries, type TabSurfaceProps } from "@matrix-os/ui/studio";
 import { registerBrainStudio as registerWeb } from "../../../shell/src/components/brain/brain-registrations";
 import { registerBrainStudio as registerElectron } from "../../../desktop/src/renderer/src/features/brain/brain-registrations";
 import { createApiClient } from "../../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../../desktop/src/renderer/src/stores/connection";
+import { useTabs } from "../../../desktop/src/renderer/src/stores/tabs";
+import { useWindowManager } from "../../../shell/src/hooks/useWindowManager";
+import { WebBrainComputerContext } from "../../../shell/src/components/brain/web-brain-computer-context";
 import { createBrainHarness, OWNER, type BrainHarness } from "../../gateway/brain/brain-test-support.js";
 
 vi.mock("next/dynamic", async () => ({ default: (await import("react")).lazy }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://ambient.invalid" }));
+const webFactory = vi.hoisted(() => ({ bind: vi.fn() }));
+vi.mock("../../../shell/src/components/settings/sections/WebComputerBindingProvider", async (load) => ({
+  ...await load<object>(),
+  useWebHostedComputerBindingFactory: () => webFactory.bind,
+}));
 vi.mock("../../../packages/ui/src/brain/capture-queue.js", async (load) => {
   const queue = await load<typeof import("../../../packages/ui/src/brain/capture-queue.js")>();
   const storage = new Map<string, ReturnType<typeof queue.memoryCaptureStorage>>();
@@ -159,9 +167,38 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
   const unregister = registerElectron({ openTab: vi.fn(), openSettings: vi.fn() });
   const Surface = tabSurfaces.get("builtin:__brain__")!.component;
   const draft = "# Unsaved laptop edit\n\nKeep this text.";
+  const tabRef = { kind: "builtin", computerId: "local", path: "__brain__" } as const;
+  const reopenBrain = () => useTabs.setState({ tabs: [{ id: "brain", kind: "studio", title: "Brain", studioRef: tabRef, closable: true }], activeTabId: "brain" });
+  const previousTabs = useTabs.getState();
+  const previousConnection = useConnection.getState();
+  const previousOperator = window.operator;
+  let slot: string = target.runtimeSlot;
+  let generation = 1;
+  window.operator = {
+    invoke: vi.fn(async (channel: string, input: unknown) => {
+      if (channel === "runtime:select") {
+        slot = (input as { slot: string }).slot;
+        generation++;
+        if (slot === primary.runtimeSlot) {
+          laptop.abort();
+          store.set(bind(primary, other, ambient, generation));
+        } else {
+          other.abort();
+          store.set(bind(target, restored, selected, generation));
+        }
+      }
+      return { signedIn: true, userId: OWNER, handle: "qa-owner", platformHost: "https://platform.invalid", runtimeSlot: slot, authGeneration: generation };
+    }),
+    on: () => () => undefined,
+  };
+  function ElectronBrainTab() {
+    const active = useTabs((state) => state.activeTabId);
+    return active ? <Surface active tabId={active} tabRef={tabRef} /> : null;
+  }
   try {
+    reopenBrain();
     render(<ComputerBindingContext.Provider value={store}>
-      <Suspense fallback={<div>Loading Brain</div>}><Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: "local", path: "__brain__" }} /></Suspense>
+      <Suspense fallback={<div>Loading Brain</div>}><ElectronBrainTab /></Suspense>
     </ComputerBindingContext.Provider>);
     const vault = within(await screen.findByRole("tree", { name: "Vault" }));
     fireEvent.click(await vault.findByRole("treeitem", { name: /^Inbox/ }));
@@ -175,21 +212,30 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
       expect(putStarted).toHaveBeenCalledOnce();
     }
 
-    await act(async () => { laptop.abort(); store.set(bind(primary, other, ambient, 2)); });
+    await act(async () => { await useConnection.getState().selectRuntime(primary.runtimeSlot); });
+    expect(useTabs.getState().tabs).toEqual([]);
+    act(reopenBrain);
     await screen.findByRole("tree", { name: "Vault" });
     expect(screen.queryByText("Unsaved laptop edit")).toBeNull();
-    await act(async () => { other.abort(); store.set(bind(target, restored, selected, 3)); });
+    await act(async () => { await useConnection.getState().selectRuntime(target.runtimeSlot); });
+    expect(useTabs.getState().tabs).toEqual([]);
+    act(reopenBrain);
     const heading = await screen.findByRole("heading", { name: "Unsaved laptop edit" });
+    const notePanel = within(screen.getByRole("region", { name: "Preview" }));
     expect(heading.closest(".ph-no-capture")).toBeTruthy();
     expect(screen.getByText("Unsaved edit recovered")).toBeTruthy();
     expect(await (await ambient.request(`/notes?path=${encodeURIComponent(path)}`)).json()).toMatchObject({ content: mainText });
     fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
     await waitFor(async () => expect(await (await selected.request(`/notes?path=${encodeURIComponent(path)}`)).json()).toMatchObject({ content: draft }));
+    await notePanel.findByText(/^Edited /);
   } finally {
     await act(async () => { laptop.abort(); other.abort(); restored.abort(); cleanup(); });
     unregister();
+    window.operator = previousOperator;
+    useTabs.setState(previousTabs);
+    useConnection.setState(previousConnection);
     const saved = await (await selected.request(`/notes?path=${encodeURIComponent(path)}`)).json();
-    await selected.request("/notes", { method: "PUT", body: JSON.stringify({ path, content: laptopText, baseEtag: saved.etag }) });
+    expect((await selected.request("/notes", { method: "PUT", body: JSON.stringify({ path, content: laptopText, baseEtag: saved.etag }) })).status).toBe(200);
   }
 });
 
@@ -236,5 +282,57 @@ it("replays an offline capture only into the vault that queued it", async () => 
     restored.abort();
     cleanup();
     unregister();
+  }
+});
+
+it("offers app opening only for search results on the Web document computer", async () => {
+  const documentLifetime = new AbortController();
+  const bind = (identity: typeof primary | typeof target, signal: AbortSignal, harness: BrainHarness): ComputerBinding => ({
+    kind: "hosted", computerId: `computer:${identity.runtimeSlot}`, target: identity, signal, generation: 1,
+    request: createBindingRequest({ target: identity, signal, transport: (url, init) => {
+      if (url.startsWith("/api/brain/search?")) {
+        return Promise.resolve(Response.json({
+          query: "passport", durationMs: 1, searched: { app: 1 }, unavailable: [],
+          groups: [{ type: "app", total: 1, results: [{ id: "passport", type: "app", title: `Passport on ${identity.runtimeSlot}`,
+            path: null, appSlug: "notes", snippet: { text: "Passport record", highlights: [] }, occurredAt: "2026-12-08T01:00:00.000Z",
+            source: { kind: "app", label: "Notes", computerName: identity.runtimeSlot } }] }],
+        }));
+      }
+      return through(harness, url, init);
+    } }),
+  });
+  const main = createComputerBindingStore({ status: "bound", binding: bind(primary, documentLifetime.signal, ambient) });
+  webFactory.bind.mockImplementation(async (slot: string, signal: AbortSignal) => slot === target.runtimeSlot ? bind(target, signal, selected) : null);
+  const unregister = registerWeb({ openTab: vi.fn(), openSettings: vi.fn() });
+  const Surface = tabSurfaces.get("builtin:__brain__")!.component;
+  const previous = useWindowManager.getState();
+  const openWindow = vi.fn();
+  useWindowManager.setState({ openWindow });
+  const withinScope = (computerId?: string) => <ComputerBindingContext.Provider value={main}>
+    <WebBrainComputerContext.Provider value={computerId}>
+      <Suspense fallback={<div>Loading Brain</div>}><Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: "local", path: "__brain__" }} /></Suspense>
+    </WebBrainComputerContext.Provider>
+  </ComputerBindingContext.Provider>;
+  async function searchSameSlug(slot: string) {
+    fireEvent.click(await screen.findByRole("button", { name: /^Search/ }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Search your brain" }), { target: { value: "passport" } });
+    await screen.findAllByText(`Passport on ${slot}`);
+  }
+  try {
+    const view = render(withinScope(`computer:${target.runtimeSlot}`));
+    await searchSameSlug(target.runtimeSlot);
+    const remoteAppAction = screen.queryByRole("button", { name: "Open in Notes" });
+    if (remoteAppAction) fireEvent.click(remoteAppAction);
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(remoteAppAction).toBeNull();
+    view.rerender(withinScope());
+    await searchSameSlug(primary.runtimeSlot);
+    fireEvent.click(screen.getByRole("button", { name: "Open in Notes" }));
+    expect(openWindow).toHaveBeenCalledExactlyOnceWith("Notes", "apps/notes/index.html", 0);
+  } finally {
+    await act(async () => { documentLifetime.abort(); cleanup(); });
+    unregister();
+    webFactory.bind.mockReset();
+    useWindowManager.setState(previous);
   }
 });

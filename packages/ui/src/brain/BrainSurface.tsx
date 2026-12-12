@@ -37,7 +37,7 @@ export interface BrainSurfaceProps {
   computerName: string;
   /** Where unsent captures wait; IndexedDB by default. */
   captureStorage?: CaptureQueueStorage;
-  /** Retains an unsaved edit while the Studio tab rebinds to its vault. */
+  /** Retains an unsaved edit while the Studio vault binding is unavailable. */
   draftRecovery?: { load(): BrainPendingDraft | undefined; save(draft: BrainPendingDraft | undefined): void };
   /** Opens an app that holds a search result (host-specific: a window on Web, a tab on Electron). */
   onOpenApp?: (slug: string, title: string) => void;
@@ -55,13 +55,20 @@ const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" 
 export function BrainSurface({ client, draftRecovery, ...view }: BrainSurfaceProps) {
   const [store, setStore] = useState<BrainStore | null>(null);
   useEffect(() => {
-    const next = new BrainStore(client, { pendingDraft: draftRecovery?.load() });
+    const pendingDraft = draftRecovery?.load();
+    if (pendingDraft) draftRecovery?.save(undefined);
+    const next = new BrainStore(client, { pendingDraft });
     setStore(next);
     void next.start();
     return () => {
-      const { dirty, note, draft, conflict } = next.getState();
+      const { dirty, note, draft, conflict, save } = next.getState();
       const pending = dirty && note ? { note, draft, conflict } : undefined;
       draftRecovery?.save(pending);
+      if (pendingDraft && pending && save === "error" && pending.draft === pendingDraft.draft) {
+        // A remount must leave recovered text for the owner's Retry save action.
+        next.dispose();
+        return;
+      }
       void next.flush().finally(() => {
         next.dispose();
         if (!next.getState().dirty && draftRecovery?.load() === pending) draftRecovery?.save(undefined);
