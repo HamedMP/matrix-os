@@ -8,6 +8,9 @@ import { registerStudioBuiltins, registerStudioCommand, studioHost } from "@matr
 import { Rabbit } from "lucide-react";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 import { NEW_RABBIT_FLAG, openDesktopNewRabbit } from "./studio/new-rabbit";
+import { registerBrainStudio } from "./brain/brain-registrations";
+import { registerNativeTabPathAdapter } from "./desktop-shell/native-os-view-persistence";
+import { studioNativeTabPathAdapter } from "./studio/studio-native-path-adapter";
 
 import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio";
 
@@ -18,5 +21,6 @@ registerStudioCommand({ id: "rabbits.new", title: "New rabbit", group: "Rabbits"
   flag: NEW_RABBIT_FLAG, keywords: ["create", "agent"], run: openDesktopNewRabbit });
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
-// registerBrainStudio(host);
+registerBrainStudio(host);
+registerNativeTabPathAdapter(studioNativeTabPathAdapter);
 registerSchedulesDesktopStudio(host);
