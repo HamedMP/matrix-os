@@ -21,6 +21,8 @@
 @import "@matrix-os/ui/styles.css";
 @import "@matrix-os/ui/chat-composer.css";
 @import "@matrix-os/ui/onboarding-widget.css";
+@import "@matrix-os/ui/matrix-agent.css";
+@import "@matrix-os/ui/voice-settings.css";
 @import "@matrix-os/ui/get-started.css";
 @import "@matrix-os/ui/onboarding-support-dock.css";
 @import "@matrix-os/ui/chat-import.css";
