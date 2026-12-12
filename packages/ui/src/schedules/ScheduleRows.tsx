@@ -93,7 +93,7 @@ function runDuration(run: ScheduleRun, time: TimeContext): string {
 }
 
 /** Figma 3e.4 row: status, schedule, started, duration, computer, summary, Open / Open logs. */
-export function RunRow({ run, time, onOpen }: { run: ScheduleRun; time: TimeContext; onOpen: (run: ScheduleRun) => void }) {
+export function RunRow({ run, time, onOpen }: { run: ScheduleRun; time: TimeContext; onOpen?: (run: ScheduleRun) => void }) {
   const when = whenLabel(run.startedAt, time.now(), time.timeZone);
   return (
     <tr className="sch-run" aria-label={`${run.scheduleName} ${when}`}>
@@ -104,7 +104,7 @@ export function RunRow({ run, time, onOpen }: { run: ScheduleRun; time: TimeCont
       <td className="sch-run-computer"><Computer computer={run.computer} /></td>
       <td className="sch-run-summary" data-tone={run.status === "failed" ? "failed" : undefined}>{run.summary}</td>
       <td className="sch-run-open">
-        <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpen(run)}>{run.open === "logs" ? "Open logs" : "Open"}</Button>
+        {onOpen ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpen(run)}>{run.open === "logs" ? "Open logs" : "Open"}</Button> : null}
       </td>
     </tr>
   );

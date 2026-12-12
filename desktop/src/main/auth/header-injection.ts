@@ -4,7 +4,8 @@
 // partitions never get this hook (lesson L1: remote content can never ride the
 // native principal).
 
-import { MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
+import { SCHEDULE_CONTROL_HEADER } from "@matrix-os/contracts/schedules";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
@@ -322,6 +323,7 @@ const COLLABORATION_REQUEST_HEADERS = [
   "x-matrix-expected-revision",
   "x-matrix-expected-member-revision",
 ];
+const SCHEDULE_ROUTINE_PATH = /\/api\/bot-routines(?:\/rt_[a-f0-9]{24}(?:\/control-for-computer)?)?$/;
 
 // The renderer (file:// in production, http://localhost in dev) is a different
 // origin than the gateway, so its fetch() calls are cross-origin and the
@@ -366,6 +368,7 @@ export function installGatewayCors(
       responseHeaders["Content-Security-Policy"] = [buildRendererCsp(gatewayOrigin, rendererOrigin)];
     }
     if (isGatewayResponse) {
+      const schedules = SCHEDULE_ROUTINE_PATH.test(new URL(details.url).pathname);
       responseHeaders["Access-Control-Allow-Origin"] = [rendererOrigin];
       responseHeaders["Access-Control-Allow-Methods"] = ["GET, POST, PATCH, PUT, DELETE, OPTIONS"];
       responseHeaders["Access-Control-Allow-Headers"] = [
@@ -374,9 +377,15 @@ export function installGatewayCors(
           DESKTOP_REQUEST_SESSION_HEADER,
           MATRIX_BILLING_DEFAULT_PLAN_HEADER,
           ...COLLABORATION_REQUEST_HEADERS,
+          ...(schedules ? [CHAT_EXPECTED_TARGET_HEADER] : []),
         ].join(", "),
       ];
       responseHeaders["Access-Control-Allow-Credentials"] = ["true"];
+      if (schedules) {
+        const expose = Object.keys(responseHeaders).find((key) => key.toLowerCase() === "access-control-expose-headers")
+          ?? "Access-Control-Expose-Headers";
+        responseHeaders[expose] = [...(responseHeaders[expose] ?? []), SCHEDULE_CONTROL_HEADER];
+      }
     }
     if (isGatewayResponse && details.method === "OPTIONS") {
       callback({ responseHeaders, statusLine: "HTTP/1.1 200 OK" });

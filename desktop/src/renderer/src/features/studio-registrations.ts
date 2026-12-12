@@ -33,7 +33,7 @@ import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
-import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
+import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import { registerDesktopRightPanelTabs } from "./files/studio-right-panel"; // WS-3 + WS-9 right panel
 import { registerDesktopFilesNewFolder } from "./files/studio-new-folder"; // WS-9 L7.1 New folder
@@ -68,7 +68,7 @@ registerDesktopStudioBuiltins();
 registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
-registerSchedulesDesktopStudio(host); // WS-12 Schedules (3e.1-3e.4) + Tasks (3e.5)
+registerSchedulesDesktopStudio(host);
 registerVoiceStudio(host, createElement(OnboardingChatSlot));
 registerChatMemoryStudio(host);
 registerDesktopSourceControlStudio(host);

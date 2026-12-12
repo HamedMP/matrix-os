@@ -1,14 +1,17 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { ChatAgentIdSchema, BotRoutineIdSchema } from "@matrix-os/contracts";
+import { ChatAgentIdSchema, BotRoutineIdSchema, CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { BotRoutineControlSchema } from "@matrix-os/contracts";
 import { BotRoutineCenterQuerySchema, BotRoutineEditRequestSchema, BotRoutineOriginWireVersionSchema, BOT_ROUTINE_ORIGIN_ACCEPT } from "@matrix-os/contracts";
+import { BOT_ROUTINES_PATH, BOUND_ROUTINE_CONTROL_ACTION, SCHEDULE_CONTROL_HEADER, SCHEDULE_ROUTINE_CONTROL_VERSION } from "@matrix-os/contracts/schedules";
+import { processRuntimeIdentity } from "../chat/expected-target.js";
 import { BotStateError } from "./repositories/shared.js";
 import type { BotRoutineExecution } from "./routine-execution.js";
-import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 const errors = {
   invalid_request: [400, "The request is invalid."],
+  forbidden: [403, "This action requires an owner session."],
   not_found: [404, "Not found."],
   conflict: [409, "This changed. Refresh and try again."],
   rate_limited: [429, "You have reached the routine limit."],
@@ -25,6 +28,20 @@ const originVersions = z.array(BotRoutineOriginWireVersionSchema).max(1);
 function includesOrigin(c: Context) {
   const version = originVersions.parse(c.req.queries("originVersion") ?? [])[0];
   return version === undefined ? c.req.header("Accept") === BOT_ROUTINE_ORIGIN_ACCEPT : version === "1";
+}
+
+const BoundRoutineControlSchema = BotRoutineControlSchema.extend({ status: z.enum(["active", "paused"]) });
+
+function routineTargetFailure(c: Context, principal: RequestPrincipal, required: boolean) {
+  const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
+  if (expected.status === "absent" && !required) return null;
+  if (expected.status !== "present") return error(c, "invalid_request");
+  if (!isInteractiveOwnerPrincipal(c, principal)) return error(c, "forbidden");
+  const runtime = processRuntimeIdentity();
+  if (!runtime.machineId) return error(c, "unavailable");
+  const { ownerId, machineId, runtimeSlot } = expected.target;
+  return ownerId === principal.userId && machineId === runtime.machineId && runtimeSlot === runtime.runtimeSlot
+    ? null : error(c, "conflict");
 }
 
 export function createBotRoutineRoutes(deps: {
@@ -52,30 +69,39 @@ export function createBotRoutineRoutes(deps: {
     console.warn("[bots] routine request unavailable", e instanceof Error ? e.name : "UnknownError");
     return error(c, "unavailable");
   });
-  app.get("/api/bot-routines", async c => {
+  app.get(BOT_ROUTINES_PATH, async c => {
     const principal = deps.getPrincipal(c);
+    const refused = routineTargetFailure(c, principal, false);
+    if (refused) return refused;
     const { runtime, originVersion, ...query } = z.object({ runtime: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional() }).passthrough().parse(c.req.query());
     const input = BotRoutineCenterQuerySchema.parse(query);
     if (!deps.routines?.center) return error(c, "unavailable");
     c.header("Cache-Control", "private, no-store");
     const result = includesOrigin(c) ? await deps.routines.center(principal.userId, input, true)
       : await deps.routines.center(principal.userId, input);
+    if (c.req.header(CHAT_EXPECTED_TARGET_HEADER) && deps.routines.controlOwner) c.header(SCHEDULE_CONTROL_HEADER, SCHEDULE_ROUTINE_CONTROL_VERSION);
     return c.json(result);
   });
-  app.get("/api/bot-routines/:routineId", async c => {
+  app.get(`${BOT_ROUTINES_PATH}/:routineId`, async c => {
     const principal = deps.getPrincipal(c), routineId = BotRoutineIdSchema.parse(c.req.param("routineId"));
+    const refused = routineTargetFailure(c, principal, false);
+    if (refused) return refused;
     if (!deps.routines?.detail) return error(c, "unavailable");
     c.header("Cache-Control", "private, no-store");
     return c.json(await deps.routines.detail(principal.userId, routineId, includesOrigin(c)));
   });
-  app.post("/api/bot-routines/:routineId/control", limit, async c => {
+  async function control(c: Context, bound: boolean) {
     const principal = deps.getPrincipal(c), routineId = BotRoutineIdSchema.parse(c.req.param("routineId"));
-    const input = BotRoutineControlSchema.parse(await c.req.json());
+    const refused = routineTargetFailure(c, principal, bound);
+    if (refused) return refused;
+    const input = (bound ? BoundRoutineControlSchema : BotRoutineControlSchema).parse(await c.req.json());
     if (!deps.routines?.controlOwner) return error(c, "unavailable");
     const result = await deps.routines.controlOwner(principal.userId, routineId, input);
     c.header("Cache-Control", "private, no-store");
     return c.json({ routineId: result.routineId, status: result.status, revision: result.revision });
-  });
+  }
+  app.post(`${BOT_ROUTINES_PATH}/:routineId/control`, limit, (c) => control(c, false));
+  app.post(`${BOT_ROUTINES_PATH}/:routineId/${BOUND_ROUTINE_CONTROL_ACTION}`, limit, (c) => control(c, true));
   app.post("/api/bot-routines/:routineId/review", limit, async c => {
     const principal = deps.getPrincipal(c), routineId = BotRoutineIdSchema.parse(c.req.param("routineId"));
     const input = BotRoutineEditRequestSchema.parse(await c.req.json());

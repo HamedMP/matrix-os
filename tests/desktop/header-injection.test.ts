@@ -290,6 +290,17 @@ describe("gateway WebSocket Origin", () => {
 });
 
 describe("installGatewayCors", () => {
+  it("admits the Studio schedule target and exposes capability only on the gateway routine routes", () => {
+    const { session, fire } = corsSession();
+    installGatewayCors(session, () => GATEWAY, "null");
+    const list = fire({ url: `${GATEWAY}/api/bot-routines?runtime=owned-laptop`, method: "GET" });
+    const allowed = list.responseHeaders?.["Access-Control-Allow-Headers"]?.[0];
+    expect(allowed).toContain("x-matrix-expected-target");
+    expect(list.responseHeaders?.["Access-Control-Expose-Headers"]).toContain("x-matrix-schedule-control");
+    const control = fire({ url: `${GATEWAY}/api/bot-routines/rt_0123456789abcdef01234567/control-for-computer`, method: "OPTIONS" });
+    expect(control.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("x-matrix-expected-target");
+    expect(fire({ url: `${GATEWAY}/api/system/info`, method: "GET" }).responseHeaders?.["Access-Control-Expose-Headers"]).toBeUndefined();
+  });
   it("permits canonical chat metadata and resumable stream preflights", () => {
     const { session, fire } = corsSession();
     installGatewayCors(session, () => GATEWAY, "null");

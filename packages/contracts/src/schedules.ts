@@ -14,6 +14,15 @@ const Id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const Instant = z.iso.datetime({ offset: true });
 
 export const SCHEDULE_LIMITS = { listMax: 100, runsMax: 100, templatesMax: 12, promptMax: 4096 } as const;
+export const SCHEDULE_CONTROL_HEADER = "x-matrix-schedule-control";
+export const SCHEDULE_ROUTINE_CONTROL_VERSION = "routine-v1";
+export const BOT_ROUTINES_PATH = "/api/bot-routines";
+export const BOUND_ROUTINE_CONTROL_ACTION = "control-for-computer";
+export const CRON_JOBS_PATH = "/api/cron";
+
+export const botRoutinePath = (id: string) => `${BOT_ROUTINES_PATH}/${encodeURIComponent(id)}`;
+export const boundRoutineControlPath = (id: string) => `${botRoutinePath(id)}/${BOUND_ROUTINE_CONTROL_ACTION}`;
+export const cronJobRunsPath = (id: string) => `${CRON_JOBS_PATH}/${encodeURIComponent(id)}/runs`;
 
 export const ScheduleEventTriggerSchema = z.strictObject({
   kind: z.literal("event"),
@@ -127,6 +136,7 @@ export class ScheduleConflictError extends Error {
 export interface ScheduleClient {
   list(signal?: AbortSignal): Promise<z.infer<typeof ScheduleListSchema>>;
   runs(signal?: AbortSignal): Promise<z.infer<typeof ScheduleRunListSchema>>;
+  runsForSchedule?(schedule: Schedule, signal?: AbortSignal): Promise<z.infer<typeof ScheduleRunListSchema>>;
   templates(signal?: AbortSignal): Promise<z.infer<typeof ScheduleTemplateListSchema>>;
   /** Rejects with ScheduleConflictError when someone else changed it first. */
   setEnabled(id: string, body: z.infer<typeof SetScheduleEnabledSchema>): Promise<Schedule>;

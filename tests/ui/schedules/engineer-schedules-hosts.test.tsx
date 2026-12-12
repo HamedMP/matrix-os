@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { createActions, railItems, resolveTabSurface, studioCommands, tabSurfaceMeta, type StudioHost } from "@matrix-os/ui/studio";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "../../../packages/ui/src/computers/computer-binding.js";
+import { registerSchedulesWebStudio } from "../../../shell/src/components/schedules/schedules-studio.js";
+import { registerSchedulesDesktopStudio } from "../../../desktop/src/renderer/src/features/schedules/schedules-studio.js";
+
+const slots = vi.hoisted(() => ({ value: "owned-laptop" }));
+vi.mock("@/hooks/useWindowManager", () => ({ useWindowManager: { getState: () => ({ closeWindow: vi.fn() }) } }));
+vi.mock("@/lib/agent-terminal-open", () => ({ currentDocumentSlot: () => slots.value }));
+vi.mock("../../../desktop/src/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ closeTab: vi.fn() }) } }));
+vi.mock("../../../desktop/src/renderer/src/stores/connection", () => ({ useConnection: { getState: () => ({ runtimeSlot: slots.value, api: null }) } }));
+vi.mock("../../../desktop/src/renderer/src/features/studio/studio-actions", () => ({ useStudioTarget: { getState: () => ({ selection: `computer:${slots.value}` }) } }));
+
+const ROUTINE_ID = "rt_0123456789abcdef01234567";
+const routine = {
+  routineId: ROUTINE_ID, botId: "bot_abcdef12", chatId: "chat_laptop",
+  proposal: {
+    name: "Laptop release audit", prompt: "Check the release", schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" },
+    selection: { instanceId: "matrix_chatgpt_plan", model: "gpt-5" }, authorizedEffects: ["read"],
+  },
+  computerId: "machine-owned-laptop", status: "active", revision: 3, nextFireAt: "2026-12-13T09:00:00.000Z",
+  requiresReview: false, targetAvailable: true, sourceAvailable: true, lastFire: null,
+};
+const fire = {
+  fireId: "fire_0123456789abcdef01234567", taskId: "task_0123456789abcdef01234567",
+  scheduledFor: "2026-12-11T09:00:00.000Z", status: "completed", attempts: 1, failureCode: null,
+  updatedAt: "2026-12-11T09:00:40.000Z",
+};
+const json = (body: unknown, init?: ResponseInit) => Response.json(body, init);
+
+function boundComputer(slot: string, generation: number, transport: Parameters<typeof createBindingRequest>[0]["transport"]) {
+  const lifetime = new AbortController();
+  const target = { ownerId: "owner", machineId: `machine-${slot}`, runtimeSlot: slot };
+  return { lifetime, binding: { kind: "hosted" as const, computerId: `computer:${slot}`, target, generation,
+    signal: lifetime.signal, request: createBindingRequest({ target, signal: lifetime.signal, transport }) } };
+}
+
+let unregister: (() => void) | undefined;
+afterEach(() => { cleanup(); unregister?.(); unregister = undefined; slots.value = "owned-laptop"; vi.restoreAllMocks(); });
+
+describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedulesDesktopStudio]] as const)("%s engineer Schedules", (_name, register) => {
+  it("routes rail, palette, routine detail and run Chat to the selected authenticated slot", async () => {
+    let active = true;
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path, init) => {
+      switch (path) {
+        case "/api/cron": return json([]);
+        case "/api/bot-routines?originVersion=1": return json({ items: [routine], pending: [], nextCursor: null }, { headers: { "x-matrix-schedule-control": "routine-v1" } });
+        case `/api/bot-routines/${ROUTINE_ID}?originVersion=1`: return json({ routine: active ? routine : { ...routine, status: "paused", revision: 4 }, history: [fire] });
+        case `/api/bot-routines/${ROUTINE_ID}/control-for-computer`:
+          expect(init.headers[CHAT_EXPECTED_TARGET_HEADER]).toBe(encodeChatExpectedTargetHeader({ ownerId: "owner", machineId: "machine-owned-laptop", runtimeSlot: "owned-laptop" }));
+          expect(JSON.parse(init.body!)).toEqual({ status: "paused", baseRevision: 3 });
+          active = false;
+          return json({ routineId: ROUTINE_ID, status: "paused", revision: 4 });
+        default: return json({}, { status: 404 });
+      }
+    });
+    const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
+    const store = createComputerBindingStore({ status: "bound", binding });
+    const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
+    unregister = register(host);
+    const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
+    const rail = railItems.get("schedules")!;
+    expect(rail.flag).toBe("studio_v2_schedules");
+    rail.onSelect?.();
+    studioCommands.get("schedules.open")?.run();
+    expect(host.openTab).toHaveBeenNthCalledWith(1, ref, { title: "Schedules" });
+    expect(host.openTab).toHaveBeenNthCalledWith(2, ref, { title: "Schedules" });
+    expect(railItems.get("tasks")).toBeUndefined();
+    expect(studioCommands.get("tasks.open")).toBeUndefined();
+    expect(createActions.get("schedules.new")).toBeUndefined();
+    expect(tabSurfaceMeta(ref)).toMatchObject({ railId: "schedules", page: true });
+
+    const Surface = resolveTabSurface(ref)!.component;
+    render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
+    const row = await screen.findByRole("row", { name: routine.proposal.name });
+    expect(screen.queryByRole("button", { name: "New schedule" })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("switch"));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(`/api/bot-routines/${ROUTINE_ID}/control-for-computer`, expect.objectContaining({ method: "POST" })));
+    await within(row).findByText("Paused");
+    request.mockClear();
+    fireEvent.keyDown(within(row).getByRole("button", { name: `More actions for ${routine.proposal.name}` }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Show runs" }));
+    const detail = await screen.findByRole("region", { name: `Runs for ${routine.proposal.name}` });
+    const run = await within(detail).findByRole("row", { name: /^Laptop release audit/ });
+    fireEvent.click(within(run).getByRole("button", { name: "Open" }));
+    expect(host.openTab).toHaveBeenLastCalledWith({ kind: "chat", computerId: binding.computerId, chatId: "chat_laptop" }, { title: routine.proposal.name });
+    expect(request).toHaveBeenCalledWith(`/api/bot-routines/${ROUTINE_ID}?originVersion=1`, expect.objectContaining({ method: "GET" }));
+
+    const main = boundComputer("primary", 2, vi.fn());
+    act(() => { lifetime.abort(); slots.value = "primary"; store.set({ status: "bound", binding: main.binding }); });
+    expect(screen.queryByRole("row", { name: /^Laptop release audit/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/select this schedule’s computer/i)).toBeInTheDocument();
+  });
+
+  it("keeps controls unavailable on an older gateway or without a matching binding", async () => {
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path) => path === "/api/cron"
+      ? json([{ id: "legacy-cron", name: "Legacy reminder", message: "Reminder", schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }])
+      : json({ items: [routine], pending: [], nextCursor: null }));
+    const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
+    const store = createComputerBindingStore({ status: "unbound", computerId: binding.computerId, reason: "signed_out" });
+    const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
+    unregister = register(host);
+    const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
+    const Surface = resolveTabSurface(ref)!.component;
+    const back = vi.fn();
+    render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active onBack={back} /></ComputerBindingContext.Provider>);
+    expect(screen.getByText(/connect this computer/i)).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+    act(() => store.set({ status: "bound", binding }));
+    expect(await screen.findByRole("switch", { name: "Legacy reminder" })).toBeDisabled();
+    expect(await screen.findByRole("switch", { name: routine.proposal.name })).toBeDisabled();
+    expect(request.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(back).toHaveBeenCalledOnce();
+    lifetime.abort();
+  });
+
+  it("discards a late list from the previous authenticated generation of the same computer", async () => {
+    let reply: ((response: Response) => void) | undefined;
+    const oldRequest = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>((path) => path === "/api/cron"
+      ? Promise.resolve(json([])) : new Promise((resolve) => { reply = resolve; }));
+    const old = boundComputer("owned-laptop", 1, oldRequest);
+    const replacement = boundComputer("owned-laptop", 2, async (path) => path === "/api/cron" ? json([])
+      : json({ items: [{ ...routine, proposal: { ...routine.proposal, name: "Current account schedule" } }], pending: [], nextCursor: null }));
+    const store = createComputerBindingStore({ status: "bound", binding: old.binding });
+    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() });
+    const ref: StudioTabRef = { kind: "builtin", computerId: old.binding.computerId, path: "__schedules__" };
+    const Surface = resolveTabSurface(ref)!.component;
+    render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
+    await waitFor(() => expect(reply).toBeTypeOf("function"));
+    act(() => { old.lifetime.abort(); store.set({ status: "bound", binding: replacement.binding }); });
+    await screen.findByRole("row", { name: "Current account schedule" });
+    await act(async () => { reply?.(json({ items: [routine], pending: [], nextCursor: null })); });
+    expect(screen.queryByRole("row", { name: routine.proposal.name })).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "Current account schedule" })).toBeVisible();
+    replacement.lifetime.abort();
+  });
+});

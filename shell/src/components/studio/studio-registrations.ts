@@ -21,7 +21,7 @@ import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
-import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
+import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import { registerWebRightPanelTabs } from "./web-right-panel"; // WS-3 + WS-9 right panel
 import { registerFilesNewFolderAction } from "@matrix-os/ui/files-explorer"; // WS-9 L7.1 New folder
@@ -58,7 +58,7 @@ registerWebAppsTab(); // Figma 3b.8: Apps is a Studio tab on the Apps rail
 registerAgentsStudio(host);
 registerRabbitsWebStudio(host); // WS-6
 registerDiscoveryWebStudio(host);
-registerSchedulesWebStudio(host); // WS-12 Schedules (3e.1-3e.4) + Tasks (3e.5)
+registerSchedulesWebStudio(host);
 registerVoiceStudio(host);
 registerChatMemoryStudio(host);
 registerWebSourceControlStudio(host);

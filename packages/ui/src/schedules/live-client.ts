@@ -9,22 +9,23 @@ import {
   scheduleRunFromCronRun, scheduleRunFromRoutineFire,
   type CreateSchedule, type CronJobView, type Schedule, type ScheduleClient, type ScheduleComputer, type ScheduleRun,
 } from "@matrix-os/contracts/schedules";
-import { StudioGatewayError, type StudioScheduleGateway } from "@matrix-os/client";
+import type { ScheduleGateway } from "./bound-schedule-gateway.js";
 import { scheduleTemplates } from "./schedule-templates.js";
 import { nextCronOccurrence } from "./schedule-time.js";
 
 /**
- * Studio Schedules on real data (Figma 3e.1–3e.4), through `@matrix-os/client`'s schedule gateway:
+ * Studio Schedules on real data (Figma 3e.1–3e.4):
  * - WS-4 bot routines (`/api/bot-routines`): own time zone, pause/resume on a revision, fire history as runs.
  * - Gateway cron jobs (`/api/cron`): the Matrix agent's schedules; New schedule creates one, Run now runs one, and
  *   each job's recorded runs (spec 2796) are its history.
  * Each run names its schedule explicitly, so per-schedule history never guesses.
  */
 export interface LiveScheduleClientOptions {
-  /** `createStudioScheduleGateway(hostRequest)` from `@matrix-os/client`. */
-  gateway: StudioScheduleGateway;
+  gateway: ScheduleGateway;
   /** The computer this host talks to; schedules without a computer run here. */
   computer: ScheduleComputer;
+  /** Routines on hosted runtimes can carry the physical computer ID from their standing approval. */
+  machineId?: string;
   /** Zone shown for cron jobs saved without one (they run in the server's zone). */
   fallbackTimeZone?: string;
   /** Clock for the Next column; tests pin it. */
@@ -37,6 +38,8 @@ const RUNS_SHOWN = 50;
 const UNAVAILABLE = "Schedules are unavailable right now.";
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const gatewayStatus = (error: unknown) => error instanceof Error && "status" in error ? error.status : undefined;
+const sortedRuns = (runs: ScheduleRun[]) => ScheduleRunListSchema.parse({ items: runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, RUNS_SHOWN) });
 
 export function createLiveScheduleClient(options: LiveScheduleClientOptions): ScheduleClient {
   const { computer, gateway } = options;
@@ -55,17 +58,20 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
     return null;
   }
   const computerFor = (id: string | null): ScheduleComputer =>
-    id === null || id === computer.computerId ? computer : { computerId: id, label: "Another computer", kind: "owned", online: false, alwaysOn: true };
+    id === null || id === computer.computerId || id === options.machineId
+      ? computer : { computerId: id, label: "Another computer", kind: "owned", online: false, alwaysOn: true };
 
   function fromRoutine(item: BotRoutineCenterItem): Schedule | null {
     const schedule = scheduleFromRoutine(item, computerFor(item.computerId));
     if (!schedule) console.warn("[schedules] routine skipped: unsupported shape");
-    return schedule;
+    return schedule && { ...schedule, pausable: schedule.runsOn.computerId === computer.computerId
+      && (item.status === "active" || item.status === "paused")
+      && Boolean(gateway.controlRoutine && (gateway.canControlRoutines?.() ?? true)) };
   }
   function fromCron(job: CronJobView): Schedule | null {
     const schedule = scheduleFromCronJob(job, { computer, fallbackZone: zone, nextAt: cronNext(job) });
     if (!schedule) console.warn("[schedules] cron job skipped: unsupported shape");
-    return schedule;
+    return schedule && { ...schedule, pausable: Boolean(gateway.pauseCron) };
   }
 
   async function routines(signal?: AbortSignal): Promise<BotRoutineCenterItem[]> {
@@ -88,6 +94,7 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
   /** Both sources, each allowed to fail alone; only both failing is an error. */
   async function both(signal?: AbortSignal) {
     const [r, c] = await Promise.allSettled([routines(signal), cronJobs(signal)]);
+    signal?.throwIfAborted();
     for (const result of [r, c]) {
       if (result.status === "rejected") console.warn("[schedules] source unavailable", result.reason instanceof Error ? result.reason.name : "UnknownError");
     }
@@ -95,16 +102,21 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
     return { routineItems: r.status === "fulfilled" ? r.value : [], cron: c.status === "fulfilled" ? c.value : [] };
   }
   /** A cron job's recorded runs; its listed last run alone on a gateway without run history. */
-  async function cronRuns(job: CronJobView, signal?: AbortSignal): Promise<ScheduleRun[]> {
-    const name = clip(job.name, 120);
+  async function cronRuns(schedule: Schedule, signal?: AbortSignal): Promise<ScheduleRun[]> {
+    const name = schedule.name;
     try {
-      const { runs } = CronRunListResponseSchema.parse(await gateway.cronRuns(job.id, signal));
+      const { runs } = CronRunListResponseSchema.parse(await gateway.cronRuns(schedule.id, signal));
+      if (runs.some((run) => run.scheduleId !== schedule.id)) throw new Error(UNAVAILABLE);
       return runs.map((run) => ({ ...scheduleRunFromCronRun(run, computer), scheduleName: name }));
     } catch (failure: unknown) {
-      if (!(failure instanceof StudioGatewayError)) console.warn("[schedules] cron run history unavailable", failure instanceof Error ? failure.name : "UnknownError");
-      const schedule = fromCron(job);
-      return schedule?.lastRun ? [{ ...schedule.lastRun, scheduleName: schedule.name }] : [];
+      if (gatewayStatus(failure) !== 404) throw failure;
+      return schedule.lastRun ? [{ ...schedule.lastRun, scheduleName: name }] : [];
     }
+  }
+  async function runsForRoutine(id: string, signal?: AbortSignal): Promise<ScheduleRun[]> {
+    const { routine, history } = await routineDetail(id, signal);
+    if (routine.routineId !== id) throw new Error(UNAVAILABLE);
+    return history.map((fire) => ({ ...scheduleRunFromRoutineFire(fire, routine, computerFor(routine.computerId)), scheduleName: clip(routine.proposal.name, 120) }));
   }
 
   return {
@@ -116,19 +128,19 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
     async runs(signal) {
       const { routineItems, cron } = await both(signal);
       const recent = routineItems.filter((item) => item.lastFire).sort((a, b) => b.lastFire!.scheduledFor.localeCompare(a.lastFire!.scheduledFor)).slice(0, RUN_DETAILS);
-      const details = await Promise.allSettled(recent.map((item) => routineDetail(item.routineId, signal)));
+      const ran = cron.filter((job) => job.lastRun || job.lastRunAt)
+        .sort((a, b) => (b.lastRun?.startedAt ?? b.lastRunAt ?? "").localeCompare(a.lastRun?.startedAt ?? a.lastRunAt ?? "")).slice(0, RUN_DETAILS)
+        .map(fromCron).filter((schedule): schedule is Schedule => schedule !== null);
+      const details = await Promise.allSettled([...recent.map((item) => runsForRoutine(item.routineId, signal)), ...ran.map((schedule) => cronRuns(schedule, signal))]);
       const runs: ScheduleRun[] = [];
       for (const detail of details) {
         if (detail.status === "rejected") { console.warn("[schedules] run history unavailable", detail.reason instanceof Error ? detail.reason.name : "UnknownError"); continue; }
-        const { routine, history } = detail.value;
-        for (const fire of history) runs.push({ ...scheduleRunFromRoutineFire(fire, routine, computerFor(routine.computerId)), scheduleName: clip(routine.proposal.name, 120) });
+        runs.push(...detail.value);
       }
-      // Jobs that have run, most recent first; the rest have no history to read.
-      const ran = cron.filter((job) => job.lastRun || job.lastRunAt)
-        .sort((a, b) => (b.lastRun?.startedAt ?? b.lastRunAt ?? "").localeCompare(a.lastRun?.startedAt ?? a.lastRunAt ?? "")).slice(0, RUN_DETAILS);
-      for (const history of await Promise.all(ran.map((job) => cronRuns(job, signal)))) runs.push(...history);
-      runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-      return ScheduleRunListSchema.parse({ items: runs.slice(0, RUNS_SHOWN) });
+      return sortedRuns(runs);
+    },
+    async runsForSchedule(schedule, signal) {
+      return sortedRuns(await (schedule.id.startsWith("rt_") ? runsForRoutine(schedule.id, signal) : cronRuns(schedule, signal)));
     },
     async templates() {
       return scheduleTemplates(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -138,19 +150,21 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
     },
     async setEnabled(id, body) {
       if (!id.startsWith("rt_")) {
+        if (!gateway.pauseCron) throw new Error(UNAVAILABLE);
         try {
           const job = fromCron(CronJobViewSchema.parse(await gateway.pauseCron(id, !body.enabled)));
           if (!job) throw new Error(UNAVAILABLE);
           return job;
         } catch (failure: unknown) {
-          if (failure instanceof StudioGatewayError && failure.status === 409) throw new Error("This one-time schedule has already passed.");
+          if (gatewayStatus(failure) === 409) throw new Error("This one-time schedule has already passed.");
           throw failure;
         }
       }
+      if (!gateway.controlRoutine || gateway.canControlRoutines?.() === false) throw new Error(UNAVAILABLE);
       try {
         await gateway.controlRoutine(id, { status: body.enabled ? "active" : "paused", baseRevision: body.baseRevision });
       } catch (failure: unknown) {
-        if (failure instanceof StudioGatewayError && failure.status === 409) {
+        if (gatewayStatus(failure) === 409) {
           const current = fromRoutine((await routineDetail(id)).routine);
           if (current) throw new ScheduleConflictError(current);
         }
@@ -161,6 +175,7 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
       return saved;
     },
     async create(input: CreateSchedule) {
+      if (!gateway.createCron) throw new Error(UNAVAILABLE);
       const t = input.trigger;
       const schedule = t.kind === "cron" ? { type: "cron", cron: t.expr, timezone: t.tz }
         : t.kind === "interval" ? { type: "interval", intervalMs: t.everyMs }
@@ -177,17 +192,16 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
       if (!created) throw new Error(UNAVAILABLE);
       return created;
     },
-    async runNow(id: string) {
+    ...(gateway.runCron ? { async runNow(id: string) {
       if (id.startsWith("rt_")) throw new Error("Run now isn't available for this schedule yet.");
       let started;
       try {
-        started = CronRunStartResponseSchema.parse(await gateway.runCron(id)).run;
+        started = CronRunStartResponseSchema.parse(await gateway.runCron!(id)).run;
       } catch (failure: unknown) {
-        if (failure instanceof StudioGatewayError) {
-          if (failure.status === 409) throw new Error("This schedule is already running.");
-          if (failure.status === 404) throw new Error("This schedule no longer exists.");
-          if (failure.status === 429) throw new Error("Too many schedules are running. Try again shortly.");
-        }
+        const status = gatewayStatus(failure);
+        if (status === 409) throw new Error("This schedule is already running.");
+        if (status === 404) throw new Error("This schedule no longer exists.");
+        if (status === 429) throw new Error("Too many schedules are running. Try again shortly.");
         throw new Error(UNAVAILABLE);
       }
       // The run has started; a list failure only costs the run its schedule's name.
@@ -198,6 +212,6 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
         console.warn("[schedules] schedule name unavailable", failure instanceof Error ? failure.name : "UnknownError");
       }
       return { ...scheduleRunFromCronRun(started, computer), scheduleName: clip(name, 120) };
-    },
+    } } : {}),
   };
 }
