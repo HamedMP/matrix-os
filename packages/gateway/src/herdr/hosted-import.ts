@@ -20,6 +20,8 @@ const RawPane = z.object({
   foreground: z.object({ name: Pane.shape.foreground.unwrap().shape.name }).nullish().catch(null),
 });
 
+type ImportCore = Pick<HcConnection, "call" | "close"> & { verifyEndpoint?(): Promise<void> };
+
 function importPane(entry: unknown) {
   const parsed = RawPane.safeParse(entry);
   if (!parsed.success) return null;
@@ -38,7 +40,7 @@ function importPane(entry: unknown) {
 /** Read candidate identities directly from each approved core. No relay or terminal writes. */
 export function createHostedHerdrImportReader(options: {
   sessions: readonly string[];
-  open(session: string): Promise<Pick<HcConnection, "call" | "close">>;
+  open(session: string): Promise<ImportCore>;
 }): () => Promise<HostedHerdrImportSession[]> {
   const sessions = [...new Set(options.sessions.filter((name) => SourceSession.safeParse(name).success
     && !/^matrix(?:-|$)/.test(name)))].slice(0, MAX_SESSIONS);
@@ -48,10 +50,12 @@ export function createHostedHerdrImportReader(options: {
     let core: Awaited<ReturnType<typeof options.open>> | undefined;
     try {
       core = await options.open(session);
-      Core.parse(await core.call("server.status", {}, TIMEOUT_MS));
+      const { core: { id } } = Core.parse(await core.call("server.status", {}, TIMEOUT_MS));
       const { terminals } = RawInventory.parse(await core.call("terminal.list", { all: false }, TIMEOUT_MS));
       const candidates = terminals.map(importPane).filter((entry) => entry !== null);
       if (new Set(candidates.map(({ address }) => address)).size !== candidates.length) throw new Error("Duplicate Herdr address");
+      if (Core.parse(await core.call("server.status", {}, TIMEOUT_MS)).core.id !== id) throw new Error("Herdr core changed");
+      await core.verifyEndpoint?.();
       return {
         session, status: "ready", terminals: candidates.slice(0, MAX_PANES),
         ...(candidates.length > MAX_PANES ? { truncated: true } : {}),
@@ -77,14 +81,21 @@ export function hostedHerdrImportFromEnv(env: NodeJS.ProcessEnv) {
   return createHostedHerdrImportReader({
     sessions,
     async open(session) {
-      const runtime = await lstat(runtimeDir);
-      if (!runtime.isDirectory() || runtime.uid !== uid || (runtime.mode & 0o022) !== 0) throw new Error("Herdr source is unavailable");
-      const directory = await lstat(parent);
-      if (!directory.isDirectory() || directory.uid !== uid || (directory.mode & 0o022) !== 0) throw new Error("Herdr source is unavailable");
       const path = join(parent, `${session}.sock`);
-      const socket = await lstat(path);
-      if (!socket.isSocket() || socket.uid !== uid) throw new Error("Herdr source is unavailable");
-      return connectHc({ open: () => createConnection(path), expectedVersion: "0.1.23", timeoutMs: TIMEOUT_MS });
+      const endpoint = async () => {
+        const runtime = await lstat(runtimeDir, { bigint: true });
+        if (!runtime.isDirectory() || runtime.uid !== BigInt(uid) || (runtime.mode & 0o022n) !== 0n) throw new Error("Herdr source is unavailable");
+        const directory = await lstat(parent, { bigint: true });
+        if (!directory.isDirectory() || directory.uid !== BigInt(uid) || (directory.mode & 0o022n) !== 0n) throw new Error("Herdr source is unavailable");
+        const socket = await lstat(path, { bigint: true });
+        if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw new Error("Herdr source is unavailable");
+        return [runtime.dev, runtime.ino, directory.dev, directory.ino, socket.dev, socket.ino, socket.ctimeNs].join(":");
+      };
+      const expected = await endpoint();
+      const core = await connectHc({ open: () => createConnection(path), expectedVersion: "0.1.23", timeoutMs: TIMEOUT_MS });
+      return Object.assign(core, { async verifyEndpoint() {
+        if (await endpoint() !== expected) throw new Error("Herdr source changed");
+      } });
     },
   });
 }

@@ -1,9 +1,12 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdtemp, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import type { HostedHerdrImportSession } from "@matrix-os/contracts/herdr-terminals";
+import { encodeFrame, HC_FRAME, HcFrameDecoder } from "@matrix-os/herdr-core-client/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createHostedHerdrImportReader, hostedHerdrImportFromEnv } from "../../packages/gateway/src/herdr/hosted-import.js";
 import { registerHerdrSessionRoutes } from "../../packages/gateway/src/herdr/register.js";
@@ -23,6 +26,31 @@ function gateway(read?: () => Promise<HostedHerdrImportSession[]>) {
     hostedImport: read,
   });
   return app;
+}
+
+/** Pinned protocol double on an actual private Unix socket, with no PTY or Herdr process. */
+async function sourceSocket(path: string, coreId: string, birth: number, beforeList: () => Promise<void>): Promise<Server> {
+  const server = createServer((socket) => {
+    socket.once("data", (hello: Buffer) => {
+      const { id } = JSON.parse(hello.toString());
+      socket.write(`${JSON.stringify({ id, result: { version: "0.1.23", generation: 1, framed: true, features: [] } })}\n`);
+      const decoder = new HcFrameDecoder();
+      socket.on("data", (chunk: Buffer) => {
+        for (const { payload } of decoder.push(chunk)) {
+          const { id: requestId, method } = JSON.parse(payload.toString());
+          const reply = (result: unknown) => socket.write(encodeFrame(0, HC_FRAME.DATA, Buffer.from(JSON.stringify({ id: requestId, result }))));
+          if (method === "server.status") reply({ core: { id: coreId } });
+          else if (method === "terminal.list") void beforeList().then(() => reply({ terminals: [{
+            address: "t1j0", created_ms: birth, state: "live",
+            labels: { "herdr.space": "workspace_ops", "herdr.tab": "tab_ci", where: "Operations / CI" },
+          }] }));
+        }
+      });
+    });
+  });
+  server.listen(path);
+  await once(server, "listening");
+  return server;
 }
 
 describe("hosted Herdr adoption inventory route", () => {
@@ -99,5 +127,37 @@ describe("hosted Herdr adoption inventory route", () => {
       });
       expect(await read?.()).toEqual(["regular", "link"].map((session) => ({ session, status: "unavailable", terminals: [] })));
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("refuses a retired socket's ready response and reads the replacement on a fresh request", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mx-ha-"));
+    const directory = join(root, "herdr-core");
+    const path = join(directory, "work.sock");
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const servers: Server[] = [];
+    try {
+      await mkdir(directory, { mode: 0o700 });
+      servers.push(await sourceSocket(path, "01234567", 1712345678900, () => { entered.resolve(); return release.promise; }));
+      const read = hostedHerdrImportFromEnv({
+        XDG_RUNTIME_DIR: root, MATRIX_HERDR_IMPORT: "1", MATRIX_HERDR_IMPORT_SESSIONS: "work",
+      });
+      expect(read).toBeDefined();
+      const app = gateway(read);
+      const request = () => app.request("/api/terminal/herdr-import", { headers: { "x-actor": OWNER } });
+      const old = request();
+      await entered.promise;
+      await unlink(path);
+      servers.push(await sourceSocket(path, "abcdef01", 1712345679900, async () => undefined));
+      release.resolve();
+      expect(await (await old).json()).toEqual({ sessions: [{ session: "work", status: "unavailable", terminals: [] }] });
+      expect(await (await request()).json()).toMatchObject({ sessions: [{ session: "work", status: "ready", terminals: [
+        { address: "t1j0", createdAtMs: 1712345679900 },
+      ] }] });
+    } finally {
+      release.resolve();
+      for (const server of servers.reverse()) await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
