@@ -28,6 +28,7 @@ function currentServerFrame(value: unknown): unknown {
       ...(frame.capabilities === undefined ? {} : { capabilities: frame.capabilities }),
       ...(frame.ownership === undefined ? {} : { ownership: frame.ownership }),
       ...(frame.leaseEpoch === undefined ? {} : { leaseEpoch: frame.leaseEpoch }),
+      ...(frame.incarnation === undefined ? {} : { incarnation: frame.incarnation }),
     };
   }
   if (frame.type === "lease-revoked") return {
@@ -412,6 +413,58 @@ describe("ShellSocket URL building", () => {
 
     expect(h.socket.state).toBe("attached");
     expect(h.stateNames()).toEqual(["connecting", "attached", "reconnecting", "attached"]);
+  });
+});
+
+describe("ShellSocket exact terminal attachment", () => {
+  const incarnation = `ti_${"c".repeat(32)}`;
+
+  it("keeps bytes, writer input and sizing behind the matching acknowledgement on each connection", () => {
+    const h = createHarness({ runtimeSlot: "owned-8", expectedIncarnation: incarnation });
+    h.socket.connect();
+    let ws = h.latest();
+    const query = new URL(ws.url).searchParams;
+    expect(query.get("runtime")).toBe("owned-8");
+    expect(query.get("expectedIncarnation")).toBe(incarnation);
+    ws.open();
+    h.socket.sendInput("pwd\n");
+    ws.frame({ type: "canonical-size", canonicalSize: { cols: 89, rows: 24 } });
+    ws.frame({ type: "output", seq: 1, data: "unverified" });
+    expect(h.events.canonicalSizes).toEqual([]);
+    expect(h.events.outputs).toEqual([]);
+    expect(ws.inputFrames()).toEqual([]);
+    ws.frame({ type: "attached", incarnation });
+    ws.frame({ type: "output", seq: 1, data: "ready" });
+    expect(h.socket.state).toBe("attached");
+    expect(h.events.outputs).toEqual([{ data: "ready", seq: 1 }]);
+    expect(ws.inputFrames()).toEqual(["pwd\n"]);
+    ws.serverClose();
+    h.timers.advance(500);
+    ws = h.latest();
+    expect(new URL(ws.url).searchParams.get("expectedIncarnation")).toBe(incarnation);
+    ws.open();
+    ws.frame({ type: "output", seq: 2, data: "unverified again" });
+    expect(h.events.outputs).toHaveLength(1);
+    ws.frame({ type: "attached", incarnation });
+    ws.frame({ type: "output", seq: 2, data: "resumed" });
+    expect(h.events.outputs.at(-1)).toEqual({ data: "resumed", seq: 2 });
+  });
+
+  it.each([undefined, `ti_${"d".repeat(32)}`])("refuses an attached frame with absent or different incarnation %s", (acknowledged) => {
+    const h = createHarness({ expectedIncarnation: incarnation });
+    h.socket.connect();
+    const ws = h.latest();
+    ws.open();
+    h.socket.sendInput("pwd\n");
+    ws.frame({ type: "attached", incarnation: acknowledged });
+    ws.frame({ type: "output", seq: 1, data: "wrong pane" });
+    expect(h.events.states.at(-1)).toEqual({ state: "fatal", detail: { code: "attach_failed" } });
+    expect(h.events.ownership).toEqual([]);
+    expect(h.events.outputs).toEqual([]);
+    expect(ws.inputFrames()).toEqual([]);
+    expect(ws.closed).toBe(true);
+    h.timers.advance(30_000);
+    expect(h.sockets).toHaveLength(1);
   });
 });
 
