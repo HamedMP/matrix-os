@@ -12,6 +12,8 @@ export const DESKTOP_Z_INDEX = {
   dialog: 50,
   // Get started wizard (spec 635): covers windows, taskbar and dialogs until finished or skipped.
   getStarted: 60,
+  // Matrix agent rabbit, peek and overlay (WS-14): above windows and the taskbar, below dialogs (Settings) and Get started.
+  matrixAgent: 48,
   chrome: 2,
   popover: 100,
 } as const;

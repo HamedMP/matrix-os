@@ -1,12 +1,10 @@
 // Runs keyboard shortcuts from `before-input-event` (specs/653). The event
 // fires before the page sees the key, so a page that swallows keys (xterm)
 // cannot block a shortcut, and preventDefault() also stops the matching menu
-// accelerator, so the action runs once. It carries only the Apps group, and
-// never terminal control chords; everything else is left to the page and the
-// menu, so apps inside Matrix can still claim keys such as Cmd+N. A focused
-// Terminal also keeps the keys its active profile binds (isClaimed). Actions
-// marked `anywhere` (talk, dictation, the agent toggle) ride along, and hold
-// actions (`keyUp`) also report the release, for push-to-talk.
+// accelerator, so the action runs once. It carries the Apps group and actions
+// marked `anywhere`, leaving terminal control chords to the page and menu for
+// press-only actions. Hold actions (`keyUp`) need the matcher for both phases
+// even on those chords. A focused Terminal keeps the keys it claims.
 import {
   bindingFromKeyEvent,
   characterBindingFromKeyEvent,
@@ -34,8 +32,8 @@ const REPEATABLE: ReadonlySet<ShortcutActionId> = new Set(["app.next", "app.prev
 /**
  * Ctrl alone plus a letter, Space or `[`, `\`, `]`: a terminal control
  * character (Ctrl+W deletes a word, Ctrl+Space sets the mark; it is also the
- * Windows IME toggle). The matcher leaves these to the page; they run only
- * through menu accelerators, which a terminal can claim by cancelling the key.
+ * Windows IME toggle). The matcher leaves these to the page for press-only
+ * actions, whose menu accelerators a terminal can claim by cancelling the key.
  */
 export function isTerminalControlChord(binding: string): boolean {
   const match = /^Ctrl\+(.+)$/.exec(binding);
@@ -45,7 +43,7 @@ export function isTerminalControlChord(binding: string): boolean {
 }
 
 const MAIN_PROCESS_ACTIONS: ReadonlySet<ShortcutActionId> = new Set(
-  SHORTCUT_ACTIONS.filter((action) => action.group === "apps" || action.anywhere).map((action) => action.id),
+  SHORTCUT_ACTIONS.filter((action) => action.group === "apps" || action.anywhere || action.keyUp).map((action) => action.id),
 );
 const KEY_UP_ACTIONS: ReadonlySet<ShortcutActionId> = new Set(
   SHORTCUT_ACTIONS.filter((action) => action.keyUp).map((action) => action.id),
@@ -53,17 +51,20 @@ const KEY_UP_ACTIONS: ReadonlySet<ShortcutActionId> = new Set(
 const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Meta", "Control", "Alt", "Shift"]);
 
 /**
- * Apps-group and `anywhere` actions must work with focus anywhere, so the main
- * process runs them before the page. Other groups run only through menu
+ * Apps-group, `anywhere` and hold actions run before the page. Other actions run through menu
  * accelerators, which a focused page can claim by cancelling the key.
  */
 export function isMainProcessShortcut(id: ShortcutActionId): boolean {
   return MAIN_PROCESS_ACTIONS.has(id);
 }
 
+export function isHoldShortcut(id: ShortcutActionId): boolean {
+  return KEY_UP_ACTIONS.has(id);
+}
+
 /** Whether the matcher runs this binding; the menu adds hidden items for the rest. */
 export function isCarriedByMatcher(id: ShortcutActionId, binding: string): boolean {
-  return isMainProcessShortcut(id) && !isTerminalControlChord(binding);
+  return isMainProcessShortcut(id) && (isHoldShortcut(id) || !isTerminalControlChord(binding));
 }
 
 export interface ShortcutInputMatcher {
@@ -149,7 +150,7 @@ export function createShortcutInputMatcher(deps: {
     // A held key still must not reach the page as a stream of shortcut keys.
     event.preventDefault();
     if (input.isAutoRepeat && !REPEATABLE.has(id)) return;
-    if (!KEY_UP_ACTIONS.has(id) || !deps.runUp) { deps.run(id); return; }
+    if (!isHoldShortcut(id) || !deps.runUp) { deps.run(id); return; }
     // A new hold replaces one whose release never arrived.
     releaseHold();
     deps.run(id);
