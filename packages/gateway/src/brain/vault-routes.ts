@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
+import { CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
 import {
   BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
   BrainPauseRequestSchema, BrainWriteNoteRequestSchema, type BrainEvent, type BrainPrivacyFacts,
@@ -47,6 +48,7 @@ export interface BrainRouteOptions {
   /** Owners of this computer. Brain is the owner's; nobody else reaches it. */
   ownerIds: readonly string[];
   computerName: () => string;
+  runtimeIdentity?: { machineId: string | undefined; runtimeSlot: string };
   principalConfig?: Partial<PrincipalRuntimeConfig>;
   now?: () => Date;
 }
@@ -98,6 +100,14 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     if (!(await options.flags.isEnabled("studio_v2_brain"))) throw new BrainError("unavailable");
     const principal = requireRequestPrincipal(c, options.principalConfig);
     if (principal.source === "dev-default" || !options.ownerIds.includes(principal.userId)) throw new BrainError("forbidden");
+    const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
+    if (expected.status === "invalid") throw new BrainError("invalid");
+    if (expected.status === "present") {
+      const runtime = options.runtimeIdentity;
+      if (!runtime?.machineId) throw new BrainError("unavailable");
+      if (expected.target.ownerId !== principal.userId || expected.target.machineId !== runtime.machineId
+        || expected.target.runtimeSlot !== runtime.runtimeSlot) throw new BrainError("forbidden");
+    }
     await next();
   });
 

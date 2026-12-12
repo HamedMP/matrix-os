@@ -4,7 +4,7 @@
 // partitions never get this hook (lesson L1: remote content can never ride the
 // native principal).
 
-import { MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
@@ -372,6 +372,7 @@ export function installGatewayCors(
         [
           "Authorization, Content-Type, If-Match, x-runtime-slot, X-Matrix-Filename, X-Conversations-Token, X-Matrix-Chat-Metadata, X-Matrix-Chat-Import-Source, X-Matrix-Chat-Last-Reply, X-Matrix-Chat-Failure, X-Matrix-Chat-Protocol, Last-Event-ID",
           DESKTOP_REQUEST_SESSION_HEADER,
+          CHAT_EXPECTED_TARGET_HEADER,
           MATRIX_BILLING_DEFAULT_PLAN_HEADER,
           ...COLLABORATION_REQUEST_HEADERS,
         ].join(", "),

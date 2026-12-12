@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { BrainSurface, useBrainCaptureRequest } from "@matrix-os/ui/brain";
+import { BoundBrainSurface, BrainSurface, useBrainCaptureRequest } from "@matrix-os/ui/brain";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 import { createShellBrainClient } from "./shell-brain-client";
@@ -13,11 +13,13 @@ function openApp(slug: string, title: string): void {
 
 /** `__brain__` in Web Studio, Desktop and Canvas. */
 export default function ShellBrain({ active }: { active?: boolean }) {
-  const client = useMemo(() => createShellBrainClient(), []);
   const captureKey = useBrainCaptureRequest();
   const isFlagOn = useShellFlagLookup();
-  return (
-    <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey}
-      studioActive={active} memoryAvailable={active !== undefined && isFlagOn("studio_v2_chat")} />
-  );
+  if (active === undefined) return <StandaloneBrain captureKey={captureKey} />;
+  return <BoundBrainSurface onOpenApp={openApp} openCaptureKey={captureKey} studioActive={active} memoryAvailable={isFlagOn("studio_v2_chat")} />;
+}
+
+function StandaloneBrain({ captureKey }: { captureKey: string | null }) {
+  const client = useMemo(() => createShellBrainClient(), []);
+  return <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey} />;
 }

@@ -1,4 +1,5 @@
 export { BrainSurface, BrainSurfaceView, type BrainSurfaceProps } from "./BrainSurface.js";
+export { BoundBrainSurface } from "./BoundBrainSurface.js";
 export { BrainStore, useBrainState, type BrainState, type BrainConnection } from "./brain-store.js";
 export {
   createBrainClient, BrainConflictError, BrainRequestError, parseSseFrames,

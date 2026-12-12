@@ -290,6 +290,14 @@ describe("gateway WebSocket Origin", () => {
 });
 
 describe("installGatewayCors", () => {
+  it("permits the selected vault target on Brain preflight", () => {
+    const { session, fire } = corsSession();
+    installGatewayCors(session, () => GATEWAY, "null");
+    const res = fire({ url: `${GATEWAY}/api/brain/notes`, method: "OPTIONS" });
+    expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]
+      .toLowerCase().split(/,\s*/)).toContain("x-matrix-expected-target");
+  });
+
   it("permits canonical chat metadata and resumable stream preflights", () => {
     const { session, fire } = corsSession();
     installGatewayCors(session, () => GATEWAY, "null");

@@ -216,7 +216,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const started = runtime;
   options.app.route("/api/brain", createBrainRoutes({
     runtime: () => started, flags, ownerIds: options.ownerIds,
-    computerName,
+    computerName, runtimeIdentity: { machineId: env.MATRIX_MACHINE_ID, runtimeSlot: env.MATRIX_RUNTIME_SLOT ?? "primary" },
   }));
   return {
     runtime: started,
