@@ -74,7 +74,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
-      if (ref.kind === "builtin") open(options?.title ?? ref.path.replaceAll("_", "") , ref.path);
+      if (ref.kind === "builtin") {
+        useWindowManager.getState().openWindow(options?.title ?? ref.path.replaceAll("_", ""), ref.path, 0, { studioBuiltinRef: ref });
+      }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");

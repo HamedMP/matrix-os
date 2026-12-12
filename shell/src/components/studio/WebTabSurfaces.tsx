@@ -22,7 +22,7 @@ import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useShellFlagLookup();
-  const ref = { kind: "builtin" as const, computerId: "local", path: win.path };
+  const ref = win.studioBuiltinRef ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
   if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
