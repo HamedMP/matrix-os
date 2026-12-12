@@ -1,0 +1,155 @@
+import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
+import type { MachineConnection } from "../primitives/primitive-model.js";
+
+/** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
+export const SIDEBAR_ROW_CAP = 10_000;
+
+export interface TreeSession {
+  id: string;
+  title: string;
+  kind: "terminal" | "chat" | "agent";
+  status: StudioStatusKind;
+  /** "2m", "Needs you", "exit 1". */
+  meta?: string;
+  ref?: StudioTabRef;
+}
+
+export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
+
+export interface TreeProject {
+  id: string;
+  name: string;
+  /** Branch or checkout label shown as meta ("main"). */
+  meta?: string;
+  /** Sessions in the main checkout. */
+  sessions: readonly TreeSession[];
+  /** Worktrees (17.4); omitted when a project has only its main checkout. */
+  workspaces?: readonly TreeWorkspace[];
+}
+
+export interface TreeComputer {
+  id: string;
+  label: string;
+  kind: StudioComputerIconKind;
+  connection: MachineConnection;
+  /** "local", "ssh", "retry 3", "3d ago" when not counting running sessions. */
+  meta?: string;
+  stale?: boolean;
+  projects: readonly TreeProject[];
+}
+
+export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef }
+
+export type SidebarRow =
+  | { type: "computer"; key: string; depth: 0; computer: TreeComputer; running: number; meta: string; expanded: boolean }
+  | { type: "project"; key: string; depth: 1; computerId: string; project: TreeProject; expanded: boolean }
+  | { type: "workspace"; key: string; depth: 2; computerId: string; projectId: string; workspace: TreeWorkspace; expanded: boolean }
+  | { type: "session"; key: string; depth: 2 | 3; computerId: string; projectId: string; session: TreeSession }
+  | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
+  | { type: "chat"; key: string; depth: 1; chat: TreeChat; pinned: boolean }
+  | { type: "cap"; key: string; depth: 0; shown: number };
+
+export interface SessionTreeInput {
+  computers: readonly TreeComputer[];
+  /** "all" groups by computer; a computer id shows only that computer. */
+  selection: "all" | string;
+  /** Collapsed row keys (computer/project/workspace). */
+  collapsed?: Readonly<Record<string, boolean>>;
+  /** Master chats supplied by WS-5, rendered above Chats. */
+  pinned?: readonly TreeChat[];
+  chats?: readonly TreeChat[];
+  /** Case-insensitive filter over computer, project, workspace, session and chat titles. */
+  filter?: string;
+  cap?: number;
+}
+
+const ACTIVE: ReadonlySet<StudioStatusKind> = new Set(["working", "needs-you"]);
+
+export function countRunning(computer: TreeComputer): number {
+  let running = 0;
+  for (const project of computer.projects) {
+    for (const session of project.sessions) if (ACTIVE.has(session.status)) running += 1;
+    for (const workspace of project.workspaces ?? []) for (const session of workspace.sessions) if (ACTIVE.has(session.status)) running += 1;
+  }
+  return running;
+}
+
+/** Nothing running reads "idle", never a bare name (information scent). */
+export function computerMeta(computer: TreeComputer, running = countRunning(computer)): string {
+  if (computer.meta) return computer.meta;
+  return running > 0 ? `${running} running` : "idle";
+}
+
+function matches(filter: string, ...values: Array<string | undefined>): boolean {
+  return values.some((value) => value?.toLowerCase().includes(filter));
+}
+
+/**
+ * Flattens the computers → projects → workspaces → sessions tree, then pinned and Chats, into the rows
+ * the virtualized sidebar renders. Pure; the same input always yields the same rows.
+ */
+export function buildSessionTree(input: SessionTreeInput): SidebarRow[] {
+  const cap = input.cap ?? SIDEBAR_ROW_CAP;
+  const collapsed = input.collapsed ?? {};
+  const filter = input.filter?.trim().toLowerCase() ?? "";
+  const rows: SidebarRow[] = [];
+  let capped = false;
+  const push = (row: SidebarRow): boolean => {
+    if (rows.length >= cap) {
+      capped = true;
+      return false;
+    }
+    rows.push(row);
+    return true;
+  };
+  const computers = input.selection === "all" ? input.computers : input.computers.filter((c) => c.id === input.selection);
+  for (const computer of computers) {
+    const running = countRunning(computer);
+    const computerKey = `c:${computer.id}`;
+    const computerHit = !filter || matches(filter, computer.label);
+    const projectRows: SidebarRow[] = [];
+    for (const project of computer.projects) {
+      const projectKey = `p:${computer.id}:${project.id}`;
+      const projectHit = computerHit || matches(filter, project.name);
+      const children: SidebarRow[] = [];
+      for (const session of project.sessions) {
+        if (projectHit || matches(filter, session.title)) {
+          children.push({ type: "session", key: `s:${computer.id}:${session.id}`, depth: 2, computerId: computer.id, projectId: project.id, session });
+        }
+      }
+      for (const workspace of project.workspaces ?? []) {
+        const wsKey = `w:${computer.id}:${project.id}:${workspace.id}`;
+        const wsHit = projectHit || matches(filter, workspace.name);
+        const sessions = workspace.sessions.filter((s) => wsHit || matches(filter, s.title));
+        if (!wsHit && sessions.length === 0) continue;
+        const expanded = !collapsed[wsKey] || Boolean(filter);
+        children.push({ type: "workspace", key: wsKey, depth: 2, computerId: computer.id, projectId: project.id, workspace, expanded });
+        if (expanded) {
+          for (const session of sessions) children.push({ type: "session", key: `s:${computer.id}:${session.id}`, depth: 3, computerId: computer.id, projectId: project.id, session });
+        }
+      }
+      if (!projectHit && children.length === 0) continue;
+      const expanded = !collapsed[projectKey] || Boolean(filter);
+      projectRows.push({ type: "project", key: projectKey, depth: 1, computerId: computer.id, project, expanded });
+      if (expanded) projectRows.push(...children);
+    }
+    if (!computerHit && projectRows.length === 0) continue;
+    const expanded = !collapsed[computerKey] || Boolean(filter);
+    if (!push({ type: "computer", key: computerKey, depth: 0, computer, running, meta: computerMeta(computer, running), expanded })) break;
+    if (expanded) {
+      for (const row of projectRows) if (!push(row)) break;
+    }
+    if (capped) break;
+  }
+  const pinned = (input.pinned ?? []).filter((chat) => !filter || matches(filter, chat.title));
+  const chats = (input.chats ?? []).filter((chat) => !filter || matches(filter, chat.title));
+  if (!capped && pinned.length > 0 && push({ type: "section", key: "section:pinned", depth: 0, label: "Pinned", count: pinned.length, section: "pinned" })) {
+    for (const chat of pinned) if (!push({ type: "chat", key: `pin:${chat.id}`, depth: 1, chat, pinned: true })) break;
+  }
+  if (!capped && push({ type: "section", key: "section:chats", depth: 0, label: "Chats", count: chats.length, section: "chats" })) {
+    for (const chat of chats) if (!push({ type: "chat", key: `chat:${chat.id}`, depth: 1, chat, pinned: false })) break;
+  }
+  if (capped) rows.push({ type: "cap", key: "cap", depth: 0, shown: rows.length });
+  return rows;
+}
