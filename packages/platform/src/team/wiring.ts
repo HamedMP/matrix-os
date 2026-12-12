@@ -20,6 +20,8 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
+import { TeamAppAccess, type TeamAppAccessDeps } from "./app-access.js";
+import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
@@ -41,6 +43,7 @@ export interface TeamOrgComposition {
   join: TeamJoin | null;
   cleanups: ClerkCleanups | null;
   membershipHook: MembershipProjectionHook | null;
+  appAccess: TeamAppAccess | null;
   shutdown(): Promise<void>;
 }
 
@@ -65,6 +68,8 @@ export async function createTeamOrg(options: {
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
   joinUpstream?: JoinUpstream;
+  /** Platform-to-home activation of an approved org share; unwired until the gateway offers the endpoint. */
+  activateOrgAudience?: TeamAppAccessDeps["activateOrgAudience"];
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -89,6 +94,7 @@ export async function createTeamOrg(options: {
   let cleanups: ClerkCleanups | null = null;
   let membershipHook: MembershipProjectionHook | null = null;
   let sweepRevokes: (() => Promise<number>) | undefined;
+  let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
@@ -123,6 +129,15 @@ export async function createTeamOrg(options: {
       ...(resolveProfiles ? { resolveInviterName: async (actorId: string) => (await resolveProfiles([actorId])).get(actorId)?.displayName ?? null } : {}),
       ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
     });
+    appAccess = new TeamAppAccess({
+      db: options.db,
+      now,
+      isCurrentMember: (input) => access.projection.isCurrentMember(input),
+      ...(options.activateOrgAudience ? { activateOrgAudience: options.activateOrgAudience } : {}),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
+    });
+    routes.route("/", createTeamAppAccessRoutes({ gate, resolveActor: options.resolveActor, available: Boolean(organizations), access: appAccess }));
     routes.route("/", createTeamJoinRoutes({
       gate,
       resolveActor: options.resolveActor,
@@ -143,13 +158,15 @@ export async function createTeamOrg(options: {
 
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  if (options.startTimers && invites && join && cleanups) {
+  // The four services are built together under `options.db`, so the guard only narrows their types.
+  if (options.startTimers && invites && join && cleanups && appAccess) {
     const sweeper = invites;
     const joiner = join;
     const cleaner = cleanups;
+    const requests = appAccess;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.(), requests.sweep()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -165,6 +182,7 @@ export async function createTeamOrg(options: {
     join,
     cleanups,
     membershipHook,
+    appAccess,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
