@@ -15,8 +15,8 @@ import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent: vi.fn(() => () => undefined) }));
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: ({ sessionName, focused }: { sessionName: string; focused: boolean }) =>
-    <output data-focused={focused}>{sessionName}</output>,
+  default: ({ sessionName, active, focused }: { sessionName: string; active: boolean; focused: boolean }) =>
+    <output data-active={active} data-focused={focused}>{sessionName}</output>,
 }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
   TabPane: ({ tab }: { tab: { title: string } }) => <div>{tab.title}</div>,
@@ -86,7 +86,13 @@ function runtime({ listed = [], fail = false, hold, holdEnsure }: {
       return Response.json({ projects: [] });
     } });
   useConnection.setState({ api, authGeneration: generation, status: "signed-in", userId: "fixture-owner", handle: "fixture", runtimeSlot: slot, platformHost: api.baseUrl });
-  return { writes, reads, creates: () => writes.filter(({ path }) => path === createRoute) };
+  return {
+    writes, reads, creates: () => writes.filter(({ path }) => path === createRoute),
+    finish(index: number) {
+      const tab = terminalInventory.find((entry) => entry.id === terminalId(index));
+      if (tab) tab.status = "exited";
+    },
+  };
 }
 
 function expectBound(request: { slot: string | null; session: string | null }) {
@@ -260,5 +266,37 @@ describe("ENG-756 Electron root carried behavior", () => {
     expect(pane).toHaveTextContent("This computer");
     expect(pane).not.toHaveTextContent("Main computer");
     expect(within(pane).getByText("local:t9")).toHaveAttribute("data-focused", "true");
+  });
+
+  it("keeps the surviving split instance when the original terminal finishes after its pane closes", async () => {
+    const target = runtime({ listed: [wireTab(2, "Original shell")] });
+    const tabId = useTabs.getState().openTab({ kind: "terminal", title: "Original shell", sessionName: terminalKey(2) });
+    openRoot();
+    const origin = await screen.findByRole("region", { name: "Original shell" });
+    fireEvent.click(within(origin).getByRole("button", { name: "Split right pane Original shell" }));
+    const sibling = await screen.findByText(terminalKey(1), { selector: "output" });
+    fireEvent.click(within(origin).getByRole("button", { name: "Close pane Original shell" }));
+    expect(sibling).toBeInTheDocument();
+    target.finish(2);
+    await act(async () => { await useShellSessions.getState().load(useConnection.getState().api!); });
+    expect(useShellSessions.getState().sessions.find(({ name }) => name === terminalKey(2))?.status).toBe("exited");
+    expect(screen.getByText(terminalKey(1), { selector: "output" })).toBe(sibling);
+    expect(sibling).toHaveAttribute("data-focused", "true");
+    expect(activeTab()?.id).toBe(tabId);
+    expect(target.creates()).toHaveLength(1);
+  });
+
+  it("keeps a finished solo terminal visible with its output surface detached", async () => {
+    const target = runtime({ listed: [wireTab(2, "Finished shell")] });
+    useTabs.getState().openTab({ kind: "terminal", title: "Finished shell", sessionName: terminalKey(2) });
+    openRoot();
+    await screen.findByRole("region", { name: "Finished shell" });
+    const terminal = await screen.findByText(terminalKey(2), { selector: "output" });
+    expect(terminal).toHaveAttribute("data-active", "true");
+    target.finish(2);
+    await act(async () => { await useShellSessions.getState().load(useConnection.getState().api!); });
+    expect(screen.getByText(terminalKey(2), { selector: "output" })).toBe(terminal);
+    expect(terminal).toHaveAttribute("data-active", "false");
+    expect(screen.getByText("Terminal finished", { selector: "[role=status]" })).toBeVisible();
   });
 });

@@ -12,6 +12,7 @@ export interface StudioPaneTerminal {
   title: string;
   computerName: string;
   cwd?: string;
+  live: boolean;
 }
 
 const MAX_SAVED_PANE_TABS = 50;
@@ -26,8 +27,8 @@ const usePaneTabs = create<{ tabs: Record<string, PaneTab>; save(id: string, val
 }));
 const newPaneId = () => crypto.randomUUID();
 
-function EmbeddedTerminal({ sessionName, active, focused, onPaneAction }: {
-  sessionName: string; active: boolean; focused: boolean; onPaneAction(action: TerminalPaneAction): void;
+function EmbeddedTerminal({ sessionName, snapshotKey, active, focused, onPaneAction }: {
+  sessionName: string; snapshotKey: string; active: boolean; focused: boolean; onPaneAction(action: TerminalPaneAction): void;
 }) {
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
@@ -35,28 +36,29 @@ function EmbeddedTerminal({ sessionName, active, focused, onPaneAction }: {
     setManager(instance);
     return () => instance.dispose();
   }, []);
-  return manager ? <TerminalView sessionName={sessionName} active={active} focused={focused}
+  return manager ? <TerminalView sessionName={sessionName} snapshotKey={snapshotKey} active={active} focused={focused}
     controlsHost={null} attachManager={manager} onPaneAction={onPaneAction} /> : null;
 }
 
-export function DesktopStudioTerminalPane({ tabId, sessionName, terminal, active, describe, close, createBeside }: {
-  tabId: string; sessionName: string; terminal: StudioPaneTerminal; active: boolean;
+export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, describe, close, createBeside }: {
+  tabId: string; sessionName: string; authority: string; native: boolean; title: string; computerName: string; active: boolean;
   describe(sessionName: string): StudioPaneTerminal | undefined;
   close(): void;
   createBeside(sessionName: string): Promise<string | null>;
 }) {
   const solo = useMemo(() => singlePaneTab(sessionName, newPaneId), [sessionName]);
-  const saved = usePaneTabs((state) => state.tabs[tabId]);
+  const layoutKey = JSON.stringify([authority, tabId]);
+  const saved = usePaneTabs((state) => state.tabs[layoutKey]);
   const tab = saved ?? solo;
-  const latest = () => usePaneTabs.getState().tabs[tabId] ?? solo;
-  const save = (next: PaneTab) => usePaneTabs.getState().save(tabId, next);
+  const latest = () => usePaneTabs.getState().tabs[layoutKey] ?? solo;
+  const save = (next: PaneTab) => usePaneTabs.getState().save(layoutKey, next);
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const [splitFailed, setSplitFailed] = useState(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const split = async (id: string, source: string, side: "right" | "down") => {
-    if (inFlight.current || !splitPane(latest(), id, side, "pending", newPaneId)) return;
+    if (inFlight.current || !describe(source)?.live || !splitPane(latest(), id, side, "pending", newPaneId)) return;
     inFlight.current = true;
     try {
       const created = await createBeside(source);
@@ -87,11 +89,18 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, terminal, active
 
   return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={leaves(tab.root).length}>
     <TerminalPaneTree embedded tab={tab} paneInfo={(leaf) => {
-      const pane = describe(leaf.terminal) ?? (leaf.terminal === sessionName ? terminal : { title: leaf.terminal, computerName: terminal.computerName });
+      const pane = describe(leaf.terminal) ?? { title: leaf.terminal === sessionName ? title : leaf.terminal, computerName, cwd: undefined };
       return { title: pane.title, detail: [pane.computerName, pane.cwd].filter(Boolean).join(" · "), icon: <SquareTerminal size={13} aria-hidden /> };
     }}
-      renderPane={(leaf, focused) => <EmbeddedTerminal sessionName={leaf.terminal} active={active} focused={active && focused}
-        onPaneAction={(action) => run(leaf.id, action)} />}
+      renderPane={(leaf, focused) => {
+        const terminal = describe(leaf.terminal);
+        const live = active && terminal?.live === true;
+        return <>
+          <EmbeddedTerminal sessionName={leaf.terminal} snapshotKey={native ? leaf.terminal : JSON.stringify([authority, leaf.terminal])}
+            active={live} focused={live && focused} onPaneAction={(action) => run(leaf.id, action)} />
+          {terminal?.live ? null : <p role="status">{terminal ? "Terminal finished" : "Terminal unavailable on this computer"}</p>}
+        </>;
+      }}
       onPaneButton={(id, button) => {
         if (button === "split-right" || button === "split-down") run(id, { type: "split", direction: button === "split-right" ? "right" : "down" });
         else run(id, { type: button === "zoom" ? "fullscreen" : "close" });

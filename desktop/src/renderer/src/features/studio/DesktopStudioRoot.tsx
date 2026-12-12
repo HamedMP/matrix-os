@@ -78,6 +78,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTabId = useTabs((s) => s.activeTabId);
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
+  const hostedAuthority = useConnection(({ status, api, userId, platformHost, runtimeSlot, authGeneration }) =>
+    status === "signed-in" && api && userId && platformHost && runtimeSlot
+      ? JSON.stringify([userId, platformHost, runtimeSlot, authGeneration]) : null);
   const data = useCurrentComputerData();
   const native = useLocalTerminals();
   const mount = useRef<object | null>(null);
@@ -188,14 +191,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const describeTerminal = (name: string): StudioPaneTerminal | undefined => {
     const nativeComputer = studioNativeComputerId(name);
     if (nativeComputer) {
-      const fact = native.state.status === "ready" ? native.state.facts.find(({ id, finished }) => !finished && localSessionName(id) === name) : undefined;
+      const fact = native.state.status === "ready" ? native.state.facts.find(({ id }) => localSessionName(id) === name) : undefined;
       if (!fact) return undefined;
-      return { title: fact.title, computerName: nativeComputer === "local" ? localLabel : nativeComputer.slice(4), cwd: fact.folder };
+      return { title: fact.title, computerName: nativeComputer === "local" ? localLabel : nativeComputer.slice(4), cwd: fact.folder, live: !fact.finished };
     }
-    const session = data.namedSessions.find(({ name: key, status }) => key === name && status !== "exited");
+    const session = hostedAuthority && data.namedSessions.find(({ name: key }) => key === name);
     if (!session) return undefined;
     const cwd = session.cwd && !session.cwd.startsWith("~") ? `~/${session.cwd}` : session.cwd;
-    return { title: session.title || session.tabId, computerName: data.label, cwd };
+    return { title: session.title || session.tabId, computerName: data.label, cwd, live: session.status !== "exited" };
   };
   const createBeside = async (name: string): Promise<string | null> => {
     const nativeComputer = studioNativeComputerId(name);
@@ -253,12 +256,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ) : visibleTabs.map((tab) => {
           const active = tab.id === activeTabId;
           const name = tab.kind === "terminal" && !tab.sharedScopeId ? tab.sessionName : undefined;
-          const recognized = name && (studioNativeComputerId(name) || isValidShellSessionName(name));
+          const nativeComputer = name ? studioNativeComputerId(name) : null;
+          const recognized = name && (nativeComputer || isValidShellSessionName(name));
           const bound = tab.studioRef?.kind !== "terminal" || tab.studioRef.computerId === computerId;
-          const terminal = recognized && bound ? describeTerminal(name) : undefined;
+          const authority = nativeComputer ?? (bound ? hostedAuthority : null);
+          const computerName = nativeComputer === "local" ? localLabel : nativeComputer?.slice(4) ?? data.label;
           return <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={!active}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              {name && terminal ? <DesktopStudioTerminalPane tabId={tab.id} sessionName={name} terminal={terminal} active={active}
+              {name && recognized && authority ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
+                authority={authority} native={Boolean(nativeComputer)} title={tab.title} computerName={computerName} active={active}
                 describe={describeTerminal} close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
                 : recognized ? <p role="status">Terminal unavailable on this computer.</p>
                 : <TabPane tab={tab} active={active && !(overlayOpen && isNativeEmbedTab(tab))} visible={active} />}
