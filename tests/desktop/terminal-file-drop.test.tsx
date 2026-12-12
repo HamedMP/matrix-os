@@ -389,4 +389,23 @@ describe("Electron Terminal protected file drag", () => {
     }, { timeoutMs: 30_000 });
   });
 
+  it("keeps text paste available without offering or dispatching file attachment", async () => {
+    attachMock.mockImplementation((_name: string, events: ShellSocketEvents) => {
+      events.onState("attached");
+      return { resize: attachmentResize, write: attachmentWrite, writeBinary: attachmentWriteBinary, focus: vi.fn(), facts: vi.fn() };
+    });
+    const invoke = vi.fn(async () => ({ status: "files", files: [{ name: "archive.txt", mimeType: "text/plain", dataBase64: "eA==" }] }));
+    Object.defineProperty(window, "operator", { configurable: true, value: { invoke } });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "plain text" } });
+    const post = vi.fn();
+    useConnection.setState({ api: { post } as never });
+    render(<TerminalView sessionName={TERMINAL_REF_KEY} allowFileTransfer={false} />);
+
+    expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+    createdTerminals.at(-1)!.customKeyEventHandler?.(new KeyboardEvent("keydown", { key: "v", metaKey: true }));
+    await waitFor(() => expect(attachmentWrite).toHaveBeenCalledExactlyOnceWith("plain text"));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
 });
