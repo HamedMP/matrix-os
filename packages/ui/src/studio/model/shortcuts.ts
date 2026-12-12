@@ -17,10 +17,16 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
   { id: "studio.new-terminal", title: "New terminal", group: "Create", shortcut: "Mod+T" },
 ];
 
+/**
+ * Keys a browser keeps for itself (close tab, new tab, reopen tab, new window): a page never receives them,
+ * so Web Studio does not list them.
+ */
+export const BROWSER_RESERVED_SHORTCUTS: readonly string[] = ["Mod+W", "Mod+T", "Mod+Shift+T", "Mod+N"];
+
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */
-export function shortcutEntries(commands: readonly StudioCommand[], query = ""): ShortcutEntry[] {
+export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = []): ShortcutEntry[] {
   const registered = commands.filter((command) => command.shortcut).map((command) => ({ id: command.id, title: command.title, group: command.group, shortcut: command.shortcut! }));
-  const all = [...STUDIO_CORE_SHORTCUTS, ...registered];
+  const all = [...STUDIO_CORE_SHORTCUTS, ...registered].filter((entry) => !omit.includes(entry.shortcut));
   const q = query.trim().toLowerCase();
   return q ? all.filter((entry) => entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q)) : all;
 }

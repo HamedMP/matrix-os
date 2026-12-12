@@ -11,13 +11,15 @@ export interface ShortcutSheetProps {
   onClose: () => void;
   isFlagOn: (flag: string) => boolean;
   onOpenSettings?: () => void;
+  /** Shortcuts this host cannot receive (Web: `BROWSER_RESERVED_SHORTCUTS`); they are not listed. */
+  omitShortcuts?: readonly string[];
 }
 
 /** Figma 3b.12 Shortcuts `3038:3642`: grouped, searchable; the same registry feeds the palette and Settings. */
-export function ShortcutSheet({ open, onClose, isFlagOn, onOpenSettings }: ShortcutSheetProps) {
+export function ShortcutSheet({ open, onClose, isFlagOn, onOpenSettings, omitShortcuts }: ShortcutSheetProps) {
   const [query, setQuery] = useState("");
   const commands = visibleEntries(useRegistry(studioCommands), isFlagOn);
-  const groups = groupShortcuts(shortcutEntries(commands, query));
+  const groups = groupShortcuts(shortcutEntries(commands, query, omitShortcuts));
   return (
     <StudioDialog
       open={open}
