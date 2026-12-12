@@ -59,7 +59,7 @@ export function registerHerdrSessionRoutes(options: {
 }) {
   options.app.route("/api/terminal/herdr", createHerdrRoutes(options));
   const read = options.hostedImport;
-  if (read) options.app.get("/api/terminal/herdr-import", async (c) => {
+  if (read) options.app.get("/api/terminal/herdr-import", async (c: Context) => {
     const access = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds);
     if (access === "unavailable") return c.json({ error: "Terminal operation unavailable" }, 503);
     if (access !== "allowed" || readPreviewTerminalOwner(c)) return c.json({ error: "Not found" }, 404);
