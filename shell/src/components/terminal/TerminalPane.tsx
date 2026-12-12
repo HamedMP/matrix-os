@@ -39,6 +39,7 @@ import {
 } from "./terminal-restore";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
 import { applyTerminalAppearance } from "./terminal-appearance";
+import { ringTerminalBell } from "./terminal-bell";
 import { buildTerminalFontStack } from "./terminal-fonts";
 import { createCodexTuiCompatTransform, transformTerminalOutputForCompat, type CodexTuiCompatTransform } from "./codex-tui-compat";
 import { createWebTerminalGridPresentation } from "./terminal-grid-presentation";
@@ -61,6 +62,8 @@ import {
   MAX_OSC52_BASE64_LENGTH,
   OSC52_ALLOWED_TARGETS,
   TERMINAL_FAST_SCROLL_SENSITIVITY,
+  TERMINAL_LEGACY_LINE_HEIGHT,
+  TERMINAL_LEGACY_OPTION_IS_META,
   TERMINAL_SCROLLBACK_LINES,
   TERMINAL_SCROLL_SENSITIVITY,
   applyXtermScrollOptions,
@@ -169,13 +172,20 @@ export function TerminalPane({
   canvasZoom = 1,
 }: TerminalPaneProps) {
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
-  const terminalFontSize = useTerminalSettings((s) => s.fontSize);
-  const terminalFontFamily = useTerminalSettings((s) => s.fontFamily);
-  const terminalLigatures = useTerminalSettings((s) => s.ligatures);
-  const terminalCursorStyle = useTerminalSettings((s) => s.cursorStyle);
+  // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
+  const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
+  const terminalFontSize = useTerminalSettings((s) => s.account?.fontSize ?? s.fontSize);
+  const terminalFontFamily = useTerminalSettings((s) => s.account?.fontFamily ?? s.fontFamily);
+  const terminalLigatures = useTerminalSettings((s) => s.account?.ligatures ?? s.ligatures);
+  const terminalCursorStyle = useTerminalSettings((s) => s.account?.cursorStyle ?? s.cursorStyle);
   const terminalSmoothScroll = useTerminalSettings((s) => s.smoothScroll);
-  const cursorBlink = useTerminalSettings((s) => s.cursorBlink);
-  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId);
+  const cursorBlink = useTerminalSettings((s) => s.account?.cursorBlink ?? s.cursorBlink);
+  const accountLineHeight = useTerminalSettings((s) => s.account?.lineHeight);
+  const accountScrollback = useTerminalSettings((s) => s.account?.scrollback);
+  const accountOptionAsMeta = useTerminalSettings((s) => s.account?.optionAsMeta);
+  const accountPadding = useTerminalSettings((s) => s.account?.padding);
+  const accountBell = useTerminalSettings((s) => s.account?.bell ?? "off");
+  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
   const terminalSurfaceBackground = terminalSurfaceTheme.background;
   // Visual-viewport state drives keyboard-aware re-fitting on mobile: when the
   // iOS soft keyboard opens the layout viewport doesn't shrink, so the terminal
@@ -212,6 +222,12 @@ export function TerminalPane({
   const hasExclusiveOwnershipRef = useRef(false);
   const requestedOwnershipRef = useRef<"exclusive" | "observe" | null>(isFocused ? "exclusive" : null);
   const onResizeDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const onBellDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const bellModeRef = useRef(accountBell);
+  // The account look can arrive while xterm is still loading; a terminal created
+  // after that reads these and re-applies the latest look once it exists.
+  const accountTerminalOptionsRef = useRef<{ lineHeight?: number; scrollback?: number; optionAsMeta?: boolean }>({});
+  const applyAccountAppearanceRef = useRef<() => void>(() => undefined);
   const initialStartupCommandRef = useRef(startupCommand);
   const [searchOpen, setSearchOpen] = useState(false);
   const [terminalLinks, dispatchTerminalLinks] = useReducer(
@@ -641,7 +657,7 @@ export function TerminalPane({
       let webglAddon: unknown = null;
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
-      const xtermTheme = buildXtermTheme(theme, terminalThemeId);
+      const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
       codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
 
       const nativeHistory = createTerminalNativeHistory({
@@ -802,11 +818,13 @@ export function TerminalPane({
 
         if (disposed) return;
 
+        const accountTerminalOptions = accountTerminalOptionsRef.current;
         const xterm = new XTerm({
           cursorBlink,
           cursorStyle: terminalCursorStyle,
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
-          scrollback: TERMINAL_SCROLLBACK_LINES,
+          scrollback: accountTerminalOptions.scrollback ?? TERMINAL_SCROLLBACK_LINES,
+          ...(accountTerminalOptions.lineHeight !== undefined ? { lineHeight: accountTerminalOptions.lineHeight } : {}),
           scrollSensitivity: TERMINAL_SCROLL_SENSITIVITY,
           fastScrollSensitivity: TERMINAL_FAST_SCROLL_SENSITIVITY,
           scrollOnUserInput: true,
@@ -820,7 +838,7 @@ export function TerminalPane({
           linkHandler: { activate: activateTerminalLink },
           // Make ⌥ (Option) on macOS act as Meta — without this, Option+Left/Right
           // never reaches the shell as ESC-b / ESC-f, so word-jump is broken.
-          macOptionIsMeta: true,
+          macOptionIsMeta: accountTerminalOptions.optionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
           // Send a Unicode bullet for Option+key combos that fall through to the
           // browser instead of producing accented characters.
           macOptionClickForcesSelection: true,
@@ -845,6 +863,8 @@ export function TerminalPane({
         fitAddon = nextFitAddon;
         termRef.current = xterm;
         fitAddonRef.current = nextFitAddon;
+        // The options effect ran before this terminal existed; apply the latest account look now.
+        applyAccountAppearanceRef.current();
         scheduleStableFit();
 
         // GPU renderer — instantiated after open() + initial fit(). Falls back
@@ -1236,7 +1256,7 @@ export function TerminalPane({
               term.write(transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
-                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId)),
+                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
               ));
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
@@ -1558,6 +1578,11 @@ export function TerminalPane({
         }
       });
 
+      onBellDisposableRef.current?.dispose();
+      onBellDisposableRef.current = term.onBell(() => {
+        ringTerminalBell(bellModeRef.current, containerRef.current);
+      });
+
       onResizeDisposableRef.current?.dispose();
       onResizeDisposableRef.current = term.onResize(({ cols, rows }: { cols: number; rows: number }) => {
         if (usesCanonicalGrid()) {
@@ -1626,6 +1651,8 @@ export function TerminalPane({
         binaryInputSupportedRef.current = false;
         onResizeDisposableRef.current?.dispose();
         onResizeDisposableRef.current = null;
+        onBellDisposableRef.current?.dispose();
+        onBellDisposableRef.current = null;
         const shouldCache = !isClosingRef.current && (shouldCacheOnUnmountRef.current?.(paneId) ?? true);
         const shouldDestroy = shouldDestroyOnUnmountRef.current?.(paneId) ?? false;
         log("cleanup", {
@@ -1706,10 +1733,20 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    const xtermTheme = buildXtermTheme(theme, terminalThemeId);
-    codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
+    bellModeRef.current = accountBell;
+  }, [accountBell]);
 
-    if (termRef.current && fitAddonRef.current) {
+  useEffect(() => {
+    const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
+    codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
+    accountTerminalOptionsRef.current = {
+      ...(accountLineHeight !== undefined ? { lineHeight: accountLineHeight } : {}),
+      ...(accountScrollback !== undefined ? { scrollback: accountScrollback } : {}),
+      ...(accountOptionAsMeta !== undefined ? { optionAsMeta: accountOptionAsMeta } : {}),
+    };
+
+    const apply = () => {
+      if (!termRef.current || !fitAddonRef.current) return;
       applyXtermSurfaceBackground(
         (termRef.current as { element?: HTMLElement }).element,
         xtermTheme.background,
@@ -1727,12 +1764,26 @@ export function TerminalPane({
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
           ligatures: terminalLigatures,
           fit: !Boolean(sessionIdRef.current && isCanonicalShellSessionId(sessionIdRef.current)),
+          // Without the account look a reused terminal returns to the local values, not the last account ones.
+          lineHeight: accountLineHeight ?? TERMINAL_LEGACY_LINE_HEIGHT,
+          scrollback: accountScrollback ?? TERMINAL_SCROLLBACK_LINES,
+          macOptionIsMeta: accountOptionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
+          // Without the account look the xterm element has no padding (the container keeps its gutter).
+          padding: accountPadding ?? 0,
         },
       );
       softGridLayoutRef.current?.();
       viewportMeasureRef.current?.();
-    }
+    };
+    // Only the account look needs a late re-apply; local settings are read at creation.
+    applyAccountAppearanceRef.current = accountXtermTheme ? apply : () => undefined;
+    apply();
   }, [
+    accountLineHeight,
+    accountOptionAsMeta,
+    accountPadding,
+    accountScrollback,
+    accountXtermTheme,
     cursorBlink,
     terminalCursorStyle,
     terminalFontFamily,
@@ -1816,8 +1867,9 @@ export function TerminalPane({
       style={{
         outline: isFocused ? "1px solid var(--primary)" : "none",
         outlineOffset: "-1px",
-        // Left gutter so the prompt isn't jammed against the window edge.
-        paddingLeft: 12,
+        // Left gutter so the prompt isn't jammed against the window edge; the
+        // account look pads the xterm element itself instead (fit subtracts it).
+        paddingLeft: accountPadding !== undefined ? 0 : 12,
         backgroundColor: terminalSurfaceBackground,
       }}
       onPointerDown={handleFocus}

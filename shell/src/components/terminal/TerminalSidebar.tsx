@@ -10,6 +10,7 @@ import { NewSessionSplitButton } from "./NewSessionSplitButton";
 import { ShellCloseConfirmation } from "./ShellCloseConfirmation";
 import { useTerminalAppContext } from "./TerminalAppContext";
 import { ThemePickerButton } from "./TerminalThemePicker";
+import { TerminalThemeFooterControl } from "./TerminalAccountAppearance";
 import { isCanonicalShellSessionId, parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
 import {
   DEFAULT_CWD,
@@ -1147,7 +1148,7 @@ export function LocalTerminalSidebar({
           padding: ctx.mobile ? "13px 20px calc(13px + env(safe-area-inset-bottom))" : "12px 18px",
         }}
       >
-        <ThemePickerButton mobile={ctx.mobile} menuPlacement="above-start" />
+        <TerminalThemeFooterControl fallback={<ThemePickerButton mobile={ctx.mobile} menuPlacement="above-start" />} />
       </div>
       {!ctx.mobile ? (
         <button

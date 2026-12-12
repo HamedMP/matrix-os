@@ -15,6 +15,8 @@ const { terminalSettingsState } = vi.hoisted(() => ({
   terminalSettingsState: {
     appThemeId: "matrix-dark",
     themeId: "system",
+    account: null,
+    setAccount: () => undefined,
     fontSize: 13,
     fontFamily: "JetBrains Mono",
     ligatures: true,

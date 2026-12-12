@@ -59,6 +59,8 @@ const createdTerminals = vi.hoisted(() => [] as Array<{
   flushWrites: () => void;
   emitData: (data: string) => void;
   emitBinary: (data: string) => void;
+  emitBell: () => void;
+  onBell: ReturnType<typeof vi.fn>;
   resize: ReturnType<typeof vi.fn>;
   write: ReturnType<typeof vi.fn>;
   reset: ReturnType<typeof vi.fn>;
@@ -238,6 +240,12 @@ vi.mock("@xterm/xterm", () => ({
       return { dispose: vi.fn(() => { this.binaryListener = null; }) };
     });
     emitBinary = (data: string) => this.binaryListener?.(data);
+    private bellListener: (() => void) | null = null;
+    onBell = vi.fn((listener: () => void) => {
+      this.bellListener = listener;
+      return { dispose: vi.fn(() => { this.bellListener = null; }) };
+    });
+    emitBell = () => this.bellListener?.();
     onResize = vi.fn(() => ({ dispose: vi.fn() }));
     attachCustomKeyEventHandler = vi.fn((handler: (event: KeyboardEvent) => boolean) => {
       this.customKeyEventHandler = handler;
@@ -352,25 +360,28 @@ vi.mock("@/lib/posthog-client", () => ({
   capturePostHogLog: vi.fn(),
 }));
 
-vi.mock("@/stores/terminal-settings", () => {
-  const state = {
-    themeId: "system",
-    fontSize: 13,
-    fontFamily: "JetBrains Mono",
-    ligatures: true,
-    cursorStyle: "block",
-    smoothScroll: true,
-    cursorBlink: true,
-  };
-  return {
-    useTerminalSettings: (selector: (value: typeof state) => unknown) => selector(state),
-  };
-});
+const terminalSettingsState = vi.hoisted(() => ({
+  themeId: "system",
+  account: null as null | Record<string, unknown>,
+  setAccount: () => undefined,
+  fontSize: 13,
+  fontFamily: "JetBrains Mono",
+  ligatures: true,
+  cursorStyle: "block",
+  smoothScroll: true,
+  cursorBlink: true,
+}));
+
+vi.mock("@/stores/terminal-settings", () => ({
+  useTerminalSettings: (selector: (value: typeof terminalSettingsState) => unknown) => selector(terminalSettingsState),
+}));
 
 import { TerminalPane } from "../../shell/src/components/terminal/TerminalPane.js";
 import { COLD_REPLAY_TIMEOUT_MS } from "../../shell/src/components/terminal/cold-replay-visibility.js";
 import { cacheTerminal } from "../../shell/src/components/terminal/terminal-cache.js";
 import { capturePostHogEvent } from "../../shell/src/lib/posthog-client.js";
+import { applyTerminalAppearance } from "../../shell/src/components/terminal/terminal-appearance.js";
+import { getTerminalThemePreset } from "../../shell/src/components/terminal/terminal-themes.js";
 
 const mockedCacheTerminal = vi.mocked(cacheTerminal);
 const mockedCapturePostHogEvent = vi.mocked(capturePostHogEvent);
@@ -476,6 +487,7 @@ function createCachedTerminal() {
       onData: vi.fn(() => ({ dispose: vi.fn() })),
       onBinary: vi.fn(() => ({ dispose: vi.fn() })),
       onResize: vi.fn(() => ({ dispose: vi.fn() })),
+      onBell: vi.fn(() => ({ dispose: vi.fn() })),
       attachCustomKeyEventHandler: vi.fn(),
       clearSelection: vi.fn(),
       hasSelection: vi.fn(() => false),
@@ -497,6 +509,7 @@ describe("TerminalPane scrolling", () => {
       configurable: true,
       value: "MacIntel",
     });
+    terminalSettingsState.account = null;
     createdTerminals.length = 0;
     createdFitAddons.length = 0;
     createdWebglAddons.length = 0;
@@ -1188,6 +1201,70 @@ describe("TerminalPane scrolling", () => {
     expect(terminal.viewport?.style.getPropertyValue("scrollbar-gutter")).toBe("stable");
     expect(terminal.viewport?.style.overscrollBehavior).toBe("contain");
     expect(terminal.viewport?.style.touchAction).toBe("pan-y");
+  });
+
+  it("a pane opened after the account look loaded is created with it and rings the account bell", async () => {
+    terminalSettingsState.account = {
+      themeId: "forest", xtermTheme: getTerminalThemePreset("dark"), fontFamily: "Fira Code", fontSize: 15, ligatures: false,
+      cursorStyle: "underline", cursorBlink: false, lineHeight: 1.5, scrollback: 20_000, optionAsMeta: false, padding: 6, bell: "visual",
+    };
+    render(
+      <TerminalPane
+        paneId="pane-account-look"
+        cwd=""
+        theme={theme}
+        isFocused={false}
+        isClosing={false}
+        shouldCacheOnUnmount={() => false}
+        shouldDestroyOnUnmount={() => false}
+        onFocus={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(createdTerminals).toHaveLength(1));
+    const terminal = createdTerminals[0];
+    expect(terminal.options).toEqual(expect.objectContaining({ scrollback: 20_000, lineHeight: 1.5, macOptionIsMeta: false }));
+    // The options effect ran before xterm loaded; the new terminal still gets the whole account look.
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance)).toHaveBeenCalledWith(
+      terminal, expect.anything(), expect.objectContaining({ fontSize: 15, cursorStyle: "underline", lineHeight: 1.5, padding: 6 }),
+    ));
+
+    const viewport = document.querySelector<HTMLElement>("[data-terminal-viewport]")!;
+    expect(viewport.style.paddingLeft).toBe("0px");
+    await waitFor(() => expect(terminal.onBell).toHaveBeenCalled());
+    act(() => terminal.emitBell());
+    expect(viewport.style.filter).toBe("brightness(1.4)");
+  });
+
+  it("returns a terminal to the legacy line height, scrollback and Option-as-Meta when the account look goes away", async () => {
+    terminalSettingsState.account = {
+      themeId: "forest", xtermTheme: getTerminalThemePreset("dark"), fontFamily: "Fira Code", fontSize: 15, ligatures: false,
+      cursorStyle: "underline", cursorBlink: false, lineHeight: 1.5, scrollback: 20_000, optionAsMeta: false, padding: 6, bell: "off",
+    };
+    const pane = () => (
+      <TerminalPane
+        paneId="pane-account-look-gone"
+        cwd=""
+        theme={theme}
+        isFocused={false}
+        isClosing={false}
+        shouldCacheOnUnmount={() => false}
+        shouldDestroyOnUnmount={() => false}
+        onFocus={() => {}}
+      />
+    );
+    const { rerender } = render(pane());
+    await waitFor(() => expect(createdTerminals).toHaveLength(1));
+    const terminal = createdTerminals[0];
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance)).toHaveBeenCalledWith(
+      terminal, expect.anything(), expect.objectContaining({ lineHeight: 1.5, scrollback: 20_000, macOptionIsMeta: false }),
+    ));
+
+    // The flag turned off or the account route became unavailable: the legacy picker shows again.
+    terminalSettingsState.account = null;
+    rerender(pane());
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance).mock.calls.at(-1)?.[2])
+      .toMatchObject({ lineHeight: 1, scrollback: 10_000, macOptionIsMeta: true, padding: 0 }));
   });
 
   it("applies scroll surface and options to cached xterm instances on restore", async () => {
