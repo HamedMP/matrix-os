@@ -38,7 +38,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   function WebTabSurface({ win, active, projectComputers }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
-    if (win.path === "__folder__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local") || webHostedProjectWindowRef(win.path)) {
+    if (win.path === "__folder__" || win.path === "__schedules__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local") || webHostedProjectWindowRef(win.path)) {
       return <RealWebTabSurface win={win} active={active} projectComputers={projectComputers} />;
     }
     return (
@@ -96,6 +96,14 @@ vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefi
 // The paired matrix-node machines the sidebar lists (empty unless a test adds some).
 const pairedNodes = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 vi.mock("@matrix-os/ui/compute-onboarding", async (load) => ({ ...(await load<object>()), useComputeNodeComputers: () => pairedNodes.list }));
+const schedulesBinder = vi.hoisted(() => ({ factory: null as null | ((slot: string, signal: AbortSignal) => Promise<unknown>) }));
+vi.mock("@/components/settings/sections/WebComputerBindingProvider", async (load) => {
+  const actual = await load<typeof import("@/components/settings/sections/WebComputerBindingProvider")>();
+  return { ...actual, useWebHostedComputerBindingFactory: () => {
+    const factory = actual.useWebHostedComputerBindingFactory();
+    return schedulesBinder.factory ?? factory;
+  } };
+});
 // WS-16 growth surfaces, recorded at the producer boundary: which client each registration binds, and unregisters.
 const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string }>, unregistered: 0 }));
 vi.mock("@matrix-os/ui/growth", async (load) => ({
@@ -113,7 +121,7 @@ let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
 beforeAll(async () => {
   HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
-  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals");
+  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals,studio_v2_schedules");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
   ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
@@ -158,6 +166,54 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
+  it.each(["rail", "palette"])("opens Schedules from the %s on the selected sidebar computer", async (entry) => {
+    const { registerSchedulesWebStudio } = await import("../../shell/src/components/schedules/schedules-studio");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const unregister = registerSchedulesWebStudio(studioHost.host);
+    const controller = new AbortController();
+    const request = vi.fn(async () => Response.json([]));
+    const binding = { kind: "hosted" as const, computerId: "computer:primary", generation: 1, signal: controller.signal,
+      target: { ownerId: "user_web", machineId: "main-machine", runtimeSlot: "primary" }, request };
+    const remoteRequest = vi.fn(async (path: string) => path.startsWith("/api/bot-routines") ? Response.json({ items: [], pending: [], nextCursor: null })
+      : Response.json([{ id: "laptop", name: "Laptop schedule", message: "Read status", schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }]));
+    const factory = vi.fn(async (slot: string, signal: AbortSignal) => entry === "rail" ? { ...binding, computerId: `computer:${slot}`, signal,
+      target: { ...binding.target, machineId: "laptop-machine", runtimeSlot: slot }, request: remoteRequest } : null);
+    schedulesBinder.factory = factory;
+    const source = createComputerBindingStore({ status: "bound", binding });
+    pairedNodes.list = [{ id: "computer:owned-laptop", label: "Laptop", kind: "matrix", connection: "connected", projects: [] }];
+    useWebStudioShell.setState({ active: true });
+    const view = render(<ComputerBindingContext.Provider value={source}><WebViewHost /></ComputerBindingContext.Provider>);
+    try {
+      const computer = within(screen.getByRole("region", { name: "Computers", exact: true })).getAllByRole("button")
+        .find((button) => button.dataset.scopeIdentity === JSON.stringify(["computer", "computer:owned-laptop", null]));
+      expect(computer).toBeDefined();
+      fireEvent.click(computer!);
+      expect(computer).toHaveAttribute("aria-pressed", "true");
+      if (entry === "rail") fireEvent.click(screen.getByRole("button", { name: "Schedules", exact: true }));
+      else {
+        fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
+        fireEvent.click(within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("option", { name: /Open Schedules/ }));
+      }
+      expect(webWindowRef("__schedules__", "local")).toMatchObject({ computerId: "computer:owned-laptop" });
+      if (entry === "rail") {
+        expect(await screen.findByRole("row", { name: "Laptop schedule" })).toBeVisible();
+        expect(remoteRequest).toHaveBeenCalledWith("/api/cron/for-computer", expect.objectContaining({ expectedTarget: true }));
+      } else {
+        expect(await screen.findByText(/connect this computer/i)).toBeVisible();
+        expect(remoteRequest).not.toHaveBeenCalled();
+      }
+      expect(factory).toHaveBeenCalledWith("owned-laptop", expect.any(AbortSignal));
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      controller.abort();
+      unregister();
+      pairedNodes.list = [];
+      schedulesBinder.factory = null;
+    }
+  });
+
   it.each(["Projects header", "Projects empty state", "Command palette", "Folder page", "New menu before inventory"] as const)("opens one in-app folder browser from the %s", async (entry) => {
     const { openFolderPage } = await import("@matrix-os/ui/studio");
     const root = window.location.origin;

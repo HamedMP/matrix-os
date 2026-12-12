@@ -324,6 +324,7 @@ const COLLABORATION_REQUEST_HEADERS = [
   "x-matrix-expected-member-revision",
 ];
 const SCHEDULE_ROUTINE_PATH = /\/api\/bot-routines(?:\/rt_[a-f0-9]{24}(?:\/control-for-computer)?)?$/;
+const BOUND_CRON_READ_PATH = /\/api\/cron\/(?:for-computer|[A-Za-z0-9_-]{1,128}\/runs-for-computer)$/;
 
 // The renderer (file:// in production, http://localhost in dev) is a different
 // origin than the gateway, so its fetch() calls are cross-origin and the
@@ -368,7 +369,9 @@ export function installGatewayCors(
       responseHeaders["Content-Security-Policy"] = [buildRendererCsp(gatewayOrigin, rendererOrigin)];
     }
     if (isGatewayResponse) {
-      const schedules = SCHEDULE_ROUTINE_PATH.test(new URL(details.url).pathname);
+      const { pathname } = new URL(details.url);
+      const routines = SCHEDULE_ROUTINE_PATH.test(pathname);
+      const schedules = routines || BOUND_CRON_READ_PATH.test(pathname);
       responseHeaders["Access-Control-Allow-Origin"] = [rendererOrigin];
       responseHeaders["Access-Control-Allow-Methods"] = ["GET, POST, PATCH, PUT, DELETE, OPTIONS"];
       responseHeaders["Access-Control-Allow-Headers"] = [
@@ -381,7 +384,7 @@ export function installGatewayCors(
         ].join(", "),
       ];
       responseHeaders["Access-Control-Allow-Credentials"] = ["true"];
-      if (schedules) {
+      if (routines) {
         const expose = Object.keys(responseHeaders).find((key) => key.toLowerCase() === "access-control-expose-headers")
           ?? "Access-Control-Expose-Headers";
         responseHeaders[expose] = [...(responseHeaders[expose] ?? []), SCHEDULE_CONTROL_HEADER];

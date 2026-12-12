@@ -5,12 +5,14 @@ import { dirname, join } from "node:path";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createTask, getTask, listTasks, loadHandle } from "@matrix-os/kernel";
+import { BOUND_CRON_JOBS_PATH, CRON_JOBS_PATH } from "@matrix-os/contracts/schedules";
 import type { CanvasService } from "../canvas/service.js";
 import type { ChannelManager } from "../channels/manager.js";
 import type { ConversationStore } from "../conversations.js";
 import type { CronService } from "../cron/service.js";
 import { registerCronRunRoutes, toCronRun, type CronRunsAccess } from "../cron/run-routes.js";
 import { CreateCronJobBodySchema, CronJobIdSchema, PatchCronJobBodySchema, agentCronScheduleAllowed } from "../cron/schemas.js";
+import { refuseBoundScheduleRead } from "../cron/schedule-target.js";
 import type { CronJob } from "../cron/types.js";
 import type { Dispatcher } from "../dispatcher.js";
 import type { InteractionLogger } from "../logger.js";
@@ -206,7 +208,7 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
   registerAppManagementRoutes(app, { homePath, ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}) });
 
   const { cronRuns } = options;
-  app.get("/api/cron", async (c) => {
+  async function listCron(c: Context) {
     const jobs = cronService.listJobs();
     if (!cronRuns?.runs || jobs.length === 0) return c.json(jobs);
     try {
@@ -220,7 +222,9 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
       logBestEffortFailure("Cron latest runs unavailable", error);
       return c.json(jobs);
     }
-  });
+  }
+  app.get(CRON_JOBS_PATH, listCron);
+  app.get(BOUND_CRON_JOBS_PATH, (c) => refuseBoundScheduleRead(c, cronRuns?.ownerId) ?? listCron(c));
 
   registerCronRunRoutes(app, { cronService, access: cronRuns, bodyLimit: bodyLimit({ maxSize: 4096 }), logBestEffortFailure });
 

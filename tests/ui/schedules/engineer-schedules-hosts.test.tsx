@@ -49,7 +49,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     let active = true;
     const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path, init) => {
       switch (path) {
-        case "/api/cron": return json([]);
+        case "/api/cron/for-computer": return json([]);
         case "/api/bot-routines?originVersion=1": return json({ items: [routine], pending: [], nextCursor: null }, { headers: { "x-matrix-schedule-control": "routine-v1" } });
         case `/api/bot-routines/${ROUTINE_ID}?originVersion=1`: return json({ routine: active ? routine : { ...routine, status: "paused", revision: 4 }, history: [fire] });
         case `/api/bot-routines/${ROUTINE_ID}/control-for-computer`:
@@ -99,9 +99,11 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
   });
 
   it("keeps controls unavailable on an older gateway or without a matching binding", async () => {
-    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path) => path === "/api/cron"
-      ? json([{ id: "legacy-cron", name: "Legacy reminder", message: "Reminder", schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }])
-      : json({ items: [routine], pending: [], nextCursor: null }));
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path) => {
+      if (path === "/api/cron") return json([{ id: "legacy-cron", name: "Legacy reminder", message: "Reminder", schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" }]);
+      if (path === "/api/cron/for-computer") return json({}, { status: 404 });
+      return json({ items: [routine], pending: [], nextCursor: null });
+    });
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "unbound", computerId: binding.computerId, reason: "signed_out" });
     const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
@@ -113,8 +115,9 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     expect(screen.getByText(/connect this computer/i)).toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();
     act(() => store.set({ status: "bound", binding }));
-    expect(await screen.findByRole("switch", { name: "Legacy reminder" })).toBeDisabled();
     expect(await screen.findByRole("switch", { name: routine.proposal.name })).toBeDisabled();
+    expect(screen.queryByRole("switch", { name: "Legacy reminder" })).not.toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith("/api/cron", expect.anything());
     expect(request.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(back).toHaveBeenCalledOnce();
@@ -123,10 +126,10 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
 
   it("discards a late list from the previous authenticated generation of the same computer", async () => {
     let reply: ((response: Response) => void) | undefined;
-    const oldRequest = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>((path) => path === "/api/cron"
+    const oldRequest = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>((path) => path === "/api/cron/for-computer"
       ? Promise.resolve(json([])) : new Promise((resolve) => { reply = resolve; }));
     const old = boundComputer("owned-laptop", 1, oldRequest);
-    const replacement = boundComputer("owned-laptop", 2, async (path) => path === "/api/cron" ? json([])
+    const replacement = boundComputer("owned-laptop", 2, async (path) => path === "/api/cron/for-computer" ? json([])
       : json({ items: [{ ...routine, proposal: { ...routine.proposal, name: "Current account schedule" } }], pending: [], nextCursor: null }));
     const store = createComputerBindingStore({ status: "bound", binding: old.binding });
     unregister = register({ openTab: vi.fn(), openSettings: vi.fn() });
@@ -140,5 +143,45 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     expect(screen.queryByRole("row", { name: routine.proposal.name })).not.toBeInTheDocument();
     expect(screen.getByRole("row", { name: "Current account schedule" })).toBeVisible();
     replacement.lifetime.abort();
+  });
+
+  it.each(["list", "history", "Open"])("retires the %s when the machine behind the same slot is replaced", async (phase) => {
+    let replaced = phase === "list";
+    const oldJob = { id: "daily", name: "Original schedule", message: "Read status", schedule: { type: "cron", cron: "0 9 * * *" }, createdAt: "2026-12-11T09:00:00Z" };
+    const swappedJob = { ...oldJob, name: "Replacement schedule" };
+    const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path, init) => {
+      if (path.startsWith("/api/bot-routines")) return json({ items: [], pending: [], nextCursor: null });
+      if (path.endsWith("for-computer") && replaced && init.headers[CHAT_EXPECTED_TARGET_HEADER]) return json({}, { status: 409 });
+      if (path.includes("/runs")) return json({ runs: [{ runId: "cr_1", scheduleId: "daily", startedAt: "2026-12-11T09:00:00Z", durationMs: 2000,
+        status: "succeeded", summary: replaced ? "Replacement run" : "Verified run", exitCode: null, open: "chat", chatId: "chat_report" }] });
+      return json([replaced ? swappedJob : oldJob]);
+    });
+    const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
+    const store = createComputerBindingStore({ status: "bound", binding });
+    const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
+    unregister = register(host);
+    const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
+    const Surface = resolveTabSurface(ref)!.component;
+    render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
+    if (phase !== "list") {
+      const row = await screen.findByRole("row", { name: oldJob.name });
+      replaced = phase === "history";
+      fireEvent.keyDown(within(row).getByRole("button", { name: `More actions for ${oldJob.name}` }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Show runs" }));
+      if (phase === "Open") {
+        const open = await screen.findByRole("button", { name: "Open", exact: true });
+        replaced = true;
+        fireEvent.click(open);
+      }
+    }
+    expect(await screen.findByText(/computer connection changed/i)).toBeVisible();
+    const expectedTarget = encodeChatExpectedTargetHeader(binding.target);
+    expect(request).toHaveBeenCalledWith(phase === "list" ? "/api/cron/for-computer" : "/api/cron/daily/runs-for-computer",
+      expect.objectContaining({ method: "GET", headers: expect.objectContaining({ [CHAT_EXPECTED_TARGET_HEADER]: expectedTarget }) }));
+    expect(screen.queryByText("Replacement run")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: swappedJob.name })).not.toBeInTheDocument();
+    expect(host.openTab).not.toHaveBeenCalled();
+    lifetime.abort();
   });
 });

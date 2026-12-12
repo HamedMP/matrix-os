@@ -1,14 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { ChatAgentIdSchema, BotRoutineIdSchema, CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { ChatAgentIdSchema, BotRoutineIdSchema, CHAT_EXPECTED_TARGET_HEADER } from "@matrix-os/contracts";
 import { BotRoutineControlSchema } from "@matrix-os/contracts";
 import { BotRoutineCenterQuerySchema, BotRoutineEditRequestSchema, BotRoutineOriginWireVersionSchema, BOT_ROUTINE_ORIGIN_ACCEPT } from "@matrix-os/contracts";
 import { BOT_ROUTINES_PATH, BOUND_ROUTINE_CONTROL_ACTION, SCHEDULE_CONTROL_HEADER, SCHEDULE_ROUTINE_CONTROL_VERSION } from "@matrix-os/contracts/schedules";
-import { processRuntimeIdentity } from "../chat/expected-target.js";
+import { scheduleTargetError } from "../cron/schedule-target.js";
 import { BotStateError } from "./repositories/shared.js";
 import type { BotRoutineExecution } from "./routine-execution.js";
-import { isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
+import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 const errors = {
   invalid_request: [400, "The request is invalid."],
   forbidden: [403, "This action requires an owner session."],
@@ -31,18 +31,6 @@ function includesOrigin(c: Context) {
 }
 
 const BoundRoutineControlSchema = BotRoutineControlSchema.extend({ status: z.enum(["active", "paused"]) });
-
-function routineTargetFailure(c: Context, principal: RequestPrincipal, required: boolean) {
-  const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
-  if (expected.status === "absent" && !required) return null;
-  if (expected.status !== "present") return error(c, "invalid_request");
-  if (!isInteractiveOwnerPrincipal(c, principal)) return error(c, "forbidden");
-  const runtime = processRuntimeIdentity();
-  if (!runtime.machineId) return error(c, "unavailable");
-  const { ownerId, machineId, runtimeSlot } = expected.target;
-  return ownerId === principal.userId && machineId === runtime.machineId && runtimeSlot === runtime.runtimeSlot
-    ? null : error(c, "conflict");
-}
 
 export function createBotRoutineRoutes(deps: {
   routines?: Pick<BotRoutineExecution, "list" | "control"> & Partial<Pick<BotRoutineExecution, "center" | "detail" | "requestEdit" | "controlOwner">>;
@@ -71,8 +59,8 @@ export function createBotRoutineRoutes(deps: {
   });
   app.get(BOT_ROUTINES_PATH, async c => {
     const principal = deps.getPrincipal(c);
-    const refused = routineTargetFailure(c, principal, false);
-    if (refused) return refused;
+    const denied = scheduleTargetError(c, principal, false);
+    if (denied) return error(c, denied);
     const { runtime, originVersion, ...query } = z.object({ runtime: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional() }).passthrough().parse(c.req.query());
     const input = BotRoutineCenterQuerySchema.parse(query);
     if (!deps.routines?.center) return error(c, "unavailable");
@@ -84,16 +72,16 @@ export function createBotRoutineRoutes(deps: {
   });
   app.get(`${BOT_ROUTINES_PATH}/:routineId`, async c => {
     const principal = deps.getPrincipal(c), routineId = BotRoutineIdSchema.parse(c.req.param("routineId"));
-    const refused = routineTargetFailure(c, principal, false);
-    if (refused) return refused;
+    const denied = scheduleTargetError(c, principal, false);
+    if (denied) return error(c, denied);
     if (!deps.routines?.detail) return error(c, "unavailable");
     c.header("Cache-Control", "private, no-store");
     return c.json(await deps.routines.detail(principal.userId, routineId, includesOrigin(c)));
   });
   async function control(c: Context, bound: boolean) {
     const principal = deps.getPrincipal(c), routineId = BotRoutineIdSchema.parse(c.req.param("routineId"));
-    const refused = routineTargetFailure(c, principal, bound);
-    if (refused) return refused;
+    const denied = scheduleTargetError(c, principal, bound);
+    if (denied) return error(c, denied);
     const input = (bound ? BoundRoutineControlSchema : BotRoutineControlSchema).parse(await c.req.json());
     if (!deps.routines?.controlOwner) return error(c, "unavailable");
     const result = await deps.routines.controlOwner(principal.userId, routineId, input);

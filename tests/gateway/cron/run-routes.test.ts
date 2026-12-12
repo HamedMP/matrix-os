@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { Hono } from "hono";
 import { Kysely } from "kysely";
 import type { KernelEvent } from "@matrix-os/kernel";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { CronRunListResponseSchema, CronRunStartResponseSchema } from "@matrix-os/contracts/schedules";
 import { createCronJobRunner, type CronJobRunner } from "../../../packages/gateway/src/cron/agent-runner.js";
 import {
@@ -45,7 +46,7 @@ function mount(options: { authReady?: boolean; withRuns?: boolean } = {}): Hono 
   app.use("*", async (c, next) => {
     if (options.authReady !== false) {
       markAuthContextReady(c);
-      setPlatformVerifiedPrincipal(c, "user_1");
+      setPlatformVerifiedPrincipal(c, OWNER);
     }
     await next();
   });
@@ -103,6 +104,27 @@ afterEach(async () => {
 });
 
 describe("cron run routes", () => {
+  it("serves the guarded list and history only for the exact owner machine and slot", async () => {
+    vi.stubEnv("MATRIX_MACHINE_ID", "machine-current");
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", "owned-laptop");
+    try {
+      const app = mount();
+      const target = { ownerId: OWNER, machineId: "machine-current", runtimeSlot: "owned-laptop" };
+      const headers = (change = {}) => ({ [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader({ ...target, ...change }) });
+      const list = "/api/cron/for-computer";
+      const history = "/api/cron/job-1/runs-for-computer";
+      expect(await (await app.request(list, { headers: headers() })).json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: "job-1" })]));
+      expect(await (await app.request(history, { headers: headers() })).json()).toEqual({ runs: [] });
+      for (const path of [list, history]) {
+        expect((await app.request(path)).status).toBe(400);
+        for (const mismatch of [{ machineId: "machine-replaced" }, { runtimeSlot: "primary" }, { ownerId: "other-owner" }]) {
+          expect((await app.request(path, { headers: headers(mismatch) })).status).toBe(409);
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("runs a job now, refuses a second run while it goes, and lists the run when it settles", async () => {
     const app = mount();
     const started = await send(app, "POST", "/api/cron/job-1/run");

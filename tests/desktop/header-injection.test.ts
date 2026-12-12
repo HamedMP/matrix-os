@@ -299,6 +299,10 @@ describe("installGatewayCors", () => {
     expect(list.responseHeaders?.["Access-Control-Expose-Headers"]).toContain("x-matrix-schedule-control");
     const control = fire({ url: `${GATEWAY}/api/bot-routines/rt_0123456789abcdef01234567/control-for-computer`, method: "OPTIONS" });
     expect(control.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("x-matrix-expected-target");
+    for (const path of ["/api/cron/for-computer", "/api/cron/job-1/runs-for-computer"]) {
+      const cron = fire({ url: `${GATEWAY}${path}`, method: "OPTIONS" });
+      expect(cron.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("x-matrix-expected-target");
+    }
     expect(fire({ url: `${GATEWAY}/api/system/info`, method: "GET" }).responseHeaders?.["Access-Control-Expose-Headers"]).toBeUndefined();
   });
   it("permits canonical chat metadata and resumable stream preflights", () => {

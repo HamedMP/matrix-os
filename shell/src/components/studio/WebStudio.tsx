@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
@@ -29,6 +29,7 @@ import {
 import { StudioComputerIdSchema, isHomeRelativeFolderPath, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
+import { bindWebSchedulesComputer } from "@/components/schedules/schedules-studio";
 import { useWebFirstRun, useWebPaneSnapshots, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { useWebStudioTeamSharing } from "@/lib/studio-team-sharing";
@@ -289,6 +290,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     ownerSpacesController: spaceAuthorityKey ? spacesController : undefined, onError: attentionNotify.error,
   });
   const selectedComputer = sidebarV1.selectedComputer;
+  const schedulesComputer = !selectedComputer || selectedComputer === COMPUTER_ID ? documentComputerId : selectedComputer;
+  useLayoutEffect(() => bindWebSchedulesComputer(schedulesComputer), [schedulesComputer]);
   const rows = sidebarV1.model.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.

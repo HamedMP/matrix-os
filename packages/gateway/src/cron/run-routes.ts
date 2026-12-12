@@ -1,10 +1,11 @@
 /** `GET /api/cron/:id/runs` and `POST /api/cron/:id/run` (spec 2796). */
 import type { Context, Hono, MiddlewareHandler } from "hono";
-import { CronRunSchema, type CronRun } from "@matrix-os/contracts/schedules";
+import { BOUND_CRON_RUNS_ACTION, CRON_JOBS_PATH, CronRunSchema, type CronRun } from "@matrix-os/contracts/schedules";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { CronJobRunner } from "./agent-runner.js";
 import { CRON_RUN_LIMITS, type CronRunRecord, type CronRunRepository } from "./run-repository.js";
 import { CronJobIdSchema } from "./schemas.js";
+import { refuseBoundScheduleRead } from "./schedule-target.js";
 import type { CronService } from "./service.js";
 
 /** Run history and the runner, scoped to the computer owner. Absent when the gateway has no owner database. */
@@ -53,10 +54,8 @@ export function registerCronRunRoutes(app: Hono, options: {
 }): void {
   const { cronService, access, logBestEffortFailure } = options;
 
-  app.get("/api/cron/:id/runs", async (c) => {
-    const denied = principalFailure(c);
-    if (denied) return denied;
-    const id = CronJobIdSchema.safeParse(c.req.param("id"));
+  async function listRuns(c: Context, jobId: string) {
+    const id = CronJobIdSchema.safeParse(jobId);
     if (!id.success) return c.json({ error: "Invalid cron job id" }, 400);
     if (!access?.runs) return c.json({ error: UNAVAILABLE }, 503);
     try {
@@ -66,7 +65,9 @@ export function registerCronRunRoutes(app: Hono, options: {
       logBestEffortFailure("Cron run history read failed", error);
       return c.json({ error: UNAVAILABLE }, 503);
     }
-  });
+  }
+  app.get("/api/cron/:id/runs", (c) => principalFailure(c) ?? listRuns(c, c.req.param("id")));
+  app.get(`${CRON_JOBS_PATH}/:id/${BOUND_CRON_RUNS_ACTION}`, (c) => refuseBoundScheduleRead(c, access?.ownerId) ?? listRuns(c, c.req.param("id")));
 
   app.post("/api/cron/:id/run", options.bodyLimit, async (c) => {
     const denied = principalFailure(c);

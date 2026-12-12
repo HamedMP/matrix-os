@@ -19,10 +19,12 @@ export const SCHEDULE_ROUTINE_CONTROL_VERSION = "routine-v1";
 export const BOT_ROUTINES_PATH = "/api/bot-routines";
 export const BOUND_ROUTINE_CONTROL_ACTION = "control-for-computer";
 export const CRON_JOBS_PATH = "/api/cron";
+export const BOUND_CRON_JOBS_PATH = `${CRON_JOBS_PATH}/for-computer`;
+export const BOUND_CRON_RUNS_ACTION = "runs-for-computer";
 
 export const botRoutinePath = (id: string) => `${BOT_ROUTINES_PATH}/${encodeURIComponent(id)}`;
 export const boundRoutineControlPath = (id: string) => `${botRoutinePath(id)}/${BOUND_ROUTINE_CONTROL_ACTION}`;
-export const cronJobRunsPath = (id: string) => `${CRON_JOBS_PATH}/${encodeURIComponent(id)}/runs`;
+export const boundCronJobRunsPath = (id: string) => `${CRON_JOBS_PATH}/${encodeURIComponent(id)}/${BOUND_CRON_RUNS_ACTION}`;
 
 export const ScheduleEventTriggerSchema = z.strictObject({
   kind: z.literal("event"),

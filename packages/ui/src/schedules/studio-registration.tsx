@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { CalendarClock } from "lucide-react";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
-import type { ScheduleRun } from "@matrix-os/contracts/schedules";
-import { computerBindingKey, useComputerBinding, type ComputerBinding } from "../computers/computer-binding.js";
+import { CronRunListResponseSchema, type ScheduleRun } from "@matrix-os/contracts/schedules";
+import { computerBindingKey, useComputerBinding, type ComputerBinding, type ComputerBindingState } from "../computers/computer-binding.js";
 import { useComputerIdentityDetails } from "../studio/computers/computer-identity-store.js";
 import { registerRailItem, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
@@ -18,10 +18,21 @@ export interface SchedulesStudioOptions {
   selectedComputerId: () => string;
   closeTab: (tabId: string) => void;
   /** Web's persisted path predates the in-memory Studio tab reference. */
-  restoreInDocument?: boolean;
+  restoredComputerId?: () => string;
+  useBinding?: (computerId: string, active: boolean) => ComputerBindingState;
+  supportsRunChat?: (binding: ComputerBinding) => boolean;
 }
 
-function BoundSchedules({ binding, host, onBack }: { binding: ComputerBinding; host: StudioHost; onBack: () => void }) {
+function ScheduleStatus({ message, onBack }: { message: string; onBack: () => void }) {
+  return <div className="st-full-page sch-page">
+    <SchedulePageHeader title="Schedules" onBack={onBack} />
+    <p className="sch-none" role="status">{message}</p>
+  </div>;
+}
+
+function BoundSchedules({ binding, host, onBack, supportsRunChat }: {
+  binding: ComputerBinding; host: StudioHost; onBack: () => void; supportsRunChat?: SchedulesStudioOptions["supportsRunChat"];
+}) {
   const { computerId, kind, target } = binding;
   const primary = target.runtimeSlot === "primary";
   const { name } = useComputerIdentityDetails(computerId, kind === "local-node" ? "This computer" : primary ? "Cloud computer" : "Selected computer");
@@ -30,32 +41,50 @@ function BoundSchedules({ binding, host, onBack }: { binding: ComputerBinding; h
     computerId, label: name, kind: kind === "local-node" ? "local" : primary ? "matrix" : "owned",
     online: true, alwaysOn: kind === "hosted",
   } }), [computerId, gateway, kind, name, primary, target.machineId]);
-  const canOpenRun = (run: ScheduleRun) => !binding.signal.aborted && run.computer.computerId === computerId && Boolean(run.chatId);
-  return <SchedulesPage client={client} canCreate={false} onBack={onBack} canOpenRun={canOpenRun} onOpenRun={(run) => {
-    if (run.chatId && canOpenRun(run)) host.openTab({ kind: "chat", computerId, chatId: run.chatId }, { title: run.scheduleName });
-  }} />;
+  const { signal } = gateway;
+  const subscribe = useCallback((listener: () => void) => {
+    signal.addEventListener("abort", listener, { once: true });
+    return () => signal.removeEventListener("abort", listener);
+  }, [signal]);
+  const retired = useSyncExternalStore(subscribe, () => signal.aborted, () => false);
+  const canOpenRun = (run: ScheduleRun) => !signal.aborted && run.computer.computerId === computerId
+    && Boolean(run.chatId) && supportsRunChat?.(binding) !== false;
+  async function openRun(run: ScheduleRun) {
+    if (!run.chatId || !canOpenRun(run)) return;
+    if (!run.scheduleId.startsWith("rt_")) {
+      try {
+        const { runs } = CronRunListResponseSchema.parse(await gateway.cronRuns(run.scheduleId));
+        if (!runs.some((current) => current.scheduleId === run.scheduleId && current.runId === run.runId && current.chatId === run.chatId)) return;
+      } catch (error: unknown) {
+        if (!signal.aborted) console.warn("[schedules] Run unavailable:", error instanceof Error ? error.name : "UnknownError");
+        return;
+      }
+    }
+    if (canOpenRun(run)) host.openTab({ kind: "chat", computerId, chatId: run.chatId }, { title: run.scheduleName });
+  }
+  if (retired) return <ScheduleStatus message="This computer connection changed. Reconnect to load Schedules." onBack={onBack} />;
+  return <SchedulesPage client={client} canCreate={false} onBack={onBack} canOpenRun={canOpenRun} onOpenRun={(run) => { void openRun(run); }} />;
 }
 
 export function registerSchedulesStudio(host: StudioHost, options: SchedulesStudioOptions): () => void {
+  const useBinding = options.useBinding ?? useComputerBinding;
   const open = () => {
     const ref: StudioTabRef = { kind: "builtin", computerId: options.selectedComputerId(), path: SCHEDULES_PATH };
     host.openTab(ref, { title: "Schedules" });
   };
 
   function SchedulesTab({ active, tabRef, tabId, onBack }: TabSurfaceProps) {
-    const state = useComputerBinding();
-    if (!active || tabRef.kind !== "builtin") return null;
+    const refComputer = tabRef.kind === "builtin" ? tabRef.computerId : "";
+    const computerId = refComputer === "local" ? options.restoredComputerId?.() ?? refComputer : refComputer;
+    const state = useBinding(computerId, active && Boolean(computerId));
+    if (!active || !computerId) return null;
     const back = onBack ?? (() => options.closeTab(tabId));
-    const computerId = options.restoreInDocument && tabRef.computerId === "local" ? options.selectedComputerId() : tabRef.computerId;
     if (state.status === "bound" && state.binding.computerId === computerId && !state.binding.signal.aborted) {
-      return <BoundSchedules key={computerBindingKey(state.binding)} binding={state.binding} host={host} onBack={back} />;
+      return <BoundSchedules key={computerBindingKey(state.binding)} binding={state.binding} host={host} onBack={back} supportsRunChat={options.supportsRunChat} />;
     }
     const message = state.status === "bound" ? "Select this schedule’s computer to view its schedules."
       : state.status === "connecting" ? "Connecting to the selected computer…" : "Connect this computer to view its schedules.";
-    return <div className="st-full-page sch-page">
-      <SchedulePageHeader title="Schedules" onBack={back} />
-      <p className="sch-none" role="status">{message}</p>
-    </div>;
+    return <ScheduleStatus message={message} onBack={back} />;
   }
 
   const undo = [
