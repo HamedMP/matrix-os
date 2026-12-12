@@ -1,19 +1,39 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Folder, RotateCw } from "lucide-react";
 import {
-  StudioProjectCheckoutError, StudioProjectSchema, type StudioCheckout, type StudioComputerId, type StudioProject,
+  StudioProjectCheckoutError, StudioProjectSchema, type StudioCheckout, type StudioCheckoutRef, type StudioComputerId, type StudioProject,
   type StudioProjectId, type StudioProjectTargetState,
 } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
+import { PageTabs } from "../primitives/PageTab.js";
 import { EmptyState } from "../shell/EmptyState.js";
 import type { TabSurfaceProps } from "../registry/registries.js";
 import { ProjectCheckoutCard } from "./ProjectCheckoutCard.js";
+import { ProjectOverview } from "./ProjectOverview.js";
 import {
-  StudioProjectPageContext, studioProjectPageId, type StudioProjectPageCatalog, type StudioProjectPageHost,
+  StudioProjectPageContext, studioProjectPageId, type StudioProjectCheckoutOccurrence, type StudioProjectPageCatalog, type StudioProjectPageHost,
 } from "./project-page-host.js";
 import "./project-page.css";
 
 type ProjectState = { status: "loading" | "not_found" | "unavailable" } | { status: "ready"; project: StudioProject };
+const PROJECT_TABS = [{ id: "overview", label: "Overview" }, { id: "checkouts", label: "Checkouts" }];
+
+function useRetired(signal?: AbortSignal) {
+  const subscribe = useCallback((changed: () => void) => {
+    signal?.addEventListener("abort", changed, { once: true });
+    return () => signal?.removeEventListener("abort", changed);
+  }, [signal]);
+  return useSyncExternalStore(subscribe, () => signal?.aborted === true, () => false);
+}
+
+function findAcceptedCheckout(project: StudioProject, selected: StudioCheckoutRef) {
+  if (selected.projectId !== project.projectId) return null;
+  const qualified = (checkout: StudioCheckoutRef) => checkout.projectId === selected.projectId
+    && checkout.computerId === selected.computerId && checkout.checkoutId === selected.checkoutId;
+  const target = project.targets.find(({ computerId }) => computerId === selected.computerId)?.state;
+  if (target?.status !== "ready" || !target.checkouts.some(qualified)) return null;
+  return project.checkouts.find(qualified) ?? null;
+}
 
 function checkoutTargets(project: StudioProject) {
   const cards = new Map<StudioComputerId, { target: StudioProjectTargetState; checkouts: StudioCheckout[] }>(
@@ -77,15 +97,19 @@ function CheckoutCards({ project, host, catalog, active, onConfirmed, onOpen, on
   );
 }
 
-function ProjectPage({ projectId, host, catalog, active }: {
+function ProjectPage({ projectId, host, catalog, active, occurrence }: {
   projectId: StudioProjectId;
   host: StudioProjectPageHost;
   catalog: StudioProjectPageCatalog;
   active: boolean;
+  occurrence: StudioProjectCheckoutOccurrence | null;
 }) {
   const [state, setState] = useState<ProjectState>({ status: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [openFailed, setOpenFailed] = useState(false);
+  const [checkoutsFor, setCheckoutsFor] = useState<AbortSignal | null>(null);
+  const occurrenceRetired = useRetired(occurrence?.signal);
+  const catalogRetired = useRetired(catalog.signal);
   const confirmedRevision = useRef(0);
   const folderOpener = useRef<AbortController | null>(null);
   const onReload = () => setRefresh((value) => value + 1);
@@ -141,28 +165,43 @@ function ProjectPage({ projectId, host, catalog, active }: {
     }
   }, [catalog, host, projectId]);
 
-  if (catalog.signal.aborted) return <EmptyState icon={Folder} title="Project unavailable" />;
+  if (catalogRetired) return <EmptyState icon={Folder} title="Project unavailable" />;
   if (state.status === "loading") return <p className="st-project-load" role="status">Loading Project…</p>;
   if (state.status !== "ready") return <EmptyState icon={Folder} title={state.status === "not_found" ? "Project not found" : "Project unavailable"}
     actions={<Button tone="studio" variant="outline" onClick={onReload}><RotateCw aria-hidden />Retry</Button>} />;
 
   const { project } = state;
   const home = project.homeComputerId && (host.computerFor(project.homeComputerId)?.name ?? project.homeComputerId);
+  const checkout = occurrence && !occurrenceRetired ? findAcceptedCheckout(project, occurrence.checkout) : null;
+  const overview = checkout && occurrence ? { checkout, occurrence } : null;
+  const showOverview = overview !== null && checkoutsFor !== overview.occurrence.signal;
   return (
-    <div className="st-project-page ph-no-capture">
+    <div className="st-project-page ph-no-capture" data-has-overview={overview ? "true" : undefined}>
       <header className="st-project-page-header">
-        <span className="st-project-page-icon" aria-hidden>{project.name.slice(0, 1)}</span>
+        {!overview ? <span className="st-project-page-icon" aria-hidden>{project.name.slice(0, 1)}</span> : null}
         <h1>{project.name}</h1>
-        {home ? <span className="st-project-page-home">Home: {home}{project.homeState === "unavailable" ? " · unavailable" : ""}</span> : null}
+        {overview ? <div className="st-project-overview-meta">
+          {overview.checkout.git.branch ? <span>{overview.checkout.git.branch}</span> : null}
+          {home ? <span>Home on {home}{project.homeState === "unavailable" ? " · unavailable" : ""}</span> : null}
+        </div> : home ? <span className="st-project-page-home">Home: {home}{project.homeState === "unavailable" ? " · unavailable" : ""}</span> : null}
       </header>
+      {overview ? <div className="st-project-overview-tabs">
+        <PageTabs items={PROJECT_TABS} value={showOverview ? "overview" : "checkouts"} label="Project"
+          onChange={(tab) => setCheckoutsFor(tab === "checkouts" ? overview.occurrence.signal : null)} />
+      </div> : null}
+      {overview && showOverview ? <ProjectOverview checkout={overview.checkout} occurrence={overview.occurrence}
+        computerName={host.computerFor(overview.checkout.computerId)?.name ?? overview.checkout.computerId}
+        catalogSignal={catalog.signal} active={active} /> : null}
       {openFailed ? <p className="st-project-load" role="alert">This checkout is unavailable.</p> : null}
-      <CheckoutCards project={project} host={host} catalog={catalog} active={active} onConfirmed={onConfirmed} onReload={onReload}
-        onOpen={host.openCheckout ? onOpen : undefined} />
+      <div hidden={showOverview} role={overview ? "tabpanel" : undefined} aria-label={overview ? "Checkouts" : undefined}>
+        <CheckoutCards project={project} host={host} catalog={catalog} active={active} onConfirmed={onConfirmed} onReload={onReload}
+          onOpen={host.openCheckout ? onOpen : undefined} />
+      </div>
     </div>
   );
 }
 
-export function StudioProjectPageSurface({ tabRef, active }: TabSurfaceProps) {
+export function StudioProjectPageSurface({ tabId, tabRef, active }: TabSurfaceProps) {
   const host = useContext(StudioProjectPageContext);
   const projectId = studioProjectPageId(tabRef);
   const computerId = tabRef?.kind === "builtin" ? tabRef.computerId : null;
@@ -170,5 +209,6 @@ export function StudioProjectPageSurface({ tabRef, active }: TabSurfaceProps) {
   if (!projectId || !host || !catalog || (catalog.computerId ?? "local") !== computerId) {
     return <EmptyState icon={Folder} title="Project unavailable" />;
   }
-  return <ProjectPage key={JSON.stringify([catalog.key, computerId, projectId])} projectId={projectId} host={host} catalog={catalog} active={active} />;
+  return <ProjectPage key={JSON.stringify([catalog.key, computerId, projectId])} projectId={projectId} host={host} catalog={catalog}
+    active={active} occurrence={host.checkoutForTab?.(tabId) ?? null} />;
 }

@@ -16,6 +16,7 @@ const localCheckout = { ...localRef, path: "/home/hmp/code/matrix-os",
 const remoteCheckout = { projectId, checkoutId: "checkout_ci", computerId: ci, path: "/home/ci/projects/matrix-os",
   git: { branch: "release", ahead: 0, behind: 1, status: "clean" as const } };
 const destination = { parentFolder: "/home/ci/projects", name: "matrix-os", recipeLabel: "github.com/acme/matrix-os" };
+const remoteRef = { projectId, checkoutId: remoteCheckout.checkoutId, computerId: ci };
 const initial: StudioProject = {
   projectId, name: "matrix-os", homeComputerId: local, homeState: "ready", checkouts: [localCheckout],
   targets: [
@@ -23,6 +24,14 @@ const initial: StudioProject = {
     { computerId: ci, state: { status: "ready", checkouts: [], cloneDestination: destination } },
     { computerId: cloud, state: { status: "offline" } },
   ],
+};
+
+const twoCheckouts: StudioProject = {
+  ...initial,
+  checkouts: [localCheckout, remoteCheckout],
+  targets: initial.targets.map((target) => target.computerId === ci
+    ? { computerId: ci, state: { status: "ready", checkouts: [remoteRef] } }
+    : target),
 };
 
 function fixture(project: StudioProject = initial) {
@@ -72,6 +81,55 @@ const getAttempt = (cloneHere: ReturnType<typeof fixture>["cloneHere"]) => {
 afterEach(cleanup);
 
 describe("V1 registered Project Checkouts and Clone here", () => {
+  it("opens the verified checkout in Overview and keeps Checkouts available", async () => {
+    const port = fixture(twoCheckouts);
+    const selection = new AbortController();
+    const startTerminal = vi.fn(async () => {});
+    mount({ ...port.host, checkoutForTab: (id) => id === "project-window" ? { checkout: remoteRef, signal: selection.signal, startTerminal } : null });
+    await findProject();
+
+    expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+    const overview = within(screen.getByRole("region", { name: "Opened on ci" }));
+    expect(overview.getByText(remoteCheckout.path)).toBeVisible();
+    expect(overview.getByText("release")).toBeVisible();
+    expect(overview.queryByText(localCheckout.path)).not.toBeInTheDocument();
+    fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
+    expect(startTerminal).toHaveBeenCalledExactlyOnceWith(remoteCheckout, expect.any(AbortSignal));
+
+    fireEvent.click(screen.getByRole("tab", { name: "Checkouts" }));
+    fireEvent.click(computerCard("hmp").getByRole("button", { name: "Open folder" }));
+    expect(port.openCheckout).toHaveBeenCalledExactlyOnceWith(localCheckout, expect.any(AbortSignal));
+  });
+
+  it("shows the verified Overview without inventing terminal capability or a selection from Home", async () => {
+    const { host } = fixture(twoCheckouts);
+    const selection = new AbortController();
+    const { replaceHost } = mount({ ...host, checkoutForTab: () => ({ checkout: remoteRef, signal: selection.signal }) });
+    await findProject();
+    expect(screen.getByRole("region", { name: "Opened on ci" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New terminal" })).not.toBeInTheDocument();
+    replaceHost({ ...host, checkoutForTab: () => ({ checkout: { ...remoteRef, checkoutId: "checkout_missing" }, signal: selection.signal }) });
+    expect(screen.queryByRole("tab", { name: "Overview" })).not.toBeInTheDocument();
+    expect(computerCard("hmp").getByText(localCheckout.path)).toBeVisible();
+  });
+
+  it("retires an outstanding launch with the accepted checkout occurrence", async () => {
+    const port = fixture(twoCheckouts);
+    const selection = new AbortController();
+    const pending = Promise.withResolvers<void>();
+    const startTerminal = vi.fn<NonNullable<studio.StudioProjectCheckoutOccurrence["startTerminal"]>>(() => pending.promise);
+    mount({ ...port.host, checkoutForTab: () => ({ checkout: remoteRef, signal: selection.signal, startTerminal }) });
+    await findProject();
+    const launch = screen.getByRole("button", { name: "New terminal" });
+    fireEvent.click(launch);
+    expect(launch).toBeDisabled();
+    act(() => selection.abort());
+    expect(startTerminal.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(screen.queryByRole("region", { name: "Opened on ci" })).not.toBeInTheDocument();
+    await act(async () => pending.reject(new Error("retired")));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it.each(["release/next", null])("keeps SSH Git status explicit when branch is %s and divergence is unknown", async (branch) => {
     const remoteRef = { projectId, computerId: ci, checkoutId: remoteCheckout.checkoutId };
     const port = fixture({
