@@ -121,8 +121,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeSurface = surfaceFor(visibleTabs.find(({ id }) => id === activeTabId));
   const pageActive = activeSurface?.page === true;
   const previousApp = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const backFocus = useRef<{ tabId: string | null } | null>(null);
   useLayoutEffect(() => {
     if (activeTabId && !pageActive) previousApp.current = activeTabId;
+    const pending = backFocus.current;
+    backFocus.current = null;
+    const root = rootRef.current;
+    if (!pending || !root || pageActive || pending.tabId !== activeTabId) return;
+    const control = pending.tabId
+      ? root.ownerDocument.getElementById(`st-tab-${pending.tabId}`)
+      : root.querySelector<HTMLElement>("[data-studio-empty-new-chat]");
+    if (control && root.contains(control)) control.focus();
   }, [activeTabId, pageActive]);
 
   const backFromPage = (pageId: string) => {
@@ -130,6 +140,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (!pageActive || current.activeTabId !== pageId) return;
     const apps = visibleStudioTabs(current.tabs, useStudioTabsView.getState().hidden).filter((tab) => !surfaceFor(tab)?.page);
     const destination = apps.find(({ id }) => id === previousApp.current) ?? apps.at(-1);
+    backFocus.current = { tabId: destination?.id ?? null };
     if (destination) activateStudioTab(destination.id);
     else closeStudioTab(pageId);
   };
@@ -200,7 +211,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             title={`Nothing open on ${data.label}`}
             description="Start a chat or a terminal. Both keep running when you close the tab."
             actions={<>
-              <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
+              <Button tone="studio" variant="primary" size="md" onClick={newChat} data-studio-empty-new-chat><Plus aria-hidden />New chat</Button>
               <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
               <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
             </>}
@@ -221,7 +232,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   );
 
   const surface = (
-    <div className="st-studio-root" data-testid="studio-root">
+    <div ref={rootRef} className="st-studio-root" data-testid="studio-root">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={pageActive || layout.sidebarCollapsed}
