@@ -142,28 +142,32 @@ export function useDesktopHostedFolderBrowser(enabled: boolean, actions: HostedA
       const { projectId, runtimeProjectId, path } = checkout;
       if (!runtimeProjectId || !isHomeRelativeFolderPath(path)) return undefined;
       return async (observer: AbortSignal, occurrence: AbortSignal, isActive: () => boolean) => {
-        const latest = await catalog.readProject(projectId, observer);
-        if (!matchStudioProjectCheckout(computerId, checkout, latest)) throw new StudioProjectCheckoutError("wrong_target");
+        const requireCheckout = async (check: AbortSignal) => {
+          const latest = await catalog.readProject(projectId, check);
+          if (!matchStudioProjectCheckout(computerId, checkout, latest)) throw new StudioProjectCheckoutError("wrong_target");
+        };
+        await requireCheckout(observer);
         const requestSignal = AbortSignal.any([signal, occurrence, AbortSignal.timeout(READ_OPTIONS.timeoutMs)]);
         const check = AbortSignal.any([requestSignal, observer]);
         const assertCurrent = async () => {
           if (!await verify(check) || !current() || !isActive() || check.aborted) throw new StudioProjectCheckoutError("wrong_target");
         };
-        const guarded: Pick<ApiClient, "post"> = { async post<T>(path: string, body: unknown) {
+        async function post<T>(route: string, body: unknown, createsTerminal = false) {
           await assertCurrent();
+          if (createsTerminal) await requireCheckout(check);
           check.throwIfAborted();
           if (!current() || !isActive()) throw new StudioProjectCheckoutError("wrong_target");
           // Wait for the admitted write even if the Overview is temporarily hidden.
-          const result = await client.post<T>(path, body, { ...READ_OPTIONS, headers, signal: requestSignal }).catch((error: unknown) => {
+          const result = await client.post<T>(route, body, { ...READ_OPTIONS, headers, signal: requestSignal }).catch((error: unknown) => {
             if (!requestSignal.aborted && targetRefusal(error)) retire();
             throw error;
           });
           await assertCurrent();
           return result;
-        } };
-        const ensured = await guarded.post<{ workspace: { id: string } }>("/api/terminal/workspaces/ensure", { projectId: runtimeProjectId });
+        }
+        const ensured = await post<{ workspace: { id: string } }>("/api/terminal/workspaces/ensure", { projectId: runtimeProjectId });
         const workspaceId = TerminalWorkspaceIdSchema.parse(ensured.workspace.id);
-        return createComputerTab(guarded, { workspaceId, cwd: path }, studioTerminalNames());
+        return createComputerTab({ post: (route, body) => post(route, body, true) }, { workspaceId, cwd: path }, studioTerminalNames());
       };
     }
 

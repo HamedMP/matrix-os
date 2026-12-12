@@ -366,7 +366,7 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); releaseLocal(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
-  it.each(["auth generation", "machine identity", "target refusal"] as const)("browses and creates on the verified Matrix runtime after %s retires a choice, preserving the local scope", async (replacement) => {
+  it.each(["auth generation", "machine identity", "target refusal", "checkout replacement"] as const)("browses and creates on the verified Matrix runtime after %s retires a choice, preserving the local scope", async (replacement) => {
     vi.mocked(invoke).mockClear();
     const { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { createApiClient } = await import("@desktop/renderer/src/lib/api");
@@ -377,6 +377,8 @@ describe("Electron Studio root", () => {
     const expected = () => encodeChatExpectedTargetHeader(target);
     const projectId = "proj_hosted_browse";
     const checkout = { projectId, checkoutId: "checkout_hosted_browse", computerId: "computer:primary" };
+    let activeCheckout = checkout;
+    const refreshAuth = replacement === "auth generation" || replacement === "checkout replacement";
     const createCalls: unknown[] = [];
     const openCalls: unknown[] = [];
     const terminalCalls: unknown[] = [];
@@ -417,14 +419,14 @@ describe("Electron Studio root", () => {
       if (request.pathname === `/api/projects/${projectId}/studio-checkout`) {
         expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         return Response.json({ project: { projectId, name: "Bound Matrix Project", homeComputerId: null, homeState: "unset",
-          checkouts: [{ ...checkout, runtimeProjectId: projectId, path: "projects/new-folder", git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
-          targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
+          checkouts: [{ ...activeCheckout, runtimeProjectId: projectId, path: "projects/new-folder", git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+          targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [activeCheckout] } }],
         } });
       }
       if (request.pathname === "/api/terminal/workspaces/ensure" || request.pathname === `/api/terminal/workspaces/${workspaceId}/tabs`) {
         expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         terminalCalls.push(JSON.parse(String(init?.body)));
-        if (terminalCalls.length === 1 && replacement === "machine identity") return heldEnsure.promise;
+        if (terminalCalls.length === 1 && (replacement === "machine identity" || replacement === "checkout replacement")) return heldEnsure.promise;
         if (terminalCalls.length === 2 && replacement === "target refusal") return heldCreate.promise;
         return Response.json(terminalCalls.length === 1 ? { workspace: { id: workspaceId } } : { tab: { id: tabId, name: "new-folder" } });
       }
@@ -446,18 +448,18 @@ describe("Electron Studio root", () => {
       const first = await browseMain();
       await waitFor(() => expect(listCalls).toEqual([{ computerId: "computer:primary", path: "" }]));
       if (replacement === "machine identity") target = { ...target, machineId: "replacement-hosted-machine" };
-      if (replacement === "auth generation") act(() => useConnection.setState({ authGeneration: 15 }));
+      if (refreshAuth) act(() => useConnection.setState({ authGeneration: 15 }));
       await act(async () => { oldListing.resolve(replacement === "target refusal"
         ? Response.json({ error: { code: "target_changed" } }, { status: 409 })
         : Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
           entries: [{ name: "retired-project", isDir: true, isGitRepo: true }] })); });
-      if (replacement !== "auth generation") {
+      if (!refreshAuth) {
         const chooseAgain = await first.findByRole("button", { name: "Choose computer" });
         expect(first.queryByText("retired-project")).toBeNull();
         expect(useConnection.getState().authGeneration).toBe(14);
         fireEvent.click(chooseAgain);
       } else expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
-      const dialog = await browseMain(replacement !== "auth generation");
+      const dialog = await browseMain(!refreshAuth);
       expect(await dialog.findByText("hosted-release")).toBeVisible();
       expect(dialog.queryByText("retired-project")).toBeNull();
       expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
@@ -489,6 +491,14 @@ describe("Electron Studio root", () => {
         await act(async () => { heldEnsure.resolve(Response.json({ workspace: { id: workspaceId } })); });
         await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull());
         expect(terminalCalls).toEqual([{ projectId }]);
+        expect(useTabs.getState().tabs.some(({ sessionName }) => sessionName === `${workspaceId}:${tabId}`)).toBe(false);
+      } else if (replacement === "checkout replacement") {
+        await waitFor(() => expect(terminalCalls).toEqual([{ projectId }]));
+        activeCheckout = { ...checkout, checkoutId: "checkout_replaced_same_path" };
+        await act(async () => { heldEnsure.resolve(Response.json({ workspace: { id: workspaceId } })); });
+        await waitFor(() => expect(overview.queryByRole("alert") !== null || terminalCalls.length > 1).toBe(true));
+        expect(terminalCalls).toEqual([{ projectId }]);
+        expect(overview.getByRole("alert")).toHaveTextContent("Couldn’t start a terminal for this checkout.");
         expect(useTabs.getState().tabs.some(({ sessionName }) => sessionName === `${workspaceId}:${tabId}`)).toBe(false);
       } else if (replacement === "target refusal") {
         const projectTabId = useTabs.getState().activeTabId!;

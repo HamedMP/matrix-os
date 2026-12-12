@@ -184,15 +184,21 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
               observer.throwIfAborted();
               if (!authorityCurrent() || !isActive()) throw new StudioProjectCheckoutError("wrong_target");
             };
-            assertCurrent();
-            const latest = await invoke("studio:project-checkout-read", { projectId });
-            assertCurrent();
-            if (latest.status !== "ok" || !matchStudioProjectCheckout(target, checkout, latest.result)) {
-              throw new StudioProjectCheckoutError("wrong_target");
-            }
+            const requireCheckout = async () => {
+              assertCurrent();
+              const latest = await invoke("studio:project-checkout-read", { projectId });
+              assertCurrent();
+              if (latest.status !== "ok" || !matchStudioProjectCheckout(target, checkout, latest.result)) {
+                throw new StudioProjectCheckoutError("wrong_target");
+              }
+            };
+            await requireCheckout();
             const folder = await invoke("deeplink:resolve-open-folder", { path: checkout.path });
             assertCurrent();
             if (folder.path !== path) throw new StudioProjectCheckoutError("wrong_target");
+            // The folder may still resolve to the same path after the original checkout was replaced.
+            await requireCheckout();
+            assertCurrent();
             const terminal = await invoke("local-terminal:create", { cols: 100, rows: 30, folder: path });
             assertCurrent();
             if (terminal.status !== "ready" || terminal.id.includes("/")) throw new StudioProjectCheckoutError("unavailable");

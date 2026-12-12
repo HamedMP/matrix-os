@@ -192,6 +192,8 @@ it("browses and opens an exact local Project from SSH scope without changing the
   const secondPath = "/home/fixture/projects/account-free-second";
   const projectTerminal = { ...existingTerminal, id: "t42", title: "account-free", terminalName: "account-free" };
   let localFolder = "projects/account-free";
+  let originalCheckoutReady = true;
+  let pendingFolder: Promise<{ path: string }> | undefined;
   let deferLaunch = false;
   const pendingLaunch = Promise.withResolvers<unknown>();
   let home = false;
@@ -203,7 +205,7 @@ it("browses and opens an exact local Project from SSH scope without changing the
       case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: "Account-free repository", homeComputerId: home ? "local" : null, homeState: home ? "ready" : "unset",
         checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } },
           { ...secondRef, path: secondPath, git: { branch: "second", ahead: 0, behind: 0, status: "clean" } }],
-        targets: [{ computerId: "local", state: { status: "ready", checkouts: [ref, secondRef] } }],
+        targets: [{ computerId: "local", state: { status: "ready", checkouts: originalCheckoutReady ? [ref, secondRef] : [secondRef] } }],
       } };
       case "studio:project-checkout-opened":
         expect(args).toEqual(home ? secondRef : ref);
@@ -212,7 +214,7 @@ it("browses and opens an exact local Project from SSH scope without changing the
       case "studio:project-checkout-list": return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: "Account-free repository", homeComputerId: "local" }] : [] } };
       case "deeplink:resolve-open-folder":
         expect(args).toEqual({ path });
-        return { path: localFolder };
+        return pendingFolder ?? { path: localFolder };
       case "local-terminal:create":
         expect(args).toEqual({ cols: 100, rows: 30, folder: "projects/account-free" });
         if (deferLaunch) return pendingLaunch.promise;
@@ -253,6 +255,20 @@ it("browses and opens an exact local Project from SSH scope without changing the
   expect(await overview.findByRole("alert")).toHaveTextContent("Couldn’t start a terminal for this checkout.");
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
   localFolder = "projects/account-free";
+  const heldFolder = Promise.withResolvers<{ path: string }>();
+  pendingFolder = heldFolder.promise;
+  const folderReads = () => ipc.invoke.mock.calls.filter(([method]) => method === "deeplink:resolve-open-folder").length;
+  const beforeReplacement = folderReads();
+  fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
+  await waitFor(() => expect(folderReads()).toBe(beforeReplacement + 1));
+  originalCheckoutReady = false;
+  await act(async () => heldFolder.resolve({ path: localFolder }));
+  await waitFor(() => expect(overview.queryByRole("alert") !== null
+    || ipc.invoke.mock.calls.some(([method]) => method === "local-terminal:create")).toBe(true));
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+  expect(overview.getByRole("alert")).toHaveTextContent("Couldn’t start a terminal for this checkout.");
+  pendingFolder = undefined;
+  originalCheckoutReady = true;
   fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
   expect(await app.findByText("Terminal session local:t42")).toHaveAttribute("data-focused", "true");
   fireEvent.click(app.getByRole("tab", { name: /Account-free repository/ }));
@@ -262,9 +278,9 @@ it("browses and opens an exact local Project from SSH scope without changing the
   fireEvent.click(picker);
   await chooseCurrentLocalFolder("projects/account-free-second");
   const secondOverview = within(await app.findByRole("tabpanel", { name: "Overview" }));
-  expect(secondOverview.getByText(secondPath)).toBeVisible();
+  expect(await secondOverview.findByText(secondPath)).toBeVisible();
   expect(app.getAllByRole("tab", { name: /Account-free repository/ })).toHaveLength(1);
-  expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", secondRef);
+  await waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", secondRef));
   await act(async () => {
     terminalListener?.({ terminals: [existingTerminal, projectTerminal, { ...projectTerminal, id: "t43" }] });
     pendingLaunch.resolve({ status: "ready", id: "t43" });
