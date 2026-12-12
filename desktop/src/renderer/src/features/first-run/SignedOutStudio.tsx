@@ -15,6 +15,7 @@ import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
 import { isNativeProjectComputer, useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
 import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "../studio/use-native-project-ingress";
+import { type DesktopProjectOpen, useDesktopProjectCheckoutOccurrences } from "../studio/desktop-project-checkout-occurrences";
 import { useStudioDeviceId } from "../studio/use-studio-device-id";
 import { invoke, onEvent } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
@@ -106,8 +107,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const { openIds, activeId, closeTab } = terminalTabs;
   const [projectTab, setProjectTab] = useState<{ id: string; title: string; ref: NonNullable<ReturnType<typeof studioProjectPageRef>> } | null>(null);
   const [projectActive, setProjectActive] = useState(false);
-  const openTerminal = (id: string) => { setProjectActive(false); terminalTabs.openTerminal(id); };
-  const setActiveId = (id: string) => { setProjectActive(false); terminalTabs.setActiveId(id); };
+  const activeProject = useRef<string | null>(null);
+  const focusProject = (id: string | null) => { activeProject.current = id; setProjectActive(id !== null); };
+  const openTerminal = (id: string) => { focusProject(null); terminalTabs.openTerminal(id); };
+  const setActiveId = (id: string) => { focusProject(null); terminalTabs.setActiveId(id); };
+  const { checkoutForTab, remember: rememberCheckout, retire: retireCheckout } = useDesktopProjectCheckoutOccurrences(projectTab ? [projectTab] : []);
   const trees = useStudioPaneTrees((state) => state.trees);
   const mountId = useId();
   const signedOutPaneTabId = (id: string) => `signed-out:${mountId}:${id}`;
@@ -176,12 +180,18 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       computer: computer ? { name: computer.label, kind: computer.kind, connection: computer.connection } : undefined,
     };
   };
-  const closeProject = () => { setProjectActive(false); setProjectTab(null); };
-  const openProject = ({ projectId, title }: { projectId: string; title: string }) => {
+  const closeProject = () => {
+    if (projectTab) retireCheckout(projectTab.id);
+    focusProject(null);
+    setProjectTab(null);
+  };
+  const openProject = ({ projectId, title, accepted }: DesktopProjectOpen) => {
     const ref = studioProjectPageRef(projectId);
     if (!ref) return false;
-    setProjectTab({ id: `project:${projectId}`, title, ref });
-    setProjectActive(true);
+    const id = `project:${projectId}`;
+    setProjectTab({ id, title, ref });
+    focusProject(id);
+    if (accepted) rememberCheckout(id, accepted, () => activeProject.current === id, (session) => openTerminal(nativeAddress(session)));
     return true;
   };
   const projectForScope = (scope: SidebarScope) => scope.kind === "project" && isNativeProjectComputer(scope.computerId)
@@ -191,6 +201,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     foreground: projectActive ? projectTab?.id ?? null : activeId,
     readFocusedPane: () => !projectActive && activeId ? projectFocusedPane(signedOutPaneTabId(activeId)) : null,
     openProject, onAcceptedHome: nativeProjects.onAcceptedHome });
+  const nativeProjectHost = useMemo(() => ({ ...nativeProject.host, checkoutForTab }), [nativeProject.host, checkoutForTab]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   useDesktopOpenFolderCommand(() => nativeProject.open());
   const folderCommands = useStudioCommandItems(isFlagOn).filter(({ id }) => id === "command:studio.open-folder");
@@ -329,7 +340,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
               }),
               { id: projectTab.id, title: projectTab.title, kind: "project", computer: { name: computers[0]!.label, kind: "local", connection: "connected" } },
             ]} activeId={projectActive ? projectTab.id : activeId}
-              onActivate={(id) => { if (id === projectTab.id) setProjectActive(true); else setActiveId(id); }}
+              onActivate={(id) => { if (id === projectTab.id) focusProject(id); else setActiveId(id); }}
               onClose={(id) => { if (id === projectTab.id) closeProject(); else closeTab(id); }}
               onNew={() => newTerminalInComputer(activeSelection)} /> : <TerminalTabBar tabs={paneTabs} space={space} selectedKey={activeTab?.key ?? null}
               row={tabRow} icon={(row) => <HerdrAgentMark agent={row?.agent} decorative />}
@@ -338,7 +349,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
             <div className="st-tab-panels">
               <EndTerminalConfirm tabId={closeConfirmId} />
               {projectTab ? <div className="st-tab-panel" role="tabpanel" aria-label={projectTab.title} hidden={!projectActive}>
-                <StudioProjectPageContext.Provider value={nativeProject.host}>
+                <StudioProjectPageContext.Provider value={nativeProjectHost}>
                   <StudioProjectPageSurface tabId={projectTab.id} tabRef={projectTab.ref} active={projectActive} />
                 </StudioProjectPageContext.Provider>
               </div> : null}

@@ -53,6 +53,7 @@ import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-o
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "./use-native-project-ingress";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
+import { type DesktopProjectOpen, useDesktopProjectCheckoutOccurrences } from "./desktop-project-checkout-occurrences";
 import { useDesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
@@ -88,7 +89,7 @@ import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
-import { renameStudioSession, useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
+import { adoptStudioSession, openStudioTerminalTab, renameStudioSession, useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -624,19 +625,26 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
     && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const openNativeProject = useCallback(({ projectId, title, computerId }: { projectId: string; title: string; computerId?: string }) => {
+  const { checkoutForTab, remember: rememberCheckout } = useDesktopProjectCheckoutOccurrences(visibleTabs);
+  const openNativeProject = useCallback(({ projectId, title, computerId, accepted }: DesktopProjectOpen) => {
     const ref = studioProjectPageRef(projectId, computerId);
     if (!ref) return false;
     const id = useTabs.getState().openTab({ kind: "studio", title, studioRef: ref });
     activateStudioTab(id);
-    return useTabs.getState().activeTabId === id;
-  }, []);
+    if (readProjectForeground() !== id) return false;
+    if (accepted) rememberCheckout(id, accepted, () => readProjectForeground() === id, (session) => {
+      if (!isLocalSessionName(session)) adoptStudioSession(session);
+      const terminalId = openStudioTerminalTab(session);
+      if (terminalId) activateStudioTab(terminalId);
+    });
+    return true;
+  }, [rememberCheckout]);
   const hostedProjectActions = useMemo(() => ({ openProject: openNativeProject }), [openNativeProject]);
   const hostedFolders = useDesktopHostedFolderBrowser(signedIn, hostedProjectActions);
   const hostedProjectHost = useMemo(() => {
     if (!hostedFolders) return UNBOUND_PROJECT_HOST;
     const { catalog, computerId } = hostedFolders;
-    return createDesktopProjectPageHost({
+    const host = createDesktopProjectPageHost({
       catalog, computerFor: (id) => id === computerId ? { name: data.label } : null,
       targetFor: (id) => id === computerId && hostedFolders.current()
         ? { computerId, key: catalog.key, ownerKey: catalog.key, signal: catalog.signal, clonePort: null } : null,
@@ -644,12 +652,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         if (checkout.computerId === computerId && !signal.aborted && hostedFolders.current()) openFolderTab({ computerId, path: checkout.path });
       },
     });
-  }, [hostedFolders, data.label]);
+    return { ...host, checkoutForTab };
+  }, [hostedFolders, data.label, checkoutForTab]);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
     computers: placedSources.computers, machines: sshMachines, hosted: hostedFolders, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
     selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: scope.computerId,
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
+  const nativeProjectHost = useMemo(() => ({ ...nativeProject.host, checkoutForTab }), [nativeProject.host, checkoutForTab]);
   const openFolderBrowser = () => nativeProject.open();
   useDesktopOpenFolderCommand(openFolderBrowser);
   useLayoutEffect(() => { browseFolders.current = nativeProject.browseFolders; return () => { browseFolders.current = null; }; }, [nativeProject.browseFolders]);
@@ -748,7 +758,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioInboxContext.Provider value={inboxHost}>
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
-      <StudioProjectPageContext.Provider value={nativeProject.host}>
+      <StudioProjectPageContext.Provider value={nativeProjectHost}>
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
       <StudioHostedTerminalFactsContext.Provider value={{ titleOf: displayNameOf, presenceOf }}>
       <InStudioPaneContext.Provider value>

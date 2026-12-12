@@ -22,7 +22,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function TabPane({ tab, active, settingsSection, onSettingsClose }: { tab: { title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string; onSettingsClose?: () => void }) {
+  function TabPane({ tab, active, settingsSection, onSettingsClose }: { tab: { id: string; title: string; studioRef?: Parameters<typeof isStudioInboxRef>[0] }; active: boolean; settingsSection?: string; onSettingsClose?: () => void }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
@@ -33,7 +33,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (isStudioInboxRef(tab.studioRef)) return <><StudioInboxSurface /><HostProbe /></>;
     // The real folder page surface, so the host's StudioFolderPageContext is exercised.
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
-    if (tab.studioRef && studioProjectPageId(tab.studioRef)) return <StudioProjectPageSurface tabId="fixture" tabRef={tab.studioRef} active={active} />;
+    if (tab.studioRef && studioProjectPageId(tab.studioRef)) return <StudioProjectPageSurface tabId={tab.id} tabRef={tab.studioRef} active={active} />;
     // The real shared-item surface (spec 2789 §19), so the host's StudioSharedContext is exercised.
     if (tab.studioRef && isStudioSharedRef(tab.studioRef)) return <StudioSharedSurface tabRef={tab.studioRef} />;
     // The real status queue page (97.6), so the host's StudioInboxContext reaches it.
@@ -245,11 +245,22 @@ describe("Electron Studio root", () => {
         fireEvent.click(open);
       } else await chooseCurrentLocalFolder("projects/picked");
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
-      expect(await screen.findByText(target === "ssh:ci" ? "Home: ci" : "Home: This computer")).toBeVisible();
+      expect(await screen.findByText(target === "ssh:ci" ? "Home on ci" : "Home on This computer")).toBeVisible();
+      const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+      expect(overview.getByText(target === "ssh:ci" ? `~/${path}` : path)).toBeVisible();
+      expect(Boolean(overview.queryByRole("button", { name: "New terminal" }))).toBe(target === "local");
       const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
       fireEvent.click(project);
       expect(picker).toBeEnabled();
       expect(requests).toEqual(["initial", "list:", "list:", "list:projects/picked", "accepted", "refresh"]);
+      if (scopeName === "All") {
+        const { tabs, activeTabId } = useTabs.getState();
+        const opened = tabs.find(({ id }) => id === activeTabId)!;
+        act(() => useTabs.getState().closeTab(opened.id));
+        act(() => useTabs.getState().openTab({ kind: "studio", title: opened.title, studioRef: opened.studioRef }));
+        expect(await screen.findByText("Home: This computer")).toBeVisible();
+        expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
+      }
     } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
@@ -368,6 +379,11 @@ describe("Electron Studio root", () => {
     const checkout = { projectId, checkoutId: "checkout_hosted_browse", computerId: "computer:primary" };
     const createCalls: unknown[] = [];
     const openCalls: unknown[] = [];
+    const terminalCalls: unknown[] = [];
+    const workspaceId = `tws_${"2".repeat(32)}`;
+    const tabId = `tt_${"3".repeat(32)}`;
+    const heldEnsure = Promise.withResolvers<Response>();
+    const heldCreate = Promise.withResolvers<Response>();
     const listCalls: { computerId: string | null; path: string | null }[] = [];
     const oldListing = Promise.withResolvers<Response>();
     const api = createApiClient({ baseUrl: "https://folder-browser.fixture", getRuntimeSlot: () => "primary", async fetchFn(url, init) {
@@ -404,6 +420,13 @@ describe("Electron Studio root", () => {
           checkouts: [{ ...checkout, runtimeProjectId: projectId, path: "projects/new-folder", git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
           targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
         } });
+      }
+      if (request.pathname === "/api/terminal/workspaces/ensure" || request.pathname === `/api/terminal/workspaces/${workspaceId}/tabs`) {
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
+        terminalCalls.push(JSON.parse(String(init?.body)));
+        if (terminalCalls.length === 1 && replacement === "machine identity") return heldEnsure.promise;
+        if (terminalCalls.length === 2 && replacement === "target refusal") return heldCreate.promise;
+        return Response.json(terminalCalls.length === 1 ? { workspace: { id: workspaceId } } : { tab: { id: tabId, name: "new-folder" } });
       }
       return Response.json(request.pathname === "/api/workspace/projects" ? { projects: [] } : {});
     } });
@@ -456,6 +479,30 @@ describe("Electron Studio root", () => {
       fireEvent.click(dialog.getByRole("button", { name: "Open as project" }));
       expect(await screen.findByRole("heading", { name: "Bound Matrix Project" })).toBeVisible();
       expect(useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ computerId: "computer:primary", path: "__project__", instance: projectId });
+      expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
+      const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+      expect(overview.getByText("~/projects/new-folder")).toBeVisible();
+      fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
+      if (replacement === "machine identity") {
+        await waitFor(() => expect(terminalCalls).toEqual([{ projectId }]));
+        target = { ...target, machineId: "replacement-before-terminal-create" };
+        await act(async () => { heldEnsure.resolve(Response.json({ workspace: { id: workspaceId } })); });
+        await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull());
+        expect(terminalCalls).toEqual([{ projectId }]);
+        expect(useTabs.getState().tabs.some(({ sessionName }) => sessionName === `${workspaceId}:${tabId}`)).toBe(false);
+      } else if (replacement === "target refusal") {
+        const projectTabId = useTabs.getState().activeTabId!;
+        await waitFor(() => expect(terminalCalls).toHaveLength(2));
+        act(() => useTabs.getState().openTab({ kind: "settings", title: "Settings" }));
+        act(() => useTabs.getState().focusTab(projectTabId));
+        expect(within(await screen.findByRole("tabpanel", { name: "Overview" })).getByText("~/projects/new-folder")).toBeVisible();
+        await act(async () => { heldCreate.resolve(Response.json({ tab: { id: tabId, name: "new-folder" } })); });
+        await waitFor(() => expect(within(screen.getByRole("tabpanel", { name: "Overview" })).getByRole("button", { name: "New terminal" })).toBeEnabled());
+        expect(useTabs.getState().activeTabId).toBe(projectTabId);
+      } else {
+        await waitFor(() => expect(useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId)?.sessionName).toBe(`${workspaceId}:${tabId}`));
+        expect(terminalCalls).toEqual([{ projectId }, expect.objectContaining({ cwd: "projects/new-folder" })]);
+      }
       expect(openCalls).toEqual([{ path: "projects/new-folder" }]);
       expect(useStudioTarget.getState().selection).toBe("local");
       expect(useConnection.getState().runtimeSlot).toBe("primary");

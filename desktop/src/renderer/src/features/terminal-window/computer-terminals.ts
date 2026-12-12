@@ -110,7 +110,7 @@ export async function listComputerTabs(api: ApiClient): Promise<ComputerTerminal
  * named after the folder it starts in, numbered past `takenNames` (the computer's terminals the caller lists).
  */
 export async function createComputerTab(
-  api: ApiClient,
+  api: Pick<ApiClient, "post">,
   beside?: { workspaceId: string; cwd: string },
   takenNames: readonly string[] = [],
 ): Promise<string> {

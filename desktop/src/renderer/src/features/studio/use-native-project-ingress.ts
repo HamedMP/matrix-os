@@ -15,9 +15,10 @@ import type { DesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { localSessionName } from "../terminal-window/use-local-terminals";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
+import type { AcceptedProjectCheckout, DesktopProjectOpen } from "./desktop-project-checkout-occurrences";
 
-type Project = { projectId: string; title: string };
 type Foreground = string | { rowKey: string } | null;
 const EMPTY_SSH_BINDINGS: readonly SavedSshFolderBinding[] = [];
 interface Options {
@@ -32,7 +33,7 @@ interface Options {
   foreground: Foreground;
   readForeground?(): Foreground;
   readFocusedPane?(): string | null;
-  openProject(project: Project): boolean;
+  openProject(project: DesktopProjectOpen): boolean;
   onAcceptedHome(checkout: StudioCheckoutRef, home: StudioProjectHome): Promise<void>;
 }
 
@@ -162,7 +163,7 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
   const projectOpener = (target: StudioComputerId, expectedBinding?: StudioSavedSshProjectBinding, isTargetCurrent?: () => boolean): NonNullable<StudioFolderBrowserBinding["openProject"]> =>
     async (path, signal) => {
       const current = requestCurrent(signal, isTargetCurrent);
-      if (!current()) return { status: "error", code: "target_changed" };
+      if (!binding || !current()) return { status: "error", code: "target_changed" };
       let opened = false;
       const lease = expectedBinding ? { expectedBinding } : {};
       try {
@@ -175,8 +176,29 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         const read = await invoke("studio:project-checkout-read", { projectId, ...lease });
         if (!current()) return { status: "error", code: "target_changed" };
         if (read.status === "error") return { status: "error", code: read.code === "wrong_target" ? "target_changed" : "unavailable" };
-        if (!matchStudioProjectCheckout(target, reply.result, read.result)) return { status: "error", code: "target_changed" };
-        opened = openProject({ projectId, title: read.result.name });
+        const checkout = matchStudioProjectCheckout(target, reply.result, read.result);
+        if (!checkout) return { status: "error", code: "target_changed" };
+        const launchTerminal: AcceptedProjectCheckout["launchTerminal"] = target === STUDIO_LOCAL_COMPUTER_ID && checkout.path.startsWith("/")
+          ? async (observer, _lifetime, isActive) => {
+            const assertCurrent = () => {
+              observer.throwIfAborted();
+              if (!authorityCurrent() || !isActive()) throw new StudioProjectCheckoutError("wrong_target");
+            };
+            assertCurrent();
+            const latest = await invoke("studio:project-checkout-read", { projectId });
+            assertCurrent();
+            if (latest.status !== "ok" || !matchStudioProjectCheckout(target, checkout, latest.result)) {
+              throw new StudioProjectCheckoutError("wrong_target");
+            }
+            const folder = await invoke("deeplink:resolve-open-folder", { path: checkout.path });
+            assertCurrent();
+            if (folder.path !== path) throw new StudioProjectCheckoutError("wrong_target");
+            const terminal = await invoke("local-terminal:create", { cols: 100, rows: 30, folder: path });
+            assertCurrent();
+            if (terminal.status !== "ready" || terminal.id.includes("/")) throw new StudioProjectCheckoutError("unavailable");
+            return localSessionName(terminal.id);
+          } : undefined;
+        opened = openProject({ projectId, title: read.result.name, accepted: { checkout, authority: binding.signal, launchTerminal } });
         if (!opened || !authorityCurrent() || isTargetCurrent?.() === false) return { status: "error", code: "target_changed" };
         const ref = { projectId, checkoutId, computerId };
         const accepted = await invoke("studio:project-checkout-opened", { ...ref, ...lease });

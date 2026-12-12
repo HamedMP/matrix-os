@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod/v4";
 import { createGatewayFolderBrowser } from "@matrix-os/client";
-import { CHAT_EXPECTED_TARGET_HEADER, ChatDefaultsWriteTargetSchema, encodeChatExpectedTargetHeader, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, ChatDefaultsWriteTargetSchema, encodeChatExpectedTargetHeader, MatrixComputerRuntimeSlotSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import {
-  matchStudioProjectCheckout, studioComputerIdForSlot, studioHostedProjectCheckoutPath,
+  isHomeRelativeFolderPath, matchStudioProjectCheckout, studioComputerIdForSlot, studioHostedProjectCheckoutPath,
   StudioFolderBrowserErrorCodeSchema, StudioHostedProjectCheckoutResponseSchema, StudioProjectCheckoutError,
-  type StudioComputerId,
+  type StudioCheckout, type StudioComputerId,
 } from "@matrix-os/contracts/studio";
 import type { StudioFolderBrowserBinding, StudioProjectPageCatalog } from "@matrix-os/ui/studio";
+import type { DesktopProjectOpen } from "../features/studio/desktop-project-checkout-occurrences";
+import { createComputerTab } from "../features/terminal-window/computer-terminals";
 import type { ApiClient } from "./api";
 import { AppError } from "./errors";
+import { studioTerminalNames } from "./studio-terminal-host";
 import { useConnection } from "../stores/connection";
 
 const RuntimeIdentity = z.object({ runtime: z.object({ machineId: ChatDefaultsWriteTargetSchema.shape.machineId, runtimeSlot: MatrixComputerRuntimeSlotSchema }) });
@@ -31,7 +34,7 @@ export interface DesktopHostedFolderBrowser {
 }
 
 interface HostedActions {
-  openProject(project: { computerId: StudioComputerId; projectId: string; title: string }): boolean;
+  openProject(project: DesktopProjectOpen): boolean;
 }
 
 /** Use the current Main-authorized runtime, even if Studio's sidebar is browsing another computer. */
@@ -135,6 +138,35 @@ export function useDesktopHostedFolderBrowser(enabled: boolean, actions: HostedA
       return project;
     } };
 
+    function checkoutLauncher(checkout: StudioCheckout) {
+      const { projectId, runtimeProjectId, path } = checkout;
+      if (!runtimeProjectId || !isHomeRelativeFolderPath(path)) return undefined;
+      return async (observer: AbortSignal, occurrence: AbortSignal, isActive: () => boolean) => {
+        const latest = await catalog.readProject(projectId, observer);
+        if (!matchStudioProjectCheckout(computerId, checkout, latest)) throw new StudioProjectCheckoutError("wrong_target");
+        const requestSignal = AbortSignal.any([signal, occurrence, AbortSignal.timeout(READ_OPTIONS.timeoutMs)]);
+        const check = AbortSignal.any([requestSignal, observer]);
+        const assertCurrent = async () => {
+          if (!await verify(check) || !current() || !isActive() || check.aborted) throw new StudioProjectCheckoutError("wrong_target");
+        };
+        const guarded: Pick<ApiClient, "post"> = { async post<T>(path: string, body: unknown) {
+          await assertCurrent();
+          check.throwIfAborted();
+          if (!current() || !isActive()) throw new StudioProjectCheckoutError("wrong_target");
+          // Wait for the admitted write even if the Overview is temporarily hidden.
+          const result = await client.post<T>(path, body, { ...READ_OPTIONS, headers, signal: requestSignal }).catch((error: unknown) => {
+            if (!requestSignal.aborted && targetRefusal(error)) retire();
+            throw error;
+          });
+          await assertCurrent();
+          return result;
+        } };
+        const ensured = await guarded.post<{ workspace: { id: string } }>("/api/terminal/workspaces/ensure", { projectId: runtimeProjectId });
+        const workspaceId = TerminalWorkspaceIdSchema.parse(ensured.workspace.id);
+        return createComputerTab(guarded, { workspaceId, cwd: path }, studioTerminalNames());
+      };
+    }
+
     return { computerId, catalog, current, browser: {
       key, signal,
       listFolders: browser.listFolders,
@@ -151,7 +183,8 @@ export function useDesktopHostedFolderBrowser(enabled: boolean, actions: HostedA
           const checkout = project.checkouts[0];
           if (!current() || observer.aborted || !checkout || checkout.path !== path || checkout.runtimeProjectId !== result.projectId
             || !matchStudioProjectCheckout(computerId, checkout, project)) return { status: "error", code: "target_changed" };
-          return actions.openProject({ computerId, projectId: project.projectId, title: project.name })
+          return actions.openProject({ computerId, projectId: project.projectId, title: project.name,
+            accepted: { checkout, authority: signal, launchTerminal: checkoutLauncher(checkout) } })
             ? { status: "opened" } : { status: "error", code: "target_changed" };
         } catch (error: unknown) {
           console.warn("[studio-folders] Matrix Project readback unavailable", error instanceof Error ? error.name : "UnknownError");
