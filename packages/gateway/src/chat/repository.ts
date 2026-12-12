@@ -12,7 +12,7 @@ import { metadataOnlyOutboxEvent, type ChatContentProjectionMode } from "./outbo
 import type { AssistantDeltaInput, AssistantDeltaWriteHook, AssistantDeltaTransact } from "./assistant-delta-repository.js";
 import { createChat, type ChatCreationOptions } from "./creation-repository.js";
 import { readChatImportSource } from "./import-source.js";
-import { archiveProjectChats, listChats, searchChats, updateChat, renameChat } from "./metadata-repository.js";
+import { archiveProjectChats, countArchivedChats, listChats, searchChats, updateChat, renameChat } from "./metadata-repository.js";
 import { ownerSharedProjection, sharedBindingScopeId } from "./owner-shared-projection.js";
 import type { CanonicalUpdateChatTitleRequest } from "@matrix-os/contracts";
 import { projectChatReadState, writeChatReadState } from "./read-state-repository.js";
@@ -971,6 +971,10 @@ export class ChatRepository {
 
   async list(owner: ChatOwner, input: { unreadOnly?: boolean; limit: number; lifecycle?: "active" | "archived"; projectId?: string | null; cursor?: ChatListCursor }): Promise<ChatListPage> {
     return listChats(this.metadataDependencies(), owner, input);
+  }
+
+  countArchived(owner: ChatOwner): Promise<number> {
+    return countArchivedChats(this.kysely, owner);
   }
 
   async update(owner: ChatOwner, chatId: string, input: UpdateChatInput): Promise<ChatRecord> {

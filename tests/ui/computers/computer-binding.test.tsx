@@ -89,6 +89,45 @@ describe("binding request", () => {
   });
 });
 
+describe("canonical archived Chat count", () => {
+  it("reads the exact aggregate from the bound owner and slot", async () => {
+    const { readCanonicalChatArchiveCount } = await import("@matrix-os/ui");
+    const transport = vi.fn<ComputerTransport>(async () => Response.json({ archivedCount: 4 }));
+    const { binding, controller } = bound(1, transport);
+    await expect(readCanonicalChatArchiveCount(binding)).resolves.toBe(4);
+    const [path, request] = transport.mock.calls[0]!;
+    expect(path).toBe("/api/chat-navigation/archive-count");
+    expect(request.method).toBe("GET");
+    expect(parseChatExpectedTargetHeader(request.headers[CHAT_EXPECTED_TARGET_HEADER])).toEqual({ status: "present", target });
+    controller.abort();
+  });
+
+  it("rejects a count after binding or view invalidation and keeps malformed or unavailable counts unknown", async () => {
+    const { readCanonicalChatArchiveCount } = await import("@matrix-os/ui");
+    const response = Promise.withResolvers<Response>();
+    const { binding, controller } = bound(1, () => response.promise);
+    const pending = readCanonicalChatArchiveCount(binding);
+    controller.abort();
+    response.resolve(Response.json({ archivedCount: 4 }));
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+    const view = new AbortController();
+    const late = Promise.withResolvers<Response>();
+    const next = bound(2, () => late.promise);
+    const pendingView = readCanonicalChatArchiveCount(next.binding, view.signal);
+    view.abort();
+    late.resolve(Response.json({ archivedCount: 4 }));
+    await expect(pendingView).rejects.toMatchObject({ name: "AbortError" });
+    next.controller.abort();
+
+    for (const invalid of [Response.json({ archivedCount: "4" }), new Response(null, { status: 503 })]) {
+      const source = bound(3, async () => invalid);
+      await expect(readCanonicalChatArchiveCount(source.binding)).rejects.toThrow();
+      source.controller.abort();
+    }
+  });
+});
+
 describe("client registry", () => {
   it("keys by computer, owner, target and generation", () => {
     expect(computerBindingKey(bound(1).binding)).not.toBe(computerBindingKey(bound(2).binding));
