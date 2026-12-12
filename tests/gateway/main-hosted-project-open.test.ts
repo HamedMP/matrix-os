@@ -99,10 +99,20 @@ describe("main hosted explicit Project open", () => {
     expect((await location(result.projectSlug, result.projectId, { ...target, runtimeSlot: "primary" })).status).toBe(404);
   });
 
-  it("fails closed when the owner claim database is unavailable", async () => {
-    const { homePath, open, projects } = await fixture(false);
+  it("preserves legacy creation when the configured database callback returns null", async () => {
+    const { homePath, open, location, projects, app } = await fixture(false);
     await mkdir(join(homePath, "work"));
     expect((await open("work")).status).toBe(503);
     expect(await projects()).toHaveLength(0);
+
+    const legacy = await app.request("/api/projects", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "folder", name: "Old client folder", path: "work" }),
+    });
+    expect(legacy.status).toBe(201);
+    const { project } = await legacy.json();
+    expect(await projects()).toMatchObject([{ id: project.id, localPath: join(homePath, "work") }]);
+    expect(await (await location(project.slug, null, null)).json()).toEqual({ path: "work" });
+    expect((await open("work")).status).toBe(503);
   });
 });
