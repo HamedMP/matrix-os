@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => { vi.stubEnv("VITE_MATRIX_FLAGS", "studio_v2,studio_v2_shell"); });
 import { Brain } from "lucide-react";
 import { registerStudioCommand, registerTabSurface, studioCommands, studioHost, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { StudioSurfacePane } from "@desktop/renderer/src/features/studio/StudioSurfacePane";
@@ -49,6 +51,38 @@ describe("Electron Studio tab host", () => {
     expect(tabs[0]).toMatchObject({ kind: "studio", title: "Brain", studioRef: ref });
     render(<StudioSurfacePane tabId={activeTabId!} studioRef={tabs[0]!.studioRef!} active />);
     expect(screen.getByText("brain __brain__ active")).toBeInTheDocument();
+  });
+
+  describe("canonical routine Chat", () => {
+    const runtimeSlot = "owned-laptop";
+    const api = createApiClient({ baseUrl: "https://example.test", getRuntimeSlot: () => runtimeSlot, fetchFn: vi.fn() });
+    const ref = { kind: "chat" as const, computerId: `computer:${runtimeSlot}`, chatId: "chat_routine_run" };
+
+    beforeEach(() => {
+      useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot, api });
+    });
+
+    afterEach(() => {
+      useConnection.setState(useConnection.getInitialState());
+    });
+
+    it("opens a matching run in the existing canonical Chat tab", () => {
+      useTabs.getState().openTab({ kind: "chat", title: "Chat", chatView: "draft" });
+      const previousTabId = useTabs.getState().activeTabId;
+      studioHost.host.openTab(ref, { title: "Daily routine" });
+      expect(useTabs.getState().tabs).toEqual([
+        expect.objectContaining({ id: previousTabId, kind: "work", workRoute: "chat", chatId: ref.chatId,
+          chatView: "conversation", chatTitle: "Daily routine" }),
+      ]);
+      expect(useTabs.getState().activeTabId).toBe(previousTabId);
+    });
+
+    it("ignores another runtime or a signed-in runtime without a connected client", () => {
+      studioHost.host.openTab({ ...ref, computerId: "computer:primary" });
+      useConnection.setState({ api: null });
+      studioHost.host.openTab(ref);
+      expect(useTabs.getState().tabs).toEqual([]);
+    });
   });
 
   // Fault: each pane subscribed to PostHog itself; with several tabs the oldest lost its subscription and
