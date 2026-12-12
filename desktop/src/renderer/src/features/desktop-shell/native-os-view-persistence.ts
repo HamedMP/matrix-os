@@ -5,7 +5,42 @@ import type { Tab } from "../../stores/tabs";
 import { FIXED_DESKTOP_APPS } from "./desktop-apps";
 import { nativeBrowserProduct } from "../../../../shared/browser-products";
 
+/**
+ * Maps tab kinds this file does not know (such as Studio's registered surfaces,
+ * `{ kind: "studio", studioRef: { kind: "builtin", path } }`) to an os-view
+ * path on save, and opens them again from that path on restore (#4137), so
+ * their window position, size and minimized state survive a reload.
+ */
+export interface NativeTabPathAdapter {
+  /** The saved path for a tab this adapter owns, else null. */
+  pathFor(tab: Tab): string | null;
+  /** Reopens the tab for a saved path; true when this adapter owns the path. */
+  open(path: string): boolean;
+}
+
+const MAX_TAB_PATH_ADAPTERS = 16;
+const tabPathAdapters: NativeTabPathAdapter[] = [];
+
+/** Registers an adapter (at most 16); returns its unregister function. */
+export function registerNativeTabPathAdapter(adapter: NativeTabPathAdapter): () => void {
+  if (tabPathAdapters.length >= MAX_TAB_PATH_ADAPTERS) throw new Error("Too many tab path adapters");
+  tabPathAdapters.push(adapter);
+  return () => {
+    const index = tabPathAdapters.indexOf(adapter);
+    if (index >= 0) tabPathAdapters.splice(index, 1);
+  };
+}
+
+/** Opens a saved path through the registered adapters; false when none owns it. */
+export function openNativeTabFromOsViewPath(path: string): boolean {
+  return tabPathAdapters.some((adapter) => adapter.open(path));
+}
+
 export function nativeTabOsViewPath(tab: Tab, installedApps: readonly MatrixApp[]): string | null {
+  for (const adapter of tabPathAdapters) {
+    const path = adapter.pathFor(tab);
+    if (path) return path;
+  }
   if (tab.kind === "terminal" && tab.sessionName) return `__terminal__:${tab.sessionName}`;
   if (tab.kind === "app" && tab.slug) {
     const product = nativeBrowserProduct(tab.appIdentity ?? "", tab.slug);
