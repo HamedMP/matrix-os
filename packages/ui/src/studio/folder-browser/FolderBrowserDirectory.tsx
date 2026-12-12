@@ -1,11 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Eye, Plus } from "lucide-react";
 import { isHomeRelativeFolderPath, StudioCreateFolderRequestSchema } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
 import { Input } from "../../Input.js";
 import { Switch } from "../primitives/Switch.js";
 import { createFolderInlineMode } from "../shell/inline-create-modes.js";
-import { FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
+import { FolderBrowserComputerKind, FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
 import { FolderBrowserList } from "./FolderBrowserList.js";
 import { folderBrowserError, folderChild, folderDisplayPath, folderParent, parseFolderPathInput, useFolderBrowserWrite, useFolderDirectory } from "./folder-browser-directory.js";
 import type { FolderLocation } from "./folder-browser-directory.js";
@@ -56,6 +56,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
   const listRef = useRef<HTMLDivElement>(null);
   const focusListing = useRef(false);
   const newNameRef = useRef<HTMLInputElement>(null);
+  const projectHintId = useId();
 
   const result = directory.result;
   const listing = result?.status === "ready" ? result.listing : null;
@@ -78,6 +79,9 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
   }, [computerId, createFolderFor, path]);
   const place = { computerId, parentFolder: path };
   const candidate = selected ?? path;
+  const projectHint = !canAct ? null
+    : !binding.openProject ? "Opening as a Project is unavailable on this computer."
+    : !candidate ? "Choose a folder inside your home to open as a project." : null;
 
   function browse(next: FolderLocation) {
     directory.cancel();
@@ -123,7 +127,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
 
   function openProject() {
     const open = binding.openProject;
-    if (!canAct || !open || !isHomeRelativeFolderPath(candidate)) return;
+    if (!canAct || !open || !candidate || !isHomeRelativeFolderPath(candidate)) return;
     write("opening", async (signal) => {
       const result = await open(candidate, signal);
       if (signal.aborted) return;
@@ -152,7 +156,11 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
   return <div className="st-folder-browser-directory">
     <div className="st-folder-browser-body">
       <div className="st-folder-browser-target">
-        <span><FolderBrowserComputerMark computer={computer} />{computer.name}</span>
+        <span>
+          <FolderBrowserComputerMark computer={computer} />
+          <strong>{computer.name}</strong>
+          <span className="st-folder-browser-target-kind"><FolderBrowserComputerKind id={computerId} /></span>
+        </span>
         {onChangeComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => {
           directory.cancel();
           onChangeComputer();
@@ -202,9 +210,10 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
     <div className="st-folder-browser-footer">
       <span className="st-folder-browser-candidate"><span>On {computer.name}</span><code>{folderDisplayPath(candidate)}</code></span>
       <Button tone="studio" variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
-      <Button tone="studio" variant="primary" size="sm" disabled={!canAct || !binding.openProject || !!busy || folderName !== null}
+      <Button tone="studio" variant="primary" size="sm" disabled={!canAct || !!projectHint || !!busy || folderName !== null}
+        aria-describedby={projectHint ? projectHintId : undefined}
         onClick={openProject}>{busy === "opening" ? "Opening…" : "Open as project"}</Button>
-      {canAct && !binding.openProject ? <p className="st-folder-browser-hint">Opening as a Project is unavailable on this computer.</p> : null}
+      {projectHint ? <p id={projectHintId} className="st-folder-browser-hint">{projectHint}</p> : null}
     </div>
   </div>;
 }

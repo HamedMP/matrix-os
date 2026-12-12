@@ -52,6 +52,63 @@ const open = () => modal().getByRole("button", { name: "Open as project" });
 const pathField = () => modal().getByRole("textbox", { name: "Folder path" });
 
 describe("shared Studio Open folder", () => {
+  it("shows a known Project once with its live branch and keeps a single click on selection", async () => {
+    const local = binding("release");
+    const known = { path: "repo", label: "repo" };
+    mount({ computers: computers.slice(0, 1),
+      bindingFor: () => ({ ...local, existingProjects: [known], recentFolders: [known] }) });
+    const shortcuts = await modal().findByRole("group", { name: "Recent and existing projects" });
+    expect(modal().getAllByRole("option", { name: /repo/ })).toHaveLength(1);
+    const repo = within(shortcuts).getByRole("option", { name: /repo/ });
+    expect(repo).toHaveTextContent("Existing project");
+    expect(repo).toHaveTextContent("release");
+    fireEvent.click(repo);
+    fireEvent.click(repo);
+    expect(repo).toHaveAttribute("aria-selected", "true");
+    expect(local.listFolders).toHaveBeenCalledTimes(1);
+    expect(local.openProject).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(repo);
+    expect(await modal().findByText("No folders here.")).toBeVisible();
+    expect(local.listFolders).toHaveBeenLastCalledWith({ computerId: "local", path: "repo" }, expect.any(AbortSignal));
+    expect(local.openProject).not.toHaveBeenCalled();
+  });
+
+  it("edits a typed filter without leaving the current folder", async () => {
+    const remote = binding("ci");
+    remote.listFolders.mockResolvedValue({
+      status: "ok", computerId: "ssh:ci", path: "projects", truncated: false,
+      entries: [{ name: "repo", isDir: true, isGitRepo: false }],
+    });
+    mount({ computers: computers.slice(1, 2), bindingFor: () => remote }, { computerId: "ssh:ci", path: "projects" });
+    await modal().findByRole("option", { name: "repo" });
+    fireEvent.keyDown(listing(), { key: "r" });
+    fireEvent.keyDown(listing(), { key: "x" });
+    expect(modal().getByRole("status")).toHaveTextContent("No folders match the filter.");
+    fireEvent.keyDown(listing(), { key: "Backspace" });
+    expect(modal().getByRole("option", { name: "repo" })).toBeVisible();
+    expect(pathField()).toHaveValue("~/projects");
+    expect(remote.listFolders).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(listing(), { key: "ArrowDown" });
+    fireEvent.click(open());
+    expect(remote.openProject).toHaveBeenCalledExactlyOnceWith("projects/repo", expect.any(AbortSignal));
+  });
+
+  it("explains why the home directory cannot be opened and enables Open after picking a folder", async () => {
+    const local = binding("local-main");
+    mount({ computers: computers.slice(0, 1), bindingFor: () => local });
+    const repo = await modal().findByRole("option", { name: /repo/ });
+    expect(open()).toBeDisabled();
+    expect(open()).toHaveAccessibleDescription("Choose a folder inside your home to open as a project.");
+    expect(local.openProject).not.toHaveBeenCalled();
+
+    fireEvent.click(repo);
+    expect(open()).toBeEnabled();
+    fireEvent.click(open());
+    expect(local.openProject).toHaveBeenCalledExactlyOnceWith("repo", expect.any(AbortSignal));
+  });
+
   it("uses the chosen computer for matching folder names and writes only on explicit Open", async () => {
     const local = binding("local-main");
     const remote = binding("ci-release");

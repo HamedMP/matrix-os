@@ -30,23 +30,27 @@ interface FolderBrowserListProps {
 export function FolderBrowserList({ listing, listRef, binding, selected, busy, onSelect, onBrowse, onUp, onMore }: FolderBrowserListProps) {
   const groupId = useId();
   const [filter, setFilter] = useState("");
-  const recent = (binding.recentFolders ?? []).slice(0, 12);
-  const projects = (binding.existingProjects ?? []).slice(0, 12);
-  const shortcuts: FolderRow[] = [...projects.map((row) => ({ ...row, existing: true })),
-    ...recent.filter((row) => !projects.some((known) => known.path === row.path))]
-    .flatMap((row, index) => isHomeRelativeFolderPath(row.path)
-      ? [{ id: `${groupId}-s${index}`, name: row.label, path: row.path, detail: folderDisplayPath(row.path), existing: "existing" in row }]
-      : []);
   const folders: FolderRow[] = listing.entries.flatMap((entry, index) => {
     const path = folderChild(listing.path, entry.name);
     return entry.isDir && isHomeRelativeFolderPath(path) ? [{
       id: `${groupId}-d${index}`, name: entry.name, path, detail: entry.isGitRepo ? "Git repository" : undefined, branch: entry.branch,
     }] : [];
   });
-  const matches = (row: FolderRow) => row.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase());
+  const shortcuts: FolderRow[] = [];
+  const projectFolders = (binding.existingProjects ?? []).slice(0, 12).map((row) => ({ ...row, existing: true }));
+  for (const row of [...projectFolders, ...(binding.recentFolders ?? []).slice(0, 12)]) {
+    if (!isHomeRelativeFolderPath(row.path) || shortcuts.some(({ path }) => path === row.path)) continue;
+    shortcuts.push({
+      id: `${groupId}-s${shortcuts.length}`, name: row.label, path: row.path,
+      detail: folderDisplayPath(row.path), existing: "existing" in row,
+      branch: folders.find(({ path }) => path === row.path)?.branch,
+    });
+  }
+  const needle = filter.toLocaleLowerCase();
+  const matches = (row: FolderRow) => row.name.toLocaleLowerCase().includes(needle);
   const shownShortcuts = shortcuts.filter(matches);
-  const shownFolders = folders.filter(matches);
-  const visible = [...shownShortcuts, ...shownFolders.filter((folder) => !shownShortcuts.some((row) => row.path === folder.path))];
+  const shownFolders = folders.filter((row) => matches(row) && !shownShortcuts.some(({ path }) => path === row.path));
+  const visible = [...shownShortcuts, ...shownFolders];
   const selectedIndex = selected === null ? -1 : visible.findIndex((row) => row.path === selected);
   const selectedRow = visible[selectedIndex];
 
@@ -59,9 +63,13 @@ export function FolderBrowserList({ listing, listRef, binding, selected, busy, o
       const row = visible[next];
       onSelect(row?.path ?? null);
       if (row) document.getElementById(row.id)?.scrollIntoView?.({ block: "nearest" });
-    } else if (event.key === "Enter" && selectedRow) {
+    } else if ((event.key === "Enter" || event.key === "ArrowRight") && selectedRow) {
       event.preventDefault();
       onBrowse(selectedRow.path);
+    } else if (event.key === "Backspace" && filter) {
+      event.preventDefault();
+      setFilter((value) => value.slice(0, -1));
+      onSelect(null);
     } else if (event.key === "Backspace" || event.key === "ArrowLeft") {
       event.preventDefault();
       onUp();
@@ -76,16 +84,20 @@ export function FolderBrowserList({ listing, listRef, binding, selected, busy, o
     <button id={row.id} key={row.id} type="button" className="st-folder-browser-row" role="option"
       aria-selected={row.path === selected && row.id === selectedRow?.id} tabIndex={-1} disabled={busy}
       onClick={(event) => {
-        event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus();
-        if (row.path === selected || (event.target instanceof Element && event.target.closest("[data-folder-browse]"))) onBrowse(row.path);
+        event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
+        if (event.target instanceof Element && event.target.closest("[data-folder-browse]")) onBrowse(row.path);
         else onSelect(row.path);
+      }}
+      onDoubleClick={(event) => {
+        if (event.target instanceof Element && !event.target.closest("[data-folder-browse]")) onBrowse(row.path);
       }}
     >
       <Folder aria-hidden size={16} />
       <span className="st-folder-browser-row-name">{row.name}</span>
       <span className="st-folder-browser-row-detail">{row.detail}</span>
-      {row.branch ? <span className="st-folder-browser-branch"><GitBranch aria-hidden size={14} />{row.branch}</span> : <span className="st-folder-browser-row-detail">{row.existing ? "Existing project" : null}</span>}
-      <ChevronRight aria-hidden size={14} data-folder-browse />
+      <span className="st-folder-browser-row-detail">{row.existing ? "Existing project" : null}</span>
+      <span className="st-folder-browser-branch">{row.branch ? <><GitBranch aria-hidden size={14} />{row.branch}</> : null}</span>
+      <span className="st-folder-browser-row-disclosure" aria-hidden data-folder-browse><ChevronRight size={14} /></span>
     </button>
   );
 
@@ -106,7 +118,8 @@ export function FolderBrowserList({ listing, listRef, binding, selected, busy, o
           {shownFolders.map(renderRow)}
         </div> : null}
       </div>
-      {!shownFolders.length ? <p className="st-folder-browser-empty" role="status">{filter ? "No folders match the filter." : "No folders here."}</p> : null}
+      {(filter ? visible.length === 0 : folders.length === 0)
+        ? <p className="st-folder-browser-empty" role="status">{filter ? "No folders match the filter." : "No folders here."}</p> : null}
       {listing.truncated ? <div className="st-folder-browser-truncated">
         <span>This list is limited. Enter a path to go directly to a folder.</span>
         {listing.nextCursor ? <Button type="button" tone="studio" variant="outline" size="sm" disabled={busy}
