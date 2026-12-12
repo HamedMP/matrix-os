@@ -255,7 +255,7 @@ interface GatewayIntegrationRoutesModule {
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
     db: GatewayPlatformDb;
-    pipedream: unknown;
+    pipedream?: unknown;
     nativeGmail?: unknown;
     pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
     nativeGmailCleanup?: unknown;
@@ -720,7 +720,7 @@ async function startPlatformServerWithCleanup(
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
   if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
-  if (integrationConfig) {
+  if (integrationConfig || process.env.CUSTOM_MCP_ENABLED === "true") {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
       { createPipedreamClient },
@@ -734,26 +734,28 @@ async function startPlatformServerWithCleanup(
     ]);
 
     const trustedPlatformDb = await initializeOwnedIntegrationDb({
-      create: () => createGatewayPlatformDb(integrationConfig.platformDatabaseUrl),
+      create: () => createGatewayPlatformDb(runtimeConfig.platformDatabaseUrl),
       registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
     });
-    const legacyPipedream = await createPipedreamClient({
+    const legacyPipedream = integrationConfig ? await createPipedreamClient({
       clientId: integrationConfig.pipedreamClientId,
       clientSecret: integrationConfig.pipedreamClientSecret,
       projectId: integrationConfig.pipedreamProjectId,
       environment: integrationConfig.pipedreamEnvironment,
-    });
-    const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
+    }) : undefined;
+    const gmail = legacyPipedream ? await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
       env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
-      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
-    gmailLaunchRoutes = gmail.launchRoutes;
-    const pipedream = gmail.client;
+      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) }) : undefined;
+    gmailLaunchRoutes = gmail?.launchRoutes;
+    const pipedream = gmail?.client;
     deletionPipedream = legacyPipedream;
-    deletionNativeGmail = gmail.cleanup;
-    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
-    const verifiedConnectedWebhook=process.env.ACCOUNT_DELETION_SECRET===undefined?undefined:
-      createAccountDeletionIntegrationWebhookAdmission({db,pipedream,env:process.env});
-    const webhookSecret = integrationConfig.pipedreamWebhookSecret;
+    deletionNativeGmail = gmail?.cleanup;
+    if (legacyPipedream) {
+      coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    }
+    const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
+      ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;
+    const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
     const resolveIntegrationUserId = async (clerkUserId: string | undefined, handle: string | undefined) => {
       if (!clerkUserId) return null;
       const existing = await trustedPlatformDb!.getUserByClerkId(clerkUserId);
@@ -781,10 +783,10 @@ async function startPlatformServerWithCleanup(
       nativeMobileTarget,
       db: trustedPlatformDb,
       pipedream,
-      nativeGmail: gmail.oauth,
+      nativeGmail: gmail?.oauth,
       pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
+      nativeGmailCleanup: gmail?.cleanup,
+      nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       resolveUserId: async (c) => {
@@ -801,10 +803,10 @@ async function startPlatformServerWithCleanup(
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
-      nativeGmail: gmail.oauth,
+      nativeGmail: gmail?.oauth,
       pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
+      nativeGmailCleanup: gmail?.cleanup,
+      nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       authorizeJevLabelCall: authorizeInternalJevLabels,
@@ -815,7 +817,7 @@ async function startPlatformServerWithCleanup(
       },
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
-    previewDriveIntegration = createPreviewDriveIntegration({
+    if (pipedream) previewDriveIntegration = createPreviewDriveIntegration({
       db: trustedPlatformDb, pipedream,
       resolveUserId: actorId => resolveIntegrationUserId(actorId, undefined),
       getService, getAction, executeAction: executeIntegrationAction,

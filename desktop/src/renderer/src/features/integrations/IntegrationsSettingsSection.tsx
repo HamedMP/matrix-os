@@ -188,7 +188,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           }
           return;
         }
-        const result = await useIntegrations.getState().syncNow(api);
+        const result = await useIntegrations.getState().syncNow(api, serviceId);
         // A superseded tick means the user changed account/computer; stop
         // polling rather than keep asking on behalf of the previous one.
         if (result === "superseded") cancelConnectPoll();
@@ -229,7 +229,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
         } else setManualNote("Not connected yet — finish the sign-in in your browser, then try again.");
         return;
       }
-      const result = await useIntegrations.getState().syncNow(api);
+      const result = await useIntegrations.getState().syncNow(api, connectingService);
       if (!isCurrentAttempt()) return;
       const landed = previousConnectionsRef.current !== null && hasCompletedIntegrationConnection(
         previousConnectionsRef.current, connectingService, useIntegrations.getState().connections,

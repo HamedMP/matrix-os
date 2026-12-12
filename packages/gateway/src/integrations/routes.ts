@@ -139,7 +139,7 @@ export interface IntegrationRoutesOpts {
   nativeGmail?: NativeGmailLifecycle;
   nativeGmailCleanup?: Pick<NativeGmailLifecycle, "revoke">;
   nativeGmailEligible?: (userId: string) => Promise<boolean>;
-  pipedream: PipedreamConnectClient;
+  pipedream?: PipedreamConnectClient;
   webhookSecret: string;
   resolveUserId: (c: Context) => Promise<string | null>;
   authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
@@ -247,6 +247,8 @@ function createPendingLabelQueue() {
   return { enqueuePendingLabel, consumePendingLabel };
 }
 
+const SyncServiceSchema = z.tuple([z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)]).optional();
+
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
   const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
@@ -256,11 +258,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible }));
   if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false) }));
   if (!opts.nativeGmail && opts.nativeGmailCleanup) app.route("/", createNativeGmailDisconnectRoutes({ db, cleanup: opts.nativeGmailCleanup, resolveUserId, broadcast }));
-  if (opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
+  if (pipedream && opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
   app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
-  app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
+  if (pipedream) app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
 
@@ -316,6 +318,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   let logosPromise: Promise<void> | null = null;
 
   function loadLogos(): Promise<void> {
+    if (!pipedream) return Promise.resolve();
     if (logosPromise) return logosPromise;
     // The IIFE flips this to true when *every* fetch fails, signaling the
     // outer scope to drop the memoized promise so a later call can retry.
@@ -368,7 +371,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     readOnly = false,
   ) {
     const services = await projectIntegrationCatalog({
-      services: listServices(),
+      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream"),
       uid,
       capabilityIdentityFailed,
       authoritative,
@@ -414,14 +417,18 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // GET / -- list user's connected services
   // -----------------------------------------------------------------------
 
+  async function connectedAccounts(userId: string) {
+    const [saved, managed] = await Promise.all([
+      db.listConnectedServices(userId),
+      mcpPresetBroker?.listConnections(userId) ?? [],
+    ]);
+    return [...saved, ...managed].map(projectConnectedAccount);
+  }
+
   app.get("/", async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const services = [
-      ...await db.listConnectedServices(uid),
-      ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
-    ];
-    return c.json(services.map(projectConnectedAccount));
+    return c.json(await connectedAccounts(uid));
   });
 
   // -----------------------------------------------------------------------
@@ -433,9 +440,17 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
-    const externalId = await getOrCreateExternalId(uid);
+    const selector = SyncServiceSchema.safeParse(c.req.queries("service"));
+    if (!selector.success) return c.json({ error: "Invalid service" }, 400);
+    const serviceId = selector.data?.[0];
+    const service = serviceId ? getService(serviceId) : undefined;
+    if (serviceId && !service) return c.json({ error: "Unknown service" }, 400);
 
     try {
+      if (!pipedream || service?.connectorKind === "mcp_preset" || service?.connectorKind === "managed_oauth") {
+        return c.json({ synced: 0, services: await connectedAccounts(uid) });
+      }
+      const externalId = await getOrCreateExternalId(uid);
       const pdAccounts = await pipedream.listAccounts(externalId);
       const existing = await db.listConnectedServices(uid);
       const existingPdIds = new Set(existing.map((s) => s.pipedream_account_id));
@@ -497,11 +512,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         }),
       );
 
-      const services = [
-        ...await db.listConnectedServices(uid),
-        ...(mcpPresetBroker ? await mcpPresetBroker.listConnections(uid) : []),
-      ];
-      return c.json({ synced, services: services.map(projectConnectedAccount) });
+      return c.json({ synced, services: await connectedAccounts(uid) });
     } catch (err) {
       console.error("[integrations] Sync failed:", err instanceof Error ? err.message : err);
       return c.json({ error: "Failed to sync accounts" }, 502);
@@ -546,7 +557,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         return c.json({ error: "Failed to initiate connection. Please try again." }, 502);
       }
     }
-    if (!def.pipedreamApp) return c.json({ error: "Service connection unavailable" }, 503);
+    if (!pipedream || !def.pipedreamApp) return c.json({ error: "Service connection unavailable" }, 503);
 
     const externalId = await getOrCreateExternalId(uid);
 
@@ -575,7 +586,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // POST /webhook/connected -- Pipedream webhook (HMAC verified)
   // -----------------------------------------------------------------------
 
-  registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
+  if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
     verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
@@ -600,8 +611,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     const id = c.req.param("id");
     const result = await requireOwnedService(c, id, uid);
     if (result === "invalid") return c.json({ error: "Invalid ID" }, 400);
-    if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
+    if (result === null) {
+      const managed = (await mcpPresetBroker?.listConnections(uid))?.find(connection => connection.id === id);
+      return managed ? c.json(projectConnectedAccount(managed)) : c.json({ error: "Not found" }, 404);
+    }
 
     const connectionMethod = connectedAccountMethod(result);
     return c.json({
@@ -643,6 +657,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Not found" }, 404);
     }
 
+    if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
     try {
       await pipedream.revokeAccount(result.pipedream_account_id);
     } catch (err: unknown) {

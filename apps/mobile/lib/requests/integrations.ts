@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
 export { MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
-import { GmailConnectionMethodSchema, GmailConnectionOptionsSchema, POSTHOG_OAUTH_SERVICE_ID, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
+import { directIntegrationSyncService, GmailConnectionMethodSchema, GmailConnectionOptionsSchema, POSTHOG_OAUTH_SERVICE_ID, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
 
 import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "@/lib/requests/http";
 
@@ -212,9 +212,11 @@ export async function fetchIntegrationConnectionAttempt(clerkToken: string, comp
 export async function syncIntegrationConnections(
   clerkToken: RequestToken,
   computerGatewayUrl: string,
+  serviceId?: string,
 ): Promise<void> {
+  const directService = directIntegrationSyncService(serviceId);
   await fetchAuthenticatedJson({
-    url: integrationUrl(computerGatewayUrl, "/api/integrations/sync"),
+    url: integrationUrl(computerGatewayUrl, "/api/integrations/sync", directService ? { service: directService } : undefined),
     token: clerkToken,
     schema: SyncIntegrationsResponseSchema,
     errorMessage: INTEGRATION_SYNC_ERROR,
@@ -222,9 +224,9 @@ export async function syncIntegrationConnections(
   });
 }
 
-function integrationUrl(computerGatewayUrl: string, path: string): string {
+function integrationUrl(computerGatewayUrl: string, path: string, query?: Record<string, string>): string {
   try {
-    return buildGatewayRequestUrl(computerGatewayUrl, path);
+    return buildGatewayRequestUrl(computerGatewayUrl, path, query);
   } catch {
     throw new Error(INTEGRATIONS_UNAVAILABLE_ERROR);
   }

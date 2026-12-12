@@ -13,7 +13,7 @@ import {
   type ConnectedService,
 } from "./integrations-helpers";
 import { GITHUB_DEVELOPER_SERVICE_ID, GmailConnectionChoice, useGmailConnectionChoice, IntegrationMarketplace, withGithubDeveloperCatalogEntry } from "@matrix-os/ui";
-import { PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
+import { directIntegrationSyncService, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
 import { ConnectedIntegrationAccounts } from "./ConnectedIntegrationAccounts";
 import { GithubDeveloperIntegration } from "./GithubDeveloperIntegration";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
@@ -267,7 +267,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         clearTimeout(pollTimeoutRef.current);
         pollTimeoutRef.current = null;
       }
-      // Poll by syncing from Pipedream every 2s
+      const directService = directIntegrationSyncService(serviceId);
+      const syncPath = directService ? `/api/integrations/sync?service=${directService}` : "/api/integrations/sync";
+      // Poll the owner inventory while consent is pending.
       pollRef.current = setInterval(async () => {
         if (!isCurrent()) return;
         try {
@@ -289,7 +291,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             settleConnect(undefined, list);
             return;
           }
-          const syncRes = await fetch(`${GATEWAY}/api/integrations/sync`, {
+          const syncRes = await fetch(`${GATEWAY}${syncPath}`, {
             method: "POST",
             signal: AbortSignal.timeout(10_000),
           });
