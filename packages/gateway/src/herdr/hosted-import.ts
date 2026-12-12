@@ -21,6 +21,9 @@ const RawPane = z.object({
 });
 
 type ImportCore = Pick<HcConnection, "call" | "close"> & { verifyEndpoint?(): Promise<void> };
+type CompletedSource = { inventory: HostedHerdrImportSession; verifyEndpoint?: () => Promise<void> };
+
+const unavailable = (session: string): HostedHerdrImportSession => ({ session, status: "unavailable", terminals: [] });
 
 function importPane(entry: unknown) {
   const parsed = RawPane.safeParse(entry);
@@ -46,7 +49,7 @@ export function createHostedHerdrImportReader(options: {
     && !/^matrix(?:-|$)/.test(name)))].slice(0, MAX_SESSIONS);
   let pending: Promise<HostedHerdrImportSession[]> | undefined;
 
-  async function read(session: string): Promise<HostedHerdrImportSession> {
+  async function read(session: string): Promise<CompletedSource> {
     let core: Awaited<ReturnType<typeof options.open>> | undefined;
     try {
       core = await options.open(session);
@@ -56,17 +59,31 @@ export function createHostedHerdrImportReader(options: {
       if (new Set(candidates.map(({ address }) => address)).size !== candidates.length) throw new Error("Duplicate Herdr address");
       if (Core.parse(await core.call("server.status", {}, TIMEOUT_MS)).core.id !== id) throw new Error("Herdr core changed");
       await core.verifyEndpoint?.();
-      return {
+      return { inventory: {
         session, status: "ready", terminals: candidates.slice(0, MAX_PANES),
         ...(candidates.length > MAX_PANES ? { truncated: true } : {}),
-      };
+      }, verifyEndpoint: core.verifyEndpoint };
     } catch (error: unknown) {
       console.warn("[herdr] import source unavailable", error instanceof Error ? error.name : "unknown_error");
-      return { session, status: "unavailable", terminals: [] };
+      return { inventory: unavailable(session) };
     } finally { core?.close(); }
   }
 
-  return () => pending ??= Promise.all(sessions.map(read)).finally(() => { pending = undefined; });
+  async function collect() {
+    const completed = await Promise.all(sessions.map(read));
+    // An early source may retire while another core still holds the response.
+    return Promise.all(completed.map(async ({ inventory, verifyEndpoint }) => {
+      try {
+        await verifyEndpoint?.();
+        return inventory;
+      } catch (error: unknown) {
+        console.warn("[herdr] import source retired", error instanceof Error ? error.name : "unknown_error");
+        return unavailable(inventory.session);
+      }
+    }));
+  }
+
+  return () => pending ??= collect().finally(() => { pending = undefined; });
 }
 
 /** Only explicitly approved, same-host session sockets are eligible for import. */

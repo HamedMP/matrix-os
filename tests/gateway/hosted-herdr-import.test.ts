@@ -29,8 +29,9 @@ function gateway(read?: () => Promise<HostedHerdrImportSession[]>) {
 }
 
 /** Pinned protocol double on an actual private Unix socket, with no PTY or Herdr process. */
-async function sourceSocket(path: string, coreId: string, birth: number, beforeList: () => Promise<void>): Promise<Server> {
+async function sourceSocket(path: string, coreId: string, birth: number, beforeList: () => Promise<void>, onClosed?: () => void): Promise<Server> {
   const server = createServer((socket) => {
+    if (onClosed) socket.once("close", onClosed);
     socket.once("data", (hello: Buffer) => {
       const { id } = JSON.parse(hello.toString());
       socket.write(`${JSON.stringify({ id, result: { version: "0.1.23", generation: 1, framed: true, features: [] } })}\n`);
@@ -156,6 +157,44 @@ describe("hosted Herdr adoption inventory route", () => {
       ] }] });
     } finally {
       release.resolve();
+      for (const server of servers.reverse()) await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rechecks completed sources after the slowest source finishes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mx-ha-"));
+    const directory = join(root, "herdr-core");
+    const first = join(directory, "first.sock");
+    const second = join(directory, "second.sock");
+    const completed = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const servers: Server[] = [];
+    try {
+      await mkdir(directory, { mode: 0o700 });
+      servers.push(await sourceSocket(first, "01234567", 1712345678900, async () => undefined, completed.resolve));
+      servers.push(await sourceSocket(second, "abcd0123", 1712345678901, () => { held.resolve(); return proceed.promise; }));
+      const read = hostedHerdrImportFromEnv({
+        XDG_RUNTIME_DIR: root, MATRIX_HERDR_IMPORT: "1", MATRIX_HERDR_IMPORT_SESSIONS: "first,second",
+      });
+      const app = gateway(read);
+      const request = () => app.request("/api/terminal/herdr-import", { headers: { "x-actor": OWNER } });
+      const response = request();
+      await Promise.all([completed.promise, held.promise]);
+      await unlink(first);
+      servers.push(await sourceSocket(first, "0123abcd", 1712345679990, async () => undefined));
+      proceed.resolve();
+      expect(await (await response).json()).toMatchObject({ sessions: [
+        { session: "first", status: "unavailable", terminals: [] },
+        { session: "second", status: "ready", terminals: [{ createdAtMs: 1712345678901 }] },
+      ] });
+      expect(await (await request()).json()).toMatchObject({ sessions: [
+        { session: "first", status: "ready", terminals: [{ createdAtMs: 1712345679990 }] },
+        { session: "second", status: "ready" },
+      ] });
+    } finally {
+      proceed.resolve();
       for (const server of servers.reverse()) await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
     }
