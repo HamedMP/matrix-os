@@ -191,7 +191,7 @@ function ProjectPage({ projectId, host, catalog, active, occurrence }: {
       </div> : null}
       {overview && showOverview ? <ProjectOverview checkout={overview.checkout} occurrence={overview.occurrence}
         computerName={host.computerFor(overview.checkout.computerId)?.name ?? overview.checkout.computerId}
-        catalogSignal={catalog.signal} active={active} /> : null}
+        catalogKey={catalog.key} catalogSignal={catalog.signal} active={active} /> : null}
       {openFailed ? <p className="st-project-load" role="alert">This checkout is unavailable.</p> : null}
       <div hidden={showOverview} role={overview ? "tabpanel" : undefined} aria-label={overview ? "Checkouts" : undefined}>
         <CheckoutCards project={project} host={host} catalog={catalog} active={active} onConfirmed={onConfirmed} onReload={onReload}

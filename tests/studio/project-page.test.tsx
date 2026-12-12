@@ -54,7 +54,7 @@ function fixture(project: StudioProject = initial) {
   return { host, owner, target, readProject, cloneHere, getCloneHere, openCheckout, onCheckoutConfirmed, fixComputer };
 }
 
-function mount(host: studio.StudioProjectPageHost, computerId = local) {
+function mount(host: studio.StudioProjectPageHost, computerId = local, unmountWhenInactive = false) {
   studio.registerStudioBuiltins();
   const ref = { kind: "builtin" as const, path: "__project__", computerId, instance: projectId };
   const registered = studio.resolveTabSurface(ref);
@@ -62,7 +62,7 @@ function mount(host: studio.StudioProjectPageHost, computerId = local) {
   if (!registered) throw new Error("Project tab has no registered surface");
   const Surface = registered.component;
   const page = (active: boolean, presenter = host) => <studio.StudioProjectPageContext.Provider value={presenter}>
-    <Surface tabId="project-window" tabRef={ref} active={active} />
+    {active || !unmountWhenInactive ? <Surface tabId="project-window" tabRef={ref} active={active} /> : null}
   </studio.StudioProjectPageContext.Provider>;
   const view = render(page(true));
   return { activate: (active: boolean) => view.rerender(page(active)),
@@ -118,7 +118,7 @@ describe("V1 registered Project Checkouts and Clone here", () => {
     const selection = new AbortController();
     const pending = Promise.withResolvers<void>();
     const startTerminal = vi.fn<NonNullable<studio.StudioProjectCheckoutOccurrence["startTerminal"]>>(() => pending.promise);
-    mount({ ...port.host, checkoutForTab: () => ({ checkout: remoteRef, signal: selection.signal, startTerminal }) });
+    const surface = mount({ ...port.host, checkoutForTab: () => ({ checkout: remoteRef, signal: selection.signal, startTerminal }) });
     await findProject();
     const launch = screen.getByRole("button", { name: "New terminal" });
     fireEvent.click(launch);
@@ -126,8 +126,51 @@ describe("V1 registered Project Checkouts and Clone here", () => {
     act(() => selection.abort());
     expect(startTerminal.mock.calls[0]?.[1].aborted).toBe(true);
     expect(screen.queryByRole("region", { name: "Opened on ci" })).not.toBeInTheDocument();
+
+    const next = new AbortController();
+    const nextPending = Promise.withResolvers<void>();
+    const startNext = vi.fn(() => nextPending.promise);
+    surface.replaceHost({ ...port.host, checkoutForTab: () => ({ checkout: remoteRef, signal: next.signal, startTerminal: startNext }) });
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(startNext).toHaveBeenCalledOnce();
     await act(async () => pending.reject(new Error("retired")));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Starting terminal…" })).toBeDisabled();
+    await act(async () => nextPending.resolve());
+    expect(screen.getByRole("button", { name: "New terminal" })).toBeEnabled();
+  });
+
+  it("keeps one launch claim through Checkouts, Project tab remount and same-identity readback", async () => {
+    const port = fixture(twoCheckouts);
+    const selection = new AbortController();
+    const pending = Promise.withResolvers<void>();
+    const startTerminal = vi.fn<NonNullable<studio.StudioProjectCheckoutOccurrence["startTerminal"]>>(() => pending.promise);
+    const occurrence = { checkout: remoteRef, signal: selection.signal, startTerminal };
+    const host = { ...port.host, checkoutForTab: () => occurrence };
+    const surface = mount(host, local, true);
+    const launch = () => screen.getByRole("button", { name: /New terminal|Starting terminal/ });
+    await findProject();
+    fireEvent.click(launch());
+
+    fireEvent.click(screen.getByRole("tab", { name: "Checkouts" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(launch()).toBeDisabled();
+    surface.activate(false);
+    surface.activate(true);
+    await findProject();
+    expect(launch()).toBeDisabled();
+
+    if (!host.catalog) throw new Error("Missing test catalog");
+    surface.replaceHost({ ...host, catalog: { ...host.catalog, readProject: async () => ({ ...twoCheckouts,
+      checkouts: [localCheckout, { ...remoteCheckout, git: { ...remoteCheckout.git, branch: "release/updated" } }],
+    }) } });
+    const overview = within(screen.getByRole("region", { name: "Opened on ci" }));
+    expect(await overview.findByText("release/updated")).toBeVisible();
+    expect(launch()).toBeDisabled();
+    expect(startTerminal).toHaveBeenCalledOnce();
+    expect(startTerminal.mock.calls[0]?.[1].aborted).toBe(false);
+    await act(async () => pending.resolve());
+    expect(launch()).toBeEnabled();
   });
 
   it.each(["release/next", null])("keeps SSH Git status explicit when branch is %s and divergence is unknown", async (branch) => {

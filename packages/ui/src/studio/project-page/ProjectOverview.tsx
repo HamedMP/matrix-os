@@ -3,55 +3,60 @@ import { Check, GitBranch } from "lucide-react";
 import type { StudioCheckout } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
 import type { StudioProjectCheckoutOccurrence } from "./project-page-host.js";
+import { useProjectTerminalClaim } from "./project-terminal-claim.js";
 
 type StartTerminal = NonNullable<StudioProjectCheckoutOccurrence["startTerminal"]>;
 
-function CheckoutTerminal({ checkout, startTerminal, occurrenceSignal, catalogSignal }: {
+function CheckoutTerminal({ checkout, startTerminal, occurrenceSignal, catalogKey, catalogSignal }: {
   checkout: StudioCheckout;
   startTerminal: StartTerminal;
   occurrenceSignal: AbortSignal;
+  catalogKey: string;
   catalogSignal: AbortSignal;
 }) {
-  const target = useMemo(() => ({ checkout, startTerminal, occurrenceSignal, catalogSignal }), [checkout, startTerminal, occurrenceSignal, catalogSignal]);
-  const launch = useRef<{ signal: AbortSignal; pending: boolean } | null>(null);
-  const [attempt, setAttempt] = useState<{ target: typeof target; status: "starting" | "failed" } | null>(null);
-  const status = attempt?.target === target ? attempt.status : null;
+  const { key, pending, claim } = useProjectTerminalClaim(occurrenceSignal, catalogKey, checkout);
+  const scope = useMemo(() => ({ key, occurrenceSignal, catalogSignal }), [key, occurrenceSignal, catalogSignal]);
+  const observer = useRef<AbortController | null>(null);
+  const [failure, setFailure] = useState<typeof scope | null>(null);
 
   useLayoutEffect(() => {
     const lifetime = new AbortController();
-    launch.current = { signal: AbortSignal.any([lifetime.signal, target.occurrenceSignal, target.catalogSignal]), pending: false };
-    return () => { lifetime.abort(); launch.current = null; };
-  }, [target]);
+    observer.current = lifetime;
+    return () => { lifetime.abort(); observer.current = null; };
+  }, [scope]);
 
   async function start() {
-    const current = launch.current;
-    if (!current || current.pending || current.signal.aborted) return;
-    current.pending = true;
-    setAttempt({ target, status: "starting" });
+    const viewing = observer.current?.signal;
+    const signal = AbortSignal.any([scope.occurrenceSignal, scope.catalogSignal]);
+    if (!viewing || viewing.aborted || signal.aborted) return;
+    const release = claim();
+    if (!release) return;
+    setFailure(null);
     try {
-      await target.startTerminal(target.checkout, current.signal);
-      if (!current.signal.aborted) setAttempt(null);
+      signal.throwIfAborted();
+      await startTerminal(checkout, signal);
     } catch (error: unknown) {
-      if (current.signal.aborted) return;
+      if (signal.aborted || viewing.aborted) return;
       console.warn("[studio] Project terminal launch failed:", error instanceof Error ? error.name : "UnknownError");
-      setAttempt({ target, status: "failed" });
+      setFailure(scope);
     } finally {
-      current.pending = false;
+      release();
     }
   }
 
   return <div className="st-project-overview-actions">
-    <Button size="sm" tone="studio" variant="primary" disabled={status === "starting"} onClick={() => { void start(); }}>
-      {status === "starting" ? "Starting terminal…" : "New terminal"}
+    <Button size="sm" tone="studio" variant="primary" disabled={pending} onClick={() => { void start(); }}>
+      {pending ? "Starting terminal…" : "New terminal"}
     </Button>
-    {status === "failed" ? <p className="st-project-overview-error" role="alert">Couldn’t start a terminal for this checkout.</p> : null}
+    {failure === scope ? <p className="st-project-overview-error" role="alert">Couldn’t start a terminal for this checkout.</p> : null}
   </div>;
 }
 
-export function ProjectOverview({ checkout, computerName, occurrence, catalogSignal, active }: {
+export function ProjectOverview({ checkout, computerName, occurrence, catalogKey, catalogSignal, active }: {
   checkout: StudioCheckout;
   computerName: string;
   occurrence: StudioProjectCheckoutOccurrence;
+  catalogKey: string;
   catalogSignal: AbortSignal;
   active: boolean;
 }) {
@@ -68,7 +73,7 @@ export function ProjectOverview({ checkout, computerName, occurrence, catalogSig
         </dl> : null}
       </div>
       {active && occurrence.startTerminal ? <CheckoutTerminal checkout={checkout} startTerminal={occurrence.startTerminal}
-        occurrenceSignal={occurrence.signal} catalogSignal={catalogSignal} /> : null}
+        occurrenceSignal={occurrence.signal} catalogKey={catalogKey} catalogSignal={catalogSignal} /> : null}
     </section>
   </div>;
 }
