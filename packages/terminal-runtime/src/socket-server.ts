@@ -95,6 +95,7 @@ export interface TerminalRuntimeSocketServerOptions {
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
   engineStatus?: { status(): Promise<unknown> };
+  engineMigration?: (action: "request" | "migrate" | "rollback") => Promise<boolean>;
   /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
   directory?: { list(): Promise<unknown[]> };
   /** Literal search over terminal text (spec 2772 C2); absent answers null. */
@@ -232,6 +233,7 @@ export class TerminalRuntimeSocketServer {
       return null;
     }
     if (parsed.data.operation === "Attach") return this.handleAttach(socket, parsed.data);
+    if (parsed.data.operation === "EngineMigration" && parsed.data.input.action !== "request") socket.setTimeout(0);
     try {
       const result = await this.dispatch(parsed.data);
       socket.end(encodeSocketResponseFrame({
@@ -423,6 +425,7 @@ export class TerminalRuntimeSocketServer {
       }
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
+      case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
       case "Directory": return (await this.options.directory?.list()) ?? [];
       case "Search": return (await this.options.search?.search(request.input)) ?? null;
