@@ -47,6 +47,7 @@
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts",
+    "./schedules": "./src/schedules.ts",
     "./studio": "./src/studio/index.ts"
   },
   "imports": {
