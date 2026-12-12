@@ -50,6 +50,7 @@
     "./studio": "./src/studio/index.ts"
   },
   "imports": {
+    "#computer-binding-target": "./src/computer-binding-target.ts",
     "#notifications": "./src/notifications.ts",
     "#messaging-origin": "./src/messaging-origin.ts",
     "#inference-response-limits": "./src/inference-response-limits.ts",
