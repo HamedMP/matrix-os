@@ -37,11 +37,24 @@ function SelectValue({
 function SelectTrigger({
   className,
   size = "default",
+  tone,
   children,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "sm" | "default";
+  /** "studio": the Figma 03 Select `3030:209` (value + chevron, 28 px). */
+  tone?: "studio";
 }) {
+  if (tone === "studio") {
+    return (
+      <SelectPrimitive.Trigger data-slot="select-trigger" className={joinClasses("st-select", className)} {...props}>
+        {children}
+        <SelectPrimitive.Icon asChild>
+          <HugeiconsIcon icon={ChevronDownIcon} size={14} />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+    );
+  }
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
