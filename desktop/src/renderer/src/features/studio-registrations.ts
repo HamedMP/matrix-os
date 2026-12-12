@@ -9,6 +9,8 @@ import { Rabbit } from "lucide-react";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 import { NEW_RABBIT_FLAG, openDesktopNewRabbit } from "./studio/new-rabbit";
 
+import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio";
+
 const host = studioHost.host;
 registerStudioBuiltins();
 bindDesktopStudioHost();
@@ -17,4 +19,4 @@ registerStudioCommand({ id: "rabbits.new", title: "New rabbit", group: "Rabbits"
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
-void host;
+registerSchedulesDesktopStudio(host);
