@@ -23,8 +23,9 @@ import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { EndTerminalConfirm } from "../studio/EndTerminalDialog";
 import { useSignedOutTerminalClose } from "./use-signed-out-terminal-close";
+import { isStudioHerdrPane, useSignedOutHerdrPanes, withDiscoveredHerdrPanes } from "./use-signed-out-herdr-panes";
 import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
-import { StudioPaneActionsContext, StudioPaneDescribeContext } from "../studio/studio-pane-context";
+import { StudioPaneActionsContext, StudioPaneDescribeContext, type StudioPaneDescription } from "../studio/studio-pane-context";
 import { terminalPresence } from "../studio/terminal-presence";
 import { desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
@@ -100,6 +101,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const setLayout = useStudioShell((s) => s.setLayout);
   const local = useLocalTerminals();
   const deviceId = useStudioDeviceId();
+  const herdrPanes = useSignedOutHerdrPanes(deviceId);
   const nativeProjects = useNativeStudioProjects(deviceId);
   const observe = useFirstRun((s) => s.observe);
   const checklistFacts = useFirstRun((s) => s.state.facts);
@@ -129,8 +131,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const sidebar = useMemo(() => {
     const now = Date.now();
     const sources = localStudioSidebarComputers(computers, byId, now);
-    return { computers: sources.map((computer) => withAcceptedNativeProjects(withNativeFolders(computer, facts), nativeProjects.projects)), now };
-  }, [computers, byId, facts, nativeProjects.projects]);
+    return { computers: sources.map((computer) => withDiscoveredHerdrPanes(
+      withAcceptedNativeProjects(withNativeFolders(computer, facts), nativeProjects.projects), herdrPanes)), now };
+  }, [computers, byId, facts, nativeProjects.projects, herdrPanes]);
   const selectedComputer = sidebarScopeComputer(sidebarScope);
   const activeScope = selectedComputer !== "all" && !computers.some((computer) => computer.id === selectedComputer)
     ? STUDIO_SIDEBAR_ALL : sidebarScope;
@@ -139,6 +142,10 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const sidebarV1 = useMemo(() => buildStudioSidebarV1(sidebarUi.config, sidebar, activeScope, { collapsed, filter: search }),
     [sidebarUi.config, sidebar, activeScope, collapsed, search]);
   const tabs = openIds.flatMap((id) => {
+    if (isStudioHerdrPane(id)) {
+      const pane = herdrPanes.get(id);
+      return pane ? [{ id, key: id, terminals: [id], title: pane.terminal.title, herdrRef: pane.ref }] : [];
+    }
     const origin = localSessionName(id);
     const saved = trees[signedOutPaneTabId(id)];
     const terminals = saved?.origin === origin ? leaves(saved.tab.root).map((pane) => pane.terminal) : [origin];
@@ -147,24 +154,38 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       : terminals.find((terminal) => byId.has(nativeAddress(terminal))) ?? (byId.has(id) ? origin : undefined);
     if (!representative) return [];
     const address = nativeAddress(representative);
-    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(address, byId.get(address)) }];
+    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(address, byId.get(address)), herdrRef: undefined }];
   });
+  useEffect(() => {
+    for (const id of openIds) if (isStudioHerdrPane(id) && !herdrPanes.has(id)) closeTab(id);
+  }, [closeTab, herdrPanes, openIds]);
   const activeTab = tabs.find(({ id }) => id === activeId);
-  const activeAddress = activeTab ? nativeAddress(activeTab.key) : activeId;
-  const activeComputer = activeAddress ? sidebar.computers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
+  const activeAddress = activeTab?.herdrRef ? activeTab.id : activeTab ? nativeAddress(activeTab.key) : activeId;
+  const computerForTerminal = (id: string) => isStudioHerdrPane(id) ? "local" : nativeComputerId(id);
+  const activeComputer = activeAddress ? sidebar.computers.find((computer) => computer.id === computerForTerminal(activeAddress)) : undefined;
   const activeTree = activeId ? trees[signedOutPaneTabId(activeId)]?.tab : undefined;
   const focused = activeTree ? leaves(activeTree.root).find(({ id }) => id === activeTree.focus) : undefined;
   const focusedAddress = focused && byId.has(nativeAddress(focused.terminal)) ? nativeAddress(focused.terminal) : activeAddress;
   const selectedKey = focusedAddress && activeComputer ? sidebarTerminalKey(activeComputer.id, focusedAddress) : null;
-  const activeSpace = activeAddress ? byId.get(activeAddress)?.space : undefined;
-  const spaceComputer = activeAddress ? computers.find((computer) => computer.id === nativeComputerId(activeAddress)) : undefined;
+  const terminalSpace = (id: string) => {
+    const external = herdrPanes.get(id)?.terminal.workspaceTab;
+    return external ? { id: external.workspaceId, name: external.workspaceName } : byId.get(id)?.space;
+  };
+  const activeSpace = activeAddress ? terminalSpace(activeAddress) : undefined;
+  const spaceComputer = activeAddress ? computers.find((computer) => computer.id === computerForTerminal(activeAddress)) : undefined;
   const space = activeSpace?.name && spaceComputer
     ? { label: activeSpace.name, machine: spaceComputer.label, color: defaultSpaceColor(activeSpace.name) }
     : null;
   const paneTabs = activeSpace && spaceComputer
-    ? tabs.filter(({ key }) => nativeComputerId(nativeAddress(key)) === spaceComputer.id && byId.get(nativeAddress(key))?.space?.id === activeSpace.id)
+    ? tabs.filter(({ key, herdrRef }) => {
+      const id = herdrRef ? key : nativeAddress(key);
+      return computerForTerminal(id) === spaceComputer.id && terminalSpace(id)?.id === activeSpace.id;
+    })
     : tabs;
-  const describe = (sessionName: string) => {
+  const describe = (sessionName: string): StudioPaneDescription => {
+    const external = herdrPanes.get(sessionName)?.terminal;
+    if (external) return { title: external.title, agent: external.foregroundAgent, status: external.status,
+      computer: { name: computers[0]!.label, kind: "local", connection: "connected" } };
     const id = nativeAddress(sessionName);
     const fact = byId.get(id);
     const computer = computers.find((entry) => entry.id === nativeComputerId(id));
@@ -198,7 +219,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     if (id === "nav.palette" && phase !== "up") setPaletteOpen((open) => !open);
   }), []);
   const closeConfirmId = `signed-out-end:${mountId}`;
-  const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe, projectActive ? closeProject : undefined);
+  const closeForeground = projectActive ? closeProject : activeTab?.herdrRef ? () => closeTab(activeTab.id) : undefined;
+  const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe, closeForeground);
   const endRow = (address: string) => {
     const name = localSessionName(address);
     const owner = openIds.find((id) => {
@@ -211,10 +233,10 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     const pane = describe(sessionName);
     if (!pane.computer) return undefined;
     return { key: sessionName, name: pane.title, agent: pane.agent ?? undefined, status: pane.status === "working" ? "working" : undefined,
-      machine: { id: nativeComputerId(nativeAddress(sessionName)), name: pane.computer.name, remote: pane.computer.kind === "ssh" } };
+      machine: { id: isStudioHerdrPane(sessionName) ? "local" : nativeComputerId(nativeAddress(sessionName)), name: pane.computer.name, remote: pane.computer.kind === "ssh" } };
   };
   const wantsLook = !projectActive && showTerminalLooks && lookTerminalId !== null && activeId === lookTerminalId && firstLook.selection === null;
-  const wantsAgentPrompt = !projectActive && !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const wantsAgentPrompt = !projectActive && !wantsLook && !activeTab?.herdrRef && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
   const firstAgents = useFirstAgents(wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
@@ -229,7 +251,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const newTerminalInComputer = (computerId: string) => void newTerminal(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
   const focusTerminal = () => {
     if (activeId && activeComputer) return openTerminal(activeId);
-    const available = visibleComputers.find((computer) => computer.terminals.length > 0)?.terminals[0];
+    const available = visibleComputers.flatMap((computer) => computer.terminals).find(({ id }) => !isStudioHerdrPane(id));
     if (available) return openTerminal(available.id);
     newTerminalInComputer(activeSelection);
   };
@@ -254,6 +276,10 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     : serviceDown ? { text: "Couldn't reach This computer's terminal service. Try again.", retry: local.retry } : null;
   const openRow = (row: SidebarRow) => {
     if (row.type === "session") {
+      if (isStudioHerdrPane(row.session.id)) {
+        if (herdrPanes.has(row.session.id)) openTerminal(row.session.id);
+        return;
+      }
       const key = localSessionName(row.session.id);
       for (const id of openIds) {
         const saved = useStudioPaneTrees.getState().trees[signedOutPaneTabId(id)];
@@ -358,10 +384,12 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
               ) : tabs.map((tab) => (
                 <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-label={tab.title} hidden={projectActive || tab.id !== activeId}
                   inert={wantsLook || undefined} style={wantsLook ? { visibility: "hidden" } : undefined}>
-                  <StudioPaneActionsContext.Provider value={{ title: tab.title, hideTab: () => closeTab(tab.id), endPane: (name) => endTerminal(name, tab.id) }}>
+                  <StudioPaneActionsContext.Provider value={{ title: tab.title, hideTab: () => closeTab(tab.id),
+                    endPane: tab.herdrRef ? undefined : (name) => endTerminal(name, tab.id) }}>
                     <StudioPaneDescribeContext.Provider value={describe}>
-                      <StudioTerminalPanes tabId={signedOutPaneTabId(tab.id)} sessionName={localSessionName(tab.id)}
-                        active={!projectActive && tab.id === activeId} ownAttachment followAppTheme acceptsFocus={!wantsLook} paneTheme={firstLook.theme} snapshotKeyFor={nativeAddress} />
+                      <StudioTerminalPanes tabId={signedOutPaneTabId(tab.id)} sessionName={tab.herdrRef ? tab.id : localSessionName(tab.id)}
+                        active={!projectActive && tab.id === activeId} ownAttachment followAppTheme acceptsFocus={!wantsLook} paneTheme={firstLook.theme}
+                        studioHerdrRef={tab.herdrRef} snapshotKeyFor={tab.herdrRef ? undefined : nativeAddress} />
                     </StudioPaneDescribeContext.Provider>
                   </StudioPaneActionsContext.Provider>
                 </div>

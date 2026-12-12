@@ -23,8 +23,10 @@ import { StudioDesktopTerminalSharing } from "../terminal/DesktopTerminalSharing
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
 import { createComputerTab } from "../terminal-window/computer-terminals";
+import { createStudioHerdrPaneSocket } from "../terminal-window/local-terminal-socket";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
+import type { StudioHerdrPaneRef } from "../../../../shared/studio-herdr-discovery";
 import { invoke } from "../../lib/operator";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
@@ -93,16 +95,21 @@ export async function startTerminalBeside(sessionName: string): Promise<string |
 }
 
 /** Choose an attachment once per panel so changing the tree's origin keeps surviving pane instances. */
-function StudioLeafTerminal({ ownAttachment, ...props }: Omit<Parameters<typeof TerminalView>[0], "attachManager"> & { ownAttachment: boolean }) {
+function StudioLeafTerminal({ ownAttachment, studioHerdrRef, ...props }: Omit<Parameters<typeof TerminalView>[0], "attachManager"> & {
+  ownAttachment: boolean;
+  studioHerdrRef?: StudioHerdrPaneRef;
+}) {
   const [ownsManager] = useState(ownAttachment);
+  // The pane is keyed by the exact ref. The same inventory refreshed from main keeps its attachment.
+  const [external] = useState(studioHerdrRef);
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
     if (!ownsManager) return;
-    const created = createPaneAttachManager();
+    const created = external ? createPaneAttachManager((_session, events) => createStudioHerdrPaneSocket(external, events)) : createPaneAttachManager();
     // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- an external resource made and disposed with the pane
     setManager(created);
     return () => created.dispose();
-  }, [ownsManager]);
+  }, [ownsManager, external]);
   if (ownsManager && !manager) return null;
   return <TerminalView {...props} attachManager={manager ?? undefined} />;
 }
@@ -123,24 +130,25 @@ export interface StudioTerminalPanesProps {
   /** The first-run appearance picker can keep a live attachment without giving it keyboard focus. */
   acceptsFocus?: boolean;
   snapshotKeyFor?: (sessionName: string) => string;
+  studioHerdrRef?: StudioHerdrPaneRef;
 }
 
-export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0, ownAttachment = false, paneTheme, acceptsFocus = true, snapshotKeyFor }: StudioTerminalPanesProps) {
+export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0, ownAttachment = false, paneTheme, acceptsFocus = true, snapshotKeyFor, studioHerdrRef }: StudioTerminalPanesProps) {
   const flagOn = useDesktopFlagLookup();
   const terminalThemes = flagOn("studio_v2_terminals");
   const teamSharing = flagOn("studio_v2_team_org") && flagOn("studio_v2_team_sharing");
   const { sessions, defaultName, savePaneTheme } = useStudioPaneThemeInputs(followAppTheme);
   const saved = useStudioPaneTrees((state) => state.trees[tabId]);
   const solo = useMemo(() => singlePaneTab(sessionName, newId), [sessionName]);
-  const tree = saved?.origin === sessionName ? saved.tab : solo;
+  const tree = !studioHerdrRef && saved?.origin === sessionName ? saved.tab : solo;
   const [notice, setNotice] = useState<Notice>(null);
   const splitting = useRef(false);
 
   // The tree as it is now, for a split that finishes after an await.
   const latest = useCallback((): PaneTab => {
     const entry = useStudioPaneTrees.getState().trees[tabId];
-    return entry?.origin === sessionName ? entry.tab : solo;
-  }, [sessionName, solo, tabId]);
+    return !studioHerdrRef && entry?.origin === sessionName ? entry.tab : solo;
+  }, [sessionName, solo, studioHerdrRef, tabId]);
   const save = useCallback((next: PaneTab) => {
     useStudioPaneTrees.getState().save(tabId, { origin: sessionName, tab: next });
   }, [sessionName, tabId]);
@@ -179,6 +187,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   useEffect(() => {
     if (!besideRequest || besideRequest.tabId !== tabId) return;
     useStudioPaneTrees.getState().clearBeside();
+    if (studioHerdrRef) return;
     const current = latest();
     const already = leaves(current.root).find((leaf) => leaf.terminal === besideRequest.terminal);
     if (already) { save({ ...current, focus: already.id, zoom: null }); return; }
@@ -186,10 +195,11 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     if (!next) { setNotice("split-limit"); return; }
     setNotice(null);
     save(next);
-  }, [besideRequest, tabId, latest, save]);
+  }, [besideRequest, tabId, latest, save, studioHerdrRef]);
 
   /** A pane's buttons and keys (split, focus, resize, zoom, close), on this tab's panes instead of the computer's. */
   const onPaneAction = useCallback((terminal: string, action: TerminalPaneAction) => {
+    if (studioHerdrRef) return;
     const current = latest();
     const leaf = leaves(current.root).find((candidate) => candidate.terminal === terminal);
     if (!leaf) return;
@@ -207,7 +217,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       }
       default: return;
     }
-  }, [latest, save, split]);
+  }, [latest, save, split, studioHerdrRef]);
 
   const focusLeaf = useCallback((leafId: string) => {
     const current = latest();
@@ -281,6 +291,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     const action = presencePaneAction(pane?.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null);
     return {
       title, detail, icon: <HerdrAgentMark agent={pane?.agent} size={13} />,
+      ...(studioHerdrRef ? { buttons: ["close"] as const, closeLabel: "Close view" } : {}),
       extra: (
         <div className="flex shrink-0 items-center gap-1">
           {pane?.status && (pane.agent || pane.status !== "idle") ? <StudioPaneStatus status={pane.status} statusStale={pane.stale} statusExplain={pane.explain} /> : null}
@@ -303,6 +314,16 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     const revision = session?.revision;
     const overrideId = session?.themeOverrideId ?? null;
     const controlSlot = host || splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null;
+    const content = (
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={Boolean(studioHerdrRef) || ownAttachment || leaf.terminal !== sessionName}
+          active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
+          snapshotKey={snapshotKeyFor?.(leaf.terminal)} studioHerdrRef={studioHerdrRef}
+          paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false}
+          findRequest={finds.byTerminal[leaf.terminal] ?? 0} onPaneAction={(action) => onPaneAction(leaf.terminal, action)} />
+      </div>
+    );
+    if (studioHerdrRef) return content;
     return (
       <ContextMenu label="Pane" sections={terminalPaneMenuSections({
         splitRight: () => onPaneButton(leaf.id, "split-right"),
@@ -317,13 +338,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         ...section,
         items: section.items.map((item) => item.id === "close" ? { ...item, label: "Close terminal", shortcut: "Mod+Alt+W" } : item),
       } : section)}>
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={ownAttachment || leaf.terminal !== sessionName}
-            active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
-            snapshotKey={snapshotKeyFor?.(leaf.terminal)}
-            paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false}
-            findRequest={finds.byTerminal[leaf.terminal] ?? 0} onPaneAction={(action) => onPaneAction(leaf.terminal, action)} />
-        </div>
+        {content}
       </ContextMenu>
     );
   };

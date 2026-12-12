@@ -8,6 +8,7 @@ import type { ShellSocketEvents } from "../../lib/shell-socket";
 import type { SocketControl } from "../terminal/attach-manager";
 import { LOCAL_TERMINAL_MAX_ACK_COUNT, LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import type { LocalTerminalStream } from "../../../../shared/local-terminal-stream-bridge";
+import type { StudioHerdrPaneRef } from "../../../../shared/studio-herdr-discovery";
 
 const INPUT_CHUNK_CHARS = 32_768;
 const DEFAULT_SIZE = { cols: 100, rows: 30 };
@@ -35,6 +36,17 @@ export const LOCAL_TERMINAL_SOCKETS = {
 
 export function createLocalTerminalSocket(sessionName: string, events: ShellSocketEvents): SocketControl {
   const id = sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+  return createLocalTerminalStreamSocket((size) => invoke("local-terminal:attach", { id, ...size }), events);
+}
+
+export function createStudioHerdrPaneSocket(ref: StudioHerdrPaneRef, events: ShellSocketEvents): SocketControl {
+  return createLocalTerminalStreamSocket((size) => invoke("studio:herdr-attach", { ref, ...size }), events);
+}
+
+function createLocalTerminalStreamSocket(
+  attach: (size: typeof DEFAULT_SIZE) => Promise<{ ok: true; attachId: number } | { ok: false }>,
+  events: ShellSocketEvents,
+): SocketControl {
   let size = DEFAULT_SIZE;
   let attachId: number | null = null;
   let stream: LocalTerminalStream | null = null;
@@ -137,7 +149,7 @@ export function createLocalTerminalSocket(sessionName: string, events: ShellSock
       events.onState("connecting");
       // The size the core was asked for; the pane may be resized before it answers.
       const requested = size;
-      void invoke("local-terminal:attach", { id, ...requested })
+      void attach(requested)
         .then((result) => {
           if (released) {
             if (result.ok) void invoke("local-terminal:detach", { attachId: result.attachId }).catch((error: unknown) => warn("detach", error));

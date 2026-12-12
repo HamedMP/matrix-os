@@ -18,6 +18,7 @@ export interface PaneInfo {
   icon?: ReactNode;
   working?: boolean;
   closeLabel?: string;
+  buttons?: readonly PaneButton[];
   /** Spec 2710: a shared tab's people and controls, before the pane buttons. */
   extra?: ReactNode;
 }
@@ -143,12 +144,13 @@ function ButtonIcon({ id, zoomed }: { id: PaneButton; zoomed: boolean }) {
   return <X size={12} aria-hidden="true" />;
 }
 
-function PaneButtons({ title, closeLabel, zoomed, onButton, embedded, shortcutHints, ControlButton = Button }: {
-  title: string; closeLabel?: string; zoomed: boolean; onButton(button: PaneButton): void;
+function PaneButtons({ title, closeLabel, buttons, zoomed, onButton, embedded, shortcutHints, ControlButton = Button }: {
+  title: string; closeLabel?: string; buttons?: readonly PaneButton[]; zoomed: boolean; onButton(button: PaneButton): void;
 } & Pick<TerminalPaneTreeProps, "embedded" | "shortcutHints" | "ControlButton">) {
   return (
     <span className="flex shrink-0 items-center">
       {PANE_BUTTONS.map((button) => {
+        if (buttons && !buttons.includes(button.id)) return null;
         const explicitClose = button.id === "close" ? closeLabel : undefined;
         const label = explicitClose ?? (button.id === "zoom" && zoomed ? "Restore" : button.label);
         const keys = shortcutHints?.[button.id] ?? (embedded ? undefined : button.keys);
@@ -185,7 +187,7 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
         {info.detail ? <span className="min-w-0 truncate" style={secondaryText}>{info.detail}</span> : null}
       </button>
       {info.extra ?? null}
-      <PaneButtons title={info.title} closeLabel={info.closeLabel} zoomed={zoomed} embedded={props.embedded} shortcutHints={props.shortcutHints}
+      <PaneButtons title={info.title} closeLabel={info.closeLabel} buttons={info.buttons} zoomed={zoomed} embedded={props.embedded} shortcutHints={props.shortcutHints}
         ControlButton={props.ControlButton} onButton={(button) => props.onPaneButton(leaf.id, button)} />
     </div>
   );

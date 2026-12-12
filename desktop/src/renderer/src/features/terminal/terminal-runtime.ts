@@ -76,8 +76,9 @@ const paneScreens = new Map<string, string>();
  * every visible pane streams live. The window bounds how many exist (one per
  * pane, at most 16 per tab) and disposes each with its pane.
  */
-export function createPaneAttachManager(): AttachManager {
-  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach });
+export function createPaneAttachManager(paneSocket?: SocketFactory): AttachManager {
+  return new AttachManager({ createSocket: paneSocket ?? createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP,
+    repaintsOnAttach: paneSocket ? () => true : repaintsOnAttach });
 }
 
 
