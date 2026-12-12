@@ -89,6 +89,24 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`CREATE INDEX IF NOT EXISTS brain_events_owner_seq ON brain_events (owner_id, seq)`.execute(trx);
     },
   },
+  {
+    id: "0002_captures",
+    async up(trx) {
+      await sql`CREATE TABLE IF NOT EXISTS brain_captures (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        owner_id text NOT NULL,
+        client_capture_id uuid NOT NULL,
+        channel text NOT NULL,
+        text text NOT NULL CHECK (octet_length(text) <= 8192),
+        target_path text NOT NULL,
+        local_date date NOT NULL,
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'undone')),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (owner_id, client_capture_id)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_captures_owner_date ON brain_captures (owner_id, local_date, created_at)`.execute(trx);
+    },
+  },
 ];
 
 /**
