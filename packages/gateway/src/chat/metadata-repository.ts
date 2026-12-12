@@ -30,6 +30,21 @@ async function notifyProjectChat(deps: MetadataDependencies, trx: Executor, owne
 const validateOwner = (owner: ChatOwner) => CanonicalOwnerScopeSchema.parse(owner);
 const requireSafeRef = (value: string) => z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/).parse(value);
 
+function visibleOwnerChats(db: Kysely<ChatDatabase>, owner: ChatOwner) {
+  return db.selectFrom("chats")
+    .where("owner_type", "=", owner.type)
+    .where("owner_id", "=", owner.ownerId)
+    .where(publicChatIdPredicate(sql.ref("chats.id")));
+}
+
+export async function countArchivedChats(db: Kysely<ChatDatabase>, ownerInput: ChatOwner): Promise<number> {
+  const row = await visibleOwnerChats(db, validateOwner(ownerInput))
+    .where("lifecycle", "=", "archived")
+    .select(eb => eb.fn.countAll<string>().as("count"))
+    .executeTakeFirstOrThrow();
+  return Number(row.count);
+}
+
 export async function listChats(deps: MetadataDependencies, ownerInput: ChatOwner, input: {
     unreadOnly?: boolean;
     limit: number;
@@ -42,13 +57,10 @@ export async function listChats(deps: MetadataDependencies, ownerInput: ChatOwne
     const orderAt = input.lifecycle === "archived"
       ? sql<Date>`coalesce(chats.archived_at, chats.updated_at)`
       : sql<Date>`chats.activity_at`;
-    let query = deps.kysely.selectFrom("chats").selectAll()
+    let query = visibleOwnerChats(deps.kysely, owner).selectAll()
       .select(chatImportHarnessSql(owner, sql.ref<string>("chats.id")).as("import_harness"))
       .select(sql<string>`to_char(${orderAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
-        .as("cursor_activity_at"))
-      .where("owner_type", "=", owner.type)
-      .where("owner_id", "=", owner.ownerId)
-      .where(publicChatIdPredicate(sql.ref("chats.id")));
+        .as("cursor_activity_at"));
     if (input.unreadOnly) query = query.where(unreadChatPredicate(owner.ownerId));
     if (input.lifecycle) query = query.where("lifecycle", "=", input.lifecycle);
     if (input.projectId !== undefined) query = input.projectId === null
