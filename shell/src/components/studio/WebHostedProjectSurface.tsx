@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Folder } from "lucide-react";
 import { StudioProjectCheckoutError, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
@@ -8,6 +8,7 @@ import { Button } from "@matrix-os/ui";
 import { EmptyState, StudioProjectPageContext, StudioProjectPageSurface, studioProjectPageRef, type StudioProjectPageHost } from "@matrix-os/ui/studio";
 import { useWebHostedComputerBindingFactory } from "@/components/settings/sections/WebComputerBindingProvider";
 import { readWebHostedProject } from "./web-hosted-project-readback";
+import { WebProjectCheckoutContext } from "./web-project-checkout-occurrences";
 
 type HostedProjectRef = Extract<StudioTabRef, { kind: "project" }>;
 
@@ -15,6 +16,11 @@ function BoundProject({ binding, projectRef, computerName, tabId }: {
   binding: ComputerBinding; projectRef: HostedProjectRef; computerName: string; tabId: string;
 }) {
   const { computerId, projectId } = projectRef;
+  const accepted = useContext(WebProjectCheckoutContext).get(tabId);
+  const { ownerId, machineId, runtimeSlot } = binding.target;
+  const sameTarget = accepted?.target.ownerId === ownerId && accepted.target.machineId === machineId
+    && accepted.target.runtimeSlot === runtimeSlot;
+  useEffect(() => { if (!sameTarget) accepted?.retire(); }, [accepted, sameTarget]);
   const host = useMemo<StudioProjectPageHost>(() => ({
     catalog: {
       key: JSON.stringify([binding.target.ownerId, computerId, binding.target.machineId, binding.generation]),
@@ -27,7 +33,8 @@ function BoundProject({ binding, projectRef, computerName, tabId }: {
     },
     computerFor: (id) => id === computerId ? { name: computerName } : null,
     cloneBindingFor: () => null,
-  }), [binding, computerId, projectId, computerName]);
+    checkoutForTab: (id) => id === tabId && sameTarget ? accepted ?? null : null,
+  }), [binding, computerId, projectId, computerName, tabId, sameTarget, accepted]);
   const presentationRef = studioProjectPageRef(projectId, computerId);
   if (!presentationRef) return <EmptyState icon={Folder} title="Project unavailable" />;
   return <StudioProjectPageContext.Provider value={host}>
