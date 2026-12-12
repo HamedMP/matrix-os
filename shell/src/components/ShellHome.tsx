@@ -239,6 +239,8 @@ function ShellHomeBody({
               />
             ) : (
               <WebViewHost
+                computerOwnerId={userId}
+                computerGatewayUrl={chatGatewayUrl}
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}

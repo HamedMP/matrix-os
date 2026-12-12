@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
+import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
@@ -196,7 +197,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     </>
   );
 
-  return (
+  const surface = (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -240,6 +241,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );
+  return <DesktopComputerBindingProvider enabled selection={selection}>{surface}</DesktopComputerBindingProvider>;
 }
 
 export { activateStudioTabByNumber };
