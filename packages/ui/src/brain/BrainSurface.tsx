@@ -6,7 +6,7 @@ import { studioCommands } from "../studio/registry/registries.js";
 import { NotebookPen } from "lucide-react";
 import { BRAIN_VAULT_FOLDERS } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
-import { BrainStore, useBrainState, type BrainState } from "./brain-store.js";
+import { BrainStore, useBrainState, type BrainPendingDraft, type BrainState } from "./brain-store.js";
 import { BrainSidebar } from "./BrainSidebar.js";
 import { useBrainStudioSidebar } from "./BrainStudioSidebar.js";
 import { EmptyVault } from "./EmptyVault.js";
@@ -37,6 +37,8 @@ export interface BrainSurfaceProps {
   computerName: string;
   /** Where unsent captures wait; IndexedDB by default. */
   captureStorage?: CaptureQueueStorage;
+  /** Retains an unsaved edit while the Studio tab rebinds to its vault. */
+  draftRecovery?: { load(): BrainPendingDraft | undefined; save(draft: BrainPendingDraft | undefined): void };
   /** Opens an app that holds a search result (host-specific: a window on Web, a tab on Electron). */
   onOpenApp?: (slug: string, title: string) => void;
   /** Opens the capture overlay once whenever this key changes to a new non-null value (Studio `brain.capture`). */
@@ -50,17 +52,22 @@ export interface BrainSurfaceProps {
 const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" : "";
 
 /** Brain · ~/brain: the vault tree, the note editor and their states. Shared by Web and Electron. */
-export function BrainSurface({ client, ...view }: BrainSurfaceProps) {
+export function BrainSurface({ client, draftRecovery, ...view }: BrainSurfaceProps) {
   const [store, setStore] = useState<BrainStore | null>(null);
   useEffect(() => {
-    const next = new BrainStore(client);
+    const next = new BrainStore(client, { pendingDraft: draftRecovery?.load() });
     setStore(next);
     void next.start();
     return () => {
-      // Unsaved edits are sent before the store stops; nothing is dropped on close.
-      void next.flush().finally(() => next.dispose());
+      const { dirty, note, draft, conflict } = next.getState();
+      const pending = dirty && note ? { note, draft, conflict } : undefined;
+      draftRecovery?.save(pending);
+      void next.flush().finally(() => {
+        next.dispose();
+        if (!next.getState().dirty && draftRecovery?.load() === pending) draftRecovery?.save(undefined);
+      });
     };
-  }, [client]);
+  }, [client, draftRecovery]);
   if (!store) return <div className={rootClass(view.studioActive)} aria-busy="true" />;
   return <BrainSurfaceView store={store} {...view} />;
 }

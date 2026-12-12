@@ -12,6 +12,15 @@ import { createBrainHarness, OWNER, type BrainHarness } from "../../gateway/brai
 
 vi.mock("next/dynamic", async () => ({ default: (await import("react")).lazy }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://ambient.invalid" }));
+vi.mock("../../../packages/ui/src/brain/capture-queue.js", async (load) => {
+  const queue = await load<typeof import("../../../packages/ui/src/brain/capture-queue.js")>();
+  const storage = new Map<string, ReturnType<typeof queue.memoryCaptureStorage>>();
+  return { ...queue, indexedDbCaptureStorage: (scope: string) => {
+    let current = storage.get(scope);
+    if (!current) { current = queue.memoryCaptureStorage(); storage.set(scope, current); }
+    return current;
+  } };
+});
 
 const path = "Inbox/Preview.md";
 const mainText = "# Main note\n\nWritten on Main.";
@@ -123,5 +132,109 @@ it("the owner vault refuses reads and writes that reach a different machine", as
     expect(await (await ambient.request(`/notes?path=${encodeURIComponent(path)}`)).json()).toMatchObject({ content: mainText });
   } finally {
     abort.abort();
+  }
+});
+
+it.each(["pending debounce", "in-flight request"])("recovers a %s only on the original vault", async (phase) => {
+  const laptop = new AbortController();
+  const other = new AbortController();
+  const restored = new AbortController();
+  const putStarted = vi.fn();
+  const bind = (identity: typeof primary | typeof target, lifetime: AbortController, harness: BrainHarness, generation: number) => ({
+    status: "bound" as const,
+    binding: {
+      kind: "hosted" as const, computerId: `computer:${identity.runtimeSlot}`, target: identity, generation, signal: lifetime.signal,
+      request: createBindingRequest({ target: identity, signal: lifetime.signal, transport: (url, init) => {
+        if (lifetime === laptop && init.method === "PUT") {
+          putStarted();
+          return new Promise<Response>((_resolve, reject) => {
+            init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+          });
+        }
+        return through(harness, url, init);
+      } }),
+    },
+  });
+  const store = createComputerBindingStore(bind(target, laptop, selected, 1));
+  const unregister = registerElectron({ openTab: vi.fn(), openSettings: vi.fn() });
+  const Surface = tabSurfaces.get("builtin:__brain__")!.component;
+  const draft = "# Unsaved laptop edit\n\nKeep this text.";
+  try {
+    render(<ComputerBindingContext.Provider value={store}>
+      <Suspense fallback={<div>Loading Brain</div>}><Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: "local", path: "__brain__" }} /></Suspense>
+    </ComputerBindingContext.Provider>);
+    const vault = within(await screen.findByRole("tree", { name: "Vault" }));
+    fireEvent.click(await vault.findByRole("treeitem", { name: /^Inbox/ }));
+    fireEvent.click(await vault.findByRole("treeitem", { name: "Preview" }));
+    await screen.findByRole("heading", { name: "Laptop note" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Note text" });
+    fireEvent.change(editor, { target: { value: draft } });
+    if (phase === "in-flight request") {
+      fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+      expect(putStarted).toHaveBeenCalledOnce();
+    }
+
+    await act(async () => { laptop.abort(); store.set(bind(primary, other, ambient, 2)); });
+    await screen.findByRole("tree", { name: "Vault" });
+    expect(screen.queryByText("Unsaved laptop edit")).toBeNull();
+    await act(async () => { other.abort(); store.set(bind(target, restored, selected, 3)); });
+    const heading = await screen.findByRole("heading", { name: "Unsaved laptop edit" });
+    expect(heading.closest(".ph-no-capture")).toBeTruthy();
+    expect(screen.getByText("Unsaved edit recovered")).toBeTruthy();
+    expect(await (await ambient.request(`/notes?path=${encodeURIComponent(path)}`)).json()).toMatchObject({ content: mainText });
+    fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+    await waitFor(async () => expect(await (await selected.request(`/notes?path=${encodeURIComponent(path)}`)).json()).toMatchObject({ content: draft }));
+  } finally {
+    await act(async () => { laptop.abort(); other.abort(); restored.abort(); cleanup(); });
+    unregister();
+    const saved = await (await selected.request(`/notes?path=${encodeURIComponent(path)}`)).json();
+    await selected.request("/notes", { method: "PUT", body: JSON.stringify({ path, content: laptopText, baseEtag: saved.etag }) });
+  }
+});
+
+it("replays an offline capture only into the vault that queued it", async () => {
+  const laptop = new AbortController();
+  const other = new AbortController();
+  const restored = new AbortController();
+  const recordReplay = vi.fn();
+  const bind = (identity: typeof primary | typeof target, lifetime: AbortController, harness: BrainHarness, generation: number) => ({
+    status: "bound" as const,
+    binding: {
+      kind: "hosted" as const, computerId: `computer:${identity.runtimeSlot}`, target: identity, generation, signal: lifetime.signal,
+      request: createBindingRequest({ target: identity, signal: lifetime.signal, transport: async (url, init) => {
+        if (url === "/api/brain/captures" && init.method === "POST") {
+          if (lifetime === laptop) return new Response(null, { status: 503 });
+          recordReplay(identity.runtimeSlot);
+        }
+        return through(harness, url, init);
+      } }),
+    },
+  });
+  const store = createComputerBindingStore(bind(target, laptop, selected, 1));
+  const unregister = registerElectron({ openTab: vi.fn(), openSettings: vi.fn() });
+  const Surface = tabSurfaces.get("builtin:__brain__")!.component;
+  try {
+    render(<ComputerBindingContext.Provider value={store}>
+      <Suspense fallback={<div>Loading Brain</div>}><Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: "local", path: "__brain__" }} /></Suspense>
+    </ComputerBindingContext.Provider>);
+    await screen.findByRole("tree", { name: "Vault" });
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true, shiftKey: true });
+    const text = within(await screen.findByRole("dialog", { name: "Capture to Brain" })).getByRole("textbox", { name: "Capture text" });
+    fireEvent.change(text, { target: { value: "Only replay this on Laptop." } });
+    fireEvent.keyDown(text, { key: "Enter" });
+    await screen.findByText("1 waiting to send");
+
+    await act(async () => { laptop.abort(); store.set(bind(primary, other, ambient, 2)); });
+    await screen.findByText(/^Main computer.* · synced/);
+    await act(async () => { other.abort(); store.set(bind(target, restored, selected, 3)); });
+    await waitFor(() => expect(recordReplay.mock.calls).toEqual([[target.runtimeSlot]]));
+    await screen.findByText("Sent 1 saved capture");
+  } finally {
+    laptop.abort();
+    other.abort();
+    restored.abort();
+    cleanup();
+    unregister();
   }
 });

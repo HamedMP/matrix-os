@@ -72,6 +72,7 @@ import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
 import { useWebSidebarV1 } from "./use-web-sidebar-v1";
+import { WebBrainComputerContext, webBrainComputerSelection } from "../brain/web-brain-computer-context";
 import { useWebAgentsInbox, useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits, webDocumentSlot } from "./use-web-sidebar-sources";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
@@ -893,6 +894,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
+            <WebBrainComputerContext.Provider value={webBrainComputerSelection(selectedComputer, COMPUTER_ID, documentComputerId)}>
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -909,6 +911,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
               ))}
             </div>
             </WebStudioSharedProvider>
+            </WebBrainComputerContext.Provider>
             </StudioScopePageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>

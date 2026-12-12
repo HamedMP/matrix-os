@@ -28,6 +28,12 @@ export interface BrainOpenNote {
   updatedAt: string;
 }
 
+export interface BrainPendingDraft {
+  note: BrainOpenNote;
+  draft: string;
+  conflict: BrainState["conflict"];
+}
+
 export interface BrainPendingDelete {
   path: string;
   trashPath: string;
@@ -97,6 +103,7 @@ export interface BrainStoreOptions {
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  pendingDraft?: BrainPendingDraft;
 }
 
 /**
@@ -121,6 +128,11 @@ export class BrainStore {
   private disposed = false;
 
   constructor(readonly client: BrainClient, options: BrainStoreOptions = {}) {
+    if (options.pendingDraft) {
+      const { note, draft, conflict } = options.pendingDraft;
+      this.state = { ...INITIAL_STATE, note, openPath: note.path, draft, conflict, dirty: true,
+        save: "error", saveError: "Unsaved edit recovered" };
+    }
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));

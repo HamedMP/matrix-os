@@ -22,6 +22,22 @@ function render(ui: React.ReactElement) {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
+const brainBinding = vi.hoisted(() => ({ enabled: false, bind: vi.fn() }));
+vi.mock("@/components/settings/sections/WebComputerBindingProvider", async (load) => {
+  const provider = await load<typeof import("../../shell/src/components/settings/sections/WebComputerBindingProvider")>();
+  return { ...provider, useWebHostedComputerBindingFactory: () => {
+    const installed = provider.useWebHostedComputerBindingFactory();
+    return brainBinding.enabled ? brainBinding.bind : installed;
+  } };
+});
+vi.mock("@/components/brain/LazyShellBrain", async () => {
+  const { useComputerBinding } = await import("@matrix-os/ui/computers");
+  return { LazyShellBrain: () => {
+    const binding = useComputerBinding();
+    if (binding.status === "connecting") return <p>Brain binding connecting</p>;
+    return <p>{binding.status === "bound" ? `Brain binding: ${binding.binding.target.runtimeSlot}` : "Brain binding unavailable"}</p>;
+  } };
+});
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
 const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
@@ -38,7 +54,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   function WebTabSurface({ win, active, projectComputers }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
-    if (win.path === "__folder__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local") || webHostedProjectWindowRef(win.path)) {
+    if (win.path === "__brain__" || win.path === "__folder__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local") || webHostedProjectWindowRef(win.path)) {
       return <RealWebTabSurface win={win} active={active} projectComputers={projectComputers} />;
     }
     return (
@@ -113,7 +129,7 @@ let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
 beforeAll(async () => {
   HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
-  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals");
+  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals,studio_v2_brain");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
   ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
@@ -158,6 +174,45 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
+  it.each(["rail", "palette", "unavailable"])("opens Brain on the selected sidebar computer via %s", async (entry) => {
+    const slot = "owned-9a7e0001";
+    const bindingFor = (runtimeSlot: string, signal = new AbortController().signal) => ({
+      kind: "hosted" as const, generation: 1, signal, computerId: `computer:${runtimeSlot}`,
+      target: { ownerId: "owner", machineId: `machine-${runtimeSlot}`, runtimeSlot },
+      request: vi.fn(),
+    });
+    const main = createComputerBindingStore({ status: "bound", binding: bindingFor("primary") });
+    brainBinding.enabled = true;
+    brainBinding.bind.mockImplementation(async (selected: string, signal: AbortSignal) =>
+      selected === slot && entry !== "unavailable" ? bindingFor(slot, signal) : null);
+    pairedNodes.list = [{ id: `computer:${slot}`, label: "QA Laptop", kind: "matrix", connection: "connected", projects: [] }];
+    const { registerBrainStudio } = await import("../../shell/src/components/brain/brain-registrations");
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const unregister = registerBrainStudio(studioHost.host);
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<ComputerBindingContext.Provider value={main}><WebViewHost /></ComputerBindingContext.Provider>);
+      fireEvent.click(within(screen.getByRole("region", { name: "Sidebar scopes" })).getByRole("button", { name: "QA Laptop", exact: true }));
+      if (entry !== "palette") {
+        fireEvent.click(screen.getByRole("button", { name: "Brain", exact: true }));
+      } else {
+        fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
+        const search = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+        fireEvent.change(search, { target: { value: "Open Brain" } });
+        fireEvent.click(await screen.findByRole("option", { name: /^Open Brain/ }));
+      }
+      await screen.findByText(entry === "unavailable" ? "Brain binding unavailable" : `Brain binding: ${slot}`);
+      expect(screen.queryByText("Brain binding: primary")).toBeNull();
+      expect(brainBinding.bind).toHaveBeenCalledWith(slot, expect.anything());
+      expect(main.current()).toMatchObject({ binding: { target: { runtimeSlot: "primary" } } });
+    } finally {
+      pairedNodes.list = [];
+      brainBinding.enabled = false;
+      brainBinding.bind.mockReset();
+      unregister();
+    }
+  });
+
   it.each(["Projects header", "Projects empty state", "Command palette", "Folder page", "New menu before inventory"] as const)("opens one in-app folder browser from the %s", async (entry) => {
     const { openFolderPage } = await import("@matrix-os/ui/studio");
     const root = window.location.origin;

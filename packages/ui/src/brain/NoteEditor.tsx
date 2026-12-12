@@ -80,6 +80,9 @@ export function NoteEditor(props: NoteEditorProps) {
           {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
         </span>
         <span className="mxb-note__spacer" />
+        {save === "error" && !conflict && (
+          <button type="button" className="mxb-button" onClick={props.onSaveNow}>Retry save</button>
+        )}
         <ModeToggle mode={mode} onToggle={toggle} />
         {props.onAsk && (
           <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
