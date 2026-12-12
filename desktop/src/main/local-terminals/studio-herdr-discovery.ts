@@ -8,7 +8,7 @@ import { LOCAL_TERMINAL_VERSION, MachineCoreIdSchema } from "../../shared/local-
 import {
   STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_FINISHED, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
   StudioHerdrAdoptionOmissionSchema, StudioHerdrDiscoverySessionSchema, StudioHerdrDiscoveryTerminalSchema, StudioHerdrSessionNameSchema,
-  type StudioHerdrAdoptionOmission, type StudioHerdrDiscovery,
+  StudioHerdrPaneRefSchema, type StudioHerdrPaneRef, type StudioHerdrAdoptionOmission, type StudioHerdrDiscovery,
 } from "../../shared/studio-herdr-discovery";
 import type { SenderAuthorizer } from "../ipc/sender-policy";
 import { connectHc, type HcSocket } from "./hc-client";
@@ -26,10 +26,12 @@ const LaunchRef = z.strictObject({
   createdAtMs: StudioHerdrDiscoveryTerminalSchema.shape.createdAtMs,
 });
 export type StudioHerdrLaunchRef = z.infer<typeof LaunchRef>;
-const LiveLaunch = z.object({
+const LivePane = z.object({
   address: LaunchRef.shape.address,
   created_ms: LaunchRef.shape.createdAtMs,
   state: z.literal("live"),
+});
+const LiveLaunch = LivePane.extend({
   cwd: StudioNativeTerminalLaunchSchema.shape.cwd,
 });
 const RawTerminal = z.object({
@@ -176,6 +178,31 @@ export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
     }
   }
   return () => pending ??= discover().finally(() => { pending = undefined; });
+}
+
+/** Resolve an external core once. The caller owns this one viewer's connection. */
+export function createStudioHerdrAttachmentConnection(options: DiscoveryOptions & { profileId(): Promise<string> }) {
+  const open = options.openSocket ?? ((path: string) => createConnection(path));
+  return async (input: StudioHerdrPaneRef) => {
+    const ref = StudioHerdrPaneRefSchema.parse(input);
+    if (await options.profileId() !== ref.profileId) throw new Error("Herdr profile changed");
+    const source = (await endpoints(options)).find((candidate) => candidate.session === ref.session);
+    if (!source) throw new Error("Herdr session unavailable");
+    const core = await connectHc({ open: () => open(source.path), timeoutMs: CALL_TIMEOUT_MS, expectedVersion: LOCAL_TERMINAL_VERSION });
+    try {
+      const status = Core.parse(await core.call("server.status", {}, CALL_TIMEOUT_MS));
+      if (status.core.id !== ref.coreId) throw new Error("Herdr core changed");
+      const pane = LivePane.parse(await core.call("terminal.get", { terminal: ref.address }, CALL_TIMEOUT_MS));
+      if (pane.address !== ref.address || pane.created_ms !== ref.createdAtMs) throw new Error("Herdr terminal changed");
+      if (await options.profileId() !== ref.profileId) throw new Error("Herdr profile changed");
+      // Pinned Herdr addresses are not reused on a running core. The stream
+      // must attach on this exact connection and retire without redial after loss.
+      return core;
+    } catch (error: unknown) {
+      core.close();
+      throw error;
+    }
+  };
 }
 
 /** Main-process lookup of an adopted local pane's original launch directory. */

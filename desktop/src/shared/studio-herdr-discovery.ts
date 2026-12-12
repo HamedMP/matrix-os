@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { HerdrImportTerminalSchema } from "@matrix-os/contracts/terminal-agent-status";
 import { HC_TERMINAL_ADDRESS_PATTERN, HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
-import { MachineCoreIdSchema } from "./local-terminals";
+import { LOCAL_TERMINAL_INVOKE, MachineCoreIdSchema } from "./local-terminals";
 
 export const STUDIO_HERDR_MAX_SESSIONS = 16;
 export const STUDIO_HERDR_MAX_TERMINALS = 512;
@@ -37,6 +37,20 @@ export const StudioHerdrDiscoverySchema = z.discriminatedUnion("status", [
 ]);
 export type StudioHerdrDiscovery = z.infer<typeof StudioHerdrDiscoverySchema>;
 
+export const StudioHerdrPaneRefSchema = z.strictObject({
+  profileId: z.uuid(),
+  session: StudioHerdrSessionNameSchema,
+  coreId: MachineCoreIdSchema,
+  address: HcTerminalIdSchema,
+  createdAtMs: StudioHerdrDiscoveryTerminalSchema.shape.createdAtMs,
+});
+export type StudioHerdrPaneRef = z.infer<typeof StudioHerdrPaneRefSchema>;
+
+const localAttach = LOCAL_TERMINAL_INVOKE["local-terminal:attach"];
 export const STUDIO_HERDR_DISCOVERY_INVOKE = {
+  "studio:herdr-attach": {
+    request: localAttach.request.omit({ id: true }).extend({ ref: StudioHerdrPaneRefSchema }),
+    response: localAttach.response,
+  },
   "studio:herdr-discover": { request: z.strictObject({}), response: StudioHerdrDiscoverySchema },
 } as const;

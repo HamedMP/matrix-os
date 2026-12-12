@@ -3,8 +3,9 @@
 import { z } from "zod/v4";
 import { INVOKE_CHANNELS, type InvokeRequest, type InvokeResponse } from "../../shared/ipc-contract";
 import { LOCAL_TERMINAL_INVOKE_CHANNELS, type LocalCreateFailure } from "../../shared/local-terminals";
+import type { StudioHerdrPaneRef } from "../../shared/studio-herdr-discovery";
 import { describeError } from "./describe-error";
-import { HcCallError, HcProtocolError } from "./hc-client";
+import { HcCallError, HcProtocolError, type HcConnection } from "./hc-client";
 import { LocalTerminalFolderError, type LocalTerminalHost } from "./host";
 
 /** A failed start as a bounded kind for the window; the error itself stays in this log. */
@@ -44,10 +45,16 @@ export function registerLocalTerminalIpc(
   ipcMain: IpcMainLike,
   host: LocalTerminalHost,
   authorizeSender: (event: unknown, channel: string) => boolean,
-  streams: { open(attachId: number, requester: PortWindow): boolean; release(attachId: number): void; releaseFor(window: unknown): number[] },
+  streams: {
+    open(attachId: number, requester: PortWindow): boolean;
+    isOwnedByAnother(attachId: number, requester: unknown): boolean;
+    release(attachId: number): void;
+    releaseFor(window: unknown): number[];
+  },
+  openStudioHerdrConnection?: (ref: StudioHerdrPaneRef) => Promise<HcConnection>,
 ): (window: unknown) => void {
   if (typeof host?.list !== "function" || typeof authorizeSender !== "function"
-    || typeof streams?.open !== "function" || typeof streams.releaseFor !== "function") {
+    || typeof streams?.open !== "function" || typeof streams.isOwnedByAnother !== "function" || typeof streams.releaseFor !== "function") {
     throw new Error("local terminal service unavailable");
   }
   // Only the two authorized window roles enter here. Reloading a webContents
@@ -70,6 +77,36 @@ export function registerLocalTerminalIpc(
     try { return { ok: action() !== false }; }
     catch (error: unknown) { logFailure(channel, error); return { ok: false }; }
   };
+  async function attach(
+    channel: "local-terminal:attach" | "studio:herdr-attach",
+    id: string, size: { cols: number; rows: number }, event: unknown,
+    openOwnedConnection?: () => Promise<HcConnection>,
+  ): Promise<InvokeResponse<"local-terminal:attach">> {
+    const sender = requestingWindow(event);
+    if (!sender) return { ok: false };
+    const startedIn = lifetime(sender);
+    const current = () => windows.get(sender) === startedIn && !sender.isDestroyed?.();
+    let reserved: number | undefined;
+    try {
+      const attachId = await host.attach(id, size, {
+        ...(openOwnedConnection ? { openOwnedConnection } : {}),
+        onReserved(attachId) {
+          if (!current()) throw new Error("local terminal window closed");
+          reserved = attachId;
+          if (!streams.open(attachId, sender)) throw new Error("local terminal port unavailable");
+        },
+      });
+      if (reserved === attachId && current()) return { ok: true, attachId };
+      streams.release(attachId);
+      host.detach(attachId);
+      return { ok: false };
+    } catch (error: unknown) {
+      if (reserved !== undefined) streams.release(reserved);
+      // A pane that finished before attaching is an ordinary ended view.
+      if (current() && !(error instanceof HcCallError && error.kind === "finished")) logFailure(channel, error);
+      return { ok: false };
+    }
+  }
   const handlers: Handlers = {
     "local-terminal:list": async () => {
       try { return { status: "ready", terminals: await host.list() }; }
@@ -154,31 +191,17 @@ export function registerLocalTerminalIpc(
       try { return { ok: true, path: await host.put(id, name, dataBase64) }; }
       catch (error: unknown) { logFailure("local-terminal:put", error); return { ok: false }; }
     },
-    "local-terminal:attach": async ({ id, cols, rows }, event) => {
-      const sender = requestingWindow(event);
-      if (!sender) return { ok: false };
-      const startedIn = lifetime(sender);
-      const current = () => windows.get(sender) === startedIn && !sender.isDestroyed?.();
-      let reserved: number | undefined;
-      try {
-        const attachId = await host.attach(id, { cols, rows }, { onReserved(attachId) {
-          if (!current()) throw new Error("local terminal window closed");
-          reserved = attachId;
-          if (!streams.open(attachId, sender)) throw new Error("local terminal port unavailable");
-        } });
-        if (reserved === attachId && current()) return { ok: true, attachId };
-        streams.release(attachId);
-        host.detach(attachId);
-        return { ok: false };
-      } catch (error: unknown) {
-        if (reserved !== undefined) streams.release(reserved);
-        // A terminal whose program has ended cannot be attached; the pane shows it ended. Not a failure.
-        if (current() && !(error instanceof HcCallError && error.kind === "finished")) logFailure("local-terminal:attach", error);
-        return { ok: false };
-      }
-    },
-    "local-terminal:resize": ({ attachId, cols, rows }) => quiet("local-terminal:resize", () => host.resize(attachId, { cols, rows })),
-    "local-terminal:detach": ({ attachId }) => quiet("local-terminal:detach", () => { streams.release(attachId); host.detach(attachId); }),
+    "local-terminal:attach": ({ id, cols, rows }, event) =>
+      attach("local-terminal:attach", id, { cols, rows }, event),
+    "local-terminal:resize": ({ attachId, cols, rows }, event) => quiet("local-terminal:resize", () => {
+      if (streams.isOwnedByAnother(attachId, requestingWindow(event))) return false;
+      return host.resize(attachId, { cols, rows });
+    }),
+    "local-terminal:detach": ({ attachId }, event) => quiet("local-terminal:detach", () => {
+      if (streams.isOwnedByAnother(attachId, requestingWindow(event))) return false;
+      streams.release(attachId);
+      host.detach(attachId);
+    }),
     "local-terminal:watch": async (_request, event) => {
       const sender = requestingWindow(event);
       if (!sender) return unavailable();
@@ -212,6 +235,18 @@ export function registerLocalTerminalIpc(
       const response = INVOKE_CHANNELS[channel].response.safeParse(await run(request.data, event));
       if (!response.success) throw new Error("internal error");
       return response.data;
+    });
+  }
+
+  if (openStudioHerdrConnection) {
+    const channel = "studio:herdr-attach";
+    const contract = INVOKE_CHANNELS[channel];
+    ipcMain.handle(channel, async (event, payload) => {
+      const request = contract.request.safeParse(payload);
+      if (!request.success || !authorizeSender(event, channel)) throw new Error("invalid request");
+      const { ref, cols, rows } = request.data;
+      const result = await attach(channel, ref.address, { cols, rows }, event, () => openStudioHerdrConnection(ref));
+      return contract.response.parse(result);
     });
   }
 

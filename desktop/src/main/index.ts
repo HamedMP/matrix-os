@@ -120,7 +120,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
-import { createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "./local-terminals/studio-herdr-discovery";
+import { createStudioHerdrAttachmentConnection, createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "./local-terminals/studio-herdr-discovery";
 import { registerLocalProjectCheckoutIpc } from "./project-checkouts/register";
 import { registerLocalFolderListingIpc } from "./local-folder-listing";
 import { createSavedSshFolderLister } from "./local-terminals/saved-ssh-folder-list";
@@ -845,14 +845,14 @@ if (!gotLock) {
       }, { ...streams.sink, facts: (terminals) => sendLocalTerminalEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      releaseWindowLocalTerminals = registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
-      if (process.platform !== "win32") {
-        const discoverHerdr = createStudioHerdrDiscovery({
-          home: homedir(), env: process.env, uid: userInfo().uid,
-          privateSocket: join(localRuntime.runtimeDir, "herdr-core", "mx.sock"),
-        });
-        registerStudioHerdrDiscoveryIpc(ipcMain, discoverHerdr, authorizeSender);
-      }
+      const herdrSource = process.platform === "win32" ? undefined : {
+        home: homedir(), env: process.env, uid: userInfo().uid,
+        privateSocket: join(localRuntime.runtimeDir, "herdr-core", "mx.sock"),
+        profileId: () => store.getStudioDeviceId(),
+      };
+      releaseWindowLocalTerminals = registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams,
+        herdrSource && createStudioHerdrAttachmentConnection(herdrSource));
+      if (herdrSource) registerStudioHerdrDiscoveryIpc(ipcMain, createStudioHerdrDiscovery(herdrSource), authorizeSender);
       registerLocalProjectCheckoutIpc(ipcMain, {
         directory: userData, home: homedir(), authorize: authorizeSender,
         profileId: () => store.getStudioDeviceId(), listMachines: () => localTerminalHost.machines(),
