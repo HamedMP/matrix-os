@@ -266,6 +266,8 @@ it("keeps the palette-opened SSH folder browser pinned until an explicit fresh s
   const requests = () => ipc.invoke.mock.calls.filter(([method]) => method === "studio:list-folders").map(([, request]) => request);
   expect(requests()).toEqual([expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) }),
     expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) })]);
+  expect(dialog.getByRole("button", { name: "Open as project" })).toBeDisabled();
+  fireEvent.click(dialog.getByRole("option", { name: /repo/ }));
   expect(dialog.getByRole("button", { name: "Open as project" })).toBeEnabled();
   expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
 
