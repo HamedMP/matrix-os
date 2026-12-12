@@ -7,6 +7,7 @@ import {
   DEFAULT_STUDIO_LAYOUT_PREFS,
   normalizeClientViewMode,
   parseMatrixFlagsList,
+  lookupMatrixFlag,
   parseStudioTabsPrefs,
   StudioComputerIdSchema,
   StudioLayoutPrefsV1Schema,
@@ -98,12 +99,15 @@ describe("studio flags", () => {
   });
 
   it("parses MATRIX_FLAGS like WS-2: names, all, and -name for off", () => {
-    const flags = parseMatrixFlagsList("studio_v2, studio_v2_shell,-studio_v2_first_run,BAD NAME,unknown_flag");
+    const flags = parseMatrixFlagsList("studio_v2, studio_v2_shell,-studio_v2_first_run,BAD NAME,studio_v2_rabbits");
     expect(flags.get("studio_v2")).toBe(true);
     expect(flags.get("studio_v2_shell")).toBe(true);
     expect(flags.get("studio_v2_first_run")).toBe(false);
-    expect(flags.size).toBe(3);
+    expect(flags.size).toBe(4);
     const all = parseMatrixFlagsList("all,-studio_v2_first_run");
-    expect([...all.entries()]).toEqual([["studio_v2", true], ["studio_v2_shell", true], ["studio_v2_first_run", false]]);
+    expect(lookupMatrixFlag(all, "studio_v2_rabbits", false)).toBe(true);
+    expect(lookupMatrixFlag(all, "studio_v2_first_run", true)).toBe(false);
+    expect(lookupMatrixFlag(parseMatrixFlagsList("-studio_v2,studio_v2_agents"), "studio_v2_agents", true)).toBe(false);
+    expect(lookupMatrixFlag(new Map(), "studio_v2_agents", false)).toBe(false);
   });
 });
