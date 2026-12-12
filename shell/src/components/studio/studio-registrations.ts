@@ -6,9 +6,11 @@
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 
+import { registerSchedulesWebStudio } from "../schedules/schedules-studio";
+
 const host = studioHost.host;
 registerStudioBuiltins();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
-void host;
+registerSchedulesWebStudio(host);
