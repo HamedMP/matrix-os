@@ -142,6 +142,7 @@ interface TabsState {
   terminalSessionRequestSequence: number;
   openTab(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   openTabInstance(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
+  openTerminalInBackground(title: string, sessionName: string, studioRef?: StudioTabRef): string;
   normalizeLegacyTabs(): void;
   updateChatRoute(
     id: string,
@@ -250,6 +251,15 @@ export const useTabs = create<TabsState>()((set, get) => ({
     const id = `tab-${counter}`;
     const tab: Tab = { ...spec, id, closable: spec.closable ?? true };
     set((state) => appendNewTab(state, tab));
+    return id;
+  },
+
+  openTerminalInBackground: (title, sessionName, studioRef) => {
+    const spec = { kind: "terminal" as const, title, sessionName, studioRef };
+    const existing = get().tabs.find((tab) => identityKey(tab) === identityKey(spec));
+    if (existing) return existing.id;
+    const id = `tab-${++counter}`;
+    set((state) => ({ ...appendNewTab(state, { ...spec, id, closable: true }), activeTabId: state.activeTabId }));
     return id;
   },
 
