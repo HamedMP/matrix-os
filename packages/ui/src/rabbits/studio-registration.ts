@@ -15,16 +15,14 @@ export type RabbitsStudioHost = StudioHost;
  * workstream flag, so a flag-off build hides them. Returns one unregister.
  */
 export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
+  openAgentCreation(): void;
   /** The connected sidebar pane for this host (rabbits from its computers); omitted until the host has one. */
   pane?: ComponentType;
   /** The gallery tab surface for this host. */
   gallery?: ComponentType<TabSurfaceProps>;
-} = {}): () => void {
+}): () => void {
   // The gallery spans every computer, so its tab lives on the local computer's strip.
   const openGallery = () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH }, { title: "Rabbits", focus: true });
-  // Hatch opens as its own tab instance, so the gallery tab stays where it was.
-  const newRabbit = () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH, instance: "hatch", params: { view: "hatch" } },
-    { title: "New rabbit", focus: true });
   const surfaceId = "builtin:__rabbits__";
   const off = [
     ...(options.gallery && !tabSurfaces.get(surfaceId)
@@ -34,8 +32,8 @@ export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
     registerStudioCommand({ id: "rabbits.open", title: "Open Rabbits", group: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits,
       keywords: ["rabbits", "agents", "gallery"], run: openGallery, flag: RABBITS_FLAG }),
     registerStudioCommand({ id: "rabbits.new", title: "New rabbit", group: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits,
-      keywords: ["hatch", "create", "rabbit"], run: newRabbit, flag: RABBITS_FLAG }),
-    registerCreateAction({ id: "rabbits.new", label: "New rabbit", icon: STUDIO_RAIL_ICONS.rabbits, run: newRabbit, flag: RABBITS_FLAG }),
+      keywords: ["create", "rabbit", "agent"], run: options.openAgentCreation, flag: RABBITS_FLAG }),
+    registerCreateAction({ id: "rabbits.new", label: "New rabbit", icon: STUDIO_RAIL_ICONS.rabbits, run: options.openAgentCreation, flag: RABBITS_FLAG }),
   ];
   return () => { for (const unregister of off) unregister(); };
 }

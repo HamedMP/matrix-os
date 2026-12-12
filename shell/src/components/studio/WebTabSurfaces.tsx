@@ -100,7 +100,7 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel, 
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;
   if (win.path === "__preview-window__") return <PreviewWindow />;
   if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
-  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} /> : null;
+  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} windowId={win.id} /> : null;
   // Remote browser surfaces (Browser, Cloud desktop): a registered built-in first (the WS-9 Browser app, which follows
   // the run a card's Open window names, 84.4), as Web Desktop and Web Canvas resolve it; else AppViewer's streamed view.
   if (remoteBrowserSurfaceForPath(win.path)) {

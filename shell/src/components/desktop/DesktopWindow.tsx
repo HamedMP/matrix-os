@@ -281,6 +281,7 @@ export function DesktopWindow({
           <div className="h-full overflow-hidden">
             {chat && (
               <ChatApp
+                agentCreationWindowId={win.id}
                 windowControls={isFullscreen && desktopParity ? <TrafficLights onClose={() => onCloseWindow(win.id)}
                   onMinimize={() => onAnimateMinimize(win.id)} onFullscreen={() => onToggleFullscreen(win.id)} /> : undefined}
                 collaborationView={chat.collaborationView}

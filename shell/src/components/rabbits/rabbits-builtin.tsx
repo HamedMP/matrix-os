@@ -6,6 +6,7 @@ import { useCommandStore } from "@/stores/commands";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { registerBuiltinSurface } from "@/components/desktop/ws9-builtins";
 import { ShellRabbitsTab } from "./RabbitsTab";
+import { openWebRabbitCreation } from "./new-rabbit-chat";
 
 export const RABBITS_BUILTIN_PATH = "__rabbits__";
 
@@ -21,7 +22,7 @@ const COMMAND_IDS = ["action:open-rabbits", "action:new-rabbit"];
  * (`client.flags`) have studio_v2 and studio_v2_rabbits on. Off, or before the first answer, Rabbits stays hidden
  * (never shown disabled). Returns a stop function that unsubscribes and removes the commands.
  */
-export function registerRabbitsShellCommand(flags: ClientFlags = getShellMatrixClient().flags): () => void {
+export function registerRabbitsShellCommand(flags: ClientFlags = getShellMatrixClient().flags, openAgentCreation = openWebRabbitCreation): () => void {
   let registered = false;
   const apply = () => {
     const on = flags.get("studio_v2") && flags.get("studio_v2_rabbits");
@@ -39,7 +40,7 @@ export function registerRabbitsShellCommand(flags: ClientFlags = getShellMatrixC
       label: "New rabbit",
       group: "Actions",
       keywords: ["rabbit", "hatch", "create", "agent"],
-      execute: () => { useWindowManager.getState().openWindow("New rabbit", `${RABBITS_BUILTIN_PATH}:hatch`, 0); },
+      execute: openAgentCreation,
     }]);
   };
   const unsubscribe = flags.subscribe(apply);

@@ -3,6 +3,7 @@ import { createStudioRabbitNavigation, rabbitsInitialView as hatchView, register
 import type { StudioHost, TabSurfaceProps } from "@matrix-os/ui/studio";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { ShellRabbitsTab } from "./RabbitsTab";
+import { openWebRabbitCreation } from "./new-rabbit-chat";
 
 /**
  * Web Studio registrations for WS-6 (called once from components/studio/studio-registrations.ts).
@@ -15,5 +16,5 @@ export function registerRabbitsWebStudio(host: StudioHost): () => void {
     const navigationTarget = navigation.useTarget(active);
     return createElement(ShellRabbitsTab, { initialView: hatchView(tabRef), onOpenChat, navigationTarget, studio: true });
   }
-  return registerRabbitsStudio(host, { gallery: RabbitSurface, pane: navigation.Pane });
+  return registerRabbitsStudio(host, { gallery: RabbitSurface, pane: navigation.Pane, openAgentCreation: openWebRabbitCreation });
 }

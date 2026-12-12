@@ -43,7 +43,7 @@ function chatState(sessionId: string, switchConversation = vi.fn()): ChatState {
 function Studio({ client, chat }: { client: ReturnType<typeof fakeClient>; chat: ChatState }) {
   const masters = useMasterChatsChrome({ client, enabled: flag.value === true, computer: { id: "computer:primary", label: "Main computer" },
     openChat: (chatId) => chat.switchConversation(chatId) });
-  return <MasterChatsChromeProvider value={masters.chrome}><WebChatSurface chat={chat} active visible computerLabel="Main computer" /></MasterChatsChromeProvider>;
+  return <MasterChatsChromeProvider value={masters.chrome}><WebChatSurface chat={chat} active visible computerLabel="Main computer" windowId="chat-window" /></MasterChatsChromeProvider>;
 }
 
 const subheader = (container: HTMLElement) => container.querySelector<HTMLElement>(".st-surface-subheader")!;

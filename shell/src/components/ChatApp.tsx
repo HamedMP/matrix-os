@@ -27,6 +27,7 @@ import type { ChatAgentDraftRequest, ChatCollaborationView, ProjectChatSlashScop
 
 import { useChatReadState } from "@matrix-os/ui";
 import type { CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
+import { useWebRabbitCreationRequest } from "./rabbits/new-rabbit-chat";
 
 import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useContext, type ReactNode } from "react";
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
@@ -130,6 +131,7 @@ function writeHermesSetup(channels: string[]) {
 }
 
 interface ChatAppProps {
+  agentCreationWindowId?: string;
   windowControls?: ReactNode;
   collaborationView?: ChatCollaborationView;
   onOpenSharedChat?: (scopeId: string) => void;
@@ -235,6 +237,7 @@ export function ChatApp(props: ChatAppProps) {
 }
 
 function ChatAppContent({
+  agentCreationWindowId,
   windowControls, collaborationView, onOpenSharedChat, onOpenSharedProject, onOpenSharedHome, onOpenSharedApp,
   filterUnreadOnly, onUnreadFilterChange,
   active = true, visible = true, readState, displayedThroughSeq = 0, onUpdateReadState,
@@ -367,6 +370,9 @@ function ChatAppContent({
     setAgentDraftRequest({ id: agentDraftSequence.current, text, resources, ownerIdentity: draftIdentity });
     if (mobile) setSidebarOpen(false);
   };
+  const rabbitCreation = useWebRabbitCreationRequest(agentCreationWindowId, agentClient, authorityKey, active && visible && !collaborationView && !mobile, {
+    onOpened: () => setArchivesOpen(false), onSetup: openProviderSettings, onStartChat: startAgentChat,
+  });
   const activeDraftRequest = !sessionId && agentDraftRequest?.ownerIdentity === draftIdentity ? agentDraftRequest : composerDraftRequest;
   const consumeDraftRequest = (id: number) => {
     if (agentDraftRequest?.id === id) setAgentDraftRequest(null);
@@ -829,7 +835,7 @@ function ChatAppContent({
         client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion} studio={archiveStudio}/></div> : null}
       {/* Main content */}
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent onOpenResourceSettings={settingsNavigation ? resource => (resource === "skills" ? settingsNavigation.openSkillsSettings : settingsNavigation.openMcpSettings)?.() : undefined} resourceSettingsOpen={settingsNavigation?.mcpSettingsOpen} client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
-        providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
+        providerCatalog={agentProviderCatalog} agentCreation={rabbitCreation} headerLeading={<>{windowControls}{sidebarToggle}</>}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
         {/* Top bar; a Studio host shows it in its own subheader instead. */}
         {(!directBotId || collaborationView) && !sessionHeaderHosted ? <WebChatSessionHeader leading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}

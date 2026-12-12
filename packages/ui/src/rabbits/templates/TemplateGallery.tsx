@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { Button } from "../../Button.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 
 const GROUP_LABEL: Record<RabbitTemplateSummary["group"], string> = {
@@ -9,10 +10,11 @@ const GROUP_LABEL: Record<RabbitTemplateSummary["group"], string> = {
 type Filter = "all" | RabbitTemplateSummary["group"];
 
 /** 34.1 Template gallery: start from a template; schedules start off. */
-export function TemplateGallery({ client, onPick, onScratch, onClose }: {
+export function TemplateGallery({ client, onPick, onCreateAgent, onResumeDraft, onClose }: {
   client: RabbitsClient;
   onPick: (template: RabbitTemplateSummary) => void;
-  onScratch: () => void;
+  onCreateAgent?: () => void;
+  onResumeDraft(): void;
   onClose: () => void;
 }) {
   const [templates, setTemplates] = useState<RabbitTemplateSummary[] | null>(null);
@@ -42,8 +44,10 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Template groups">
         <button type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>All {templates?.length ?? ""}</button>
         {groups.map((group) => <button key={group} type="button" role="tab" aria-selected={filter === group} onClick={() => setFilter(group)}>{GROUP_LABEL[group]}</button>)}
-        <span className="matrix-rabbits-header-spacer" />
-        <button type="button" className="matrix-rabbits-primary" onClick={onScratch}>Start from scratch</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={onResumeDraft}>Resume Hatch draft</Button>
+        {onCreateAgent ? <Button size="sm" onClick={onCreateAgent}>Create in Chat</Button> : null}
       </div>
       {failed ? <div className="matrix-rabbits-error" role="alert"><p>Templates couldn't load.</p></div> : null}
       {groups.filter((group) => filter === "all" || filter === group).map((group) => (

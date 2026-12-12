@@ -528,6 +528,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
                 onUnreadFilterChange={chatState.setUnreadOnly}
                 active={isFocused && !win.minimized}
                 visible={!win.minimized}
+                agentCreationWindowId={win.id}
                 readState={chatState.readState}
                 displayedThroughSeq={chatState.displayedThroughSeq}
                 onUpdateReadState={chatState.updateReadState}

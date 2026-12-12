@@ -10,16 +10,17 @@ import { WebStudioChatChrome } from "./WebStudioChatChrome";
  * With `studio_v2_chat` off or still loading the surface is today's Chat with its own header, so the host adds
  * no subheader; the tree stays the same so the flag settling never remounts the Chat.
  */
-export function WebChatSurface({ chat, active, visible, computerLabel }: {
+export function WebChatSurface({ chat, active, visible, computerLabel, windowId }: {
   chat: ChatState;
   active: boolean;
   visible: boolean;
   computerLabel?: string;
+  windowId: string;
 }) {
   const studio = useWebStudioV2Chat() === true;
   return (
     <WebStudioChatChrome enabled={studio} chatId={chat.sessionId}>
-      <WebChatTabSurface chat={chat} active={active} visible={visible} computerLabel={computerLabel} />
+      <WebChatTabSurface chat={chat} active={active} visible={visible} computerLabel={computerLabel} agentCreationWindowId={windowId} />
     </WebStudioChatChrome>
   );
 }

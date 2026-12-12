@@ -60,8 +60,7 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
   it("starts from scratch with an empty draft when another workflow has an unfinished draft", async () => {
     const client = fakeClient();
     vi.mocked(client.drafts.list).mockResolvedValue([discoveryDraft]);
-    openTemplates(client);
-    fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
+    render(<RabbitsHome initialView="hatch" computers={[{ id: "main", label: "Main", client }]} />);
     const purpose = await screen.findByLabelText("What is your rabbit for?");
     await vi.waitFor(() => expect(client.drafts.create).toHaveBeenCalledWith(expect.objectContaining({ source: "blank" })));
     expect((purpose as HTMLTextAreaElement).value).toBe("");
@@ -71,8 +70,7 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
     const client = fakeClient();
     vi.mocked(client.drafts.list).mockResolvedValue([discoveryDraft]);
     client.drafts.create.mockRejectedValue(new RabbitsClientError("capacity"));
-    openTemplates(client);
-    fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
+    render(<RabbitsHome initialView="hatch" computers={[{ id: "main", label: "Main", client }]} />);
     const resume = await screen.findByRole("button", { name: /Resume Scout/ });
     expect(screen.queryByText(/Picked up your unfinished rabbit/)).toBeNull();
     fireEvent.click(resume);

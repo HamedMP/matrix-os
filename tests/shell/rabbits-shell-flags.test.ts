@@ -7,17 +7,18 @@ import type { StudioV2Flag } from "../../packages/contracts/src/public-api/index
 // while WS-2's `system.describe` flags say studio_v2 + studio_v2_rabbits are on, and leave when either turns off.
 // Fault caught: the old stub inferred the flag from an /api/rabbits probe and never removed the commands.
 
-vi.mock("@/hooks/useWindowManager", () => ({ useWindowManager: { getState: () => ({ openWindow: vi.fn() }) } }));
+const { openWindow } = vi.hoisted(() => ({ openWindow: vi.fn() }));
+vi.mock("@/hooks/useWindowManager", () => ({ useWindowManager: { getState: () => ({ openWindow }) } }));
 vi.mock("@/components/desktop/ws9-builtins", () => ({ registerBuiltinSurface: vi.fn() }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gateway.test" }));
 
-afterEach(() => { vi.resetModules(); });
+afterEach(() => { openWindow.mockClear(); vi.resetModules(); });
 
 async function load() {
   const { useCommandStore } = await import("../../shell/src/stores/commands.js");
   const builtin = await import("../../shell/src/components/rabbits/rabbits-builtin.js");
   const ids = () => [...useCommandStore.getState().commands.keys()].filter((id) => id.includes("rabbit"));
-  return { builtin, ids };
+  return { builtin, ids, useCommandStore };
 }
 
 describe("Web Rabbits commands follow WS-2 client.flags (stub audit)", () => {
@@ -42,6 +43,19 @@ describe("Web Rabbits commands follow WS-2 client.flags (stub audit)", () => {
     const { builtin, ids } = await load();
     const stop = builtin.registerRabbitsShellCommand(flags);
     expect(ids()).toEqual([]);
+    stop();
+  });
+
+  it("routes the New rabbit palette action to conversational creation only after the user invokes it", async () => {
+    const flags = createClientFlags(async () => ({ studio_v2: true, studio_v2_rabbits: true }));
+    const { builtin, useCommandStore } = await load();
+    const openAgentCreation = vi.fn();
+    const stop = builtin.registerRabbitsShellCommand(flags, openAgentCreation);
+    await flags.refresh();
+    expect(openAgentCreation).not.toHaveBeenCalled();
+    useCommandStore.getState().commands.get("action:new-rabbit")!.execute();
+    expect(openAgentCreation).toHaveBeenCalledOnce();
+    expect(openWindow).not.toHaveBeenCalled();
     stop();
   });
 });

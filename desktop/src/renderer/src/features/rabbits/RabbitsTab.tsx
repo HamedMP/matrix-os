@@ -7,6 +7,7 @@ import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useTabs } from "../../stores/tabs";
+import { openDesktopRabbitCreation } from "./new-rabbit-chat";
 
 /** The signed-in session's computer as the Rabbits source; empty until signed in. */
 function useDesktopRabbitComputers(): RabbitComputerSource[] {
@@ -60,5 +61,6 @@ export default function RabbitsTab({ initialView = "gallery", navigationTarget, 
   // Keep the draft's pinned computer through a session refresh; the live API is replaced independently.
   return <RabbitsHome key={JSON.stringify([platformHost, ownerId])} studio computers={computers} initialView={initialView}
     {...(source ? { source } : {})} navigation={navigation}
+    onNewRabbit={openDesktopRabbitCreation}
     onOpenChat={client ? onOpenChat : undefined} navigationTarget={navigation === "none" ? null : navigationTarget} />;
 }

@@ -34,7 +34,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
         <div className="her-done__actions">
           <button type="button" className="her-button her-button--primary" onClick={onClose}>Start using Matrix</button>
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
-          {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Hatch your first rabbit</button> : null}
+          {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Create your first rabbit</button> : null}
           {nothing ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
         </div>
       </section>

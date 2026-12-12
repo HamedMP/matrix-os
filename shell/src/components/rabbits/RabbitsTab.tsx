@@ -5,6 +5,7 @@ import { RabbitsHome, createRabbitsClient, useRabbitsInventorySource, type Rabbi
 import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useChatContext } from "@/stores/chat-context";
+import { openWebRabbitCreation } from "./new-rabbit-chat";
 
 // The signed-in document owns this gateway route. Fleet inventory cannot select a different document's computer.
 function useShellRabbitComputers(): RabbitComputerSource[] {
@@ -42,6 +43,7 @@ export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigatio
     useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   } : undefined);
   return <RabbitsHome computers={computers} initialView={initialView} studio={studio} {...(source ? { source } : {})} navigation={navigation}
+    onNewRabbit={openWebRabbitCreation}
     navigationTarget={navigation === "none" ? null : navigationTarget}
     onOpenChat={openChat ? (computerId, chatId) => { if (computerId === SHELL_DOCUMENT_SLOT) openChat(chatId); } : undefined} />;
 }

@@ -91,7 +91,9 @@ describe("Rabbits computer ownership", () => {
 describe("Studio Rabbit navigation", () => {
   it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
     const client = hatchClient();
-    await renderHome(client);
+    const openAgentCreation = vi.fn();
+    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} onNewRabbit={openAgentCreation} />);
+    await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ });
     const sidebar = within(screen.getByRole("navigation", { name: "Rabbits" }));
     fireEvent.change(sidebar.getByRole("searchbox", { name: "Search rabbits" }), { target: { value: "PIXEL" } });
     expect(sidebar.getByRole("button", { name: "Pixel, Idle" })).toBeTruthy();
@@ -100,12 +102,27 @@ describe("Studio Rabbit navigation", () => {
     // The sidebar reads the catalog size once; opening Templates loads the catalog exactly once more.
     await waitFor(() => expect(client.templates).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
-    expect(await screen.findByRole("button", { name: "Start from scratch" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Create in Chat" })).toBeTruthy();
     expect(client.templates).toHaveBeenCalledTimes(2);
     expect(client.drafts.list).not.toHaveBeenCalled();
     fireEvent.click(sidebar.getByRole("button", { name: "New rabbit" }));
+    expect(openAgentCreation).toHaveBeenCalledExactlyOnceWith("main");
+    expect(client.drafts.list).not.toHaveBeenCalled();
+  });
+
+  it("reopens an explicit legacy draft by ID without starting a new Hatch", async () => {
+    const client = hatchClient();
+    const [draft] = await client.drafts.list();
+    client.drafts.list.mockClear();
+    const legacy = Object.assign(client, { drafts: { ...client.drafts, get: vi.fn(async () => draft), create: vi.fn() } });
+    await renderHome(legacy);
+    fireEvent.click(screen.getByRole("button", { name: "Templates", exact: true }));
+    expect(client.drafts.list).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume Hatch draft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume untitled blank rabbit" }));
     expect(await screen.findByLabelText("What is your rabbit for?")).toBeTruthy();
-    expect(client.drafts.list).toHaveBeenCalledOnce();
+    expect(legacy.drafts.get).toHaveBeenCalledExactlyOnceWith(draft!.draftId, expect.any(AbortSignal));
+    expect(legacy.drafts.create).not.toHaveBeenCalled();
   });
 
   it("uses the mounted rail only while active and follows the same profile selection through both layouts", async () => {

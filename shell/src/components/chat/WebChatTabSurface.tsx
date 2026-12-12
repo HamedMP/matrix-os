@@ -50,12 +50,13 @@ function chatAppProps(chat: ChatState): Omit<ChatAppProps, "active" | "visible" 
  * `studio_v2_chat` on, Studio's sidebar owns navigation, so the tab shows only the
  * conversation column and the Studio composer; off or still loading, it is today's Chat.
  */
-export function WebChatTabSurface({ chat, active, visible, computerLabel }: {
+export function WebChatTabSurface({ chat, active, visible, computerLabel, agentCreationWindowId }: {
   chat: ChatState;
   active: boolean;
   visible: boolean;
   /** The computer this tab runs on, for the composer's context row. */
   computerLabel?: string;
+  agentCreationWindowId?: string;
 }) {
   const studio = useWebStudioV2Chat() === true;
   const onSharedAppOpen = useCallback((target: CollaborativeAppDirectoryItem) => {
@@ -64,7 +65,7 @@ export function WebChatTabSurface({ chat, active, visible, computerLabel }: {
   // One element in both modes, so a flag that settles after mount never remounts the Chat and its draft.
   return (
     <div className="h-full overflow-hidden" data-slot={studio ? "shared-chat-surface" : undefined}>
-      <ChatApp {...chatAppProps(chat)} active={active} visible={visible} onOpenSharedApp={onSharedAppOpen}
+      <ChatApp {...chatAppProps(chat)} active={active} visible={visible} onOpenSharedApp={onSharedAppOpen} agentCreationWindowId={agentCreationWindowId}
         studioTab={studio ? { computerLabel, agent: supervisedToolHarnessName(chat.boundProviderDriverKind) } : undefined} />
     </div>
   );

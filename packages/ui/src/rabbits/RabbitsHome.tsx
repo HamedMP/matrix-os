@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
+import { HatchDraftRecovery } from "./hatch/HatchDraftRecovery.js";
 import { TemplateGallery } from "./templates/TemplateGallery.js";
 import { WarrenView } from "./warren/WarrenView.js";
 import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
@@ -31,7 +32,8 @@ function Toasts({ undo, error, onDismiss }: { undo: { label: string; run: () => 
 type HomeView =
   | { kind: "gallery" }
   | { kind: "templates"; computerId: string }
-  | { kind: "hatch"; computerId: string; templateId?: string }
+  | ({ kind: "hatch"; computerId: string } & ({ templateId?: string; draftId?: never } | { draftId: string; templateId?: never }))
+  | { kind: "hatch-recovery"; computerId: string }
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
   | { kind: "relationships" }
@@ -91,6 +93,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   switch (view.kind) {
     case "templates":
     case "hatch":
+    case "hatch-recovery":
       if (recordComputer?.id !== view.computerId) {
         return <div className="matrix-rabbits-stale" role="status">
           Switch back to the computer where you started this draft.
@@ -99,11 +102,16 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
       }
       if (view.kind === "templates") {
         return <TemplateGallery client={recordComputer.client} onClose={back}
-          onScratch={() => setView({ kind: "hatch", computerId: view.computerId })}
+          onCreateAgent={onNewRabbit} onResumeDraft={() => setView({ kind: "hatch-recovery", computerId: view.computerId })}
           onPick={(template) => setView({ kind: "hatch", computerId: view.computerId, templateId: template.templateId })} />;
       }
-      return <HatchFlow key={view.templateId ?? "scratch"} client={recordComputer.client}
-        {...(view.templateId ? { templateId: view.templateId } : {})} onCancel={back}
+      if (view.kind === "hatch-recovery") {
+        return <HatchDraftRecovery client={recordComputer.client}
+          onClose={() => setView({ kind: "templates", computerId: view.computerId })}
+          onResume={draftId => setView({ kind: "hatch", computerId: view.computerId, draftId })} />;
+      }
+      return <HatchFlow key={view.draftId ?? view.templateId ?? "scratch"} client={recordComputer.client}
+        {...(view.draftId ? { draftId: view.draftId } : { templateId: view.templateId })} onCancel={back}
         onHatched={({ rabbitId }) => { setView({ kind: "profile", computerId: view.computerId, rabbitId }); refresh(); }} />;
     case "relationships":
       if (!client) break;
@@ -142,8 +150,9 @@ interface RabbitsHomeProps {
   source?: RabbitsInventorySource;
   /** "none" embeds the views in a host that owns navigation: no Rabbits sidebar, inline or portaled. */
   navigation?: "sidebar" | "none";
-  /** "hatch" opens straight into New rabbit (the command and the New… menu). */
+  /** Restored legacy Hatch tabs still open their saved flow. */
   initialView?: "gallery" | "hatch";
+  onNewRabbit?: (computerId: string) => void;
   /** Opens the rabbit's chat on the computer that supplied its profile. */
   onOpenChat?: (computerId: string, chatId: string) => void;
   /** Mounted Studio sidebar target supplied to the active tab. Standalone views render the same sidebar inline. */
@@ -178,7 +187,7 @@ function useTemplateCount(client: RabbitComputerSource["client"] | undefined): n
   return count;
 }
 
-function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar", initialView = "gallery", onOpenChat, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
+function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar", initialView = "gallery", onOpenChat, onNewRabbit: openAgentCreation, navigationTarget, studio = false }: RabbitsHomeProps & { inventory: RabbitInventory }) {
   const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
@@ -190,7 +199,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
 
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
-  const onNewRabbit = recordComputer ? () => setView({ kind: "hatch", computerId: recordComputer.id }) : undefined;
+  const onNewRabbit = recordComputer && openAgentCreation ? () => openAgentCreation(recordComputer.id) : undefined;
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
   const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}

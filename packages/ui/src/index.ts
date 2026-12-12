@@ -266,7 +266,7 @@ export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";
 export { ChatAgentsEntry, ChatAgentsRailSection } from "./chat-agents/ChatAgentsEntry.js";
 export { ChatSidebarAddAction } from "./chat-agents/ChatSidebarAddAction.js";
-export { ChatAgentsContent } from "./chat-agents/ChatAgentsContent.js";
+export { ChatAgentsContent, type OwnerAgentCreationRequest } from "./chat-agents/ChatAgentsContent.js";
 export type { AgentSetupResource } from "./chat-agents/AgentSetupResources.js";
 export { BotRunMessageBody, BotUnassignedMessageBody } from "./chat-agents/bots/BotMessageBody.js";
 export { botSetupReview, type BotSetupReview } from "./chat-agents/bots/bot-setup-review.js";
