@@ -112,7 +112,7 @@ type ChatServiceRepository = Pick<ChatRepository,
   | "cancelQueuedTurn"
   | "reorderQueuedTurns"
   | "updateQueuedTurn"
-> & Partial<Pick<ChatRepository, "findTurnAdmission">>;
+> & Partial<Pick<ChatRepository, "findTurnAdmission" | "countArchived">>;
 
 function encodeCursor(value: CursorEnvelope): string {
   return CanonicalChatApiCursorSchema.parse(
@@ -194,6 +194,7 @@ export function createCanonicalChatService(
   return {
     navigation: createChatNavigationService({ navigation: options.navigation }),
     ...(options.navigation ? { navigationPage: (owner, input) => options.navigation!.page(owner, input) } : {}),
+    ...(repository.countArchived ? { archiveCount: repository.countArchived.bind(repository) } : {}),
     /** `server` carries gateway-only settings that no client request can supply. */
     async create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string; ticket?: unknown }): Promise<CanonicalChatRecord> {
       const request = CanonicalCreateChatRequestSchema.parse(input);
