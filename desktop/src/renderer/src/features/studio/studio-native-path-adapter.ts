@@ -1,4 +1,5 @@
-import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
+import { isStudioBuiltinPath, STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
+import { BRAIN_BUILTIN_PATH } from "@matrix-os/ui/brain-studio";
 import { resolveTabSurface, tabSurfaces } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { useTabs, type Tab } from "../../stores/tabs";
@@ -15,7 +16,10 @@ export const studioNativeTabPathAdapter = {
   },
   open(path: string): boolean {
     if (!isStudioBuiltinPath(path)) return false;
-    const computerId = `computer:${useConnection.getState().runtimeSlot ?? "primary"}`;
+    // Brain's tab follows the verified selection, just like the rail and capture commands.
+    const computerId = path === BRAIN_BUILTIN_PATH
+      ? STUDIO_LOCAL_COMPUTER_ID
+      : `computer:${useConnection.getState().runtimeSlot ?? "primary"}`;
     const ref = { kind: "builtin" as const, computerId, path };
     const surface = resolveTabSurface(ref, tabSurfaces.list());
     if (!surface) return false;

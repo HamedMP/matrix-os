@@ -9,6 +9,8 @@ import { registerBrainStudio as registerElectron } from "../../../desktop/src/re
 import { createApiClient } from "../../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../../desktop/src/renderer/src/stores/connection";
 import { useTabs } from "../../../desktop/src/renderer/src/stores/tabs";
+import { openNativeTabFromOsViewPath, registerNativeTabPathAdapter } from "../../../desktop/src/renderer/src/features/desktop-shell/native-os-view-persistence";
+import { studioNativeTabPathAdapter } from "../../../desktop/src/renderer/src/features/studio/studio-native-path-adapter";
 import { useWindowManager } from "../../../shell/src/hooks/useWindowManager";
 import { WebBrainComputerContext } from "../../../shell/src/components/brain/web-brain-computer-context";
 import { createBrainHarness, OWNER, type BrainHarness } from "../../gateway/brain/brain-test-support.js";
@@ -170,7 +172,7 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
   });
   const Surface = tabSurfaces.get("builtin:__brain__")!.component;
   const draft = "# Unsaved laptop edit\n\nKeep this text.";
-  const tabRef = { kind: "builtin", computerId: "local", path: "__brain__" } as const;
+  const unregisterRestore = registerNativeTabPathAdapter(studioNativeTabPathAdapter);
   const reopenBrain = () => studioCommands.get("brain.open")!.run();
   const previousTabs = useTabs.getState();
   const previousConnection = useConnection.getState();
@@ -195,11 +197,13 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
     on: () => () => undefined,
   };
   function ElectronBrainTab() {
-    const active = useTabs((state) => state.activeTabId);
-    return active ? <Surface active tabId={active} tabRef={tabRef} /> : null;
+    const active = useTabs((state) => state.tabs.find((tab) => tab.id === state.activeTabId));
+    return active?.studioRef ? <Surface key={active.id} active tabId={active.id} tabRef={active.studioRef} /> : null;
   }
   try {
-    reopenBrain();
+    useConnection.setState({ runtimeSlot: slot });
+    expect(openNativeTabFromOsViewPath("__brain__")).toBe(true);
+    const restoredTabId = useTabs.getState().activeTabId;
     render(<ComputerBindingContext.Provider value={store}>
       <Suspense fallback={<div>Loading Brain</div>}><ElectronBrainTab /></Suspense>
     </ComputerBindingContext.Provider>);
@@ -216,8 +220,11 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
     }
     act(() => { studioCommands.get("brain.capture")!.run(); });
     expect(useTabs.getState().tabs).toHaveLength(1);
+    expect(useTabs.getState().activeTabId).toBe(restoredTabId);
     const capture = within(await screen.findByRole("dialog", { name: "Capture to Brain" })).getByRole("textbox", { name: "Capture text" });
     fireEvent.keyDown(capture, { key: "Escape" });
+    act(reopenBrain);
+    expect(useTabs.getState().activeTabId).toBe(restoredTabId);
     expect(screen.getByRole("textbox", { name: "Note text" })).toHaveProperty("value", draft);
 
     await act(async () => { await useConnection.getState().selectRuntime(primary.runtimeSlot); });
@@ -239,6 +246,7 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
   } finally {
     await act(async () => { laptop.abort(); other.abort(); restored.abort(); cleanup(); });
     unregister();
+    unregisterRestore();
     window.operator = previousOperator;
     useTabs.setState(previousTabs);
     useConnection.setState(previousConnection);
