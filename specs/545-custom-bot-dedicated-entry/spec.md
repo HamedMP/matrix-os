@@ -19,7 +19,7 @@ Web Canvas, Web Desktop, Web Mobile and Electron Desktop use the shared Chat pro
 | Owner has allowed one request | Type, then replace the draft, switch client, Chat, permission mode or Agent revision | Typing keeps the decision. A scope change discards it even on return. | Shared mention controls, Web and Electron composers |
 | Custom Bot is allowed once | Send successfully | Only that request receives Full access. The next request needs another choice. | Web Agent rail and Electron Bot Chat |
 
-When Web keeps an unconfirmed, elevated send in the separate retry row, ask for fresh consent before replaying that exact request ID. Declining or revoking blocks the retry. Dismissing or completing it cannot transfer consent to the typed draft.
+When Web keeps an unconfirmed, elevated send in the separate retry row, ask for fresh consent before each replay of that exact request ID. Each attempt consumes consent even if it fails or remains unconfirmed. Declining or revoking blocks the retry. Dismissing or completing it cannot transfer consent to the typed draft.
 
 Keep all decision logic in the shared permission hook and prompt. The host workspaces supply client identity and clear the choice at their existing send and queue acceptance points. No endpoint or permission storage changes are required. Reverting the shared control and host wiring together restores the checkbox.
 

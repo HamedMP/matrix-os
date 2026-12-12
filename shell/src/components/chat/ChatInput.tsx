@@ -186,6 +186,7 @@ export function ChatInput({
     setError(null);
     try {
       const files = failedSend.files.length ? await encodeChatAttachments(failedSend.files) : undefined;
+      if (permission.retry) permission.reset();
       const accepted = await onSubmit(failedSend.prompt, files, {
         ...failedSend.options,
         retrySubmission: failedSend.submission,

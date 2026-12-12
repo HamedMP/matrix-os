@@ -52,14 +52,17 @@ it.each(["Web Canvas","Web Desktop","Web Mobile"])("%s keeps a custom Bot execut
  expect(document.querySelector('[data-slot="chat-session-header"]')).toBeNull();
 });
 
-it("requires renewed consent to retry an unconfirmed elevated Bot request and clears it after retry", async () => {
+it.each(["returns false", "throws"])("requires renewed consent for each elevated Bot retry when replay %s", async outcome => {
   const submit = vi.fn(async (_text: string, _files: unknown, options?: ChatSubmitOptions) => {
     options?.onShown?.();
     options?.onAdmissionUnconfirmed?.();
     return false;
   });
-  render(<ChatApp messages={[]} sessionId="chat_custom" busy={false} connected conversations={[]}
-    onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={submit} agentClient={customBotClient() as never} />);
+  const props = {
+    messages: [], sessionId: "chat_custom", busy: false, connected: true, conversations: [],
+    onNewChat: vi.fn(), onSwitchConversation: vi.fn(), onSubmit: submit, agentClient: customBotClient() as never,
+  };
+  const view = render(<ChatApp {...props} />);
   const allow = await screen.findByRole("button", { name: "Allow once" });
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "Check my files" } });
   fireEvent.click(allow);
@@ -71,13 +74,33 @@ it("requires renewed consent to retry an unconfirmed elevated Bot request and cl
   fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
   expect(retry).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-  submit.mockResolvedValueOnce(true);
+  if (outcome === "throws") submit.mockRejectedValueOnce(new Error("Unconfirmed"));
   fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss retry" })).toHaveProperty("disabled", false));
+  expect(retry).toHaveProperty("disabled", true);
+  fireEvent.click(retry);
+  expect(submit).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  expect(retry).toHaveProperty("disabled", false);
+  view.rerender(<ChatApp {...props} sessionId="chat_other" />);
+  expect(screen.queryByRole("button", { name: "Retry message" })).toBeNull();
+  view.rerender(<ChatApp {...props} />);
+  const restoredRetry = await screen.findByRole("button", { name: "Retry message" });
+  expect(restoredRetry).toHaveProperty("disabled", true);
+  fireEvent.click(restoredRetry);
+  expect(submit).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once" }));
+  submit.mockResolvedValueOnce(true);
+  fireEvent.click(restoredRetry);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry message" })).toBeNull());
-  expect(submit.mock.calls[1]?.[2]).toMatchObject({
-    clientRequestId: submit.mock.calls[0]![2]?.clientRequestId,
-    permissionMode: "full_access",
-  });
+  expect(submit).toHaveBeenCalledTimes(3);
+  const requestId = submit.mock.calls[0]![2]?.clientRequestId;
+  expect(requestId).toBeTruthy();
+  for (const [, , options] of submit.mock.calls) {
+    expect(options).toMatchObject({ clientRequestId: requestId, permissionMode: "full_access" });
+  }
   fireEvent.change(screen.getByRole("textbox", { name: "Message chat" }), { target: { value: "New request" } });
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
 });
