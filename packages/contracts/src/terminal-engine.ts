@@ -23,6 +23,11 @@ export const HerdrCoreStatusSchema = z.discriminatedUnion("ready", [
     version: HerdrVersionSchema,
     /** Who started the core: Matrix's own unit, or the owner (self-host, E6). */
     managed: z.boolean(),
+    /**
+     * Saved tabs the runtime found with no terminal and no exit record since it
+     * started: holders a restarted core did not adopt. Absent when there are none.
+     */
+    lostTerminals: z.number().int().min(1).max(1_000_000).optional(),
   }).strict(),
   z.object({
     ready: z.literal(false),
