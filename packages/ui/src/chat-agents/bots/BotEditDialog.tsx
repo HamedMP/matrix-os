@@ -8,6 +8,7 @@ import { deriveCanonicalProviderChoices } from '../../canonical-provider-choice.
 import { AgentEditor, type AgentDraft } from '../AgentEditor.js';
 import { AgentAvatar } from '../AgentAvatar.js';
 import { chatAgentSurfaceStyle } from '../theme.js';
+import { agentRecipePatch, editableAgentRecipe } from '../recipe-edit.js';
 import type { ChatAgentClient } from '../client.js';
 
 export function BotEditDialog({ agent, client, catalog, catalogLoading, authority, onClose, onSaved }: {
@@ -17,16 +18,26 @@ export function BotEditDialog({ agent, client, catalog, catalogLoading, authorit
   const owner = useRef({ client, agentId: agent.id, mounted: true });
   owner.current.client = client; owner.current.agentId = agent.id;
   useEffect(() => { const scope = owner.current; scope.mounted = true; return () => { scope.mounted = false; }; }, []);
-  const [draft, setDraft] = useState<AgentDraft>({ name: agent.name, description: agent.description, instructions: agent.instructions, selection: agent.selection, requestId:'edit', recipe: agent.recipe });
+  // The parent refreshes its library while this dialog is open. Keep the
+  // original snapshot so a concurrent edit still triggers a revision conflict.
+  const [base] = useState(() => ({ client, agent }));
+  const [draft, setDraft] = useState<AgentDraft>(() => ({
+    name: agent.name, description: agent.description, instructions: agent.instructions, selection: agent.selection,
+    requestId: 'edit', recipe: editableAgentRecipe(agent),
+  }));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const save = async () => {
-    if (pending || (catalogLoading && JSON.stringify(draft.selection) !== JSON.stringify(agent.selection))) return;
+    if (pending || client !== base.client || agent.id !== base.agent.id) return;
+    const selectionChanged = JSON.stringify(draft.selection) !== JSON.stringify(base.agent.selection);
+    if (catalogLoading && selectionChanged) return;
     const isCurrent = () => owner.current.mounted && owner.current.client === client && owner.current.agentId === agent.id;
     setPending(true); setError('');
     try {
       const updated = await client.update(agent.id, { name: draft.name.trim(), description:draft.description, instructions:draft.instructions,
-        ...(draft.selection && JSON.stringify(draft.selection) !== JSON.stringify(agent.selection) ? { selection:draft.selection } : {}), baseRevision:agent.revision });
+        ...(draft.selection && selectionChanged ? { selection: draft.selection } : {}),
+        ...agentRecipePatch(base.agent, draft.recipe), baseRevision: base.agent.revision,
+      });
       if (isCurrent()) { onSaved(updated); onClose(); }
     } catch (failure: unknown) {
       console.warn('[bots] Edit unavailable:', failure instanceof Error ? failure.name : 'UnknownError');
@@ -35,7 +46,7 @@ export function BotEditDialog({ agent, client, catalog, catalogLoading, authorit
   };
   return <Dialog open aria-label='Edit bot' className='matrix-agent-edit-dialog' onClose={()=>{ if(!pending) onClose(); }} style={{...chatAgentSurfaceStyle, width:'min(92vw,460px)', maxHeight:'85vh', overflowY:'auto'}}>
     <header className='flex items-center gap-3'><AgentAvatar id={agent.id} name={agent.name} size='small'/><div className='min-w-0 flex-1'><h2 className='text-base font-semibold'>Edit bot</h2><p className='text-xs'>{agent.name}</p></div><button type='button' aria-label='Close bot editor' className='matrix-chat-agent-button rounded-lg px-2 py-1 text-sm' disabled={pending} onClick={onClose}>×</button></header>
-    {!agent.recipeRef ? <CustomBotEditor agent={agent} draft={draft} pending={pending} catalog={catalog} catalogLoading={catalogLoading} change={value=>setDraft(current=>({...current,...value}))} onSave={save} onCancel={onClose}/> : <AgentEditor botClient={client.bots} draft={draft} editing={agent} pending={pending} models={catalog ? deriveCanonicalProviderChoices(catalog):[]} catalog={catalog} catalogLoading={catalogLoading} recipeCatalog={null} connections={[]} recipeLoading={false} recipeError='' connectionError='' change={value=>setDraft(current=>({...current,...value}))} onSave={save} onArchive={async()=>{}} onBack={onClose} onRetryRecipe={()=>{}} allowArchive={false} cancelLabel='Cancel' apps={<BotEditorApps agentId={agent.id} client={client} authority={authority}/>}/>}
+    {!base.agent.recipeRef ? <CustomBotEditor agent={base.agent} draft={draft} pending={pending} catalog={catalog} catalogLoading={catalogLoading} change={value=>setDraft(current=>({...current,...value}))} onSave={save} onCancel={onClose}/> : <AgentEditor botClient={client.bots} draft={draft} editing={base.agent} pending={pending} models={catalog ? deriveCanonicalProviderChoices(catalog):[]} catalog={catalog} catalogLoading={catalogLoading} recipeCatalog={null} connections={[]} recipeLoading={false} recipeError='' connectionError='' change={value=>setDraft(current=>({...current,...value}))} onSave={save} onArchive={async()=>{}} onBack={onClose} onRetryRecipe={()=>{}} allowArchive={false} cancelLabel='Cancel' apps={<BotEditorApps agentId={agent.id} client={client} authority={authority}/>}/>}
     {agent.recipeRef && client.bots ? <section className="mt-4 grid gap-2"><p className="text-xs">Task executor changes are saved immediately.</p><BotTaskExecutorControl client={client.bots} agentId={agent.id} pending={pending} /></section> : null}
     {error ? <p role='alert' className='mt-3 text-xs'>{error}</p>:null}
   </Dialog>;
