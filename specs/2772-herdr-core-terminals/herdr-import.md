@@ -71,3 +71,20 @@ A terminal can't move between herdr-core sessions, so import adopts it in place.
 - `MATRIX_HERDR_IMPORT_SESSIONS` (comma list), when set, limits the list, watch-only attach and adopt to those owner sessions.
 - A shared or QA machine runs as the developer's own Unix user. Without it, the import would offer the developer's live Herdr sessions, and an adopt could label them.
 - QA qualification sets it to a disposable session (`qa-import`). Unset means every owner session, which is Hamed's decision for real computers.
+
+## Engineer preview native attach
+
+Electron Studio can keep an owner-selected external Herdr pane as a tab. Its
+reference binds the installation profile, source session, core ID, bare pane
+address, and the original `created_ms`. Studio main authorizes the sender,
+resolves the source through native discovery, and verifies the live birth on
+one direct connection to the pinned core before attaching. The view and its
+bounded output replay use the existing terminal transport. Detach releases the
+viewer. Reopen starts a fresh verification, and connection loss retires the
+viewer. No program launch, label write, or terminal End is part of adoption.
+
+The disposable product proof exercises an original process plus output recorded
+before adoption, fresh output and focus after reopen, and rejection of a
+replacement birth. Saved SSH requires the same birth proof on the actual
+remote line and a guarantee that a replaced line retires the viewer before any
+automatic replay. The existing saved SSH read authority supplies route evidence.

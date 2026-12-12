@@ -98,6 +98,8 @@ export interface HcSessionSink {
 }
 
 interface Attachment {
+  owned: boolean;
+  ownedCore?: HcConnection;
   stream: HcStream | null;
   /**
    * One entry per output event sent to the window and not yet acknowledged:
@@ -131,6 +133,7 @@ export function createHcSessions(options: {
     if (!attachment) return null;
     attachments.delete(attachId);
     slots.release(attachId);
+    attachment.ownedCore?.close();
     return attachment;
   }
 
@@ -207,21 +210,31 @@ export function createHcSessions(options: {
      * `stream.history`: scrollback lines the core replays first (2,000 when omitted).
      * `stream.observe`: watch only; the core never takes this viewer's typing or size.
      * `stream.onReserved`: bind the output sink before the core can reply or send bytes.
+     * `stream.openOwnedConnection`: verify and transfer an isolated connection
+     * for this viewer, which closes with the attachment and never redials.
      */
     async attach(id: string, size: { cols: number; rows: number }, stream: {
       history?: number; observe?: boolean; onReserved?: (attachId: number) => void;
+      openOwnedConnection?: () => Promise<HcConnection>;
     } = {}): Promise<number> {
       const startedIn = releaseEpoch;
-      const core = await options.ensure();
+      const defaultCore = stream.openOwnedConnection ? undefined : await options.ensure();
       if (releaseEpoch !== startedIn) throw new Error("terminal attachment ended");
       const attachId = slots.acquire();
       if (attachId === null) throw new Error("too many terminal attachments");
       const decoder = new TextDecoder("utf-8");
       // Registered before the core answers: output and even the end of the
       // terminal can arrive in the same read as the answer.
-      const attachment: Attachment = { stream: null, unacknowledged: [] };
+      const attachment: Attachment = { owned: !!stream.openOwnedConnection, stream: null, unacknowledged: [] };
       attachments.set(attachId, attachment);
       try {
+        const core = defaultCore ?? await stream.openOwnedConnection?.();
+        if (!core) throw new Error("terminal connection unavailable");
+        if (attachment.owned) attachment.ownedCore = core;
+        if (attachments.get(attachId) !== attachment) {
+          attachment.ownedCore?.close();
+          throw new Error("terminal attachment ended");
+        }
         stream.onReserved?.(attachId);
         attachment.stream = await core.attach({
           terminal: id, ...size,
@@ -304,14 +317,14 @@ export function createHcSessions(options: {
       for (const attachId of [...attachments.keys()]) release(attachId);
     },
 
-    /** The connection is gone: every attachment has ended, and the window is told. */
+    /** The default connection is gone. Owned viewer connections end independently. */
     connectionLost(): void {
-      for (const attachId of [...attachments.keys()]) {
-        if (forget(attachId)) sink.closed(attachId);
+      for (const [attachId, attachment] of attachments) {
+        if (!attachment.owned && forget(attachId)) sink.closed(attachId);
       }
     },
 
-    /** The host is shutting down: forget every attachment; the caller closes the connection. */
+    /** The host is shutting down: close owned connections and forget default viewers. */
     drop(): void {
       releaseEpoch += 1;
       for (const attachId of [...attachments.keys()]) forget(attachId);

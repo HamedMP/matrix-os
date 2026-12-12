@@ -3,11 +3,13 @@ import { z } from "zod/v4";
 import { registerLocalTerminalIpc } from "@desktop/main/local-terminals/ipc";
 import type { LocalTerminalHost, LocalTerminalHostStatus } from "@desktop/main/local-terminals/host";
 import { LOCAL_TERMINAL_INVOKE_CHANNELS } from "@desktop/shared/local-terminals";
-import { HcCallError } from "@desktop/main/local-terminals/hc-client";
+import { windowMayInvoke } from "@desktop/shared/terminal-window";
+import { HcCallError, type HcConnection } from "@desktop/main/local-terminals/hc-client";
 
-function setup(authorized = true) {
+function setup(authorized = true, openStudioHerdrConnection?: () => Promise<HcConnection>) {
   let status: LocalTerminalHostStatus = "ready";
   const sender = { postMessage: vi.fn() };
+  const standalone = { postMessage: vi.fn() };
   const host = {
     status: () => status,
     list: vi.fn(async () => [{ id: "t1", title: "zsh", status: null }]),
@@ -16,7 +18,7 @@ function setup(authorized = true) {
     endFocused: vi.fn(async (_id: string, _proof: unknown, canDispatch: () => boolean) => canDispatch()),
     rename: vi.fn(async () => undefined),
     put: vi.fn(async () => "/tmp/hc/t1/shot.png"),
-    attach: vi.fn(async (_id: string, _size: { cols: number; rows: number }, options?: { onReserved?: (attachId: number) => void }) => {
+    attach: vi.fn(async (_id: string, _size: { cols: number; rows: number }, options?: { onReserved?: (attachId: number) => void; openOwnedConnection?: () => Promise<HcConnection> }) => {
       options?.onReserved?.(5);
       return 5;
     }),
@@ -43,11 +45,12 @@ function setup(authorized = true) {
     agents: vi.fn(async (): Promise<unknown> => ({ claude: true, codex: true, opencode: true, pi: false })),
   };
   const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
-  const authorize = vi.fn(() => authorized);
-  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn(), releaseFor: vi.fn(() => []) };
-  const releaseWindow = registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, host as unknown as LocalTerminalHost, authorize, streams);
+  const authorize = vi.fn((event: unknown, channel: string) => authorized &&
+    windowMayInvoke((event as { sender?: unknown }).sender === standalone ? "terminal" : "main", channel));
+  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn(), releaseFor: vi.fn(() => []), isOwnedByAnother: vi.fn(() => false) };
+  const releaseWindow = registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, host as unknown as LocalTerminalHost, authorize, streams, openStudioHerdrConnection);
   const invoke = (channel: string, payload: unknown) => Promise.resolve(handlers.get(channel)!({ sender }, payload));
-  return { host, handlers, authorize, invoke, sender, streams, releaseWindow, setStatus: (next: LocalTerminalHostStatus) => { status = next; } };
+  return { host, handlers, authorize, invoke, sender, standalone, streams, releaseWindow, setStatus: (next: LocalTerminalHostStatus) => { status = next; } };
 }
 
 describe("local terminal IPC", () => {
@@ -131,6 +134,52 @@ describe("local terminal IPC", () => {
     const reply = await handlers.get("local-terminal:attach")!({ sender: mainWindow }, { id: "t1", cols: 80, rows: 24 });
     expect(reply).toEqual({ ok: true, attachId: 5 });
     expect(streams.open).toHaveBeenCalledWith(5, mainWindow);
+  });
+
+  it("allows only Studio to request a scoped Herdr pane and guards a retired window", async () => {
+    const open = vi.fn(async () => ({}) as HcConnection);
+    const { host, handlers, invoke, streams, sender, standalone, releaseWindow } = setup(true, open);
+    const request = {
+      ref: { profileId: "8d6448d3-e8d6-4b9e-8e88-148104ff45bd", session: "default",
+        coreId: "67b2ae55", address: "t5", createdAtMs: 1800 },
+      cols: 80, rows: 24,
+    };
+    const handler = handlers.get("studio:herdr-attach")!;
+    await expect(handler({ sender: standalone }, request)).rejects.toThrow("invalid request");
+    await expect(invoke("studio:herdr-attach", { ...request, ref: { ...request.ref, address: "ci/t5" } }))
+      .rejects.toThrow("invalid request");
+    expect(host.attach).not.toHaveBeenCalled();
+
+    host.attach.mockImplementationOnce(async (_id, _size, options) => {
+      await options?.openOwnedConnection?.();
+      options?.onReserved?.(5);
+      return 5;
+    });
+    expect(await invoke("studio:herdr-attach", request)).toEqual({ ok: true, attachId: 5 });
+    expect(open).toHaveBeenCalledWith(request.ref);
+    expect(streams.open).toHaveBeenCalledWith(5, sender);
+
+    streams.open.mockClear();
+    host.attach.mockImplementationOnce(async (_id, _size, options) => {
+      await options?.openOwnedConnection?.();
+      releaseWindow(sender);
+      options?.onReserved?.(6);
+      return 6;
+    });
+    expect(await invoke("studio:herdr-attach", request)).toEqual({ ok: false });
+    expect(streams.open).not.toHaveBeenCalled();
+  });
+
+  it("does not resize or detach a pane through a different window", async () => {
+    const { host, handlers, streams, standalone } = setup();
+    streams.isOwnedByAnother.mockReturnValue(true);
+    await expect(handlers.get("local-terminal:resize")!({ sender: standalone }, { attachId: 5, cols: 80, rows: 24 }))
+      .resolves.toEqual({ ok: false });
+    await expect(handlers.get("local-terminal:detach")!({ sender: standalone }, { attachId: 5 }))
+      .resolves.toEqual({ ok: false });
+    expect(host.resize).not.toHaveBeenCalled();
+    expect(host.detach).not.toHaveBeenCalled();
+    expect(streams.release).not.toHaveBeenCalled();
   });
 
   it("releases an attachment whose requester closes before the core replies", async () => {

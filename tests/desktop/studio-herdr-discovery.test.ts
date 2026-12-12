@@ -3,7 +3,9 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createStudioHerdrDiscovery, createStudioHerdrLaunchReader, registerStudioHerdrDiscoveryIpc } from "@desktop/main/local-terminals/studio-herdr-discovery";
+import { createStudioHerdrAttachmentConnection, createStudioHerdrDiscovery, createStudioHerdrLaunchReader, registerStudioHerdrDiscoveryIpc } from "@desktop/main/local-terminals/studio-herdr-discovery";
+import { createHcSessions } from "@matrix-os/herdr-core-client/sessions";
+import { HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { windowMayInvoke } from "@desktop/shared/terminal-window";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 
@@ -237,6 +239,75 @@ it("applies the external source exclusions to overrides and still accepts a cust
     expect(opened).toEqual([custom]);
   } finally {
     await Promise.all(servers.map(server => new Promise<void>((done) => server.close(() => done()))));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("pins a Studio attachment to the exact local profile, core and birth", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-attach-"));
+  const path = join(root, "personal.sock");
+  const server = await socketAt(path);
+  const profileId = "8d6448d3-e8d6-4b9e-8e88-148104ff45bd";
+  const ref = { profileId, session: "personal", coreId: "67b2ae55", address: "t7", createdAtMs: 123 };
+  let observedCore = ref.coreId;
+  let observedBirth = ref.createdAtMs;
+  const connections: ReturnType<typeof fakeCore>[] = [];
+  try {
+    const open = createStudioHerdrAttachmentConnection({
+      home: root, uid, profileId: async () => profileId, env: { HC_SOCKET: path, HC_SESSION: ref.session },
+      openSocket(openedPath) {
+        expect(openedPath).toBe(path);
+        const remote = fakeCore();
+        connections.push(remote);
+        remote.onCall(({ id, method }) => remote.reply(id, { result: method === "server.status"
+          ? { core: { id: observedCore } }
+          : method === "terminal.get"
+            ? { address: ref.address, state: "live", created_ms: observedBirth }
+            : { channel: 4 } }));
+        return remote.socket;
+      },
+    });
+    await expect(open({ ...ref, profileId: "0cd28d09-4d79-43aa-86d8-28934d2976cd" })).rejects.toThrow();
+    await expect(open({ ...ref, address: "ci/t7" })).rejects.toThrow();
+    expect(connections).toHaveLength(0);
+
+    const closed: number[] = [];
+    const output: string[] = [];
+    const panes = createHcSessions({ ensure: async () => { throw new Error("private Matrix core must not be used"); } }, {
+      output: (_id, data) => output.push(data), closed: (id) => closed.push(id),
+    });
+    const attach = () => panes.attach(ref.address, { cols: 80, rows: 24 }, { openOwnedConnection: () => open(ref) });
+    const first = await attach();
+    expect(connections[0]?.sent.calls.map(({ method, params }) => [method, params])).toEqual([
+      ["server.status", {}], ["terminal.get", { terminal: ref.address }],
+      ["terminal.attach", { terminal: ref.address, cols: 80, rows: 24, history: 2_000 }],
+    ]);
+    connections[0]?.stream(4, HC_FRAME.DATA, Buffer.from("retained replay"));
+    expect(output).toEqual(["retained replay"]);
+    panes.connectionLost();
+    expect(panes.input(first, "still connected", false)).toBe(true);
+    panes.detach(first);
+    expect(connections[0]?.socket.destroyed).toBe(true);
+
+    const reopened = await attach();
+    expect(reopened).not.toBe(first);
+    connections[1]?.stream(4, HC_FRAME.DATA, Buffer.from("fresh after reopen"));
+    expect(output).toEqual(["retained replay", "fresh after reopen"]);
+    connections[1]?.socket.emit("close");
+    expect(closed).toEqual([reopened]);
+
+    observedBirth += 1;
+    await expect(attach()).rejects.toThrow();
+    expect(connections[2]?.sent.calls.map(({ method }) => method)).toEqual(["server.status", "terminal.get"]);
+    expect(connections[2]?.socket.destroyed).toBe(true);
+
+    observedCore = "96f7ae01";
+    await expect(attach()).rejects.toThrow();
+    expect(connections[3]?.sent.calls.map(({ method }) => method)).toEqual(["server.status"]);
+    expect(connections[3]?.socket.destroyed).toBe(true);
+    expect(panes.attached()).toBe(0);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });
   }
 });
