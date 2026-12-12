@@ -16,7 +16,7 @@ export function resolveWithinHome(
   return null;
 }
 
-const DENIED_FILE_API_PREFIXES = ["data/browser-profiles", "data/app-gallery-staging",
+export const DENIED_FILE_API_PREFIXES = ["data/browser-profiles", "data/app-gallery-staging",
   // Notification config has an owner/revision boundary; generic files must not bypass it.
   "system/notifications.json", "system/coding-agents/notification-preferences"];
 
