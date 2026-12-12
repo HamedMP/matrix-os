@@ -358,6 +358,9 @@ describe("Web Studio", () => {
         }
         if (outcome === "replaced after open") {
           act(() => { useWindowManager.getState().openWindow("Notes", "__notes__", 0); });
+          act(() => { useWindowManager.getState().restoreAndFocusWindow(opened!.id); });
+          expect(await screen.findByRole("tabpanel", { name: "Overview", exact: true })).toBeVisible();
+          act(() => { useWindowManager.getState().openWindow("Notes", "__notes__", 0); });
           mainMachine = "replacement-machine";
           act(() => { useWindowManager.getState().restoreAndFocusWindow(opened!.id); });
           expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
