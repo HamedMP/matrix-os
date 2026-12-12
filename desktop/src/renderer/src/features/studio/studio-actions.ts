@@ -10,6 +10,7 @@ interface StudioTabsView {
   hidden: string[];
   mounted: boolean;
   setMounted(mounted: boolean): void;
+  newTerminal?: () => void;
   hide(id: string): void;
   show(id: string): void;
 }
@@ -83,6 +84,8 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     return true;
   }
   if (id === "tabs.new") {
+    const newTerminal = useStudioTabsView.getState().newTerminal;
+    if (newTerminal) { newTerminal(); return true; }
     useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
     const active = useTabs.getState().activeTabId;
     if (active) activateStudioTab(active);
