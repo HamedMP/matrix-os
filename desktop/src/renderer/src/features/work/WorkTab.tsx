@@ -36,7 +36,8 @@ import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
 import ChatTab from "../chat/ChatTab";
 import { WorkChatTitle } from "./WorkChatTitle";
-import { openAgentResourceSettings } from "../settings/open-provider-settings";
+import { openAgentResourceSettings, openProviderSettings } from "../settings/open-provider-settings";
+import { useDesktopNewRabbitRequest } from "../studio/new-rabbit";
 import { ProjectLanding } from "../project/ProjectLanding";
 import ProjectChatsView from "../project/ProjectChatsView";
 import ProjectsIndex from "../project/ProjectsIndex";
@@ -464,6 +465,12 @@ function WorkTabContent({
     if (!accepted) return;
     navigateToGlobalDraft();
   }, [hostedRuntime, navigateToGlobalDraft, requestAgentDraft]);
+  const newRabbit = useDesktopNewRabbitRequest(tabId, client?.agents,
+    active && presentationVisible && signedIn && route === "chat" && !sharedScopeId, {
+      onOpened: () => { archiveNavigation?.close(); showChat(layout === "narrow"); },
+      onSetup: openProviderSettings,
+      onStartChat: openAgentDraft,
+    });
   const openGlobalDraft = useCallback(() => openAgentDraft("", []), [openAgentDraft]);
   const openCreateProject = useCallback(() => useUi.getState().openCreateProject(), []);
   const selectProject = useCallback((project: Project) => {
@@ -872,7 +879,7 @@ function WorkTabContent({
           <BotHeaderBindingContext.Provider value={sharedScopeId ? null : reportContentBinding}>
           <BotHeaderContext.Provider value={!agentsOpen && headerAgentId ? botHeaderContainer : null}>
           <ChatAgentsContent onOpenResourceSettings={openAgentResourceSettings} hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
-            onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog}>
+            onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog} agentCreation={newRabbit}>
             <WorkArchiveOutlet client={client} projects={projects}>{content}{draftInspector}</WorkArchiveOutlet>
           </ChatAgentsContent>
           </BotHeaderContext.Provider>

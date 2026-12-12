@@ -517,6 +517,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
         <div className="h-full overflow-hidden">
           {chatState && (
             <ChatApp
+                agentCreationWindowId={win.id}
                 collaborationView={chatState.collaborationView}
                 onOpenSharedChat={chatState.openSharedChat}
                 onOpenSharedProject={chatState.openSharedProject}

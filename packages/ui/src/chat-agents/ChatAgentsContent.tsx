@@ -4,15 +4,23 @@ import { ScheduleCenter } from "./bots/ScheduleCenter.js";
 import { ChatAgentsPanel } from "./ChatAgentsEntry.js";
 import type { AgentSetupResource } from "./AgentSetupResources.js";
 import { useChatAgentsNavigation } from "./ChatAgentsNavigation.js";
-import type { ChatAgentClient } from "./client.js";
+import type { ChatAgentClient, StartAgentChat } from "./client.js";
 import type { AgentProviderCatalogSource } from "./use-agent-provider-catalog.js";
 
-export function ChatAgentsContent({ onOpenResourceSettings, resourceSettingsOpen, client, scopeKey, onOpenBotChat, hostedChrome = false, providerCatalog, headerLeading, children }: {
+/** An explicit renderer action, released only when the target owner Chat can show it. */
+export interface OwnerAgentCreationRequest {
+  consume(): boolean;
+  onSetup?: () => void;
+  onStartChat?: StartAgentChat;
+}
+
+export function ChatAgentsContent({ onOpenResourceSettings, resourceSettingsOpen, client, scopeKey, onOpenBotChat, hostedChrome = false, providerCatalog, headerLeading, agentCreation, children }: {
   onOpenResourceSettings?: (resource: AgentSetupResource) => void; hostedChrome?: boolean; client?: ChatAgentClient; scopeKey: string; onOpenBotChat?: (chatId: string) => void;
   providerCatalog?: AgentProviderCatalogSource;
   resourceSettingsOpen?: boolean;
   /** Host controls before the Agents title, such as Web's Chat sidebar toggle. */
   headerLeading?: ReactNode;
+  agentCreation?: OwnerAgentCreationRequest;
   children: ReactNode;
 }) {
   const navigation = useChatAgentsNavigation();
@@ -28,6 +36,13 @@ export function ChatAgentsContent({ onOpenResourceSettings, resourceSettingsOpen
   // Hold the changed route closed until its old Agents surface has been released.
   if (scopeChanged && !navigation?.opened) setPreviousScope({ scopeKey, client });
   useEffect(() => { if (scopeChanged) close?.(); }, [scopeChanged, close]);
+  const open = navigation?.open;
+  const creationAlreadyOpen = opened?.view === "recipes" || opened?.title === "New agent";
+  useEffect(() => {
+    if (scopeChanged || !open || !client?.setupChat || !agentCreation?.consume()) return;
+    if (creationAlreadyOpen) return;
+    open({ client, view: "recipes", onSetup: agentCreation.onSetup, onStartChat: agentCreation.onStartChat });
+  }, [scopeChanged, open, client, agentCreation, creationAlreadyOpen]);
   return <>
     <div hidden={Boolean(opened)} inert={Boolean(opened)} style={{ display: opened ? "none" : "flex" }}
       className="min-h-0 min-w-0 flex-1">

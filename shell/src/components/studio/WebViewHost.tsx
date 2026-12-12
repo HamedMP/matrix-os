@@ -6,7 +6,8 @@ import { ManagedWebStudioBinding } from "@/components/settings/sections/WebCompu
 import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell, useWebStudioView } from "@/stores/studio/studio-shell";
 import { WebStudio } from "./WebStudio";
-import { useShellStudioFlags } from "./use-shell-studio-flags";
+import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { useWebNewRabbitLauncher } from "./new-rabbit";
 
 /** Web Desktop and Canvas are the startup views. Open Studio through the View menu or shortcut. */
 export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: Omit<ComponentProps<typeof Desktop>, "onOpenStudio"> & {
@@ -14,6 +15,9 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: O
   computerGatewayUrl?: string;
 }) {
   const flags = useShellStudioFlags();
+  const isFlagOn = useShellFlagLookup();
+  const rabbitsEnabled = isFlagOn("studio_v2_rabbits");
+  useWebNewRabbitLauncher(props.chat, flags.shell === true && rabbitsEnabled);
   const availableScope = flags.shell === true ? JSON.stringify([
     computerOwnerId ?? props.cacheScope?.userId ?? null,
     props.sessionId ?? null,
