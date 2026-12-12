@@ -20,6 +20,8 @@ import { createBrainAskRoutes } from "./ask/routes.js";
 import { BrainSettingsConflict, type BrainSettingsService } from "./settings-service.js";
 import type { BrainAnswerPort } from "./ask/service.js";
 import { createBrainOnboardingRoutes } from "./onboarding/routes.js";
+import { createBrainSourceRoutes } from "./sources/routes.js";
+import type { BrainSourcesService } from "./sources/service.js";
 import { createBrainEntityRoutes } from "./entities/routes.js";
 import { BrainEntityConflict, type BrainEntityRepository } from "./entities/repository.js";
 import { BrainOnboardingConflict, type BrainOnboardingService } from "./onboarding/session-repository.js";
@@ -38,6 +40,8 @@ export interface BrainRuntime {
   onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService } | null;
   /** What Brain learned from sources (7B-L2); null without a database or owner. */
   entities: BrainEntityRepository | null;
+  sources: BrainSourcesService | null;
+  googleAskEnabled: boolean;
 }
 
 export interface BrainRouteOptions {
@@ -179,17 +183,23 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     const facts: BrainPrivacyFacts = {
       computerName: options.computerName().slice(0, 120), vaultPath: "~/brain", indexLocation: "owner_database",
       askRoute: route?.available ? { label: route.label, maxSnippets: BRAIN_ASK_MAX_SNIPPETS, snippetChars: BRAIN_ASK_SNIPPET_MAX_CHARS } : null,
-      googleDataToAskRoute: Boolean(route?.available && route.allowsGoogleData),
+      googleDataToAskRoute: Boolean(route?.available && route.allowsGoogleData && started.googleAskEnabled),
       onboardingSendsSourceContent: false,
       paused: (await settings().get()).paused,
     };
     return c.json(facts);
   });
 
+  app.route("/", createBrainSourceRoutes(() => {
+    const service = runtime().sources;
+    if (!service) throw new BrainError("unavailable");
+    return service;
+  }, owner, options.flags));
+
   app.route("/", createBrainOnboardingRoutes(() => {
     const started = runtime();
     if (!started.onboarding) throw new BrainError("unavailable");
-    return { ...started.onboarding, vault: started.vault, entities: started.entities };
+    return { ...started.onboarding, vault: started.vault, entities: started.entities, sources: started.sources };
   }, owner, options.flags));
 
   app.route("/", createBrainEntityRoutes(() => {

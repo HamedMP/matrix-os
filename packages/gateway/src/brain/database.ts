@@ -22,6 +22,7 @@ export interface BrainSourcesTable {
   scope_id: string;
   kind: string;
   connection_id: Nullable<string>;
+  google_origin_id: Nullable<string>;
   consent: Generated<unknown>;
   status: Generated<string>;
   cursor: Nullable<string>;
@@ -32,6 +33,9 @@ export interface BrainSourcesTable {
   error_code: Nullable<string>;
   owner_member_id: Nullable<string>;
   forget_after: Nullable<Date>;
+  forget_previous_status: Nullable<string>;
+  forget_lease_until: Nullable<Date>;
+  forget_revoke: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
 }
@@ -53,6 +57,7 @@ export interface BrainItemsTable {
   acl_principals: Generated<string[]>;
   space_id: Nullable<string>;
   google_origin: Generated<boolean>;
+  source_doc: Nullable<unknown>;
   deleted_at: Nullable<Date>;
   updated_at: Generated<Date>;
 }
@@ -125,6 +130,7 @@ export interface BrainEntitiesTable {
   data: ColumnType<unknown, string, string>;
   evidence: ColumnType<unknown, string | undefined, string>;
   note_path: Nullable<string>;
+  google_source_id: Nullable<string>;
   owner_edited: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
@@ -138,7 +144,31 @@ export interface BrainAppLinksTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainSourceJobsTable {
+  source_id: string;
+  checkpoint: Generated<unknown>;
+  started_at: Timestamp;
+  progressed_at: Timestamp;
+  lease_until: Nullable<Date>;
+  retry_at: Nullable<Date>;
+  timeout_attempts: Generated<number>;
+  discovered: Generated<number>;
+  revision: Generated<number>;
+}
+
+export interface BrainSourceArtifactsTable {
+  id: Generated<string>;
+  source_id: string;
+  kind: "app" | "note" | "reminder";
+  ref: string;
+  app: Nullable<"brain-people" | "brain-subscriptions">;
+  write_until: Nullable<Date>;
+  name_key: Nullable<string>;
+}
+
 export interface BrainDatabase {
+  brain_source_artifacts: BrainSourceArtifactsTable;
+  brain_source_jobs: BrainSourceJobsTable;
   brain_app_links: BrainAppLinksTable;
   brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;

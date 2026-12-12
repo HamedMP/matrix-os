@@ -24,8 +24,22 @@ describe("0010 passage backfill (Codex r2 P1-4)", () => {
           occurred_at: new Date(), content_hash: "old-hash",
         }).execute();
       }
-      expect((await bootstrapBrainDatabase(store.db)).applied).toContain("0010_item_passages");
-      const rows = await store.db.selectFrom("brain_items").select(["path", "content_hash"]).orderBy("path").execute();
+      // Connected records are never re-read from the vault. Their hashes identify Google copies.
+      const calendar = await store.db.insertInto("brain_sources")
+        .values({ scope_kind: "personal", scope_id: OWNER, kind: "calendar", status: "complete" })
+        .returning("id").executeTakeFirstOrThrow();
+      const imported = await store.db.insertInto("brain_items").values({
+        source_id: calendar.id, scope_id: OWNER, external_id: "event", kind: "calendar",
+        title: "Imported event", body: "Event description. ".repeat(40),
+        occurred_at: new Date(), content_hash: "google-copy-hash", google_origin: true,
+      }).returning("id").executeTakeFirstOrThrow();
+
+      const { applied } = await bootstrapBrainDatabase(store.db);
+      expect(applied[0]).toBe("0010_item_passages");
+      expect(applied).toContain("0012_positional_passages");
+      const importedHash = await store.db.selectFrom("brain_items").select("content_hash").where("id", "=", imported.id).executeTakeFirstOrThrow();
+      expect(importedHash.content_hash).toBe("google-copy-hash");
+      const rows = await store.db.selectFrom("brain_items").select(["path", "content_hash"]).where("source_id", "=", source.id).orderBy("path").execute();
       expect(rows).toEqual([{ path: "Inbox/Long.md", content_hash: "" }, { path: "Inbox/Short.md", content_hash: "old-hash" }]);
 
       // The next reconcile sees a changed hash and indexes the note again, now with passages.

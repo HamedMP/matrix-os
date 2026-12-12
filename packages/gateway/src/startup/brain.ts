@@ -1,10 +1,13 @@
 import { hostname } from "node:os";
 import { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
 import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT, FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
+import { BrainSourcesService } from "../brain/sources/service.js";
+import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
+import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
 import { BrainEventBus } from "../brain/events.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
@@ -39,6 +42,11 @@ export interface StartBrainOptions {
   ownerIds: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
+  ports?: BrainPorts;
+  googleSources?: BrainGoogleSourcesPort;
+  revokeGoogleSource?: BrainGoogleSourcesPort["revoke"];
+  googleAskPolicy?: BrainGoogleAskPolicy;
+  sourceNow?: () => Date;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
   onboardingAnswer?: BrainAnswerPort | null;
@@ -94,6 +102,13 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     const ownerId = options.ownerIds[0];
     const vault = new VaultService({
       homePath: options.homePath,
+      trackMove: ownerId ? (from, to) => db.transaction().execute(async (trx) => {
+        await captures.trackMove(ownerId, from, to, trx);
+        await trx.updateTable("brain_source_artifacts").set({ ref: to })
+          .where("kind", "=", "note").where("ref", "=", from)
+          .where("source_id", "in", trx.selectFrom("brain_sources").select("id")
+            .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)).execute();
+      }) : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -133,8 +148,17 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         await Promise.all([watcher?.idle(), indexWritesSettled()]);
       });
     }
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, events), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
+    const sources = ownerId && settings ? new BrainSourcesService({
+      db, ownerId, google: options.googleSources, revokeGoogle: options.revokeGoogleSource,
+      flags, settings, events, vault, now: options.sourceNow,
+      ingestKilled: () => isBrainIngestKilled(env),
+    }) : null;
+    sources?.start();
+    runtime = { sources, vault, googleAskEnabled: Boolean(options.googleAskPolicy), events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
+      onboarding: {
+        sessions: new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, options.ports?.[FREE_ONBOARDING_ALLOWANCE], events),
+        suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
+      },
       entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     if (ownerId) {
       try {
@@ -227,7 +251,6 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
-          trackMove: (from, to) => captures.trackMove(ownerId, from, to),
           afterWrite: async (path) => {
             if (await learningOff()) return;
             await indexPath(path);
@@ -266,7 +289,10 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, vault, answer: options.answer ?? null }),
+          ask: new BrainAskService({
+            db, index, vault, answer: options.answer ?? null, googlePolicy: options.googleAskPolicy,
+            personalSourcesEnabled: () => flags.isEnabled("brain_personal_apps"),
+          }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
@@ -299,13 +325,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     runtime: started,
     capturePort: started?.capture.captures ?? null,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
-    idle: async () => { await watcher?.idle(); await background; },
+    idle: async () => { await started?.sources?.idle(); await watcher?.idle(); await background; },
     async close() {
       closed = true;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
       if (gateTimer) clearInterval(gateTimer);
       gateTimer = null;
+      await started?.sources?.close();
       started?.events.close();
       await watcher?.close();
       await background;
@@ -322,8 +349,22 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     flags: { isEnabled: (flag) => (ctx.ports.get(FEATURE_GATE_PORT) ?? fallback).isEnabled(flag) },
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
     onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
+    googleSources: ctx.brainGoogle?.sources,
+    revokeGoogleSource: ctx.brainGoogle?.revokeSource,
+    googleAskPolicy: ctx.brainGoogle?.askPolicy,
+    // Lifecycle can start after Brain. Read its allowance port when Her handles a turn.
+    ports: {
+      [FREE_ONBOARDING_ALLOWANCE]: {
+        reserve: (ownerId, turnId) => ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.reserve(ownerId, turnId) ?? Promise.resolve("exhausted" as const),
+        release: async (ownerId, turnId) => { await ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.release(ownerId, turnId); },
+      },
+    },
   });
   try {
+    ctx.brainGoogle?.onPurgeHandler?.((command, signal) => {
+      if (!brain.runtime?.sources) return Promise.reject(new Error("Brain source purge is unavailable"));
+      return brain.runtime.sources.purgeDelivery(command, signal);
+    });
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     ctx.app.route("/", app);
