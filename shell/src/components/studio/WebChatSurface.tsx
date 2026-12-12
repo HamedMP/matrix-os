@@ -9,13 +9,14 @@ import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-targ
 
 // swarm-stub: ChatTabSurface from WS-5 replaces this host-side mapping (same props as DesktopWindow's chat).
 /** The chat surface in a Web Studio tab: today's ChatApp, without window chrome. */
-export function WebChatSurface({ chat, active, visible }: { chat: ChatState; active: boolean; visible: boolean }) {
+export function WebChatSurface({ chat, active, visible, windowId }: { chat: ChatState; active: boolean; visible: boolean; windowId: string }) {
   const onSharedAppOpen = useCallback((target: CollaborativeAppDirectoryItem) => {
     useWindowManager.getState().openWindow(sharedAppWindowTitle(target), sharedAppWindowPath(target), 0, { sharedAppTarget: target });
   }, []);
   return (
     <div className="h-full overflow-hidden">
       <ChatApp
+        agentCreationWindowId={windowId}
         collaborationView={chat.collaborationView}
         onOpenSharedChat={chat.openSharedChat}
         onOpenSharedProject={chat.openSharedProject}
