@@ -111,7 +111,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const focusProject = (id: string | null) => { activeProject.current = id; setProjectActive(id !== null); };
   const openTerminal = (id: string) => { focusProject(null); terminalTabs.openTerminal(id); };
   const setActiveId = (id: string) => { focusProject(null); terminalTabs.setActiveId(id); };
-  const { checkoutForTab, remember: rememberCheckout, retire: retireCheckout } = useDesktopProjectCheckoutOccurrences(projectTab ? [projectTab] : []);
+  const { checkoutForTab, remember: rememberCheckout, retire: retireCheckout } = useDesktopProjectCheckoutOccurrences(
+    projectTab ? [projectTab] : [], projectActive ? projectTab?.id ?? null : null,
+  );
   const trees = useStudioPaneTrees((state) => state.trees);
   const mountId = useId();
   const signedOutPaneTabId = (id: string) => `signed-out:${mountId}:${id}`;
