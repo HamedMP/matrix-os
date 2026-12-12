@@ -9,6 +9,7 @@ import {
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
 import type { VoiceMediaAdapter } from "./adapter.js";
 import { createMockVoiceAdapter } from "./adapters/mock.js";
+import { createGeminiVoiceAdapter } from "./adapters/gemini-live.js";
 import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
 import { isVoiceFlagEnabled, isVoiceHostEnabled, VOICE_ADMISSION_FLAGS } from "./flags.js";
 import { createVoiceSessionHost, WS_CLOSE_POLICY, type InterviewAnswer, type VoiceSessionHost, type VoiceSocket } from "./host.js";
@@ -39,15 +40,22 @@ function newSessionId(): string {
  * Chooses the adapter once at startup, never per request.
  * - A managed runtime (platform internal URL set) never reads provider keys here; its
  *   adapter is the platform live relay (B2), so until that lands talk is unavailable.
- * - Outside production, `MATRIX_VOICE_ADAPTER=mock` (the default) gives the test voice.
- * - Real providers (the owner's own key on a self-hosted runtime) arrive with the Gemini
- *   Live adapter in the top layer of this stack.
+ * - A self-hosted runtime uses the owner's own key (program decision: "talk on
+ *   self-host uses the user's own voice provider key").
+ * - Outside production, `MATRIX_VOICE_ADAPTER=mock` (the default without a key) gives
+ *   the test voice; `MATRIX_VOICE_ADAPTER=gemini_live` with `GEMINI_API_KEY` gives
+ *   real talk in a dev build.
  */
 export function selectVoiceAdapter(env: NodeJS.ProcessEnv): { adapter: VoiceMediaAdapter | null; reason: TalkUnavailableReason } {
   const production = env.NODE_ENV === "production";
   const requested = env.MATRIX_VOICE_ADAPTER?.trim();
   const managed = Boolean(env.PLATFORM_INTERNAL_URL);
-  if (!production && (requested === "mock" || !requested)) return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
+  const ownerKey = env.GEMINI_API_KEY?.trim();
+  if (!production && requested === "mock") return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
+  if (ownerKey && (!managed || (!production && requested === "gemini_live"))) {
+    return { adapter: createGeminiVoiceAdapter({ connection: ownerKey, ...(env.MATRIX_VOICE_MODEL ? { model: env.MATRIX_VOICE_MODEL } : {}) }), reason: "provider_unavailable" };
+  }
+  if (!production && !requested) return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
   return { adapter: null, reason: managed ? "policy" : "self_hosted_no_key" };
 }
 
