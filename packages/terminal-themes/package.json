@@ -1,0 +1,21 @@
+{
+  "name": "@matrix-os/terminal-themes",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Terminal theme model shared by every Matrix OS surface: built-ins, resolution, contrast, xterm and herdr display facts (spec 2772).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@matrix-os/contracts": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.5.0",
+    "typescript": "^5.9.3"
+  }
+}
