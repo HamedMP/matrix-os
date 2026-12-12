@@ -5,6 +5,8 @@ import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { expect, it, vi } from "vitest";
 import { encodeChatExpectedTargetHeader, CHAT_EXPECTED_TARGET_HEADER } from "@matrix-os/contracts";
+import { VaultService } from "../../packages/gateway/src/brain/vault-service.js";
+import { startBrain } from "../../packages/gateway/src/startup/brain.js";
 import { createCompanyBrainReadinessService } from "../../packages/gateway/src/onboarding/company-brain-readiness.js";
 import { createCompanyBrainRoutes } from "../../packages/gateway/src/onboarding/company-brain-routes.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
@@ -119,6 +121,43 @@ it("keeps a pre-existing owner's vault idle while off and obeys the production s
     await startup.close();
     clock.mockRestore();
     vi.unstubAllGlobals();
+    await db.destroy();
+    await rm(homePath, { recursive: true, force: true });
+  }
+});
+
+it("starts catch-up after the owner gate drops during initialization of an existing vault", async () => {
+  const homePath = await mkdtemp(join(tmpdir(), "studio-brain-startup-catchup-"));
+  const db = new Kysely<{ brain_items: { path: string } }>({ dialect: (await createTestPGlite()).dialect });
+  const ownerId = "user_brain_owner";
+  const inbox = join(homePath, "brain", "Inbox");
+  await mkdir(inbox, { recursive: true });
+  await writeFile(join(inbox, "Existing.md"), "# Existing vault note");
+  let enabled = true;
+  const isInitialized = VaultService.prototype.isInitialized;
+  const dropGate = vi.spyOn(VaultService.prototype, "isInitialized").mockImplementationOnce(async function (this: VaultService) {
+    const initialized = await isInitialized.call(this);
+    enabled = false;
+    return initialized;
+  });
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    markAuthContextReady(c);
+    setPlatformVerifiedPrincipal(c, ownerId);
+    await next();
+  });
+  const brain = await startBrain({ app, homePath, db, ownerIds: [ownerId], flags: { isEnabled: async () => enabled } });
+  try {
+    expect((await app.request("/api/brain/status")).status).toBe(503);
+    expect(await db.selectFrom("brain_items").select("path").execute()).toEqual([]);
+    enabled = true;
+    expect((await app.request("/api/brain/status")).status).toBe(200);
+    await vi.waitFor(async () => expect(await db.selectFrom("brain_items").select("path").execute()).toEqual([
+      { path: "Inbox/Existing.md" },
+    ]), { timeout: 2500 });
+  } finally {
+    dropGate.mockRestore();
+    await brain.close();
     await db.destroy();
     await rm(homePath, { recursive: true, force: true });
   }

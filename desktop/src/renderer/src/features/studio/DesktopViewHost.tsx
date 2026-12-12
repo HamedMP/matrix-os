@@ -43,8 +43,9 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [flags.shell, active, setView]);
 
+  const brainAvailable = flags.shell === true && isFlagOn(BRAIN_STUDIO_FLAG);
   if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
-  return <DesktopComputerBindingProvider enabled={flags.shell === true && hasBrain && isFlagOn(BRAIN_STUDIO_FLAG)}>
+  return <DesktopComputerBindingProvider enabled={hasBrain && brainAvailable}>
     <NativeDesktopShell overlayOpen={overlayOpen} />
   </DesktopComputerBindingProvider>;
 }

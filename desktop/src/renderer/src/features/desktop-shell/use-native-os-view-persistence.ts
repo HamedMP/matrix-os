@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { OsViewMode, OsViewStateResponse } from "@matrix-os/contracts";
+import type { OsViewAppState, OsViewMode, OsViewStateResponse } from "@matrix-os/contracts";
 import type { ApiClient } from "../../lib/api";
 import { loadNativeOsViewStateWithLegacyImport, patchNativeOsViewState } from "../../lib/os-view-state-client";
 import type { MatrixApp } from "../apps/apps.api";
@@ -16,7 +16,7 @@ import {
 } from "../../stores/desktop-icons";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 import { useTabs, type Tab } from "../../stores/tabs";
-import { nativeOsViewPatch, nativeTabOsViewPath } from "./native-os-view-persistence";
+import { nativeOsViewPatch, nativeTabOsViewPath, nativeTabRestoreAvailable } from "./native-os-view-persistence";
 
 const OS_VIEW_SAVE_DEBOUNCE_MS = 500;
 const OS_VIEW_SAVE_RETRY_MS = 2_000;
@@ -50,6 +50,7 @@ export function useNativeOsViewPersistence(input: {
     desktop: {},
     canvas: {},
   });
+  const deferredAppsRef = useRef<readonly OsViewAppState[]>([]);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeApiRef = useRef(input.api);
   const installedAppsRef = useRef(input.installedApps);
@@ -78,6 +79,7 @@ export function useNativeOsViewPersistence(input: {
         installedApps: installedAppsRef.current,
         mode,
         canonicalGeometry,
+        deferredApps: deferredAppsRef.current,
         ...(mode === "canvas" ? {
           canvasTransform: { panX: transform.panX, panY: transform.panY, zoom: transform.zoom },
         } : {}),
@@ -96,6 +98,12 @@ export function useNativeOsViewPersistence(input: {
     const path = nativeTabOsViewPath(tab, installedAppsRef.current);
     if (path) canonicalGeometryRef.current[mode][path] = { ...bounds };
   }, []);
+
+  useEffect(() => useTabs.subscribe((state, previous) => {
+    if (state.tabs === previous.tabs || deferredAppsRef.current.length === 0) return;
+    deferredAppsRef.current = deferredAppsRef.current.filter((app) =>
+      !state.tabs.some((tab) => nativeTabOsViewPath(tab, installedAppsRef.current) === app.path));
+  }), []);
 
   useEffect(() => () => {
     initialTabsRef.current = [];
@@ -122,6 +130,7 @@ export function useNativeOsViewPersistence(input: {
     initialSurfacesRef.current = useDesktopSurfaces.getState().surfaces;
     setLoadedEntry(null);
     setDurableState(null);
+    deferredAppsRef.current = [];
     loadedRef.current = false;
     appliedRef.current = {};
     canonicalGeometryRef.current = { desktop: {}, canvas: {} };
@@ -132,6 +141,9 @@ export function useNativeOsViewPersistence(input: {
       if (cancelled || loadingEntryRef.current !== entry || activeApiRef.current !== input.api) return;
       loadedRef.current = true;
       setLoadedEntry(entry);
+      // Keep gated paths durable until their tabs open, even if a flag changes between load and restore.
+      deferredAppsRef.current = state.document.apps.filter((app) => nativeTabRestoreAvailable(app.path) !== undefined
+        && !useTabs.getState().tabs.some((tab) => nativeTabOsViewPath(tab, installedAppsRef.current) === app.path));
       if (input.navigationChangedRef?.current) return;
       canonicalGeometryRef.current = {
         desktop: Object.fromEntries(state.document.desktop.windows.map(({ path, ...bounds }) => [path, bounds])),

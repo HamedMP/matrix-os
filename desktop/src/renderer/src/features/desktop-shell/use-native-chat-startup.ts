@@ -4,7 +4,7 @@ import { shouldOpenChatOnStartup } from "@matrix-os/ui";
 import { useTabs } from "../../stores/tabs";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
 import type { MatrixApp } from "../apps/apps.api";
-import { nativeTabOsViewPath, openNativeTabFromOsViewPath } from "./native-os-view-persistence";
+import { nativeTabOsViewPath, nativeTabRestoreAvailable, openNativeTabFromOsViewPath } from "./native-os-view-persistence";
 
 /** Capture live navigation separately from our own restoration writes. */
 export function useNativeStartupNavigation(entryKey: string) {
@@ -37,6 +37,7 @@ function createStartupEntry(entryKey: string) {
   const tabs = useTabs.getState().tabs;
   return {
     entryKey, consumed: false, restored: false,
+    deferred: [] as string[],
     // Preserve entry intent before any restoration pass adds other apps.
     explicitLaunch: tabs.length > 0 && !tabs.some((tab) => tab.kind === "work"),
   };
@@ -62,8 +63,9 @@ export function useNativeChatStartup(input: {
   }, [input.entryKey]);
   useEffect(() => {
     const startup = stateRef.current;
-    if (!input.loadSettled || !input.modeHydrated || !input.catalogSettled || startup.consumed) return;
-    if (input.navigationChangedRef.current) { startup.consumed = true; return; }
+    if (!input.loadSettled || !input.modeHydrated || !input.catalogSettled
+      || (startup.consumed && startup.deferred.length === 0)) return;
+    if (input.navigationChangedRef.current && !startup.restored) { startup.consumed = true; return; }
     const initialTabs = useTabs.getState();
     let opened = false;
     input.restoringRef.current = true;
@@ -80,6 +82,7 @@ export function useNativeChatStartup(input: {
           const destination = input.destinations.find((candidate) => candidate.path === destinationPath);
           if (!destination) {
             if (openNativeTabFromOsViewPath(app.path)) opened = true;
+            else if (nativeTabRestoreAvailable(app.path) === false) startup.deferred.push(app.path);
             continue;
           }
           destination.open();
@@ -91,8 +94,17 @@ export function useNativeChatStartup(input: {
         // Restoring another app must not replace an already selected conversation.
         if (initialTabs.activeTabId) useTabs.getState().focusTab(initialTabs.activeTabId);
         startup.restored = true;
+      } else if (startup.deferred.length > 0) {
+        const openPaths = new Set(initialTabs.tabs.map((tab) => nativeTabOsViewPath(tab, input.installedApps)));
+        startup.deferred = startup.deferred.filter((path) => {
+          if (openPaths.has(path)) return false;
+          if (!openNativeTabFromOsViewPath(path)) return true;
+          opened = true;
+          return false;
+        });
+        if (opened && initialTabs.activeTabId) useTabs.getState().focusTab(initialTabs.activeTabId);
       }
-      if (opened || !input.surfacesRestored) return;
+      if (startup.consumed || opened || !input.surfacesRestored) return;
       const chat = useTabs.getState().tabs.find((tab) => tab.kind === "work");
       const chatOpen = Boolean(chat && useDesktopSurfaces.getState().surfaces[chat.id]?.mode !== "closed");
       const open = shouldOpenChatOnStartup({

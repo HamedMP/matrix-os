@@ -63,6 +63,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   let closed = false;
   let initializing: Promise<void> | null = null;
   let needsRescan = false;
+  let resumeWatcher: (() => boolean) | undefined;
   let searchPort: BrainSearchPort | null = null;
 
   const isEnabled: BrainFeatureGate["isEnabled"] = async (flag) => {
@@ -71,10 +72,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (closed) return false;
     if (flag !== "studio_v2_brain") return on;
     if (!on) needsRescan = true;
-    else if (needsRescan) {
-      needsRescan = false;
-      watcher?.requestRescan();
-    }
+    else if (needsRescan && resumeWatcher?.()) needsRescan = false;
     return on;
   };
 
@@ -114,7 +112,6 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
       // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
       const stopLearning = async () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached()) || !(await enabled());
-      let resumeWatcher: (() => void) | undefined;
       if (settings) {
         await settings.get();
         // Pause events carry the committed row and are appended in commit order (one chain).
@@ -174,7 +171,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             });
             watcher.start();
           };
-          resumeWatcher = () => { ensureWatcher(); watcher?.requestRescan(); };
+          const initialized = await vault.isInitialized();
+          resumeWatcher = () => {
+            if ((!initialized && !watcher) || isBrainIngestKilled(env) || settings?.isPausedCached()) return false;
+            const existed = watcher !== null;
+            ensureWatcher();
+            if (existed) watcher?.requestRescan();
+            return true;
+          };
           // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
           vault.setHooks({
             afterWrite: async (path) => {
@@ -187,7 +191,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
               await indexPath(path);
             },
           });
-          if (await vault.isInitialized() && !(await stopLearning())) ensureWatcher();
+          if (initialized && !(await stopLearning())) ensureWatcher();
           let indexedCount = 0;
           const search = new BrainSearchService({ db, index, computerName });
           searchPort = createBrainSearchPort(search);
