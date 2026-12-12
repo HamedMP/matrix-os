@@ -2,6 +2,7 @@
 
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
+import { ManagedWebStudioBinding } from "@/components/settings/sections/WebComputerBindingProvider";
 import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
@@ -12,7 +13,10 @@ import { useShellStudioFlags } from "./use-shell-studio-flags";
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
-export function WebViewHost(props: ComponentProps<typeof Desktop>) {
+export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: ComponentProps<typeof Desktop> & {
+  computerOwnerId?: string | null;
+  computerGatewayUrl?: string;
+}) {
   const flags = useShellStudioFlags();
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
@@ -34,7 +38,7 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   }, [flags.shell, active, setView]);
 
   if (flags.shell === true && active) {
-    return (
+    const studio = (
       <WebStudio
         chat={props.chat}
         onOpenCommandPalette={props.onOpenCommandPalette}
@@ -45,6 +49,9 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
         sessionId={props.sessionId}
       />
     );
+    return computerOwnerId && props.sessionId && computerGatewayUrl
+      ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{studio}</ManagedWebStudioBinding>
+      : studio;
   }
   return <Desktop {...props} />;
 }
