@@ -123,9 +123,11 @@ describe("Electron Studio tab host", () => {
       expect(screen.queryByRole("tablist")).toBeNull();
       expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
       expect(useTabs.getState().tabs).toHaveLength(3);
-      fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+      const back = screen.getByRole("button", { name: "Back to Studio" });
+      back.focus();
+      fireEvent.click(back);
       expect(useTabs.getState().activeTabId).toBe(prior);
-      expect(screen.getByRole("tab", { name: /Prior/, selected: true })).toBeDefined();
+      expect(screen.getByRole("tab", { name: /Prior/, selected: true })).toHaveFocus();
       expect(screen.getByRole("listbox", { name: "Computers" })).toBeDefined();
     } finally { removeRail(); }
   });
@@ -136,8 +138,11 @@ describe("Electron Studio tab host", () => {
       component: ({ onBack }) => <button type="button" onClick={onBack}>Back to Studio</button> });
     studioHost.host.openTab(ref);
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+    const back = screen.getByRole("button", { name: "Back to Studio" });
+    back.focus();
+    fireEvent.click(back);
     expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New chat" })).toHaveFocus();
     expect(useTabs.getState().tabs).toHaveLength(0);
   });
 
