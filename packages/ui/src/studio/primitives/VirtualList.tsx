@@ -15,6 +15,8 @@ export interface VirtualListProps {
   onFocusCapture?: FocusEventHandler<HTMLDivElement>;
   /** Scroll this row into view when it changes. */
   scrollToIndex?: number | null;
+  /** When supplied, reveal only on an explicit navigation request. */
+  scrollRequest?: number;
   /**
    * The row that holds keyboard focus (tabIndex 0). When it scrolls out of the window and unmounts, the
    * list itself becomes the Tab stop and scrolls the row back on focus, so Tab never skips the tree.
@@ -44,8 +46,9 @@ function rowAtOffset(offsets: readonly number[], offset: number): number {
  * Windowed list: renders only the rows in view plus overscan, so a 10,000-row sidebar keeps
  * ≤ 60 rows in the DOM and scrolls at 60 fps (quality bar §2).
  */
-export function VirtualList({ count, rowHeight, rowHeights, renderRow, overscan = 8, initialHeight = 600, label, onKeyDown, onFocusCapture, scrollToIndex, focusIndex, retainFocusedRow, focusable = false, role = "tree", className, listRef }: VirtualListProps) {
+export function VirtualList({ count, rowHeight, rowHeights, renderRow, overscan = 8, initialHeight = 600, label, onKeyDown, onFocusCapture, scrollToIndex, scrollRequest, focusIndex, retainFocusedRow, focusable = false, role = "tree", className, listRef }: VirtualListProps) {
   const scroller = useRef<HTMLDivElement | null>(null);
+  const lastScrollRequest = useRef(scrollRequest);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(initialHeight);
   const [ownsFocus, setOwnsFocus] = useState(false);
@@ -65,13 +68,15 @@ export function VirtualList({ count, rowHeight, rowHeights, renderRow, overscan 
   }, [initialHeight]);
 
   useEffect(() => {
+    if (scrollRequest !== undefined && lastScrollRequest.current === scrollRequest) return;
+    lastScrollRequest.current = scrollRequest;
     const el = scroller.current;
     if (!el || scrollToIndex == null || scrollToIndex < 0) return;
     const top = offsets?.[scrollToIndex] ?? scrollToIndex * rowHeight;
     const bottom = offsets?.[scrollToIndex + 1] ?? top + rowHeight;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
-  }, [scrollToIndex, rowHeight, offsets]);
+  }, [scrollToIndex, scrollRequest, rowHeight, offsets]);
 
   const setRefs = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node;

@@ -219,6 +219,7 @@
 
 /* Virtual list */
 .st-vlist { position: relative; overflow: auto; flex: 1; min-height: 0; outline: none; }
+.st-agents-list { overflow-anchor: none; }
 .st-vlist-inner { position: relative; width: 100%; }
 
 /* Tab bar `3097:51103` and tab `3031:481` */

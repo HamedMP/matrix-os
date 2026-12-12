@@ -125,11 +125,12 @@ it("keeps keyboard focus on the same row when a live update moves it across the 
   act(() => focused.focus());
   expect(focused).toHaveFocus();
   expect(pane().queryByText("Working on item 59")).toBeNull();
+  fireEvent.scroll(tree, { target: { scrollTop: 610 } });
 
   rerender(fixture(terminals, [{ id: "waiting", title: "Waiting Chat", status: "idle" }]));
   expect(focused).toHaveFocus();
   expect(focused).toHaveAttribute("tabindex", "0");
-  expect(tree.scrollTop).toBeGreaterThan(600);
+  expect(tree.scrollTop).toBe(610);
   fireEvent.scroll(tree);
   expect(focused).toHaveFocus();
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
@@ -140,6 +141,22 @@ it("keeps keyboard focus on the same row when a live update moves it across the 
   fireEvent.scroll(tree, { target: { scrollTop: 0 } });
   expect(create).toHaveFocus();
   expect(pane().queryByText("Waiting Chat")).toBeNull();
+});
+
+it("keeps a mouse-scrolled Agents viewport through live refreshes and row activation", () => {
+  const terminals = Array.from({ length: 60 }, (_, index) => ({
+    id: `ci/t${index + 10}`, title: `Working on item ${index}`, status: "working" as const, foregroundAgent: "codex" as const,
+  }));
+  const { onOpen, rerender } = mount(fixture(terminals));
+  const tree = screen.getByRole("tree", { name: "Sessions" });
+  Object.defineProperty(tree, "clientHeight", { value: 600 });
+  fireEvent.scroll(tree, { target: { scrollTop: 700 } });
+  rerender(fixture(terminals.map((terminal) => ({ ...terminal }))));
+  expect(tree.scrollTop).toBe(700);
+
+  fireEvent.click(row(/^Working on item 31,/));
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ session: expect.objectContaining({ id: "ci/t41" }) }));
+  expect(tree.scrollTop).toBe(700);
 });
 
 it("keeps settled completion quiet under Older and uses only verified context for a greeting Chat", () => {

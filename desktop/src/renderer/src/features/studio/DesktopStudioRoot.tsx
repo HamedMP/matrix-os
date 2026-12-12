@@ -57,6 +57,8 @@ import { useDesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-b
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useFirstRun } from "../first-run/first-run-store";
 import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "../first-run/local-studio-model";
@@ -545,15 +547,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
-  const openRow = useCallback((row: SidebarRow, inTab = false) => {
+  const openRow = useCallback((row: SidebarRow, mode: "main" | "reuse" | "tab" = "main") => {
     if (row.type === "computer") { selectSidebarScope({ kind: "computer", id: row.computer.id }); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
-    if (inTab) openStudioRow(row, computerId);
-    else selectStudioRow(row, computerId);
+    if (mode === "main") selectStudioRow(row, computerId);
+    else openStudioRow(row, computerId, mode === "reuse");
   }, [selectSidebarScope, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
-  const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
+  const focusedSession = useStudioPaneTrees((state) => {
+    if (activeTabEntry?.kind !== "terminal" || activeTabEntry.sharedScopeId) return undefined;
+    const saved = state.trees[activeTabEntry.id];
+    return saved && saved.origin === activeTabEntry.sessionName
+      ? leaves(saved.tab.root).find(({ id }) => id === saved.tab.focus)?.terminal : undefined;
+  });
+  const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId, focusedSession);
   useTerminalNavigationKeys(sidebarV1.terminalRows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(sidebar.rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
@@ -562,7 +570,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const accountComputers = useMemo(() => desktopAccountComputers(runtimeComputers, localComputers), [runtimeComputers, localComputers]);
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
-    sources: placedSources, onOpen: (item) => openRow(item.row, true), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
+    sources: placedSources, onOpen: (item) => openRow(item.row, "reuse"), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openDesktopExternal, approvals: inboxApprovals, terminalOps: desktopInboxTerminalOps,
     // ui-review (97.6 P2): no false all-clear before the first session list answer.
     ready: sessionsLoaded,
@@ -867,8 +875,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onSearch={setSearch}
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={(row) => openRow(row, true)}
-            onOpenTerminalInTab={(row) => openRow(row, true)}
+            onOpen={(row) => openRow(row, "reuse")}
+            onOpenTerminalInTab={(row) => openRow(row, "tab")}
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}

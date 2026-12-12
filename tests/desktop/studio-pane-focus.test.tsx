@@ -42,6 +42,23 @@ it("focuses a chat composer instead of its hidden file attachment input", () => 
   expect(document.activeElement).toBe(composer);
 });
 
+it("returns keyboard focus to the selected split pane instead of the first input in the tab", async () => {
+  const content = panel();
+  const first = document.createElement("section");
+  first.dataset.pane = "left";
+  const otherInput = document.createElement("textarea");
+  first.append(otherInput);
+  const selected = document.createElement("section");
+  selected.dataset.pane = "right";
+  selected.dataset.focused = "true";
+  content.append(first, selected);
+  renderHook(() => useFocusActivePane("chat"));
+  expect(document.activeElement).not.toBe(otherInput);
+  const selectedInput = document.createElement("textarea");
+  act(() => { selected.append(selectedInput); });
+  await waitFor(() => expect(document.activeElement).toBe(selectedInput));
+});
+
 it("restores an input moved into the terminal presentation stage without stealing a later field", async () => {
   const content = panel();
   const input = document.createElement("textarea");

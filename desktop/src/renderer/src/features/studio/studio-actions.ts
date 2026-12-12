@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { leaves } from "@matrix-os/ui/terminal-pane-tree";
+import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
@@ -291,21 +293,18 @@ export function ensureMasterChatTabFirst(master: { chatId: string; title: string
   });
 }
 
-export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
+export function openStudioRow(row: SidebarRow, currentComputerId: string, reusePane = false): void {
   const open = useTabs.getState().openTab;
-  if (row.type === "session" && row.inert) return;
-  if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
-    openStudioRowTerminal(localSessionName(row.session.id), row.session.title);
-    return;
-  } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
-    // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
-    const target = agentRowTerminalTarget(row)!;
-    openRemoteStudioRow(target, (sessionName) => {
-      openStudioRowTerminal(sessionName, row.session.title);
-    });
-    return;
-  } else if (row.type === "session" && row.computerId === currentComputerId) {
-    openStudioRowTerminal(row.session.id, row.session.title);
+  if (row.type === "session") {
+    if (row.inert) return;
+    const openTerminal = (sessionName: string) => openStudioRowTerminal(sessionName, row.session.title, reusePane);
+    if (row.computerId === "local" || row.computerId.startsWith("ssh:")) openTerminal(localSessionName(row.session.id));
+    else if (row.computerId === currentComputerId) openTerminal(row.session.id);
+    else {
+      // Another computer's agent only opens after the verified runtime switch.
+      const target = agentRowTerminalTarget(row);
+      if (target) openRemoteStudioRow(target, openTerminal);
+    }
     return;
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
@@ -317,13 +316,34 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   if (id) activateStudioTab(id);
 }
 
-function openStudioRowTerminal(sessionName: string, title: string): void {
+function focusExistingStudioPane(sessionName: string): boolean {
+  const { activeTabId, tabs } = useTabs.getState();
+  const panes = useStudioPaneTrees.getState();
+  const candidates = [activeTabId, ...panes.order.toReversed()];
+  for (const id of candidates) {
+    if (!id) continue;
+    const saved = panes.trees[id];
+    const tab = tabs.find((entry) => entry.id === id && entry.kind === "terminal" && !entry.sharedScopeId);
+    if (!saved || !tab || saved.origin !== tab.sessionName) continue;
+    const leaf = leaves(saved.tab.root).find((candidate) => candidate.terminal === sessionName);
+    if (!leaf) continue;
+    if (saved.tab.focus !== leaf.id) panes.save(id, { ...saved, tab: { ...saved.tab, focus: leaf.id, zoom: null } });
+    activateStudioTab(id);
+    useStudioTabsView.getState().requestPaneFocus();
+    return true;
+  }
+  return false;
+}
+
+function openStudioRowTerminal(sessionName: string, title: string, reusePane: boolean): void {
+  if (reusePane && focusExistingStudioPane(sessionName)) return;
   const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, useTabs.getState().activeTabId);
   openExistingStudioTerminalTab(sessionName, title);
   const tabId = useTabs.getState().activeTabId;
   if (!tabId) return;
   if (main) copyMainTerminalLayout(main, tabId, sessionName);
   activateStudioTab(tabId);
+  if (reusePane) useStudioTabsView.getState().requestPaneFocus();
 }
 
 /** Ordinary terminal navigation changes Studio's main area without adding a workspace tab. */
@@ -347,12 +367,13 @@ export function openStudioChatTab(chatId: string, title: string): void {
 }
 
 /** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
-export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
+export function sidebarKeyForTab(tab: Tab | undefined, computerId: string, focusedSessionName?: string): string | null {
   if (!tab) return null;
   if (tab.kind === "terminal" && tab.sessionName) {
-    if (!tab.sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return sidebarTerminalKey(computerId, tab.sessionName);
-    const { computerId: nativeComputerId } = desktopTabScope(tab, computerId);
-    return sidebarTerminalKey(nativeComputerId, tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length));
+    const sessionName = focusedSessionName ?? tab.sessionName;
+    if (!sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return sidebarTerminalKey(computerId, sessionName);
+    const { computerId: nativeComputerId } = desktopTabScope({ ...tab, sessionName }, computerId);
+    return sidebarTerminalKey(nativeComputerId, sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length));
   }
   if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
   return null;

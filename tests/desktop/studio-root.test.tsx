@@ -464,6 +464,52 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); }
   });
 
+  it("returns from another tab to the exact split pane clicked in Agents", async () => {
+    const { useStudioPaneTrees } = await import("@desktop/renderer/src/stores/studio/studio-pane-trees");
+    const { singlePaneTab, splitPane } = await import("@matrix-os/ui/terminal-pane-tree");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previousConnection = useConnection.getState();
+    const previousTrees = useStudioPaneTrees.getState();
+    const operator = vi.mocked(invoke);
+    const previousInvoke = operator.getMockImplementation()!;
+    const terminals = ["First agent", "Second agent"].map((title, index) => ({ id: `t${71 + index}`, title, terminalName: title,
+      status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false, foreground: { name: "codex" } }));
+    operator.mockImplementation((method, args) => method === "local-terminal:watch"
+      ? Promise.resolve({ status: "ready", terminals } as never) : previousInvoke(method, args));
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    const terminal = useTabs.getState().openTab({ kind: "terminal", title: "First agent", sessionName: "local:t71" });
+    const initial = singlePaneTab("local:t71", () => "left");
+    let node = 0;
+    const split = splitPane(initial, initial.focus, "right", "local:t72", () => `split-${++node}`)!;
+    useStudioPaneTrees.getState().save(terminal, { origin: "local:t71", tab: { ...split, focus: initial.focus } });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const agents = within(screen.getByRole("tree", { name: "Sessions" }));
+      const second = await agents.findByRole("treeitem", { name: /^Second agent/ });
+      fireEvent.click(second);
+      expect(useTabs.getState().activeTabId).toBe(terminal);
+      expect(useTabs.getState().tabs).toHaveLength(2);
+      expect(useStudioPaneTrees.getState().trees[terminal]?.tab).toMatchObject({ root: split.root, focus: split.focus });
+      expect(second).toHaveAttribute("aria-selected", "true");
+      fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+      fireEvent.click(screen.getByRole("tab", { name: /First agent/ }));
+      expect(second).toHaveAttribute("aria-selected", "true");
+      expect(useStudioPaneTrees.getState().trees[terminal]?.tab.focus).toBe(split.focus);
+      fireEvent.click(agents.getByRole("treeitem", { name: /^First agent/ }));
+      expect(useTabs.getState().activeTabId).toBe(terminal);
+      expect(useStudioPaneTrees.getState().trees[terminal]?.tab.focus).toBe(initial.focus);
+      fireEvent.click(second, { metaKey: true });
+      expect(useTabs.getState().tabs).toHaveLength(3);
+      expect(useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t72");
+    } finally {
+      view.unmount();
+      useConnection.setState(previousConnection);
+      useStudioPaneTrees.setState(previousTrees);
+      operator.mockImplementation(previousInvoke);
+    }
+  });
+
   it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
     const { useStudioMainTerminal } = await import("@desktop/renderer/src/features/studio/studio-main-terminal");
     const { useStudioPaneTrees } = await import("@desktop/renderer/src/stores/studio/studio-pane-trees");
@@ -494,7 +540,7 @@ describe("Electron Studio root", () => {
     const anchor = useTabs.getState().openTab({ kind: "terminal", title: "First agent", sessionName: "local:t71" });
     const initial = singlePaneTab("local:t71", () => crypto.randomUUID());
     const split = splitPane(initial, initial.focus, "right", "local:t72", () => crypto.randomUUID())!;
-    useStudioPaneTrees.getState().save(anchor, { origin: "local:t71", tab: split });
+    useStudioPaneTrees.getState().save(anchor, { origin: "local:t71", tab: { ...split, focus: initial.focus } });
     useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {

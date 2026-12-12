@@ -286,6 +286,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, agentsPane, 
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
   const [focusPosition, setFocusPosition] = useState<{ index: number; key: string } | null>(null);
+  const [scrollRequest, setScrollRequest] = useState(0);
   const setFocusIndex = (index: number) => {
     const key = rows[index]?.key;
     if (key) setFocusPosition((previous) => previous?.key === key && previous.index === index ? previous : { index, key });
@@ -318,7 +319,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, agentsPane, 
     if (target < 0) target = nearestFocusable(rows, clamped, direction === 1 ? -1 : 1);
     if (target < 0) return;
     setFocusIndex(target);
-    requestAnimationFrame(() => document.getElementById(`st-row-${rows[target]?.key}`)?.focus());
+    if (agentsPane) setScrollRequest((request) => request + 1);
+    requestAnimationFrame(() => document.getElementById(`st-row-${rows[target]?.key}`)?.focus({ preventScroll: agentsPane }));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -525,8 +527,10 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, agentsPane, 
       onKeyDown={onKeyDown}
       onFocusCapture={agentsPane ? onFocusCapture : undefined}
       scrollToIndex={focus}
+      scrollRequest={agentsPane ? scrollRequest : undefined}
       focusIndex={focus}
       retainFocusedRow={agentsPane}
+      className={agentsPane ? "st-agents-list" : undefined}
       initialHeight={initialHeight}
     />
   );

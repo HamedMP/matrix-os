@@ -72,8 +72,9 @@ function focusPane(panel: HTMLElement, requested: boolean, previousFocus: HTMLEl
     const idle = !current || current === doc.body || current.closest("[role='tabpanel'][hidden]") !== null
       || (!focused && current === activationControl);
     if (!(requested && !focused) && !idle) { stop(); return; }
+    const focusScope = panel.querySelector<HTMLElement>('[data-pane][data-focused="true"]') ?? panel;
     for (const selector of TARGETS) {
-      for (const target of panel.querySelectorAll<HTMLElement>(selector)) {
+      for (const target of focusScope.querySelectorAll<HTMLElement>(selector)) {
         if (target.closest("[hidden], [aria-hidden='true'], [inert], .sr-only") || target.matches(":disabled")) continue;
         const style = doc.defaultView?.getComputedStyle(target);
         if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") continue;
@@ -95,7 +96,7 @@ function focusPane(panel: HTMLElement, requested: boolean, previousFocus: HTMLEl
   }
 
   const observer = new MutationObserver(attempt);
-  observer.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "hidden", "aria-hidden", "inert", "style"] });
+  observer.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "hidden", "aria-hidden", "inert", "style", "data-focused"] });
   // Capture runs before host activation handlers. A listener installed by that activation therefore
   // cannot see the event which created it, even when React commits before the event finishes bubbling.
   doc.addEventListener("keydown", stop, true);
