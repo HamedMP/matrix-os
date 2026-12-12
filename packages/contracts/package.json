@@ -45,6 +45,8 @@
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
+    "./voice-session": "./src/voice-session.ts",
+    "./voice-preferences": "./src/voice-preferences.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts"
   },
