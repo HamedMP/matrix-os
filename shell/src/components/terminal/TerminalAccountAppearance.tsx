@@ -5,21 +5,18 @@
 // open terminal follows the account look; the footer shows the theme gallery.
 // With the flag off the route answers 503: nothing changes and the legacy
 // picker stays (spec C2).
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
-import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
-import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
+import { xtermTheme } from "@matrix-os/terminal-themes";
 import {
   createTerminalAppearanceSession,
-  FontCursorBehavior,
   resetTerminalAppearanceSession,
-  selectThemePatch,
-  TerminalThemeGallery,
-  ThemeSourceGroup,
-  useTerminalAppearance,
+  TerminalLooksPanel,
+  useTerminalLooks,
   type AppearanceRequest,
-  type TerminalAppearanceState,
+  type TerminalLooks,
 } from "@matrix-os/ui/terminal-appearance";
+import { useSocket } from "@/hooks/useSocket";
 import { useTheme } from "@/hooks/useTheme";
 import { getGatewayUrl } from "@/lib/gateway";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -33,19 +30,12 @@ const shellAppearanceRequest: AppearanceRequest = (path, init) => fetch(`${getGa
   signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 });
 
-interface AppearanceController {
-  state: TerminalAppearanceState;
-  update(patch: TerminalAppearancePatch): void;
-  keepMine(): Promise<void>;
-  acceptTheirs(): Promise<void>;
-}
-
 // The shared look has one owner: the first mounted Terminal app loads it and
 // publishes the controller the footers read. Closing a window hands ownership
 // to the next one; only closing the last clears the account look.
-let current: AppearanceController | null = null;
+let current: TerminalLooks | null = null;
 const listeners = new Set<() => void>();
-function publish(next: AppearanceController | null): void {
+function publish(next: TerminalLooks | null): void {
   current = next;
   for (const listener of listeners) listener();
 }
@@ -93,17 +83,28 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
 }
 
 function AccountAppearanceOwner(): null {
-  const appearance = useTerminalAppearance(shellAppearanceRequest, { refreshOnFocus: true, session });
   const theme = useTheme();
-  const setAccount = useTerminalSettings((s) => s.setAccount);
   const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
-  const { state } = appearance;
+  const { subscribe, connectionEpoch } = useSocket();
+  // The gateway announces saves from other windows and devices on the owner's /ws.
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
+  const changes = useCallback((onChange: (revision: number) => void) => subscribe((message) => {
+    const event = message as { type?: unknown; revision?: unknown };
+    if (event.type === "terminal-appearance:changed" && typeof event.revision === "number") onChange(event.revision);
+  }), [subscribe]);
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
+  const themeChanges = useCallback((onChange: () => void) => subscribe((message) => {
+    if ((message as { type?: unknown }).type === "terminal-themes:changed") onChange();
+  }), [subscribe]);
+  // A reconnected /ws (new epoch) reloads the look and themes saved while it was down.
+  const looks = useTerminalLooks(shellAppearanceRequest, mode, { session, changes, themeChanges, connectionEpoch });
+  const setAccount = useTerminalSettings((s) => s.setAccount);
+  const { state, look } = looks;
 
   useEffect(() => {
     // While a new owner loads, the look the previous owner applied stays.
     if (state.status === "loading") return;
-    if (state.status !== "ready") { setAccount(null); return; }
-    const look = resolveTerminalTheme({ appearance: state.appearance, mode });
+    if (state.status !== "ready" || !look) { setAccount(null); return; }
     setAccount({
       themeId: look.id,
       xtermTheme: xtermTheme(look),
@@ -118,28 +119,18 @@ function AccountAppearanceOwner(): null {
       padding: state.appearance.padding,
       bell: state.appearance.bell,
     });
-  }, [state, mode, setAccount]);
+  }, [state, look, setAccount]);
 
-  const controller = useMemo<AppearanceController>(() => ({
-    state, update: appearance.update, keepMine: appearance.keepMine, acceptTheirs: appearance.acceptTheirs,
-  }), [state, appearance.update, appearance.keepMine, appearance.acceptTheirs]);
-  useEffect(() => { if (controller.state.status !== "loading") publish(controller); }, [controller]);
+  useEffect(() => { if (looks.state.status !== "loading") publish(looks); }, [looks]);
   return null;
 }
 
-function useAppearanceController(): AppearanceController | null {
-  return useSyncExternalStore(subscribe, () => current, () => null);
-}
-
-/** The footer theme control: the account gallery when available, otherwise the legacy picker. */
+/** The footer theme control: the Terminal looks panel when available, otherwise the legacy picker. */
 export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }): ReactElement {
-  const controller = useAppearanceController();
-  const accountThemeId = useTerminalSettings((s) => s.account?.themeId ?? null);
+  const looks = useSyncExternalStore(subscribe, () => current, () => null);
   const [open, setOpen] = useState(false);
 
-  if (!controller || controller.state.status !== "ready") return <>{fallback}</>;
-  const { state } = controller;
-  const selected = accountThemeId ?? state.appearance.darkThemeId;
+  if (!looks || looks.state.status !== "ready") return <>{fallback}</>;
 
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
@@ -164,29 +155,12 @@ export function TerminalThemeFooterControl({ fallback }: { fallback: ReactNode }
           collisionPadding={16}
           style={{
             width: "min(560px, calc(100vw - 32px))", maxHeight: "min(70vh, var(--radix-popover-content-available-height))", overflowY: "auto",
-            padding: 16, display: "flex", flexDirection: "column", gap: 16, borderRadius: 14,
+            padding: 16, borderRadius: 14,
             background: "var(--matrix-popover)", color: "var(--matrix-popover-fg)", border: "1px solid var(--matrix-border)",
             boxShadow: "0 16px 48px rgb(0 0 0 / 0.22)", zIndex: SHELL_Z_INDEX.popover,
           }}
         >
-          {state.conflict ? (
-            <div role="alert" style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
-              <span style={{ flex: 1 }}>Changed on another device</span>
-              <button type="button" onClick={() => { void controller.keepMine(); }}>Keep mine</button>
-              <button type="button" onClick={() => { void controller.acceptTheirs(); }}>Use theirs</button>
-            </div>
-          ) : null}
-          {state.error ? <div role="status" style={{ fontSize: 12, color: "var(--matrix-destructive)" }}>Couldn't save. Your change is kept here; try again.</div> : null}
-          <ThemeSourceGroup appearance={state.appearance} themes={BUILTIN_TERMINAL_THEMES} onChange={controller.update} />
-          <TerminalThemeGallery
-            themes={BUILTIN_TERMINAL_THEMES}
-            selectedId={selected}
-            onSelect={(themeId) => {
-              const theme = BUILTIN_TERMINAL_THEMES.find((candidate) => candidate.id === themeId);
-              if (theme) controller.update(selectThemePatch(state.appearance, theme));
-            }}
-          />
-          <FontCursorBehavior appearance={state.appearance} onChange={controller.update} />
+          <TerminalLooksPanel looks={looks} />
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>

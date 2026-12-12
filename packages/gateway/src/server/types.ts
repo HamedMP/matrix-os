@@ -48,6 +48,7 @@ export type ServerMessage =
   | { type: "data:change"; app: string; key: string }
   | { type: "os-view:changed"; revision: number; updatedAt: string }
   | { type: "terminal-appearance:changed"; revision: number; updatedAt: string }
+  | { type: "terminal-themes:changed"; updatedAt: string }
   | { type: "integration:connected"; service: string; accountLabel: string }
   | { type: "integration:disconnected"; service: string; id: string }
   | { type: "integration:expired"; service: string; id: string; accountLabel: string }

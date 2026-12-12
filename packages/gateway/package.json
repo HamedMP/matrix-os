@@ -39,6 +39,7 @@
     "@matrix-os/office": "workspace:*",
     "@matrix-os/scope-runtime": "workspace:*",
     "@matrix-os/terminal-runtime": "workspace:*",
+    "@matrix-os/terminal-themes": "workspace:*",
     "@pipedream/sdk": "^2.4.3",
     "@types/node-cron": "^3.0.11",
     "@xterm/headless": "6.0.0",

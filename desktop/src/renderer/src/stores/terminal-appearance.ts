@@ -10,7 +10,20 @@ import {
   isCurrentRuntimeGeneration,
 } from "./runtime-generation";
 
+/** The account look (spec 2772 B1/B2) while studio_v2_terminals is on; null otherwise. */
+export interface DesktopAccountTerminalLook {
+  themeId: string;
+  xtermTheme: ReturnType<typeof import("@matrix-os/terminal-themes").xtermTheme>;
+  /** Font, cursor and behavior from the account (spec 2772 T5); absent keeps the desktop defaults. */
+  font?: { family: string; size: number; lineHeight: number; ligatures: boolean };
+  cursor?: { style: "bar" | "block" | "underline"; blink: boolean };
+  scrollback?: number;
+  optionAsMeta?: boolean;
+}
+
 interface TerminalAppearanceState {
+  account: DesktopAccountTerminalLook | null;
+  setAccount: (account: DesktopAccountTerminalLook | null) => void;
   themeId: TerminalThemeId;
   confirmedThemeId: TerminalThemeId;
   hydrated: boolean;
@@ -94,6 +107,8 @@ function persist(
 }
 
 export const useTerminalAppearance = create<TerminalAppearanceState>()((set, get) => ({
+  account: null,
+  setAccount: (account) => set({ account }),
   themeId: DEFAULT_TERMINAL_THEME_ID,
   confirmedThemeId: DEFAULT_TERMINAL_THEME_ID,
   hydrated: false,
