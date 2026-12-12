@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
+  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -19,7 +19,7 @@ import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
-import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
@@ -53,6 +53,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
+  const surfaces = visibleEntries(useRegistry(tabSurfaces), shellFlagLookup);
+  const activeWindow = windows.find((win) => win.id === activeId);
+  const activeSurface = activeWindow && resolveTabSurface(webBuiltinTabRef(activeWindow), surfaces);
+  const pageActive = activeSurface?.page === true;
+  const lastAppWindow = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeId && !pageActive) lastAppWindow.current = activeId;
+  }, [activeId, pageActive]);
   useEffect(() => {
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
@@ -64,6 +72,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
+  const backFromPage = () => {
+    const appWindows = useWindowManager.getState().windows.filter((win) => !resolveTabSurface(webBuiltinTabRef(win), surfaces)?.page);
+    const target = appWindows.find((win) => win.id === lastAppWindow.current) ?? appWindows.at(-1);
+    if (target) activate(target.id);
+    else if (activeId) close(activeId);
+  };
   // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
   const projectNavigation = useMemo(() => ({
     openFiles: () => openWebStudioApp("__file-browser__", "Files", { openSettings, open }),
@@ -122,14 +136,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed}
+        sidebarCollapsed={pageActive || layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId="studio" isFlagOn={shellFlagLookup} onSelect={(id) => {
+        titlebar={<Titlebar signedIn actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={pageActive ? undefined : () => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        rail={<Rail activeId={activeSurface?.railId ?? "studio"} isFlagOn={shellFlagLookup} onSelect={(id) => {
+          if (id === "studio" && pageActive) backFromPage();
           if (id === "apps") onOpenCommandPalette?.();
           if (id === "settings") openSettings();
         }} />}
-        sidebar={(
+        sidebar={pageActive ? null : (
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
@@ -142,7 +157,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         )}
         main={(
           <>
-            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+            {pageActive ? null : <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />}
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <EmptyState
@@ -155,8 +170,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                   </>}
                 />
               ) : windows.map((win) => (
-                <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
-                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
+                <div key={win.id} className="st-tab-panel" role={pageActive ? undefined : "tabpanel"} aria-labelledby={pageActive ? undefined : `st-tab-${win.id}`} hidden={win.id !== activeId}>
+                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} onPageBack={pageActive && win.id === activeId ? backFromPage : undefined} />
                 </div>
               ))}
             </div>

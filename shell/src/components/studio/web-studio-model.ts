@@ -2,6 +2,10 @@ import type { TreeChat, TreeComputer, TreeSession, TabView } from "@matrix-os/ui
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 
+export function webBuiltinTabRef(win: AppWindow) {
+  return win.studioBuiltinRef ?? { kind: "builtin" as const, computerId: "local", path: win.path };
+}
+
 export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
   if (path === "__chat__") return "chat";

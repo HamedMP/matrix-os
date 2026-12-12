@@ -13,17 +13,19 @@ function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CalendarClock } from "lucide-react";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
+  function WebTabSurface({ win, active, onPageBack }: { win: { path: string; title: string }; active: boolean; onPageBack?: () => void }) {
     const nav = useContext(WebProjectAgentContextNavigation);
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
+        {onPageBack ? <button type="button" onClick={onPageBack}>Back to app</button> : null}
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
       </div>
     );
@@ -95,6 +97,36 @@ describe("Web Studio", () => {
     act(() => studioHost.host.openTab(main, { title: "Schedules" }));
     expect(useWindowManager.getState().windows).toMatchObject([{ id: opened.id, studioBuiltinRef: main }]);
     expect(useWindowManager.getState().focusedWindowId).toBe(opened.id);
+  });
+
+  it("opens a registered full page from the rail and returns to the previous tab without closing it", async () => {
+    const { registerRailItem, registerTabSurface, studioHost } = await import("@matrix-os/ui/studio");
+    const ref = { kind: "builtin", path: "__schedules__", computerId: "computer:laptop" } as const;
+    const unregisterRail = registerRailItem({ id: "schedules", label: "Schedules", icon: CalendarClock,
+      onSelect: () => studioHost.host.openTab(ref, { title: "Schedules" }) });
+    const unregisterSurface = registerTabSurface({ id: "schedules", kind: "builtin", path: ref.path, component: () => null,
+      page: true, railId: "schedules" });
+    onTestFinished(() => { unregisterSurface(); unregisterRail(); });
+    useWebStudioShell.setState({ active: true });
+    useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
+    const previous = useWindowManager.getState().focusedWindowId;
+    render(<WebViewHost />);
+
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+    expect(screen.getByRole("button", { name: "Schedules" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("separator", { name: "Resize sidebar" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+
+    expect(useWindowManager.getState().focusedWindowId).toBe(previous);
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Schedules/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Studio" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe(previous);
   });
 
   it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {

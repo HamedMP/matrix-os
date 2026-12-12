@@ -3,7 +3,7 @@
 // Faults detected: `__terminal__`/`__file-browser__`/registered `__name__` paths falling through to AppViewer.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/AppViewer", () => ({ AppViewer: ({ path, onOpenApp }: { path: string; onOpenApp?: (name: string, path: string) => void }) => <div>{`appviewer:${path}`}<button type="button" onClick={() => onOpenApp?.("Desktop", "__os-view-desktop__")}>open desktop</button></div> }));
@@ -51,6 +51,22 @@ describe("Web Studio tab surfaces", () => {
     rerender(<WebTabSurface win={window} active />);
     expect(screen.getByText("local")).toBeInTheDocument();
     expect(screen.queryByText("computer:laptop")).toBeNull();
+  });
+
+  it("passes Back only to a full-page surface", () => {
+    const returnToApp = vi.fn();
+    function SchedulePage({ onBack }: TabSurfaceProps) {
+      return onBack ? <button type="button" onClick={onBack}>Back to app</button> : null;
+    }
+    registerTabSurface({ id: "schedules", kind: "builtin", path: "__schedules__", component: SchedulePage, page: true });
+    registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", component: SchedulePage });
+    const props = { active: true, onPageBack: returnToApp };
+    const { rerender } = render(<WebTabSurface win={win("__schedules__")} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(returnToApp).toHaveBeenCalledOnce();
+
+    rerender(<WebTabSurface win={win("__brain__")} {...props} />);
+    expect(screen.queryByRole("button", { name: "Back to app" })).toBeNull();
   });
 
   it("an installed app still uses AppViewer", () => {

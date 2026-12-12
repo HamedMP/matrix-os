@@ -43,7 +43,13 @@ export const registerSidebarPane = (pane: SidebarPane) => sidebarPanes.register(
 
 // ── Tab surfaces (R25) ───────────────────────────────────────────────────────
 /** `tabRef` (not `ref`, which React reserves) is the tab's validated StudioTabRef. */
-export interface TabSurfaceProps { tabId: string; tabRef: StudioTabRef; active: boolean }
+export interface TabSurfaceProps {
+  tabId: string;
+  tabRef: StudioTabRef;
+  active: boolean;
+  /** Return to the app shown before this full page. */
+  onBack?: () => void;
+}
 export interface TabSurface extends Flagged {
   /** One surface per tab kind, or a kind + builtin path ("builtin:__terminal__"). */
   id: string;
@@ -53,6 +59,10 @@ export interface TabSurface extends Flagged {
   title?: string;
   icon?: LucideIcon;
   component: ComponentType<TabSurfaceProps>;
+  /** Highlight this rail entry when the surface is active. */
+  railId?: string;
+  /** Use the full main area while this surface is active. */
+  page?: boolean;
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
 /** Built-in surfaces must name a `__name__` path (retired `__workspace__` is refused); one surface per kind/path. */
