@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HcTerminalSchema } from "@matrix-os/herdr-core-client/terminal";
+import { HerdrSessionIdSchema } from "@matrix-os/contracts/herdr-terminals";
+import { HC_TERMINAL_ADDRESS_PATTERN, HcTerminalIdSchema, HcTerminalSchema } from "@matrix-os/herdr-core-client/terminal";
 
 const PACKAGE_SRC = join(__dirname, "../../packages/herdr-core-client/src");
 // Bidirectional overrides/isolates and zero-width marks render as nothing, so a
@@ -30,6 +31,25 @@ describe("herdr-core terminal status messages", () => {
     for (const file of readdirSync(PACKAGE_SRC).filter((name) => name.endsWith(".ts"))) {
       expect({ file, invisible: INVISIBLE_CONTROLS.test(readFileSync(join(PACKAGE_SRC, file), "utf8")) })
         .toEqual({ file, invisible: false });
+    }
+  });
+});
+
+
+describe("pinned Herdr terminal addresses", () => {
+  it.each(["t1j0", "t3m4", "t15j"])("accepts emitted bare address %s in both contracts", (address) => {
+    expect(HcTerminalIdSchema.parse(address)).toBe(address);
+    expect(HerdrSessionIdSchema.parse(address)).toBe(address);
+    expect(HC_TERMINAL_ADDRESS_PATTERN.test(address)).toBe(true);
+  });
+
+  it("retains qualified native addresses and rejects names or malformed counters", () => {
+    expect(HC_TERMINAL_ADDRESS_PATTERN.test("mac/t15j")).toBe(true);
+    expect(HerdrSessionIdSchema.safeParse("mac/t15j").success).toBe(false);
+    for (const address of ["t0", "t1a0", "t1j0/other", "mac/../t1j0", "build"]) {
+      expect(HC_TERMINAL_ADDRESS_PATTERN.test(address)).toBe(false);
+      expect(HcTerminalIdSchema.safeParse(address).success).toBe(false);
+      expect(HerdrSessionIdSchema.safeParse(address).success).toBe(false);
     }
   });
 });
