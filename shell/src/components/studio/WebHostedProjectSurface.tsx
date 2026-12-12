@@ -8,15 +8,15 @@ import { Button } from "@matrix-os/ui";
 import { EmptyState, StudioProjectPageContext, StudioProjectPageSurface, studioProjectPageRef, type StudioProjectPageHost } from "@matrix-os/ui/studio";
 import { useWebHostedComputerBindingFactory } from "@/components/settings/sections/WebComputerBindingProvider";
 import { readWebHostedProject } from "./web-hosted-project-readback";
-import { WebProjectCheckoutContext } from "./web-project-checkout-occurrences";
+import { WebProjectCheckoutContext, type WebProjectCheckoutOccurrence } from "./web-project-checkout-occurrences";
 
 type HostedProjectRef = Extract<StudioTabRef, { kind: "project" }>;
 
-function BoundProject({ binding, projectRef, computerName, tabId }: {
+function BoundProject({ binding, projectRef, computerName, tabId, accepted }: {
   binding: ComputerBinding; projectRef: HostedProjectRef; computerName: string; tabId: string;
+  accepted: WebProjectCheckoutOccurrence | undefined;
 }) {
   const { computerId, projectId } = projectRef;
-  const accepted = useContext(WebProjectCheckoutContext).get(tabId);
   const { ownerId, machineId, runtimeSlot } = binding.target;
   const sameTarget = accepted?.target.ownerId === ownerId && accepted.target.machineId === machineId
     && accepted.target.runtimeSlot === runtimeSlot;
@@ -48,9 +48,12 @@ export function WebHostedProjectSurface({ projectRef, active, computerName, tabI
 }) {
   const factory = useWebHostedComputerBindingFactory();
   const { computerId, projectId } = projectRef;
+  const accepted = useContext(WebProjectCheckoutContext).get(tabId);
+  const selection = accepted?.signal;
   const [attempt, setAttempt] = useState(0);
-  const target = useMemo(() => active && factory ? { factory, computerId, projectId, attempt } : null,
-    [active, factory, computerId, projectId, attempt]);
+  // An accepted open can replace a checkout in the same window and runtime slot. Read that selection anew.
+  const target = useMemo(() => active && factory ? { factory, computerId, projectId, attempt, selection } : null,
+    [active, factory, computerId, projectId, attempt, selection]);
   const [result, setResult] = useState<{ target: NonNullable<typeof target>; binding: ComputerBinding | null } | null>(null);
   useEffect(() => {
     if (!target) return;
@@ -79,5 +82,5 @@ export function WebHostedProjectSurface({ projectRef, active, computerName, tabI
   if (target && result?.target !== target) return <p className="st-project-load" role="status">Loading Project…</p>;
   if (!binding || retired) return <EmptyState icon={Folder} title="Project unavailable" actions={factory
     ? <Button tone="studio" variant="outline" onClick={() => setAttempt((value) => value + 1)}>Retry</Button> : undefined} />;
-  return <BoundProject binding={binding} projectRef={projectRef} computerName={computerName} tabId={tabId} />;
+  return <BoundProject binding={binding} projectRef={projectRef} computerName={computerName} tabId={tabId} accepted={accepted} />;
 }

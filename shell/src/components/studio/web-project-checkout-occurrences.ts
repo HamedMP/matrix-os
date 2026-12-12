@@ -5,7 +5,7 @@ import type { StudioProjectCheckoutOccurrence } from "@matrix-os/ui/studio";
 import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import type { WebHostedComputerBindingFactory } from "@/components/settings/sections/explicit-web-computer-binding";
 
-interface WebProjectCheckoutOccurrence extends StudioProjectCheckoutOccurrence {
+export interface WebProjectCheckoutOccurrence extends StudioProjectCheckoutOccurrence {
   readonly target: ComputerBinding["target"];
   readonly path: string;
   retire(): void;
