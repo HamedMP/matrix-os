@@ -35,6 +35,7 @@ import { useFirstTerminalLook } from "./use-first-terminal-look";
 import { FirstTerminalLookStep } from "./FirstTerminalLookStep";
 import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "./local-studio-model";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalMachine, type LocalTerminalAgent, type LocalTerminalFact } from "../../../../shared/local-terminals";
+import type { StudioHerdrPaneRef } from "../../../../shared/studio-herdr-discovery";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
@@ -88,6 +89,14 @@ export interface SignedOutStudioProps {
   terminalTabs: ReturnType<typeof useSignedOutTerminalTabs>;
 }
 
+interface SignedOutPaneTab {
+  id: string;
+  key: string;
+  terminals: string[];
+  title: string;
+  herdrRef?: StudioHerdrPaneRef;
+}
+
 /**
  * Signed-out Studio on This Mac (Figma 3a.6 `3041:6024`, 6.6 `3070:23514`, R32): This Mac and SSH
  * machines, a quiet sign-in card, and "Not signed in" in the status bar. No platform call is made here.
@@ -101,7 +110,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const setLayout = useStudioShell((s) => s.setLayout);
   const local = useLocalTerminals();
   const deviceId = useStudioDeviceId();
-  const herdrPanes = useSignedOutHerdrPanes(deviceId);
+  const herdrPanes = useSignedOutHerdrPanes(deviceId, terminalTabs.openIds);
   const nativeProjects = useNativeStudioProjects(deviceId);
   const observe = useFirstRun((s) => s.observe);
   const checklistFacts = useFirstRun((s) => s.state.facts);
@@ -141,7 +150,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const visibleComputers = activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection);
   const sidebarV1 = useMemo(() => buildStudioSidebarV1(sidebarUi.config, sidebar, activeScope, { collapsed, filter: search }),
     [sidebarUi.config, sidebar, activeScope, collapsed, search]);
-  const tabs = openIds.flatMap((id) => {
+  const tabs = openIds.flatMap<SignedOutPaneTab>((id) => {
     if (isStudioHerdrPane(id)) {
       const pane = herdrPanes.get(id);
       return pane ? [{ id, key: id, terminals: [id], title: pane.terminal.title, herdrRef: pane.ref }] : [];
@@ -154,7 +163,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       : terminals.find((terminal) => byId.has(nativeAddress(terminal))) ?? (byId.has(id) ? origin : undefined);
     if (!representative) return [];
     const address = nativeAddress(representative);
-    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(address, byId.get(address)), herdrRef: undefined }];
+    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(address, byId.get(address)) }];
   });
   useEffect(() => {
     for (const id of openIds) if (isStudioHerdrPane(id) && !herdrPanes.has(id)) closeTab(id);

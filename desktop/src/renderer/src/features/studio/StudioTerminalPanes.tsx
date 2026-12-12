@@ -319,7 +319,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={Boolean(studioHerdrRef) || ownAttachment || leaf.terminal !== sessionName}
           active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
           snapshotKey={snapshotKeyFor?.(leaf.terminal)} studioHerdrRef={studioHerdrRef}
-          paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false}
+          paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false} allowFileTransfer={!studioHerdrRef}
           findRequest={finds.byTerminal[leaf.terminal] ?? 0} onPaneAction={(action) => onPaneAction(leaf.terminal, action)} />
       </div>
     );

@@ -122,6 +122,8 @@ interface TerminalViewProps {
   onRecreate?: () => void;
   controlsHost?: HTMLElement | null;
   showPrimaryPaneActions?: boolean;
+  /** Whether the session has file placement on its own terminal host. */
+  allowFileTransfer?: boolean;
   /** Changes each time the person asks to find text (Cmd+F in the Terminal window). */
   findRequest?: number;
   /** The Terminal window's own panes take the pane buttons and keys instead of Zellij (spec 2706). */
@@ -191,6 +193,7 @@ export default function TerminalView({
   onRecreate,
   controlsHost,
   showPrimaryPaneActions,
+  allowFileTransfer = true,
   findRequest = 0,
   onPaneAction,
   attachManager: attachManagerProp,
@@ -216,7 +219,7 @@ export default function TerminalView({
   useEffect(() => { reservedKeysRef.current = reservedKeys; }, [reservedKeys]);
   const takesFocus = focused ?? active;
   const api = useConnection((state) => state.api);
-  const pasteApi = sessionName.startsWith("local:") ? null : api;
+  const pasteApi = allowFileTransfer && !sessionName.startsWith("local:") ? api : null;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
   const accountXtermTheme = useTerminalAppearance((state) => state.account?.xtermTheme ?? null);
   const accountFont = useTerminalAppearance((state) => state.account?.font ?? null);
@@ -815,6 +818,7 @@ export default function TerminalView({
       initiatingAttachment = attachmentRef.current,
       feedbackSequence = ++clipboardOperationSequenceRef.current,
     ) => {
+      if (!allowFileTransfer) return;
       const failureMessage = kind === "file" ? "File upload failed. Try again." : "Image paste failed. Try again.";
       if (files.length > MAX_TERMINAL_DROP_FILES) {
         if (isCurrentOperation(operation, initiatingAttachment)) {
@@ -860,7 +864,7 @@ export default function TerminalView({
       const feedbackSequence = ++clipboardOperationSequenceRef.current;
       const initiatingAttachment = attachmentRef.current;
       try {
-        const copiedFiles = await readNativeTerminalClipboardFiles();
+        const copiedFiles = allowFileTransfer ? await readNativeTerminalClipboardFiles() : [];
         if (!isCurrentOperation(operation, initiatingAttachment)) return;
         if (copiedFiles.length > 0) {
           await uploadAndPaste(copiedFiles, "file", operation, initiatingAttachment, feedbackSequence);
@@ -883,7 +887,7 @@ export default function TerminalView({
       const clipboardWithOptionalRead = clipboard as Clipboard & {
         read?: () => Promise<ClipboardItems>;
       };
-      if (typeof clipboardWithOptionalRead.read === "function") {
+      if (allowFileTransfer && typeof clipboardWithOptionalRead.read === "function") {
         try {
           const imageFiles = await readTerminalClipboardFiles(clipboardWithOptionalRead);
           if (imageFiles.length > 0) {
@@ -965,7 +969,7 @@ export default function TerminalView({
       host.removeEventListener("dragover", onDrag, { capture: true });
       host.removeEventListener("drop", onDrop, { capture: true });
     };
-  }, [active, pasteApi, reportClipboardFailure, reportClipboardSuccess, sessionName]);
+  }, [active, allowFileTransfer, pasteApi, reportClipboardFailure, reportClipboardSuccess, sessionName]);
 
   const banner = (() => {
     if (liveOwnership === "observer") {
@@ -984,6 +988,7 @@ export default function TerminalView({
     return null;
   })();
   const clipboardError = clipboardFeedback?.message ?? null;
+  const fileAttachment = allowFileTransfer ? { enabled: controls.enabled, onSelectFiles: selectFiles } : undefined;
   // A find request opens the bar on the terminal that is on screen.
   const findOpen = active && findRequest > 0 && findOpenFor !== findRequest;
 
@@ -995,9 +1000,9 @@ export default function TerminalView({
       style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
     >
       {controlsHost === undefined ? <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} theme={terminalTheme}
-        attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} /> : controlsHost ? createPortal(
+        attachment={fileAttachment} /> : controlsHost ? createPortal(
         <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" showPrimaryPaneActions={showPrimaryPaneActions} theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}
-          attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} />,
+          attachment={fileAttachment} />,
         controlsHost,
       ) : null}
       <div

@@ -152,7 +152,9 @@ it("opens and refocuses the exact original Herdr pane through its typed Space wi
   const input = within(pane).getByRole("textbox", { name: "Herdr fixture input" });
   expect(privatePane).not.toBeVisible();
   expect(input).toHaveFocus();
-  for (const refresh of [{ status: "unavailable" }, { status: "ready", sessions: [{ session: ref.session, status: "unavailable" }] }, ready]) {
+  const truncated = { ...ready.sessions[0], truncated: true, terminals: [] };
+  for (const refresh of [{ status: "unavailable" }, { status: "ready", sessions: [{ session: ref.session, status: "unavailable" }] },
+    { status: "ready", sessions: [truncated] }, ready]) {
     inventory = refresh;
     const calls = ipc.invoke.mock.calls.filter(([method]) => method === "studio:herdr-discover").length;
     await act(async () => fireEvent.focus(window));
@@ -175,7 +177,7 @@ it("opens and refocuses the exact original Herdr pane through its typed Space wi
   expect(attaches).toEqual([{ ref, cols: 83, rows: 29 }, { ref, cols: 83, rows: 29 }]);
   expect(privatePane).not.toBeVisible();
   const replacement = { ...terminal, createdAtMs: terminal.createdAtMs + 1_000 };
-  inventory = { ...ready, sessions: [{ ...ready.sessions[0], terminals: [replacement] }] };
+  inventory = { ...ready, sessions: [{ ...truncated, terminals: [replacement] }] };
   await act(async () => fireEvent.focus(window));
   expect(privatePane).toBeVisible();
   expect(app.queryByText(attached.textContent!)).not.toBeInTheDocument();
@@ -183,6 +185,11 @@ it("opens and refocuses the exact original Herdr pane through its typed Space wi
   fireEvent.click(await app.findByRole("button", { name: "Original Herdr tab", exact: true }));
   await waitFor(() => expect(attaches).toHaveLength(3));
   expect(attaches[2]).toEqual({ ref: { ...ref, createdAtMs: replacement.createdAtMs }, cols: 83, rows: 29 });
+  inventory = { ...ready, sessions: [{ ...truncated, omissions: [{ address: ref.address, reason: "not-live" }] }] };
+  await act(async () => fireEvent.focus(window));
+  expect(privatePane).toBeVisible();
+  expect(app.queryByRole("button", { name: "Original Herdr tab", exact: true })).not.toBeInTheDocument();
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:detach", { attachId: 43 });
   expect(ipc.invoke.mock.calls.filter(([method]) => ["local-terminal:attach", "local-terminal:create", "local-terminal:kill", "local-terminal:end"].includes(method))).toEqual([]);
 });
 
