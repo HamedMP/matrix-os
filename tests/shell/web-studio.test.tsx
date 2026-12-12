@@ -108,6 +108,7 @@ describe("Web Studio", () => {
       page: true, railId: "schedules" });
     onTestFinished(() => { unregisterSurface(); unregisterRail(); });
     useWebStudioShell.setState({ active: true });
+    useWebStudioShell.getState().setLayout({ sidebarCollapsed: false });
     useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
     const previous = useWindowManager.getState().focusedWindowId;
     render(<WebViewHost />);
@@ -117,9 +118,11 @@ describe("Web Studio", () => {
     expect(screen.getByRole("button", { name: "Schedules" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("separator", { name: "Resize sidebar" })).toBeNull();
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
 
     expect(useWindowManager.getState().focusedWindowId).toBe(previous);
+    expect(screen.getByRole("separator", { name: "Resize sidebar" })).toBeVisible();
     expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: /Schedules/ })).toBeVisible();
     expect(screen.getByRole("button", { name: "Studio" })).toHaveAttribute("aria-current", "page");
