@@ -340,6 +340,26 @@ it("uses the selected native recipe version and confirms the reviewed configurat
   expect(bots.createCustom).not.toHaveBeenCalled();
 });
 
+it("shows model discovery progress while retrying setup in the selected template", async () => {
+  const { client, bots } = fixture();
+  const recipeSetupContext = vi.fn(async () => ({ ...recipe, instructions: "Write a draft.", skills: [], capabilities: [], integrations: [], mcpServers: [] }));
+  const setupChat = { create: vi.fn(), detail: vi.fn(), admitTurn: vi.fn(), cancelRun: vi.fn() };
+  const agentClient = { ...client, bots: { ...bots, recipeSetupContext } as never, setupChat };
+  const refresh = vi.fn();
+  const panel = (loading: boolean) => <ChatAgentsPanel client={agentClient} view="recipes" onOpenBotChat={vi.fn()} onClose={vi.fn()}
+    providerCatalog={{ catalog: null, loading, error: loading ? "" : "Models unavailable.", refresh }} />;
+  const view = render(panel(false));
+  fireEvent.click(await screen.findByRole("button", { name: "Use Writing Bot" }));
+  await screen.findByRole("region", { name: "Agent setup conversation" });
+  refresh.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Retry models" }));
+  expect(refresh).toHaveBeenCalledOnce();
+  view.rerender(panel(true));
+  expect(screen.getByText("Loading models…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry models" })).toBeNull();
+  expect(setupChat.create).not.toHaveBeenCalled();
+});
+
 it("keeps a failed recipe context read on that template and starts no model turn", async () => {
   const { client, bots } = fixture();
   const setupChat = { create: vi.fn(), detail: vi.fn(), admitTurn: vi.fn(), cancelRun: vi.fn() };

@@ -37,7 +37,7 @@ type Draft = AgentDraft;
 type Library = {
   managedCustomRecoveries?: ChatAgentListResponse["managedCustomRecoveries"];
   agents: ChatAgent[]; catalog: CanonicalProviderCatalog | null; enabled: boolean;
-  loading: boolean; catalogLoading?: boolean; pending: boolean; error: string; notice: string;
+  loading: boolean; catalogLoading?: boolean; catalogError?: string; pending: boolean; error: string; notice: string;
   recipeCatalog: ChatAgentRecipeCatalog | null; connections: ChatAgentIntegrationConnection[];
   recipeLoading: boolean; recipeError: string; connectionError: string;
   editing: ChatAgent | "new" | null; draft: Draft | null;
@@ -97,6 +97,7 @@ function AgentLibraryBody({ onOpenResourceSettings, resourceSettingsOpen, state,
       </div>
       {setupChat ? <AgentSetupChat onRefreshResources={retryRecipes} onOpenResourceSettings={onOpenResourceSettings} resourceSettingsOpen={resourceSettingsOpen} resourcesLoading={state.recipeLoading} connectionError={state.connectionError} client={setupChat}
         draft={state.draft} catalog={state.catalog} loadMcpServers={client.mcpServers}
+        catalogLoading={state.catalogLoading} onRefreshCatalog={state.catalogError ? undefined : refreshModels}
         recipes={state.recipeLoading || state.recipeError ? null : state.recipeCatalog}
         connections={state.connectionError ? [] : state.connections} pending={state.pending || unfinishedRecovery} change={change}>
         {editor}
@@ -174,7 +175,7 @@ function ChatAgentsPanelBody({ client, view = "library", onClose, onSetup, onSta
     loading: true, pending: false, error: "", notice: "", editing: null, draft: null,
     recipeCatalog: null, connections: [], recipeLoading: true, recipeError: "", connectionError: "" });
   const modelCatalog = useAgentProviderCatalog(client, providerCatalog);
-  const state = { ...library, catalog: modelCatalog.catalog, catalogLoading: modelCatalog.loading };
+  const state = { ...library, catalog: modelCatalog.catalog, catalogLoading: modelCatalog.loading, catalogError: modelCatalog.error };
   const [setupPaused, setSetupPaused] = useState(false);
   const [botRecipeAttempt, setBotRecipeAttempt] = useState(0);
   const [botRecipeResult, setBotRecipeResult] = useState<{
@@ -453,6 +454,7 @@ function ChatAgentsPanelBody({ client, view = "library", onClose, onSetup, onSta
     (await client.bots!.instantiate({ recipe, clientRequestId, ...(selection ? { selection } : {}),
       ...(name ? { name } : {}), ...(configuration ? { configuration } : {}) })).chatId : undefined;
   const recipes = creationView;
+  const showLibraryCatalogStatus = (!recipes || state.editing) && !(dailyRecipe && setupResources);
   const scratchBlocked = state.loading || !state.enabled || state.pending || jevPending || state.agents.length >= 100;
   const title = dailyRecipe || state.editing === "new" || recipes ? "New agent" : state.editing ? "Edit agent" : "Your AI team";
   useEffect(() => { onTitleChange?.(title); }, [onTitleChange, title]);
@@ -466,7 +468,7 @@ function ChatAgentsPanelBody({ client, view = "library", onClose, onSetup, onSta
     </header>
 
     {setupPaused ? <button type="button" className={button} onClick={() => { setSetupPaused(false); modelCatalog.refresh(); }}>Resume agent setup</button> : null}
-    {(!recipes || state.editing) && (modelCatalog.loading || modelCatalog.error) ? <div className="px-4 sm:px-6">
+    {showLibraryCatalogStatus && (modelCatalog.loading || modelCatalog.error) ? <div className="px-4 sm:px-6">
       <div className="matrix-chat-agent-catalog-status matrix-chat-agent-catalog-status--library">
         {modelCatalog.loading ? <p role="status">Loading models…</p> : <>
           <p role="alert">{modelCatalog.error}</p>
