@@ -1,50 +1,122 @@
 /**
- * WS-11 platform composition (spec 2789 §10). Builds the Team routes over the
- * organization projection that collaboration bootstrap already owns. Without
- * that projection (collaboration fail-closed) every Team route answers 503,
- * because missing configuration is not "not found".
+ * WS-11 platform composition (spec 2789 §10). Bootstraps the team-org tables,
+ * builds the Team routes over the organization projection that collaboration
+ * bootstrap owns, and runs the invite expiry sweeper. Without the projection
+ * (collaboration fail-closed) every Team route answers 503, because missing
+ * configuration is not "not found". Shutdown clears the sweeper and waits for
+ * an in-flight tick (5 s cap) before the pool owner closes the pool.
  */
 import { Hono } from "hono";
+import type { Kysely } from "kysely";
 import type { ActorResolver } from "../organizations/actor.js";
 import { createOrgOwnership, type OrgOwnership } from "../organizations/ownership.js";
 import type { PlatformOrganizations } from "../organizations/wiring.js";
+import { ClerkOrganizationUpstreamClient } from "../organizations/clerk-resolver.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
+import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "./database.js";
 import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
+import { TeamGroups } from "./groups.js";
+import { createTeamInviteRoutes } from "./invite-routes.js";
+import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import type { TeamMemberProfile } from "./roster-read.js";
+
+export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
+const SHUTDOWN_WAIT_MS = 5_000;
 
 export interface TeamOrgComposition {
   routes: Hono;
   gate: TeamOrgGate;
   /** Null while the organization projection is unavailable. */
   orgOwnership: OrgOwnership | null;
+  invites: TeamInvites | null;
+  groups: TeamGroups | null;
   shutdown(): Promise<void>;
 }
 
-export function createTeamOrg(options: {
+export function resolveAppOrigin(env: Readonly<Record<string, string | undefined>>): string {
+  const raw = env.MATRIX_APP_ORIGIN ?? env.PLATFORM_PUBLIC_URL ?? "https://app.matrix-os.com";
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" || url.hostname === "localhost" || url.hostname.endsWith(".localhost") ? url.origin : "https://app.matrix-os.com";
+  } catch (error: unknown) {
+    if (!(error instanceof TypeError)) throw error;
+    return "https://app.matrix-os.com";
+  }
+}
+
+export async function createTeamOrg(options: {
   env: NodeJS.ProcessEnv;
   flags?: ServerFeatureFlags;
+  db?: Kysely<TeamOrgDatabase>;
   organizations?: Pick<PlatformOrganizations, "repository" | "projection">;
   resolveActor: ActorResolver;
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
-}): TeamOrgComposition {
+  inviteUpstream?: TeamInviteUpstream;
+  startTimers?: boolean;
+  now?: () => Date;
+}): Promise<TeamOrgComposition> {
   const gate = createTeamOrgGate({ env: options.env, ...(options.flags ? { flags: options.flags } : {}) });
   const routes = new Hono();
   const organizations = options.organizations;
+  const access = {
+    repository: organizations?.repository ?? unavailableRepository,
+    projection: organizations?.projection ?? { isCurrentMember: async () => false, reconcile: unavailable },
+  };
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
     available: Boolean(organizations),
-    repository: organizations?.repository ?? unavailableRepository,
-    projection: organizations?.projection ?? { isCurrentMember: async () => false },
+    ...access,
     ...(options.resolveMemberProfiles ? { resolveMemberProfiles: options.resolveMemberProfiles } : {}),
   }));
+
+  let groups: TeamGroups | null = null;
+  let invites: TeamInvites | null = null;
+  if (options.db) {
+    await bootstrapTeamOrgDatabase(options.db);
+    const now = options.now ?? (() => new Date());
+    groups = new TeamGroups(options.db, now);
+    const upstream = options.inviteUpstream
+      ?? (options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined);
+    invites = new TeamInvites({ db: options.db, groups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    routes.route("/", createTeamInviteRoutes({
+      gate,
+      resolveActor: options.resolveActor,
+      available: Boolean(organizations),
+      groups,
+      invites,
+      ...access,
+    }));
+  }
+
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  let sweeping: Promise<unknown> | undefined;
+  if (options.startTimers && invites) {
+    const sweeper = invites;
+    sweepTimer = setInterval(() => {
+      if (sweeping) return;
+      sweeping = sweeper.expireDue()
+        .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
+        .finally(() => { sweeping = undefined; });
+    }, INVITE_SWEEP_INTERVAL_MS);
+    sweepTimer.unref?.();
+  }
+
   return {
     routes,
     gate,
     orgOwnership: organizations ? createOrgOwnership(organizations.repository) : null,
+    invites,
+    groups,
     async shutdown() {
-      // A1 owns no timers; later layers stop their sweepers here.
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = undefined;
+      if (sweeping) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([sweeping, new Promise((resolve) => { timer = setTimeout(resolve, SHUTDOWN_WAIT_MS); })]);
+        if (timer) clearTimeout(timer);
+      }
     },
   };
 }

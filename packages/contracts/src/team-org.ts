@@ -75,3 +75,101 @@ export type TeamOrganizationSummary = z.infer<typeof TeamOrganizationSummarySche
 export type TeamRosterPage = z.infer<typeof TeamRosterPageSchema>;
 export type TeamRosterQuery = z.infer<typeof TeamRosterQuerySchema>;
 export type OrgMembershipChangedEvent = z.infer<typeof OrgMembershipChangedEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Groups (UI calls them teams) and invites — layer A2 (spec 2789 R-11..R-13, R-18)
+// ---------------------------------------------------------------------------
+
+export const TEAM_GROUPS_PER_ORG = 200;
+export const TEAM_GROUP_NAME_MAX = 80;
+export const TEAM_INVITE_BATCH_MAX = 10;
+export const TEAM_INVITE_GROUPS_MAX = 5;
+export const TEAM_PENDING_INVITES_PER_ORG = 500;
+export const TEAM_INVITE_LINK_MAX_USES = 500;
+/** How long after a revoke the same invite may be restored (5 s Undo plus network slack). */
+export const TEAM_INVITE_UNDO_WINDOW_MS = 10_000;
+
+export const TeamGroupIdSchema = z.uuid();
+export const TeamInviteIdSchema = z.uuid();
+export const TeamGroupNameSchema = z.string().trim().min(1).max(TEAM_GROUP_NAME_MAX);
+
+export const OrganizationGroupSchema = z.object({
+  groupId: TeamGroupIdSchema,
+  name: TeamGroupNameSchema,
+  memberCount: z.number().int().nonnegative().max(TEAM_MAX_MEMBERS),
+  memberActorIds: z.array(TeamActorIdSchema).max(TEAM_MAX_MEMBERS),
+  revision: z.number().int().positive(),
+}).strict();
+
+export const OrganizationGroupListSchema = z.object({
+  groups: z.array(OrganizationGroupSchema).max(TEAM_GROUPS_PER_ORG),
+}).strict();
+
+export const CreateGroupInputSchema = z.object({ name: TeamGroupNameSchema }).strict();
+export const RenameGroupInputSchema = z.object({ name: TeamGroupNameSchema, revision: z.number().int().positive() }).strict();
+
+/** What the invite list shows. `not_sent` means Clerk never accepted the email (Resend retries). */
+export const TeamInviteStatusSchema = z.enum(["pending", "not_sent", "waiting_for_approval", "joined", "expired", "revoked", "exhausted"]);
+
+const InviteBaseSchema = z.object({
+  inviteId: TeamInviteIdSchema,
+  role: OrganizationManagementRoleSchema,
+  groupIds: z.array(TeamGroupIdSchema).max(TEAM_INVITE_GROUPS_MAX),
+  status: TeamInviteStatusSchema,
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  revision: z.number().int().positive(),
+});
+
+export const OrganizationInviteSchema = z.discriminatedUnion("kind", [
+  InviteBaseSchema.extend({ kind: z.literal("email"), emailAddress: z.email().max(320) }).strict(),
+  InviteBaseSchema.extend({ kind: z.literal("fde"), emailAddress: z.email().max(320) }).strict(),
+  InviteBaseSchema.extend({
+    kind: z.literal("link"),
+    /** "Link nw-7Hq2": org prefix plus the code's first four characters. */
+    label: z.string().min(1).max(32),
+    uses: z.number().int().nonnegative(),
+    maxUses: z.number().int().min(1).max(TEAM_INVITE_LINK_MAX_USES),
+    waitingForApproval: z.number().int().nonnegative(),
+    requireApproval: z.boolean(),
+  }).strict(),
+]);
+
+/** Every pending invite plus the 100 most recent closed ones. */
+export const OrganizationInviteListSchema = z.object({
+  invites: z.array(OrganizationInviteSchema).max(TEAM_PENDING_INVITES_PER_ORG + 100),
+}).strict();
+
+export const CreateEmailInvitesInputSchema = z.object({
+  emailAddresses: z.array(z.email().max(320)).min(1).max(TEAM_INVITE_BATCH_MAX)
+    .refine((emails) => new Set(emails.map((email) => email.trim().toLowerCase())).size === emails.length, "Duplicate email"),
+  role: OrganizationManagementRoleSchema,
+  groupIds: z.array(TeamGroupIdSchema).max(TEAM_INVITE_GROUPS_MAX).default([]),
+}).strict();
+
+export const CreateEmailInvitesResultSchema = z.object({
+  invites: z.array(OrganizationInviteSchema).max(TEAM_INVITE_BATCH_MAX),
+}).strict();
+
+export const CreateInviteLinkInputSchema = z.object({
+  role: OrganizationManagementRoleSchema.default("org:member"),
+  groupIds: z.array(TeamGroupIdSchema).max(TEAM_INVITE_GROUPS_MAX).default([]),
+  expiresInDays: z.union([z.literal(1), z.literal(7), z.literal(30)]).default(7),
+  maxUses: z.number().int().min(1).max(TEAM_INVITE_LINK_MAX_USES).default(25),
+  requireApproval: z.boolean().default(false),
+}).strict();
+
+/** The only response that carries the link: the code is never stored or shown again. */
+export const CreateInviteLinkResultSchema = z.object({
+  invite: OrganizationInviteSchema,
+  url: z.url().max(512),
+}).strict();
+
+export const UndoRevokeInviteInputSchema = z.object({ revision: z.number().int().positive() }).strict();
+
+export type OrganizationGroup = z.infer<typeof OrganizationGroupSchema>;
+export type OrganizationInvite = z.infer<typeof OrganizationInviteSchema>;
+export type TeamInviteStatus = z.infer<typeof TeamInviteStatusSchema>;
+export type CreateEmailInvitesInput = z.infer<typeof CreateEmailInvitesInputSchema>;
+export type CreateInviteLinkInput = z.infer<typeof CreateInviteLinkInputSchema>;
+export type CreateInviteLinkResult = z.infer<typeof CreateInviteLinkResultSchema>;

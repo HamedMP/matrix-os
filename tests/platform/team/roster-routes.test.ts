@@ -62,7 +62,7 @@ describe("Team roster route (spec 2789 A1)", () => {
   });
 
   function app(options: { withOrganizations?: boolean } = {}) {
-    return createTeamOrg({
+    const composition = createTeamOrg({
       env,
       organizations: options.withOrganizations === false ? undefined : { repository, projection },
       resolveActor: async () => actor,
@@ -70,7 +70,8 @@ describe("Team roster route (spec 2789 A1)", () => {
         displayName: actorId === admin ? "Rosa Admin" : "Leo Member",
         emailAddress: actorId === admin ? "rosa@northwind.test" : "leo@northwind.test",
       }])),
-    }).routes;
+    });
+    return { request: async (path: string) => (await composition).routes.request(path) };
   }
 
   it("lets a signed-out request learn nothing (401)", async () => {
