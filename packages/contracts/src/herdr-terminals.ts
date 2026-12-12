@@ -44,6 +44,22 @@ export const HerdrSessionListSchema = z.strictObject({
 });
 export type HerdrSessionList = z.infer<typeof HerdrSessionListSchema>;
 
+const HerdrImportName = z.string().min(1).max(120).regex(SAFE_TEXT);
+const HerdrImportGroup = z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: HerdrImportName.nullable() });
+export const HostedHerdrImportSessionSchema = z.strictObject({
+  session: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+  status: z.enum(["ready", "unavailable"]),
+  terminals: z.array(z.strictObject({
+    address: HerdrSessionIdSchema,
+    createdAtMs: z.number().int().positive(),
+    space: HerdrImportGroup,
+    tab: HerdrImportGroup,
+    foreground: z.strictObject({ name: HerdrImportName }).optional(),
+  })).max(256),
+  truncated: z.literal(true).optional(),
+});
+export type HostedHerdrImportSession = z.infer<typeof HostedHerdrImportSessionSchema>;
+
 /** Whether a terminal ref names a Herdr terminal rather than a Matrix one. */
 export function isHerdrTerminalRef(ref: { workspaceId: string } | null | undefined): boolean {
   return ref?.workspaceId === HERDR_TERMINAL_WORKSPACE_ID;

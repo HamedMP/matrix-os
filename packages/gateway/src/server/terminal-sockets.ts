@@ -1,5 +1,6 @@
 /** Register every terminal socket: Matrix tabs, the terminal event stream, and Herdr sessions (spec 2701). */
 import type { HerdrAdapter } from "../herdr/adapter.js";
+import { hostedHerdrImportFromEnv } from "../herdr/hosted-import.js";
 import { registerHerdrSessionRoutes } from "../herdr/register.js";
 import { registerTerminalEventWebSocket } from "../terminal-agent/events-ws.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
@@ -17,5 +18,6 @@ export function registerTerminalSockets(options: Omit<TerminalTabSocketOptions, 
   return registerHerdrSessionRoutes({
     app, upgradeWebSocket, adapter: options.herdrSessions, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds,
     terminalLiveOwnership, terminalInputActivity: terminalAgents.inputActivity,
+    hostedImport: hostedHerdrImportFromEnv(process.env),
   });
 }
