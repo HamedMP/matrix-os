@@ -67,6 +67,7 @@ import { useWebAccountComputerInventory, webAccountComputers } from "./use-web-a
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
 import { useWebStudioFolderBrowser } from "./use-web-studio-folder-browser";
+import { WebProjectCheckoutContext } from "./web-project-checkout-occurrences";
 import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webHostedProjectWindowPath, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
@@ -648,6 +649,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const focusedComputer = activeRef && "computerId" in activeRef ? activeRef.computerId : undefined;
   const folderBrowser = useWebStudioFolderBrowser({
     account: accountInventory, sidebar: sidebarComputers, documentAlias: COMPUTER_ID, documentBinding: terminalBinding,
+    accountAuthority, openWindow: open,
     ownerId: startup.cacheScope?.userId ?? undefined, covered: settingsOpen,
     scopeKey: JSON.stringify([accountAuthority, sidebarV1.selection, activeId, activeWindow?.path, activeRef]),
     preferredComputerId: selectedComputer ?? focusedComputer ?? terminalBinding?.computerId,
@@ -893,6 +895,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
+            <WebProjectCheckoutContext.Provider value={folderBrowser.occurrences}>
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -909,6 +912,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
               ))}
             </div>
             </WebStudioSharedProvider>
+            </WebProjectCheckoutContext.Provider>
             </StudioScopePageContext.Provider>
             </StudioFolderPageContext.Provider>
             </StudioInboxContext.Provider>

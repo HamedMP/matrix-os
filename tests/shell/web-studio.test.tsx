@@ -202,7 +202,7 @@ describe("Web Studio", () => {
     }
   });
 
-  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
+  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog", "replaced after open", "reselected"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
     const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
     const { MatrixComputerSchema, parseChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
@@ -219,6 +219,7 @@ describe("Web Studio", () => {
     const privateFolder = "synthetic-private-project-74";
     const receipt = { path: privateFolder, projectId: "proj_release", projectSlug: "release" };
     let mainMachine = "main-machine";
+    let checkoutId = "checkout_release";
     let releaseReadback: (() => void) | undefined;
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(String(input), root);
@@ -236,16 +237,18 @@ describe("Web Studio", () => {
       }
       if (url.pathname === mainRoute + "/api/projects/folder-open") return Response.json(receipt);
       if (url.pathname === mainRoute + "/api/projects/proj_release/studio-checkout") {
-        const checkout = { projectId: receipt.projectId, computerId: "computer:primary", checkoutId: "checkout_release" };
+        const checkout = { projectId: receipt.projectId, computerId: "computer:primary", checkoutId };
         return Response.json({ project: {
           projectId: receipt.projectId, name: "Verified release", homeComputerId: null, homeState: "unset",
           targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
           checkouts: [{ ...checkout, path: outcome === "changed catalog" ? "replacement" : receipt.path, runtimeProjectId: receipt.projectId,
-            git: { branch: "release", ahead: null, behind: null, status: "clean" } }],
+            git: { branch: checkoutId === "checkout_release" ? "release" : "new-release", ahead: null, behind: null, status: "clean" } }],
         } });
       }
       if (url.pathname === mainRoute + "/api/projects/release/files-location") {
-        if (outcome === "accepted" || outcome === "changed catalog") return Response.json({ path: receipt.path });
+        if (outcome !== "retargeted" && outcome !== "dismissed" && outcome !== "replaced after dispatch" && outcome !== "replaced") {
+          return Response.json({ path: receipt.path });
+        }
         return new Response(new ReadableStream({ start(controller) {
           releaseReadback = () => {
             controller.enqueue(new TextEncoder().encode(JSON.stringify({ path: receipt.path })));
@@ -313,7 +316,7 @@ describe("Web Studio", () => {
       if (outcome === "changed catalog") {
         expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
         expect(useWindowManager.getState().windows).toHaveLength(0);
-      } else if (outcome !== "accepted") {
+      } else if (outcome === "dismissed" || outcome === "retargeted") {
         await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
         if (outcome === "dismissed") fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
         else {
@@ -327,7 +330,11 @@ describe("Web Studio", () => {
         await waitFor(() => expect(useWindowManager.getState().windows.map((win) => webWindowRef(win.path, "computer:staging")))
           .toContainEqual({ kind: "project", computerId: "computer:primary", projectId: receipt.projectId }));
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
-        expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: "Open folder", exact: true })).not.toBeInTheDocument());
+        const overview = screen.getByRole("tabpanel", { name: "Overview", exact: true });
+        expect(within(overview).getByRole("heading", { name: "Opened on Main computer" })).toBeVisible();
+        expect(within(overview).getByText(`~/${privateFolder}`)).toBeVisible();
+        expect(within(overview).queryByRole("button", { name: "New terminal" })).toBeNull();
         const tab = screen.getByRole("tab", { name: privateFolder, exact: true });
         const tooltip = screen.getByTitle(privateFolder);
         const close = screen.getByRole("button", { name: `Close ${privateFolder}`, exact: true });
@@ -335,9 +342,33 @@ describe("Web Studio", () => {
           expect(element.closest(".ph-no-capture")).toBe(tooltip);
         }
         const [opened] = useWindowManager.getState().windows;
+        if (outcome === "reselected") {
+          fireEvent.click(screen.getByRole("tab", { name: "Checkouts", exact: true }));
+          checkoutId = "checkout_new_release";
+          fireEvent.click(projects.getAllByRole("button", { name: "Open folder…", exact: true })[0]!);
+          const next = within(await screen.findByRole("dialog", { name: "Open folder", exact: true }));
+          fireEvent.click(await next.findByRole("button", { name: "Browse Main computer", exact: true }));
+          fireEvent.click(await next.findByRole("option", { name: privateFolder }));
+          fireEvent.click(next.getByRole("button", { name: "Open as project", exact: true }));
+          const updated = await screen.findByRole("tabpanel", { name: "Overview", exact: true });
+          expect(within(updated).getByText("new-release")).toBeVisible();
+          expect(useWindowManager.getState().windows.map(({ id }) => id)).toEqual([opened!.id]);
+          return;
+        }
+        if (outcome === "replaced after open") {
+          act(() => { useWindowManager.getState().openWindow("Notes", "__notes__", 0); });
+          mainMachine = "replacement-machine";
+          act(() => { useWindowManager.getState().restoreAndFocusWindow(opened!.id); });
+          expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
+          expect(screen.queryByRole("tabpanel", { name: "Overview", exact: true })).toBeNull();
+          expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
+          return;
+        }
         act(() => { useWindowManager.getState().closeWindow(opened!.id); });
         act(() => { useWindowManager.getState().openWindow(opened!.title, opened!.path, 0); });
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
+        expect(screen.queryByRole("tabpanel", { name: "Overview", exact: true })).toBeNull();
+        expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
       }
 
       const operations = fetcher.mock.calls.map(([url, init]) => ({ url: new URL(String(url), root), init })).filter(({ url }) =>

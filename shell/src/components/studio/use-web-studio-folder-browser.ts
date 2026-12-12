@@ -3,17 +3,20 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { createGatewayFolderBrowser, type GatewayFolderOpenResult } from "@matrix-os/client";
 import type { MatrixComputer } from "@matrix-os/contracts";
-import { displayComputerName, isHomeRelativeFolderPath, StudioComputerIdSchema, StudioProjectCheckoutError, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { displayComputerName, isHomeRelativeFolderPath, StudioComputerIdSchema, StudioProjectCheckoutError, type StudioCheckoutRef, type StudioComputerId } from "@matrix-os/contracts/studio";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
-import { registerStudioCommand, studioHost, useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserComputer,
+import { registerStudioCommand, useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserComputer,
   type StudioFolderBrowserHost, type TreeComputer } from "@matrix-os/ui/studio";
 import { useWebHostedComputerBindingFactory } from "@/components/settings/sections/WebComputerBindingProvider";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { readWebHostedProject } from "./web-hosted-project-readback";
+import { useWebProjectCheckoutOccurrences } from "./web-project-checkout-occurrences";
+import { webHostedProjectWindowPath } from "./web-studio-model";
 
 type HostedBindingFactory = NonNullable<ReturnType<typeof useWebHostedComputerBindingFactory>>;
 type ComputerCandidate = Pick<TreeComputer, "id" | "label" | "connection">;
-type OpenProject = (project: Extract<GatewayFolderOpenResult, { status: "ok" }>, binding: ComputerBinding) => void;
+type OpenProject = (project: Extract<GatewayFolderOpenResult, { status: "ok" }>, checkout: StudioCheckoutRef, binding: ComputerBinding) => boolean;
 
 function webFolderBrowserComputers(
   account: readonly MatrixComputer[], sidebar: readonly ComputerCandidate[], documentAlias: string,
@@ -103,7 +106,12 @@ function lazyFolderBinding({ computerId, ownerId, factory, dialog, key, onProjec
       if (!target.isCurrent()) return { status: "error", code: "target_changed" };
       if (result.status === "error") return result;
       try {
-        await readWebHostedProject(target.binding, result, lifetime);
+        const project = await readWebHostedProject(target.binding, result, lifetime);
+        const checkout = project.checkouts[0];
+        if (!target.isCurrent() || !checkout) return { status: "error", code: "target_changed" };
+        const { projectId, checkoutId, computerId } = checkout;
+        return onProjectOpened(result, { projectId, checkoutId, computerId }, target.binding)
+          ? { status: "opened" } : { status: "error", code: "target_changed" };
       } catch (error: unknown) {
         if (!target.isCurrent() || (error instanceof StudioProjectCheckoutError && error.code === "wrong_target")) {
           return { status: "error", code: "target_changed" };
@@ -111,9 +119,6 @@ function lazyFolderBinding({ computerId, ownerId, factory, dialog, key, onProjec
         console.warn("[studio] Project checkout confirmation failed:", error instanceof Error ? error.name : "UnknownError");
         return { status: "error", code: "register_failed" };
       }
-      if (!target.isCurrent()) return { status: "error", code: "target_changed" };
-      onProjectOpened(result, target.binding);
-      return { status: "opened" };
     },
   };
 }
@@ -135,14 +140,16 @@ function webFolderBindings({ requestId, dialog, ownerId, factory, onProjectOpene
 }
 
 export function useWebStudioFolderBrowser({ account, sidebar, documentAlias, documentBinding, ownerId, scopeKey,
-  preferredComputerId, preferredIsDocumentAlias, covered }: {
+  accountAuthority, openWindow, preferredComputerId, preferredIsDocumentAlias, covered }: {
   account: readonly MatrixComputer[]; sidebar: readonly ComputerCandidate[]; documentAlias: string;
   documentBinding: HostedWebTerminalBinding | null; ownerId?: string; scopeKey: string;
+  accountAuthority: string; openWindow(title: string, path: string, retitle: boolean): void;
   preferredComputerId?: string; preferredIsDocumentAlias: boolean; covered: boolean;
 }) {
   const controller = useStudioFolderBrowser();
   const { open, request } = controller;
   const factory = useWebHostedComputerBindingFactory();
+  const { occurrences, remember } = useWebProjectCheckoutOccurrences(accountAuthority, factory);
   const queryClient = useQueryClient();
   const authenticatedOwner = ownerId ?? documentBinding?.target.ownerId;
   const scope = useRef<AbortController | null>(null);
@@ -173,14 +180,19 @@ export function useWebStudioFolderBrowser({ account, sidebar, documentAlias, doc
 
   const computers = useMemo(() => webFolderBrowserComputers(account, sidebar, documentAlias, documentBinding, !!factory && !!authenticatedOwner),
     [account, sidebar, documentAlias, documentBinding, factory, authenticatedOwner]);
-  const onProjectOpened = useCallback<OpenProject>((project, binding) => {
+  const onProjectOpened = useCallback<OpenProject>((project, checkout, binding) => {
+    const path = webHostedProjectWindowPath({ kind: "project", computerId: project.computerId, projectId: project.projectId });
+    if (!path) return false;
     const title = project.path.split("/").at(-1) || project.projectSlug;
-    studioHost.host.openTab({ kind: "project", computerId: project.computerId, projectId: project.projectId }, { title });
+    openWindow(title, path, true);
+    const window = useWindowManager.getState().getFocusedWindow();
+    if (window?.path !== path || !remember(window, checkout, binding.target)) return false;
     if (documentBinding && !documentBinding.signal.aborted && documentBinding.target.ownerId === binding.target.ownerId
       && documentBinding.target.machineId === binding.target.machineId && documentBinding.target.runtimeSlot === binding.target.runtimeSlot) {
       void queryClient.invalidateQueries({ queryKey: ["web-studio-projects", documentBinding.gatewayUrl, documentBinding.generation], exact: true });
     }
-  }, [documentBinding, queryClient]);
+    return true;
+  }, [documentBinding, openWindow, queryClient, remember]);
   const bindingFor = useMemo(() => request && factory && authenticatedOwner ? webFolderBindings({
     requestId: request.id, dialog: request.signal, ownerId: authenticatedOwner, factory, onProjectOpened,
   }) : null, [authenticatedOwner, factory, request, onProjectOpened]);
@@ -189,5 +201,5 @@ export function useWebStudioFolderBrowser({ account, sidebar, documentAlias, doc
     bindingFor: (id) => computers.some(({ computerId, availability }) => computerId === id && availability === "ready") ? bindingFor?.(id) ?? null : null,
   }), [computers, bindingFor]);
 
-  return { controller, host, openDefault, openOnComputer, browseFolders };
+  return { controller, host, occurrences, openDefault, openOnComputer, browseFolders };
 }
