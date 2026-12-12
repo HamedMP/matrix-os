@@ -222,6 +222,51 @@ describe("local terminal ports per window", () => {
     }
   });
 
+  it("keeps a pending Studio attach private until the window owns its port", async () => {
+    const core = fakeCore();
+    core.onCall(({ id }) => core.reply(id, { result: { channel: 3 } }));
+    const connection = await connectHc({ open: () => core.socket, expectedVersion: LOCAL_TERMINAL_VERSION });
+    try {
+      const studioWindow = fakeTarget();
+      const terminalWindow = fakeTarget();
+      const streams = streamsWithFakePorts();
+      const sessions = createHcSessions({ ensure: async () => connection }, streams.sink);
+      const resize = vi.spyOn(sessions, "resize");
+      const detach = vi.spyOn(sessions, "detach");
+      streams.bind(sessions);
+      const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
+      const pendingConnection = Promise.withResolvers<typeof connection>();
+      registerLocalTerminalIpc({ handle: (channel, handler) => { handlers.set(channel, handler); } },
+        sessions as LocalTerminalHost, () => true, streams, () => pendingConnection.promise);
+      const attach = handlers.get("studio:herdr-attach")!({ sender: studioWindow }, {
+        ref: { profileId: "8d6448d3-e8d6-4b9e-8e88-148104ff45bd", session: "default",
+          coreId: "67b2ae55", address: "t5", createdAtMs: 1800 },
+        cols: 80, rows: 24,
+      });
+      const invokeResize = (sender: object) =>
+        handlers.get("local-terminal:resize")!({ sender }, { attachId: 1, cols: 81, rows: 24 });
+      const invokeDetach = (sender: object) => handlers.get("local-terminal:detach")!({ sender }, { attachId: 1 });
+      expect(sessions.attached()).toBe(1);
+      expect(streams.size()).toBe(0);
+      for (const sender of [studioWindow, terminalWindow]) {
+        expect(await invokeResize(sender)).toEqual({ ok: false });
+        expect(await invokeDetach(sender)).toEqual({ ok: false });
+      }
+      expect(resize).not.toHaveBeenCalled();
+      expect(detach).not.toHaveBeenCalled();
+
+      pendingConnection.resolve(connection);
+      expect(await attach).toEqual({ ok: true, attachId: 1 });
+      expect(await invokeResize(terminalWindow)).toEqual({ ok: false });
+      expect(await invokeDetach(terminalWindow)).toEqual({ ok: false });
+      expect(await invokeResize(studioWindow)).toEqual({ ok: true });
+      expect(await invokeDetach(studioWindow)).toEqual({ ok: true });
+      expect(resize).toHaveBeenCalledExactlyOnceWith(1, { cols: 81, rows: 24 });
+      expect(detach).toHaveBeenCalledExactlyOnceWith(1);
+      expect(core.socket.destroyed).toBe(true);
+    } finally { connection.close(); }
+  });
+
   it("closes only the ports of the window that went, and names their attachments", () => {
     const terminalWindow = fakeTarget();
     const mainWindow = fakeTarget();

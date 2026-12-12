@@ -47,14 +47,14 @@ export function registerLocalTerminalIpc(
   authorizeSender: (event: unknown, channel: string) => boolean,
   streams: {
     open(attachId: number, requester: PortWindow): boolean;
-    isOwnedByAnother(attachId: number, requester: unknown): boolean;
+    owns(attachId: number, requester: unknown): boolean;
     release(attachId: number): void;
     releaseFor(window: unknown): number[];
   },
   openStudioHerdrConnection?: (ref: StudioHerdrPaneRef) => Promise<HcConnection>,
 ): (window: unknown) => void {
   if (typeof host?.list !== "function" || typeof authorizeSender !== "function"
-    || typeof streams?.open !== "function" || typeof streams.isOwnedByAnother !== "function" || typeof streams.releaseFor !== "function") {
+    || typeof streams?.open !== "function" || typeof streams.owns !== "function" || typeof streams.releaseFor !== "function") {
     throw new Error("local terminal service unavailable");
   }
   // Only the two authorized window roles enter here. Reloading a webContents
@@ -194,11 +194,11 @@ export function registerLocalTerminalIpc(
     "local-terminal:attach": ({ id, cols, rows }, event) =>
       attach("local-terminal:attach", id, { cols, rows }, event),
     "local-terminal:resize": ({ attachId, cols, rows }, event) => quiet("local-terminal:resize", () => {
-      if (streams.isOwnedByAnother(attachId, requestingWindow(event))) return false;
+      if (!streams.owns(attachId, requestingWindow(event))) return false;
       return host.resize(attachId, { cols, rows });
     }),
     "local-terminal:detach": ({ attachId }, event) => quiet("local-terminal:detach", () => {
-      if (streams.isOwnedByAnother(attachId, requestingWindow(event))) return false;
+      if (!streams.owns(attachId, requestingWindow(event))) return false;
       streams.release(attachId);
       host.detach(attachId);
     }),

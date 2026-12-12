@@ -111,9 +111,9 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     bind(next: LocalTerminalStreamHost): void { host = next; },
     /** Makes sure the window that attached has the attachment's port before it learns the id. */
     open,
-    isOwnedByAnother(attachId: number, requester: unknown): boolean {
+    owns(attachId: number, requester: unknown): boolean {
       const owner = owners.get(attachId);
-      return owner !== undefined && owner !== requester;
+      return owner !== undefined && owner === requester;
     },
     /** A window closed, reloaded or crashed: its ports go, and their attachments are returned to detach. */
     releaseFor(window: unknown): number[] {

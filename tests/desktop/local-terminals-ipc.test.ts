@@ -47,7 +47,7 @@ function setup(authorized = true, openStudioHerdrConnection?: () => Promise<HcCo
   const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
   const authorize = vi.fn((event: unknown, channel: string) => authorized &&
     windowMayInvoke((event as { sender?: unknown }).sender === standalone ? "terminal" : "main", channel));
-  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn(), releaseFor: vi.fn(() => []), isOwnedByAnother: vi.fn(() => false) };
+  const streams = { open: vi.fn((_attachId: number) => true), release: vi.fn(), releaseFor: vi.fn(() => []), owns: vi.fn(() => true) };
   const releaseWindow = registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, host as unknown as LocalTerminalHost, authorize, streams, openStudioHerdrConnection);
   const invoke = (channel: string, payload: unknown) => Promise.resolve(handlers.get(channel)!({ sender }, payload));
   return { host, handlers, authorize, invoke, sender, standalone, streams, releaseWindow, setStatus: (next: LocalTerminalHostStatus) => { status = next; } };
@@ -172,7 +172,7 @@ describe("local terminal IPC", () => {
 
   it("does not resize or detach a pane through a different window", async () => {
     const { host, handlers, streams, standalone } = setup();
-    streams.isOwnedByAnother.mockReturnValue(true);
+    streams.owns.mockReturnValue(false);
     await expect(handlers.get("local-terminal:resize")!({ sender: standalone }, { attachId: 5, cols: 80, rows: 24 }))
       .resolves.toEqual({ ok: false });
     await expect(handlers.get("local-terminal:detach")!({ sender: standalone }, { attachId: 5 }))
