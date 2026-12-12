@@ -33,9 +33,15 @@ export function desktopStudioMaterial(): "vibrancy" | "flat" {
 }
 
 let registryLookup: RegistryFlagLookup | null = null;
+function getRegistryLookup(): RegistryFlagLookup {
+  return registryLookup ??= createRegistryFlagLookup(createDesktopFeatureFlagSource(), LOCAL_FLAG_OVERRIDES);
+}
+
+export function isDesktopStudioFlagOn(flag: string): boolean {
+  return getRegistryLookup().isFlagOn(flag);
+}
 
 /** Per-flag lookup for registry entries owned by other workstreams: hidden when off, follows PostHog. */
 export function useDesktopFlagLookup(): (flag: string) => boolean {
-  registryLookup ??= createRegistryFlagLookup(createDesktopFeatureFlagSource(), LOCAL_FLAG_OVERRIDES);
-  return useRegistryFlagLookup(registryLookup);
+  return useRegistryFlagLookup(getRegistryLookup());
 }
