@@ -18,12 +18,15 @@ import "./project-page.css";
 type ProjectState = { status: "loading" | "not_found" | "unavailable" } | { status: "ready"; project: StudioProject };
 const PROJECT_TABS = [{ id: "overview", label: "Overview" }, { id: "checkouts", label: "Checkouts" }];
 
+const signalAborted = (signal?: AbortSignal) => signal?.aborted === true;
+
 function useRetired(signal?: AbortSignal) {
   const subscribe = useCallback((changed: () => void) => {
     signal?.addEventListener("abort", changed, { once: true });
     return () => signal?.removeEventListener("abort", changed);
   }, [signal]);
-  return useSyncExternalStore(subscribe, () => signal?.aborted === true, () => false);
+  // Capture the signal identity. Two successive live signals have the same initial aborted value.
+  return useSyncExternalStore(subscribe, () => signalAborted(signal), () => false);
 }
 
 function findAcceptedCheckout(project: StudioProject, selected: StudioCheckoutRef) {

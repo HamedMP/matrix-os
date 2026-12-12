@@ -140,6 +140,20 @@ describe("V1 registered Project Checkouts and Clone here", () => {
     expect(screen.getByRole("button", { name: "New terminal" })).toBeEnabled();
   });
 
+  it("shows a new accepted checkout after batched retirement and replacement in the same Project tab", async () => {
+    const { host } = fixture(twoCheckouts);
+    const previous = new AbortController();
+    const next = new AbortController();
+    const surface = mount({ ...host, checkoutForTab: () => ({ checkout: remoteRef, signal: previous.signal }) });
+    expect(await screen.findByRole("region", { name: "Opened on ci" })).toBeVisible();
+    act(() => {
+      previous.abort();
+      surface.replaceHost({ ...host, checkoutForTab: () => ({ checkout: localCheckout, signal: next.signal }) });
+    });
+    const overview = await screen.findByRole("region", { name: "Opened on hmp" });
+    expect(within(overview).getByText(localCheckout.path)).toBeVisible();
+  });
+
   it("keeps one launch claim through Checkouts, Project tab remount and same-identity readback", async () => {
     const port = fixture(twoCheckouts);
     const selection = new AbortController();
