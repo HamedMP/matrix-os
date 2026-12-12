@@ -4,7 +4,7 @@ import { registerRailItem, registerSidebarPane, registerStudioCommand } from "..
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { registerSettingsPage, settingsPages, type SettingsPage } from "../settings/registry.js";
 import { BrainStudioSidebar } from "./BrainStudioSidebar.js";
-import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
+import { BRAIN_CAPTURE_SHORTCUT, requestBrainCapture } from "./capture-request.js";
 
 /** Brain's own flag; the Studio host hides every entry whose flag resolves off (R7). */
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
@@ -21,8 +21,8 @@ export interface BrainStudioOptions {
  */
 export function registerBrainStudio(host: StudioHost, options: BrainStudioOptions = {}): () => void {
   const computerId = options.computerId ?? (() => STUDIO_LOCAL_COMPUTER_ID);
-  const open = (view?: "capture") => host.openTab(
-    { kind: "builtin", computerId: computerId(), path: BRAIN_BUILTIN_PATH, ...(view ? { params: { view } } : {}) },
+  const open = () => host.openTab(
+    { kind: "builtin", computerId: computerId(), path: BRAIN_BUILTIN_PATH },
     { title: "Brain", focus: true },
   );
   const undo = [
@@ -34,7 +34,8 @@ export function registerBrainStudio(host: StudioHost, options: BrainStudioOption
     }),
     registerStudioCommand({
       id: "brain.capture", title: "Capture to Brain", group: "Brain", icon: NotebookPen, flag: BRAIN_STUDIO_FLAG,
-      shortcut: BRAIN_CAPTURE_SHORTCUT, keywords: ["capture", "quick note", "remember"], run: () => open("capture"),
+      shortcut: BRAIN_CAPTURE_SHORTCUT, keywords: ["capture", "quick note", "remember"],
+      run: () => { requestBrainCapture(); open(); },
     }),
   ];
   return () => { for (const remove of undo.reverse()) remove(); };

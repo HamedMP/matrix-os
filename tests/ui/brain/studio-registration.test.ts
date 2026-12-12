@@ -16,7 +16,7 @@ describe("Brain Studio registration", () => {
     railItems.get("brain")?.onSelect?.();
     expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:abc", path: "__brain__" }, { title: "Brain", focus: true });
     studioCommands.get("brain.capture")?.run();
-    expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:abc", path: "__brain__", params: { view: "capture" } }, { title: "Brain", focus: true });
+    expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:abc", path: "__brain__" }, { title: "Brain", focus: true });
     expect(studioCommands.get("brain.capture")).toMatchObject({ shortcut: "Mod+Shift+C", flag: "studio_v2_brain" });
     remove();
     expect(railItems.get("brain")).toBeUndefined();

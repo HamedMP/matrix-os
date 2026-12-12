@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { BrainStore } from "../../../packages/ui/src/brain/brain-store";
+import { BrainStore, type BrainPendingDraft } from "../../../packages/ui/src/brain/brain-store";
+import { BrainConflictError } from "../../../packages/ui/src/brain/brain-client";
 import type { BrainClient, BrainStreamHandlers } from "../../../packages/ui/src/brain/brain-client";
 
 const at = "2026-12-08T00:00:00.000Z";
 const ETAG = "c".repeat(32);
 
-function harness() {
+function harness(pendingDraft?: BrainPendingDraft) {
   let now = 1_000_000;
   const timers: Array<{ due: number; run: () => void; id: number }> = [];
   let nextId = 1;
@@ -37,6 +38,7 @@ function harness() {
     events: { subscribe: (_after, handlers) => { stream = handlers; return () => { stream = null; }; } },
   };
   const store = new BrainStore(client, {
+    pendingDraft,
     now: () => now,
     setTimer: (run, ms) => { const id = nextId++; timers.push({ due: now + ms, run, id }); return id; },
     clearTimer: (id) => { const index = timers.findIndex((timer) => timer.id === id); if (index !== -1) timers.splice(index, 1); },
@@ -159,6 +161,22 @@ describe("BrainStore rename and index state", () => {
 });
 
 describe("BrainStore navigation", () => {
+  const original = { path: "Inbox/Original.md", etag: ETAG, updatedAt: at };
+  const current = { ...original, etag: "d".repeat(32), content: "Server edit" };
+  it.each([
+    ["refused", new Error("offline"), null],
+    ["conflicting", new BrainConflictError(current), { current }],
+  ] as const)("keeps a recovered edit open after a %s save on note navigation", async (_case, failure, conflict) => {
+    const h = harness({ note: original, draft: "Unsaved original", conflict: null });
+    vi.mocked(h.client.vault.write).mockRejectedValueOnce(failure);
+    h.store.showSearch();
+    await h.store.openNote("Inbox/Another.md");
+    expect(h.store.getState()).toMatchObject({
+      view: "note", openPath: original.path, draft: "Unsaved original", dirty: true, conflict,
+    });
+    h.store.dispose();
+  });
+
   it("opens the day's note inside the daily view, and a tree note in the note view", async () => {
     const h = harness();
     h.store.showDaily("2026-12-08");

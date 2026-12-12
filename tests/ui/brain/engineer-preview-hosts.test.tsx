@@ -164,11 +164,14 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
     },
   });
   const store = createComputerBindingStore(bind(target, laptop, selected, 1));
-  const unregister = registerElectron({ openTab: vi.fn(), openSettings: vi.fn() });
+  const unregister = registerElectron({
+    openTab: (ref) => useTabs.getState().openTab({ kind: "studio", title: "Brain", studioRef: ref, closable: true }),
+    openSettings: vi.fn(),
+  });
   const Surface = tabSurfaces.get("builtin:__brain__")!.component;
   const draft = "# Unsaved laptop edit\n\nKeep this text.";
   const tabRef = { kind: "builtin", computerId: "local", path: "__brain__" } as const;
-  const reopenBrain = () => useTabs.setState({ tabs: [{ id: "brain", kind: "studio", title: "Brain", studioRef: tabRef, closable: true }], activeTabId: "brain" });
+  const reopenBrain = () => studioCommands.get("brain.open")!.run();
   const previousTabs = useTabs.getState();
   const previousConnection = useConnection.getState();
   const previousOperator = window.operator;
@@ -211,6 +214,11 @@ it.each(["pending debounce", "in-flight request"])("recovers a %s only on the or
       fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
       expect(putStarted).toHaveBeenCalledOnce();
     }
+    act(() => { studioCommands.get("brain.capture")!.run(); });
+    expect(useTabs.getState().tabs).toHaveLength(1);
+    const capture = within(await screen.findByRole("dialog", { name: "Capture to Brain" })).getByRole("textbox", { name: "Capture text" });
+    fireEvent.keyDown(capture, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveProperty("value", draft);
 
     await act(async () => { await useConnection.getState().selectRuntime(primary.runtimeSlot); });
     expect(useTabs.getState().tabs).toEqual([]);

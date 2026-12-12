@@ -63,7 +63,7 @@ export function BrainSurface({ client, draftRecovery, ...view }: BrainSurfacePro
     return () => {
       const { dirty, note, draft, conflict, save } = next.getState();
       const pending = dirty && note ? { note, draft, conflict } : undefined;
-      draftRecovery?.save(pending);
+      if (pending) draftRecovery?.save(pending);
       if (pendingDraft && pending && save === "error" && pending.draft === pendingDraft.draft) {
         // A remount must leave recovered text for the owner's Retry save action.
         next.dispose();
@@ -71,7 +71,7 @@ export function BrainSurface({ client, draftRecovery, ...view }: BrainSurfacePro
       }
       void next.flush().finally(() => {
         next.dispose();
-        if (!next.getState().dirty && draftRecovery?.load() === pending) draftRecovery?.save(undefined);
+        if (pending && !next.getState().dirty && draftRecovery?.load() === pending) draftRecovery?.save(undefined);
       });
     };
   }, [client, draftRecovery]);

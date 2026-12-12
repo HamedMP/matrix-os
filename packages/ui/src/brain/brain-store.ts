@@ -301,11 +301,17 @@ export class BrainStore {
   }
 
   async openNote(path: string, view: "note" | "daily" = "note"): Promise<void> {
-    if (this.state.view !== view) this.set({ view });
-    if (this.state.openPath === path && this.state.note) return;
+    if (this.state.openPath === path && this.state.note) {
+      if (this.state.view !== view) this.set({ view });
+      return;
+    }
     await this.flush();
+    if (this.state.dirty) {
+      this.showNotes();
+      return;
+    }
     const request = ++this.noteRequest;
-    this.set({ openPath: path, noteLoading: true, noteError: null, conflict: null, saveError: null, save: "idle" });
+    this.set({ view, openPath: path, noteLoading: true, noteError: null, conflict: null, saveError: null, save: "idle" });
     try {
       const note = await this.client.vault.read(path);
       if (request !== this.noteRequest) return;
