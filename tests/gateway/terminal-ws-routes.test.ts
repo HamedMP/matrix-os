@@ -12,6 +12,7 @@ const TAB_ID = "tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TERMINAL_REF = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
 const REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
 const OWNER_ID = "user_terminal_owner";
+const INCARNATION = `ti_${"a".repeat(32)}`;
 
 const homes: string[] = [];
 afterEach(() => {
@@ -62,13 +63,14 @@ function authorizedRoutes(input: {
   const homePath = mkdtempSync(join(tmpdir(), "terminal-ws-routes-"));
   homes.push(homePath);
 
+  const attachOwnership = vi.fn();
   registerTerminalWebSocketRoutes({
     app,
     upgradeWebSocket,
     homePath,
     terminalWorkspaceRuntime: { attach, listWorkspaces } as never,
     terminalLiveOwnership: {
-      attach: vi.fn(),
+      attach: attachOwnership,
       detach: vi.fn(),
       touch: vi.fn(),
       role: vi.fn(() => "writer"),
@@ -91,7 +93,7 @@ function authorizedRoutes(input: {
     const close = vi.fn();
     return { sent, close, context: { send: (frame: string) => sent.push(frame), close } as unknown as WSContext };
   };
-  return { app, socket, order, attach, withWorkspace, send, chatRepository, get events() { return events; } };
+  return { app, socket, order, attach, attachOwnership, withWorkspace, send, chatRepository, get events() { return events; } };
 }
 
 function repositoryDouble(bound: boolean) {
@@ -171,6 +173,56 @@ describe("terminal WebSocket route registration", () => {
       ...(expected ? { capabilities: expected } : {}),
     });
     if (!expected) expect(JSON.parse(peer.sent[0]!)).not.toHaveProperty("capabilities");
+  });
+
+  it("binds a Studio attach and its queued input to the acknowledged runtime birth", async () => {
+    const routes = authorizedRoutes({ accessScope: "owner" });
+    const peer = await openTab(routes, `&expectedIncarnation=${INCARNATION}&lease=exclusive`, "electron");
+    await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
+    expect(routes.attach).toHaveBeenCalledWith(expect.objectContaining({ expectedIncarnation: INCARNATION }));
+    routes.events?.onMessage?.(
+      { data: JSON.stringify({ type: "input", terminalRef: TERMINAL_REF, data: "queued" }) } as never,
+      peer.context,
+    );
+    expect(routes.attachOwnership).not.toHaveBeenCalled();
+    expect(routes.send).not.toHaveBeenCalled();
+    routes.attach.mock.calls[0]![0].onFrame({
+      type: "attached", terminalRef: TERMINAL_REF, revision: 1,
+      canonicalSize: { cols: 120, rows: 36 }, nextSeq: 0, incarnation: INCARNATION,
+    });
+    expect(peer.sent.map((frame) => JSON.parse(frame))).toEqual([
+      expect.objectContaining({ type: "attached", incarnation: INCARNATION, ownership: "writer" }),
+    ]);
+    expect(routes.attachOwnership).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(routes.send).toHaveBeenCalledWith(expect.objectContaining({ data: "queued" })));
+  });
+
+  it.each([undefined, `ti_${"b".repeat(32)}`])("rejects runtime attached proof %s before replay or ownership", async (actual) => {
+    const routes = authorizedRoutes({ accessScope: "owner" });
+    const peer = await openTab(routes, `&expectedIncarnation=${INCARNATION}&lease=exclusive`, "electron");
+    await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
+    const { onFrame } = routes.attach.mock.calls[0]![0];
+    onFrame({
+      type: "attached", terminalRef: TERMINAL_REF, revision: 1,
+      canonicalSize: { cols: 120, rows: 36 }, nextSeq: 0, ...(actual ? { incarnation: actual } : {}),
+    });
+    onFrame({ type: "output", terminalRef: TERMINAL_REF, revision: 1, seq: 0, data: "unadmitted" });
+    expect(peer.close).toHaveBeenCalledOnce();
+    expect(peer.sent.map((frame) => JSON.parse(frame).type)).toEqual(["error"]);
+    expect(routes.attachOwnership).not.toHaveBeenCalled();
+    expect(routes.send).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid expected births before authorization or runtime dispatch", async () => {
+    const routes = mountedRoutes();
+    await routes.app.request(`/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&expectedIncarnation=t1j0`);
+    const peer = routes.socket();
+    routes.events?.onOpen?.(new Event("open"), peer.context);
+    expect(peer.close).toHaveBeenCalledOnce();
+    expect(peer.sent.map((frame) => JSON.parse(frame).code)).toEqual(["invalid_request"]);
+    expect(routes.getPrincipal).not.toHaveBeenCalled();
+    expect(routes.attachOwnership).not.toHaveBeenCalled();
+    expect(routes.attach).not.toHaveBeenCalled();
   });
 
   it("keeps the tab route mounted and returns upgrade-required on retired paths", async () => {
