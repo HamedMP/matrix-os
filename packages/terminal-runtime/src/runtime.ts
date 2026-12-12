@@ -671,19 +671,25 @@ export class TerminalRuntime {
     });
   }
 
-  async scrollState(refInput: TerminalRef, line?: number): Promise<TerminalScrollState | null> {
+  async scrollState(refInput: TerminalRef, line?: number, expectedIncarnation?: string): Promise<TerminalScrollState | null> {
     const ref = TerminalRefSchema.parse(refInput);
     if (line !== undefined) TerminalScrollLineSchema.parse(line);
     const attachment = this.attachments.get(refKey(ref));
     if (!attachment || !this.zellij.scrollState) return null;
     if (line === undefined && attachment.scrollRead && (attachment.scrollRead.pending || Date.now() - attachment.scrollRead.at < attachment.scrollRead.ttl)) {
-      return attachment.scrollRead.result;
+      const cached = attachment.scrollRead.result;
+      if (expectedIncarnation) {
+        const tab = (await this.requireRuntimeWorkspace(ref.workspaceId)).tabs[ref.tabId];
+        if (!tab || terminalTabIncarnation(tab) !== expectedIncarnation || this.attachments.get(refKey(ref)) !== attachment) return null;
+      }
+      return cached;
     }
     const read = async () => {
       try {
         const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
         const tab = workspace.tabs[ref.tabId];
-        if (!tab?.zellijPaneId) return null;
+        if (!tab?.zellijPaneId || (expectedIncarnation && (terminalTabIncarnation(tab) !== expectedIncarnation
+          || this.attachments.get(refKey(ref)) !== attachment))) return null;
         return await this.zellij.scrollState!(workspace.zellijSessionName, tab.zellijPaneId, line);
       } catch (error: unknown) {
         console.warn("[terminal-runtime] native scroll unavailable", error instanceof Error ? error.name : "unknown_error");
@@ -893,7 +899,7 @@ export class TerminalRuntime {
         detached = true;
         send.dispose();
         if (attachment!.viewers.get(viewerId)?.send === send) attachment!.viewers.delete(viewerId);
-        if (attachment!.viewers.size === 0) await this.closeAttachment(key);
+        if (attachment!.viewers.size === 0 && this.attachments.get(key) === attachment) await this.closeAttachment(key);
       },
     };
   }

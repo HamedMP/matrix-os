@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod/v4";
 import { TerminalRuntimeSocketClient, TerminalFrameQueue } from "@matrix-os/terminal-runtime";
-import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema, TerminalTabSchema } from "@matrix-os/contracts";
 import { readPreviewTerminalOwner } from "../auth.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { hasActiveWorkspaceSessionForTerminalRef } from "../agent-session-manager.js";
@@ -12,6 +12,7 @@ import { parseTerminalInputCapabilityRequest, terminalFrameForInputCapabilities 
 import { createTerminalSizeLease } from "../terminal-size-lease.js";
 import { createTerminalLiveOwnership } from "../terminal-live-ownership.js";
 import { createTerminalWorkspaceProjectAdmission, terminalResourceOwnerId, terminalRuntimeRefAccess, shellWsMessageDataToString } from "../shell/index.js";
+import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalInputActivity } from "../terminal-agent/input-activity.js";
 
@@ -62,6 +63,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       const leaseResult = c.req.query("lease") === undefined
         ? { success: true as const, data: undefined }
         : z.enum(["exclusive", "observe"]).safeParse(c.req.query("lease"));
+      const incarnationResult = TerminalTabSchema.shape.incarnation.safeParse(c.req.query("expectedIncarnation"));
       const fromSeqRaw = c.req.query("fromSeq") ?? "0";
       const colsRaw = c.req.query("cols") ?? "120";
       const rowsRaw = c.req.query("rows") ?? "36";
@@ -108,20 +110,25 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             },
           });
           if (!refResult.success || !clientResult.success || !chatResult.success || !scrollCapabilityResult.success
-            || !attachmentTokenResult.success || !leaseResult.success || !validNumbers) {
+            || !attachmentTokenResult.success || !leaseResult.success || !incarnationResult.success || !validNumbers) {
             ws.send(JSON.stringify({ type: "error", code: "invalid_request", message: "Invalid request" }));
             ws.close();
             return;
           }
+          const expectedIncarnation = incarnationResult.data;
           void (async () => {
             principal = getPrincipal(c);
-            const resourceOwnerId = terminalResourceOwnerId(principal, readPreviewTerminalOwner(c));
+            const previewOwner = readPreviewTerminalOwner(c);
+            if (expectedIncarnation && (previewOwner || terminalRuntimeOwnerAccess(principal, terminalRuntimeOwnerIds) !== "allowed")) {
+              throw new Error("Exact terminal attachment requires the runtime owner");
+            }
+            const resourceOwnerId = terminalResourceOwnerId(principal, previewOwner);
             const refAccess = await terminalRuntimeRefAccess(
               principal,
               terminalRuntimeOwnerIds,
               terminalWorkspaceRuntime,
               refResult.data,
-              readPreviewTerminalOwner(c),
+              previewOwner,
             );
             if (refAccess === "not_found" || refAccess === "unavailable") {
               throw new Error("Terminal runtime reference denied");
@@ -157,36 +164,62 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               requiresAttachmentToken: (ref) => hasActiveWorkspaceSessionForTerminalRef(homePath, ref),
             });
             const sizeLease = createTerminalSizeLease(refResult.data, (frame) => { stream?.send(frame); });
-            ownershipKey = `${principal.userId}:${refKey}`;
-            terminalLiveOwnership.attach({
-              key: ownershipKey,
-              viewerId: ownershipViewerId,
-              exclusive: leaseResult.data === "exclusive",
-              observe: leaseResult.data === "observe",
-              onRevoked: (epoch) => {
-                if (closed) return;
-                try {
-                  sizeLease.revoke();
-                  ws.send(JSON.stringify({
-                    type: "lease-revoked",
-                    terminalRef: refResult.data,
-                    epoch,
-                  }));
-                } catch (error: unknown) {
-                  logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
-                }
-              },
-            });
-            if (closed) {
-              terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
-              ownershipKey = null;
-              return;
-            }
-            const mode = clientResult.data === "cli"
+            const key = `${principal.userId}:${refKey}`;
+            const claimOwnership = () => {
+              terminalLiveOwnership.attach({
+                key,
+                viewerId: ownershipViewerId,
+                exclusive: leaseResult.data === "exclusive",
+                observe: leaseResult.data === "observe",
+                onRevoked: (epoch) => {
+                  if (closed) return;
+                  try {
+                    sizeLease.revoke();
+                    ws.send(JSON.stringify({ type: "lease-revoked", terminalRef: refResult.data, epoch }));
+                  } catch (error: unknown) {
+                    logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
+                  }
+                },
+              });
+              ownershipKey = key;
+            };
+            if (closed) return;
+            // Legacy clients claim on dispatch. A stale exclusive request on the
+            // exact path must not displace a writer before runtime admission.
+            if (!expectedIncarnation) claimOwnership();
+            const mode = !expectedIncarnation && clientResult.data === "cli"
               && attachmentMode === "owner"
-              && terminalLiveOwnership.role(ownershipKey, ownershipViewerId) === "writer"
+              && terminalLiveOwnership.role(key, ownershipViewerId) === "writer"
               ? "hard" as const
               : "soft" as const;
+            let birthAcknowledged = false;
+            const resumeInput = () => {
+              if (!stream) return;
+              sizeLease.attached();
+              inputQueue?.resume(async (frame) => {
+                if (closed || !stream || !principal) return;
+                await terminalWorkspaceProjectAdmission.withWorkspace(
+                  resourceOwnerId,
+                  refResult.data.workspaceId,
+                  "run",
+                  async () => {
+                    if (closed || !stream || !attachmentMode || !ownershipKey) return;
+                    terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
+                    if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
+                    const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
+                      || frame.type === "detach"
+                      || (frame.type === "resize" && frame.mode === "soft")
+                      || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
+                    if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
+                      stream.send(frame);
+                      if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
+                    } else {
+                      ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
+                    }
+                  },
+                );
+              });
+            };
             captureTerminalEvent("attach-request", { client: clientResult.data, mode });
             stream = await terminalWorkspaceProjectAdmission.withWorkspace(
               resourceOwnerId,
@@ -194,6 +227,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               "run",
               async () => terminalWorkspaceRuntime.attach({
                 ref: refResult.data,
+                ...(expectedIncarnation ? { expectedIncarnation } : {}),
                 viewerId: `${clientResult.data}:${randomUUID()}`,
                 fromSeq,
                 mode,
@@ -201,6 +235,21 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
                 onFrame: (frame) => {
                   if (closed) return;
                   try {
+                    if (expectedIncarnation && !birthAcknowledged) {
+                      if (frame.type === "canonical-size") return;
+                      if (frame.type !== "attached" || frame.incarnation !== expectedIncarnation
+                        || frame.terminalRef.workspaceId !== refResult.data.workspaceId
+                        || frame.terminalRef.tabId !== refResult.data.tabId) {
+                        closed = true;
+                        inputQueue?.close();
+                        try { ws.send(JSON.stringify({ type: "error", code: "attach_failed", message: "Shell attach failed" })); }
+                        finally { ws.close(); stream?.close(); }
+                        return;
+                      }
+                      claimOwnership();
+                      birthAcknowledged = true;
+                      resumeInput();
+                    }
                     const capableFrame = terminalFrameForInputCapabilities(frame, binaryInputRequested, nativeScrollRequested);
                     if (capableFrame.type === "attached" && ownershipKey) {
                       const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
@@ -229,30 +278,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               }),
             );
             if (closed) { stream.close(); stream = null; return; }
-            sizeLease.attached();
-            inputQueue?.resume(async (frame) => {
-              if (closed || !stream || !principal) return;
-              await terminalWorkspaceProjectAdmission.withWorkspace(
-                resourceOwnerId,
-                refResult.data.workspaceId,
-                "run",
-                async () => {
-                  if (closed || !stream || !attachmentMode || !ownershipKey) return;
-                  terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
-                  if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
-                  const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
-                    || frame.type === "detach"
-                    || (frame.type === "resize" && frame.mode === "soft")
-                    || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
-                  if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
-                    stream.send(frame);
-                    if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
-                  } else {
-                    ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
-                  }
-                },
-              );
-            });
+            if (!expectedIncarnation || birthAcknowledged) resumeInput();
           })().catch((error: unknown) => {
             logBestEffortFailure("Terminal tab authorization failed", error);
             if (!closed) {
