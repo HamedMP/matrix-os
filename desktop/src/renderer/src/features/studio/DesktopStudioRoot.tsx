@@ -1,17 +1,17 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
-  type SidebarRow,
+  IconButton, Menu, ShortcutSheet, SidebarInlineCreate, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
+  isMacPlatform, type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { isValidShellSessionName, useShellSessions } from "../../stores/shell-sessions";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -20,6 +20,11 @@ import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, useStudioTabsView, visibleStudioTabs, sidebarKeyForTab } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
+import { createComputerTab } from "../terminal-window/computer-terminals";
+import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } from "./studio-terminal-launch";
+import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
+import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
 
 const REFRESH_MS = 30_000;
 
@@ -74,10 +79,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
   const data = useCurrentComputerData();
+  const native = useLocalTerminals();
+  const mount = useRef<object | null>(null);
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [folderCreate, setFolderCreate] = useState<ReturnType<typeof bindDesktopStudioFolderCreate>>(null);
   useStudioRootAttributes(true, "system", desktopStudioMaterial());
 
   // A tab hidden by ⌘W that comes back through ⌘⇧T, the palette or a link shows again in the strip.
@@ -98,20 +106,34 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     previousActive.current = activeTabId;
   }, [activeTabId]);
 
-  useEffect(() => {
+  const computerId = `computer:${data.runtimeSlot}`;
+  const startTerminal = (target = selection) => {
+    const lifetime = mount.current;
+    if (lifetime) void launchStudioTerminal(target, computerId, native.create, () => mount.current === lifetime);
+  };
+  const startFromShortcut = useEffectEvent(() => startTerminal());
+  useLayoutEffect(() => {
+    const lifetime = {};
+    mount.current = lifetime;
+    useStudioTabsView.setState({ newTerminal: () => startFromShortcut() });
     useStudioTabsView.getState().setMounted(true);
-    return () => useStudioTabsView.getState().setMounted(false);
+    return () => {
+      mount.current = null;
+      useStudioTabsView.setState({ newTerminal: undefined, mounted: false });
+    };
   }, []);
 
-  const computerId = `computer:${data.runtimeSlot}`;
   const connection = data.connected ? "connected" as const : "offline" as const;
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
-  const computers = useMemo(() => [computer], [computer]);
+  const localLabel = isMacPlatform() ? "This Mac" : "This computer";
+  const computers = useMemo<readonly TreeComputer[]>(() => native.state.status === "ready" ? [{
+    id: "local", label: localLabel, kind: "local", connection: "connected", projects: [],
+  }, computer] : [computer], [computer, localLabel, native.state.status]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -151,7 +173,50 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
-  const newTerminal = () => { useTabs.getState().openTab({ kind: "terminals", title: "Terminal" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const newTerminal = () => startTerminal();
+  const renderComputerActions = (row: TreeComputer) => {
+    if (row.connection !== "connected") return null;
+    return <span onClick={(event) => event.stopPropagation()}>
+      <Menu label={`New in ${row.label}`} trigger={<IconButton icon={Plus} label={`New in ${row.label}`} />}
+        sections={[{ id: "create", items: [
+          { id: "new-terminal", label: "New terminal", icon: Terminal, onSelect: () => startTerminal(row.id) },
+          ...(row.id === computerId && status === "signed-in" ? [{ id: "new-folder", label: "New folder",
+            onSelect: () => setFolderCreate(bindDesktopStudioFolderCreate(row.id)) }] : []),
+        ] }]} />
+    </span>;
+  };
+  const describeTerminal = (name: string): StudioPaneTerminal | undefined => {
+    const nativeComputer = studioNativeComputerId(name);
+    if (nativeComputer) {
+      const fact = native.state.status === "ready" ? native.state.facts.find(({ id, finished }) => !finished && localSessionName(id) === name) : undefined;
+      if (!fact) return undefined;
+      return { title: fact.title, computerName: nativeComputer === "local" ? localLabel : nativeComputer.slice(4), cwd: fact.folder };
+    }
+    const session = data.namedSessions.find(({ name: key, status }) => key === name && status !== "exited");
+    if (!session) return undefined;
+    const cwd = session.cwd && !session.cwd.startsWith("~") ? `~/${session.cwd}` : session.cwd;
+    return { title: session.title || session.tabId, computerName: data.label, cwd };
+  };
+  const createBeside = async (name: string): Promise<string | null> => {
+    const nativeComputer = studioNativeComputerId(name);
+    if (nativeComputer) {
+      const machine = nativeComputer.startsWith("ssh:") ? nativeComputer.slice(4) : undefined;
+      const id = await native.create(machine ? { machine } : {});
+      return id && studioNativeComputerId(localSessionName(id)) === nativeComputer ? localSessionName(id) : null;
+    }
+    const binding = captureStudioRuntime(computerId);
+    const session = useShellSessions.getState().sessions.find(({ name: key }) => key === name);
+    if (!binding || !session || !binding.current()) return null;
+    try {
+      const created = await createComputerTab(binding.client, "Shell", { workspaceId: session.workspaceId, cwd: session.cwd });
+      if (!binding.current()) return null;
+      useShellSessions.getState().adoptCreatedSession(created);
+      return created;
+    } catch (error: unknown) {
+      console.warn("[studio] Sibling terminal unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  };
 
   const main = (
     <>
@@ -185,13 +250,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
               <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
             </>}
           />
-        ) : visibleTabs.map((tab) => (
-          <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
+        ) : visibleTabs.map((tab) => {
+          const active = tab.id === activeTabId;
+          const name = tab.kind === "terminal" && !tab.sharedScopeId ? tab.sessionName : undefined;
+          const recognized = name && (studioNativeComputerId(name) || isValidShellSessionName(name));
+          const bound = tab.studioRef?.kind !== "terminal" || tab.studioRef.computerId === computerId;
+          const terminal = recognized && bound ? describeTerminal(name) : undefined;
+          return <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={!active}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              {name && terminal ? <DesktopStudioTerminalPane tabId={tab.id} sessionName={name} terminal={terminal} active={active}
+                describe={describeTerminal} close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
+                : recognized ? <p role="status">Terminal unavailable on this computer.</p>
+                : <TabPane tab={tab} active={active && !(overlayOpen && isNativeEmbedTab(tab))} visible={active} />}
             </TabErrorBoundary>
-          </div>
-        ))}
+          </div>;
+        })}
       </div>
     </>
   );
@@ -231,6 +304,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
+            computerActions={renderComputerActions}
+            computerInlineCreate={(row) => folderCreate?.computerId === row.id && folderCreate.current()
+              ? <SidebarInlineCreate place={folderCreate.place} modes={[folderCreate.mode]} initialMode="folder" computerLabel={row.label}
+                onClose={() => setFolderCreate(null)} /> : null}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
           />
         )}
