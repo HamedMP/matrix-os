@@ -777,6 +777,8 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
   TerminalServerEventBaseSchema.extend({ type: z.literal("scroll-state"), state: TerminalScrollStateSchema.nullable() }).strict(),
   TerminalServerEventBaseSchema.extend({
     type: z.literal("attached"),
+    /** Present when the runtime admitted an explicit expected tab birth. */
+    incarnation: TerminalTabSchema.shape.incarnation,
     canonicalSize: TerminalGridSizeSchema,
     nextSeq: z.number().int().min(0),
     capabilities: z.array(TerminalInputCapabilitySchema).max(8).optional(),
