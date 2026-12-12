@@ -202,7 +202,7 @@ describe("Web Studio", () => {
     }
   });
 
-  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog", "replaced after open", "reselected"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
+  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog", "replaced after open", "reselected", "reselected after replacement"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
     const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
     const { MatrixComputerSchema, parseChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
@@ -231,7 +231,7 @@ describe("Web Studio", () => {
       if (url.pathname === mainRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "primary", machineId: mainMachine } });
       if (url.pathname === mainRoute + "/api/files/list" && url.searchParams.get("view") === "folders") {
         const path = url.searchParams.get("path");
-        const name = mainMachine === "main-machine" ? privateFolder : "replacement-folder";
+        const name = mainMachine === "main-machine" || outcome === "reselected after replacement" ? privateFolder : "replacement-folder";
         return Response.json({ status: "ok", computerId: "computer:primary", path, truncated: false,
           entries: [{ name, isDir: true, isGitRepo: false }] });
       }
@@ -342,9 +342,10 @@ describe("Web Studio", () => {
           expect(element.closest(".ph-no-capture")).toBe(tooltip);
         }
         const [opened] = useWindowManager.getState().windows;
-        if (outcome === "reselected") {
+        if (outcome === "reselected" || outcome === "reselected after replacement") {
           fireEvent.click(screen.getByRole("tab", { name: "Checkouts", exact: true }));
           checkoutId = "checkout_new_release";
+          if (outcome === "reselected after replacement") mainMachine = "replacement-machine";
           fireEvent.click(projects.getAllByRole("button", { name: "Open folder…", exact: true })[0]!);
           const next = within(await screen.findByRole("dialog", { name: "Open folder", exact: true }));
           fireEvent.click(await next.findByRole("button", { name: "Browse Main computer", exact: true }));
