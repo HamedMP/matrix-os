@@ -2,6 +2,7 @@ import { acceptsBotSlackReviewPolicy, CanonicalDeleteArchivedChatRequestSchema, 
 import { ownerHttpInputProvenance } from "./owner-http-input.js";
 import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
+import { studioOwnerTargetError } from "./expected-target.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
 import { CanonicalChatNavigationQuerySchema, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
@@ -25,6 +26,7 @@ import {
   CanonicalCancelChatRunRequestSchema,
   CanonicalCancelQueuedChatTurnRequestSchema,
   CanonicalChatApiCursorSchema,
+  CanonicalChatArchiveCountResponseSchema,
   CanonicalChatDetailResponseSchema,
   CanonicalChatIdSchema,
   CanonicalChatListResponseSchema,
@@ -107,6 +109,14 @@ const CHAT_CANCEL_BODY_LIMIT = 4 * 1024;
 const CHAT_UPDATE_BODY_LIMIT = 4 * 1024;
 const CHAT_ACKNOWLEDGEMENT_BODY_LIMIT = 4 * 1024;
 
+const ArchiveCountQuerySchema = z.object({}).strict();
+const archiveCountTargetErrors = {
+  invalid_request: [400, "Invalid request."],
+  forbidden: [403, "This action requires the computer owner."],
+  conflict: [409, "This computer connection changed."],
+  unavailable: [503, "Archived Chat count unavailable."],
+} as const;
+
 const ChatListQuerySchema = z.object({
   unread: z.enum(["true", "false"]).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -137,6 +147,7 @@ const ChatDetailQuerySchema = z.object({
 export interface CanonicalChatRouteService {
   navigation?(owner: ChatOwner, input: CanonicalChatNavigationQuery): Promise<CanonicalChatNavigationResponse>;
   navigationPage?(owner: ChatOwner, input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
+  archiveCount?(owner: ChatOwner): Promise<number>;
   /** `server` is gateway-only (the board's task worktree); the HTTP route never passes it. */
   create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string; ticket?: unknown }): Promise<CanonicalChatRecord>;
   updateProject(
@@ -339,6 +350,7 @@ function chatJson(context: Context, value: object, status: 200 | 201 | 202 = 200
 export function createCanonicalChatRoutes(options: {
   service: CanonicalChatRouteService;
   getPrincipal: (context: Context) => RequestPrincipal;
+  runtimeOwnerId?: string;
 }): Hono {
   const routes = new Hono();
   routes.use("/api/chats/*", async (context, next) => {
@@ -489,6 +501,26 @@ export function createCanonicalChatRoutes(options: {
       if (!options.service.navigationPage) throw new Error("Navigation is unavailable");
       const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data);
       return context.json(CanonicalChatNavigationPageResponseSchema.parse(result));
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
+  });
+
+  routes.get("/api/chat-navigation/archive-count", async (context) => {
+    context.header("Cache-Control", "private, no-store");
+    try {
+      const principal = options.getPrincipal(context);
+      if (!ArchiveCountQuerySchema.safeParse(context.req.query()).success) return validationError(context);
+      const denied = studioOwnerTargetError(context, principal, options.runtimeOwnerId);
+      if (denied) {
+        const [status, message] = archiveCountTargetErrors[denied];
+        return context.json({ error: message }, status);
+      }
+      if (!options.service.archiveCount) return context.json({ error: "Archived Chat count unavailable." }, 503);
+      const archivedCount = await options.service.archiveCount(ownerFromPrincipal(principal));
+      const response = CanonicalChatArchiveCountResponseSchema.safeParse({ archivedCount });
+      if (!response.success) throw new Error("Archived Chat count unavailable");
+      return context.json(response.data);
     } catch (error: unknown) {
       return handleError(context, error);
     }
