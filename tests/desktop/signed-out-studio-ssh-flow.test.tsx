@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browseThisComputer, chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 import { DEFAULT_FIRST_RUN_STATE, DEFAULT_STUDIO_LAYOUT_PREFS, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../desktop/src/shared/local-terminals";
+import type { LocalTerminalStreamHandlers } from "@desktop/shared/local-terminal-stream-bridge";
+import type { AttachManager } from "@desktop/renderer/src/features/terminal/attach-manager";
 import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
@@ -16,13 +18,26 @@ vi.mock("@desktop/renderer/src/lib/operator", () => ipc);
 vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (load) => ({
   ...(await load<object>()), useDesktopStudioFlags: () => ({ shell: true, firstRun: true }),
 }));
-vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
-  createPaneAttachManager: () => ({ dispose: vi.fn() }), setAlternateTerminalSockets: vi.fn(),
-}));
+vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", async (load) => {
+  const runtime = await load<typeof import("@desktop/renderer/src/features/terminal/terminal-runtime")>();
+  return { createPaneAttachManager: (factory?: Parameters<typeof runtime.createPaneAttachManager>[0]) =>
+    factory ? runtime.createPaneAttachManager(factory) : { dispose: vi.fn() }, setAlternateTerminalSockets: vi.fn() };
+});
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: ({ sessionName, focused }: { sessionName: string; focused: boolean }) => (
-    <span data-focused={focused}>{`Terminal session ${sessionName}`}</span>
-  ),
+  default: ({ sessionName, active, focused, attachManager }: { sessionName: string; active: boolean; focused: boolean; attachManager?: AttachManager }) => {
+    const [output, setOutput] = React.useState("");
+    const input = React.useRef<HTMLTextAreaElement>(null);
+    const usesHerdr = sessionName.startsWith("studio-herdr:");
+    React.useEffect(() => {
+      if (!usesHerdr || !active) return;
+      attachManager?.attach(sessionName, { onState: (state) => { if (state === "attached") input.current?.focus(); },
+        onOutput: (bytes, _seq, written) => { setOutput(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes)); written?.(); },
+        onGap: vi.fn(), onExit: vi.fn() }, { cols: 83, rows: 29 });
+      return () => attachManager?.detachActive();
+    }, [active, attachManager, sessionName, usesHerdr]);
+    return <><span data-focused={focused}>{`Terminal session ${sessionName}`}</span>
+      {usesHerdr ? <><textarea ref={input} aria-label="Herdr fixture input" /><output>{output}</output></> : null}</>;
+  },
 }));
 
 import FirstRunGate from "@desktop/renderer/src/features/first-run/FirstRunGate";
@@ -59,6 +74,7 @@ beforeEach(() => {
       case "state:get": return { value: args.key === "firstRun" ? savedFirstRun : null };
       case "state:set": return {};
       case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" };
+      case "studio:herdr-discover": return { status: "ready", sessions: [] };
       case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } };
       case "local-terminal:watch": return { status: "ready", terminals: [existingTerminal] };
       case "local-terminal:agents": return { status: "unavailable" };
@@ -87,6 +103,89 @@ const shortcutDown = (id: string) => {
   expect(listeners.length).toBeGreaterThan(0);
   act(() => { for (const [, listener] of listeners) listener({ id, phase: "down" }); });
 };
+
+it("opens and refocuses the exact original Herdr pane through its typed Space without ending it", async () => {
+  const stream = { ack: vi.fn(), close: vi.fn() };
+  const originalStream = vi.fn((_id: number, handlers: LocalTerminalStreamHandlers) => {
+    const marker = _id === 41 ? "Retained original output" : "Fresh original output after reopen";
+    queueMicrotask(() => handlers.output(new TextEncoder().encode(marker)));
+    return stream;
+  });
+  vi.stubGlobal("operator", { localTerminalStream: originalStream });
+  const before = ipc.invoke.getMockImplementation()!;
+  const terminal = { address: "t7", createdAtMs: 1700000000000, name: "Original preview pane",
+    space: { id: "preview-space", name: "External Workspace" }, tab: { id: "preview-tab", name: "Original Herdr tab" } };
+  const ref = { profileId: "00000000-0000-4000-8000-000000000001", session: "fixture",
+    coreId: "0123456789abcdef0123456789abcdef", address: terminal.address, createdAtMs: terminal.createdAtMs };
+  const attaches: unknown[] = [];
+  const ready = { status: "ready", sessions: [{ status: "ready", session: ref.session, coreId: ref.coreId, terminals: [terminal, {
+      ...terminal, address: "t9", name: "Excluded pane", tab: { id: "excluded-tab", name: "Excluded Herdr tab" },
+    }], omissions: [{ address: "t9", reason: "not-live" }],
+  }] };
+  let inventory: unknown = ready;
+  ipc.invoke.mockImplementation(async (method, args) => {
+    if (method === "studio:herdr-discover") return structuredClone(inventory);
+    if (method === "studio:herdr-attach") {
+      attaches.push(args);
+      return { ok: true, attachId: 40 + attaches.length };
+    }
+    if (method === "local-terminal:detach") return { ok: true };
+    return before(method, args);
+  });
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  fireEvent.click(app.getByRole("button", { name: "Expand This computer" }));
+  expandUnsorted("This computer");
+  fireEvent.click(app.getByRole("button", { name: "Existing local terminal", exact: true }));
+  const privatePane = await app.findByText("Terminal session local:t7");
+  fireEvent.click(await app.findByRole("button", { name: "Expand External Workspace" }));
+  const open = await app.findByRole("button", { name: "Original Herdr tab", exact: true });
+  expect(app.queryByRole("button", { name: "Excluded Herdr tab", exact: true })).not.toBeInTheDocument();
+  fireEvent.click(open);
+  const attached = await app.findByText(/^Terminal session studio-herdr:/);
+  expect(attached).toHaveAttribute("data-focused", "true");
+  expect(attached.textContent).toContain("fixture");
+  const pane = app.getByRole("tabpanel", { name: "Original preview pane" });
+  expect(pane.querySelector("[data-terminal-pane-layout]")).toBeInTheDocument();
+  expect(within(pane).queryByRole("button", { name: /Split right/ })).not.toBeInTheDocument();
+  expect(await within(pane).findByText("Retained original output")).toBeVisible();
+  const input = within(pane).getByRole("textbox", { name: "Herdr fixture input" });
+  expect(privatePane).not.toBeVisible();
+  expect(input).toHaveFocus();
+  for (const refresh of [{ status: "unavailable" }, { status: "ready", sessions: [{ session: ref.session, status: "unavailable" }] }, ready]) {
+    inventory = refresh;
+    const calls = ipc.invoke.mock.calls.filter(([method]) => method === "studio:herdr-discover").length;
+    await act(async () => fireEvent.focus(window));
+    expect(ipc.invoke.mock.calls.filter(([method]) => method === "studio:herdr-discover")).toHaveLength(calls + 1);
+    expect(input).toHaveFocus();
+    expect(pane).toBeVisible();
+    expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:detach", expect.anything());
+  }
+  expect(attaches).toEqual([{ ref, cols: 83, rows: 29 }]);
+  shortcutDown("terminal.end");
+  expect(pane).toBeVisible();
+  shortcutDown("tabs.close");
+  expect(pane).not.toBeInTheDocument();
+  expect(privatePane).toBeVisible();
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:detach", { attachId: 41 });
+  fireEvent.click(open);
+  expect(await app.findByText(attached.textContent!)).toHaveAttribute("data-focused", "true");
+  expect(await app.findByText("Fresh original output after reopen")).toBeVisible();
+  expect(app.getByRole("textbox", { name: "Herdr fixture input" })).toHaveFocus();
+  expect(attaches).toEqual([{ ref, cols: 83, rows: 29 }, { ref, cols: 83, rows: 29 }]);
+  expect(privatePane).not.toBeVisible();
+  const replacement = { ...terminal, createdAtMs: terminal.createdAtMs + 1_000 };
+  inventory = { ...ready, sessions: [{ ...ready.sessions[0], terminals: [replacement] }] };
+  await act(async () => fireEvent.focus(window));
+  expect(privatePane).toBeVisible();
+  expect(app.queryByText(attached.textContent!)).not.toBeInTheDocument();
+  expect(attaches).toHaveLength(2);
+  fireEvent.click(await app.findByRole("button", { name: "Original Herdr tab", exact: true }));
+  await waitFor(() => expect(attaches).toHaveLength(3));
+  expect(attaches[2]).toEqual({ ref: { ...ref, createdAtMs: replacement.createdAtMs }, cols: 83, rows: 29 });
+  expect(ipc.invoke.mock.calls.filter(([method]) => ["local-terminal:attach", "local-terminal:create", "local-terminal:kill", "local-terminal:end"].includes(method))).toEqual([]);
+});
+
 it.each([
   { name: "fresh", saved: null, split: 45 },
   { name: "saved 35%", saved: 0.35, split: 35 },

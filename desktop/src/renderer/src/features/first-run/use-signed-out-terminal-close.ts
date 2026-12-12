@@ -15,7 +15,7 @@ export function useSignedOutTerminalClose(
   paneTabId: (id: string) => string,
   facts: ReadonlyMap<string, LocalTerminalFact>,
   describe: (sessionName: string) => StudioPaneDescription,
-  closeForegroundProject?: () => void,
+  closeForegroundView?: () => void,
 ) {
   const scope = useRef<{ facts: ReadonlyMap<string, LocalTerminalFact>; openIds: readonly string[] } | null>(null);
   useLayoutEffect(() => { scope.current = { facts, openIds: tabs.openIds }; });
@@ -79,8 +79,8 @@ export function useSignedOutTerminalClose(
   };
 
   const handleShortcut = useEffectEvent((id: string) => {
-    if (closeForegroundProject) {
-      if (id === "tabs.close") closeForegroundProject();
+    if (closeForegroundView) {
+      if (id === "tabs.close") closeForegroundView();
       return;
     }
     if (!tabs.activeId || (id !== "tabs.close" && id !== "terminal.end")) return;
