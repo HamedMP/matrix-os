@@ -4,7 +4,7 @@ import { LayoutGrid } from "lucide-react";
 import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 /** Renders a tab whose surface was registered with `registerTabSurface` (program D7/D13). */
-export function StudioSurfacePane({ tabId, studioRef, active }: { tabId: string; studioRef: StudioTabRef; active: boolean }) {
+export function StudioSurfacePane({ tabId, studioRef, active, onBack }: { tabId: string; studioRef: StudioTabRef; active: boolean; onBack?: () => void }) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useDesktopFlagLookup();
   const shell = useDesktopStudioGate((s) => s.shell);
@@ -19,7 +19,7 @@ export function StudioSurfacePane({ tabId, studioRef, active }: { tabId: string;
   const Surface = surface.component;
   return (
     <PaneErrorBoundary name={`tab:${surface.id}`}>
-      <Surface tabId={tabId} tabRef={studioRef} active={active} />
+      <Surface tabId={tabId} tabRef={studioRef} active={active} onBack={onBack} />
     </PaneErrorBoundary>
   );
 }

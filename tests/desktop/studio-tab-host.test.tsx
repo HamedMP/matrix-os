@@ -11,8 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => { vi.stubEnv("VITE_MATRIX_FLAGS", "studio_v2,studio_v2_shell"); });
 import { Brain } from "lucide-react";
-import { registerStudioCommand, registerTabSurface, studioCommands, studioHost, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { registerRailItem, registerStudioCommand, registerTabSurface, studioCommands, studioHost, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
+import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { StudioSurfacePane } from "@desktop/renderer/src/features/studio/StudioSurfacePane";
 import { StudioPaletteGroup } from "@desktop/renderer/src/features/studio/StudioPaletteGroup";
@@ -66,6 +69,44 @@ describe("Electron Studio tab host", () => {
   it("shows a designed state, not a blank pane, for a surface nobody registered", () => {
     render(<StudioSurfacePane tabId="t" studioRef={{ kind: "builtin", computerId: "local", path: "__missing__" }} active />);
     expect(screen.getByText("This page isn't available")).toBeInTheDocument();
+  });
+
+  it("takes over Studio for a registered full page and restores the exact prior tab on Back", () => {
+    const ref = { kind: "builtin" as const, computerId: "local", path: "__schedules__" };
+    registerTabSurface({ id: "schedules", kind: "builtin", path: ref.path, title: "Schedules", page: true, railId: "schedules",
+      component: ({ onBack }) => <button type="button" onClick={onBack}>Back to Studio</button> });
+    registerTabSurface({ id: "prior", kind: "builtin", path: "__prior__", title: "Prior", component: () => <div>Prior content</div> });
+    registerTabSurface({ id: "other", kind: "builtin", path: "__other__", title: "Other", component: () => <div>Other content</div> });
+    const removeRail = registerRailItem({ id: "schedules", label: "Schedules", icon: Brain, onSelect: () => studioHost.host.openTab(ref) });
+    try {
+      studioHost.host.openTab({ ...ref, path: "__prior__" });
+      const prior = useTabs.getState().activeTabId;
+      studioHost.host.openTab({ ...ref, path: "__other__" });
+      useTabs.getState().focusTab(prior!);
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.queryByRole("tab", { name: /Prior/, selected: true })).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+      expect(screen.getByRole("button", { name: "Back to Studio" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Schedules" }).getAttribute("aria-current")).toBe("page");
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(useTabs.getState().tabs).toHaveLength(3);
+      fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+      expect(useTabs.getState().activeTabId).toBe(prior);
+      expect(screen.getByRole("tab", { name: /Prior/, selected: true })).toBeDefined();
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeDefined();
+    } finally { removeRail(); }
+  });
+
+  it("leaves an empty Studio after closing a full page with no preceding app", () => {
+    const ref = { kind: "builtin" as const, computerId: "local", path: "__schedules__" };
+    registerTabSurface({ id: "schedules", kind: "builtin", path: ref.path, title: "Schedules", page: true,
+      component: ({ onBack }) => <button type="button" onClick={onBack}>Back to Studio</button> });
+    studioHost.host.openTab(ref);
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeVisible();
+    expect(useTabs.getState().tabs).toHaveLength(0);
   });
 
   it("SurfaceIcon draws the surface's registered icon", () => {

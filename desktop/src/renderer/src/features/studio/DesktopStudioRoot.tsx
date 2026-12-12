@@ -1,14 +1,14 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import {
-  buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
+  buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, resolveTabSurface, ShellLayout,
+  ShortcutSheet, StatusBar, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
-import { useTabs } from "../../stores/tabs";
+import { useTabs, type Tab } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -19,8 +19,9 @@ import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
+import { StudioSurfacePane } from "./StudioSurfacePane";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, useStudioTabsView, visibleStudioTabs, sidebarKeyForTab } from "./studio-actions";
-import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { desktopStudioMaterial, useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
 
@@ -114,6 +115,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
+  const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
+  const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
+  const surfaceFor = (tab?: Tab) => shellEnabled && tab?.kind === "studio" && tab.studioRef ? resolveTabSurface(tab.studioRef, surfaces) : null;
+  const activeSurface = surfaceFor(visibleTabs.find(({ id }) => id === activeTabId));
+  const pageActive = activeSurface?.page === true;
+  const previousApp = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (activeTabId && !pageActive) previousApp.current = activeTabId;
+  }, [activeTabId, pageActive]);
+
+  const backFromPage = (pageId: string) => {
+    const current = useTabs.getState();
+    if (!pageActive || current.activeTabId !== pageId) return;
+    const apps = visibleStudioTabs(current.tabs, useStudioTabsView.getState().hidden).filter((tab) => !surfaceFor(tab)?.page);
+    const destination = apps.find(({ id }) => id === previousApp.current) ?? apps.at(-1);
+    if (destination) activateStudioTab(destination.id);
+    else closeStudioTab(pageId);
+  };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     {
@@ -123,7 +142,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
+      if (!pageActive && mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
         event.preventDefault();
         setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed });
         return;
@@ -156,7 +175,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const main = (
     <>
-      <TabBar
+      {pageActive ? null : <TabBar
         tabs={tabViews}
         activeId={activeTabId}
         onActivate={activateStudioTab}
@@ -173,7 +192,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           next.splice(from <= state.tabs.findIndex((t) => t.id === target.id) ? at + 1 : at, 0, tab!);
           return { tabs: next };
         })}
-      />
+      />}
       <div className="st-tab-panels">
         {visibleTabs.length === 0 ? (
           <EmptyState
@@ -187,9 +206,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             </>}
           />
         ) : visibleTabs.map((tab) => (
-          <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
+          <div key={tab.id} className="st-tab-panel" role={pageActive ? undefined : "tabpanel"}
+            aria-labelledby={pageActive ? undefined : `st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              {tab.studioRef && surfaceFor(tab)?.page
+                ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={tab.id === activeTabId}
+                    onBack={tab.id === activeTabId ? () => backFromPage(tab.id) : undefined} />
+                : <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />}
             </TabErrorBoundary>
           </div>
         ))}
@@ -201,24 +224,25 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed}
+        sidebarCollapsed={pageActive || layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={(
           <Titlebar
             trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"}
             signedIn={status === "signed-in"}
             actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
-            sidebarCollapsed={layout.sidebarCollapsed}
-            onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
+            sidebarCollapsed={pageActive || layout.sidebarCollapsed}
+            onToggleSidebar={pageActive ? undefined : () => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId="studio" isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={activeSurface?.railId ?? "studio"} isFlagOn={isFlagOn} onSelect={(id) => {
+          if (id === "studio" && pageActive && activeTabId) backFromPage(activeTabId);
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={(
+        sidebar={pageActive ? null : (
           <StudioSidebar
             computers={computers}
             rows={rows}
