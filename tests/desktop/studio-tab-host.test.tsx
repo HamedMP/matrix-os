@@ -29,6 +29,13 @@ function BrainPage({ tabRef, active }: TabSurfaceProps) {
 let unbind: () => void = () => undefined;
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("operator", {
+    on: vi.fn(() => () => undefined),
+    invoke: vi.fn(async (channel: string) => {
+      if (channel === "local-terminal:watch") return { status: "unavailable" };
+      throw new Error(`Unexpected operator request: ${channel}`);
+    }),
+  });
   Element.prototype.scrollIntoView = vi.fn();
   useTabs.setState({ tabs: [], activeTabId: null });
   useDesktopStudioGate.setState({ shell: true });
@@ -39,6 +46,7 @@ afterEach(() => {
   cleanup();
   tabSurfaces.clear();
   studioCommands.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("Electron Studio tab host", () => {
