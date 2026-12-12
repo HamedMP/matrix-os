@@ -52,6 +52,8 @@ export class VaultWatcher {
     this.options.onModeChange?.(mode);
     const watcher = watch(this.options.root, {
       ignoreInitial: true,
+      // A link inside the vault is never walked or watched: nothing outside ~/brain is indexed.
+      followSymlinks: false,
       usePolling: mode === "polling",
       interval: POLL_INTERVAL_MS,
       ignored: ignored(this.options.root),

@@ -7,6 +7,18 @@ import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 const session = async (res: Response) => BrainOnboardingStateSchema.parse((await res.json()).session);
+async function confirmAfterTalk(h: BrainHarness, from: { id: string; revision: number }) {
+  const learned = await session(await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: from.id, baseRevision: from.revision, stage: "learned" }) }));
+  return session(await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) }));
+}
+
+/** Walks a new session to its end the way the screens do: talk, Looks right, finish. */
+async function finish(h: BrainHarness, from: { id: string; revision: number }) {
+  let at = from;
+  for (const stage of ["life", "learned"]) at = await session(await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: at.id, baseRevision: at.revision, stage }) }));
+  at = await session(await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: at.id, baseRevision: at.revision }) }));
+  return session(await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: at.id, baseRevision: at.revision }) }));
+}
 
 describe("Her onboarding sessions", () => {
   let h: BrainHarness;
@@ -30,10 +42,10 @@ describe("Her onboarding sessions", () => {
   it("rejects a stale revision with the current session, and caps turn size", async () => {
     h = await createBrainHarness({ answer: null });
     const started = await session(await h.request("/onboarding/start", { method: "POST" }));
-    await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "sources" }) });
-    const stale = await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "suggestions" }) });
+    await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "life" }) });
+    const stale = await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "sources" }) });
     expect(stale.status).toBe(409);
-    expect((await stale.json()).session.stage).toBe("sources");
+    expect((await stale.json()).session.stage).toBe("life");
     expect((await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision + 1, text: "x".repeat(4097) }) })).status).toBe(400);
     expect((await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision + 1, stage: "done" }) })).status).toBe(400);
   });
@@ -43,7 +55,7 @@ describe("Her onboarding sessions", () => {
     const started = await session(await h.request("/onboarding/start", { method: "POST" }));
     const corrected = await session(await h.request("/onboarding/noted", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, noted: [{ id: "person-1", kind: "person", label: "Sara Kim", detail: "partner" }] }) }));
     expect(corrected.noted).toEqual([{ id: "person-1", kind: "person", label: "Sara Kim", detail: "partner" }]);
-    const done = await session(await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: corrected.id, baseRevision: corrected.revision }) }));
+    const done = await finish(h, corrected);
     expect(done.stage).toBe("done");
     expect((await (await h.request("/onboarding")).json()).session).toBeNull();
   });
@@ -102,7 +114,8 @@ describe("Her onboarding suggestions (C6/C8)", () => {
     const h = await make({ answer: null, appPlacer: { placeNew: async (slug: string) => { placed.push(slug); return "added" as const; } } });
     try {
       const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
-      await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const answered = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) }));
+      await confirmAfterTalk(h, answered);
       const list = await (await h.request("/onboarding/suggestions")).json();
       const apps = list.suggestions.map((s: { app: string }) => s.app);
       expect(apps).toEqual(expect.arrayContaining(["brain-people", "birthdays", "chores", "events", "brain-subscriptions"]));
@@ -120,7 +133,7 @@ describe("Her onboarding suggestions (C6/C8)", () => {
       const counts = (await (await h.request("/onboarding/suggestions")).json()).counts;
       expect(counts).toEqual({ accepted: 1, declined: 0, pending: list.suggestions.length - 1 });
       const summary = await (await h.request("/onboarding/summary")).json();
-      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 0, noted: 2 });
+      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 3, noted: 2 });
     } finally {
       await h.close();
     }
@@ -133,11 +146,12 @@ describe("Greptile #4167 fixes", () => {
     const h = await make({ answer: null });
     try {
       const first = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
-      await h.request("/onboarding/complete", { method: "POST", body: json({ sessionId: first.id, baseRevision: first.revision }) });
+      await finish(h, first);
       const second = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
       expect(second.id).not.toBe(first.id);
       expect(second.revision).toBe(first.revision);
-      const stale = await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: first.id, baseRevision: second.revision, stage: "suggestions" }) });
+      // A move the new session would accept, aimed at the earlier one.
+      const stale = await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: first.id, baseRevision: second.revision, stage: "life" }) });
       expect(stale.status).toBe(409);
       expect(BrainOnboardingStateSchema.parse((await (await h.request("/onboarding")).json()).session).stage).toBe("hello");
     } finally {
@@ -165,7 +179,8 @@ describe("Suggestions only for installed apps (Greptile #4167)", () => {
     try {
       await rm(join(h.home, "apps/chores"), { recursive: true });
       const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
-      await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) });
+      const answered = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "My daughter Mia and I live in Porto." }) }));
+      await confirmAfterTalk(h, answered);
       const list = await (await h.request("/onboarding/suggestions")).json();
       const apps = list.suggestions.map((s: { app: string }) => s.app);
       expect(apps).toContain("brain-people");

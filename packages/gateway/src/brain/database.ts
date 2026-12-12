@@ -11,6 +11,8 @@ export interface BrainSettingsTable {
   owner_id: string;
   paused_at: Nullable<Date>;
   ask_route: Nullable<unknown>;
+  /** The highest event seq retention removed for this owner: older cursors must resync. */
+  events_swept_seq: Nullable<string>;
   revision: Generated<number>;
   updated_at: Generated<Date>;
 }
@@ -41,6 +43,8 @@ export interface BrainItemsTable {
   kind: string;
   title: string;
   body: string;
+  /** The full note text when it is longer than `body`; search reads `coalesce(search_text, body)`. */
+  search_text: Nullable<string>;
   path: Nullable<string>;
   permalink: Nullable<string>;
   computer_id: Nullable<string>;
@@ -51,6 +55,12 @@ export interface BrainItemsTable {
   google_origin: Generated<boolean>;
   deleted_at: Nullable<Date>;
   updated_at: Generated<Date>;
+}
+/** Bounded, overlapping pieces of a note with its own search vector per passage. */
+export interface BrainItemPassagesTable {
+  item_id: string;
+  seq: number;
+  content: string;
 }
 export interface BrainLinksTable {
   from_item_id: string;
@@ -83,6 +93,7 @@ export interface BrainOnboardingSessionsTable {
   owner_id: string;
   stage: string;
   noted: ColumnType<unknown, string, string>;
+  confirmed_people: ColumnType<unknown, string | undefined, string>;
   transcript: ColumnType<unknown, string, string>;
   noted_by: ColumnType<unknown, string, string>;
   status: Generated<"active" | "completed" | "expired">;
@@ -105,7 +116,31 @@ export interface BrainSuggestionsTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainEntitiesTable {
+  id: Generated<string>;
+  owner_id: string;
+  kind: "person" | "subscription" | "important_date" | "recurring";
+  key: string;
+  status: Generated<"candidate" | "confirmed" | "dismissed">;
+  data: ColumnType<unknown, string, string>;
+  evidence: ColumnType<unknown, string | undefined, string>;
+  note_path: Nullable<string>;
+  owner_edited: Generated<boolean>;
+  revision: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  deleted_at: Nullable<Date>;
+}
+
+export interface BrainAppLinksTable {
+  app: "brain-people" | "brain-subscriptions";
+  name_key: string;
+  created_at: Generated<Date>;
+}
+
 export interface BrainDatabase {
+  brain_app_links: BrainAppLinksTable;
+  brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;
   brain_onboarding_sessions: BrainOnboardingSessionsTable;
   brain_captures: BrainCapturesTable;
@@ -113,6 +148,7 @@ export interface BrainDatabase {
   brain_settings: BrainSettingsTable;
   brain_sources: BrainSourcesTable;
   brain_items: BrainItemsTable;
+  brain_item_passages: BrainItemPassagesTable;
   brain_links: BrainLinksTable;
   brain_events: BrainEventsTable;
 }
