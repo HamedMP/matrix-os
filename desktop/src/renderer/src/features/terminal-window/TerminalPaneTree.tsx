@@ -23,6 +23,7 @@ export type PaneButton = "split-right" | "split-down" | "zoom" | "close";
 
 export interface TerminalPaneTreeProps {
   tab: PaneTab;
+  embedded?: boolean;
   /** The terminal in a pane; `focused` is the one that takes input. */
   renderPane(leaf: PaneLeaf, focused: boolean): ReactNode;
   paneInfo(leaf: PaneLeaf): PaneInfo;
@@ -238,11 +239,12 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
   const [drag, setDrag] = useState<DragState>({ source: null, target: null });
   const area = useRef<HTMLDivElement>(null);
   const rects = paneRects(props.tab.root);
+  const Surface = props.embedded ? "div" : "main";
   // Every pane is a keyed child of one area, placed from the tree: a split,
   // close or move changes only its place, so its terminal is never remounted
   // (a remount would drop its screen). Zoom lays the zoomed pane over the others.
   return (
-    <main aria-label="Terminal" className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1.5" style={{ background: "var(--bg-app, var(--bg-sunken))" }}>
+    <Surface aria-label="Terminal" data-terminal-pane-layout className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1.5" style={{ background: "var(--bg-app, var(--bg-sunken))" }}>
       <div ref={area} className="relative min-h-0 min-w-0 flex-1">
         {leaves(props.tab.root).map((leaf) => (
           // Keyed by terminal, which a tab holds at most once: leaf ids change when a lone terminal first splits.
@@ -252,6 +254,6 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
           <Divider key={frame.id} frame={frame} area={area} covered={props.tab.zoom !== null} onResize={(ratio) => props.onResize(frame.id, ratio)} />
         ))}
       </div>
-    </main>
+    </Surface>
   );
 }
