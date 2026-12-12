@@ -18,6 +18,8 @@ export * from "./model/index.js";
 export * from "./shell/AgentsGlyph.js";
 export * from "./shell/EmptyState.js";
 export * from "./shell/Menu.js";
+export { SidebarInlineCreate } from "./shell/SidebarInlineCreate.js";
+export type { InlineCreateMode } from "./shell/inline-create.js";
 export * from "./shell/menu-model.js";
 export * from "./shell/PaletteRow.js";
 export * from "./shell/PaneErrorBoundary.js";
