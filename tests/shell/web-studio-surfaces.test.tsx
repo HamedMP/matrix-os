@@ -13,7 +13,7 @@ vi.mock("@/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () 
 vi.mock("@/components/system-activity/ActivityMonitorApp", () => ({ ActivityMonitorApp: () => <div>activity</div> }));
 vi.mock("@/components/studio/WebChatSurface", () => ({ WebChatSurface: () => <div>chat</div> }));
 
-import { registerTabSurface, tabSurfaces } from "@matrix-os/ui/studio";
+import { registerTabSurface, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
 import { WebTabSurface } from "../../shell/src/components/studio/WebTabSurfaces";
 
 afterEach(() => { cleanup(); tabSurfaces.clear(); });
@@ -35,6 +35,22 @@ describe("Web Studio tab surfaces", () => {
     render(<WebTabSurface win={win("__nobody__")} active />);
     expect(screen.getByText("This page isn't available")).toBeInTheDocument();
     expect(screen.queryByText(/^appviewer:/)).toBeNull();
+  });
+
+  it("renders the requested built-in computer and retains the legacy unscoped fallback", () => {
+    function ScheduleComputer({ tabRef }: TabSurfaceProps) {
+      return <div>{tabRef.computerId}</div>;
+    }
+    registerTabSurface({ id: "schedules", kind: "builtin", path: "__schedules__", component: ScheduleComputer });
+    const window = win("__schedules__");
+    const studioBuiltinRef = { kind: "builtin", computerId: "computer:laptop", path: window.path } as const;
+    const scopedWindow = { ...window, studioBuiltinRef };
+    const { rerender } = render(<WebTabSurface win={scopedWindow} active />);
+    expect(screen.getByText("computer:laptop")).toBeInTheDocument();
+
+    rerender(<WebTabSurface win={window} active />);
+    expect(screen.getByText("local")).toBeInTheDocument();
+    expect(screen.queryByText("computer:laptop")).toBeNull();
   });
 
   it("an installed app still uses AppViewer", () => {

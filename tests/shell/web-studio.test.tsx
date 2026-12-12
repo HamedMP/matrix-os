@@ -81,6 +81,22 @@ describe("Web Studio", () => {
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
   });
 
+  it("reuses a registered built-in window with the newly requested computer", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+
+    const laptop = { kind: "builtin", path: "__schedules__", computerId: "computer:laptop" } as const;
+    const main = { ...laptop, computerId: "computer:primary" };
+    act(() => studioHost.host.openTab(laptop, { title: "Schedules" }));
+    const [opened] = useWindowManager.getState().windows;
+    expect(opened).toMatchObject({ studioBuiltinRef: laptop });
+
+    act(() => studioHost.host.openTab(main, { title: "Schedules" }));
+    expect(useWindowManager.getState().windows).toMatchObject([{ id: opened.id, studioBuiltinRef: main }]);
+    expect(useWindowManager.getState().focusedWindowId).toBe(opened.id);
+  });
+
   it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
