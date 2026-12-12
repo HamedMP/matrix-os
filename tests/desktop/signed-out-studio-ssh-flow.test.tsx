@@ -188,20 +188,36 @@ it("browses and opens an exact local Project from SSH scope without changing the
   const before = ipc.invoke.getMockImplementation()!;
   const ref = { projectId: "proj_signed_out", checkoutId: "checkout_signed_out", computerId: "local" };
   const path = "/home/fixture/projects/account-free";
+  const secondRef = { ...ref, checkoutId: "checkout_second" };
+  const secondPath = "/home/fixture/projects/account-free-second";
+  const projectTerminal = { ...existingTerminal, id: "t42", title: "account-free", terminalName: "account-free" };
+  let localFolder = "projects/account-free";
+  let deferLaunch = false;
+  const pendingLaunch = Promise.withResolvers<unknown>();
   let home = false;
   ipc.invoke.mockImplementation(async (method, args) => {
     switch (method) {
       case "studio:list-folders": return { status: "ok", computerId: "local", path: (args as { path: string }).path, entries: [], truncated: false };
-      case "studio:project-checkout-resolve": return { status: "ok", result: { ...ref, path } };
+      case "studio:project-checkout-resolve": return { status: "ok", result: args.path === "projects/account-free-second"
+        ? { ...secondRef, path: secondPath } : { ...ref, path } };
       case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: "Account-free repository", homeComputerId: home ? "local" : null, homeState: home ? "ready" : "unset",
-        checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
-        targets: [{ computerId: "local", state: { status: "ready", checkouts: [ref] } }],
+        checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } },
+          { ...secondRef, path: secondPath, git: { branch: "second", ahead: 0, behind: 0, status: "clean" } }],
+        targets: [{ computerId: "local", state: { status: "ready", checkouts: [ref, secondRef] } }],
       } };
       case "studio:project-checkout-opened":
-        expect(args).toEqual(ref);
+        expect(args).toEqual(home ? secondRef : ref);
         home = true;
         return { status: "ok", result: { projectId: ref.projectId, homeComputerId: "local" } };
       case "studio:project-checkout-list": return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: "Account-free repository", homeComputerId: "local" }] : [] } };
+      case "deeplink:resolve-open-folder":
+        expect(args).toEqual({ path });
+        return { path: localFolder };
+      case "local-terminal:create":
+        expect(args).toEqual({ cols: 100, rows: 30, folder: "projects/account-free" });
+        if (deferLaunch) return pendingLaunch.promise;
+        terminalListener?.({ terminals: [existingTerminal, projectTerminal] });
+        return { status: "ready", id: "t42" };
       default: return before(method, args);
     }
   });
@@ -220,7 +236,9 @@ it("browses and opens an exact local Project from SSH scope without changing the
   expect(ipc.invoke).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
   await chooseCurrentLocalFolder("projects/account-free");
   expect(await app.findByRole("heading", { name: "Account-free repository" })).toBeVisible();
-  expect(await app.findByText("Home: This computer")).toBeVisible();
+  expect(await app.findByText("Home on This computer")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
+  expect(within(app.getByRole("tabpanel", { name: "Overview" })).getByText(path)).toBeVisible();
   expect(await projects.findByRole("button", { name: "Account-free repository", exact: true })).toBeVisible();
   expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", ref);
   expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-resolve", { computerId: "local", path: "projects/account-free" });
@@ -229,9 +247,34 @@ it("browses and opens an exact local Project from SSH scope without changing the
   expect(app.getByText("Terminal session local:t7")).toBe(terminal);
   expect(terminal).toBeVisible();
   fireEvent.click(app.getByRole("tab", { name: /Account-free repository/ }));
+  const overview = within(app.getByRole("tabpanel", { name: "Overview" }));
+  localFolder = "projects/different-checkout";
+  fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
+  expect(await overview.findByRole("alert")).toHaveTextContent("Couldn’t start a terminal for this checkout.");
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+  localFolder = "projects/account-free";
+  fireEvent.click(overview.getByRole("button", { name: "New terminal" }));
+  expect(await app.findByText("Terminal session local:t42")).toHaveAttribute("data-focused", "true");
+  fireEvent.click(app.getByRole("tab", { name: /Account-free repository/ }));
+  deferLaunch = true;
+  fireEvent.click(within(app.getByRole("tabpanel", { name: "Overview" })).getByRole("button", { name: "New terminal" }));
+  await waitFor(() => expect(ipc.invoke.mock.calls.filter(([method]) => method === "local-terminal:create")).toHaveLength(2));
+  fireEvent.click(picker);
+  await chooseCurrentLocalFolder("projects/account-free-second");
+  const secondOverview = within(await app.findByRole("tabpanel", { name: "Overview" }));
+  expect(secondOverview.getByText(secondPath)).toBeVisible();
+  expect(app.getAllByRole("tab", { name: /Account-free repository/ })).toHaveLength(1);
+  expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", secondRef);
+  await act(async () => {
+    terminalListener?.({ terminals: [existingTerminal, projectTerminal, { ...projectTerminal, id: "t43" }] });
+    pendingLaunch.resolve({ status: "ready", id: "t43" });
+  });
+  expect(secondOverview.getByText(secondPath)).toBeVisible();
+  expect(app.queryByText("Terminal session local:t43")).toBeNull();
   shortcutDown("tabs.close");
   expect(app.queryByRole("tab", { name: /Account-free repository/ })).toBeNull();
-  expect(terminal).toBeVisible();
+  expect(app.getByText("Terminal session local:t42")).toBeVisible();
+  expect(app.queryByText("Terminal session local:t43")).toBeNull();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
 });
 
@@ -348,9 +391,12 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
     expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", { ...ref, expectedBinding });
     expect(await app.findByRole("heading", { name: title })).toBeVisible();
     expect(await projects.findByRole("button", { name: title, exact: true })).toBeVisible();
-    expect(app.getByText(`Home: ${machine.name}`)).toBeVisible();
-    expect(app.getByText(path, { selector: ".st-project-checkout-path" })).toBeVisible();
-    expect(app.getByText("ssh-release")).toBeVisible();
+    expect(app.getByText(`Home on ${machine.name}`)).toBeVisible();
+    const overview = within(app.getByRole("tabpanel", { name: "Overview" }));
+    expect(overview.getByText(`~/${path}`)).toBeVisible();
+    expect(overview.getByText("ssh-release")).toBeVisible();
+    expect(overview.queryByRole("button", { name: "New terminal" })).toBeNull();
+    fireEvent.click(app.getByRole("tab", { name: "Checkouts" }));
     expect(app.getByText("Git status unavailable")).toBeVisible();
   }
 });
