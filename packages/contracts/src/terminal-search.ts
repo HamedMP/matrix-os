@@ -94,3 +94,56 @@ export const TerminalDirectoryPageSchema = z.object({
   observedAt: z.string().datetime(),
 }).strict();
 export type TerminalDirectoryPage = z.infer<typeof TerminalDirectoryPageSchema>;
+
+/**
+ * A later page of one search: the result set fixed by the first page, and the
+ * offset into it. Opaque to clients; it expires shortly after the first page.
+ */
+export const TerminalSearchCursorSchema = z.string().regex(/^[0-9a-f]{16}\.[0-9]{1,4}$/);
+
+/** `GET /api/terminal/search` (spec 2772 S2, S5). `q` is literal text, never a pattern. */
+export const TerminalSearchQuerySchema = z.object({
+  q: z.string().min(1).max(128),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  cursor: TerminalSearchCursorSchema.optional(),
+  since: z.string().datetime().optional(),
+  agentsOnly: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+  /** The slug the client calls this computer, so `<computer>:<space>/<n>` matches. */
+  computer: TerminalComputerSlugSchema.optional(),
+}).strict();
+export type TerminalSearchQuery = z.infer<typeof TerminalSearchQuerySchema>;
+
+export const TerminalSearchHitSchema = z.object({
+  entry: TerminalDirectoryEntrySchema,
+  /** 1-based line number in the terminal's captured text. */
+  lineNumber: z.number().int().min(1).max(1_000_000),
+  line: z.string().max(512),
+  before: z.array(z.string().max(512)).max(3),
+  after: z.array(z.string().max(512)).max(3),
+}).strict();
+export type TerminalSearchHit = z.infer<typeof TerminalSearchHitSchema>;
+
+export const TerminalSearchResultSchema = z.object({
+  hits: z.array(TerminalSearchHitSchema).max(50),
+  nextCursor: TerminalSearchCursorSchema.nullable(),
+  /** Terminals whose text was searched, and whether any could not be read in time. */
+  searchedTerminals: z.number().int().min(0).max(100_000),
+  partial: z.boolean(),
+  observedAt: z.string().datetime(),
+}).strict();
+export type TerminalSearchResult = z.infer<typeof TerminalSearchResultSchema>;
+
+/**
+ * The search header (3c.5): never "No matches" when nothing was searched.
+ * `searched` counts computers that answered; `total` all computers asked.
+ * `incomplete` marks answers that left terminals unread or matches unread.
+ */
+export function terminalSearchHeader(input: { matches: number; searched: number; total: number; incomplete?: boolean }): string {
+  if (input.searched === 0) return "No computers reachable · Retry";
+  const tail = input.incomplete ? " · Incomplete results" : "";
+  if (input.matches === 0) {
+    return input.searched < input.total ? `No matches · Searched ${input.searched} of ${input.total} computers${tail}` : `No matches${tail}`;
+  }
+  const head = `${input.matches} ${input.matches === 1 ? "match" : "matches"} · ${input.searched} ${input.searched === 1 ? "computer" : "computers"}`;
+  return input.searched < input.total ? `${head} · Searched ${input.searched} of ${input.total} computers${tail}` : `${head}${tail}`;
+}

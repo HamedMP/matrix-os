@@ -448,13 +448,13 @@ export class TerminalRuntime {
   }
 
   /** A tab's screen from zellij now (see `captureTabScreen`); null means use the snapshot. */
-  async captureScreen(input: { workspaceId: string; tabId: string; lines: number }): Promise<TerminalScreenCapture | null> {
+  async captureScreen(input: { workspaceId: string; tabId: string; lines: number }, signal?: AbortSignal): Promise<TerminalScreenCapture | null> {
     const request = TerminalScreenCaptureRequestSchema.parse(input);
     const dump = this.zellij.dumpPaneText?.bind(this.zellij);
-    if (!dump) return null;
+    if (!dump || signal?.aborted) return null;
     // Read-only, so it does not join the workspace mutation queue.
     const workspace = await this.store.getRuntimeWorkspace(request.workspaceId);
-    return captureTabScreen({ workspace, tabId: request.tabId, lines: request.lines, dump });
+    return captureTabScreen({ workspace, tabId: request.tabId, lines: request.lines, dump, ...(signal ? { signal } : {}) });
   }
 
   async getCommandState(refInput: TerminalRef, expectedIncarnation?: string): Promise<TerminalCommandState> {

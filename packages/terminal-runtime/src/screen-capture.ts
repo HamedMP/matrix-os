@@ -51,12 +51,15 @@ export async function captureTabScreen(input: {
   tabId: string;
   lines: number;
   dump: (sessionName: string, paneId: string, full: boolean, internalName?: string) => Promise<string>;
+  /** Aborts when the caller no longer wants the screen: no further engine read starts. */
+  signal?: AbortSignal;
 }): Promise<TerminalScreenCapture | null> {
   const tab = input.workspace?.tabs[input.tabId];
   const paneId = tab?.zellijPaneId;
-  if (!input.workspace || !paneId) return null;
+  if (!input.workspace || !paneId || input.signal?.aborted) return null;
   try {
     const viewport = await input.dump(input.workspace.zellijSessionName, paneId, false, tab.zellijTabName);
+    if (input.signal?.aborted) return null;
     const full = input.lines > 0 ? await input.dump(input.workspace.zellijSessionName, paneId, true, tab.zellijTabName) : undefined;
     return screenCaptureFromDumps(viewport, full, input.lines);
   } catch (error) {
