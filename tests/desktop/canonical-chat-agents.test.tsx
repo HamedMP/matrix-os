@@ -35,15 +35,15 @@ it("keeps a rail Agent's identity on a new draft and clears it for a later ordin
   const props = { client, projectId: "matrix-os", active: true, catalog: providerCatalog };
   const view = render(<CanonicalChatWorkspace {...props} draftRequest={{ id: 1, text: "", resources: [resource] }} />);
   const editor = await screen.findByRole("textbox", { name: "Start a chat" });
-  expect(screen.getByRole("checkbox", { name: /Allow Full access/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
   await appendSharedComposerText(editor, " Review synthetic notes");
-  expect(screen.getByRole("checkbox", { name: /Allow Full access/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
   view.rerender(<CanonicalChatWorkspace {...props} draftRequest={{ id: 1, text: "", resources: [resource] }} />);
   expect(editor.textContent).toContain("Review synthetic notes");
   expect(client.create).not.toHaveBeenCalled();
   view.rerender(<CanonicalChatWorkspace {...props} draftRequest={{ id: 2, text: "Ordinary draft" }} />);
   await waitFor(() => expect(editor.textContent).toBe("Ordinary draft"));
-  expect(screen.queryByRole("checkbox", { name: /Allow Full access/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
   expect(client.create).not.toHaveBeenCalled();
 });
 
@@ -54,14 +54,13 @@ it("resets optional Full access when the same Agent replaces a draft, while reta
   const props = { client, projectId: "matrix-os", active: true, catalog: providerCatalog };
   const view = render(<CanonicalChatWorkspace {...props} draftRequest={{ id: 11, text: "First request", resources: [resource] }} />);
   const editor = await screen.findByRole("textbox", { name: "Start a chat" });
-  const checkbox = screen.getByRole("checkbox", { name: /Allow Full access/ }) as HTMLInputElement;
-  fireEvent.click(checkbox);
-  expect(checkbox.checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
   await appendSharedComposerText(editor, " with details");
-  expect(checkbox.checked).toBe(true);
+  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
   view.rerender(<CanonicalChatWorkspace {...props} draftRequest={{ id: 12, text: "Second request", resources: [resource] }} />);
   await waitFor(() => expect(editor.textContent).toContain("Second request"));
-  expect((screen.getByRole("checkbox", { name: /Allow Full access/ }) as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
   expect(client.create).not.toHaveBeenCalled();
 });
@@ -101,7 +100,7 @@ it("opens a mentioned saved Bot's dedicated Chat before admitting its own execut
   await waitFor(() => expect(botRequest).toHaveBeenCalledWith(`/api/chat-agents/${saved.id}/direct-chat`, "POST", {}));
   await waitFor(() => expect(onActiveChatChanged.mock.calls.some(([chatId]) => chatId === botChatId)).toBe(true));
   await waitFor(() => expect(client.getDetail).toHaveBeenCalledWith(botChatId, expect.anything()));
-  const consent = await screen.findByRole("checkbox", { name: "Allow Full access on this computer for this Bot request." });
+  const consent = await screen.findByRole("button", { name: "Allow once" });
   const editor = screen.getByRole("textbox", { name: "Reply to chat" });
   await waitFor(() => expect(editor.textContent).toBe("Review this meeting"));
   expect(client.create).not.toHaveBeenCalled();

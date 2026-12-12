@@ -24,8 +24,8 @@ import {
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { Attachments } from "@/components/ai-elements/attachments";
 import { ATTACHMENT_COUNT_LIMIT, encodeChatAttachments } from "@/components/ai-elements/attachments-utils";
-import { ChatMentionControls, useChatMentionPermission, useBotMentionNavigation, type ChatAgentClient } from "@matrix-os/ui";
-import { ChatMentionTokens, FailedChatMessage } from "./ChatInputExtras";
+import { ChatMentionControls, useBotMentionNavigation, type ChatAgentClient } from "@matrix-os/ui";
+import { ChatMentionTokens, FailedChatMessage, useChatRequestPermission } from "./ChatInputExtras";
 import { handleChatInputKey } from "./chat-input-keyboard";
 import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
@@ -119,8 +119,7 @@ export function ChatInput({
   const slashAnchorRef = useRef<HTMLDivElement|null>(null);
   const queryMatch = setupAnswer ? null : /(?:^|\s)@([^\s@]*)$/.exec(input);
   const query = queryMatch && dismissedQuery !== input ? queryMatch[1]! : null;
-  const permissionResources = botConsentResources.length ? [...resources, ...botConsentResources] : resources;
-  const permission = useChatMentionPermission(scope, permissionResources, permissionMode, composer.permissionIdentity);
+  const permission = useChatRequestPermission(scope, composer, botConsentResources, permissionMode, agentClient);
   const referenceCount = resources.length + projectSkillDraft.paths.length;
   const mayQueue = !setupAnswer && referenceCount > 0;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
@@ -169,7 +168,7 @@ export function ChatInput({
   const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
   const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length });
   const canRetry = !setupAnswer && failedSend && !speechBusy && !matrixAttachment.pending
-    && permissionMode === failedSend.permissionMode
+    && permissionMode === failedSend.permissionMode && permission.canRetry
     && (attachmentsEnabled || !failedSend.files.length)
     && (contextEnabled || !failedSend.options.resources.some(resource => resource.kind === "organization_drive"))
     && (!failedSend.options.projectSkillProjectId || (
@@ -266,7 +265,7 @@ export function ChatInput({
     };
     let retry: FailedChatSend | undefined;
     const settleSubmission = () => {
-      permission.confirm(false);
+      permission.reset();
       projectSkillDraft.clear();
     };
     // The draft leaves the composer when its message shows, and comes back if the send is not admitted.
@@ -396,7 +395,9 @@ export function ChatInput({
         if (query !== null) setInput(input.replace(/@[^\s@]*$/, ""));
         textareaRef.current?.focus();
       }}/>
-      <ChatMentionControls client={agentClient} resources={permissionResources} permissionMode={permissionMode} bot={botContext} requiresFullAccess={botRequiresFullAccess} confirmed={permission.confirmed} onConfirm={permission.confirm} />
+      <ChatMentionControls client={agentClient} resources={permission.resources} permissionMode={permissionMode}
+        retry={permission.retry} disabled={sending} bot={botContext} requiresFullAccess={botRequiresFullAccess}
+        confirmed={permission.confirmed} declined={permission.declined} onConfirm={permission.confirm} />
       {botMention.pending ? <p role="status" className="text-xs">Opening bot Chat…</p> : null}
       {botMention.error || botMention.notice ? <p role="alert" className="text-xs">{botMention.error || botMention.notice}</p> : null}
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}

@@ -8,6 +8,21 @@ Custom definitions retain their exact saved executor, model/options, instruction
 
 Recipe Bots continue through `matrix_bot` admission. Custom Bots use the existing canonical saved-Agent resolver, durable context, harness admission, queue/retry revalidation and history. The server chooses the exact bound active definition; alternate Agent or Chat references cannot redirect it. Custom executors requiring Full access need explicit consent for each request, bound to the authenticated client, Chat and exact Bot revision. Accepted sends reset consent. Custom controls do not read recipe-only tasks, authority or memory; they explain unavailable recipe capabilities. Unknown identity or failed definition loading disables sending and ordinary-model controls.
 
+## Single-request Full access ([ENG-209](https://linear.app/matrix-os/issue/ENG-209))
+
+Web Canvas, Web Desktop, Web Mobile and Electron Desktop use the shared Chat prompt. In a Chat without standing Full access, the owner can choose **Allow once** or **Not now**. Neither choice sends the draft. The prompt identifies the Agent or Bot, the computer scope and the one-request limit. **Revoke** withdraws consent before sending. No decision grants future access or changes the saved executor. Existing Chat-level Full access remains visible and independent. Persistent per-Agent authorization requires separate design and review.
+
+| Starting state | Owner action | Expected result | Coverage |
+| --- | --- | --- | --- |
+| Bot requires Full access | Decline, allow and revoke | Text stays editable. Send stays blocked without consent. | Web custom Bot parity, Electron Bot Chat |
+| Supervised Agent supports optional elevation | Choose Not now and send | The request stays supervised. | Web Agent mentions |
+| Owner has allowed one request | Type, then replace the draft, switch client, Chat, permission mode or Agent revision | Typing keeps the decision. A scope change discards it even on return. | Shared mention controls, Web and Electron composers |
+| Custom Bot is allowed once | Send successfully | Only that request receives Full access. The next request needs another choice. | Web Agent rail and Electron Bot Chat |
+
+When Web keeps an unconfirmed, elevated send in the separate retry row, ask for fresh consent before replaying that exact request ID. Declining or revoking blocks the retry. Dismissing or completing it cannot transfer consent to the typed draft.
+
+Keep all decision logic in the shared permission hook and prompt. The host workspaces supply client identity and clear the choice at their existing send and queue acceptance points. No endpoint or permission storage changes are required. Reverting the shared control and host wiring together restores the checkbox.
+
 ## Persistence and concurrency
 
 No DDL or schema version change is introduced. `custom-direct-v1` derives stable creation IDs from owner ID and exact Bot ID, independent of display name. Ensure locks the existing personal Agent owner row used by create/update/archive and performs canonical Chat creation, direct binding and outbox event in one Postgres transaction. Repeat and concurrent requests return the one active private conversation. File data is never changed by ensure. A transaction failure leaves no partial Chat/binding/event. Removed bindings, archived conversations, canonical `chat_deletions` tombstones and occupied deterministic Chat/request IDs produce a conflict and are never resurrected or adopted. Missing or archived definitions cannot be opened.
