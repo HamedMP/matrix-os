@@ -13,7 +13,7 @@ function tab(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
-function harness() {
+function harness(seen?: Parameters<typeof createTerminalEventHub>[0]["seen"]) {
   let tabs: Array<Record<string, unknown>> = [tab(tabA)];
   let statuses = new Map<string, { status: string; message?: string }>();
   let now = 0;
@@ -33,8 +33,9 @@ function harness() {
     },
     now: () => now,
     autoStart: false,
+    ...(seen ? { seen } : {}),
   });
-  const subscriber = (options: { backlog?: () => number; visible?: (ref: { workspaceId: string; tabId: string }) => boolean } = {}) => {
+  const subscriber = (options: { backlog?: () => number; visible?: (ref: { workspaceId: string; tabId: string }) => boolean; includeSidebar?: boolean } = {}) => {
     const frames: TerminalEventFrame[] = [];
     let closed = false;
     const handle = hub.subscribe({
@@ -42,6 +43,7 @@ function harness() {
       close: () => { closed = true; },
       ...(options.backlog ? { backlog: options.backlog } : {}),
       ...(options.visible ? { visible: options.visible } : {}),
+      ...(options.includeSidebar ? { includeSidebar: true } : {}),
     });
     return { frames, handle, isClosed: () => closed };
   };
@@ -126,6 +128,28 @@ describe("terminal event hub", () => {
     await h.hub.tick();
     expect(sub.frames.map((frame) => frame.type)).toEqual(["snapshot", "missed", "snapshot"]);
     expect(sub.frames[2]).toMatchObject({ tabs: [expect.objectContaining({ agentStatus: "working" })] });
+  });
+
+  it("invalidates an owner exact proof when a seen mark encounters a backed-up subscriber", async () => {
+    const marked = new Map<string, { at: number; finished: boolean }>();
+    const h = harness({
+      get: (key) => marked.get(key), mark: (key, at, finished) => { marked.set(key, { at, finished }); },
+      retain: () => undefined, load: async () => undefined, size: () => marked.size,
+    });
+    h.setTabs([tab(tabA, { incarnation: `ti_${"a".repeat(32)}` })]);
+    h.setStatus(tabA, "done");
+    h.advance(Date.parse("2026-11-11T10:00:02.000Z"));
+    let backlog = 0;
+    const exact = h.subscriber({ includeSidebar: true, backlog: () => backlog });
+    const other = h.subscriber();
+    await h.hub.tick();
+    expect(exact.frames.map((frame) => frame.type)).toEqual(["snapshot", "attention"]);
+    backlog = 10 * 1024 * 1024;
+    expect(other.handle.markSeen({ workspaceId, tabId: tabA })).toBe(true);
+    expect(exact.frames.at(-1)).toMatchObject({ type: "missed" });
+    backlog = 0;
+    await h.hub.tick();
+    expect(exact.frames.slice(-2).map((frame) => frame.type)).toEqual(["snapshot", "attention"]);
   });
 
   it("isolates a failing subscriber and evicts it", async () => {

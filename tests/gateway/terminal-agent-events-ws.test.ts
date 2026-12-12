@@ -44,12 +44,16 @@ function memorySeen(): TerminalSeenStore & { marked: string[] } {
 
 async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; incarnation?: string } = {}) {
   let incarnation = options.incarnation;
+  let tabStatus = options.tabStatus;
+  let cwd = "";
+  let failing = false;
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => {
-        const matrix = workspace(matrixWorkspace, matrixTab, options.tabStatus);
+        if (failing) throw new Error("fixture inventory unavailable");
+        const matrix = workspace(matrixWorkspace, matrixTab, tabStatus);
         return [
-          { ...matrix, tabs: [{ ...matrix.tabs[0], ...(incarnation ? { incarnation } : {}) }] },
+          { ...matrix, tabs: [{ ...matrix.tabs[0], cwd, ...(tabStatus === "exited" ? { exitCode: 23 } : {}), ...(incarnation ? { incarnation } : {}) }] },
           workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
         ] as never;
       },
@@ -90,6 +94,8 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
   return {
     connect,
     setIncarnation: (value: string) => { incarnation = value; },
+    setTab(status: string, folder: string, birth: string) { tabStatus = status; cwd = folder; incarnation = birth; },
+    setFailing(value: boolean) { failing = value; },
     tick: () => hub.tick(),
     async snapshot(search: string) {
       return (await connect(search, "snapshot")).frame as { tabs: Array<{ ref: { workspaceId: string } }> };
@@ -99,6 +105,45 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it.each(["running", "exited"])("replaces the full %s row when its canonical birth changes", async (status) => {
+    const original = `ti_${"a".repeat(32)}`;
+    const replacement = `ti_${"b".repeat(32)}`;
+    const { connect, setTab, tick } = await gateway();
+    setTab(status, "original", original);
+    const owner = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const key = `${matrixWorkspace}:${matrixTab}`;
+    const read = () => owner.frames.reduce(reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE).tabs[key];
+    expect(read()).toMatchObject({ cwd: "original", ...(status === "exited" ? { state: "finished", exitCode: 23 } : { state: "live" }) });
+    setTab("running", "replacement", replacement);
+    await tick();
+    await vi.waitFor(() => expect(read()).toMatchObject({ state: "live", cwd: "replacement", sidebar: { incarnation: replacement } }));
+    expect(read()).not.toHaveProperty("exitCode");
+  });
+
+  it("revokes owner proof after a failed poll until the next authoritative snapshot", async () => {
+    const original = `ti_${"a".repeat(32)}`;
+    const replacement = `ti_${"b".repeat(32)}`;
+    const { connect, setTab, setFailing, tick } = await gateway({ incarnation: original });
+    const owner = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const legacy = await connect(`user=${OWNER}`, "snapshot");
+    const read = () => owner.frames.reduce(reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE);
+    setFailing(true);
+    await tick();
+    await tick();
+    await vi.waitFor(() => expect(read().connected).toBe(false));
+    expect(owner.frames.filter((frame) => frame.type === "missed")).toHaveLength(1);
+    legacy.socket.send(JSON.stringify({ type: "ping" }));
+    await vi.waitFor(() => expect(legacy.frames).toContainEqual({ type: "pong" }));
+    expect(legacy.frames.some((frame) => frame.type === "missed")).toBe(false);
+    setFailing(false);
+    setTab("running", "replacement", replacement);
+    await tick();
+    await vi.waitFor(() => expect(read()).toMatchObject({ connected: true,
+      tabs: { [`${matrixWorkspace}:${matrixTab}`]: { cwd: "replacement", sidebar: { incarnation: replacement } } },
+    }));
+    expect(owner.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(2);
+  });
+
   it("publishes a current canonical birth only by owner opt-in and replaces that proof on reuse", async () => {
     const original = `ti_${"a".repeat(32)}`;
     const replacement = `ti_${"b".repeat(32)}`;
@@ -125,8 +170,9 @@ describe("WS /ws/terminal/events", () => {
     await tick();
     await vi.waitFor(() => expect(owner.frames).toContainEqual(expect.objectContaining({
       type: "event", event: {
-        kind: "sidebar", ref: { workspaceId: matrixWorkspace, tabId: matrixTab },
-        facts: { incarnation: replacement, workspaceTab: { workspaceId: matrixWorkspace, tabId: matrixTab, tabName: "shell" } },
+        kind: "sidebar-replaced", ref: { workspaceId: matrixWorkspace, tabId: matrixTab },
+        tab: expect.objectContaining({ sidebar: { incarnation: replacement,
+          workspaceTab: { workspaceId: matrixWorkspace, tabId: matrixTab, tabName: "shell" } } }),
       },
     })));
     const projected = owner.frames.reduce(reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE);

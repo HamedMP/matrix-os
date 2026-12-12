@@ -30,6 +30,7 @@ const TabFactsSchema = z.strictObject({
 const EventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("created"), ref: RefSchema, tab: TabFactsSchema }),
   z.strictObject({ kind: z.literal("sidebar"), ref: RefSchema, facts: TerminalSidebarFactsSchema.nullable() }),
+  z.strictObject({ kind: z.literal("sidebar-replaced"), ref: RefSchema, tab: TabFactsSchema }),
   z.strictObject({ kind: z.literal("removed"), ref: RefSchema }),
   z.strictObject({ kind: z.literal("finished"), ref: RefSchema, exitCode: z.number().int().nullable() }),
   z.strictObject({ kind: z.literal("status"), ref: RefSchema, status: WordSchema.nullable(), message: z.string().max(200).optional() }),
@@ -115,6 +116,9 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
   const key = terminalFactsKey(event.ref);
   const current = state.tabs[key];
   switch (event.kind) {
+    case "sidebar-replaced":
+      if (!current || !event.tab.sidebar || event.tab.state !== "live" || terminalFactsKey(event.tab.ref) !== key) return state;
+      return { ...state, seq, tabs: { ...state.tabs, [key]: event.tab } };
     case "sidebar": {
       if (!current) return state;
       const { sidebar: _sidebar, ...tab } = current;

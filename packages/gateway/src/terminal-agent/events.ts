@@ -43,6 +43,7 @@ export interface TerminalTabFacts {
 export type TerminalEvent =
   | { kind: "created"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "sidebar"; ref: TerminalRef; facts: TerminalSidebarFacts | null }
+  | { kind: "sidebar-replaced"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "removed"; ref: TerminalRef }
   | { kind: "finished"; ref: TerminalRef; exitCode: number | null }
   | { kind: "status"; ref: TerminalRef; status: TerminalAgentStatus | null; message?: string }
@@ -185,9 +186,6 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
       continue;
     }
     if (before.name !== tab.name) events.push({ kind: "title", ref: tab.ref, name: tab.name });
-    if (JSON.stringify(before.sidebar) !== JSON.stringify(tab.sidebar)) {
-      events.push({ kind: "sidebar", ref: tab.ref, facts: tab.sidebar ?? null });
-    }
     if (before.agentStatus !== tab.agentStatus || before.statusMessage !== tab.statusMessage) {
       if (tab.state === "live") {
         events.push({
@@ -198,6 +196,11 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
     }
     if (before.state === "live" && tab.state === "finished") {
       events.push({ kind: "finished", ref: tab.ref, exitCode: tab.exitCode ?? null });
+    }
+    if (tab.sidebar && tab.sidebar.incarnation !== before.sidebar?.incarnation) {
+      events.push({ kind: "sidebar-replaced", ref: tab.ref, tab });
+    } else if (JSON.stringify(before.sidebar) !== JSON.stringify(tab.sidebar)) {
+      events.push({ kind: "sidebar", ref: tab.ref, facts: tab.sidebar ?? null });
     }
   }
   for (const [key, tab] of previous) {
@@ -249,6 +252,18 @@ export function createTerminalEventHub(options: {
     try { subscriber.close(); }
     catch (error: unknown) { console.warn("[gateway] terminal event close failed", error instanceof Error ? error.name : "unknown_error"); }
     if (subscribers.size === 0) stopTimers();
+  }
+
+  function markMissed(subscriber: SubscriberState): boolean {
+    if (subscriber.missed) return true;
+    subscriber.missed = true;
+    return deliver(subscriber, { type: "missed", seq: ++seq });
+  }
+
+  function allowsFrame(subscriber: SubscriberState, frame: TerminalEventFrame): boolean {
+    if (frame.type !== "event") return true;
+    if (subscriber.visible && !subscriber.visible(frame.event.ref)) return false;
+    return (frame.event.kind !== "sidebar" && frame.event.kind !== "sidebar-replaced") || subscriber.includeSidebar === true;
   }
 
   function stopTimers() {
@@ -313,10 +328,7 @@ export function createTerminalEventHub(options: {
     for (const subscriber of subscribers) {
       const backedUp = (subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES;
       if (backedUp) {
-        if (!subscriber.missed && frames.length > 0) {
-          subscriber.missed = true;
-          if (!deliver(subscriber, { type: "missed", seq: ++seq })) dead.push(subscriber);
-        }
+        if (frames.some((frame) => allowsFrame(subscriber, frame)) && !markMissed(subscriber)) dead.push(subscriber);
         continue;
       }
       if (subscriber.needsSnapshot || subscriber.missed) {
@@ -329,8 +341,7 @@ export function createTerminalEventHub(options: {
         continue;
       }
       for (const frame of frames) {
-        if (frame.type === "event" && subscriber.visible && !subscriber.visible(frame.event.ref)) continue;
-        if (frame.type === "event" && frame.event.kind === "sidebar" && !subscriber.includeSidebar) continue;
+        if (!allowsFrame(subscriber, frame)) continue;
         const projected = frame.type === "event" && frame.event.kind === "created"
           ? { ...frame, event: { ...frame.event, tab: projectTab(frame.event.tab, subscriber.includeSidebar) } }
           : frame;
@@ -346,6 +357,7 @@ export function createTerminalEventHub(options: {
   function tick(): Promise<void> {
     ticking ??= tickNow().catch((error: unknown) => {
       console.warn("[gateway] terminal event poll failed", error instanceof Error ? error.name : "unknown_error");
+      for (const subscriber of subscribers) if (subscriber.includeSidebar && !markMissed(subscriber)) evict(subscriber);
     }).finally(() => { ticking = null; });
     return ticking;
   }
@@ -363,7 +375,8 @@ export function createTerminalEventHub(options: {
         close: () => { if (subscribers.delete(state) && subscribers.size === 0) stopTimers(); },
         markSeen: (ref) => {
           const key = terminalRefKey(ref);
-          if (!options.seen || !facts?.has(key) || (state.visible && !state.visible(ref))) return false;
+          if (!options.seen || !facts?.has(key) || (state.includeSidebar && state.missed)
+            || (state.visible && !state.visible(ref))) return false;
           options.seen.mark(key, now(), done.get(key)?.finished === true);
           if (refreshAttention()) {
             const frame = attentionFrame();
@@ -371,8 +384,11 @@ export function createTerminalEventHub(options: {
             for (const subscriber of subscribers) {
               if (subscriber.needsSnapshot || subscriber.missed) continue;
               // A backed-up subscriber gets a fresh snapshot (and attention) once it drains.
-              if ((subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES) subscriber.missed = true;
-              else if (!deliver(subscriber, visibleTo(subscriber, frame))) dead.push(subscriber);
+              if ((subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES) {
+                if (subscriber.includeSidebar) {
+                  if (!markMissed(subscriber)) dead.push(subscriber);
+                } else subscriber.missed = true;
+              } else if (!deliver(subscriber, visibleTo(subscriber, frame))) dead.push(subscriber);
             }
             dead.forEach(evict);
           }
