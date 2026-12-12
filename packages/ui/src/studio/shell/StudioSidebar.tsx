@@ -30,6 +30,8 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onUseThisMac?: () => void;
   onSignIn?: () => void;
   onNew?: () => void;
+  computerActions?: (computer: TreeComputer) => ReactNode;
+  computerInlineCreate?: (computer: TreeComputer) => ReactNode;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
@@ -55,7 +57,7 @@ function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<Stu
   );
 }
 
-function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarProps, "computers" | "selection" | "onSelect">) {
+function ComputersList({ computers, selection, onSelect, computerActions, computerInlineCreate }: Pick<StudioSidebarProps, "computers" | "selection" | "onSelect" | "computerActions" | "computerInlineCreate">) {
   const showAll = computers.length > 1;
   const running = computers.reduce((sum, c) => sum + countRunning(c), 0);
   const scrolls = computers.length + (showAll ? 1 : 0) > TOP_PANE_MAX_ROWS;
@@ -89,8 +91,8 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
         </div>
       ) : null}
       {computers.map((computer) => (
+        <div key={computer.id} role="presentation">
         <ComputerRow
-          key={computer.id}
           id={optionId(computer.id)}
           role="option"
           label={computer.label}
@@ -100,9 +102,12 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
           stale={computer.stale}
           selected={selection === computer.id || !showAll}
           focused={current === computer.id}
+          hoverAction={computerActions?.(computer)}
           onClick={() => onSelect(computer.id)}
           onKeyDown={(event) => { if (event.key === "Enter") onSelect(computer.id); }}
         />
+        {computerInlineCreate?.(computer)}
+        </div>
       ))}
     </div>
   );
@@ -146,7 +151,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
@@ -156,7 +161,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
       <SidebarSearch value={search} onChange={onSearch} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
-        <ComputersList computers={computers} selection={selection} onSelect={onSelect} />
+        <ComputersList computers={computers} selection={selection} onSelect={onSelect} computerActions={computerActions} computerInlineCreate={computerInlineCreate} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
