@@ -13,6 +13,8 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { TerminalEngineStatusSchema, type TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
+import { TerminalDirectoryEntrySchema, type TerminalDirectoryEntry } from "@matrix-os/contracts/terminal-search";
+import { TERMINAL_DIRECTORY_MAX_ENTRIES } from "./terminal-directory.js";
 import { terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
@@ -59,6 +61,10 @@ export class TerminalRuntimeSocketClient {
   /** Null from a runtime that predates herdr-core (spec 2772 A1). */
   async engineStatus(): Promise<TerminalEngineStatus | null> {
     return TerminalEngineStatusSchema.nullable().parse(await this.call("EngineStatus", {}));
+  }
+
+  async directory(): Promise<TerminalDirectoryEntry[]> {
+    return z.array(TerminalDirectoryEntrySchema).max(TERMINAL_DIRECTORY_MAX_ENTRIES).parse(await this.call("Directory", {}));
   }
 
   async listAgentStatuses(): Promise<TerminalAgentStatusEntry[]> {
