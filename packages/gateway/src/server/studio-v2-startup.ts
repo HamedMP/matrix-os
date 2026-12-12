@@ -8,6 +8,7 @@ import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
 import type { getOptionalRequestPrincipal, requireRequestPrincipal } from "../request-principal.js";
 import type { BotServices } from "../startup/bots.js";
+import { startBrain } from "../startup/brain.js";
 import type { createGatewayHomeMirrorLifecycle } from "../sync/home-mirror-lifecycle.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { Watcher } from "../watcher.js";
@@ -124,6 +125,7 @@ export interface StudioV2Module {
  * edits only its own line.
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
+  { id: "ws7-brain", start: (ctx) => startBrain({ app: ctx.app, homePath: ctx.homePath, db: ctx.ownerKysely, ownerIds: ctx.ownerIds, env: ctx.env }) },
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
 ];
 
