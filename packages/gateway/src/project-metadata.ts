@@ -61,10 +61,13 @@ export function createProjectFilesLocationService(options: {
   homePath: string;
   projectManager: Pick<ReturnType<typeof createProjectManager>, "getProject" | "resolveProjectWorkingDirectory">;
 }) {
-  return async (slug: string, ownerScope: OwnerScope, query: z.infer<typeof ProjectFilesLocationQuerySchema> = {}) => {
+  return async (slug: string, ownerScope: OwnerScope, query: z.infer<typeof ProjectFilesLocationQuerySchema> = {}, runtimeSlot?: string) => {
     try {
       const current = await options.projectManager.getProject(slug, ownerScope);
       if (!current.ok) return current;
+      if (runtimeSlot && current.project.folderRuntimeSlot !== undefined && current.project.folderRuntimeSlot !== runtimeSlot) {
+        return unavailableLocation(404);
+      }
       if (query.projectId && (ownerScope.type !== "user" || current.project.id !== query.projectId)) {
         return unavailableLocation(404);
       }

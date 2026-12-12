@@ -5,6 +5,9 @@ import { access, lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/pro
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
+import type { Kysely } from "kysely";
+import { createProjectFolderLock } from "./project-folder-lock.js";
+import { createFolderProjectMetadata } from "./project-folder-metadata.js";
 import { atomicWriteJson, readJsonFile, withProjectLock, type OwnerScope } from "./state-ops.js";
 import { containsDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
 import { isMatrixManagedProjectSource } from "./project-registry-layout.js";
@@ -27,6 +30,7 @@ export interface ProjectConfig {
   pinned?: boolean;
   slug: string;
   kind: ProjectKind;
+  folderRuntimeSlot?: string;
   remote?: string;
   localPath: string;
   defaultBranch?: string;
@@ -385,6 +389,8 @@ export function createProjectManager(options: {
   homePath: string;
   runCommand?: CommandRunner;
   now?: () => string;
+  folderOwnerDatabase?: () => Kysely<any> | null;
+  folderRuntimeSlot?: string;
 }) {
   const homePath = resolve(options.homePath);
   const commandRunner = options.runCommand ?? defaultRunCommand;
@@ -394,8 +400,17 @@ export function createProjectManager(options: {
     env: commandOptions.env ?? env,
   });
   const registry = createProjectRegistry({ homePath });
+  const folderProjects = createFolderProjectMetadata({
+    homePath,
+    runtimeSlot: options.folderRuntimeSlot ?? "primary",
+    now: options.now,
+    lock: createProjectFolderLock(options.folderOwnerDatabase ?? (() => null)),
+    readProject: (slug) => readProjectConfig(homePath, slug),
+    isManagedContainer: (path) => isManagedProjectContainer(homePath, path),
+  });
 
   return {
+    ensureFolderProject: folderProjects.ensureFolderProject,
     async createProject(input: {
       url?: string;
       slug?: string;
@@ -467,7 +482,7 @@ export function createProjectManager(options: {
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
         const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope });
-        return withProjectLock(slug, async () => {
+        const create = (): Promise<Result<{ project: ProjectConfig }> | Failure> => withProjectLock(slug, async () => {
           if (await registry.hasTombstone(slug)) {
             return genericError(409, "slug_conflict", "Project slug already exists");
           }
@@ -478,6 +493,7 @@ export function createProjectManager(options: {
             description,
             slug,
             kind: "folder",
+            ...(options.folderOwnerDatabase && { folderRuntimeSlot: options.folderRuntimeSlot ?? "primary" }),
             // Persist the fully resolved path: session launches use the stored
             // localPath as cwd/sandbox root without rerunning these checks, so
             // a symlink ancestor repointed at a protected subtree later must
@@ -504,6 +520,9 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
+        return options.folderOwnerDatabase
+          ? folderProjects.registerLegacyFolder({ path: realLocalPath, ownerScope, slug }, create)
+          : create();
       }
       if (mode === "scratch") {
         const name = input.name?.trim() || input.slug?.trim() || "";
