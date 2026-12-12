@@ -6,3 +6,4 @@ export * from "./capture.js";
 export * from "./ask.js";
 export * from "./graph.js";
 export * from "./settings.js";
+export * from "./onboarding.js";
