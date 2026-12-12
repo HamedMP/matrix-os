@@ -291,6 +291,8 @@ export function createApp(deps: {
   externalCoreMcp?: ExternalCoreMcp;
   /** Organization → Connections admin routes (spec 2691); platform-owned, never proxied to a VPS. */
   orgMcpRoutes?: Hono<any>;
+  /** Studio v2 WS-11 Team, org and sharing routes (spec 2789); platform-owned, gated by studio-v2-team-org. */
+  teamOrgRoutes?: Hono<any>;
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
@@ -705,6 +707,7 @@ export function createApp(deps: {
   // without a provisioned computer reach the owner's registered authority.
   deps.collaboration?.register(app);
   if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
+  if (deps.teamOrgRoutes) app.route('/', deps.teamOrgRoutes);
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });

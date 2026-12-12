@@ -18,6 +18,7 @@ import {
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
+import { resolveValidatedActor } from "../organizations/actor.js";
 import { registerInvitationIdentifierResolutionRoute } from "./identifier-resolution-route.js";
 import { registerCollaborativeAppIconRoutes } from "./app-icon-routes.js";
 import { parseRelayRoute, type CollaborationRelay } from "./relay.js";
@@ -106,7 +107,7 @@ export function createPlatformCollaborationRoutes(options: {
     // S05: direct-protocol traffic is relayed as opaque bytes; the home decides.
     const relayRoute = options.relay ? parseRelayRoute(c.req.method, c.req.path) : null;
     if (options.relay && relayRoute && (relayRoute.kind === "session" || c.req.header(DIRECT_SESSION_HEADER))) {
-      const actorId = await resolveValidatedActor(c, options.resolveActor);
+      const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
       if (!actorId) return relayUnauthenticated(c);
       if (!relayOriginAllowed(c, allowedOrigins)) return safeJson(c, "Forbidden", 403);
       const declared = Number(c.req.header("content-length") ?? 0);
@@ -149,7 +150,7 @@ export function createPlatformCollaborationRoutes(options: {
 
   registerCollaborativeAppIconRoutes(app, {
     repository: options.repository,
-    resolveActor: (c) => resolveValidatedActor(c, options.resolveActor),
+    resolveActor: (c) => resolveValidatedActor(c, options.resolveActor, "platform-collaboration"),
     ...(options.isCurrentOrganizationMember ? { isCurrentOrganizationMember: options.isCurrentOrganizationMember } : {}),
     now: routeNow,
   });
@@ -157,7 +158,7 @@ export function createPlatformCollaborationRoutes(options: {
   app.get("/api/collaboration/inbox", async (c) => listDiscovery(c, "invited", options));
   app.get("/api/collaboration/shared", async (c) => listDiscovery(c, "accepted", options));
   app.get("/api/collaboration/shared-apps", async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!appDiscoveryLimit.allow(actorId)) return safeJson(c, "Too many collaboration requests", 429);
     const query = appDirectoryQuery(c, ["cursor", "limit"]);
@@ -200,7 +201,7 @@ export function createPlatformCollaborationRoutes(options: {
     }
   });
   app.get("/api/collaboration/shared-apps/:scopeId", async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!appDiscoveryLimit.allow(actorId)) return safeJson(c, "Too many collaboration requests", 429);
     const scopeId = z.uuid().safeParse(c.req.param("scopeId"));
@@ -237,7 +238,7 @@ export function createPlatformCollaborationRoutes(options: {
     }
   });
   app.post("/api/collaboration/shared-apps/:scopeId/launch", async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!appLaunchLimit.allow(actorId)) return safeJson(c, "Too many collaboration requests", 429);
     if (!options.launchSessions) return safeJson(c, "Collaboration unavailable", 503);
@@ -290,7 +291,7 @@ export function createPlatformCollaborationRoutes(options: {
     const assetPath = CollaborationAppAssetPathSchema.safeParse(c.req.param("assetPath"));
     if (!scopeId.success || !launchId.success || !assetPath.success) return safeJson(c, "Invalid request", 422);
     const opaqueAssetRequest = c.req.header("origin") === "null" && assetPath.data !== "index.html";
-    const authenticatedActorId = await resolveValidatedActor(c, options.resolveActor);
+    const authenticatedActorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     try {
       const capability = !authenticatedActorId && opaqueAssetRequest
         ? await options.launchSessions.resolveAssetCapability(launchId.data, scopeId.data)
@@ -336,7 +337,7 @@ export function createPlatformCollaborationRoutes(options: {
   // The CLI receives an invitation ID as an argument. Resolve only its actor-indexed
   // scope pointer here; invitation content and acceptance stay on the owner's home.
   app.get("/api/collaboration/invitations/:invitationId/location", async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     const invitationId = z.uuid().safeParse(c.req.param("invitationId"));
     if (!invitationId.success) return safeJson(c, "Invalid request", 422);
@@ -426,7 +427,7 @@ async function listDiscovery(
   status: "invited" | "accepted",
   options: Parameters<typeof createPlatformCollaborationRoutes>[0],
 ) {
-  const actorId = await resolveValidatedActor(c, options.resolveActor);
+  const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
   if (!actorId) return safeJson(c, "Unauthorized", 401);
   const pageRequest = CollaborationPageRequestSchema.safeParse(exactDiscoveryQuery(c));
   if (!pageRequest.success) return safeJson(c, "Invalid request", 422);
@@ -670,19 +671,6 @@ function relayUnauthenticated(c: RouteContext) {
   c.header("WWW-Authenticate", 'Bearer realm="matrix-os"');
   c.header("Access-Control-Expose-Headers", "WWW-Authenticate");
   return safeJson(c, "Unauthorized", 401);
-}
-
-async function resolveValidatedActor(
-  c: RouteContext,
-  resolveActor: Parameters<typeof createPlatformCollaborationRoutes>[0]["resolveActor"],
-): Promise<string | null> {
-  try {
-    const parsed = CollaborationActorIdSchema.safeParse(await resolveActor(c));
-    return parsed.success ? parsed.data : null;
-  } catch (error: unknown) {
-    console.warn("[platform-collaboration] actor authentication failed", error instanceof Error ? error.name : "UnknownError");
-    return null;
-  }
 }
 
 async function parseJson<T>(c: RouteContext, schema: z.ZodType<T>): Promise<T | null> {

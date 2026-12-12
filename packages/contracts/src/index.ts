@@ -86,6 +86,7 @@ export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
 export * from "#organization-management";
+export * from "#team-org";
 export * from "#organization-mcp";
 export * from "#core-repo";
 export * from "#custom-mcp-policy";
