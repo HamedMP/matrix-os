@@ -293,7 +293,7 @@ describe("terminal runtime Unix socket API", () => {
     await server.close();
   });
 
-  it("completes replay framing when a new tab has no snapshot", async () => {
+  it.each([false, true])("frames empty replay with exact birth admission %s", async (exact) => {
     const directory = await createUnixSocketTempDir();
     directories.push(directory);
     const socketPath = join(directory, "terminal-runtime.sock");
@@ -301,7 +301,9 @@ describe("terminal runtime Unix socket API", () => {
       workspaceId: "tws_0123456789abcdef0123456789abcdef",
       tabId: "tt_0123456789abcdef0123456789abcdef",
     };
+    const incarnation = `ti_${"a".repeat(32)}`;
     const tab = {
+      incarnation,
       id: terminalRef.tabId,
       workspaceId: terminalRef.workspaceId,
       name: "main",
@@ -322,6 +324,8 @@ describe("terminal runtime Unix socket API", () => {
       updatedAt: tab.updatedAt,
       tabs: [tab],
     };
+    const admitting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const server = new TerminalRuntimeSocketServer({
       socketPath,
       runtime: {
@@ -330,20 +334,23 @@ describe("terminal runtime Unix socket API", () => {
         createTab: async () => tab,
         getSnapshot: async () => undefined,
         resize: async () => workspace,
-        attach: async () => ({
-          write: async () => undefined,
-          touch: () => undefined,
-          detach: async () => undefined,
-        }),
+        attach: async (_ref, options) => {
+          if (exact) expect(options.expectedIncarnation).toBe(incarnation);
+          admitting.resolve();
+          await release.promise;
+          return { write: async () => undefined, touch: () => undefined, detach: async () => undefined };
+        },
         updateTabUiState: async () => tab,
       },
     });
     await server.start();
     const client = new TerminalRuntimeSocketClient({ socketPath });
     const frames: Array<{ type: string; toSeq?: number | null }> = [];
+    let runtimeError: Error | undefined;
     const replayCompleted = Promise.withResolvers<void>();
     const stream = client.attach({
       ref: terminalRef,
+      ...(exact ? { expectedIncarnation: incarnation } : {}),
       viewerId: "desktop-empty-replay-test",
       fromSeq: 0,
       mode: "soft",
@@ -353,19 +360,31 @@ describe("terminal runtime Unix socket API", () => {
         if (frame.type === "replay-end") replayCompleted.resolve();
       },
       onClose: () => undefined,
-      onError: replayCompleted.reject,
+      onError(error) { runtimeError = error; replayCompleted.resolve(); },
     });
 
-    await replayCompleted.promise;
+    try {
+      await admitting.promise;
+      if (!exact) await vi.waitFor(() => expect(frames[0]).toMatchObject({ type: "attached" }));
+      else {
+        // The socket has reached the held viewer admission. Give any early
+        // write on the same connection a chance to arrive before release.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(frames).toEqual([]);
+      }
+      release.resolve();
+      await replayCompleted.promise;
+      expect(runtimeError).toBeUndefined();
+      if (exact) expect(frames[0]).toMatchObject({ type: "attached", incarnation });
+      else expect(frames[0]).not.toHaveProperty("incarnation");
 
-    expect(frames.map((frame) => frame.type).slice(0, 3)).toEqual([
-      "attached",
-      "replay-start",
-      "replay-end",
-    ]);
-    expect(frames[2]).toMatchObject({ type: "replay-end", toSeq: null });
-    stream.close();
-    await server.close();
+      expect(frames.map((frame) => frame.type).slice(0, 3)).toEqual(["attached", "replay-start", "replay-end"]);
+      expect(frames[2]).toMatchObject({ type: "replay-end", toSeq: null });
+    } finally {
+      release.resolve();
+      stream.close();
+      await server.close();
+    }
   });
 
   it("preserves binary terminal input bytes across the gateway-runtime socket", async () => {
