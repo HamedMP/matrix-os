@@ -97,3 +97,58 @@
 .st-project-clone-location dd { margin: 0; font: var(--studio-text-small); overflow-wrap: anywhere; }
 .st-project-checkout-actions:empty { display: none; }
 .st-project-clone-spinner { color: var(--studio-status-working); }
+
+.st-project-page[data-has-overview] .st-project-page-header {
+  display: grid;
+  padding: 20px 26px 4px;
+  gap: 2px;
+}
+.st-project-overview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-caption);
+  overflow-wrap: anywhere;
+}
+.st-project-overview-meta span + span::before { content: "·"; margin-inline-end: 8px; }
+.st-project-overview-tabs .st-page-tabs { padding-inline: 20px; }
+.st-project-page[data-has-overview] .st-project-page-section {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.st-project-page[data-has-overview] .st-project-checkouts-content { border-top: 0; }
+.st-project-overview { padding: 38px 26px 24px; }
+.st-project-overview-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  box-sizing: border-box;
+  max-width: 906px;
+  min-height: 126px;
+  padding: 16px 18px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-base);
+}
+.st-project-overview-verified { margin-top: 2px; color: var(--studio-tint-text-done); }
+.st-project-overview-facts h2 { margin: 0 0 9px; font: var(--studio-text-body-strong); overflow-wrap: anywhere; }
+.st-project-overview-path { color: var(--studio-text-muted); font: var(--studio-text-mono); overflow-wrap: anywhere; }
+.st-project-overview-branch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin: 14px 0 0; font: var(--studio-text-caption); }
+.st-project-overview-branch dt { color: var(--studio-text-muted); }
+.st-project-overview-branch dd { display: flex; align-items: center; gap: 5px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.st-project-overview-branch svg { flex: none; }
+.st-project-overview-actions { align-self: end; display: grid; justify-items: end; gap: 6px; }
+.st-project-overview-error { margin: 0; max-width: 180px; color: var(--studio-tint-text-failed); font: var(--studio-text-caption); }
+
+@media (max-width: 560px) {
+  .st-project-overview { padding: 24px 16px; }
+  .st-project-overview-card { grid-template-columns: auto minmax(0, 1fr); }
+  .st-project-overview-actions { grid-column: 2; justify-items: start; }
+}

@@ -1,7 +1,7 @@
 import { createContext } from "react";
 import {
   STUDIO_LOCAL_COMPUTER_ID, StudioComputerIdSchema, StudioProjectIdSchema, StudioTabRefSchema,
-  type StudioCheckout, type StudioComputerId, type StudioProjectCheckoutPort, type StudioProjectId, type StudioTabRef,
+  type StudioCheckout, type StudioCheckoutRef, type StudioComputerId, type StudioProjectCheckoutPort, type StudioProjectId, type StudioTabRef,
 } from "@matrix-os/contracts/studio";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import { studioHost } from "../registry/studio-host.js";
@@ -46,9 +46,19 @@ export type StudioProjectPageCatalog = BindingLifetime & Pick<StudioProjectCheck
 };
 export type StudioProjectCloneBinding = BindingLifetime & Pick<StudioProjectCheckoutPort, "cloneHere" | "getCloneHere">;
 
+export interface StudioProjectCheckoutOccurrence {
+  readonly checkout: StudioCheckoutRef;
+  /** The accepted tab selection lifetime. Closing the folder picker does not retire it. */
+  readonly signal: AbortSignal;
+  /** A host supplies this only when it can launch in the exact current checkout and computer. */
+  startTerminal?(checkout: StudioCheckout, signal: AbortSignal): void | Promise<void>;
+}
+
 export interface StudioProjectPageHost {
   catalog: StudioProjectPageCatalog | null;
   computerFor(computerId: StudioComputerId): { name: string; identity?: ComputerIdentity } | null;
+  /** The verified checkout accepted into this tab, if supplied by the opening host. */
+  checkoutForTab?(tabId: string): StudioProjectCheckoutOccurrence | null;
   /** Only the exact current destination, authorized for the Project's catalog owner. */
   cloneBindingFor(computerId: StudioComputerId): StudioProjectCloneBinding | null;
   /** Revalidate the checkout and exact computer before opening its folder. */
