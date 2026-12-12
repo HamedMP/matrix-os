@@ -8,6 +8,7 @@ import {
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import { useWebSchedulesComputer } from "@/components/schedules/schedules-studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
@@ -39,6 +40,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const layout = useWebStudioShell((s) => s.layout);
   const setLayout = useWebStudioShell((s) => s.setLayout);
   const [selection, setSelection] = useState<"all" | string>("all");
+  useWebSchedulesComputer(selection);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);

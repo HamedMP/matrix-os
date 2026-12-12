@@ -1,10 +1,26 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../../shell/src/components/CommandPalette";
 import { useCommandStore } from "../../shell/src/stores/commands";
+
+import { registerStudioCommand } from "@matrix-os/ui/studio";
+import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
+
+const flags = vi.hoisted(() => ({ shell: false, schedules: false }));
+vi.mock("@/components/studio/use-shell-studio-flags", () => ({
+  useShellStudioFlags: () => ({ shell: flags.shell }),
+  useShellFlagLookup: () => (flag: string) => flag === "studio_v2_schedules" && flags.schedules,
+}));
+
+afterEach(() => {
+  cleanup();
+  useWebStudioShell.setState({ active: false });
+  flags.shell = false;
+  flags.schedules = false;
+});
 
 describe("web CommandPalette design", () => {
   beforeEach(() => {
@@ -44,5 +60,27 @@ describe("web CommandPalette design", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByText("Open Settings")).toBeTruthy();
     expect(screen.queryByText("Notes")).toBeNull();
+  });
+
+  it("runs Schedules from the palette only while flagged Web Studio is active", () => {
+    const run = vi.fn();
+    const close = vi.fn();
+    const unregister = registerStudioCommand({
+      id: "schedules.open", title: "Open Schedules", group: "Studio", flag: "studio_v2_schedules", run,
+    });
+    try {
+      flags.shell = true;
+      const view = render(<CommandPalette open onOpenChange={close} />);
+      expect(screen.queryByText("Open Schedules")).toBeNull();
+      act(() => useWebStudioShell.setState({ active: true }));
+      expect(screen.queryByText("Open Schedules")).toBeNull();
+      flags.schedules = true;
+      view.rerender(<CommandPalette open onOpenChange={close} />);
+      fireEvent.click(screen.getByText("Open Schedules"));
+      expect(run).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledWith(false);
+      act(() => useWebStudioShell.setState({ active: false }));
+      expect(screen.queryByText("Open Schedules")).toBeNull();
+    } finally { unregister(); }
   });
 });

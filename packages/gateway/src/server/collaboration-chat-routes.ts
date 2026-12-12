@@ -160,6 +160,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   } } }));
   app.route("/", createRoutineCliDestinationRoutes({ targets: botServices?.routineDestination ?? null, getPrincipal: requireRequestPrincipal }));
   app.route("/", createBotRoutes({
+    runtimeOwnerId: options.runtimeOwnerId,
     ...(botServices ? {
       recipes: botServices.recipes,
       routines: botServices.routines,
