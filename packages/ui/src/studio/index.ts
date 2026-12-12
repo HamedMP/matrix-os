@@ -35,3 +35,5 @@ export * from "./shell/ToastCard.js";
 export * from "./shell/FleetStatus.js";
 export * from "./shell/StudioSidebar.js";
 export * from "./gallery/fixtures.js";
+export * from "./shell/ViewSwitcher.js";
+export * from "./shell/ShortcutSheet.js";

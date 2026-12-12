@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { desktopStudioMaterial, useDesktopStudioFlags } from "./use-desktop-studio-flags";
+import { desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 const GALLERY_HASH = "#studio-gallery";
 
@@ -11,7 +11,7 @@ function subscribeHash(onChange: () => void) {
 }
 
 function DesktopStudioGalleryOverlay() {
-  const flags = useDesktopStudioFlags();
+  const flags = { shell: useDesktopStudioGate((s) => s.shell) };
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, "system", desktopStudioMaterial());
   if (!enabled) return null;
