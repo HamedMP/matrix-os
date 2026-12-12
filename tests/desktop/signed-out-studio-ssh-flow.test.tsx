@@ -617,6 +617,34 @@ it("shows a successfully added SSH machine without a window refocus", async () =
   expect(scopes().getByRole("button", { name: "linux-fixture", exact: true })).toBeVisible();
 });
 
+it("shows the committed SSH row while inventory is delayed and attaches the exact new computer", async () => {
+  const before = ipc.invoke.getMockImplementation()!;
+  const inventory = Promise.withResolvers<{ status: "unavailable" }>();
+  createdTerminal = terminal("linux-fixture/t21", "Newly added remote shell");
+  ipc.invoke.mockImplementation(async (method, args) => {
+    if (method === "local-terminal:machines" && machines.length > 0) return inventory.promise;
+    return before(method, args);
+  });
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  fireEvent.click(app.getByRole("button", { name: "Add a computer", exact: true }));
+  const form = within(await dialog());
+  fireEvent.change(form.getByRole("textbox", { name: "ssh address" }), { target: { value: sshUserTarget } });
+  fireEvent.click(form.getByRole("button", { name: "Add", exact: true }));
+  try {
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add machine" })).not.toBeInTheDocument());
+    expect(scopes().getByRole("button", { name: machine.name, exact: true })).toBeVisible();
+    await act(async () => { inventory.resolve({ status: "unavailable" }); });
+    fireEvent.click(scopes().getByRole("button", { name: `New terminal on ${machine.name}` }));
+    await waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, machine: machine.name }));
+    act(() => terminalListener?.({ terminals: [existingTerminal, createdTerminal] }));
+    expect(await screen.findByText("Terminal session local:linux-fixture/t21")).toHaveAttribute("data-focused", "true");
+    expect(screen.queryByText("Terminal session local:t21")).not.toBeInTheDocument();
+  } finally {
+    await act(async () => { inventory.resolve({ status: "unavailable" }); });
+  }
+});
+
 it("uses the verified local folder for the V1 terminal label without inventing a Project", async () => {
   machines = [machine];
   render(<FirstRunGate />);
