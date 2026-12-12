@@ -45,7 +45,7 @@ function StatusLine({ result, onRetry, onSearch }: { result: BrainAskResult; onR
     case "answered": return null;
     case "no_sources": return <p className="mxb-ask__status">Nothing in your brain matches. <button type="button" className="mxb-link" onClick={onSearch}>Search instead</button></p>;
     case "ungrounded": return <p className="mxb-ask__status">Couldn't ground an answer in your sources. Here are the closest matches.</p>;
-    case "no_route": return <p className="mxb-ask__status">Answering needs an AI route. Add a model in Settings → Agents & providers; your matches are below.</p>;
+    case "no_route": return <p className="mxb-ask__status">Matching notes are below. AI answers are unavailable in this preview.</p>;
     case "timed_out": return <p className="mxb-ask__status mxb-ask__status--warn">Answer timed out · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>;
     case "failed": return <p className="mxb-ask__status mxb-ask__status--warn">Couldn't answer right now · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>;
     default: {

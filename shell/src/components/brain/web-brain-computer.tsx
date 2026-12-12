@@ -3,7 +3,8 @@
 import { useContext, useEffect, useMemo, type ReactNode } from "react";
 import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import { ComputerBindingContext, createComputerBindingStore, type ComputerBindingStore } from "@matrix-os/ui/computers";
-import { WebBrainComputerContext, WebBrainComputerFactoryContext, type WebHostedComputerBindingFactory } from "./web-brain-computer-context";
+import { useWebHostedComputerBindingFactory, type WebHostedComputerBindingFactory } from "../settings/sections/WebComputerBindingProvider";
+import { WebBrainComputerContext } from "./web-brain-computer-context";
 
 function connectWebBrainComputer(bind: WebHostedComputerBindingFactory, slot: string, computerId: string, store: ComputerBindingStore) {
   const unavailable = () => store.set({ status: "unbound", computerId, reason: "offline" });
@@ -41,10 +42,11 @@ function connectWebBrainComputer(bind: WebHostedComputerBindingFactory, slot: st
   };
 }
 
-export function WebBrainComputer({ children }: { children: ReactNode }) {
-  const computerId = useContext(WebBrainComputerContext);
+export function WebBrainComputer({ children, computerId: tabComputerId }: { children: ReactNode; computerId?: string }) {
+  const sidebarComputerId = useContext(WebBrainComputerContext);
+  const computerId = tabComputerId ?? sidebarComputerId;
   const documentStore = useContext(ComputerBindingContext);
-  const bind = useContext(WebBrainComputerFactoryContext);
+  const bind = useWebHostedComputerBindingFactory();
   const explicitStore = useMemo(() => computerId === undefined ? null
     : createComputerBindingStore({ status: "connecting", computerId }), [bind, computerId]);
 

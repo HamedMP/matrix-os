@@ -2,8 +2,8 @@
 import React, { Suspense } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBinding } from "@matrix-os/ui/computers";
-import { railItems, sidebarPanes, studioCommands, tabSurfaces, visibleEntries, type TabSurfaceProps } from "@matrix-os/ui/studio";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { railItems, sidebarPanes, studioCommands, studioHost, tabSurfaces, visibleEntries, type TabSurfaceProps } from "@matrix-os/ui/studio";
 import { registerBrainStudio as registerWeb } from "../../../shell/src/components/brain/brain-registrations";
 import { registerBrainStudio as registerElectron } from "../../../desktop/src/renderer/src/features/brain/brain-registrations";
 import { createApiClient } from "../../../desktop/src/renderer/src/lib/api";
@@ -11,9 +11,24 @@ import { useConnection } from "../../../desktop/src/renderer/src/stores/connecti
 import { useTabs } from "../../../desktop/src/renderer/src/stores/tabs";
 import { openNativeTabFromOsViewPath, registerNativeTabPathAdapter } from "../../../desktop/src/renderer/src/features/desktop-shell/native-os-view-persistence";
 import { studioNativeTabPathAdapter } from "../../../desktop/src/renderer/src/features/studio/studio-native-path-adapter";
-import { WebBrainComputerContext, WebBrainComputerFactoryContext } from "../../../shell/src/components/brain/web-brain-computer-context";
+import { WebComputerBindingProvider } from "../../../shell/src/components/settings/sections/WebComputerBindingProvider";
+import { createDefaultOsViewDocument, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { useDesktopStudioGate } from "../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags";
+import DesktopViewHost from "../../../desktop/src/renderer/src/features/studio/DesktopViewHost";
+import { useDesktopSurfaces } from "../../../desktop/src/renderer/src/stores/desktop-surfaces";
+import { useNativeDesktopMode } from "../../../desktop/src/renderer/src/stores/native-desktop-mode";
+import { useStudioShell } from "../../../desktop/src/renderer/src/stores/studio/studio-shell";
+import { bindDesktopStudioHost } from "../../../desktop/src/renderer/src/features/studio/desktop-studio-host";
+import { runShortcutAction } from "../../../desktop/src/renderer/src/features/mission-control/shortcuts";
+import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "../../../desktop/src/shared/request-session";
 import { createBrainHarness, OWNER, type BrainHarness } from "../../gateway/brain/brain-test-support.js";
 
+const nativeFlags = vi.hoisted(() => ({ brain: true }));
+vi.mock("../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags", async (load) => ({
+  ...await load<typeof import("../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags")>(),
+  useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_brain" && nativeFlags.brain,
+  isDesktopStudioFlagOn: (flag: string) => flag === "studio_v2_brain" && nativeFlags.brain,
+}));
 vi.mock("next/dynamic", async () => ({ default: (await import("react")).lazy }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://ambient.invalid" }));
 vi.mock("../../../packages/ui/src/brain/capture-queue.js", async (load) => {
@@ -295,34 +310,120 @@ it("replays an offline capture only into the vault that queued it", async () => 
   }
 });
 
-it("opens an indexed note on the explicitly selected Web vault", async () => {
-  const documentLifetime = new AbortController();
-  const bind = (identity: typeof primary | typeof target, signal: AbortSignal, harness: BrainHarness): ComputerBinding => ({
-    kind: "hosted", computerId: `computer:${identity.runtimeSlot}`, target: identity, signal, generation: 1,
-    request: createBindingRequest({ target: identity, signal, transport: (url, init) => through(harness, url, init) }),
+it("opens an indexed note through the real Web provider for a typed hosted Brain tab", async () => {
+  const handle = "qa-owner";
+  const mainRoute = `/vm/${handle}/~runtime/${primary.runtimeSlot}`;
+  const selectedRoute = `/vm/${handle}/~runtime/${target.runtimeSlot}`;
+  const session = { key: "owner-session", isCurrent: () => true, token: async () => "test-owner-token" };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    const { pathname, search } = new URL(url, window.location.origin);
+    if (pathname === "/api/auth/computers") return Response.json({
+      items: [{ handle, runtimeSlot: target.runtimeSlot, gatewayPath: `/vm/${handle}?runtime=${target.runtimeSlot}`,
+        kind: "owned", label: "QA Laptop", availability: "available", capabilities: [] }],
+      selectedSlot: null, hasMore: false, limit: 20,
+    });
+    if (pathname === mainRoute + "/api/system/info") return Response.json({ runtime: { ...primary, handle } });
+    if (pathname === selectedRoute + "/api/system/info") return Response.json({ runtime: { ...target, handle } });
+    if (pathname.startsWith(mainRoute + "/api/brain/")) return through(ambient, pathname.slice(mainRoute.length) + search, init);
+    if (pathname.startsWith(selectedRoute + "/api/brain/")) return through(selected, pathname.slice(selectedRoute.length) + search, init);
+    return new Response(null, { status: 404 });
   });
-  const main = createComputerBindingStore({ status: "bound", binding: bind(primary, documentLifetime.signal, ambient) });
-  const bindExplicit = async (slot: string, signal: AbortSignal) => slot === target.runtimeSlot ? bind(target, signal, selected) : null;
+  vi.stubGlobal("fetch", fetcher);
   const unregister = registerWeb({ openTab: vi.fn(), openSettings: vi.fn() });
   const Surface = tabSurfaces.get("builtin:__brain__")!.component;
-  const withinScope = (withFactory: boolean) => <ComputerBindingContext.Provider value={main}>
-    <WebBrainComputerContext.Provider value={`computer:${target.runtimeSlot}`}>
-      <WebBrainComputerFactoryContext.Provider value={withFactory ? bindExplicit : null}>
-        <Suspense fallback={<div>Loading Brain</div>}><Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: "local", path: "__brain__" }} /></Suspense>
-      </WebBrainComputerFactoryContext.Provider>
-    </WebBrainComputerContext.Provider>
-  </ComputerBindingContext.Provider>;
+  const page = (enabled: boolean) => <WebComputerBindingProvider enabled={enabled} ownerId={OWNER}
+    gatewayUrl={window.location.origin + mainRoute} session={session}>
+    <Suspense fallback={<div>Loading Brain</div>}>
+      <Surface active tabId="brain" tabRef={{ kind: "builtin", computerId: `computer:${target.runtimeSlot}`, path: "__brain__" }} />
+    </Suspense>
+  </WebComputerBindingProvider>;
   try {
-    const view = render(withinScope(true));
+    const view = render(page(true));
     fireEvent.click(await screen.findByRole("button", { name: /^Search/ }));
-    fireEvent.change(await screen.findByRole("textbox", { name: "Search your brain" }), { target: { value: "Laptop" } });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Search your brain" }), { target: { value: "Written" } });
     fireEvent.click(await screen.findByRole("button", { name: "Open note" }));
-    await screen.findByRole("heading", { name: "Laptop note" });
-    view.rerender(withinScope(false));
+    const note = await within(await screen.findByRole("region", { name: "Preview" })).findByRole("heading", { name: /^(Main|Laptop) note$/ });
+    expect(note.textContent).toBe("Laptop note");
+    const noteRequest = fetcher.mock.calls.find(([url]) => url.includes(selectedRoute + "/api/brain/notes?"));
+    expect(noteRequest?.[1]?.credentials).toBe("omit");
+    const headers = new Headers(noteRequest?.[1]?.headers);
+    expect(headers.get("authorization")).toBe("Bearer test-owner-token");
+    expect(parseChatExpectedTargetHeader(headers.get("x-matrix-expected-target") ?? undefined)).toEqual({ status: "present", target });
+    expect(fetcher.mock.calls.some(([url]) => url.includes(mainRoute + "/api/brain/"))).toBe(false);
+    view.rerender(page(false));
     await screen.findByText("Brain couldn't connect to this computer.");
     expect(screen.queryByRole("heading", { name: /^(Main|Laptop) note$/ })).toBeNull();
   } finally {
-    await act(async () => { documentLifetime.abort(); cleanup(); });
+    await act(async () => cleanup());
     unregister();
+  }
+});
+
+it.each(["restore", "capture", "off"] as const)("classic DesktopViewHost preserves the exact Brain entry via %s", async (entry) => {
+  nativeFlags.brain = entry !== "off";
+  const previousOperator = window.operator;
+  window.operator = {
+    invoke: vi.fn(async (channel: string) => channel === "state:get" ? { value: { mode: "desktop" } } : { ok: true }),
+    on: vi.fn(() => () => undefined),
+  } as typeof window.operator;
+  const document = createDefaultOsViewDocument();
+  if (entry === "restore") document.apps = [{ path: "__brain__", title: "Brain", state: "open" }];
+  const osView = { revision: 1, document, updatedAt: "2026-09-30T00:00:00.000Z" };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/api/os-view-state") return Response.json(osView);
+    if (pathname === "/api/apps") return Response.json({ apps: [] });
+    if (pathname === "/api/system/info") return Response.json({ runtime: target });
+    if (pathname.startsWith("/api/brain/")) return through(selected, url, init);
+    if (pathname.startsWith("/api/")) return Response.json({});
+    return new Response(null, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://desktop.invalid", getRuntimeSlot: () => target.runtimeSlot, fetchFn: fetcher });
+  useTabs.setState(useTabs.getInitialState(), true);
+  useDesktopSurfaces.setState(useDesktopSurfaces.getInitialState(), true);
+  useStudioShell.setState({ ...useStudioShell.getInitialState(), active: false, hydrated: true }, true);
+  useDesktopStudioGate.setState({ shell: true });
+  useNativeDesktopMode.setState({ ...useNativeDesktopMode.getInitialState(), hydrated: true }, true);
+  useConnection.setState({ status: "signed-in", userId: OWNER, runtimeSlot: target.runtimeSlot, authGeneration: 7, api });
+  const unbind = bindDesktopStudioHost();
+  const unregisterBrain = registerElectron(studioHost.host);
+  const unregisterLayout = registerNativeTabPathAdapter(studioNativeTabPathAdapter);
+  try {
+    const view = render(<DesktopViewHost overlayOpen={false} />);
+    expect(view.container.querySelector("[data-native-desktop-shell]")).toBeTruthy();
+    await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "work")).toBe(true));
+    if (entry !== "restore") act(() => runShortcutAction("brain.capture"));
+    if (entry === "off") {
+      expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__brain__")).toBe(false);
+      expect(fetcher.mock.calls.some(([url]) => url.includes("/api/brain/"))).toBe(false);
+      return;
+    }
+    const brain = useTabs.getState().tabs.find((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__brain__");
+    expect(brain).toBeDefined();
+    if (entry === "restore") act(() => useTabs.getState().focusTab(brain!.id));
+    const status = await screen.findByText(/^QA Laptop.* · synced/);
+    expect(status.closest(".ph-no-capture")).toBeTruthy();
+    if (entry === "capture") {
+      expect(within(await screen.findByRole("dialog", { name: "Capture to Brain" })).getByRole("textbox", { name: "Capture text" })).toBeTruthy();
+    } else {
+      const vault = within(await screen.findByRole("tree", { name: "Vault" }));
+      fireEvent.click(await vault.findByRole("treeitem", { name: /^Inbox/ }));
+      fireEvent.click(await vault.findByRole("treeitem", { name: "Preview" }));
+      expect(await screen.findByRole("heading", { name: "Laptop note" })).toBeTruthy();
+    }
+    const [request] = fetcher.mock.calls.filter(([url]) => url.includes("/api/brain/"));
+    const headers = new Headers(request?.[1]?.headers);
+    expect(parseChatExpectedTargetHeader(headers.get("x-matrix-expected-target") ?? undefined)).toEqual({ status: "present", target });
+    expect(headers.get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey({ runtimeSlot: target.runtimeSlot, authGeneration: 7 }));
+  } finally {
+    cleanup();
+    unregisterLayout();
+    unregisterBrain();
+    unbind();
+    useTabs.setState(useTabs.getInitialState(), true);
+    useConnection.setState(useConnection.getInitialState(), true);
+    window.operator = previousOperator;
+    nativeFlags.brain = true;
+    useDesktopStudioGate.setState({ shell: null });
   }
 });

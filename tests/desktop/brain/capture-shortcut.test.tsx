@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useEffect } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { railItems, studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries.js";
@@ -9,9 +9,15 @@ import { useBrainCaptureRequest } from "../../../packages/ui/src/brain/capture-r
 void React;
 
 function Probe({ onKey }: { onKey(key: string | null): void }) {
-  onKey(useBrainCaptureRequest());
+  const key = useBrainCaptureRequest();
+  useEffect(() => { onKey(key); }, [key, onKey]);
   return null;
 }
+
+vi.mock("../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags", () => ({
+  useDesktopStudioGate: { getState: () => ({ shell: true }) },
+  isDesktopStudioFlagOn: () => true,
+}));
 
 describe("Electron app-wide ⌘⇧C (brain.capture)", () => {
   afterEach(() => { cleanup(); railItems.clear(); studioCommands.clear(); tabSurfaces.clear(); });

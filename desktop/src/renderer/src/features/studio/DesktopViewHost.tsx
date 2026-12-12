@@ -1,8 +1,11 @@
+import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG } from "@matrix-os/ui/brain-studio";
 import { useEffect } from "react";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useTabs } from "../../stores/tabs";
+import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
-import { useDesktopStudioGate } from "./use-desktop-studio-flags";
+import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 /**
  * Chooses Desktop/Canvas or Studio (R14). Studio shows only while studio_v2 AND studio_v2_shell are
@@ -11,6 +14,8 @@ import { useDesktopStudioGate } from "./use-desktop-studio-flags";
 export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean }) {
   // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
   const flags = { shell: useDesktopStudioGate((s) => s.shell) };
+  const isFlagOn = useDesktopFlagLookup();
+  const hasBrain = useTabs((s) => s.tabs.some((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.path === BRAIN_BUILTIN_PATH));
   const active = useStudioShell((s) => s.active);
   const hydrated = useStudioShell((s) => s.hydrated);
   const setView = useStudioShell((s) => s.setView);
@@ -39,5 +44,7 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
   }, [flags.shell, active, setView]);
 
   if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
-  return <NativeDesktopShell overlayOpen={overlayOpen} />;
+  return <DesktopComputerBindingProvider enabled={flags.shell === true && hasBrain && isFlagOn(BRAIN_STUDIO_FLAG)}>
+    <NativeDesktopShell overlayOpen={overlayOpen} />
+  </DesktopComputerBindingProvider>;
 }
