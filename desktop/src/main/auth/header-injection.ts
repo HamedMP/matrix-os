@@ -4,6 +4,7 @@
 // partitions never get this hook (lesson L1: remote content can never ride the
 // native principal).
 
+import { SCHEDULE_CONTROL_HEADER } from "@matrix-os/contracts/schedules";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
@@ -346,6 +347,11 @@ export function installGatewayCors(
         ].join(", "),
       ];
       responseHeaders["Access-Control-Allow-Credentials"] = ["true"];
+    }
+    if (isGatewayResponse && /\/api\/bot-routines$/.test(new URL(details.url).pathname)) {
+      const expose = Object.keys(responseHeaders).find((key) => key.toLowerCase() === "access-control-expose-headers")
+        ?? "Access-Control-Expose-Headers";
+      responseHeaders[expose] = [...(responseHeaders[expose] ?? []), SCHEDULE_CONTROL_HEADER];
     }
     if (isGatewayResponse && details.method === "OPTIONS") {
       callback({ responseHeaders, statusLine: "HTTP/1.1 200 OK" });

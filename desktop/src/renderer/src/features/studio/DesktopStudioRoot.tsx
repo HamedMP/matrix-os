@@ -17,6 +17,7 @@ import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
+import { useDesktopSchedulesComputer } from "../schedules/schedules-studio";
 import { desktopTabViews } from "./desktop-tab-views";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, useStudioTabsView, visibleStudioTabs, sidebarKeyForTab } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -104,6 +105,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
 
   const computerId = `computer:${data.runtimeSlot}`;
+  useDesktopSchedulesComputer(selection === "all" ? computerId : selection);
   const connection = data.connected ? "connected" as const : "offline" as const;
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),

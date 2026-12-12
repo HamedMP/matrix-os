@@ -7,10 +7,12 @@
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 
+import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio";
+
 const host = studioHost.host;
 registerStudioBuiltins();
 bindDesktopStudioHost();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
-void host;
+registerSchedulesDesktopStudio(host);

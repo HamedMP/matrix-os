@@ -66,10 +66,11 @@ export function createBotRoutes(options: {
   chatgptPlanPeers?: ChatGptPlanPeers;
   /** Admits the owner's answer as the next message; resolved at route registration. */
   admitContinuation?: BotContinuationAdmitter;
+  runtimeOwnerId?: string;
   getPrincipal(context: Context): RequestPrincipal;
 }): Hono {
   const routes = new Hono();
-  routes.route("/",createBotRoutineRoutes({routines:options.routines,getPrincipal:options.getPrincipal}));
+  routes.route("/",createBotRoutineRoutes({ routines: options.routines, getPrincipal: options.getPrincipal, runtimeOwnerId: options.runtimeOwnerId }));
   routes.route('/', createChatGptPlanPeerRoutes({ peers: options.chatgptPlanPeers, getPrincipal: options.getPrincipal }));
   routes.route('/', createBotProviderConnectionRoutes({ service: options.providerConnections, getPrincipal: options.getPrincipal }));
   const limit = bodyLimit({
