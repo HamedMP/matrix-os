@@ -112,7 +112,7 @@ interface Listed {
 }
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
-  status: TerminalAgentStatus; message?: string; reportedAt: string;
+  status: TerminalAgentStatus; message?: string; reportedAt: string; incarnation?: string;
 }>, includeSidebar: boolean): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
@@ -123,11 +123,12 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
   for (const { workspace, tab } of ordered) {
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const finished = tab.status === "exited" || tab.status === "failed";
-    const status = finished ? undefined : statuses.get(terminalRefKey(ref));
     const sidebar = includeSidebar && (tab.status === "running" || tab.status === "idle")
       && tab.incarnation && !isHerdrTerminalRef(ref)
       ? { incarnation: tab.incarnation, workspaceTab: { ...ref, tabName: tab.name } }
       : undefined;
+    const report = finished ? undefined : statuses.get(terminalRefKey(ref));
+    const status = !sidebar || report?.incarnation === sidebar.incarnation ? report : undefined;
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt, finished: false });
     facts.set(terminalRefKey(ref), {
@@ -144,12 +145,6 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     });
   }
   return { facts, done };
-}
-
-function projectTab(tab: TerminalTabFacts, includeSidebar: boolean | undefined): TerminalTabFacts {
-  if (includeSidebar || tab.sidebar === undefined) return tab;
-  const { sidebar: _sidebar, ...legacy } = tab;
-  return legacy;
 }
 
 /** Most attention entries sent: as many tabs as a client keeps (live tabs plus finished history). */
@@ -230,7 +225,8 @@ export function createTerminalEventHub(options: {
   const subscribers = new Set<SubscriberState>();
   let facts: Map<string, TerminalTabFacts> | null = null;
   let done: Map<string, DoneTab> = new Map();
-  let attention: { tabs: Record<string, TerminalTabAttention>; json: string } | null = null;
+  let sidebar: Listed | null = null;
+  let attention: { tabs: Record<string, TerminalTabAttention>; sidebarTabs: Record<string, TerminalTabAttention>; json: string } | null = null;
   let seq = 0;
   let pollTimer: NodeJS.Timeout | null = null;
   let heartbeatTimer: NodeJS.Timeout | null = null;
@@ -273,26 +269,30 @@ export function createTerminalEventHub(options: {
     heartbeatTimer = null;
     facts = null;
     done = new Map();
+    sidebar = null;
     attention = null;
   }
 
   /** Recomputes attention; true when it changed. */
   function refreshAttention(): boolean {
     const tabs = facts ? attentionFrom(facts, done, options.seen) : {};
-    const json = JSON.stringify(tabs);
+    const sidebarTabs = sidebar ? attentionFrom(sidebar.facts, sidebar.done, options.seen) : {};
+    const json = JSON.stringify([tabs, sidebarTabs]);
     if (attention?.json === json) return false;
-    attention = { tabs, json };
+    attention = { tabs, sidebarTabs, json };
     return true;
   }
 
   const attentionFrame = (): TerminalEventFrame => ({ type: "attention", seq: ++seq, tabs: attention?.tabs ?? {} });
   // Attention names tabs too: a subscriber only learns about the tabs it may see.
   const visibleTo = (subscriber: SubscriberState, frame: TerminalEventFrame): TerminalEventFrame => {
+    if (frame.type !== "attention") return frame;
+    const tabs = subscriber.includeSidebar ? attention?.sidebarTabs ?? {} : frame.tabs;
     const visible = subscriber.visible;
-    if (frame.type !== "attention" || !visible) return frame;
+    if (!visible) return tabs === frame.tabs ? frame : { ...frame, tabs };
     return {
       ...frame,
-      tabs: Object.fromEntries(Object.entries(frame.tabs).filter(([key]) => {
+      tabs: Object.fromEntries(Object.entries(tabs).filter(([key]) => {
         const tab = facts?.get(key);
         return tab !== undefined && visible(tab.ref);
       })),
@@ -316,16 +316,24 @@ export function createTerminalEventHub(options: {
     }
     if (subscribers.size === 0) return;
     const [workspaces, statuses] = await Promise.all([options.runtime.listWorkspaces(), options.status.list()]);
-    const listed = factsFrom(workspaces, statuses, [...subscribers].some((subscriber) => subscriber.includeSidebar));
-    const next = listed.facts;
-    const events = facts ? diff(facts, next) : [];
-    facts = next;
+    const listed = factsFrom(workspaces, statuses, false);
+    const nextSidebar = [...subscribers].some((subscriber) => subscriber.includeSidebar) ? factsFrom(workspaces, statuses, true) : null;
+    const framesFor = (before: Map<string, TerminalTabFacts> | null, next: Map<string, TerminalTabFacts>): TerminalEventFrame[] =>
+      before ? diff(before, next).map((event) => ({ type: "event", seq: ++seq, event })) : [];
+    const standardFrames = framesFor(facts, listed.facts);
+    const sidebarFrames = nextSidebar ? framesFor(sidebar?.facts ?? null, nextSidebar.facts) : [];
+    facts = listed.facts;
     done = listed.done;
-    options.seen?.retain(new Set(next.keys()));
-    const frames = events.map((event): TerminalEventFrame => ({ type: "event", seq: ++seq, event }));
-    if (options.seen && refreshAttention()) frames.push(attentionFrame());
+    sidebar = nextSidebar;
+    options.seen?.retain(new Set(facts.keys()));
+    if (options.seen && refreshAttention()) {
+      const frame = attentionFrame();
+      standardFrames.push(frame);
+      sidebarFrames.push(frame);
+    }
     const dead: SubscriberState[] = [];
     for (const subscriber of subscribers) {
+      const frames = subscriber.includeSidebar ? sidebarFrames : standardFrames;
       const backedUp = (subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES;
       if (backedUp) {
         if (frames.some((frame) => allowsFrame(subscriber, frame)) && !markMissed(subscriber)) dead.push(subscriber);
@@ -334,18 +342,15 @@ export function createTerminalEventHub(options: {
       if (subscriber.needsSnapshot || subscriber.missed) {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
-        const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true)
-          .map((tab) => projectTab(tab, subscriber.includeSidebar));
+        const next = subscriber.includeSidebar && sidebar ? sidebar.facts : facts;
+        const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true);
         if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs })
           || (options.seen && !deliver(subscriber, visibleTo(subscriber, attentionFrame())))) dead.push(subscriber);
         continue;
       }
       for (const frame of frames) {
         if (!allowsFrame(subscriber, frame)) continue;
-        const projected = frame.type === "event" && frame.event.kind === "created"
-          ? { ...frame, event: { ...frame.event, tab: projectTab(frame.event.tab, subscriber.includeSidebar) } }
-          : frame;
-        if (!deliver(subscriber, visibleTo(subscriber, projected))) {
+        if (!deliver(subscriber, visibleTo(subscriber, frame))) {
           dead.push(subscriber);
           break;
         }

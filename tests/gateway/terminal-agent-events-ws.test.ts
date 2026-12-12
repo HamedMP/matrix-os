@@ -10,6 +10,7 @@ import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
+import { createTerminalAgentStatusSource } from "../../packages/gateway/src/terminal-agent/status-source.js";
 
 const OWNER = "user_owner";
 const matrixWorkspace = "tws_0123456789abcdef0123456789abcdef";
@@ -42,7 +43,8 @@ function memorySeen(): TerminalSeenStore & { marked: string[] } {
   };
 }
 
-async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; incarnation?: string } = {}) {
+async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; incarnation?: string;
+  status?: ReturnType<typeof createTerminalAgentStatusSource> } = {}) {
   let incarnation = options.incarnation;
   let tabStatus = options.tabStatus;
   let cwd = "";
@@ -58,7 +60,7 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
         ] as never;
       },
     },
-    status: { get: async () => undefined, list: async () => new Map() },
+    status: options.status ?? { get: async () => undefined, list: async () => new Map() },
     ...(options.seen ? { seen: options.seen } : {}),
     autoStart: false,
   });
@@ -105,6 +107,48 @@ async function gateway(options: { tabStatus?: string; seen?: TerminalSeenStore; 
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("keeps cached and failed-refreshed retired status off the replacement row and accepts current evidence", async () => {
+    const original = `ti_${"a".repeat(32)}`;
+    const replacement = `ti_${"b".repeat(32)}`;
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    let time = 0;
+    let fail = false;
+    let report = { ref, status: "blocked" as "blocked" | "working",
+      message: "Previous permission", incarnation: original, reportedAt: "2026-12-11T12:00:00.000Z", source: "reporter" as const };
+    const listAgentStatuses = vi.fn(async () => {
+      if (fail) throw new Error("status refresh interrupted");
+      return [report];
+    });
+    const status = createTerminalAgentStatusSource({ runtime: { listAgentStatuses }, now: () => time, ttlMs: 100 });
+    const { connect, tick, setTab } = await gateway({ incarnation: original, status });
+    const owner = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const legacy = await connect(`user=${OWNER}`, "snapshot");
+    const key = `${matrixWorkspace}:${matrixTab}`;
+    const row = (client: typeof owner) => client.frames.reduce(reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE).tabs[key];
+    expect(row(owner)).toMatchObject({ agentStatus: "blocked", statusMessage: "Previous permission" });
+
+    setTab("running", "replacement", replacement);
+    await tick();
+    await vi.waitFor(() => expect(row(owner)).toMatchObject({ cwd: "replacement", sidebar: { incarnation: replacement } }));
+    expect(row(owner)).not.toHaveProperty("agentStatus");
+    expect(row(legacy)).toMatchObject({ agentStatus: "blocked" });
+    expect(listAgentStatuses).toHaveBeenCalledOnce();
+
+    fail = true;
+    time += 101;
+    await tick();
+    const reconnect = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    expect(row(reconnect)).not.toHaveProperty("agentStatus");
+    expect(row(reconnect)).not.toHaveProperty("statusMessage");
+    expect(listAgentStatuses).toHaveBeenCalledTimes(2);
+
+    fail = false;
+    time += 101;
+    report = { ...report, incarnation: replacement, status: "working", message: "Current tool", reportedAt: "2026-12-11T12:00:05.000Z" };
+    await tick();
+    await vi.waitFor(() => expect(row(owner)).toMatchObject({ sidebar: { incarnation: replacement }, agentStatus: "working", statusMessage: "Current tool" }));
+  });
+
   it.each(["running", "exited"])("replaces the full %s row when its canonical birth changes", async (status) => {
     const original = `ti_${"a".repeat(32)}`;
     const replacement = `ti_${"b".repeat(32)}`;

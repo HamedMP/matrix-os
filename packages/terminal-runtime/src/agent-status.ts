@@ -32,6 +32,8 @@ const StatusFileSchema = z.object({
 
 export interface TerminalAgentStatusEntry {
   ref: TerminalRef;
+  /** Present only when the producer verified the report's exact pane birth. */
+  incarnation?: string;
   status: TerminalAgentStatusWord;
   message?: string;
   reportedAt: string;
@@ -40,6 +42,7 @@ export interface TerminalAgentStatusEntry {
 
 export const TerminalAgentStatusEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
+  incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
   status: TerminalAgentStatusWordSchema,
   message: z.string().max(MAX_MESSAGE_CHARS).optional(),
   reportedAt: z.string().max(64),
