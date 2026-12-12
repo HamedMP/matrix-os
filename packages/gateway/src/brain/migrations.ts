@@ -1,0 +1,115 @@
+import { sql, type Kysely, type Transaction } from "kysely";
+import type { BrainDatabase } from "./database.js";
+
+/** Fixed advisory key for Brain schema changes; distinct from every other owner-database bootstrap. */
+const BRAIN_MIGRATION_LOCK = 278_500_701;
+
+interface BrainMigration {
+  id: string;
+  up(trx: Transaction<BrainDatabase>): Promise<void>;
+}
+
+/**
+ * Ordered, idempotent steps. Each layer adds only the tables it uses; a step is never edited
+ * after it ships (add a new step instead), so older and newer host bundles agree on what ran.
+ */
+export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
+  {
+    id: "0001_vault",
+    async up(trx) {
+      await sql`CREATE TABLE IF NOT EXISTS brain_settings (
+        owner_id text PRIMARY KEY,
+        paused_at timestamptz,
+        ask_route jsonb,
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`.execute(trx);
+      await sql`CREATE TABLE IF NOT EXISTS brain_sources (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        scope_kind text NOT NULL CHECK (scope_kind IN ('personal', 'company')),
+        scope_id text NOT NULL,
+        kind text NOT NULL,
+        connection_id text,
+        consent jsonb NOT NULL DEFAULT '{}'::jsonb,
+        status text NOT NULL DEFAULT 'active',
+        cursor text,
+        last_sync_at timestamptz,
+        acl_status text,
+        acl_synced_at timestamptz,
+        item_count integer NOT NULL DEFAULT 0 CHECK (item_count >= 0),
+        error_code text,
+        owner_member_id text,
+        forget_after timestamptz,
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`.execute(trx);
+      await sql`CREATE UNIQUE INDEX IF NOT EXISTS brain_sources_scope_kind
+        ON brain_sources (scope_kind, scope_id, kind)`.execute(trx);
+      await sql`CREATE TABLE IF NOT EXISTS brain_items (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        source_id uuid NOT NULL REFERENCES brain_sources(id) ON DELETE CASCADE,
+        scope_id text NOT NULL,
+        external_id text NOT NULL,
+        kind text NOT NULL,
+        title text NOT NULL,
+        body text NOT NULL CHECK (octet_length(body) <= 65536),
+        path text,
+        permalink text,
+        computer_id text,
+        occurred_at timestamptz NOT NULL,
+        content_hash text NOT NULL,
+        acl_principals text[] NOT NULL DEFAULT '{}',
+        space_id text,
+        google_origin boolean NOT NULL DEFAULT false,
+        search tsvector GENERATED ALWAYS AS (
+          setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+          setweight(to_tsvector('english', coalesce(body, '')), 'B')
+        ) STORED,
+        deleted_at timestamptz,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (source_id, external_id)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_items_search ON brain_items USING gin (search) WHERE deleted_at IS NULL`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_items_acl ON brain_items USING gin (acl_principals) WHERE deleted_at IS NULL`.execute(trx);
+      await sql`CREATE TABLE IF NOT EXISTS brain_links (
+        from_item_id uuid NOT NULL REFERENCES brain_items(id) ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('wikilink', 'mention', 'unlinked', 'derived')),
+        to_target text NOT NULL,
+        to_item_id uuid REFERENCES brain_items(id) ON DELETE SET NULL,
+        PRIMARY KEY (from_item_id, kind, to_target)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_links_to_target ON brain_links (to_target)`.execute(trx);
+      await sql`CREATE TABLE IF NOT EXISTS brain_events (
+        seq bigserial PRIMARY KEY,
+        owner_id text NOT NULL,
+        type text NOT NULL,
+        payload jsonb NOT NULL CHECK (octet_length(payload::text) <= 4096),
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_events_owner_seq ON brain_events (owner_id, seq)`.execute(trx);
+    },
+  },
+];
+
+/**
+ * Runs pending steps under one transaction-scoped advisory lock, so concurrent boots serialize and
+ * each step runs once. The caller owns the pool and its shutdown.
+ */
+export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise<{ applied: string[] }> {
+  return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(${BRAIN_MIGRATION_LOCK})`.execute(trx);
+    await sql`CREATE TABLE IF NOT EXISTS brain_schema_migrations (
+      id text PRIMARY KEY,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    )`.execute(trx);
+    const done = new Set((await trx.selectFrom("brain_schema_migrations").select("id").execute()).map((row) => row.id));
+    const applied: string[] = [];
+    for (const migration of BRAIN_MIGRATIONS) {
+      if (done.has(migration.id)) continue;
+      await migration.up(trx);
+      await trx.insertInto("brain_schema_migrations").values({ id: migration.id }).onConflict((oc) => oc.column("id").doNothing()).execute();
+      applied.push(migration.id);
+    }
+    return { applied };
+  });
+}
