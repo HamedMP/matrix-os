@@ -120,6 +120,8 @@ import {
 import { ConversationRunRegistry } from "./conversation-run-registry.js";
 import { saveSummary, summarizeConversation } from "./conversation-summary.js";
 import { createConversationStore, type ConversationStore } from "./conversations.js";
+import { openCronRunHistory } from "./cron/run-repository.js";
+import { registerCronScheduleReads } from "./cron/run-routes.js";
 import { createCronChannelTrigger } from "./cron/channel-trigger.js";
 import { createCronService, type CronService } from "./cron/service.js";
 import { createCronStore } from "./cron/store.js";
@@ -1096,10 +1098,13 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   // Cron service -- scheduled tasks from ~/system/cron.json
+  const cronRuns = terminalRuntimeOwnerId
+    ? await openCronRunHistory(kyselyInstance, terminalRuntimeOwnerId, logBestEffortFailure) : null;
+  const cronHistory = cronRuns && terminalRuntimeOwnerId ? { ownerId: terminalRuntimeOwnerId, runs: cronRuns } : undefined;
   const cronStore = createCronStore(join(homePath, "system", "cron.json"));
   const cronService: CronService = createCronService({
     store: cronStore, catchUpAfter: channelsReady,
-    onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure }),
+    onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure, history: cronHistory }),
   });
   cronService.start();
 
@@ -1343,6 +1348,7 @@ export async function createGateway(config: GatewayConfig) {
     getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),
   });
 
+  registerCronScheduleReads(app, { cronService, runtimeOwnerId: terminalRuntimeOwnerId, history: cronHistory, logBestEffortFailure });
   registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure,

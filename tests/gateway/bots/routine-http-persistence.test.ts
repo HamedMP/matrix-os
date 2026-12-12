@@ -1,5 +1,6 @@
 /** HTTP -> real durable service/database; no timer, runtime, account or model starts. */
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { createBotRoutineRoutes } from "../../../packages/gateway/src/bots/routine-routes.js";
 import { createBotRoutineExecution } from "../../../packages/gateway/src/bots/routine-execution.js";
 import { createBotRoutineApprovals } from "../../../packages/gateway/src/bots/routine-approval.js";
@@ -26,7 +27,7 @@ beforeAll(async () => {
   service = createBotRoutineExecution({ db: data.db, transact, approvals, now: () => new Date(NOW) });
 });
 afterAll(async () => { await service?.stop(); await data?.destroy(); });
-const app = (userId = OWNER) => createBotRoutineRoutes({ routines: service, getPrincipal: () => ({ userId, source: "jwt" }) });
+const app = (userId = OWNER) => createBotRoutineRoutes({ routines: service, runtimeOwnerId: OWNER, getPrincipal: () => ({ userId, source: "jwt" }) });
 const path = (id: string) => `/api/chat-agents/${BOT}/routines/${id}/control`;
 const post = (status: string, baseRevision: number) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status, baseRevision }) });
 async function seed() {
@@ -61,4 +62,36 @@ it("refuses HTTP resume without standing approval and preserves paused state", a
   expect(resume.status).toBe(400);
   expect(await resume.json()).toEqual({ code: "invalid_request", message: "The request is invalid." });
   expect(await repo.get(OWNER, row.routineId)).toMatchObject({ status: "paused", revision: 2, authorization: null });
+});
+
+it("advertises and applies Studio routine control only on the bound owner, machine and runtime", async () => {
+  const row = await seed();
+  vi.stubEnv("MATRIX_MACHINE_ID", "machine-owned-laptop");
+  vi.stubEnv("MATRIX_RUNTIME_SLOT", "owned-laptop");
+  try {
+    const owner = app();
+    const target = { ownerId: OWNER, machineId: "machine-owned-laptop", runtimeSlot: "owned-laptop" };
+    const headers = { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) };
+    const collection = "/api/bot-routines";
+    const detail = `${collection}/${row.routineId}`;
+    const control = `${detail}/control-for-computer`;
+    expect((await owner.request(collection)).headers.get("x-matrix-schedule-control")).toBeNull();
+    expect((await owner.request(collection, { headers })).headers.get("x-matrix-schedule-control")).toBe("routine-v1");
+    expect((await owner.request(control, post("paused", row.revision))).status).toBe(400);
+    for (const mismatch of [{ ownerId: "another-owner" }, { machineId: "machine-other" }, { runtimeSlot: "primary" }]) {
+      const wrong = { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader({ ...target, ...mismatch }) };
+      expect((await owner.request(collection, { headers: wrong })).status).toBe(409);
+      expect((await owner.request(detail, { headers: wrong })).status).toBe(409);
+      const write = post("paused", row.revision);
+      expect((await owner.request(control, { ...write, headers: { ...write.headers, ...wrong } })).status).toBe(409);
+    }
+    expect(await repo.get(OWNER, row.routineId)).toMatchObject({ status: "active", revision: 1 });
+    const write = post("paused", row.revision);
+    const boundWrite = { ...write, headers: { ...write.headers, ...headers } };
+    expect((await owner.request(control, boundWrite)).status).toBe(200);
+    expect((await owner.request(control, boundWrite)).status).toBe(409);
+    expect(await repo.get(OWNER, row.routineId)).toMatchObject({ status: "paused", revision: 2 });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
