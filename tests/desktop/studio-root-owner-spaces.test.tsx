@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { webcrypto } from "node:crypto";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -9,8 +9,9 @@ import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "@deskt
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
-import type { AttachManager } from "@desktop/renderer/src/features/terminal/attach-manager";
+import type { Terminal as XTerminal } from "@xterm/xterm";
 import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { syncShellSessions } from "@desktop/renderer/src/lib/shell-session-sync";
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
@@ -18,25 +19,25 @@ import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent: vi.fn(() => () => undefined) }));
 
-// Keep the production pane manager and ShellSocket. jsdom replaces xterm painting only.
-vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: function MountedTerminal({ sessionName, active, attachManager }: {
-    sessionName: string; active: boolean; attachManager: AttachManager;
-  }) {
-    const [paint, setPaint] = useState("");
-    useEffect(() => {
-      if (!active) return;
-      attachManager.attach(sessionName, {
-        onState: () => undefined,
-        onOutput: (bytes) => setPaint(String(bytes)),
-        onGap: () => undefined,
-        onExit: () => undefined,
-      });
-      return () => attachManager.detachActive();
-    }, [active, attachManager, sessionName]);
-    return <output aria-label="Terminal output">{paint}</output>;
-  },
-}));
+const { terminals } = vi.hoisted(() => ({ terminals: [] as XTerminal[] }));
+vi.mock("@xterm/xterm", async (importActual) => {
+  const actual = await importActual<typeof import("@xterm/xterm")>();
+  return {
+    ...actual,
+    Terminal: class RecordedTerminal extends actual.Terminal {
+      constructor(options?: ConstructorParameters<typeof actual.Terminal>[0]) {
+        super(options);
+        terminals.push(this);
+      }
+    },
+  };
+});
+vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class { dispose() {} } }));
+
+function terminalText(terminal: XTerminal): string {
+  const buffer = terminal.buffer.active;
+  return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? "").join("\n");
+}
 
 class FixtureSocket {
   readonly url: URL;
@@ -73,7 +74,9 @@ let unbind: () => void;
 
 beforeEach(() => {
   sockets.length = 0;
+  terminals.length = 0;
   vi.stubGlobal("WebSocket", FixtureSocket);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   previousConnection = useConnection.getState();
   previousSessions = useShellSessions.getState();
@@ -223,14 +226,40 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
         socket.frame({ type: "output", terminalRef: ref, revision: 1, seq: 1, data: text });
       });
     };
+    const spaceTabId = activeTab()!.id;
+    act(() => {
+      useTabs.getState().openTabInstance({ kind: "app", title: "Background notes" });
+      useTabs.getState().openTabInstance({ kind: "app", title: "Background files" });
+      useTabs.getState().focusTab(spaceTabId);
+    });
     fireEvent.click(memberButton());
     await waitFor(() => expect(ws()).toHaveLength(1));
     expect(ws()[0]!.url.searchParams.get("expectedIncarnation")).toBe(terminal.incarnation);
     attach(ws()[0]!, terminal.incarnation, "original birth output");
-    expect(await screen.findByText("original birth output")).toBeVisible();
+    const activeXterm = terminals.at(-1)!;
+    await waitFor(() => expect(terminalText(activeXterm)).toContain("original birth output"));
     const first = activeTab()!;
+    const background = screen.getByRole("tab", { name: /^Background notes/ });
+    const exactTab = screen.getByRole("tab", { name: /^Exact Space member/ });
+    fireEvent.dragStart(background, { dataTransfer: {} });
+    fireEvent.drop(exactTab, { dataTransfer: {} });
+    expect(useTabs.getState().tabs.at(-1)?.title).toBe("Background notes");
+    expect(activeTab()?.id).toBe(first.id);
+    expect(terminals).toEqual([activeXterm]);
+    expect(ws()).toHaveLength(1);
+    expect(ws()[0]!.closed).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close Background files" }));
+    expect(screen.queryByRole("tab", { name: /^Background files/ })).toBeNull();
+    expect(activeTab()?.id).toBe(first.id);
+    expect(terminals).toEqual([activeXterm]);
+    expect(ws()).toHaveLength(1);
+    expect(ws()[0]!.closed).toBe(false);
+    await act(async () => { await syncShellSessions(useConnection.getState().api!); });
+    expect(terminals).toEqual([activeXterm]);
+    expect(ws()).toHaveLength(1);
+    expect(ws()[0]!.closed).toBe(false);
     act(() => { useTabs.getState().closeTab(first.id); });
-    expect(activeTab()?.studioRef).toMatchObject({ path: "__space__" });
+    fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
     expect(pageButton()).toBeVisible();
 
     // Refresh with unchanged item identities. Hold the new membership reply while updating row objects.
@@ -257,12 +286,33 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
     expect(next.url.searchParams.get("expectedIncarnation")).toBe(terminal.incarnation);
     attach(next, currentBirth, "replacement birth output");
     expect(next.closed).toBe(true);
-    expect(screen.queryByText("replacement birth output")).toBeNull();
+    await act(async () => { await Promise.resolve(); });
+    expect(terminals.some((xterm) => terminalText(xterm).includes("replacement birth output"))).toBe(false);
 
     memberReadHeld = false;
     pendingMembers.resolve();
     pendingCatalog.resolve();
     await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Exact Space member/ })).toBeNull());
+    expect(screen.getByText("Terminal unavailable on this computer")).toBeVisible();
+
+    if (surface === "page") {
+      // The new birth can be opened only after the owner adds it as its own member.
+      await seedStudioSpaceMembership(db, "user_main_fixture", id, { ...member, incarnation: currentBirth }, true);
+      catalogReadHeld = false;
+      fireEvent.focus(window);
+      fireEvent.click(await screen.findByRole("treeitem", { name: /^Exact Space member/ }));
+      const fresh = await waitFor(() => {
+        const socket = ws().find(({ url, closed }) => !closed && url.searchParams.get("expectedIncarnation") === currentBirth);
+        expect(socket).toBeDefined();
+        return socket!;
+      });
+      attach(fresh, currentBirth, "verified new birth");
+      await waitFor(() => expect(terminalText(terminals.at(-1)!)).toContain("verified new birth"));
+      const socketCount = ws().length;
+      act(() => { useConnection.setState({ userId: "user_other_fixture", runtimeSlot: "owned-8", authGeneration: generation + 1 }); });
+      await waitFor(() => expect(fresh.closed).toBe(true));
+      expect(ws()).toHaveLength(socketCount);
+    }
   } finally {
     cleanup();
     await destroyTestPlatformDb(db);
