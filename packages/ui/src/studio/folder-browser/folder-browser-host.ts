@@ -5,6 +5,8 @@ import type { FolderModeDeps } from "../shell/inline-create-modes.js";
 
 export interface StudioFolderBrowserInitialContext {
   computerId?: StudioComputerId;
+  /** A direct computer-row intent stays on this target until the user chooses another. */
+  requiredComputerId?: StudioComputerId;
   /** Canonical home-relative path on computerId. */
   path?: string;
   /** The exact host occurrence, if opening from a scoped surface. */
