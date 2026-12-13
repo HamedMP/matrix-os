@@ -1,31 +1,43 @@
 "use client";
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useComputerBinding } from "@matrix-os/ui/computers";
+import { fleetHealth } from "@matrix-os/ui/studio";
+import type { AppWindow } from "@/hooks/useWindowManager";
 import { readWebComputerInventory } from "@/lib/web-computer-inventory";
-import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
+import { useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
+import { webCurrentComputer, webTabViews } from "./web-studio-model";
 
-export function useWebStudioComputer(connected: boolean) {
+export function useWebStudioComputer(windows: readonly AppWindow[], connected: boolean) {
   const requiresBinding = useWebTerminalBindingRequired();
-  const binding = useWebTerminalBinding();
+  const state = useComputerBinding();
+  const bound = state.status === "bound" ? state.binding : null;
+  const binding = bound?.kind === "hosted" && !bound.signal.aborted ? bound : null;
+  const gatewayUrl = binding && "gatewayUrl" in binding && typeof binding.gatewayUrl === "string" ? binding.gatewayUrl : null;
   const { data: label } = useQuery({
     queryKey: ["web-studio-computer-label", binding?.generation],
-    enabled: binding !== null,
+    enabled: gatewayUrl !== null,
     queryFn: async ({ signal }) => {
-      if (!binding) return null;
+      if (!binding || !gatewayUrl) return null;
       const lifetime = AbortSignal.any([binding.signal, signal]);
       const inventory = await readWebComputerInventory(lifetime);
       if (lifetime.aborted) return null;
-      // Inventory selection can describe a different tab or the account default.
-      // Use it only to name the route already verified by this document's binding.
-      const origin = new URL(binding.gatewayUrl).origin;
+      // A different tab can change the inventory selection. Use the exact route
+      // already verified by this document's binding to find its display name.
+      const origin = new URL(gatewayUrl).origin;
       return inventory.items.find(({ handle, runtimeSlot }) =>
-        `${origin}/vm/${handle}/~runtime/${runtimeSlot}` === binding.gatewayUrl,
+        `${origin}/vm/${handle}/~runtime/${runtimeSlot}` === gatewayUrl,
       )?.label ?? null;
     },
   });
-  return {
-    id: binding?.computerId ?? (requiresBinding ? null : "local"),
-    label: label ?? (binding?.target.runtimeSlot === "primary" ? "Main Computer" : "Current computer"),
-    connection: requiresBinding && !binding ? "unavailable" as const : connected ? "connected" as const : "offline" as const,
-  };
+  const computerId = binding?.computerId ?? (requiresBinding ? null : "local");
+  const computerLabel = label ?? (binding?.target.runtimeSlot === "primary" ? "Main Computer" : "Current computer");
+  const availability = connected ? "connected" : "offline";
+  const connection = computerId ? availability : "unavailable";
+  const computers = useMemo(() => computerId
+    ? [webCurrentComputer({ id: computerId, label: computerLabel, connected, windows })]
+    : [], [computerId, computerLabel, connected, windows]);
+  const tabs = useMemo(() => webTabViews(windows, { name: computerLabel, kind: "matrix", connection }), [windows, computerLabel, connection]);
+  return { computerId, computers, tabs, health: fleetHealth(computers, true), emptyTitle: computerId ? `Nothing open on ${computerLabel}` : "Nothing open" };
 }
