@@ -63,7 +63,13 @@ export function createStudioSpacesController<Space extends StudioSpaceRecord, It
       const applies = () => !signal.aborted && id === refreshId;
       try {
         const { spaces } = await active.port.list({}, { signal });
-        if (applies()) publish({ spaces, status: "ready" });
+        if (!applies()) return;
+        // An overlapping pin may have acknowledged a newer revision of a listed Space.
+        const currentById = new Map(snapshot.spaces.map((space) => [space.id, space]));
+        publish({ status: "ready", spaces: spaces.map((space) => {
+          const known = currentById.get(space.id);
+          return known && known.revision > space.revision ? known : space;
+        }) });
       } catch (error: unknown) {
         if (applies()) publish({ ...snapshot, status: "unavailable" });
         if (!signal.aborted) throw error;
@@ -94,7 +100,6 @@ export function createStudioSpacesController<Space extends StudioSpaceRecord, It
         const saved = await active.port.update(input, { signal });
         signal.throwIfAborted();
         if (saved.id !== loaded.id || saved.revision <= loaded.revision || saved.pinned !== pinned) throw new Error("Invalid Space update receipt");
-        refreshId += 1;
         publish({ status: "ready", spaces: snapshot.spaces.map((space) => space.id === saved.id && space.revision <= saved.revision ? saved : space) });
         return saved;
       });
