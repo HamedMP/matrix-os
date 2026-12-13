@@ -27,6 +27,8 @@ interface FolderBrowserListProps {
   onMore(cursor: string): void;
 }
 
+const EXISTING_PROJECT_LABEL = "Existing project";
+
 export function FolderBrowserList({ listing, listRef, binding, selected, busy, onSelect, onBrowse, onUp, onMore }: FolderBrowserListProps) {
   const groupId = useId();
   const [filter, setFilter] = useState("");
@@ -82,6 +84,8 @@ export function FolderBrowserList({ listing, listRef, binding, selected, busy, o
 
   const renderRow = (row: FolderRow) => (
     <button id={row.id} key={row.id} type="button" className="st-folder-browser-row" role="option"
+      aria-label={row.name}
+      aria-description={[row.detail, row.existing && EXISTING_PROJECT_LABEL, row.branch && `Branch ${row.branch}`].filter(Boolean).join(", ") || undefined}
       aria-selected={row.path === selected && row.id === selectedRow?.id} tabIndex={-1} disabled={busy}
       onClick={(event) => {
         event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
@@ -95,7 +99,7 @@ export function FolderBrowserList({ listing, listRef, binding, selected, busy, o
       <Folder aria-hidden size={16} />
       <span className="st-folder-browser-row-name">{row.name}</span>
       <span className="st-folder-browser-row-detail">{row.detail}</span>
-      <span className="st-folder-browser-row-detail">{row.existing ? "Existing project" : null}</span>
+      <span className="st-folder-browser-row-detail">{row.existing ? EXISTING_PROJECT_LABEL : null}</span>
       <span className="st-folder-browser-branch">{row.branch ? <><GitBranch aria-hidden size={14} />{row.branch}</> : null}</span>
       <span className="st-folder-browser-row-disclosure" aria-hidden data-folder-browse><ChevronRight size={14} /></span>
     </button>
