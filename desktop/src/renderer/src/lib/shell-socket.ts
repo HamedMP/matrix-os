@@ -54,6 +54,7 @@ export interface ShellSocketOptions {
   cwd?: string;
   runtimeSlot: string;
   expectedIncarnation?: string;
+  isCurrent?: () => boolean;
   events: ShellSocketEvents;
   createWebSocket?: (url: string) => WebSocketLike;
   setTimeoutFn?: typeof setTimeout;
@@ -270,7 +271,7 @@ export class ShellSocket {
   }
 
   private openSocket(isReconnect: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.checkAuthority()) return;
     this.binaryInputSupported = false;
     this.hasWriteOwnership = false;
     // Per-connection resize bookkeeping: a fresh attach starts a new startup
@@ -377,8 +378,17 @@ export class ShellSocket {
     return this.disposed || this.currentState === "ended" || this.currentState === "fatal";
   }
 
+  private checkAuthority(): boolean {
+    if (this.opts.isCurrent?.() !== false) return true;
+    this.pendingInput = [];
+    this.teardownSocket();
+    this.clearAllTimers();
+    this.setState("fatal", { code: "session_not_found" });
+    return false;
+  }
+
   private handleMessage(data: unknown): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.checkAuthority()) return;
     if (typeof data !== "string") {
       console.warn("[shell-socket] ignoring non-string websocket frame");
       return;
@@ -645,7 +655,7 @@ export class ShellSocket {
   }
 
   private sendFrame(frame: Record<string, unknown>): void {
-    if (this.socket === null) return;
+    if (this.socket === null || !this.checkAuthority()) return;
     try {
       this.socket.send(JSON.stringify(frame));
     } catch (err: unknown) {
