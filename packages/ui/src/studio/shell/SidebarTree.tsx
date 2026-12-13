@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
 import type { SidebarRow } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
 import { ComputerRow, ProjectRow, SessionRow, SidebarItem } from "./SidebarRows.js";
@@ -8,11 +9,15 @@ import { STUDIO_KIND_ICONS } from "../icon-map.js";
 
 export const SIDEBAR_ROW_HEIGHT = 28;
 
+type Session = Extract<SidebarRow, { type: "session" }>;
+
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
   selectedKey?: string | null;
   label?: string;
   onOpen: (row: SidebarRow) => void;
+  onOpenInTab?: (row: Session) => void;
+  canOpenInTab?: (row: Session) => boolean;
   onToggle: (key: string) => void;
   /** Hover intent (prefetch after 120 ms is the host's job). */
   onHover?: (row: SidebarRow | null) => void;
@@ -48,7 +53,7 @@ function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
+export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onOpenInTab, canOpenInTab, onToggle, onHover, onNewInComputer, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
   const [focusIndex, setFocusIndex] = useState(0);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
@@ -82,6 +87,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         else { const parent = parentIndex(rows, focus); if (parent >= 0) move(parent, -1); }
         break;
       case "Enter":
+        if (event.target instanceof HTMLButtonElement) break;
         event.preventDefault();
         if (row.type === "section" || row.type === "cap") break;
         onOpen(row);
@@ -113,10 +119,18 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} />;
         break;
       case "workspace":
-        element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={26} />;
+        element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={26} blockTitleReplay={row.workspace.blockTitleReplay} />;
         break;
       case "session":
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 40 : 26} dim={row.session.status === "offline"} />;
+        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind}
+          status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 40 : 26}
+          dim={row.session.status === "offline"} foregroundAgent={row.session.foregroundAgent}
+          blockTitleReplay={row.session.blockTitleReplay}
+          hoverAction={onOpenInTab && canOpenInTab?.(row) ? <button type="button" className="st-icon-btn st-row-hover-action"
+            data-size="sm" aria-label={`Open ${row.session.title} in a tab`}
+            onClick={(event) => { event.stopPropagation(); onOpenInTab(row); }}>
+            <ArrowUpRight aria-hidden strokeWidth={1.75} />
+          </button> : null} />;
         break;
       case "chat": {
         const Icon = STUDIO_KIND_ICONS.chat;

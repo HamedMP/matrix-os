@@ -30,6 +30,7 @@ export type TabKind =
 export type WorkRoute = "chat" | "projects" | "project";
 
 export interface StudioTerminalBirth {
+  source?: "hosted-herdr";
   authority: string;
   incarnation: string;
 }

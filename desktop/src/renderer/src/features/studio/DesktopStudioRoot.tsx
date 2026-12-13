@@ -8,6 +8,7 @@ import {
   StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
+import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
@@ -30,6 +31,7 @@ import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } fr
 import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
 import { desktopHostedAuthority } from "./desktop-exact-terminal";
+import { useDesktopHostedHerdr } from "./use-desktop-hosted-herdr";
 import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 
 const REFRESH_MS = 30_000;
@@ -117,6 +119,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [activeTabId]);
 
   const computerId = `computer:${data.runtimeSlot}`;
+  const herdr = useDesktopHostedHerdr(hostedAuthority, computerId);
   const startTerminal = (target = selection) => {
     const lifetime = mount.current;
     if (lifetime) void launchStudioTerminal(target, computerId, native.create, () => mount.current === lifetime);
@@ -135,9 +138,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   useDesktopSchedulesComputer(selection === "all" ? computerId : selection);
   const connection = data.connected ? "connected" as const : "offline" as const;
-  const computer = useMemo(() => buildCurrentComputer({
-    id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
-  }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
+  const computer = useMemo(() => {
+    const ordinary = buildCurrentComputer({
+      id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
+    });
+    if (herdr.workspaces.length === 0) return ordinary;
+    const loose = ordinary.projects.find(({ id }) => id === "__loose__");
+    const adopted = { id: "__loose__", name: loose?.name ?? "Terminals", sessions: loose?.sessions ?? [], workspaces: herdr.workspaces };
+    return { ...ordinary, projects: [...ordinary.projects.filter(({ id }) => id !== "__loose__"), adopted] };
+  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, herdr.workspaces]);
   const localLabel = isMacPlatform() ? "This Mac" : "This computer";
   const computers = useMemo<readonly TreeComputer[]>(() => native.state.status === "ready" ? [{
     id: "local", label: localLabel, kind: "local", connection: "connected", projects: [],
@@ -145,7 +154,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const allRows = useMemo(() => buildSessionTree({ computers, selection: "all" }), [computers]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel).map((view, index) => {
+    const tab = visibleTabs[index];
+    const row = tab?.sessionName ? herdr.rows.get(tab.sessionName) : undefined;
+    if (tab?.studioTerminalBirth?.source !== "hosted-herdr") return view;
+    return row && tab.studioTerminalBirth.incarnation === row.incarnation
+      ? { ...view, title: row.title, foregroundAgent: row.foregroundAgent, blockTitleReplay: true }
+      : { ...view, blockTitleReplay: true };
+  }), [visibleTabs, data.label, data.kind, connection, herdr.rows, localLabel]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
@@ -203,6 +219,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
 
   const openRow = (row: SidebarRow) => {
+    if (row.type === "session" && isHostedAdoptedHerdrWorkspaceId(row.session.id.split(":")[0] ?? "")) {
+      if (row.computerId === computerId) herdr.open(row.session.id);
+      return;
+    }
     const open = useTabs.getState().openTab;
     if (row.type === "session") open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
     else if (row.type === "project" && row.project.id !== "__loose__") open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
@@ -235,6 +255,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       if (!fact) return undefined;
       return { title: fact.title, computerName: nativeComputer === "local" ? localLabel : nativeComputer.slice(4), cwd: fact.folder, live: !fact.finished };
     }
+    const adopted = herdr.rows.get(name);
+    if (adopted) return { title: adopted.title, computerName: data.label, live: true };
     const session = hostedAuthority && data.namedSessions.find(({ name: key }) => key === name);
     if (!session) return undefined;
     const cwd = session.cwd && !session.cwd.startsWith("~") ? `~/${session.cwd}` : session.cwd;
@@ -298,6 +320,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const name = tab.kind === "terminal" && !tab.sharedScopeId ? tab.sessionName : undefined;
           const nativeComputer = name ? studioNativeComputerId(name) : null;
           const recognized = name && (nativeComputer || isValidShellSessionName(name));
+          const adopted = name && isHostedAdoptedHerdrWorkspaceId(name.split(":")[0] ?? "");
           const bound = tab.studioRef?.kind !== "terminal" || tab.studioRef.computerId === computerId;
           const authority = nativeComputer ?? (bound ? hostedAuthority : null);
           const computerName = nativeComputer === "local" ? localLabel : nativeComputer?.slice(4) ?? data.label;
@@ -306,9 +329,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             panel = <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active}
               onBack={active ? () => backFromPage(tab.id) : undefined} />;
           } else if (name && recognized) {
-            panel = authority ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
+            panel = authority && (!adopted || tab.studioTerminalBirth?.source === "hosted-herdr") ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
               authority={authority} native={Boolean(nativeComputer)} title={tab.title} computerName={computerName} active={active}
-              exactBirth={tab.studioTerminalBirth} computerId={computerId}
+              exactBirth={tab.studioTerminalBirth} computerId={computerId} verifyExact={adopted ? herdr.verify : undefined}
               describe={describeTerminal} close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
               : <p role="status">Terminal unavailable on this computer.</p>;
           }
@@ -357,6 +380,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={(row) => { if (!ownerSpaces.openSidebarMember(row)) openRow(row); }}
+            onOpenInTab={openRow}
+            canOpenInTab={(row) => row.computerId === computerId && herdr.rows.has(row.session.id)}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             ownerSpaces={ownerSpaces.sidebar}
