@@ -11,6 +11,8 @@ import { ComputerRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
+import { StudioArchiveEntry } from "./StudioInbox.js";
+import type { StudioAttention } from "./studio-attention.js";
 import { SidebarScopePane, type StudioSidebarOwnerSpacesProps } from "./SidebarScopePane.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
@@ -36,6 +38,8 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   ownerSpaces?: StudioSidebarOwnerSpacesProps;
   /** Opens the host's folder picker. */
   onAddProject?: () => void;
+  attention?: StudioAttention | null;
+  archiveSelected?: boolean;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
@@ -154,10 +158,11 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar({ onAddProject, ...props }: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ownerSpaces, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ownerSpaces, attention, archiveSelected = false, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  const showWorkspacePanes = computers.length > 0 || (ownerSpaces?.spaces.length ?? 0) > 0;
+  const archived = attention?.counts?.archivedTotal ?? 0;
+  const showWorkspacePanes = computers.length > 0 || (ownerSpaces?.spaces.length ?? 0) > 0 || archived > 0;
   const projects = onAddProject ? (
     <section aria-label="Projects">
       <SectionHeader
@@ -206,6 +211,7 @@ export function StudioSidebar({ onAddProject, ...props }: StudioSidebarProps) {
           {selectedSpace?.membersStatus === "pending" ? <p role="status">Loading space items</p> : null}
           {selectedSpace?.membersStatus === "unavailable" ? <p role="status">Space items unavailable</p> : null}
           <SidebarTree rows={scopedRows ?? rows} {...tree} />
+          <StudioArchiveEntry count={archived} selected={archiveSelected} />
         </div>
       </> : null}
     </div>
