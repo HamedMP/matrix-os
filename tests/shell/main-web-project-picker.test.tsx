@@ -235,6 +235,15 @@ it("opens the exact Main checkout, reuses its Project window and shows the resel
     const { focusedWindowId, windows } = useWindowManager.getState();
     expect(windows).toHaveLength(1);
     expect(focusedWindowId).toBe(windows[0]!.id);
+    const title = windows[0]!.title;
+    const projectTab = screen.getByRole("tab", { selected: true, name: (name) => name.includes(title) });
+    const close = screen.getByRole("button", { name: `Close ${title}`, exact: true });
+    const label = within(projectTab).getByText(title, { exact: true });
+    const tooltip = projectTab.closest("[title]");
+    expect(tooltip).toHaveAttribute("title", expect.stringContaining(title));
+    expect(tooltip?.closest(".ph-no-capture")).toBeTruthy();
+    expect(label.closest(".ph-no-capture")).toBeTruthy();
+    expect(close.closest(".ph-no-capture")).toBeTruthy();
     return { windowId: focusedWindowId, projectId: project.projectId, checkoutId: project.checkouts[0].checkoutId };
   }
 
