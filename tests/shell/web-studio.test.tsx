@@ -95,10 +95,12 @@ const terminalSessions: WebTerminalSession[] = [
 // This computer's projects (empty unless a test adds some).
 const terminalProjects = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 const openWebTerminalRef = vi.fn();
+const openWebTerminalInProject = vi.hoisted(() => vi.fn(async () => "tws_a:tt_new"));
 const openNewWebTerminal = vi.fn();
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: terminalProjects.list, failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
+  openWebTerminalInProject,
   openNewWebTerminal: () => openNewWebTerminal(),
   openWebTerminalInFolder: vi.fn(async () => true),
 }));
@@ -1126,6 +1128,26 @@ describe("Web Studio", () => {
     } finally {
       delete api.project;
       delete api.cwd;
+      terminalProjects.list = [];
+    }
+  });
+
+  it("targets the selected project from the session menu and shortcut without opening a global terminal", async () => {
+    const project = { id: "proj_one", slug: "library", name: "Library" };
+    useWebStudioShell.setState({ active: true });
+    terminalProjects.list = [project];
+    try {
+      render(<WebViewHost />);
+      fireEvent.click(within(screen.getByRole("region", { name: "Projects" })).getByText("Library"));
+      openNewWebTerminal.mockClear();
+      openWebTerminalInProject.mockClear();
+      fireEvent.keyDown(screen.getByRole("button", { name: "New session" }), {key:"ArrowDown"});
+      fireEvent.click(await screen.findByRole("menuitem", { name: /New terminal/ }));
+      expect(openWebTerminalInProject).toHaveBeenCalledWith(project);
+      fireEvent.keyDown(window, { altKey: true, shiftKey: true, code: "KeyT", key: "T" });
+      expect(openWebTerminalInProject).toHaveBeenCalledTimes(2);
+      expect(openNewWebTerminal).not.toHaveBeenCalled();
+    } finally {
       terminalProjects.list = [];
     }
   });

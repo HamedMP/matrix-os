@@ -54,7 +54,7 @@ export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null,
     ...themes,
     projects: enabled ? projects.data ?? [] : [],
     renameProject: (slug: string) => {
-      const project = enabled && projects.data?.find(p => p.slug === slug && !p.archivedAt);
+      const project = enabled && projects.data?.find(p => (p.slug === slug || p.id === slug) && !p.archivedAt);
       if (!project) return;
       return async (name: string) => {
         await renameStudioProject(project, name, binding);

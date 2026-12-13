@@ -71,14 +71,7 @@ export function useLibraryProjects(host: LibraryProps) {
       setCurrent(null);
       host.onOpen(row);
     },
-    onNew() {
-      setCurrent(null);
-      host.onNew();
-    },
-    onNewChat() {
-      setCurrent(null);
-      host.onNewChat();
-    },
+    // Retain the preview until the host activates a session. Failed opens stay in context.
     reorder(ids) {
       host.reorder?.(ids.filter((id) => !places.has(id)));
     },

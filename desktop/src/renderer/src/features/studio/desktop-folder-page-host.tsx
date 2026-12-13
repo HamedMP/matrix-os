@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { toast } from "sonner";
 import { z } from "zod/v4";
-import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import { projectAgentContextFileLocationRequest, projectAgentContextFilesPath } from "@matrix-os/ui/project-agent-context";
+import { isHomeRelativeFolderPath, studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { FolderFilesTab, requestFilesLocation, useFolderItemCount, type FilesComputer } from "@matrix-os/ui/files-explorer";
 import { FolderAgentTaskAction, FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderAgentTaskActionProps, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
@@ -31,6 +32,20 @@ function currentSlotFor(computerId: string): string | null {
   const { runtimeSlot } = useConnection.getState();
   const slot = runtimeSlot ?? "primary";
   return computerId === studioComputerIdForSlot(slot) ? slot : null;
+}
+
+/** A project can appear in Library before its checkout has been reported by the computer. */
+export async function readDesktopProjectRoot(computerId: string, project: { slug: string; id?: string | null }) {
+  const runtimeSlot = currentSlotFor(computerId);
+  const { api, authGeneration, userId, status } = useConnection.getState();
+  if (!runtimeSlot || !api || status !== "signed-in" || !userId) return null;
+  const route = projectAgentContextFileLocationRequest(project.slug, project.id ?? null);
+  const body = await api.forSession({ runtimeSlot, authGeneration }).get<unknown>(route, { timeoutMs: READ_TIMEOUT_MS });
+  const latest = useConnection.getState();
+  if (latest.api !== api || latest.authGeneration !== authGeneration || latest.userId !== userId ||
+      latest.status !== "signed-in" || currentSlotFor(computerId) !== runtimeSlot) return null;
+  const root = projectAgentContextFilesPath(body);
+  return root && isHomeRelativeFolderPath(root) ? root : null;
 }
 
 /**

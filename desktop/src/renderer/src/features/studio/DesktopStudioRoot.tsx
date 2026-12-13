@@ -33,7 +33,8 @@ import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
-import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
+import { openWorkProjectDraft } from "../work/work-navigation";
+import { createDesktopFolderPageHost, readDesktopProjectRoot } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
@@ -637,7 +638,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
-  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const libraryProject = sidebarScope.kind === "project" && sidebarScope.computerId === computerId
+    ? data.projects.find(p => (p.slug === sidebarScope.id || p.id === sidebarScope.id) && !p.archivedAt) : undefined;
+  const newChat = () => {
+    if (libraryProject) openWorkProjectDraft(libraryProject);
+    else if (sidebarScope.kind === "project") {
+      toast.error("Open this project on its computer to start a chat.");
+      return;
+    } else useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" });
+    const id = useTabs.getState().activeTabId;
+    if (id) activateStudioTab(id);
+  };
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
@@ -793,9 +804,40 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         openScope(scope);
       }})});
   } : undefined;
+  const startHere = () => {
+    if(sidebarScope.kind==="project"){
+      const target=rowFolderFor(sidebarScope);
+      const start = folderHost.openTerminal;
+      const openProject = async () => {
+        if (!start) return false;
+        const root = target?.path ?? (libraryProject ? await readDesktopProjectRoot(computerId, libraryProject) : null);
+        if (!root) return false;
+        await start(target?.computerId ?? computerId, root);
+        return true;
+      };
+      void openProject().then(opened => {
+        if (!opened) toast.error("Open this project's folder on its computer to start a terminal.");
+      }).catch((error: unknown) => {
+        console.warn("[studio] project terminal unavailable", error instanceof Error ? error.name : "UnknownError");
+        toast.error("Couldn't start a terminal in this project. Try again.");
+      });
+      return;
+    }
+    if(sidebarScope.kind==="space"){
+      const linked=ownerSpaces.spaces.find(space=>"user:"+space.id===sidebarScope.id)?.linkedProject?.folder;
+      if(linked){
+        if(linked.computer.kind==="runtime" && linked.computer.runtimeSlot===data.runtimeSlot && safeHomeRelativeFolder(linked.path)!==null && folderHost.openTerminal)void folderHost.openTerminal(computerId,linked.path);
+        else toast.error("Open the linked computer to start a terminal.");
+        return;
+      }
+    }
+    newTerminal();
+  };
   const newMenu = useNewMenuSections({
     newSpace:newSpace ? {run:newSpace} : undefined,
-    isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
+    isFlagOn, newChat: { run: newChat, shortcut: "Mod+N" },
+    newTerminal: { run: startHere, shortcut: "Mod+T",
+      chooser: sidebarScope.kind === "project" || sidebarScope.kind === "space" ? undefined : terminalChooser },
     newFolder: { run: () => openInline(computerId, "folder") },
     openFolder: { choose: { run: openFolderBrowser }, fromGitUrl: { run: () => openInline(computerId, "git-url") } },
   });
@@ -917,26 +959,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if(!tab || tab.sharedScopeId)return;
     return tab.chatId ? sidebarChatKey(tab.chatId) : sidebarKeyForTab(tab,computerId)??undefined;
   };
-  const startHere = () => {
-    if(sidebarScope.kind==="project"){
-      const target=rowFolderFor(sidebarScope);
-      if(target && folderHost.openTerminal){void folderHost.openTerminal(target.computerId,target.path);return;}
-    }
-    if(sidebarScope.kind==="space"){
-      const linked=ownerSpaces.spaces.find(space=>"user:"+space.id===sidebarScope.id)?.linkedProject?.folder;
-      if(linked){
-        if(linked.computer.kind==="runtime" && linked.computer.runtimeSlot===data.runtimeSlot && safeHomeRelativeFolder(linked.path)!==null && folderHost.openTerminal)void folderHost.openTerminal(computerId,linked.path);
-        else toast.error("Open the linked computer to start a terminal.");
-        return;
-      }
-    }
-    newTerminal();
-  };
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <StudioLibrary account={growthUser} projectRename={({scope}) => {
           if (!api || scope.kind !== "project" || scope.computerId !== computerId) return;
-          const project = data.projects.find(p => p.slug === scope.id && !p.archivedAt);
+          const project = data.projects.find(p => (p.slug === scope.id || p.id === scope.id) && !p.archivedAt);
           if (!project) return;
           const generation = captureRuntimeGeneration();
           return name => patchProjectMetadata(project, {name}, () => isCurrentRuntimeGeneration(generation)

@@ -162,7 +162,7 @@ describe("Electron Studio root", () => {
   });
 
   it.each([
-    ["local", "All"], ["local", "This computer"], ["local", "ci"], ["ssh:ci", "ci"],
+    ["local", "All computers"], ["local", "This computer"], ["local", "ci"], ["ssh:ci", "ci"],
   ])("opens a browsed %s Project from %s before recording Home", async (target, scopeName) => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const previous = useConnection.getState();

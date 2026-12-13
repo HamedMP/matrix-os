@@ -640,8 +640,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newChat = () => {
     const scope = sidebarV1.selection;
     const project = scope.kind === "project" && scope.computerId === COMPUTER_ID
-      ? terminals.projects.find(p => p.slug === scope.id && !p.archivedAt) : undefined;
+      ? terminals.projects.find(p => (p.slug === scope.id || p.id === scope.id) && !p.archivedAt) : undefined;
     if (project) void chat?.newChat(project.id ?? project.slug);
+    else if (scope.kind === "project") { toast.error("Open this project on its computer to start a chat."); return; }
     else void chat?.newChat();
     open("Chat", "__chat__");
   };
@@ -649,8 +650,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
   // A project row's "+" › New terminal opens in that project's own workspace (L5.1).
   const newTerminalInProject = (project: { id: string; name: string }) => {
-    const match = terminals.projects.find((p) => p.id === project.id || p.slug === project.id || p.name === project.name);
-    if (!match) { newTerminal(); return; }
+    const match = terminals.projects.find((p) => !p.archivedAt && (p.id === project.id || p.slug === project.id));
+    if (!match) { toast.error("Open this project on its computer to start a terminal."); return; }
     void openWebTerminalInProject(match).then((ref) => { if (!ref) toast.error("Couldn't start a terminal in this project. Try again."); });
   };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
@@ -747,8 +748,28 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
+  const startHere = () => {
+    const scope = sidebarV1.selection;
+    if (scope.kind === "project") {
+      if (scope.computerId !== COMPUTER_ID) { toast.error("Open this project's computer first."); return; }
+      newTerminalInProject({id:scope.id, name:sidebarV1.model.label});
+      return;
+    }
+    if (scope.kind === "space") {
+      const folder = ownerSpaces.spaces.find(item => "user:" + item.id === scope.id)?.linkedProject?.folder;
+      if (folder) {
+        if (folder.computer.kind === "runtime" && folder.computer.runtimeSlot === terminalBinding?.target.runtimeSlot &&
+            isHomeRelativeFolderPath(folder.path) && folderHost.openTerminal) {
+          void folderHost.openTerminal(COMPUTER_ID, folder.path);
+        } else toast.error("Open the linked computer to start a terminal.");
+        return;
+      }
+    }
+    newTerminal();
+  };
   const newMenu = useNewMenuSections({
-    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: startHere, shortcut: "Alt+Shift+T",
+      chooser: sidebarV1.selection.kind === "project" || sidebarV1.selection.kind === "space" ? undefined : terminalChooser },
     newSpace: spacesReady ? { run: () => openInlineSpace() } : undefined,
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") },
     openFolder: {
@@ -845,7 +866,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           scope.kind === "project" && scope.computerId === COMPUTER_ID ? terminals.renameProject?.(scope.id) : undefined}
         model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
         tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
-        onNew={()=>{if(sidebarV1.selection.kind==="project")newTerminalInProject({id:sidebarV1.selection.id,name:sidebarV1.model.label});else newTerminal();}}
+        onNew={startHere}
         onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}
         folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesState={spacesSnapshot.status}
         retrySpaces={() => {

@@ -18,7 +18,7 @@ vi.mock("sonner", () => ({ toast }));
 vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: terminalHost.createStudioTerminalInFolder }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
-import { desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopAgentFolder, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
+import { readDesktopProjectRoot, desktopFolderLive, readDesktopFolderInfo, createDesktopFolderPageHost, registerDesktopAgentFolder, registerDesktopShareFolder } from "@desktop/renderer/src/features/studio/desktop-folder-page-host";
 import { AppError } from "@desktop/shared/app-error";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { readShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
@@ -177,4 +177,21 @@ describe("registerDesktopShareFolder", () => {
     expect(await registerDesktopShareFolder("computer:primary", "code", new AbortController().signal)).toEqual({ ok: false, code: "folder_project_limit" });
     expect(await registerDesktopShareFolder("local", "code", new AbortController().signal)).toEqual({ ok: false, code: "unavailable" });
   });
+});
+
+it("resolves only the signed-in computer's project folder and discards stale replies", async () => {
+  const project = { id: "proj_docs", slug: "docs" };
+  const get = vi.fn().mockResolvedValue({path:"projects/docs"});
+  const forSession = vi.fn(() => ({get}));
+  useConnection.setState({status:"signed-in",userId:"qa",authGeneration:4,runtimeSlot:"primary",api:{forSession} as never});
+  await expect(readDesktopProjectRoot("computer:other", project)).resolves.toBeNull();
+  expect(get).not.toHaveBeenCalled();
+  await expect(readDesktopProjectRoot("computer:primary", project)).resolves.toBe("projects/docs");
+  expect(forSession).toHaveBeenCalledWith({runtimeSlot:"primary",authGeneration:4});
+  expect(get).toHaveBeenCalledWith("/api/projects/docs/files-location?projectId=proj_docs",expect.objectContaining({timeoutMs:10000}));
+  get.mockResolvedValueOnce({path:"../other"});
+  await expect(readDesktopProjectRoot("computer:primary", project)).resolves.toBeNull();
+  const pending = readDesktopProjectRoot("computer:primary", project);
+  useConnection.setState({authGeneration:5});
+  await expect(pending).resolves.toBeNull();
 });

@@ -565,6 +565,7 @@
 }
 .st-tabbar[data-library] .st-tab:has(.st-library-number) .st-tab-close { visibility: hidden; }
 .st-tabbar .st-session-machine svg, .st-tabbar .st-session-branch svg {
+  display: inline-block;
   width: 11px; height: 11px; vertical-align: -1px; margin-right: 4px;
 }
 .st-session-branch { display: block; overflow: hidden; text-overflow: ellipsis; }
@@ -575,6 +576,7 @@
 .st-library-start { justify-content: space-between; }
 .st-library-start button { padding-inline: 5px; }
 .st-place-title svg {
+  display: inline-block;
   width: 13px; height: 13px; margin-left: 7px;
   color: var(--studio-text-muted); opacity: .65; vertical-align: baseline;
 }
