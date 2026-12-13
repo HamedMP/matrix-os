@@ -342,7 +342,9 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
     expect(await projects.findByRole("button", { name: title, exact: true })).toBeVisible();
     expect(app.getByText(`Home: ${machine.name}`)).toBeVisible();
     expect(app.getByText(path, { selector: ".st-project-checkout-path" })).toBeVisible();
-    expect(app.getByText("ssh-release")).toBeVisible();
+    // The branch shows on the checkout card and, since Figma 5.4, in the page header too.
+    expect(app.getByText("ssh-release", { selector: ".st-project-branch" })).toBeVisible();
+    expect(app.getByLabelText("Branch ssh-release")).toBeVisible();
     expect(app.getByText("Git status unavailable")).toBeVisible();
   }
 });

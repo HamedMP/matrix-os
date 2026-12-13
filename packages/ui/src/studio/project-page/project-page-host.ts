@@ -56,6 +56,12 @@ export interface StudioProjectPageHost {
   /** Invalidate the owner's existing sidebar inventory after the bound producer confirms. */
   onCheckoutConfirmed?(checkout: StudioCheckout): void;
   fixComputer?(computerId: StudioComputerId): void;
+  /** Header New terminal (Figma 5.4): a terminal in this checkout's folder on its computer. */
+  openTerminal?(checkout: StudioCheckout): void;
+  /** Whether `openTerminal` can start one in this checkout; without it, any checkout can. */
+  canOpenTerminal?(checkout: StudioCheckout): boolean;
+  /** Header New chat (Figma 5.4): a chat draft for this Project. */
+  newChat?(projectId: StudioProjectId): void;
 }
 
 export const StudioProjectPageContext = createContext<StudioProjectPageHost | null>(null);

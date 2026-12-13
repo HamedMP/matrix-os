@@ -33,7 +33,7 @@ import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
-import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { approvalShortcutHint } from "@matrix-os/ui/agents";
@@ -654,11 +654,22 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       },
     });
   }, [hostedFolders, data.label]);
+  // Project page header (Figma 5.4): New terminal in a checkout on the connected computer, New chat as a draft.
+  const projectActions = useMemo(() => ({
+    canOpenTerminal: (checkout: StudioCheckout) => checkout.computerId === computerId && safeHomeRelativeFolder(checkout.path) !== null,
+    openTerminal: (checkout: StudioCheckout) => {
+      const folder = safeHomeRelativeFolder(checkout.path);
+      if (checkout.computerId === computerId && folder !== null) void folderHost.openTerminal?.(checkout.computerId, folder);
+    },
+    newChat: () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
+  }), [computerId, folderHost]);
+  const hostedProjectPage = useMemo(() => ({ ...hostedProjectHost, ...projectActions }), [hostedProjectHost, projectActions]);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
     computers: placedSources.computers, machines: sshMachines, hosted: hostedFolders, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
     selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: scope.computerId,
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
+  const nativeProjectPage = useMemo(() => ({ ...nativeProject.host, ...projectActions }), [nativeProject.host, projectActions]);
   const openFolderBrowser = () => nativeProject.open();
   useDesktopOpenFolderCommand(openFolderBrowser);
   useLayoutEffect(() => { browseFolders.current = nativeProject.browseFolders; return () => { browseFolders.current = null; }; }, [nativeProject.browseFolders]);
@@ -760,7 +771,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioInboxContext.Provider value={inboxHost}>
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
-      <StudioProjectPageContext.Provider value={nativeProject.host}>
+      <StudioProjectPageContext.Provider value={nativeProjectPage}>
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
       <StudioHostedTerminalFactsContext.Provider value={{ titleOf: displayNameOf, presenceOf }}>
       <InStudioPaneContext.Provider value>
@@ -817,7 +828,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                   <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
                 </StudioTerminalPane>
               ) : studioProjectPageId(tab.studioRef) && tab.studioRef?.kind === "builtin" && tab.studioRef.computerId !== STUDIO_LOCAL_COMPUTER_ID ? (
-                <StudioProjectPageContext.Provider value={tab.studioRef.computerId === hostedFolders?.computerId ? hostedProjectHost : UNBOUND_PROJECT_HOST}>
+                <StudioProjectPageContext.Provider value={tab.studioRef.computerId === hostedFolders?.computerId ? hostedProjectPage : UNBOUND_PROJECT_HOST}>
                   <TabPane tab={tab} active={tab.id === activeTabId} visible={tab.id === activeTabId} />
                 </StudioProjectPageContext.Provider>
               ) : (

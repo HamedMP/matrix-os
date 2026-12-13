@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Folder, RotateCw } from "lucide-react";
+import { Folder, GitBranch, MessageSquare, RotateCw, Terminal } from "lucide-react";
 import {
   StudioProjectCheckoutError, StudioProjectSchema, type StudioCheckout, type StudioComputerId, type StudioProject,
   type StudioProjectId, type StudioProjectTargetState,
@@ -63,7 +63,8 @@ function CheckoutCards({ project, host, catalog, active, onConfirmed, onOpen, on
       <h2 className="st-project-page-section" id={headingId}>Checkouts</h2>
       <div className="st-project-checkouts-content">
         <p className="st-project-checkouts-summary">
-          {computerCount === 0 ? "No confirmed checkouts" : `Checked out on ${computerCount} ${computerCount === 1 ? "computer" : "computers"}`}
+          {computerCount === 0 ? `${project.name} has no confirmed checkouts`
+            : `${project.name} is checked out on ${computerCount} ${computerCount === 1 ? "computer" : "computers"}`}
         </p>
         {cards.map(({ computerId, computer, target, checkouts, binding }) => (
           <ProjectCheckoutCard key={computerId} projectId={project.projectId}
@@ -148,12 +149,21 @@ function ProjectPage({ projectId, host, catalog, active }: {
 
   const { project } = state;
   const home = project.homeComputerId && (host.computerFor(project.homeComputerId)?.name ?? project.homeComputerId);
+  // Figma 5.4: the header names the home checkout's branch and starts work there.
+  const homeCheckout = project.checkouts.find(({ computerId }) => computerId === project.homeComputerId) ?? project.checkouts[0];
+  const branch = homeCheckout?.git.branch;
   return (
     <div className="st-project-page ph-no-capture">
       <header className="st-project-page-header">
         <span className="st-project-page-icon" aria-hidden>{project.name.slice(0, 1)}</span>
         <h1>{project.name}</h1>
+        {branch ? <span className="st-project-page-repo" aria-label={`Branch ${branch}`}><GitBranch aria-hidden />{branch}</span> : null}
         {home ? <span className="st-project-page-home">Home: {home}{project.homeState === "unavailable" ? " · unavailable" : ""}</span> : null}
+        <span className="st-project-page-spacer" />
+        {host.newChat ? <Button tone="studio" variant="outline" size="sm" onClick={() => host.newChat?.(project.projectId)}>
+          <MessageSquare aria-hidden />New chat</Button> : null}
+        {host.openTerminal && homeCheckout && (host.canOpenTerminal?.(homeCheckout) ?? true) ? <Button tone="studio" variant="primary" size="sm" onClick={() => host.openTerminal?.(homeCheckout)}>
+          <Terminal aria-hidden />New terminal</Button> : null}
       </header>
       {openFailed ? <p className="st-project-load" role="alert">This checkout is unavailable.</p> : null}
       <CheckoutCards project={project} host={host} catalog={catalog} active={active} onConfirmed={onConfirmed} onReload={onReload}

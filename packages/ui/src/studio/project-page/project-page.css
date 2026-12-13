@@ -12,6 +12,9 @@
   padding: 14px 20px 8px;
 }
 .st-project-page-header h1 { margin: 0; font: var(--studio-text-title); overflow-wrap: anywhere; }
+.st-project-page-repo { display: inline-flex; align-items: center; gap: 4px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-project-page-repo svg { width: 13px; height: 13px; }
+.st-project-page-spacer { flex: 1; min-width: 8px; }
 .st-project-page-icon {
   display: inline-grid;
   place-items: center;
