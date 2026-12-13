@@ -14,6 +14,7 @@ import { useThreads } from "../../stores/threads";
 import { useUi } from "../../stores/ui";
 import { CODING_AGENTS_DESKTOP_WORKSPACE } from "../../lib/feature-flags";
 import { defaultProjectId, openCodingAgentThread, openProjectChat } from "../../lib/project-chat";
+import { loadDesktopShellCatalog } from "../../lib/shell-session-sync";
 import { openProjectBoard, openProjectHome } from "../../lib/project-navigation";
 import { HOSTED_SHELL_TAB_SPEC } from "../../lib/hosted-shell";
 import { handleNewAgentRunShortcut } from "../mission-control/shortcuts";
@@ -150,7 +151,6 @@ export default function CommandPalette() {
   const activeSlug = useBoard((s) => s.activeProjectSlug);
   const projects = useBoard((s) => s.projects);
   const shellSessions = useShellSessions((s) => s.sessions);
-  const loadShellSessions = useShellSessions((s) => s.load);
   const { data: apps = [], isError: appsError, refetch: refetchApps } = useAppsQuery();
   const summary = useCodingAgentWorkspace((s) => s.summary);
   const reviews = useCodingAgentWorkspace((s) => s.reviews);
@@ -165,8 +165,8 @@ export default function CommandPalette() {
   }, [open, api, appsError, refetchApps]);
 
   useEffect(() => {
-    if (open && api) void loadShellSessions(api);
-  }, [open, api, loadShellSessions]);
+    if (open && api) void loadDesktopShellCatalog(api);
+  }, [open, api]);
 
   useEffect(() => {
     if (open) {
