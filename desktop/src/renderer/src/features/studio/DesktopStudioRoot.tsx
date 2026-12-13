@@ -5,7 +5,7 @@ import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindi
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, IconButton, isMacPlatform,
   isTypingTarget, Menu, Rail, resolveTabSurface, ShellLayout, ShortcutSheet, SidebarInlineCreate, StatusBar,
-  StudioFolderBrowserDialog, StudioProjectPageContext, StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
+  StudioFolderBrowserDialog, StudioProjectPageContext, studioProjectPageId, StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
 import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
@@ -341,17 +341,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const computerName = nativeComputer === "local" ? localLabel : nativeComputer?.slice(4) ?? data.label;
           let panel = <TabPane tab={tab} active={active && !((overlayOpen || projectPicker.isOpen) && isNativeEmbedTab(tab))} visible={active} />;
           if (tab.studioRef && surfaceFor(tab)?.page) {
-            const projectHost = tab.studioRef.computerId === "local" ? localProjects.projectHost : hostedProjects.projectHost;
-            panel = <StudioProjectPageContext.Provider value={projectHost}>
-              <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active}
-                onBack={active ? () => backFromPage(tab.id) : undefined} />
-            </StudioProjectPageContext.Provider>;
+            panel = <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active}
+              onBack={active ? () => backFromPage(tab.id) : undefined} />;
           } else if (name && recognized) {
             panel = authority && (!adopted || tab.studioTerminalBirth?.source === "hosted-herdr") ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
               authority={authority} native={Boolean(nativeComputer)} title={tab.title} computerName={computerName} active={active}
               exactBirth={tab.studioTerminalBirth} computerId={computerId} verifyExact={adopted ? herdr.verify : undefined}
               describe={describeTerminal} close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
               : <p role="status">Terminal unavailable on this computer.</p>;
+          }
+          if (studioProjectPageId(tab.studioRef)) {
+            const host = tab.studioRef?.computerId === "local" ? localProjects.projectHost : hostedProjects.projectHost;
+            panel = <StudioProjectPageContext.Provider value={host}>{panel}</StudioProjectPageContext.Provider>;
           }
           return <div key={tab.id} className="st-tab-panel" role={pageActive ? undefined : "tabpanel"}
             aria-labelledby={pageActive ? undefined : `st-tab-${tab.id}`} hidden={!active}>
