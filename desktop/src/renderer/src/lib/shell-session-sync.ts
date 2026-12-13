@@ -13,12 +13,16 @@ export function reconcileShellSessionSnapshot(sessions: ShellSessionSummary[]): 
   useTabs.getState().reconcileTerminalSessions(sessions.map((session) => session.name));
 }
 
+export function loadDesktopShellCatalog(api: ApiClient): Promise<ShellSessionSummary[] | null> {
+  const catalog = bindDesktopShellCatalog(api);
+  return useShellSessions.getState().load(catalog.api, catalog.authority);
+}
+
 export async function syncShellSessions(
   api: ApiClient,
   acceptSnapshot: AcceptSnapshot = () => true,
 ): Promise<ShellSessionSummary[] | null> {
-  const catalog = bindDesktopShellCatalog(api);
-  const sessions = await useShellSessions.getState().load(catalog.api, catalog.authority);
+  const sessions = await loadDesktopShellCatalog(api);
   if (sessions === null || !acceptSnapshot()) return null;
   reconcileShellSessionSnapshot(sessions);
   return sessions;
