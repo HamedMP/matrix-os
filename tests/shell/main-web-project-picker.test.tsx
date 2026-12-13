@@ -57,6 +57,8 @@ interface FixtureOptions {
   holdCheckoutBody?: Promise<void>;
   refuseFirstFolderList?: boolean;
   refuseFirstLocation?: boolean;
+  holdMainProof?: Promise<void>;
+  inventoryUnavailable?: boolean;
 }
 
 async function fixture(options: FixtureOptions = {}) {
@@ -109,9 +111,13 @@ async function fixture(options: FixtureOptions = {}) {
   let awaitingCheckoutBody = false;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, window.location.origin);
-    if (url.pathname === "/api/auth/computers") return Response.json({ items: options.soleComputer ? items.slice(0, 1) : items, selectedSlot: null, hasMore: false, limit: 20 });
+    if (url.pathname === "/api/auth/computers") return options.inventoryUnavailable ? Response.json({}, { status: 503 }) :
+      Response.json({ items: options.soleComputer ? items.slice(0, 1) : items, selectedSlot: null, hasMore: false, limit: 20 });
     if (url.pathname === `${laptopRoute}/api/system/info`) return Response.json({ runtime: laptop });
-    if (url.pathname === `${mainRoute}/api/system/info`) return Response.json({ runtime: { ...main, machineId: mainMachineId } });
+    if (url.pathname === `${mainRoute}/api/system/info`) {
+      await options.holdMainProof;
+      return Response.json({ runtime: { ...main, machineId: mainMachineId } });
+    }
     if (refuseFirstFolderList && url.searchParams.get("view") === "folders") {
       refuseFirstFolderList = false;
       const response = Response.json({ status: "error", code: "unavailable" }, { status: 503 });
@@ -402,4 +408,28 @@ it("retries Open after a recoverable location read without rechoosing or clearin
   expect(await screen.findByRole("tabpanel", { name: "Overview", exact: true })).toBeVisible();
   const writes = forwarded.filter(({ url }) => url.pathname.endsWith("/folder-open"));
   expect(writes.map(({ init }) => JSON.parse(String(init?.body)))).toEqual([{ path: chosenPath }, { path: chosenPath }]);
+});
+
+
+it("distinguishes a pending chooser proof from an empty inventory", async () => {
+  const held = Promise.withResolvers<void>();
+  const { forwarded } = await fixture({ holdMainProof: held.promise });
+  try {
+    const dialog = await openFolderPicker();
+    expect(await dialog.findByText("Checking which computers are available…")).toBeVisible();
+    expect(dialog.queryByText("No computers are available to browse.")).toBeNull();
+    expect(dialog.getByRole("button", { name: "Browse folders", exact: true })).toBeDisabled();
+    expect(forwarded).toHaveLength(0);
+    held.resolve();
+    expect(await dialog.findByRole("button", { name: /Main computer.*Online/i })).toBeVisible();
+  } finally { held.resolve(); }
+});
+
+it("reports failed computer inventory separately from a confirmed empty list", async () => {
+  const { forwarded } = await fixture({ inventoryUnavailable: true });
+  const dialog = await openFolderPicker();
+  expect(await dialog.findByText("Couldn’t load computers.")).toBeVisible();
+  expect(dialog.queryByText("No computers are available to browse.")).toBeNull();
+  expect(dialog.getByRole("button", { name: "Browse folders", exact: true })).toBeDisabled();
+  expect(forwarded).toHaveLength(0);
 });
