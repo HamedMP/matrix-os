@@ -21,4 +21,3 @@ export function MachineChip({ name, kind, connection, stale, compact }: MachineC
     </span>
   );
 }
-

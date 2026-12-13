@@ -108,7 +108,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
     } else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
       event.preventDefault();
-      setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
+      if (!pageActive) setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed });
     } else if (mod && !event.shiftKey && /^[1-9]$/.test(event.key)) {
       const list = useWindowManager.getState().windows;
       const target = event.key === "9" ? list.at(-1) : list[Number(event.key) - 1];

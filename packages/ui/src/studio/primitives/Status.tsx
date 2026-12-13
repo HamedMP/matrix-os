@@ -18,4 +18,3 @@ export function Status({ status, label, stale }: StatusProps) {
     </span>
   );
 }
-
