@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { useComputerBinding } from "@matrix-os/ui/computers";
 import { Hono } from "hono";
@@ -432,4 +432,18 @@ it("reports failed computer inventory separately from a confirmed empty list", a
   expect(dialog.queryByText("No computers are available to browse.")).toBeNull();
   expect(dialog.getByRole("button", { name: "Browse folders", exact: true })).toBeDisabled();
   expect(forwarded).toHaveLength(0);
+});
+
+
+it("reports a paused offline computer lookup as unavailable instead of empty", async () => {
+  const { forwarded } = await fixture();
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    const dialog = await openFolderPicker();
+    expect(await dialog.findByText("Couldn’t load computers.")).toBeVisible();
+    expect(dialog.queryByText("No computers are available to browse.")).toBeNull();
+    expect(dialog.getByRole("button", { name: "Browse folders", exact: true })).toBeDisabled();
+    expect(forwarded).toHaveLength(0);
+  } finally { onlineManager.setOnline(online); }
 });
