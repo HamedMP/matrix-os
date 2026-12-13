@@ -52,7 +52,14 @@ function initializeCheckout(path: string, branch: string) {
     "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "Checkout fixture");
 }
 
-async function fixture() {
+interface FixtureOptions {
+  soleComputer?: boolean;
+  holdCheckoutBody?: Promise<void>;
+  refuseFirstFolderList?: boolean;
+  refuseFirstLocation?: boolean;
+}
+
+async function fixture(options: FixtureOptions = {}) {
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
   vi.stubEnv("MATRIX_USER_ID", ownerId);
   vi.stubEnv("MATRIX_MACHINE_ID", main.machineId);
@@ -95,16 +102,45 @@ async function fixture() {
     { handle: "owner", runtimeSlot: laptop.runtimeSlot, gatewayPath: documentPath, kind: "owned", label: "Laptop", availability: "available", capabilities: [] },
   ];
   const forwarded: { url: URL; init?: RequestInit; response: Response }[] = [];
+  let mainMachineId = main.machineId;
+  let shouldHold = Boolean(options.holdCheckoutBody);
+  let refuseFirstFolderList = options.refuseFirstFolderList;
+  let refuseFirstLocation = options.refuseFirstLocation;
+  let awaitingCheckoutBody = false;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, window.location.origin);
-    if (url.pathname === "/api/auth/computers") return Response.json({ items, selectedSlot: null, hasMore: false, limit: 20 });
+    if (url.pathname === "/api/auth/computers") return Response.json({ items: options.soleComputer ? items.slice(0, 1) : items, selectedSlot: null, hasMore: false, limit: 20 });
     if (url.pathname === `${laptopRoute}/api/system/info`) return Response.json({ runtime: laptop });
-    if (url.pathname === `${mainRoute}/api/system/info`) return Response.json({ runtime: main });
+    if (url.pathname === `${mainRoute}/api/system/info`) return Response.json({ runtime: { ...main, machineId: mainMachineId } });
+    if (refuseFirstFolderList && url.searchParams.get("view") === "folders") {
+      refuseFirstFolderList = false;
+      const response = Response.json({ status: "error", code: "unavailable" }, { status: 503 });
+      forwarded.push({ url, init, response: response.clone() });
+      return response;
+    }
+    if (refuseFirstLocation && url.pathname.endsWith("/files-location")) {
+      refuseFirstLocation = false;
+      const response = Response.json({ error: "Location temporarily unavailable" }, { status: 503 });
+      forwarded.push({ url, init, response: response.clone() });
+      return response;
+    }
     const response = url.pathname.startsWith(`${mainRoute}/api/`)
       ? await gateway.request(url.pathname.slice(mainRoute.length) + url.search, init)
       : Response.json({ error: "Not found" }, { status: 404 });
     if (url.searchParams.get("view") === "folders" || /\/(folder-open|files-location|studio-checkout)$/.test(url.pathname)) {
       forwarded.push({ url, init, response: response.clone() });
+    }
+    if (shouldHold && url.pathname.endsWith("/studio-checkout")) {
+      shouldHold = false;
+      const body = await response.arrayBuffer();
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          awaitingCheckoutBody = true;
+          await options.holdCheckoutBody;
+          controller.enqueue(new Uint8Array(body));
+          controller.close();
+        },
+      }), { status: response.status, headers: response.headers });
     }
     return response;
   }));
@@ -129,6 +165,11 @@ async function fixture() {
     bindMain: () => factory?.("primary", new AbortController().signal),
     forwarded,
     useWindowManager,
+    awaitingCheckoutBody: () => awaitingCheckoutBody,
+    changeMachine(machineId: string, visibility: "both" | "gateway" = "both") {
+      if (visibility === "both") mainMachineId = machineId;
+      vi.stubEnv("MATRIX_MACHINE_ID", machineId);
+    },
     async replaceCheckout() {
       await rename(join(home, chosenPath), join(temp, "retired"));
       await rename(replacement, join(home, chosenPath));
@@ -264,4 +305,101 @@ it("opens the exact Main checkout, reuses its Project window and shows the resel
     expect(parseChatExpectedTargetHeader(header ?? undefined)).toEqual({ status: "present", target: mainTarget });
   }
   expect(window.location.search).toBe("?runtime=owned-aabbccdd");
+});
+
+
+async function openFolderPicker() {
+  const projects = within(screen.getByRole("region", { name: "Projects", exact: true }));
+  fireEvent.click(await projects.findByRole("button", { name: "Open folder…", exact: true }));
+  return within(await screen.findByRole("dialog", { name: "Open folder", exact: true }));
+}
+
+async function browseMain(dialog: Awaited<ReturnType<typeof openFolderPicker>>) {
+  fireEvent.click(await dialog.findByRole("button", { name: /Main computer.*Online/i }));
+  fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+}
+
+it("requires a new choice when the displayed computer was replaced before first Browse", async () => {
+  const { changeMachine, forwarded, useWindowManager } = await fixture();
+  const dialog = await openFolderPicker();
+  const mainOption = await dialog.findByRole("button", { name: /Main computer.*Online/i });
+  fireEvent.click(mainOption);
+  const browse = dialog.getByRole("button", { name: "Browse Main computer", exact: true });
+  changeMachine("replacement-machine");
+  fireEvent.click(browse);
+  const rechoose = await dialog.findByRole("button", { name: "Choose computer", exact: true });
+  expect(forwarded).toHaveLength(0);
+  expect(useWindowManager.getState().windows).toHaveLength(0);
+  fireEvent.click(rechoose);
+  await browseMain(dialog);
+  expect(await dialog.findByRole("option", { name: chosenPath, exact: true })).toBeVisible();
+  expect(forwarded[0]?.url.pathname).toBe(`${mainRoute}/api/files/list`);
+  const header = new Headers(forwarded[0]?.init?.headers).get(CHAT_EXPECTED_TARGET_HEADER);
+  expect(parseChatExpectedTargetHeader(header ?? undefined)).toEqual({ status: "present", target: { ...mainTarget, machineId: "replacement-machine" } });
+});
+
+it("keeps the picker open when a held final checkout body comes from a retired machine", async () => {
+  const held = Promise.withResolvers<void>();
+  const { awaitingCheckoutBody, changeMachine, forwarded, useWindowManager } = await fixture({ holdCheckoutBody: held.promise });
+  try {
+    const dialog = await openFolderPicker();
+    await browseMain(dialog);
+    fireEvent.click(await dialog.findByRole("option", { name: chosenPath, exact: true }));
+    fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+    await waitFor(() => expect(awaitingCheckoutBody()).toBe(true));
+    expect(forwarded.findLast(({ url }) => url.pathname.endsWith("/studio-checkout"))?.response.status).toBe(200);
+    changeMachine("replacement-machine");
+    held.resolve();
+    expect(await dialog.findByRole("button", { name: "Choose computer", exact: true })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Open folder", exact: true })).toBeVisible();
+    expect(useWindowManager.getState()).toMatchObject({ windows: [], focusedWindowId: null });
+    expect(forwarded.filter(({ url }) => url.pathname.endsWith("/folder-open"))).toHaveLength(1);
+  } finally { held.resolve(); }
+});
+
+it("retires a guarded refusal and requires a fresh root choice even if the sole old computer returns", async () => {
+  const { forwarded, changeMachine, useWindowManager } = await fixture({ soleComputer: true });
+  const dialog = await openFolderPicker();
+  fireEvent.click(await dialog.findByRole("option", { name: chosenPath, exact: true }));
+  changeMachine("replacement-machine", "gateway");
+  fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+  await waitFor(() => expect(forwarded.findLast(({ url }) => url.pathname.endsWith("/folder-open"))?.response.status).toBe(409));
+  const denial = forwarded.findLast(({ url }) => url.pathname.endsWith("/folder-open"))?.response;
+  expect(await denial?.json()).toMatchObject({ error: { code: "target_changed" } });
+  changeMachine(main.machineId);
+  fireEvent.click(await dialog.findByRole("button", { name: "Choose computer", exact: true }));
+  expect(dialog.queryByRole("option", { name: chosenPath })).toBeNull();
+  expect(useWindowManager.getState().windows).toHaveLength(0);
+  const reads = forwarded.length;
+  await browseMain(dialog);
+  expect(await dialog.findByRole("option", { name: chosenPath, exact: true })).toBeVisible();
+  expect(forwarded[reads]?.url.searchParams.get("path")).toBe("");
+  expect(dialog.getByRole("button", { name: "Open as project", exact: true })).toBeDisabled();
+  expect(forwarded.filter(({ url }) => url.pathname.endsWith("/folder-open"))).toHaveLength(1);
+});
+
+it("retries a recoverable Files error on the same captured choice", async () => {
+  const { forwarded } = await fixture({ refuseFirstFolderList: true });
+  const dialog = await openFolderPicker();
+  await browseMain(dialog);
+  fireEvent.click(await dialog.findByRole("button", { name: "Retry", exact: true }));
+  expect(await dialog.findByRole("option", { name: chosenPath, exact: true })).toBeVisible();
+  expect(forwarded.map(({ response }) => response.status)).toEqual([503, 200]);
+  expect(dialog.queryByRole("button", { name: "Choose computer", exact: true })).toBeNull();
+});
+
+
+it("retries Open after a recoverable location read without rechoosing or clearing the folder", async () => {
+  const { forwarded, useWindowManager } = await fixture({ refuseFirstLocation: true });
+  const dialog = await openFolderPicker();
+  await browseMain(dialog);
+  fireEvent.click(await dialog.findByRole("option", { name: chosenPath, exact: true }));
+  fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+  await dialog.findByRole("alert");
+  expect(dialog.queryByRole("button", { name: "Choose computer", exact: true })).toBeNull();
+  expect(useWindowManager.getState().windows).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+  expect(await screen.findByRole("tabpanel", { name: "Overview", exact: true })).toBeVisible();
+  const writes = forwarded.filter(({ url }) => url.pathname.endsWith("/folder-open"));
+  expect(writes.map(({ init }) => JSON.parse(String(init?.body)))).toEqual([{ path: chosenPath }, { path: chosenPath }]);
 });
