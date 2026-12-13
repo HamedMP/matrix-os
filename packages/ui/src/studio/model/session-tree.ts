@@ -1,3 +1,4 @@
+import type { AgentMarkKind } from "../primitives/primitive-model.js";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
@@ -10,12 +11,14 @@ export interface TreeSession {
   title: string;
   kind: "terminal" | "chat" | "agent";
   status: StudioStatusKind;
+  foregroundAgent?: AgentMarkKind;
+  blockTitleReplay?: boolean;
   /** "2m", "Needs you", "exit 1". */
   meta?: string;
   ref?: StudioTabRef;
 }
 
-export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
+export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[]; blockTitleReplay?: boolean }
 
 export interface TreeProject {
   id: string;
