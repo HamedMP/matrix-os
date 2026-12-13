@@ -12,10 +12,10 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
 export interface StudioComputerChip { name: string; kind: TabView["computer"]["kind"]; connection: TabView["computer"]["connection"] }
 
 /** Electron tabs → Studio tab strip entries; every tab carries the current computer's chip (R10). */
-export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerChip, localLabel?: string): TabView[] {
+export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerChip, localLabel?: string, projectTitle?: (id: string) => string | undefined): TabView[] {
   return tabs.map((tab) => ({
     id: tab.id,
-    title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+    title: projectTitle?.(tab.id) ?? (tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title),
     kind: studioProjectPageId(tab.studioRef) ? "project"
       : tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
     badge: "none",
