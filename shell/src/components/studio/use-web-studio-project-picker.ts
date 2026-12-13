@@ -160,6 +160,7 @@ export function useWebStudioProjectPicker(covered: boolean) {
     },
   });
   const candidates = pickerRead.data;
+  const inventoryStatus = pickerRead.isFetching ? "loading" : pickerRead.isError ? "unavailable" : undefined;
   const accept = useCallback<Accepted>((checkout, title, binding) => {
     const ref = studioProjectPageRef(checkout.projectId, checkout.computerId);
     const path = ref && webHostedProjectWindowPath(ref);
@@ -173,11 +174,12 @@ export function useWebStudioProjectPicker(covered: boolean) {
     [request, inventory, factory, accept, revision, refresh]);
   const host = useMemo<StudioFolderBrowserHost>(() => ({
     computers: candidates ?? [],
+    inventoryStatus,
     bindingFor(id) {
       const computer = candidates?.find((entry) => entry.computerId === id);
       return computer && bindings ? bindings(computer) : null;
     },
-  }), [candidates, bindings]);
+  }), [candidates, bindings, inventoryStatus]);
   const canBrowse = Boolean(inventory && factory);
   useLayoutEffect(() => {
     if (!canBrowse || covered) close(false);
