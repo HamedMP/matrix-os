@@ -73,7 +73,7 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const split = async (id: string, source: string, side: "right" | "down") => {
-    if (inFlight.current || !describePane(source)?.live || !splitPane(latest(), id, side, "pending", newPaneId)) return;
+    if (exactBirth?.source === "hosted-herdr" || inFlight.current || !describePane(source)?.live || !splitPane(latest(), id, side, "pending", newPaneId)) return;
     inFlight.current = true;
     try {
       const created = await createBeside(source);
@@ -107,7 +107,8 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
     : "relative flex min-h-0 min-w-0 flex-1 flex-col"} data-studio-panes={leaves(tab.root).length}>
     <TerminalPaneTree embedded tab={tab} paneInfo={(leaf) => {
       const pane = describePane(leaf.terminal) ?? { title: leaf.terminal === sessionName ? title : leaf.terminal, computerName, cwd: undefined };
-      return { title: pane.title, detail: [pane.computerName, pane.cwd].filter(Boolean).join(" · "), icon: <SquareTerminal size={13} aria-hidden /> };
+      return { title: pane.title, detail: [pane.computerName, pane.cwd].filter(Boolean).join(" · "),
+        icon: <SquareTerminal size={13} aria-hidden />, canSplit: source !== "hosted-herdr" };
     }}
       renderPane={(leaf, focused) => {
         const terminal = describePane(leaf.terminal);
