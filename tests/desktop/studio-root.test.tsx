@@ -7,7 +7,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { browseThisComputer, chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
+import { browseFolderComputer, browseThisComputer, chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
@@ -183,10 +183,8 @@ describe("Electron Studio root", () => {
         case "studio:list-folders": {
           const { path, computerId, bindingId } = args as { path: string; computerId: string; bindingId?: string };
           requests.push(`list:${path}`);
-          if (!delayList) {
-            expect(computerId).toBe(target);
-            expect(bindingId).toBe(target === "ssh:ci" ? expectedBinding.bindingId : undefined);
-          }
+          // The dialog may first list its default computer; every listing of the chosen one carries its binding.
+          if (!delayList && computerId === target) expect(bindingId).toBe(target === "ssh:ci" ? expectedBinding.bindingId : undefined);
           return delayList ? firstList.promise as never : { status: "ok", computerId, path, entries: [], truncated: false } as never;
         }
         case "studio:project-checkout-resolve":
@@ -224,7 +222,8 @@ describe("Electron Studio root", () => {
       fireEvent.click(picker);
       expect(operator).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
       await browseThisComputer();
-      await waitFor(() => expect(requests).toEqual(["initial", "list:"]));
+      // From the ci scope the dialog first lists ci (its default, Hamed 2026-12-13), then This computer once chosen.
+      await waitFor(() => expect(requests).toEqual(scopeName === "ci" ? ["initial", "list:", "list:"] : ["initial", "list:"]));
       chooseScope(scopeName === "ci" ? "This computer" : "ci");
       await act(async () => { firstList.resolve({ status: "ok", computerId: "local", path: "", entries: [], truncated: false }); });
       expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
@@ -233,10 +232,7 @@ describe("Electron Studio root", () => {
       chooseScope(scopeName);
       fireEvent.click(picker);
       if (target === "ssh:ci") {
-        const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
-        const browse = await dialog.findByRole("button", { name: "Browse ci" });
-        await waitFor(() => expect(browse).toBeEnabled());
-        fireEvent.submit(browse.closest("form")!);
+        const dialog = await browseFolderComputer("ci");
         const field = await dialog.findByRole("textbox", { name: "Folder path" });
         fireEvent.change(field, { target: { value: "~/projects/picked" } });
         fireEvent.submit(field.closest("form")!);
@@ -249,7 +245,8 @@ describe("Electron Studio root", () => {
       const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
       fireEvent.click(project);
       expect(picker).toBeEnabled();
-      expect(requests).toEqual(["initial", "list:", "list:", "list:projects/picked", "accepted", "refresh"]);
+      expect(requests[0]).toBe("initial");
+      expect(requests.slice(-3)).toEqual(["list:projects/picked", "accepted", "refresh"]);
     } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
@@ -415,10 +412,7 @@ describe("Electron Studio root", () => {
       const projects = within(sidebar.getByRole("region", { name: "Projects" }));
       const browseMain = async (reselect = false) => {
         if (!reselect) fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
-        const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
-        fireEvent.click(await dialog.findByRole("button", { name: /Main computer.*Online/ }));
-        fireEvent.submit(dialog.getByRole("button", { name: "Browse Main computer" }).closest("form")!);
-        return dialog;
+        return browseFolderComputer("Main computer");
       };
       const first = await browseMain();
       await waitFor(() => expect(listCalls).toEqual([{ computerId: "computer:primary", path: "" }]));
@@ -429,7 +423,7 @@ describe("Electron Studio root", () => {
         : Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
           entries: [{ name: "retired-project", isDir: true, isGitRepo: true }] })); });
       if (replacement !== "auth generation") {
-        const chooseAgain = await first.findByRole("button", { name: "Choose computer" });
+        const chooseAgain = await first.findByRole("button", { name: "Browse again" });
         expect(first.queryByText("retired-project")).toBeNull();
         expect(useConnection.getState().authGeneration).toBe(14);
         fireEvent.click(chooseAgain);

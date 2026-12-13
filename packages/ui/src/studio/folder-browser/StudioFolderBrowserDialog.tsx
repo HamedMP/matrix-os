@@ -70,9 +70,16 @@ function BrowserSession({ host, request, close }: {
   const captured = useRef(false);
   const selected = manualSelection ?? (choiceFor(host, initial.computerId ?? null)?.computerId
     ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
-  const only = host.computers.length === 1 ? host.computers[0] : undefined;
-  const automatic = !choice && !manualSelection && only
-    ? choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined) : null;
+  // Hamed 2026-12-13: no journey asks for a computer first. Browse the default (preferred, else first online)
+  // as soon as it is ready; switching happens inside the folder view.
+  // A preferred computer still arriving (not listed yet, unavailable, or ready without a binding) is waited for,
+  // so a folder opened from an SSH scope never lists another computer. One known offline or locked falls back.
+  const preferred = initial.computerId ? host.computers.find(({ computerId }) => computerId === initial.computerId) : undefined;
+  const preferredPending = Boolean(initial.computerId) && !manualSelection && !choiceFor(host, initial.computerId ?? null)
+    && (!preferred || preferred.availability === "ready" || preferred.availability === "unavailable");
+  const target = preferredPending ? null : selected;
+  const automatic = !choice && target
+    ? choiceFor(host, target, initial.computerId === target ? initialPath : undefined) : null;
   const choose = useCallback((target: FolderSelection) => {
     if (captured.current || request.signal.aborted || target.source.signal.aborted) return;
     captured.current = true;
@@ -106,6 +113,14 @@ function BrowserSession({ host, request, close }: {
     if (!valid) choice?.retirement.abort();
   }, [choice, valid]);
 
+  function switchTo(computerId: StudioComputerId) {
+    if (choice?.computerId === computerId) return;
+    choice?.retirement.abort();
+    captured.current = false;
+    setInitialPath(undefined);
+    setManualSelection(computerId);
+    setChoice(null);
+  }
   function chooseAgain() {
     if (choice) {
       choice.retirement.abort();
@@ -117,7 +132,8 @@ function BrowserSession({ host, request, close }: {
   }
   if (choice && choiceComputer && valid) return <FolderBrowserDirectory
     computer={choiceComputer} initialPath={choice.path} binding={choice.binding} request={choice.signal}
-    onChangeComputer={host.computers.length > 1 ? chooseAgain : undefined}
+    computers={host.computers.length > 1 ? host.computers.map((row) => ({ ...row, browsable: choiceFor(host, row.computerId) !== null })) : undefined}
+    onSwitchComputer={switchTo}
     onCancel={() => close()} onOpened={() => close(false)} />;
 
   if (choice) return <>
@@ -127,7 +143,7 @@ function BrowserSession({ host, request, close }: {
     <div className="st-folder-browser-footer">
       <Button tone="studio" variant="outline" size="sm" onClick={() => close()}>Cancel</Button>
       <Button tone="studio" variant="outline" size="sm" disabled>Open as project</Button>
-      <Button tone="studio" variant="primary" size="sm" onClick={chooseAgain}>Choose computer</Button>
+      <Button tone="studio" variant="primary" size="sm" onClick={chooseAgain}>Browse again</Button>
     </div>
   </>;
 

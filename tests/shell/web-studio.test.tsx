@@ -14,6 +14,7 @@ import { useWebPaneSnapshots } from "../../shell/src/stores/studio/web-pane-snap
 import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
 import type { WebTerminalSession } from "../../shell/src/components/studio/web-studio-terminals";
 import { CommandPalette } from "../../shell/src/components/CommandPalette";
+import { browseFolderComputer } from "../desktop/studio-folder-browser-fixture";
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -322,10 +323,9 @@ describe("Web Studio", () => {
       const projects = within(screen.getByRole("region", { name: "Projects" }));
       await waitFor(() => expect(inventory).toHaveBeenCalled());
       fireEvent.click(projects.getAllByRole("button", { name: "Open folder…", exact: true })[0]!);
-      const dialog = within(screen.getByRole("dialog", { name: "Open folder", exact: true }));
-      expect(await dialog.findByRole("button", { name: /Staging.*Online/ })).toHaveAttribute("aria-pressed", "true");
-      fireEvent.click(dialog.getByRole("button", { name: /Main computer.*Online/ }));
-      fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+      // No computer step (Hamed 2026-12-13): it opens on the current computer (Staging); Main is chosen in the view.
+      expect(await screen.findByRole("button", { name: "Computer: Staging" })).toBeVisible();
+      const dialog = await browseFolderComputer("Main computer");
       const firstFolder = await dialog.findByRole("option", { name: privateFolder });
       expect(firstFolder).toBeVisible();
       fireEvent.click(firstFolder);
@@ -345,10 +345,9 @@ describe("Web Studio", () => {
         }
         expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
         expect(dialog.queryByRole("option", { name: privateFolder })).toBeNull();
-        fireEvent.click(dialog.getByRole("button", { name: "Choose computer", exact: true }));
-        expect(dialog.getByRole("button", { name: /Main computer.*Online/ })).toHaveAttribute("aria-pressed", "true");
-        fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+        fireEvent.click(dialog.getByRole("button", { name: "Browse again", exact: true }));
         expect(await dialog.findByRole("option", { name: "replacement-folder", exact: true })).toBeVisible();
+        expect(dialog.getByRole("button", { name: "Computer: Main computer" })).toBeVisible();
         const lastList = fetcher.mock.calls.filter(([url]) => new URL(String(url), root).searchParams.get("view") === "folders").at(-1);
         expect(new URL(String(lastList?.[0]), root).searchParams.get("path")).toBe("");
         expect(parseChatExpectedTargetHeader(new Headers(lastList?.[1]?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
@@ -395,8 +394,9 @@ describe("Web Studio", () => {
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
       }
 
+      // The dialog first lists the current computer (Staging); only the chosen computer's operations are counted.
       const operations = fetcher.mock.calls.map(([url, init]) => ({ url: new URL(String(url), root), init })).filter(({ url }) =>
-        url.searchParams.get("view") === "folders" || /\/(folder-open|files-location|studio-checkout)$/.test(url.pathname));
+        url.pathname.startsWith(mainRoute) && (url.searchParams.get("view") === "folders" || /\/(folder-open|files-location|studio-checkout)$/.test(url.pathname)));
       expect(operations.map(({ url }) => url.pathname)).toEqual([
         mainRoute + "/api/files/list", mainRoute + "/api/projects/folder-open", mainRoute + "/api/projects/release/files-location",
         ...Array.from({ length: outcome === "accepted" ? 3 : outcome === "changed catalog" ? 1 : 0 },

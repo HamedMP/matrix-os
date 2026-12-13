@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Eye, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Eye, Plus } from "lucide-react";
 import { isHomeRelativeFolderPath, StudioCreateFolderRequestSchema } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
 import { Input } from "../../Input.js";
 import { Switch } from "../primitives/Switch.js";
 import { createFolderInlineMode } from "../shell/inline-create-modes.js";
+import { Menu } from "../shell/Menu.js";
 import { FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
 import { FolderBrowserList } from "./FolderBrowserList.js";
 import { folderBrowserError, folderChild, folderDisplayPath, folderParent, parseFolderPathInput, useFolderBrowserWrite, useFolderDirectory } from "./folder-browser-directory.js";
@@ -38,12 +39,15 @@ interface DirectoryProps {
   binding: StudioFolderBrowserBinding;
   request: AbortSignal;
   initialPath: string;
-  onChangeComputer?(): void;
+  /** Every computer, when there is more than one; `browsable` marks the ones that can be listed now. */
+  computers?: readonly (StudioFolderBrowserComputer & { browsable: boolean })[];
+  onSwitchComputer?(computerId: StudioFolderBrowserComputer["computerId"]): void;
   onCancel(): void;
   onOpened(): void;
 }
 
-export function FolderBrowserDirectory({ computer, binding, request, initialPath, onChangeComputer, onCancel, onOpened }: DirectoryProps) {
+export function FolderBrowserDirectory({ computer, binding, request, initialPath, computers, onSwitchComputer, onCancel, onOpened }: DirectoryProps) {
+  const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
   const { computerId } = computer;
   const [location, setLocation] = useState<FolderLocation>({ path: initialPath, includeHidden: false });
   const directory = useFolderDirectory(computerId, binding, request, location);
@@ -151,12 +155,16 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
 
   return <div className="st-folder-browser-directory">
     <div className="st-folder-browser-body">
-      <div className="st-folder-browser-target">
-        <span><FolderBrowserComputerMark computer={computer} />{computer.name}</span>
-        {onChangeComputer ? <Button tone="studio" variant="outline" size="sm" onClick={() => {
-          directory.cancel();
-          onChangeComputer();
-        }}>Change computer</Button> : null}
+      <div className="st-folder-browser-target" ref={setMenuHost}>
+        {computers && onSwitchComputer ? <Menu label="Computer" container={menuHost} sections={[{
+          id: "computers", radio: true, items: computers.map((row) => ({
+            id: row.computerId, label: row.name, checked: row.computerId === computerId, disabled: !row.browsable,
+            ...(row.browsable ? {} : { subtitle: row.availability === "offline" ? "Offline" : "Can't browse right now" }),
+            onSelect: () => { if (row.computerId !== computerId) { directory.cancel(); onSwitchComputer(row.computerId); } },
+          })),
+        }]} trigger={<button type="button" className="st-folder-browser-computer-switch" aria-label={`Computer: ${computer.name}`}>
+          <FolderBrowserComputerMark computer={computer} />{computer.name}<ChevronDown size={14} aria-hidden />
+        </button>} /> : <span><FolderBrowserComputerMark computer={computer} />{computer.name}</span>}
       </div>
       <Breadcrumbs path={isHomeRelativeFolderPath(path) ? path : ""} onBrowse={go} disabled={!!busy} />
       <form className="st-folder-browser-path" onSubmit={(event) => {

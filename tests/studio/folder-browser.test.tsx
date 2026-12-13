@@ -56,9 +56,10 @@ describe("shared Studio Open folder", () => {
     const local = binding("local-main");
     const remote = binding("ci-release");
     mount({ computers, bindingFor: (id) => id === "local" ? local : remote }, { computerId: "local" });
-    expect(modal().getByRole("button", { name: /Main computer/ })).toBeDisabled();
-    fireEvent.click(modal().getByRole("button", { name: /ci/ }));
-    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+    await modal().findByText("local-main");
+    fireEvent.keyDown(modal().getByRole("button", { name: "Computer: This computer" }), { key: "ArrowDown" });
+    expect(await screen.findByRole("menuitemradio", { name: /Main computer/ })).toHaveAttribute("data-disabled");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^ci/ }));
 
     const branch = await modal().findByText("ci-release");
     expect(branch).toBeVisible();
@@ -66,7 +67,6 @@ describe("shared Studio Open folder", () => {
       expect(element.closest(".ph-no-capture")).toBeInTheDocument();
     }
     expect(remote.listFolders).toHaveBeenCalledWith({ computerId: "ssh:ci", path: "" }, expect.any(AbortSignal));
-    expect(local.listFolders).not.toHaveBeenCalled();
     fireEvent.keyDown(listing(), { key: "ArrowDown" });
     expect(modal().getByRole("option", { selected: true })).toHaveTextContent("repo");
     expect(modal().getByText("~/repo").closest(".ph-no-capture")).toBeInTheDocument();
@@ -149,9 +149,8 @@ describe("shared Studio Open folder", () => {
     expect(pathField()).toHaveValue("~/old-folder");
     replace({ computers: localOnly, bindingFor: () => replacement });
     expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
-    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
     expect(replacement.listFolders).not.toHaveBeenCalled();
-    fireEvent.click(modal().getByRole("button", { name: "Browse This computer" }));
+    fireEvent.click(modal().getByRole("button", { name: "Browse again" }));
     expect(await modal().findByText("local-replacement")).toBeVisible();
     expect(pathField()).toHaveValue("~");
     expect(replacement.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }, expect.any(AbortSignal));
@@ -166,10 +165,7 @@ describe("shared Studio Open folder", () => {
     first.listFolders.mockResolvedValueOnce({ status: "error", code: "timeout" }).mockResolvedValueOnce({
       status: "ok", computerId: "ssh:ci", path: "", entries: [], truncated: true, nextCursor: "more",
     });
-    mount({ computers, bindingFor: (id) => id === "local" ? local : { ...remote, onChoose } });
-    fireEvent.click(modal().getByRole("button", { name: /^ci/ }));
-    expect(onChoose).not.toHaveBeenCalled();
-    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+    mount({ computers, bindingFor: (id) => id === "local" ? local : { ...remote, onChoose } }, { computerId: "ssh:ci" });
     expect(await modal().findByRole("alert")).toHaveTextContent(/timed out/);
     fireEvent.click(modal().getByRole("button", { name: "Retry" }));
     fireEvent.click(await modal().findByRole("button", { name: "More folders" }));
@@ -180,9 +176,8 @@ describe("shared Studio Open folder", () => {
 
     act(() => first.retire());
     expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
-    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
     expect(second.listFolders).not.toHaveBeenCalled();
-    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+    fireEvent.click(modal().getByRole("button", { name: "Browse again" }));
     expect(await modal().findByText("ci-second-choice")).toBeVisible();
     expect(onChoose).toHaveBeenCalledTimes(2);
     act(() => remote.retire());
@@ -229,9 +224,8 @@ describe("shared Studio Open folder", () => {
     expect(replacement.listFolders).not.toHaveBeenCalled();
     expect(onChoose).toHaveBeenCalledOnce();
 
-    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
     expect(next.listFolders).not.toHaveBeenCalled();
-    fireEvent.click(modal().getByRole("button", { name: "Browse This computer" }));
+    fireEvent.click(modal().getByRole("button", { name: "Browse again" }));
     expect(await modal().findByText("choice-new")).toBeVisible();
     expect(next.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }, expect.any(AbortSignal));
     expect(onChoose).toHaveBeenCalledTimes(2);
@@ -248,21 +242,20 @@ describe("shared Studio Open folder", () => {
     expect(remote.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "ssh:ci", path: "work" }, expect.any(AbortSignal));
   });
 
-  it("defaults to a late preferred computer until the user chooses another", () => {
+  // Hamed 2026-12-13: no computer step. A preferred computer still arriving is waited for (opening from its scope
+  // must never list another computer), then browsed as soon as it is listed.
+  it("waits for a preferred computer that arrives late and then browses it", async () => {
     const local = binding("local-main");
     const remote = binding("ci-release");
     const cloud = binding("main-hosted");
     const targets = computers.map((computer) => ({ ...computer, availability: "ready" as const }));
     const bindingFor = (id: string) => id === "local" ? local : id === "ssh:ci" ? remote : cloud;
     const { replace } = mount({ computers: targets.slice(0, 2), bindingFor }, { computerId: "computer:primary" });
-    expect(modal().getByRole("button", { name: /This computer/, pressed: true })).toBeVisible();
+    expect(modal().queryByRole("listbox", { name: "Folders" })).toBeNull();
+    expect(local.listFolders).not.toHaveBeenCalled();
     replace({ computers: targets, bindingFor });
-    expect(modal().getByRole("button", { name: /Main computer/, pressed: true })).toBeVisible();
-    fireEvent.click(modal().getByRole("button", { name: /^ci/ }));
-    replace({ computers: targets.slice(0, 2), bindingFor });
-    replace({ computers: targets, bindingFor });
-    expect(modal().getByRole("button", { name: /^ci/, pressed: true })).toBeVisible();
-    expect(modal().getByRole("button", { name: "Browse ci" })).toBeEnabled();
+    expect(await modal().findByText("main-hosted")).toBeVisible();
+    expect(local.listFolders).not.toHaveBeenCalled();
   });
 
   it("requires authorization for slash-only absolute input instead of listing home again", async () => {

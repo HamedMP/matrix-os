@@ -258,9 +258,8 @@ it("keeps the palette-opened SSH folder browser pinned until an explicit fresh s
   const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
   fireEvent.change(palette.getByRole("combobox"), { target: { value: "Open folder" } });
   fireEvent.click(palette.getByRole("option", { name: /Open folder/ }));
+  // No computer step (Hamed 2026-12-13): the selected SSH computer is browsed at once.
   const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
-  const browse = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
-  fireEvent.submit(browse.closest("form")!);
   fireEvent.click(await dialog.findByRole("button", { name: "Retry" }));
   expect(await dialog.findByText("ssh-release")).toBeVisible();
   const requests = () => ipc.invoke.mock.calls.filter(([method]) => method === "studio:list-folders").map(([, request]) => request);
@@ -272,15 +271,12 @@ it("keeps the palette-opened SSH folder browser pinned until an explicit fresh s
   // Main has a replacement while the mounted machine inventory still shows the old enrollment.
   mainBindingId = "b".repeat(43);
   fireEvent.click(dialog.getByRole("switch", { name: "Hidden folders" }));
-  const chooseAgain = await dialog.findByRole("button", { name: "Choose computer" });
+  const chooseAgain = await dialog.findByRole("button", { name: "Browse again" });
   expect(dialog.queryByText("replacement-release")).toBeNull();
   expect(requests()).toHaveLength(3);
   expect(ipc.invoke).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: `ssh:${machine.name}`, includeHidden: true, bindingId: "a".repeat(43) }));
   // The actual raw route changed. The displayed machine fields stay the same.
   fireEvent.click(chooseAgain);
-  const browseAgain = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
-  await waitFor(() => expect(browseAgain).toBeEnabled());
-  fireEvent.submit(browseAgain.closest("form")!);
   expect(await dialog.findByText("replacement-release")).toBeVisible();
   expect(ipc.invoke.mock.calls.filter(([method]) => method === "studio:ssh-folder-inventory")).toHaveLength(2);
   expect(ipc.invoke).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "b".repeat(43) }));
@@ -328,8 +324,6 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
   const projects = within(app.getByRole("region", { name: "Projects" }));
   fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
   const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
-  const browse = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
-  fireEvent.submit(browse.closest("form")!);
   fireEvent.click(await dialog.findByRole("option", { name: /repo/ }));
   const open = dialog.getByRole("button", { name: "Open as project" });
   expect(open).toBeEnabled();
