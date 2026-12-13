@@ -17,6 +17,7 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
 import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { DESKTOP_REQUEST_SESSION_HEADER } from "@desktop/shared/request-session";
 
 vi.hoisted(() => {
   vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "fixture");
@@ -229,9 +230,16 @@ it("retires an explicit visit on owner change while the real Studio binding read
   const binding = Promise.withResolvers<Response>();
   const requested = vi.fn();
   const baseUrl = "https://studio-owner.fixture.invalid";
-  const api = createApiClient({ baseUrl, getRuntimeSlot: () => "primary", fetchFn: async (url) => {
+  const runtime = { machineId: "fixture-machine", runtimeSlot: "primary" };
+  const api = createApiClient({ baseUrl, getRuntimeSlot: () => "primary", fetchFn: async (url, init) => {
     const path = new URL(url).pathname;
-    if (path === "/api/system/info") { requested(); return binding.promise; }
+    if (path === "/api/system/info") {
+      if (new Headers(init?.headers).has(DESKTOP_REQUEST_SESSION_HEADER)) {
+        requested();
+        return binding.promise;
+      }
+      return Response.json({ runtime });
+    }
     return Response.json({ projects: [], workspaces: [], apps: [], items: [] });
   } });
   useConnection.setState({ platformHost: baseUrl, api });
@@ -245,7 +253,7 @@ it("retires an explicit visit on owner change while the real Studio binding read
   await act(async () => {
     useConnection.setState({ userId: "replacement-owner", authGeneration: 8 });
     useConnection.setState({ userId: "fixture-owner", authGeneration: 7 });
-    binding.resolve(Response.json({ runtime: { machineId: "fixture-machine", runtimeSlot: "primary" } }));
+    binding.resolve(Response.json({ runtime }));
   });
   expect(screen.queryByTestId("studio-root")).toBeNull();
   expect(await screen.findByTestId("native-desktop-workspace")).toBeVisible();
