@@ -6,7 +6,7 @@ import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computer
 import { StudioSpaceItemSchema, studioSpaceItemKey, type StudioSpace, type StudioSpaceItem, type StudioSpaceMembership } from "@matrix-os/contracts/studio";
 import {
   createStudioSpacesController, openStudioSpacePage, projectStudioOwnerSpaces, useStudioSpaces,
-  type SidebarRow, type StudioScopeItemRow, type StudioSpacesController, type StudioSpacesSnapshot,
+  type SidebarRow, type StudioScopeItemRow, type StudioSidebarOwnerSpace, type StudioSpacesController, type StudioSpacesSnapshot,
 } from "@matrix-os/ui/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -46,7 +46,7 @@ function useWebSpaceMemberships(controller: OwnerSpacesController, snapshot: Stu
   }, [chatBinding, chatReady, conversations, rows]);
   const canReadCurrentChat = () => Boolean(session?.isCurrent() && chatBinding && !chatBinding.signal.aborted
     && chatBinding.gatewayUrl === getGatewayUrl() && currentChat?.());
-  const readMemberships = Boolean(session?.isCurrent() && sessionKey && chatBinding && snapshot.status === "ready" && snapshot.spaces.length && items.length);
+  const readMemberships = Boolean(sessionKey && canReadCurrentChat() && snapshot.status === "ready" && snapshot.spaces.length && items.length);
   const membershipRead = useQuery({
     queryKey: ["web-studio-space-memberships", sessionKey, chatBinding?.generation, chat?.authorityKey,
       snapshot.spaces.map(({ id, revision }) => [id, revision]), items.map(({ item }) => studioSpaceItemKey(item))],
@@ -62,11 +62,16 @@ function useWebSpaceMemberships(controller: OwnerSpacesController, snapshot: Stu
       return memberships;
     },
   });
+  const knownEmpty = chatReady && canReadCurrentChat() && conversations?.length === 0;
+  let status: NonNullable<StudioSidebarOwnerSpace["membersStatus"]> = "unavailable";
+  if (bindingState.status === "connecting" || (readMemberships && membershipRead.isPending)) status = "pending";
+  else if (knownEmpty || (readMemberships && membershipRead.isSuccess)) status = "ready";
   return {
     items,
-    memberships: membershipRead.data ?? [],
-    pending: readMemberships && membershipRead.isPending,
-    canOpen: (row: StudioScopeItemRow) => canReadCurrentChat() && items.some(({ row: itemRow }) => itemRow.key === row.key),
+    memberships: status === "ready" ? membershipRead.data ?? [] : [],
+    status,
+    retry: readMemberships && membershipRead.isError ? () => { if (canReadCurrentChat()) void membershipRead.refetch(); } : undefined,
+    isCurrent: canReadCurrentChat,
   };
 }
 
@@ -79,7 +84,10 @@ export function useWebStudioOwnerSpaces(source: WebStudioSpaceSession | undefine
   const port = useMemo(() => session ? createWebStudioSpacesPort(session) : null, [session]);
   const snapshot = useStudioSpaces(controller, sessionKey, port);
   const scopeMembers = useWebSpaceMemberships(controller, snapshot, source, rows, chat);
-  const spaces = projectStudioOwnerSpaces({ spaces: snapshot.spaces, items: scopeMembers.items, memberships: scopeMembers.memberships, itemKey: studioSpaceItemKey });
+  const spaces = projectStudioOwnerSpaces({ spaces: snapshot.spaces, items: scopeMembers.items, memberships: scopeMembers.memberships, itemKey: studioSpaceItemKey })
+    .map((space) => ({ ...space, membersStatus: scopeMembers.status }));
+  const canOpenRow = (row: StudioScopeItemRow, spaceId: string) => scopeMembers.isCurrent()
+    && spaces.some(({ id, membersStatus, rows }) => id === spaceId && membersStatus === "ready" && rows.some((item) => item.key === row.key));
   const selectedId = selection?.key === sessionKey && spaces.some(({ id }) => id === selection.id) ? selection.id : null;
   const onSelectSpace = (id: string | null) => { setSelection(id && sessionKey ? { key: sessionKey, id } : null); };
   const onOpenSpace = (id: string) => {
@@ -97,9 +105,10 @@ export function useWebStudioOwnerSpaces(source: WebStudioSpaceSession | undefine
     });
   };
   return {
-    status: scopeMembers.pending ? "loading" as const : snapshot.status,
+    status: snapshot.status,
     error: failure?.key === sessionKey ? failure.message : null,
     sidebar: sessionKey ? { spaces, selectedId, onSelectSpace, onOpenSpace, onPinSpace: snapshot.status === "ready" ? onPinSpace : undefined } : undefined,
-    canOpenRow: scopeMembers.canOpen,
+    canOpenRow,
+    retryMembers: scopeMembers.retry,
   };
 }
