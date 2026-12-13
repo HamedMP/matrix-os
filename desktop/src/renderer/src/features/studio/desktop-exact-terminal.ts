@@ -1,0 +1,39 @@
+import type { TerminalRef } from "@matrix-os/contracts";
+import type { StudioComputerId } from "@matrix-os/contracts/studio";
+import { useConnection } from "../../stores/connection";
+import { useShellSessions } from "../../stores/shell-sessions";
+import { useTabs, type StudioTerminalBirth } from "../../stores/tabs";
+import type { ExactPaneAttachment } from "../terminal/terminal-runtime";
+import { activateStudioTab } from "./studio-actions";
+import { captureStudioRuntime } from "./studio-terminal-launch";
+
+function exactCatalogEntry(authority: string, name: string, incarnation: string) {
+  const { sessions, catalogAuthority } = useShellSessions.getState();
+  return catalogAuthority === authority && sessions.some((session) => session.name === name
+    && session.incarnation === incarnation && session.status === "active");
+}
+
+export function desktopHostedAuthority({ status, api, userId, platformHost, runtimeSlot, authGeneration }: ReturnType<typeof useConnection.getState>) {
+  return status === "signed-in" && api && userId && platformHost && runtimeSlot
+    ? JSON.stringify([userId, platformHost, runtimeSlot, authGeneration]) : null;
+}
+
+export function openExactStudioTerminal({ title, computerId, ref, birth }: {
+  title: string; computerId: StudioComputerId; ref: TerminalRef; birth: StudioTerminalBirth;
+}): void {
+  const sessionName = `${ref.workspaceId}:${ref.tabId}`;
+  if (!bindExactStudioTerminal(computerId, sessionName, birth)?.current()) return;
+  const id = useTabs.getState().openTab({
+    kind: "terminal", title, sessionName, studioTerminalBirth: birth,
+    studioRef: { kind: "terminal", computerId, terminal: ref },
+  });
+  activateStudioTab(id);
+}
+
+export function bindExactStudioTerminal(computerId: string, name: string, birth: StudioTerminalBirth): ExactPaneAttachment | null {
+  const connection = useConnection.getState();
+  const binding = captureStudioRuntime(computerId);
+  if (!binding || !connection.runtimeSlot || !connection.platformHost || desktopHostedAuthority(connection) !== birth.authority) return null;
+  const current = () => binding.current() && exactCatalogEntry(birth.authority, name, birth.incarnation);
+  return { baseUrl: connection.platformHost, runtimeSlot: connection.runtimeSlot, expectedIncarnation: birth.incarnation, current };
+}
