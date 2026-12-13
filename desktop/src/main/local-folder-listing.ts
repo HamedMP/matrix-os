@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -7,21 +7,18 @@ import {
   type StudioFolderBrowserErrorCode, type StudioFolderEntry, type StudioListFoldersResult,
 } from "@matrix-os/contracts/studio";
 import { LOCAL_FOLDER_LISTING_INVOKE, NATIVE_FOLDER_LISTING_CHANNEL } from "../shared/local-folder-listing-ipc";
+import { scanDarwinLocalDirectory } from "./local-folder-darwin";
+import { fileIdentity, LocalFolderReadError, observeLocalDirectory, readLocalGitMetadata } from "./local-folder-files";
 import { captureLocalFolderRoot, localFolderExcluded, localFolderRelativePath, matchesLocalFolderExclusion } from "./local-folder-authority";
 
 const MAX_ACTIVE_LISTS = 4;
 const MAX_SCANNED_ENTRIES = 10_000;
-const MAX_GIT_METADATA = 2048;
 const LIST_TIMEOUT_MS = 5000;
 const channel = NATIVE_FOLDER_LISTING_CHANNEL;
 const contract = LOCAL_FOLDER_LISTING_INVOKE[channel];
 
-class ListingError extends Error {
-  constructor(readonly code: StudioFolderBrowserErrorCode) { super(code); }
-}
-
 function filesystemError(error: unknown): StudioFolderBrowserErrorCode {
-  if (error instanceof ListingError) return error.code;
+  if (error instanceof LocalFolderReadError) return error.code;
   switch ((error as NodeJS.ErrnoException | undefined)?.code) {
     case "ENOENT": return "not_found";
     case "ENOTDIR": return "not_directory";
@@ -32,56 +29,16 @@ function filesystemError(error: unknown): StudioFolderBrowserErrorCode {
   }
 }
 
-function fileIdentity(info: BigIntStats): string {
-  return `${info.dev}:${info.ino}:${info.birthtimeNs}:${info.ctimeNs}:${info.mtimeNs}`;
-}
-
-/** Use kernel file identities to retire reads and cursors after replacement or changes to the listing. */
-async function observeDirectory(root: string, path: string, signal: AbortSignal) {
-  let directory = root;
-  const identity: string[] = [];
-  for (const segment of ["", ...(path ? path.split("/") : [])]) {
-    signal.throwIfAborted();
-    directory = join(directory, segment);
-    const info = await lstat(directory, { bigint: true });
-    if (info.isSymbolicLink()) throw new ListingError("invalid_path");
-    if (!info.isDirectory()) throw new ListingError("not_directory");
-    identity.push(fileIdentity(info));
-  }
-  if (await realpath(directory) !== directory) throw new ListingError("invalid_path");
-  return { directory, path, identity: identity.join("/") };
-}
-
-async function readGitMetadata(root: string, parent: Awaited<ReturnType<typeof observeDirectory>>, name: string, signal: AbortSignal): Promise<string | null> {
-  const path = join(parent.directory, name);
-  const before = await lstat(path, { bigint: true });
-  if (!before.isFile() || before.size === 0n || before.size > BigInt(MAX_GIT_METADATA)) return null;
-  const identity = fileIdentity(before);
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat({ bigint: true });
-    // O_NOFOLLOW checks only HEAD itself. Bind the open handle to the file and to the verified parent chain before reading.
-    const currentParent = await observeDirectory(root, parent.path, signal);
-    if (!info.isFile() || fileIdentity(info) !== identity || currentParent.identity !== parent.identity) return null;
-    const buffer = Buffer.alloc(Number(info.size) + 1);
-    const { bytesRead } = await file.read(buffer);
-    const finalParent = await observeDirectory(root, parent.path, signal);
-    const finalFile = await lstat(path, { bigint: true });
-    return bytesRead === Number(info.size) && finalParent.identity === parent.identity && fileIdentity(finalFile) === identity
-      ? buffer.toString("utf8", 0, bytesRead).trimEnd() : null;
-  } finally { await file.close(); }
-}
-
 /** Read the checkout's HEAD only. A gitfile may name a worktree Git directory inside the same home. */
 async function repositoryMarker(root: string, path: string, exclusions: readonly string[], signal: AbortSignal): Promise<Pick<StudioFolderEntry, "isGitRepo" | "branch">> {
   try {
-    const checkout = await observeDirectory(root, path, signal);
+    const checkout = await observeLocalDirectory(root, path, signal);
     const marker = join(checkout.directory, ".git");
     const info = await lstat(marker);
     if (info.isSymbolicLink()) return { isGitRepo: false };
     let gitDirectory = marker;
     if (info.isFile()) {
-      const contents = await readGitMetadata(root, checkout, ".git", signal);
+      const contents = await readLocalGitMetadata(root, checkout, ".git", signal);
       const match = contents && /^gitdir: (.+)$/.exec(contents);
       if (!match) return { isGitRepo: false };
       gitDirectory = resolve(checkout.directory, match[1]!);
@@ -89,9 +46,9 @@ async function repositoryMarker(root: string, path: string, exclusions: readonly
     const withinHome = localFolderRelativePath(root, gitDirectory);
     // `.git` is reserved for browsing. For this read, only the bounded HEAD is used.
     if (!withinHome || matchesLocalFolderExclusion(withinHome, exclusions)) return { isGitRepo: false };
-    const git = await observeDirectory(root, withinHome, signal);
-    const head = await readGitMetadata(root, git, "HEAD", signal);
-    if ((await observeDirectory(root, path, signal)).identity !== checkout.identity) return { isGitRepo: false };
+    const git = await observeLocalDirectory(root, withinHome, signal);
+    const head = await readLocalGitMetadata(root, git, "HEAD", signal);
+    if ((await observeLocalDirectory(root, path, signal)).identity !== checkout.identity) return { isGitRepo: false };
     const branch = head && /^ref: refs\/heads\/([^\p{Cc}]{1,255})$/u.exec(head)?.[1];
     if (branch) return { isGitRepo: true, branch };
     return { isGitRepo: Boolean(head && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head)) };
@@ -105,18 +62,35 @@ async function repositoryMarker(root: string, path: string, exclusions: readonly
   }
 }
 
-async function scanDirectory(directory: string, path: string, includeHidden: boolean, exclusions: readonly string[], signal: AbortSignal) {
+async function scanDirectory(root: string, original: Awaited<ReturnType<typeof observeLocalDirectory>>, includeHidden: boolean,
+  exclusions: readonly string[], signal: AbortSignal) {
+  const directory = await open(original.directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const opened = await directory.stat({ bigint: true });
+    const named = await observeLocalDirectory(root, original.path, signal);
+    if (!opened.isDirectory() || fileIdentity(opened) !== original.file || named.identity !== original.identity) {
+      throw new LocalFolderReadError("target_changed");
+    }
+    const { entries, capped } = process.platform === "darwin"
+      ? await scanDarwinLocalDirectory(original.directory, opened, MAX_SCANNED_ENTRIES, signal)
+      : await scanFdDirectory(directory.fd, signal);
+    const visible = entries.filter(({ name }) => (includeHidden || !name.startsWith("."))
+      && StudioFolderEntryNameSchema.safeParse(name).success
+      && !localFolderExcluded(original.path ? `${original.path}/${name}` : name, exclusions));
+    visible.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+    return { entries: visible, capped };
+  } finally { await directory.close(); }
+}
+
+async function scanFdDirectory(fd: number, signal: AbortSignal) {
+  if (process.platform !== "linux") throw new LocalFolderReadError("unavailable");
   const entries: { name: string; isDir: boolean }[] = [];
   let scanned = 0;
-  for await (const entry of await opendir(directory)) {
+  for await (const entry of await opendir(`/proc/self/fd/${fd}`)) {
     signal.throwIfAborted();
     if (++scanned > MAX_SCANNED_ENTRIES) break;
-    const name = entry.name;
-    if ((!includeHidden && name.startsWith(".")) || (!entry.isDirectory() && !entry.isFile())
-      || !StudioFolderEntryNameSchema.safeParse(name).success || localFolderExcluded(path ? `${path}/${name}` : name, exclusions)) continue;
-    entries.push({ name, isDir: entry.isDirectory() });
+    if (entry.isDirectory() || entry.isFile()) entries.push({ name: entry.name, isDir: entry.isDirectory() });
   }
-  entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
   return { entries, capped: scanned > MAX_SCANNED_ENTRIES };
 }
 
@@ -154,24 +128,24 @@ export function registerLocalFolderListingIpc(ipc: {
     const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
     const assertSender = () => {
       signal.throwIfAborted();
-      if (!options.isMainWindowSender(event)) throw new ListingError("target_changed");
+      if (!options.isMainWindowSender(event)) throw new LocalFolderReadError("target_changed");
     };
 
     async function read(): Promise<StudioListFoldersResult> {
       const profile = await options.profileId();
       assertSender();
       const { root, exclusions } = await captureLocalFolderRoot(options.home, options.protectedPaths ?? []);
-      if (localFolderExcluded(path, exclusions)) throw new ListingError("forbidden");
-      const original = await observeDirectory(root, path, signal);
+      if (localFolderExcluded(path, exclusions)) throw new LocalFolderReadError("forbidden");
+      const original = await observeLocalDirectory(root, path, signal);
       const cursorFor = (offset: number) => {
         const tag = createHmac("sha256", secret).update(JSON.stringify([profile, root, computerId, path, includeHidden, original.identity, offset])).digest("base64url");
         return `${offset}.${tag}`;
       };
       const offset = cursor ? Number(cursor.split(".", 1)[0]) : 0;
       if (cursor && (!Number.isSafeInteger(offset) || offset < 1 || offset > MAX_SCANNED_ENTRIES || cursor !== cursorFor(offset))) {
-        throw new ListingError("invalid_cursor");
+        throw new LocalFolderReadError("invalid_cursor");
       }
-      const { entries, capped } = await scanDirectory(original.directory, path, includeHidden, exclusions, signal);
+      const { entries, capped } = await scanDirectory(root, original, includeHidden, exclusions, signal);
       const end = offset + STUDIO_FOLDER_LIST_MAX_ENTRIES;
       const page: StudioFolderEntry[] = [];
       for (const entry of entries.slice(offset, end)) {
@@ -179,9 +153,9 @@ export function registerLocalFolderListingIpc(ipc: {
         const marker = entry.isDir ? await repositoryMarker(root, path ? `${path}/${entry.name}` : entry.name, exclusions, signal) : { isGitRepo: false };
         page.push({ ...entry, ...marker });
       }
-      const current = await observeDirectory(root, path, signal);
+      const current = await observeLocalDirectory(root, path, signal);
       if (current.identity !== original.identity || await realpath(options.home) !== root || await options.profileId() !== profile) {
-        throw new ListingError("target_changed");
+        throw new LocalFolderReadError("target_changed");
       }
       assertSender();
       return contract.response.parse({

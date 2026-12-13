@@ -1,75 +1,85 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { StudioCheckoutGitSchema, type StudioCheckoutGit } from "@matrix-os/contracts/studio";
+import { lstat } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
+import { StudioProjectCheckoutError, type StudioCheckoutGit } from "@matrix-os/contracts/studio";
+import { localFolderRelativePath, matchesLocalFolderExclusion } from "../local-folder-authority";
+import { fileIdentity, observeLocalDirectory, readLocalGitMetadata } from "../local-folder-files";
 
-const exec = promisify(execFile);
-const unavailable: StudioCheckoutGit = { branch: null, ahead: null, behind: null, status: "unavailable" };
-const notGit: StudioCheckoutGit = { ...unavailable, status: "not_git" };
+const controls = /\p{Cc}/u;
+const notGit: StudioCheckoutGit = { branch: null, ahead: null, behind: null, status: "not_git" };
 
-function isOutsideRepository(error: unknown): boolean {
-  return error instanceof Error && "stderr" in error && typeof error.stderr === "string"
-    && error.stderr.startsWith("fatal: not a git repository");
-}
-
-function gitEnvironment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  // Inherited Git overrides can redirect the probe to a different index or checkout.
-  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
-  Object.assign(env, { LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" });
-  return env;
-}
-
-export async function readNativeCheckoutProvenance(directory: string, signal?: AbortSignal) {
-  try {
-    const { stdout } = await exec("git", [
-      "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--show-toplevel",
-    ], {
-      cwd: directory, timeout: 5000, maxBuffer: 8 * 1024, encoding: "utf8", signal, env: gitEnvironment(),
-    });
-    const [gitDirectory, commonDirectory, worktreeRoot, ...extra] = stdout.trimEnd().split("\n");
-    if (!gitDirectory || !commonDirectory || !worktreeRoot || extra.length > 0) return { status: "unavailable" as const };
-    return { status: "git" as const, gitDirectory, commonDirectory, worktreeRoot };
-  } catch (error: unknown) {
-    signal?.throwIfAborted();
-    return { status: isOutsideRepository(error) ? "not_git" as const : "unavailable" as const };
+async function markerAt(path: string) {
+  try { return await lstat(path, { bigint: true }); }
+  catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null;
+    throw error;
   }
 }
 
-/** Read the checkout selected by the host. The caller must verify its canonical directory and computer first. */
-export async function readNativeCheckoutGit(directory: string, signal?: AbortSignal): Promise<StudioCheckoutGit> {
-  let stdout: string;
-  try {
-    ({ stdout } = await exec("git", [
-      "--no-optional-locks", "-c", "core.fsmonitor=false",
-      "status", "--porcelain=v2", "--branch", "-z", "--ignore-submodules=all",
-    ], { cwd: directory, timeout: 5000, maxBuffer: 1024 * 1024, encoding: "utf8", signal, env: gitEnvironment() }));
-  } catch (error: unknown) {
-    signal?.throwIfAborted();
-    return isOutsideRepository(error) ? notGit : unavailable;
-  }
+function branchFromHead(head: string | null) {
+  const branch = head?.startsWith("ref: refs/heads/") ? head.slice("ref: refs/heads/".length) : null;
+  if (!branch || branch.length > 255 || controls.test(branch) || /[ ~^:?*\[\\]|\.\.|@\{/.test(branch)
+    || branch.startsWith("-") || branch.endsWith(".")) return null;
+  return branch.split("/").every((part) => part && !part.startsWith(".") && !part.endsWith(".lock")) ? branch : null;
+}
 
-  let branch: string | null = null;
-  let ahead: number | null = null;
-  let behind: number | null = null;
-  let dirty = false;
-  // Porcelain v2 puts all branch headers before the first path record, including with -z.
-  for (const record of stdout.split("\0")) {
-    if (!record) continue;
-    if (!record.startsWith("# ")) {
-      dirty = true;
-      break;
+/** Git metadata may name a linked worktree. Follow only bounded pointers within the verified installation home. */
+export async function readNativeCheckoutMetadata(root: string, directory: string, exclusions: readonly string[], signal: AbortSignal) {
+  function allowedPath(path: string) {
+    const result = localFolderRelativePath(root, path);
+    if (result === null || matchesLocalFolderExclusion(result, exclusions)) throw new StudioProjectCheckoutError("forbidden");
+    return result;
+  }
+  function pointer(from: string, value: string | null) {
+    if (!value || controls.test(value)) throw new StudioProjectCheckoutError("invalid_destination");
+    const path = resolve(from, value);
+    if (value !== path && value !== relative(from, path)) throw new StudioProjectCheckoutError("invalid_destination");
+    allowedPath(path);
+    return path;
+  }
+  const observe = (path: string) => observeLocalDirectory(root, allowedPath(path), signal);
+  let worktree = directory;
+  let marker = await markerAt(join(worktree, ".git"));
+  while (!marker && worktree !== root) {
+    signal.throwIfAborted();
+    worktree = dirname(worktree);
+    marker = await markerAt(join(worktree, ".git"));
+  }
+  if (!marker) return { kind: "not_git" as const, git: notGit };
+  if (!marker.isDirectory() && !marker.isFile()) throw new StudioProjectCheckoutError("invalid_destination");
+
+  const tree = await observe(worktree);
+  const markerPath = join(worktree, ".git");
+  const locator = marker.isFile() ? await readLocalGitMetadata(root, tree, ".git", signal) : null;
+  const gitDirPath = marker.isDirectory() ? markerPath
+    : pointer(worktree, locator?.startsWith("gitdir: ") ? locator.slice(8) : null);
+  const gitDir = await observe(gitDirPath);
+  const commonMarker = await markerAt(join(gitDirPath, "commondir"));
+  let common = gitDir;
+  let commonPointer: string | null = null;
+  let backlink: string | null = null;
+  if (commonMarker) {
+    if (marker.isDirectory() || !commonMarker.isFile()) throw new StudioProjectCheckoutError("invalid_destination");
+    commonPointer = await readLocalGitMetadata(root, gitDir, "commondir", signal);
+    backlink = await readLocalGitMetadata(root, gitDir, "gitdir", signal);
+    const commonPath = pointer(gitDirPath, commonPointer);
+    const back = pointer(gitDirPath, backlink);
+    if (dirname(gitDirPath) !== join(commonPath, "worktrees") || back !== markerPath) {
+      throw new StudioProjectCheckoutError("invalid_destination");
     }
-    if (record.startsWith("# branch.head ")) {
-      const head = record.slice("# branch.head ".length);
-      if (head !== "(detached)" && head !== "(unknown)") branch = head;
-    } else if (record.startsWith("# branch.ab ")) {
-      const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(record);
-      if (match) {
-        ahead = Number(match[1]);
-        behind = Number(match[2]);
-      }
-    }
+    common = await observe(commonPath);
   }
-  const result = StudioCheckoutGitSchema.safeParse({ branch, ahead, behind, status: dirty ? "dirty" : "clean" });
-  return result.success ? result.data : unavailable;
+  await observe(join(common.directory, "objects"));
+  const branch = branchFromHead(await readLocalGitMetadata(root, gitDir, "HEAD", signal));
+  if (commonMarker && (await readLocalGitMetadata(root, gitDir, "commondir", signal) !== commonPointer
+    || await readLocalGitMetadata(root, gitDir, "gitdir", signal) !== backlink)) throw new StudioProjectCheckoutError("wrong_target");
+  if (!commonMarker && await markerAt(join(gitDirPath, "commondir"))) throw new StudioProjectCheckoutError("wrong_target");
+  const currentMarker = await markerAt(markerPath);
+  if (!currentMarker || fileIdentity(currentMarker) !== fileIdentity(marker)
+    || (await observe(worktree)).lineage !== tree.lineage
+    || (await observe(gitDir.directory)).identity !== gitDir.identity
+    || (await observe(common.directory)).lineage !== common.lineage) {
+    throw new StudioProjectCheckoutError("wrong_target");
+  }
+  return { kind: "git" as const, proof: [tree, gitDir, common], marker: marker.isFile() ? fileIdentity(marker) : null,
+    common, worktree, git: { branch, ahead: null, behind: null, status: "unavailable" } satisfies StudioCheckoutGit };
 }

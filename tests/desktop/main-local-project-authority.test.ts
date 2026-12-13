@@ -1,7 +1,8 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { INVOKE_CHANNELS } from "@desktop/shared/ipc-contract";
 import { windowMayInvoke } from "@desktop/shared/terminal-window";
 
+import { promisify } from "node:util";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +12,18 @@ import { registerStudioDeviceIdentityIpc } from "@desktop/main/ipc/studio-device
 import { createLocalStore } from "@desktop/main/persistence/local-store";
 import { registerLocalStudioProjectIpc } from "@desktop/main/project-checkouts/register";
 import type { StudioResolvedProjectCheckout } from "@matrix-os/contracts/studio";
+
+const subprocess = vi.hoisted(() => ({ run: vi.fn() }));
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const run = promisify(actual.execFile);
+  const mock = vi.fn(actual.execFile);
+  Object.defineProperty(mock, promisify.custom, { value: (...args: Parameters<typeof run>) => {
+    subprocess.run(args[0]);
+    return run(...args);
+  } });
+  return { ...actual, execFile: mock };
+});
 
 const channels = ["studio:device-id", "studio:list-folders", "studio:project-checkout-list", "studio:project-checkout-read",
   "studio:project-checkout-resolve", "studio:project-checkout-opened"];
@@ -174,5 +187,40 @@ it("rechecks the physical checkout after a deferred profile check and before rec
     } finally { hold.resume(); }
     await expect(pending).resolves.toEqual({ status: "error", code: "wrong_target" });
     await expect(projects()).resolves.toEqual({ status: "ok", result: { projects: [] } });
+  });
+});
+
+it("reads the verified Git branch without starting a subprocess or following protected Git metadata", async () => {
+  await withInstallation(async ({ home, repo, resolve, invoke }) => {
+    subprocess.run.mockClear();
+    const checkout = await resolve("chosen-checkout");
+    expect(subprocess.run).not.toHaveBeenCalled();
+    await expect(invoke("studio:project-checkout-read", { projectId: checkout.projectId })).resolves.toMatchObject({ status: "ok",
+      result: { checkouts: [{ git: { branch: "verified-main", status: "unavailable", ahead: null, behind: null } }] } });
+    const protectedRepository = join(home, ".ssh", "internal");
+    execFileSync("git", ["clone", "--quiet", "--no-hardlinks", repo, protectedRepository], { timeout: 5000 });
+    await mkdir(join(home, "unverified"));
+    await writeFile(join(home, "unverified", ".git"), `gitdir: ${join(protectedRepository, ".git")}\n`);
+    await expect(invoke("studio:project-checkout-resolve", { computerId: "local", path: "unverified" }))
+      .resolves.toEqual({ status: "error", code: "forbidden" });
+    expect(subprocess.run).not.toHaveBeenCalled();
+  });
+});
+
+it("joins a verified linked worktree to its original Local Project without launching Git on readback", async () => {
+  await withInstallation(async ({ home, repo, resolve, invoke }) => {
+    execFileSync("git", ["worktree", "add", "-qb", "second-checkout", join(home, "linked-worktree")], { cwd: repo, timeout: 5000 });
+    subprocess.run.mockClear();
+    const original = await resolve("chosen-checkout");
+    const linked = await resolve("linked-worktree");
+    expect(linked.projectId).toBe(original.projectId);
+    expect(linked.checkoutId).not.toBe(original.checkoutId);
+    await expect(invoke("studio:project-checkout-read", { projectId: original.projectId })).resolves.toMatchObject({ status: "ok",
+      result: { checkouts: [
+        { checkoutId: original.checkoutId, git: { status: "unavailable", branch: "verified-main" } },
+        { checkoutId: linked.checkoutId, git: { status: "unavailable", branch: "second-checkout" } },
+      ] },
+    });
+    expect(subprocess.run).not.toHaveBeenCalled();
   });
 });
