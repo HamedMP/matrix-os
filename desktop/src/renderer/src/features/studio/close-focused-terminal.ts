@@ -112,19 +112,31 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, inte
   const focused = intent === "focused"
     ? bindFocusedNativeTerminalEnd(name, pane?.nativeEnd) ?? bindHostedTerminalEnd(name, binding, true)
     : null;
-  const end = intent === "focused" ? focused?.end : bindGuardedTerminalEnd(name, binding);
+  // Without a foreground proof (hosted runtimes don't report it yet) ⌘W on the last pane falls back to the
+  // same guarded End as ⌘⌥W, which still asks first whenever the session says a program is running.
+  const guarded = intent === "focused" && focused ? null : bindGuardedTerminalEnd(name, binding);
+  const end = focused?.end ?? guarded;
   if (!end || !currentTarget()) { toast.error("Couldn't end this terminal."); return; }
   const closeOtherViews = captureStudioTerminalViews(name, (id) => useTabs.getState().closeTab(id), tab.id);
   const closeEndedViews = () => { closeView(); closeOtherViews(); };
   const session = useShellSessions.getState().sessions.find((item) => item.name === name);
+  const title = session?.subtitle || pane?.title || tab.title;
+  const confirm = (program: string, confirmedEnd: () => Promise<boolean | undefined>) => useEndTerminalRequest.getState().request({
+    tabId: tab.id, sessionName: name, program, title,
+    shortcut: { currentTarget, closeView: closeEndedViews, end: async () => (await confirmedEnd()) === true },
+  });
   const program = focused?.foreground ? resolveTerminalAgentStatus({ foreground: focused.foreground }, { nowMs: Date.now() }).program?.name
     : terminalEndProgram(pane, session);
   if (!program) {
-    void end().then((ended) => { if (ended) closeEndedViews(); else if (ended === false) toast.error("Couldn't end this terminal."); });
+    void end().then((ended) => {
+      if (ended) { closeEndedViews(); return; }
+      if (ended !== false) return;
+      // A focused End is refused when a program the user never confirmed is running. Ask, then end it unproven.
+      const unproven = focused ? bindGuardedTerminalEnd(name, binding) : null;
+      if (unproven && currentTarget()) confirm("A program", unproven);
+      else toast.error("Couldn't end this terminal.");
+    });
     return;
   }
-  useEndTerminalRequest.getState().request({
-    tabId: tab.id, sessionName: name, program, title: session?.subtitle || pane?.title || tab.title,
-    shortcut: { currentTarget, closeView: closeEndedViews, end: async () => (await end()) === true },
-  });
+  confirm(program, end);
 }

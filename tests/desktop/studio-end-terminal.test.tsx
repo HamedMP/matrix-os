@@ -14,6 +14,14 @@ import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/feat
 import { requestTerminalPaneClose } from "@desktop/renderer/src/features/studio/close-focused-terminal";
 import { EndTerminalConfirm, useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 
+const operator = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@desktop/renderer/src/lib/operator", async (load) => ({ ...(await load<object>()), invoke: operator.invoke }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", async (load) => {
+  const actual = await load<typeof import("sonner")>();
+  return { ...actual, toast: Object.assign(actual.toast, { error: toastError }) };
+});
+
 const workspaceId = `tws_${"1".repeat(32)}`;
 const terminal = (digit: string) => `tt_${digit.repeat(32)}`;
 const origin = `${workspaceId}:${terminal("2")}`;
@@ -28,6 +36,8 @@ beforeEach(() => {
   useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary" });
   useTabs.setState({ tabs: [], activeTabId: null });
   endRequest.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+  operator.invoke.mockReset();
+  toastError.mockReset();
 });
 afterEach(() => { cleanup(); useStudioTabsView.getState().setMounted(false); });
 
@@ -37,9 +47,9 @@ function openTerminal(session: Record<string, unknown>) {
   return useTabs.getState().activeTabId!;
 }
 
-function requestEnd(id: string) {
+function requestEnd(id: string, intent: "end" | "focused" = "end") {
   const tab = useTabs.getState().tabs.find((item) => item.id === id)!;
-  requestTerminalPaneClose(tab, () => useTabs.getState().closeTab(id), "end", undefined, undefined, {
+  requestTerminalPaneClose(tab, () => useTabs.getState().closeTab(id), intent, undefined, undefined, {
     kind: "hosted", computerId: "computer:primary", generation: 1, signal: new AbortController().signal,
     target: { ownerId: "owner", machineId: "machine", runtimeSlot: "primary" }, request: endRequest,
   });
@@ -115,5 +125,43 @@ describe("Studio terminal pane lifecycle", () => {
     act(() => { runStudioShortcut("tabs.close"); });
     expect(useEndTerminalRequest.getState().pending).toBeNull();
     expect(useTabs.getState().tabs.length).toBe(before - 1);
+  });
+  // Hamed 2026-12-13: ⌘W on a terminal's only pane said "Couldn't end this terminal." Hosted runtimes
+  // don't report the foreground program yet, so the focused End had no proof and gave up at once.
+  describe("⌘W on the only pane", () => {
+    it("ends a hosted idle shell whose foreground isn't reported, without an error", async () => {
+      const tabId = openTerminal({ visualStatus: "idle" });
+      await act(async () => { requestEnd(tabId, "focused"); });
+      expect(toastError).not.toHaveBeenCalled();
+      expect(endRequest).toHaveBeenCalledWith(endPath(origin), expect.objectContaining({ method: "DELETE" }));
+      expect(useTabs.getState().tabs.some((tab) => tab.id === tabId)).toBe(false);
+    });
+
+    it("asks before ending a hosted terminal whose agent is working, then ends it on End", async () => {
+      const tabId = openTerminal({ agent: "codex", agentVisualStatus: "running" });
+      render(<EndTerminalConfirm tabId={tabId} />);
+      act(() => requestEnd(tabId, "focused"));
+      expect(toastError).not.toHaveBeenCalled();
+      expect(endRequest).not.toHaveBeenCalled();
+      expect(screen.getByRole("alertdialog")).toHaveTextContent("codex is still running.");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "End" })); });
+      expect(endRequest).toHaveBeenCalledWith(endPath(origin), expect.objectContaining({ method: "DELETE" }));
+      expect(useTabs.getState().tabs.some((tab) => tab.id === tabId)).toBe(false);
+    });
+
+    it("asks instead of failing when a local terminal refuses because an unconfirmed program runs", async () => {
+      useShellSessions.setState({ sessions: [] });
+      useTabs.getState().openTab({ kind: "terminal", title: "orchestrator", sessionName: "local:t9" });
+      const tabId = useTabs.getState().activeTabId!;
+      operator.invoke.mockImplementation(async (_channel: string, args: { expected?: unknown }) => ({ ok: args.expected === undefined }));
+      render(<EndTerminalConfirm tabId={tabId} />);
+      await act(async () => { requestEnd(tabId, "focused"); });
+      expect(toastError).not.toHaveBeenCalled();
+      expect(useTabs.getState().tabs.some((tab) => tab.id === tabId)).toBe(true);
+      expect(screen.getByRole("alertdialog")).toHaveTextContent(/still running/);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "End" })); });
+      expect(operator.invoke).toHaveBeenLastCalledWith("local-terminal:kill", { id: "t9" });
+      expect(useTabs.getState().tabs.some((tab) => tab.id === tabId)).toBe(false);
+    });
   });
 });
