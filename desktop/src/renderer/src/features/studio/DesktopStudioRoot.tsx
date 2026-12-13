@@ -1003,7 +1003,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   return (
     <div className="st-studio-root" data-testid="studio-root">
-      <StudioLibrary account={growthUser} projectRename={({scope}) => {
+      <StudioLibrary onSearchStudio={() => setPaletteOpen(true)} account={growthUser} projectRename={({scope}) => {
           if (!api || scope.kind !== "project" || scope.computerId !== computerId) return;
           const project = data.projects.find(p => (p.slug === scope.id || p.id === scope.id) && !p.archivedAt);
           if (!project) return;
@@ -1143,7 +1143,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )} />} onOpenPalette={() => setPaletteOpen(true)} />}
       />
-      </StudioLibrary>
       <StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
@@ -1159,6 +1158,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           askMatrix: newChat,
         }}
       />
+      </StudioLibrary>
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}

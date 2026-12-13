@@ -14,6 +14,7 @@ export const views = ["All sessions", "Agents", "Terminals", "Chats"] as const;
 export type LibraryPage = (typeof directories)[number] | (typeof views)[number];
 export interface LibraryProps {
   children: ReactNode;
+  onSearchStudio?(): void;
   account?: string | null;
   projectRename?(row: StudioSidebarV1ScopeRow): import("./PlaceTitle.js").RenamePlace | undefined;
   folder?: { controller: StudioFolderBrowserController; host: StudioFolderBrowserHost };

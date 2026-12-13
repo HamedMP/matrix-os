@@ -871,7 +871,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
-      <StudioLibrary browser account={spaceOwnerId} projectRename={({scope}) =>
+      <StudioLibrary onSearchStudio={() => setPaletteOpen(true)} browser account={spaceOwnerId} projectRename={({scope}) =>
           scope.kind === "project" && scope.computerId === COMPUTER_ID ? terminals.renameProject?.(scope.id) : undefined}
         model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
         tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
@@ -1017,7 +1017,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         ) : undefined}
         statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => { if (!folderBrowserOpen) setPaletteOpen(true); }} />}
       />
-      </StudioLibrary>
       <StudioPalette
         open={paletteOpen && !folderBrowserOpen}
         onOpenChange={setPaletteOpen}
@@ -1033,6 +1032,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         computerLabel={COMPUTER_LABEL}
         fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
       />
+      </StudioLibrary>
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

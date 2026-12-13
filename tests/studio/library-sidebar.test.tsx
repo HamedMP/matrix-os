@@ -3,7 +3,8 @@ import { StudioComputerPage } from "../../packages/ui/src/studio/shell/StudioCom
 import { StudioSpacePage } from "../../packages/ui/src/studio/shell/StudioSpacePage";
 import { buildComputerPageModel, buildSpacePageModel } from "../../packages/ui/src/studio/model/scope-pages";
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { StudioPalette } from "../../packages/ui/src/studio/shell/StudioPalette";
+import { waitFor, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
 import {
@@ -26,7 +27,15 @@ const computer = {
   projects: ["Studio", "Docs", "Mobile", "Website"].map((name) => ({ id: name.toLowerCase(), name })),
   terminals: [{ id: "dev", title: "Dev server", status: "working" }],
 } as const;
-function Host({ children = null as React.ReactNode, retry = vi.fn(), open = vi.fn(), rename = vi.fn(), canOpen = true }) {
+function Host({
+  account = "",
+  onSearchStudio = () => {},
+  children = null as React.ReactNode,
+  retry = vi.fn(),
+  open = vi.fn(),
+  rename = vi.fn(),
+  canOpen = true,
+}) {
   const [selection, select] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
   const [search, setSearch] = useState("");
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, selection);
@@ -34,6 +43,8 @@ function Host({ children = null as React.ReactNode, retry = vi.fn(), open = vi.f
   return (
     <StudioLibrary
       {...scope}
+      account={account}
+      onSearchStudio={onSearchStudio}
       projectRename={() => rename}
       spacesState="unavailable"
       retrySpaces={retry}
@@ -161,4 +172,25 @@ it("switches between a Space's sessions and settings without opening a new place
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
   expect(screen.queryByText("Pinned")).toBeNull();
   expect(screen.getByText("Dev server")).toBeTruthy();
+});
+
+it("opens scoped Library search from the sidebar and jumps straight to matching projects", async () => {
+  function SearchHost() {
+    const [opened, setOpen] = useState(false);
+    return (
+      <Host onSearchStudio={() => setOpen(true)} canOpen={false}>
+        <StudioPalette open={opened} onOpenChange={setOpen} recent={[]} actions={[]} computerLabel="Laptop" />
+      </Host>
+    );
+  }
+  render(<SearchHost />);
+  fireEvent.click(screen.getByPlaceholderText("Search Studio"));
+  const dialog = await screen.findByRole("dialog", { name: "Command palette" });
+  expect(document.querySelector(".st-palette-scrim")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Projects" }));
+  const input = within(dialog).getByRole("combobox");
+  fireEvent.change(input, { target: { value: "Docs" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByRole("tab", { name: "Docs" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

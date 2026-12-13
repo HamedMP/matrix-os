@@ -24,12 +24,19 @@ export function LibraryPicker({ lib }: { lib: LibraryState }) {
     if (list.current) list.current.scrollTop = 0;
   }
   const add = lib.create?.[directory];
-  const rows = lib.scopes[directory].filter((row) => row.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const choices: LibraryState["scopes"]["Computers"] =
+    directory === "Computers"
+      ? [{ key: "all", scope: { kind: "all", id: "all" } as const, label: "All computers" }, ...lib.scopes.Computers]
+      : lib.scopes[directory];
+  const rows = choices.filter((row) => row.label.toLowerCase().includes(query.trim().toLowerCase()));
   function choose(index: number) {
     const row = rows[index];
     if (!row) return;
     setOpen(false);
-    lib.choose(row);
+    if (row.scope.kind === "all") {
+      lib.onSelect(row.scope);
+      lib.show("All sessions");
+    } else lib.choose(row);
   }
   return (
     <Popover.Root
@@ -132,7 +139,9 @@ export function LibraryPicker({ lib }: { lib: LibraryState }) {
                 <small>{row.unavailable ? "Unavailable" : (row.computer?.meta ?? row.count)}</small>
               </button>
             ))}
-            {!rows.length && (directory !== "Spaces" || lib.spacesState === "ready") && <p>{query ? "No matches" : "No " + directory.toLowerCase() + " yet"}</p>}
+            {!rows.length && (directory !== "Spaces" || lib.spacesState === "ready") && (
+              <p>{query ? "No matches" : "No " + directory.toLowerCase() + " yet"}</p>
+            )}
           </div>
         </Popover.Content>
       </Popover.Portal>

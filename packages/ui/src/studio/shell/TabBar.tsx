@@ -219,7 +219,7 @@ export function TabBar(props: TabBarProps) {
         ))}
       </div>
       {lib && !vertical && lib.folder?.controller.request ? <button type="button" aria-label="Close Open folder" className="st-library-page-tab" onClick={()=>lib.show(null)}>Open folder<X aria-hidden/></button> : lib && !vertical && lib.page ? <button className="st-library-page-tab" onClick={()=>lib.show(null)} title="Return to tabs">{lib.page==="All sessions"?"Sessions":lib.page}</button>:null}
-      {lib && !vertical && !lib.collapsed && !lib.appsVisible ? <LibraryPicker lib={lib} /> : newMenu && newMenu.length > 0
+      {lib && !vertical && !lib.appsVisible ? <LibraryPicker lib={lib} /> : newMenu && newMenu.length > 0
         ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" data-testid="studio-new-menu" />} />
         : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />

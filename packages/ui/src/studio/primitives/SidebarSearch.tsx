@@ -4,6 +4,7 @@ import { Kbd } from "./Kbd.js";
 import { studioShortcut } from "../model/shortcuts.js";
 
 export interface SidebarSearchProps {
+  onClick?(): void;
   ariaLabel?: string;
   value: string;
   onChange: (value: string) => void;
@@ -14,13 +15,14 @@ export interface SidebarSearchProps {
 }
 
 /** Figma Sidebar search `3030:179` (default, focus). */
-export function SidebarSearch({ ariaLabel, value, onChange, placeholder = "Search", shortcut = studioShortcut("studio.palette"), onKeyDown, inputRef }: SidebarSearchProps) {
+export function SidebarSearch({ onClick, ariaLabel, value, onChange, placeholder = "Search", shortcut = studioShortcut("studio.palette"), onKeyDown, inputRef }: SidebarSearchProps) {
   const Icon = STUDIO_KIND_ICONS.search;
   return (
     <label className="st-sidebar-search">
       <Icon aria-hidden strokeWidth={1.75} />
       <input
         ref={inputRef}
+        onClick={onClick}
         type="search"
         value={value}
         placeholder={placeholder}

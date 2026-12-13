@@ -303,7 +303,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
   const paneSplit=preview ?? (showTabs && !browsing && split===STUDIO_PANE_SPLIT.default ? 0.69 : split);
   return (
     <div className="st-sidebar st-sidebar-v1 ph-no-capture" data-library={library ? "" : undefined} onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
-      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} placeholder={library ? "Search Studio" : "Search"} ariaLabel="Search" />
+      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} onClick={library?.onSearchStudio} placeholder={library ? "Search Studio" : "Search"} ariaLabel="Search" />
       {library?<div className="st-library-index">
         <button type="button" data-studio-nav="" className="st-row st-library-all" aria-pressed={!!library.page && views.some(page=>page===library.page)} onClick={()=>{setBrowsing(false);library.show("All sessions");}}>
           <LayoutList aria-hidden/>All sessions<span className="st-v1-scope-spacer"/><span className="st-row-meta" aria-hidden>{allCount}</span>
