@@ -53,15 +53,15 @@ const etag = '"' + "0".repeat(64) + '"';
 let query: QueryClient;
 let fileCalls: { path: string; method: string; body: BodyInit | null | undefined; match: string | null }[];
 
-function Host({ chat }: { chat?: ChatState }) {
+function Host({ chat, launchAppPath }: { chat?: ChatState; launchAppPath: string }) {
   const userId = clerk.user.id;
   const sessionId = clerk.session.id;
   useWebEditorAuthority({ userId, sessionId, nativeCollaborationActorId: null, localAuthBypass: false });
-  return <WebViewHost computerOwnerId={userId} computerGatewayUrl={getGatewayUrl()} sessionId={sessionId} chat={chat} />;
+  return <WebViewHost computerOwnerId={userId} computerGatewayUrl={getGatewayUrl()} sessionId={sessionId} chat={chat} launchAppPath={launchAppPath} />;
 }
 
-function start(chat?: ChatState) {
-  return render(<QueryClientProvider client={query}><Host chat={chat} /></QueryClientProvider>);
+function start(launchAppPath: string, chat?: ChatState) {
+  return render(<QueryClientProvider client={query}><Host launchAppPath={launchAppPath} chat={chat} /></QueryClientProvider>);
 }
 
 function enterStudio() {
@@ -110,7 +110,7 @@ describe("Area 1 Web Studio runtime and Editor", () => {
     const windows = useWindowManager.getState();
     windows.openWindow("Editor", "__editor__", 70);
     const id = useWindowManager.getState().focusedWindowId!;
-    start();
+    start("__editor__");
     fireEvent.click(await screen.findByRole("treeitem", { name: file }));
     const textbox = await screen.findByRole("textbox", { name: "Edit " + file });
     const view = EditorView.findFromDOM(textbox.closest<HTMLElement>(".cm-editor")!);
@@ -143,7 +143,7 @@ describe("Area 1 Web Studio runtime and Editor", () => {
     useWindowManager.getState().openWindow("Artifact", "apps/artifact/index.html", 60);
     const id = useWindowManager.getState().focusedWindowId!;
     const chat = { connected: false, conversations: [] } as unknown as ChatState;
-    start(chat);
+    start("apps/artifact/index.html", chat);
     const studio = within(await enterStudio());
     const choices = within(studio.getByRole("listbox", { name: "Computers" }));
     expect(await choices.findByRole("option", { name: /^Build laptop,/ })).toBeTruthy();
