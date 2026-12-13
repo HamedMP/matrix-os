@@ -10,6 +10,10 @@ interface BoundConversation {
   canRefresh: boolean;
 }
 
+function unavailable(key: symbol): BoundConversation {
+  return { key, detail: null, canRefresh: false };
+}
+
 interface Selection {
   key: symbol;
   reader: BoundCanonicalShellChatReader;
@@ -33,14 +37,17 @@ export function useBoundCanonicalChatConversation(identity: string, isCurrent: (
     pending.current = null;
     retire();
   }, [retire]);
-  useLayoutEffect(() => cancel, [identity, cancel]);
+  useLayoutEffect(() => {
+    setView(current => current && current.identity !== identity
+      ? { identity, conversation: unavailable(current.conversation.key) } : current);
+    return cancel;
+  }, [identity, cancel]);
 
   const closeBoundConversation = useCallback((key?: symbol) => {
-    if (key !== undefined && selected.current?.key !== key) return;
     // Unmounting the previous conversation must not cancel a newer Open in flight.
     if (key === undefined) cancel();
-    else retire();
-    setView(null);
+    else if (selected.current?.key === key) retire();
+    setView(current => key === undefined || current?.conversation.key === key ? null : current);
   }, [cancel, retire]);
 
   const openBoundConversation = useCallback(async (reader: BoundCanonicalShellChatReader, chatId: string,
@@ -58,7 +65,7 @@ export function useBoundCanonicalChatConversation(identity: string, isCurrent: (
       selected.current = session;
       reader.signal.addEventListener("abort", () => {
         if (selected.current !== session) return;
-        setView({ identity, conversation: { key: session.key, detail: null, canRefresh: false } });
+        setView({ identity, conversation: unavailable(session.key) });
       }, { once: true, signal: session.lifetime.signal });
       setView({ identity, conversation: { key: session.key, detail, canRefresh: true } });
       return true;
@@ -92,7 +99,7 @@ export function useBoundCanonicalChatConversation(identity: string, isCurrent: (
   }, [identity, isCurrent]);
 
   return {
-    boundConversation: view?.identity === identity ? view.conversation : null,
+    boundConversation: view && (view.identity === identity ? view.conversation : unavailable(view.conversation.key)),
     openBoundConversation, refreshBoundConversation, closeBoundConversation,
   };
 }
