@@ -26,7 +26,7 @@ interface QueuedMessage {
 
 const MAX_SEEN_REPLAY_EVENTS = 2_000;
 
-export interface ChatState {
+export interface ChatState extends Partial<import("./useBoundCanonicalChatConversation").BoundCanonicalChatConversationState> {
   navigationFresh?:boolean;
   /** The global navigation window was cut off, so older Chats may be missing from it. */
   navigationTruncated?:boolean;
