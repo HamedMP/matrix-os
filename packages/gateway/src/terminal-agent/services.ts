@@ -1,5 +1,7 @@
 import { join } from "node:path";
-import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
+import { hostedHerdrAuthorityFromEnv, type TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
+import { processRuntimeIdentity } from "../chat/expected-target.js";
+import type { HostedHerdrGateway } from "../herdr/hosted-adoption.js";
 import type { TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
 import { TerminalAgentVerbError } from "./verbs.js";
@@ -21,6 +23,7 @@ export interface TerminalAgentServices {
   verbs: TerminalAgentVerbs;
   waiter: TerminalWaiter;
   events: TerminalEventHub;
+  hostedHerdr?: HostedHerdrGateway;
   templates: TerminalTemplates;
   agents: TerminalAgents;
   kernelTools: TerminalAgentKernelTools;
@@ -65,7 +68,14 @@ export function createTerminalAgentServices(options: {
   const seenLoaded = seen.load().catch((error: unknown) => {
     console.warn("[gateway] terminal seen load failed", error instanceof Error ? error.name : "unknown_error");
   });
-  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen });
+  const adoptedHerdrAuthority = hostedHerdrAuthorityFromEnv(process.env);
+  const hostedHerdr = adoptedHerdrAuthority && owners.length === 1 && owners[0] === adoptedHerdrAuthority.ownerId
+    ? { authority: adoptedHerdrAuthority, runtimeIdentity: processRuntimeIdentity(), runtime }
+    : undefined;
+  const events = createTerminalEventHub({
+    runtime: pipelineRuntime, status, seen,
+    ...(hostedHerdr ? { listAdopted: () => runtime.listAdoptedHerdr(hostedHerdr.authority) } : {}),
+  });
   const templates = createTerminalTemplates({ homePath });
   const agents = createTerminalAgents({
     runtime,
@@ -102,7 +112,7 @@ export function createTerminalAgentServices(options: {
     wait: (ref, input) => waiter.wait(ref, input),
   };
   return {
-    inputActivity, status, verbs, waiter, events, templates, agents, kernelTools,
+    inputActivity, status, verbs, waiter, events, hostedHerdr, templates, agents, kernelTools,
     async close() {
       // Subscribers and waiters first, so nothing touches the runtime client after it closes.
       events.shutdown();

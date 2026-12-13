@@ -55,3 +55,26 @@ export function isHerdrTerminalRef(ref: { workspaceId: string } | null | undefin
 export function shouldShowHerdrSessions(list: HerdrSessionList | null | undefined): boolean {
   return list?.available === true && list.sessions.length > 0;
 }
+
+/** Identifies the allocated namespace only. Admission still requires a runtime-owned record. */
+export function isHostedAdoptedHerdrWorkspaceId(id: string): boolean {
+  return /^tws_4845524452414450[a-f0-9]{16}$/.test(id);
+}
+
+export const HostedHerdrGroupIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const NativeLabelSchema = z.string().min(1).max(120).regex(SAFE_TEXT);
+/** Available on the explicit hosted Herdr row stream. */
+export const HostedHerdrSidebarSchema = z.strictObject({
+  incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+  paneId: HerdrSessionIdSchema,
+  workspaceTab: z.strictObject({
+    workspaceId: HostedHerdrGroupIdSchema, tabId: HostedHerdrGroupIdSchema,
+    workspaceName: NativeLabelSchema.optional(), tabName: NativeLabelSchema.optional(),
+  }),
+  foreground: z.strictObject({
+    name: NativeLabelSchema,
+    agent: z.enum(["claude", "codex", "hermes", "opencode", "pi", "antigravity"]).optional(),
+  }).optional(),
+  agentSessionTitle: NativeLabelSchema.optional(),
+});
+export type HostedHerdrSidebar = z.infer<typeof HostedHerdrSidebarSchema>;
