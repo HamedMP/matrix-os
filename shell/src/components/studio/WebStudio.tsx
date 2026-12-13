@@ -20,6 +20,7 @@ import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { useWebSpaceChatLauncher } from "./use-web-space-chat-launcher";
 import { useWebStudioOwnerSpaces, type WebStudioSpaceSession } from "./use-web-studio-owner-spaces";
 import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -53,8 +54,7 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
-  const spaceCandidates = useMemo(() => buildSessionTree({ computers: [], selection: "all", chats }), [chats]);
-  const ownerSpaces = useWebStudioOwnerSpaces(ownerSpaceSession, spaceCandidates, chat);
+  const ownerSpaces = useWebStudioOwnerSpaces(ownerSpaceSession, chat);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
@@ -134,14 +134,20 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
     if (row.type === "session") activate(row.session.id);
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
+  const launchSpaceChat = useWebSpaceChatLauncher({
+    selectedSpaceId: ownerSpaces.sidebar?.selectedId ?? null,
+    covered: settingsOpen,
+    reader: ownerSpaces.reader,
+    canOpenRow: ownerSpaces.canOpenRow,
+    openMemberChat: ownerSpaces.openMemberChat,
+    activateChat: () => open("Chat", "__chat__"),
+  });
   const openSidebarRow = (row: SidebarRow) => {
     const spaceId = ownerSpaces.sidebar?.selectedId;
     if (!spaceId) openRow(row);
-    else if (row.type === "chat" || row.type === "session") openSpaceRow(row, spaceId);
+    else if (row.type === "chat") launchSpaceChat(row, spaceId, "sidebar");
   };
-  const openSpaceRow = (row: StudioScopeItemRow, spaceId: string) => {
-    if (ownerSpaces.canOpenRow(row, spaceId)) openRow(row);
-  };
+  const openSpaceRow = (row: StudioScopeItemRow, spaceId: string) => launchSpaceChat(row, spaceId, "page");
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   const newTerminal = () => open("Terminal", "__terminal__");
 
