@@ -39,3 +39,7 @@ export * from "./shell/StudioSidebar.js";
 export * from "./gallery/fixtures.js";
 export * from "./shell/ViewSwitcher.js";
 export * from "./shell/ShortcutSheet.js";
+export * from "./model/sidebar-v1.js";
+export type { StudioSidebarOwnerSpacesProps } from "./shell/SidebarScopePane.js";
+export * from "./shell/StudioSpacePage.js";
+export * from "./shell/studio-spaces.js";
