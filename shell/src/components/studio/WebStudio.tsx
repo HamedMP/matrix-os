@@ -411,6 +411,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
   const activeWindow = windows.find((w) => w.id === activeId);
+  // Hamed 2026-12-13: Files, Apps and Inbox light their own rail item while their tab is active.
+  const mainAreaRail = activeWindow?.path === "__file-browser__" ? "files" : activeWindow?.path === WEB_APPS_PATH ? "apps"
+    : activeWindow?.path === STUDIO_INBOX_PATH ? "inbox" : null;
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRef = useWebWindowRef(activeWindow?.path, COMPUTER_ID);
   const activeMeta = tabSurfaceMeta(activeRef);
@@ -836,7 +839,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Rail actions run before this callback. Only fall back if the full page is still active.
           const stillOnPage = (useWindowManager.getState().focusedWindowId ?? activeId) === activeId;
           if (pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();

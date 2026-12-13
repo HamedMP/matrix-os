@@ -586,6 +586,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, sessionsLoaded, teamSharing.invitations]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
+  // Hamed 2026-12-13: Files, Apps and Inbox light their own rail item while their tab is active (Brain stayed lit).
+  const mainAreaRail = activeTabEntry?.kind === "files" ? "files" : activeTabEntry?.kind === "apps" ? "apps" : inboxSelected ? "inbox" : null;
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
@@ -872,7 +874,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={settingsActive ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)} isFlagOn={isFlagOn} onSelect={(id) => {
           // Rail actions run before this callback. Only fall back if the full page is still active.
           const stillOnPage = useTabs.getState().activeTabId === activeTabId;
           const leavePage = pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";

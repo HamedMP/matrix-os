@@ -22,7 +22,7 @@ function Shell({ flags = {} }: { flags?: Record<string, boolean> }) {
   return (
     <div>
       <span data-testid="active-rail">{rail.activeId}</span>
-      {["studio", "team", "rabbits", "apps"].map((id) => (
+      {["studio", "team", "rabbits", "apps", "files", "inbox"].map((id) => (
         <button key={id} type="button" onClick={() => rail.select(id)}>{id}</button>
       ))}
       {rail.pane ? <RailPaneHost pane={rail.pane} /> : <div>Computers sidebar</div>}
@@ -54,6 +54,17 @@ describe("rail sidebar panes (D37)", () => {
     fireEvent.click(screen.getByRole("button", { name: "apps" }));
     expect(screen.getByText("Computers sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("active-rail")).toHaveTextContent("studio");
+  });
+
+  // Hamed 2026-12-13: Files and Inbox showed an empty Brain sidebar because a rail item without a pane left the
+  // previous pane in place. Apps, Files and Inbox open in the main area and give the sidebar back to Computers.
+  it.each(["apps", "files", "inbox"])("returns the sidebar to Computers when %s is picked from another rail's pane", (id) => {
+    cleanups.push(registerSidebarPane({ id: "team", railId: "team", title: "Team", component: TeamNav }));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "team" }));
+    expect(screen.getByText("Team people")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: id }));
+    expect(screen.getByText("Computers sidebar")).toBeInTheDocument();
   });
 
   it("falls back to Computers when the active pane is unregistered", () => {
