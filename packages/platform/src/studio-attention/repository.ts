@@ -16,6 +16,15 @@ export const STUDIO_ATTENTION_EVENT_TTL_MS = 30 * 86_400_000;
 const COUNT_SCOPES_LIMIT = 500;
 const WRITE_ATTEMPTS = 3;
 
+// The owner session authenticates the account but has no native installation,
+// pane birth, or saved SSH enrollment proof. Historic rows remain exportable.
+const OWNER_SHELF_KINDS: readonly AttentionItemRef['kind'][] = ['chat', 'terminal', 'agent'];
+const ownerShelfItem = sql<boolean>`item->>'kind' IN (${sql.join(OWNER_SHELF_KINDS)})`;
+
+function supportsOwnerShelf(item: AttentionItemRef): boolean {
+  return OWNER_SHELF_KINDS.includes(item.kind);
+}
+
 export interface StudioAttentionItemsTable {
   owner: string;
   item_key: string;
@@ -200,6 +209,7 @@ export function createStudioAttentionRepository(db: Db, options: {
   }
 
   async function set(owner: string, input: SetInput): Promise<StudioAttentionWrite> {
+    if (!supportsOwnerShelf(input.item)) return { status: 'invalid' };
     const itemKey = attentionItemKey(input.item);
     const result = await retrying(() => withOwnerWrite(owner, async (trx): Promise<StudioAttentionWrite> => {
       await lockOwner(trx, owner);
@@ -235,7 +245,7 @@ export function createStudioAttentionRepository(db: Db, options: {
       if (!event) return { status: 'not_found' };
       const row = await lockRow(trx, owner, event.item_key);
       const current = row ? toState(row) : null;
-      if (!row || !current) return { status: 'not_found' };
+      if (!row || !current || !supportsOwnerShelf(current.item)) return { status: 'not_found' };
       if (row.revision !== event.after_revision) return { status: 'conflict' };
       const before = event.before === null ? null : AttentionStateSchema.safeParse(event.before);
       if (before && !before.success) return { status: 'not_found' };
@@ -253,17 +263,17 @@ export function createStudioAttentionRepository(db: Db, options: {
   }
 
   async function get(owner: string, items: readonly AttentionItemRef[]): Promise<AttentionState[]> {
-    const keys = [...new Set(items.map(attentionItemKey))];
+    const keys = [...new Set(items.filter(supportsOwnerShelf).map(attentionItemKey))];
     if (keys.length === 0) return [];
     const rows = await db.selectFrom('studio_attention_items').selectAll()
-      .where('owner', '=', owner).where('item_key', 'in', keys).orderBy('item_key').execute();
+      .where('owner', '=', owner).where(ownerShelfItem).where('item_key', 'in', keys).orderBy('item_key').execute();
     return rows.map(toState).filter((state): state is AttentionState => state !== null);
   }
 
   async function list(owner: string, input: ListInput): Promise<StudioAttentionPage> {
     const limit = Math.min(input.limit ?? 50, ATTENTION_MAX_PAGE);
     const decoded = input.cursor === undefined ? undefined : decodeCursor(input.cursor);
-    let query = db.selectFrom('studio_attention_items').selectAll().where('owner', '=', owner);
+    let query = db.selectFrom('studio_attention_items').selectAll().where('owner', '=', owner).where(ownerShelfItem);
     if (input.scope) query = query.where(sql<boolean>`${input.scope} = ANY(scopes)`);
     let keyOf: (row: Row) => unknown;
     if (input.shelf === 'snoozed') {
@@ -303,19 +313,32 @@ export function createStudioAttentionRepository(db: Db, options: {
   }
 
   async function counts(owner: string): Promise<StudioAttentionCounts> {
-    const scopes = await sql<{ scope: string; n: number }>`SELECT s AS scope, count(DISTINCT item_key)::int AS n
-      FROM studio_attention_items, unnest(scopes) AS s
-      WHERE owner = ${owner} AND archived_at IS NOT NULL
-      GROUP BY s ORDER BY n DESC, s LIMIT ${COUNT_SCOPES_LIMIT}`.execute(db);
-    const totals = await sql<{ archived: number; snoozed: number }>`SELECT
-      count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived,
-      count(*) FILTER (WHERE archived_at IS NULL AND snoozed_at IS NOT NULL
-        AND (snooze_until_reply OR snoozed_until > ${now()}))::int AS snoozed
-      FROM studio_attention_items WHERE owner = ${owner}`.execute(db);
+    // One statement keeps both projections on the same MVCC snapshot.
+    const result = await sql<{
+      archived_scopes: Record<string, number>;
+      archived_total: number;
+      snoozed_total: number;
+    }>`
+      WITH visible_items AS (
+        SELECT item_key, scopes, archived_at, snoozed_at, snoozed_until, snooze_until_reply
+        FROM studio_attention_items WHERE owner = ${owner} AND ${ownerShelfItem}
+      ), scoped AS (
+        SELECT s AS scope, count(DISTINCT item_key)::int AS n
+        FROM visible_items, unnest(scopes) AS s
+        WHERE archived_at IS NOT NULL GROUP BY s ORDER BY n DESC, s LIMIT ${COUNT_SCOPES_LIMIT}
+      )
+      SELECT
+        (SELECT coalesce(jsonb_object_agg(scope, n), '{}'::jsonb) FROM scoped) AS archived_scopes,
+        count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived_total,
+        count(*) FILTER (WHERE archived_at IS NULL AND snoozed_at IS NOT NULL
+          AND (snooze_until_reply OR snoozed_until > ${now()}))::int AS snoozed_total
+      FROM visible_items
+    `.execute(db);
+    const totals = result.rows[0];
     return {
-      archived: Object.fromEntries(scopes.rows.map((row) => [row.scope, Number(row.n)])),
-      archivedTotal: Number(totals.rows[0]?.archived ?? 0),
-      snoozedTotal: Number(totals.rows[0]?.snoozed ?? 0),
+      archived: totals?.archived_scopes ?? {},
+      archivedTotal: totals?.archived_total ?? 0,
+      snoozedTotal: totals?.snoozed_total ?? 0,
     };
   }
 
