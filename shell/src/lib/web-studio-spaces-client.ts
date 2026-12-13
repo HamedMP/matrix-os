@@ -14,9 +14,9 @@ export class WebStudioSpaceConflictError extends Error {
 export function createWebStudioSpacesPort(session: SettingsSession) {
   function operation<InputSchema extends ZodType, Result>(name: "list" | "members" | "update", input: InputSchema, result: ZodType<Result>) {
     return async (value: Infer<InputSchema>, options: { signal: AbortSignal }): Promise<Result> => {
-      const signal = AbortSignal.any([options.signal, AbortSignal.timeout(10_000)]);
+      const requestSignal = AbortSignal.any([options.signal, AbortSignal.timeout(10_000)]);
       function checkCurrent() {
-        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
         if (!session.isCurrent()) throw new DOMException("Space owner session changed", "AbortError");
       }
       checkCurrent();
@@ -30,7 +30,7 @@ export function createWebStudioSpacesPort(session: SettingsSession) {
         cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(payload),
-        signal,
+        signal: requestSignal,
       });
       checkCurrent();
       const reply = AppOsCallReplySchema.safeParse(await response.json());
