@@ -38,6 +38,7 @@ export interface StudioFolderBrowserBinding extends StudioFolderListPort {
 }
 
 export interface StudioFolderBrowserHost {
+  inventoryStatus?: "loading" | "unavailable";
   computers: readonly StudioFolderBrowserComputer[];
   bindingFor(computerId: StudioComputerId): StudioFolderBrowserBinding | null;
 }
