@@ -59,7 +59,7 @@ export function SpaceChip({ space, shortcutHints }: { space: ActiveSpaceChip | n
   const chipClass = "mb-1 flex h-6 max-w-[180px] shrink-0 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-[12px] font-medium";
   if (space?.onOpen) {
     return (
-      <button type="button" aria-label={`Open space ${space.label}`} title={`Open ${space.label}`} onClick={space.onOpen}
+      <button type="button" aria-label={`Open ${text.aria}`} title={`Open ${space.label}`} onClick={space.onOpen}
         className={`${chipClass} cursor-pointer transition-[filter] duration-150 ease-out hover:brightness-95 focus-visible:outline focus-visible:outline-1`} style={frame}>
         {content}
       </button>

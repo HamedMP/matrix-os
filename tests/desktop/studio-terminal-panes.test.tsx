@@ -829,7 +829,7 @@ describe("Studio terminal panes", () => {
       expect(source).toHaveAttribute("data-focused", "true");
       expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
       expect(source.closest("[data-terminal-pane-layout]")).not.toBeNull();
-      expect(studio.getByRole("status", { name: /^Space Fixture workspace on / })).toBeVisible();
+      expect(studio.getByRole("button", { name: /^Open Space Fixture workspace on / })).toBeVisible();
       expect(studio.getByRole("region", { name: "Fixture shell" })).toContainElement(source);
 
       fireEvent.click(studio.getByRole("button", { name: /^Split right pane / }));

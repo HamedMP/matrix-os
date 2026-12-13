@@ -13,7 +13,7 @@ describe("space chip", () => {
   it("opens its space when the host can", () => {
     const onOpen = vi.fn();
     render(<SpaceChip space={{ label: "factory", machine: "ci", color: "#3b82f6", onOpen }} />);
-    fireEvent.click(screen.getByRole("button", { name: /factory/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open .*factory/ }));
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
