@@ -11,6 +11,8 @@ import { ComputerRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
+import { StudioArchiveEntry } from "./StudioInbox.js";
+import type { StudioAttention } from "./studio-attention.js";
 import { SidebarScopePane, type StudioSidebarOwnerSpacesProps } from "./SidebarScopePane.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
@@ -34,6 +36,8 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   computerActions?: (computer: TreeComputer) => ReactNode;
   computerInlineCreate?: (computer: TreeComputer) => ReactNode;
   ownerSpaces?: StudioSidebarOwnerSpacesProps;
+  attention?: StudioAttention | null;
+  archiveSelected?: boolean;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
@@ -153,10 +157,11 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ownerSpaces, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ownerSpaces, attention, archiveSelected = false, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  if (computers.length === 0 && !ownerSpaces?.spaces.length) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
+  const archived = attention?.counts?.archivedTotal ?? 0;
+  if (computers.length === 0 && !ownerSpaces?.spaces.length && archived === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   const selected = computers.find((c) => c.id === selection);
   const selectedSpace = ownerSpaces?.spaces.find(({ id }) => id === ownerSpaces.selectedId);
   const query = search.trim().toLowerCase();
@@ -191,6 +196,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
         />
         {notice}
         <SidebarTree rows={scopedRows ?? rows} {...tree} />
+        <StudioArchiveEntry count={archived} selected={archiveSelected} />
       </div>
     </div>
   );

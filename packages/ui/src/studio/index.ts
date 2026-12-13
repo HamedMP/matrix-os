@@ -43,3 +43,7 @@ export * from "./model/sidebar-v1.js";
 export type { StudioSidebarOwnerSpacesProps } from "./shell/SidebarScopePane.js";
 export * from "./shell/StudioSpacePage.js";
 export * from "./shell/studio-spaces.js";
+export * from "./shell/studio-attention.js";
+export { StudioInboxContext, isStudioInboxRef, openStudioInbox } from "./shell/studio-inbox-navigation.js";
+export type { StudioInboxHost } from "./shell/studio-inbox-navigation.js";
+export { registerStudioInboxSurface } from "./registry/studio-inbox-registration.js";
