@@ -4,7 +4,7 @@
  * the module exports `register<Name>Studio(host: StudioHost)` and is called below with the shared host
  * (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
-import { registerStudioBuiltins, registerStudioCommand, registerStudioSpacePage, studioHost } from "@matrix-os/ui/studio";
+import { registerStudioBuiltins, registerStudioCommand, registerStudioInboxSurface, registerStudioSpacePage, studioHost } from "@matrix-os/ui/studio";
 import { Rabbit } from "lucide-react";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 import { NEW_RABBIT_FLAG, openDesktopNewRabbit } from "./studio/new-rabbit";
@@ -17,6 +17,7 @@ import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio";
 const host = studioHost.host;
 registerStudioBuiltins();
 registerStudioSpacePage();
+registerStudioInboxSurface();
 bindDesktopStudioHost();
 registerStudioCommand({ id: "rabbits.new", title: "New rabbit", group: "Rabbits", icon: Rabbit,
   flag: NEW_RABBIT_FLAG, keywords: ["create", "agent"], run: openDesktopNewRabbit });
