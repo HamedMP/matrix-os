@@ -44,6 +44,7 @@ import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
+import { restoreStudioTabs, startStudioTabSaving } from "./studio-tab-restore";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
@@ -318,6 +319,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [setSelection]);
 
   const computerId = `computer:${data.runtimeSlot}`;
+  // Hamed 2026-12-13: reopen the terminal and chat tabs open at the last restart once the session lists are in,
+  // keeping only terminals that still run, then keep saving them (only after that, so a startup never erases them).
+  const tabOwner = `${growthUser ?? "signed-out"}:${data.runtimeSlot ?? ""}`;
+  const [restoredTabsFor, setRestoredTabsFor] = useState<string | null>(null);
+  const localReady = local.state.status === "ready";
+  useEffect(() => {
+    if (restoredTabsFor === tabOwner || !sessionsLoaded || !localReady) return;
+    const hosted = new Set(useShellSessions.getState().sessions.map(({ name }) => name));
+    const live = (name: string) => isLocalSessionName(name)
+      ? localFacts.some((fact) => fact.id === name.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) && !fact.finished)
+      : hosted.has(name);
+    restoreStudioTabs(tabOwner, live, activateStudioTab);
+    setRestoredTabsFor(tabOwner);
+  }, [restoredTabsFor, tabOwner, sessionsLoaded, localReady, localFacts]);
+  useEffect(() => (restoredTabsFor === tabOwner ? startStudioTabSaving(tabOwner) : undefined), [restoredTabsFor, tabOwner]);
   useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);
   // Figma L10.2: right-click a terminal row (Open, Rename, Copy resume command, Stop agent, Delete).
   useEffect(() => { setTerminalRowMenuComputer(computerId); registerTerminalRowMenu(); }, [computerId]);
