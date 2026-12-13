@@ -1,9 +1,21 @@
 import { Download, ListChecks, Mic, Monitor } from "lucide-react";
+import type { DiscoveryView } from "@matrix-os/contracts/discovery";
 
 export type FirstDiscoveryPath = "interviews" | "questionnaire" | "capture" | "import";
 
-/** 78.34 First discovery: three paths plus import. */
-export function FirstDiscovery({ onChoose, captureAvailable }: { onChoose: (path: FirstDiscoveryPath) => void; captureAvailable: boolean }) {
+/** Where each first-run path lands once its program exists. */
+export const FIRST_DISCOVERY_DESTINATION: Record<FirstDiscoveryPath, DiscoveryView> = {
+  interviews: "interviews",
+  questionnaire: "questionnaires",
+  capture: "captures",
+  import: "sops",
+};
+
+/**
+ * 78.34 First discovery: three paths plus import. A path is offered only where it has a
+ * destination: capture needs Matrix Desktop, and import waits for the event-log import layer.
+ */
+export function FirstDiscovery({ onChoose, captureAvailable, importAvailable = false }: { onChoose: (path: FirstDiscoveryPath) => void; captureAvailable: boolean; importAvailable?: boolean }) {
   return (
     <div className="mdisc-first">
       <span className="mdisc-avatar mdisc-avatar-hero" aria-hidden="true">T</span>
@@ -26,13 +38,15 @@ export function FirstDiscovery({ onChoose, captureAvailable }: { onChoose: (path
           <Monitor size={16} aria-hidden="true" />
           <h3>Watch a task</h3>
           <p>{captureAvailable ? "Record one real task, get the steps." : "Open Matrix Desktop to do this."}</p>
-          <button type="button" className="mdisc-button" onClick={() => onChoose("capture")}>Request a capture</button>
+          {captureAvailable ? <button type="button" className="mdisc-button" onClick={() => onChoose("capture")}>Request a capture</button> : null}
         </article>
       </div>
-      <p className="mdisc-import">
-        <span className="mdisc-muted">Already have SOPs or an ERP?</span>
-        <button type="button" className="mdisc-link" onClick={() => onChoose("import")}><Download size={14} aria-hidden="true" /> Import them</button>
-      </p>
+      {importAvailable ? (
+        <p className="mdisc-import">
+          <span className="mdisc-muted">Already have SOPs or an ERP?</span>
+          <button type="button" className="mdisc-link" onClick={() => onChoose("import")}><Download size={14} aria-hidden="true" /> Import them</button>
+        </p>
+      ) : null}
     </div>
   );
 }
