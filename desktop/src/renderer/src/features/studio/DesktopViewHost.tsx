@@ -2,6 +2,7 @@ import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG } from "@matrix-os/ui/brain-studi
 import { useEffect } from "react";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useLegacyTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useTabs } from "../../stores/tabs";
 import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
@@ -43,8 +44,10 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [flags.shell, active, setView]);
 
+  const studio = flags.shell === true && hydrated && active;
+  useLegacyTerminalAgentEvents(!studio);
   const brainAvailable = flags.shell === true && isFlagOn(BRAIN_STUDIO_FLAG);
-  if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
+  if (studio) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
   return <DesktopComputerBindingProvider enabled={hasBrain && brainAvailable}>
     <NativeDesktopShell overlayOpen={overlayOpen} />
   </DesktopComputerBindingProvider>;

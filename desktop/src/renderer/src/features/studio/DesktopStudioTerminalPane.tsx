@@ -6,7 +6,7 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { createPaneAttachManager, type ExactPaneAttachment } from "../terminal/terminal-runtime";
 import { useConnection } from "../../stores/connection";
 import type { StudioTerminalBirth } from "../../stores/tabs";
-import { bindExactStudioTerminal } from "./desktop-exact-terminal";
+import { bindExactStudioTerminal, type VerifyExactTerminal } from "./desktop-exact-terminal";
 import type { AttachManager } from "../terminal/attach-manager";
 import TerminalView from "../terminal/TerminalView";
 import { TerminalPaneTree } from "../terminal-window/TerminalPaneTree";
@@ -43,19 +43,20 @@ function EmbeddedTerminal({ sessionName, snapshotKey, active, focused, exact, on
     controlsHost={null} attachManager={manager} onPaneAction={onPaneAction} /> : null;
 }
 
-export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, exactBirth, computerId, describe, close, createBeside }: {
+export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, exactBirth, computerId, verifyExact, describe, close, createBeside }: {
   tabId: string; sessionName: string; authority: string; native: boolean; title: string; computerName: string; active: boolean;
-  exactBirth?: StudioTerminalBirth; computerId?: string;
+  exactBirth?: StudioTerminalBirth; computerId?: string; verifyExact?: VerifyExactTerminal;
   describe(sessionName: string): StudioPaneTerminal | undefined;
   close(): void;
   createBeside(sessionName: string): Promise<string | null>;
 }) {
   const exactAuthority = exactBirth?.authority;
   const incarnation = exactBirth?.incarnation;
+  const source = exactBirth?.source;
   const exactApi = useConnection((state) => exactAuthority ? state.api : null);
   const exact = useMemo(() => exactApi && computerId && exactAuthority && incarnation
-    ? bindExactStudioTerminal(computerId, sessionName, { authority: exactAuthority, incarnation }) : null,
-  [computerId, exactApi, exactAuthority, incarnation, sessionName]);
+    ? bindExactStudioTerminal(computerId, sessionName, { authority: exactAuthority, incarnation, source }, verifyExact) : null,
+  [computerId, exactApi, exactAuthority, incarnation, sessionName, source, verifyExact]);
   function describePane(name: string) {
     if (name === sessionName && exactBirth && !exact?.current()) return undefined;
     return describe(name);
@@ -101,7 +102,9 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
     }
   };
 
-  return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={leaves(tab.root).length}>
+  return <div className={source === "hosted-herdr"
+    ? "relative flex min-h-0 min-w-0 flex-1 flex-col ph-no-capture"
+    : "relative flex min-h-0 min-w-0 flex-1 flex-col"} data-studio-panes={leaves(tab.root).length}>
     <TerminalPaneTree embedded tab={tab} paneInfo={(leaf) => {
       const pane = describePane(leaf.terminal) ?? { title: leaf.terminal === sessionName ? title : leaf.terminal, computerName, cwd: undefined };
       return { title: pane.title, detail: [pane.computerName, pane.cwd].filter(Boolean).join(" · "), icon: <SquareTerminal size={13} aria-hidden /> };

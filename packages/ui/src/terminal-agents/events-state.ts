@@ -1,3 +1,4 @@
+import { HostedHerdrSidebarSchema } from "@matrix-os/contracts/herdr-terminals";
 import { ProjectIdSchema, SafeDisplayStringSchema, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { terminalFactsKey, type TerminalTabFacts } from "./attention.js";
@@ -23,6 +24,7 @@ const TabFactsSchema = z.strictObject({
   agentStatus: WordSchema.optional(),
   statusMessage: z.string().max(200).optional(),
   statusAt: z.string().max(64).optional(),
+  sidebar: HostedHerdrSidebarSchema.optional(),
 });
 
 const EventSchema = z.discriminatedUnion("kind", [
@@ -104,6 +106,9 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     const { attention: _previous, ...rest } = state;
     void _previous;
     return { ...rest, connected: true, seq: frame.seq, tabs };
+  }
+  if (frame.type === "missed" || frame.type === "shutdown") {
+    return { connected: false, seq: frame.seq, tabs: {} };
   }
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
   if (frame.type !== "event") return state;

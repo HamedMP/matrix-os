@@ -1,3 +1,4 @@
+import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
 import { useMemo } from "react";
 import { useTerminalAttention, visibleTerminalSessions } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -13,7 +14,7 @@ export function RemoteTerminalAttention(): null {
   const tabs = useTerminalAgentEvents((state) => state.tabs);
   const connected = useTerminalAgentEvents((state) => state.connected);
   // Until a snapshot arrives nothing is known; after a reconnect it is a fresh baseline.
-  const facts = useMemo(() => (connected ? new Map(Object.entries(tabs)) : null), [tabs, connected]);
+  const facts = useMemo(() => (connected ? new Map(Object.entries(tabs).filter(([, tab]) => !isHostedAdoptedHerdrWorkspaceId(tab.ref.workspaceId))) : null), [tabs, connected]);
   const { visible, dismiss } = useTerminalAttention(facts, visibleTerminalSessions);
   // Cards go through the main window's toast host (App's Toaster), like other notices.
   useTerminalAttentionToasts(visible, (alert) => openTerminalSession(alert.key), dismiss);
