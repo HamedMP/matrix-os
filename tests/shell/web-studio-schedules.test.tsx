@@ -26,6 +26,21 @@ vi.mock("@clerk/nextjs", () => ({
   useOrganization: () => ({ organization: null }),
   useOrganizationList: () => ({ isLoaded: false }),
 }));
+const explicitFactoryCalls = vi.hoisted(() => vi.fn());
+vi.mock("@/components/settings/sections/WebComputerBindingProvider", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/settings/sections/WebComputerBindingProvider")>();
+  const { useMemo } = await import("react");
+  return {
+    ...actual,
+    useWebHostedComputerBindingFactory() {
+      const bind = actual.useWebHostedComputerBindingFactory();
+      return useMemo(() => bind && ((...args: Parameters<typeof bind>) => {
+        explicitFactoryCalls(args[0]);
+        return bind(...args);
+      }), [bind]);
+    },
+  };
+});
 vi.mock("@/lib/posthog-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/posthog-client")>(),
   getShellFeatureFlagSource: () => ({ subscribe(key: string, set: (value: boolean) => void) {
@@ -62,29 +77,26 @@ function mountDocument(documentPath: string, slot: string, pendingProof?: Promis
   window.history.replaceState(null, "", documentPath);
   let currentSlot = slot;
   let currentMachine = machine(slot);
+  let heldHistory: Promise<Response> | undefined;
   const scheduleReads: { path: string; target: string | null }[] = [];
-  const explicitFactoryLookups = vi.fn();
   const authorizedRuntime = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const { pathname } = new URL(input, window.location.origin);
     const headers = new Headers(init?.headers);
-    if (pathname === "/api/auth/computers") {
-      if (headers.has("authorization")) explicitFactoryLookups();
-      return Response.json(inventory);
-    }
+    if (pathname === "/api/auth/computers") return Response.json(inventory);
     if (pathname.endsWith("/api/system/info")) {
       // Root is cookie-routed. Explicit requests reach the slot from the gateway prefix.
       const serverSlot = pathname.match(/\/~runtime\/([^/]+)/)?.[1] ?? currentSlot;
+      const machineId = serverSlot === currentSlot ? currentMachine : machine(serverSlot);
       if (headers.has("authorization")) {
         await pendingProof;
-        authorizedRuntime(serverSlot);
+        authorizedRuntime(serverSlot, machineId);
       }
-      return Response.json({ runtime: { handle: "alice", runtimeSlot: serverSlot,
-        machineId: serverSlot === currentSlot ? currentMachine : machine(serverSlot) } });
+      return Response.json({ runtime: { handle: "alice", runtimeSlot: serverSlot, machineId } });
     }
     if (pathname.includes("/api/cron") || pathname.includes("/api/bot-routines")) {
       scheduleReads.push({ path: pathname, target: headers.get(CHAT_EXPECTED_TARGET_HEADER) });
-      if (pathname.endsWith(historyPath)) return Response.json({ runs: [run] });
+      if (pathname.endsWith(historyPath)) return heldHistory ?? Response.json({ runs: [run] });
       if (pathname.endsWith(listPath)) return Response.json([cron]);
       if (pathname.endsWith("/api/bot-routines")) return Response.json({ items: [], pending: [], nextCursor: null });
     }
@@ -102,7 +114,8 @@ function mountDocument(documentPath: string, slot: string, pendingProof?: Promis
   }
   render(<QueryClientProvider client={query}><Host /></QueryClientProvider>);
   fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
-  return { scheduleReads, explicitFactoryLookups, authorizedRuntime, switchConversation,
+  return { scheduleReads, authorizedRuntime, switchConversation,
+    holdHistory(response?: Promise<Response>) { heldHistory = response; },
     replaceRuntime(nextSlot: string, nextMachine: string) { currentSlot = nextSlot; currentMachine = nextMachine; } };
 }
 
@@ -126,6 +139,7 @@ function schedulesWindow() {
 }
 
 beforeEach(() => {
+  explicitFactoryCalls.mockClear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
   query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -163,7 +177,7 @@ describe("Web Studio Schedules document identity", () => {
     expect(host.scheduleReads.filter(({ path }) => path.endsWith(historyPath))).toHaveLength(2);
     expect(host.scheduleReads).toEqual(expect.arrayContaining([{ path: explicit(slot) + listPath, target: expectedTarget }]));
     expect(host.scheduleReads.every(({ path, target }) => path.startsWith(explicit(slot) + "/api/") && target === expectedTarget)).toBe(true);
-    expect(host.explicitFactoryLookups).not.toHaveBeenCalled();
+    expect(explicitFactoryCalls).not.toHaveBeenCalled();
   });
 
   it("waits for verified identity before opening or restoring Schedules", async () => {
@@ -180,7 +194,69 @@ describe("Web Studio Schedules document identity", () => {
     await act(async () => { release(); });
     expect(await screen.findByRole("row", { name: cron.name })).toBeVisible();
     expect(host.scheduleReads.every(({ path }) => path.startsWith(explicit(secondary)))).toBe(true);
-    expect(host.explicitFactoryLookups).not.toHaveBeenCalled();
+    expect(explicitFactoryCalls).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a different cookie-routed slot", primary, machine(primary)],
+    ["a new machine in the same slot", secondary, "replacement-machine"],
+  ])("pins a restored window after reconnecting to %s", async (_label, nextSlot, nextMachine) => {
+    const host = mountDocument("/", secondary);
+    act(() => { useWindowManager.getState().openWindow("Schedules", "__schedules__", 0); });
+    const restored = schedulesWindow();
+    expect(restored?.studioBuiltinRef).toBeUndefined();
+    const open = await showHistory();
+    const originalTarget = encodeChatExpectedTargetHeader({
+      ownerId: clerk.user.id, machineId: machine(secondary), runtimeSlot: secondary,
+    });
+
+    let release!: (response: Response) => void;
+    host.holdHistory(new Promise<Response>((resolve) => { release = resolve; }));
+    fireEvent.click(open);
+    await waitFor(() => expect(host.scheduleReads.filter(({ path }) => path.endsWith(historyPath))).toHaveLength(2));
+
+    host.replaceRuntime(nextSlot, nextMachine);
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(host.authorizedRuntime).toHaveBeenCalledWith(nextSlot, nextMachine));
+    await act(async () => { release(Response.json({ runs: [run] })); });
+    await waitFor(() => {
+      const replacementRead = host.scheduleReads.find(({ target }) => target !== originalTarget);
+      expect(screen.queryByText(/this computer connection changed/i) ?? replacementRead).toBeTruthy();
+    });
+    expect(host.scheduleReads.filter(({ target }) => target !== originalTarget)).toEqual([]);
+    expect(schedulesWindow()?.id).toBe(restored?.id);
+    expect(screen.queryByRole("row", { name: cron.name })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open", exact: true })).toBeNull();
+    expect(host.switchConversation).not.toHaveBeenCalled();
+    expect(explicitFactoryCalls).not.toHaveBeenCalled();
+
+    host.holdHistory();
+    await openSchedules("rail");
+    expect(schedulesWindow()?.studioBuiltinRef).toEqual({ kind: "builtin", path: "__schedules__", computerId: `computer:${nextSlot}` });
+    fireEvent.click(await showHistory());
+    await waitFor(() => expect(host.switchConversation).toHaveBeenCalledExactlyOnceWith(run.chatId));
+  });
+
+  it("pins a restored window after leaving and reentering Studio on another document runtime", async () => {
+    const host = mountDocument("/", secondary);
+    act(() => { useWindowManager.getState().openWindow("Schedules", "__schedules__", 0); });
+    const restoredId = schedulesWindow()?.id;
+    expect(await screen.findByRole("row", { name: cron.name })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    host.replaceRuntime(primary, machine(primary));
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+    await waitFor(() => expect(host.authorizedRuntime).toHaveBeenCalledWith(primary, machine(primary)));
+    await waitFor(() => {
+      const replacementRead = host.scheduleReads.find(({ path }) => path.startsWith(explicit(primary)));
+      expect(screen.queryByText(/this computer connection changed/i) ?? replacementRead).toBeTruthy();
+    });
+    expect(host.scheduleReads.filter(({ path }) => path.startsWith(explicit(primary)))).toEqual([]);
+    expect(schedulesWindow()?.id).toBe(restoredId);
+    expect(screen.queryByRole("row", { name: cron.name })).toBeNull();
+    expect(host.switchConversation).not.toHaveBeenCalled();
+    expect(explicitFactoryCalls).not.toHaveBeenCalled();
   });
 
   it("refuses Run Chat after a same-slot machine replacement and does not rebind the old page remotely", async () => {
@@ -197,9 +273,9 @@ describe("Web Studio Schedules document identity", () => {
 
     host.replaceRuntime(primary, machine(primary));
     act(() => { window.dispatchEvent(new Event("online")); });
-    await waitFor(() => expect(host.authorizedRuntime).toHaveBeenCalledWith(primary));
+    await waitFor(() => expect(host.authorizedRuntime).toHaveBeenCalledWith(primary, machine(primary)));
     expect(await screen.findByText(/select this schedule’s computer/i)).toBeVisible();
-    expect(host.explicitFactoryLookups).not.toHaveBeenCalled();
+    expect(explicitFactoryCalls).not.toHaveBeenCalled();
     expect(host.scheduleReads.every(({ path }) => path.startsWith(explicit(secondary)))).toBe(true);
   });
 });

@@ -66,6 +66,12 @@ function useWebSchedulesBinding(computerId: string, active: boolean): ComputerBi
   return { status: "unbound", computerId, reason: "offline" };
 }
 
+function useWebRestoredSchedulesBinding(): ComputerBindingState {
+  const document = useComputerBinding();
+  if (document.status !== "bound" || getWebDocumentBinding(document)) return document;
+  return { status: "unbound", computerId: "local", reason: "offline" };
+}
+
 export function registerSchedulesWebStudio(host: StudioHost): () => void {
   return registerSchedulesStudio(host, {
     selectedComputerId: () => {
@@ -73,7 +79,7 @@ export function registerSchedulesWebStudio(host: StudioHost): () => void {
       if (!current) return null;
       return selection && selection.computerId !== "all" ? selection.computerId : current.computerId;
     },
-    restoredComputerId: () => currentDocumentBinding()?.computerId,
+    useRestoredBinding: useWebRestoredSchedulesBinding,
     useBinding: useWebSchedulesBinding,
     // The Web host's Chat renderer lives on the document runtime.
     supportsRunChat: (binding) => currentDocumentBinding() === binding,

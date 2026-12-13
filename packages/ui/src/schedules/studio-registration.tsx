@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CalendarClock } from "lucide-react";
+import { encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { CronRunListResponseSchema, type ScheduleRun } from "@matrix-os/contracts/schedules";
 import { computerBindingKey, useComputerBinding, type ComputerBinding, type ComputerBindingState } from "../computers/computer-binding.js";
@@ -16,8 +17,8 @@ export const SCHEDULES_PATH = "__schedules__";
 export interface SchedulesStudioOptions {
   selectedComputerId: () => string | null;
   closeTab: (tabId: string) => void;
-  /** Web's persisted path predates the in-memory Studio tab reference. */
-  restoredComputerId?: () => string | undefined;
+  /** Web's persisted path acquires its scope from the first verified document binding. */
+  useRestoredBinding?: () => ComputerBindingState;
   useBinding?: (computerId: string, active: boolean) => ComputerBindingState;
   supportsRunChat?: (binding: ComputerBinding) => boolean;
 }
@@ -27,6 +28,12 @@ function ScheduleStatus({ message, onBack }: { message: string; onBack: () => vo
     <SchedulePageHeader title="Schedules" onBack={onBack} />
     <p className="sch-none" role="status">{message}</p>
   </div>;
+}
+
+function ScheduleBindingStatus({ state, onBack }: { state: ComputerBindingState; onBack: () => void }) {
+  const message = state.status === "bound" ? "Select this schedule’s computer to view its schedules."
+    : state.status === "connecting" ? "Connecting to the selected computer…" : "Connect this computer to view its schedules.";
+  return <ScheduleStatus message={message} onBack={onBack} />;
 }
 
 function BoundSchedules({ binding, host, onBack, supportsRunChat }: {
@@ -76,8 +83,38 @@ function BoundSchedules({ binding, host, onBack, supportsRunChat }: {
   return <SchedulesPage client={client} onBack={leave} canOpenRun={canOpenRun} onOpenRun={(run) => { void openRun(run); }} />;
 }
 
+interface RestoredSchedulesWindow {
+  scope: { tabId: string; target: string } | null;
+}
+
+function RestoredSchedules({ tabId, active, onBack, state, restoredWindow, host, supportsRunChat }: {
+  tabId: string; active: boolean; onBack: () => void; state: ComputerBindingState;
+  restoredWindow: RestoredSchedulesWindow; host: StudioHost; supportsRunChat?: SchedulesStudioOptions["supportsRunChat"];
+}) {
+  const binding = state.status === "bound" && !state.binding.signal.aborted ? state.binding : null;
+  const target = binding ? encodeChatExpectedTargetHeader(binding.target) : null;
+  const [pinnedTarget, setPinnedTarget] = useState(() => {
+    const scope = restoredWindow.scope;
+    return scope?.tabId === tabId ? scope.target : null;
+  });
+  if (target && !pinnedTarget) setPinnedTarget(target);
+  useLayoutEffect(() => {
+    if (pinnedTarget) restoredWindow.scope = { tabId, target: pinnedTarget };
+  }, [restoredWindow, tabId, pinnedTarget]);
+
+  if (!active) return null;
+  if (!binding) return <ScheduleBindingStatus state={state} onBack={onBack} />;
+  if (target !== pinnedTarget) {
+    return <ScheduleStatus message="This computer connection changed. Open Schedules again." onBack={onBack} />;
+  }
+  return <BoundSchedules key={computerBindingKey(binding)} binding={binding} host={host} onBack={onBack} supportsRunChat={supportsRunChat} />;
+}
+
 export function registerSchedulesStudio(host: StudioHost, options: SchedulesStudioOptions): () => void {
   const useBinding = options.useBinding ?? useComputerBinding;
+  const useRestoredBinding = options.useRestoredBinding ?? useComputerBinding;
+  // Web keeps one Schedules window per path. Its pin survives a Studio remount while the window stays open.
+  const restoredWindow: RestoredSchedulesWindow = { scope: null };
   const open = () => {
     const computerId = options.selectedComputerId();
     if (!computerId) return;
@@ -85,18 +122,27 @@ export function registerSchedulesStudio(host: StudioHost, options: SchedulesStud
     host.openTab(ref, { title: "Schedules" });
   };
 
-  function SchedulesTab({ active, tabRef, tabId, onBack }: TabSurfaceProps) {
-    const refComputer = tabRef.kind === "builtin" ? tabRef.computerId : "";
-    const computerId = refComputer === "local" ? options.restoredComputerId?.() ?? refComputer : refComputer;
+  function RestoredSchedulesTab({ tabId, active, onBack }: { tabId: string; active: boolean; onBack: () => void }) {
+    const state = useRestoredBinding();
+    return <RestoredSchedules tabId={tabId} active={active} onBack={onBack} state={state}
+      restoredWindow={restoredWindow} host={host} supportsRunChat={options.supportsRunChat} />;
+  }
+
+  function SelectedSchedulesTab({ computerId, active, onBack }: { computerId: string; active: boolean; onBack: () => void }) {
     const state = useBinding(computerId, active && Boolean(computerId));
     if (!active || !computerId) return null;
-    const back = onBack ?? (() => options.closeTab(tabId));
     if (state.status === "bound" && state.binding.computerId === computerId && !state.binding.signal.aborted) {
-      return <BoundSchedules key={computerBindingKey(state.binding)} binding={state.binding} host={host} onBack={back} supportsRunChat={options.supportsRunChat} />;
+      return <BoundSchedules key={computerBindingKey(state.binding)} binding={state.binding} host={host} onBack={onBack} supportsRunChat={options.supportsRunChat} />;
     }
-    const message = state.status === "bound" ? "Select this schedule’s computer to view its schedules."
-      : state.status === "connecting" ? "Connecting to the selected computer…" : "Connect this computer to view its schedules.";
-    return <ScheduleStatus message={message} onBack={back} />;
+    return <ScheduleBindingStatus state={state} onBack={onBack} />;
+  }
+
+  function SchedulesTab({ active, tabRef, tabId, onBack }: TabSurfaceProps) {
+    const computerId = tabRef.kind === "builtin" ? tabRef.computerId : "";
+    const back = onBack ?? (() => options.closeTab(tabId));
+    return computerId === "local" && options.useRestoredBinding
+      ? <RestoredSchedulesTab key={tabId} tabId={tabId} active={active} onBack={back} />
+      : <SelectedSchedulesTab computerId={computerId} active={active} onBack={back} />;
   }
 
   const undo = [
