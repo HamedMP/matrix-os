@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { SquareTerminal } from "lucide-react";
 import { closePane, focusPane, leaves, movePane, resizeFocusedPane, resizeSplit, singlePaneTab, splitPane, toggleZoom, type PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
-import { createPaneAttachManager } from "../terminal/terminal-runtime";
+import { createPaneAttachManager, type ExactPaneAttachment } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
 import TerminalView from "../terminal/TerminalView";
 import { TerminalPaneTree } from "../terminal-window/TerminalPaneTree";
@@ -27,21 +27,22 @@ const usePaneTabs = create<{ tabs: Record<string, PaneTab>; save(id: string, val
 }));
 const newPaneId = () => crypto.randomUUID();
 
-function EmbeddedTerminal({ sessionName, snapshotKey, active, focused, onPaneAction }: {
-  sessionName: string; snapshotKey: string; active: boolean; focused: boolean; onPaneAction(action: TerminalPaneAction): void;
+function EmbeddedTerminal({ sessionName, snapshotKey, active, focused, exact, onPaneAction }: {
+  exact?: ExactPaneAttachment; sessionName: string; snapshotKey: string; active: boolean; focused: boolean; onPaneAction(action: TerminalPaneAction): void;
 }) {
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
-    const instance = createPaneAttachManager();
+    const instance = createPaneAttachManager(exact);
     setManager(instance);
     return () => instance.dispose();
-  }, []);
+  }, [exact]);
   return manager ? <TerminalView sessionName={sessionName} snapshotKey={snapshotKey} active={active} focused={focused}
     controlsHost={null} attachManager={manager} onPaneAction={onPaneAction} /> : null;
 }
 
-export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, describe, close, createBeside }: {
+export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, exact, describe, close, createBeside }: {
   tabId: string; sessionName: string; authority: string; native: boolean; title: string; computerName: string; active: boolean;
+  exact?: ExactPaneAttachment;
   describe(sessionName: string): StudioPaneTerminal | undefined;
   close(): void;
   createBeside(sessionName: string): Promise<string | null>;
@@ -94,9 +95,13 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
     }}
       renderPane={(leaf, focused) => {
         const terminal = describe(leaf.terminal);
+        const exactLeaf = leaf.terminal === sessionName ? exact : undefined;
+        if (exactLeaf && !exactLeaf.current()) return <p role="status">Terminal unavailable on this computer</p>;
         const live = active && terminal?.live === true;
+        const snapshotKey = native ? leaf.terminal : JSON.stringify(exactLeaf
+          ? [authority, leaf.terminal, exactLeaf.expectedIncarnation] : [authority, leaf.terminal]);
         return <>
-          <EmbeddedTerminal sessionName={leaf.terminal} snapshotKey={native ? leaf.terminal : JSON.stringify([authority, leaf.terminal])}
+          <EmbeddedTerminal sessionName={leaf.terminal} snapshotKey={snapshotKey} exact={exactLeaf}
             active={live} focused={live && focused} onPaneAction={(action) => run(leaf.id, action)} />
           {terminal?.live ? null : <p role="status">{terminal ? "Terminal finished" : "Terminal unavailable on this computer"}</p>}
         </>;
