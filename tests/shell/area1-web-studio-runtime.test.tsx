@@ -51,6 +51,7 @@ const inventory = {
 const file = "notes.txt";
 const etag = '"' + "0".repeat(64) + '"';
 let query: QueryClient;
+let heldIdentity: Promise<Response> | null;
 let fileCalls: { path: string; method: string; body: BodyInit | null | undefined; match: string | null }[];
 
 function Host({ chat, launchAppPath }: { chat?: ChatState; launchAppPath: string }) {
@@ -74,12 +75,16 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("WebSocket", class extends EventTarget { close() {} });
   fileCalls = [];
+  heldIdentity = null;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, window.location.origin);
     if (url.pathname === "/api/auth/computers") return Response.json(inventory);
     if (url.pathname.endsWith("/api/settings/onboarding-status")) return Response.json({ complete: true });
     if (url.pathname.endsWith("/api/shell/bootstrap")) return Response.json({ layout: { windows: [] }, apps: [], modules: [] });
-    if (url.pathname === explicitPath + "/api/system/info") return Response.json({ runtime });
+    if (url.pathname === explicitPath + "/api/system/info" || url.pathname === "/api/system/info") {
+      if (heldIdentity && new Headers(init?.headers).get("Authorization") === "Bearer test-owner-bearer") return heldIdentity;
+      return Response.json({ runtime });
+    }
     if (url.pathname === explicitPath + "/api/files/list") return Response.json({ entries: [{ name: file, type: "file" }] });
     if (url.pathname.endsWith("/api/files/blob") && url.searchParams.get("path") === file) {
       const method = init?.method ?? "GET";
@@ -139,22 +144,30 @@ describe("Area 1 Web Studio runtime and Editor", () => {
     expect(useWindowManager.getState().getWindow(id)).toEqual(placement);
   });
 
-  it("uses the verified document runtime for the selected row, the tab machine chip, status and empty copy", async () => {
+  it.each([`/vm/alice?runtime=${slot}`, "/"])("uses the verified runtime from %s for the selected row, chip, status and empty copy", async (path) => {
+    window.history.replaceState(null, "", path);
     useWindowManager.getState().openWindow("Artifact", "apps/artifact/index.html", 60);
     const id = useWindowManager.getState().focusedWindowId!;
     const chat = { connected: false, conversations: [] } as unknown as ChatState;
+    let resolveIdentity!: (response: Response) => void;
+    heldIdentity = new Promise((resolve) => { resolveIdentity = resolve; });
     start("apps/artifact/index.html", chat);
     const studio = within(await enterStudio());
-    const choices = within(studio.getByRole("listbox", { name: "Computers" }));
+    expect(studio.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    expect(within(studio.getByRole("tab", { name: /Artifact/ })).getByText("Current computer")).toBeTruthy();
+    await act(async () => { resolveIdentity(Response.json({ runtime })); });
+    const choices = within(await studio.findByRole("listbox", { name: "Computers" }));
     expect(await choices.findByRole("option", { name: /^Build laptop,/ })).toBeTruthy();
     expect(choices.queryByRole("option", { name: /^Main/i })).toBeNull();
     const row = studio.getByRole("treeitem", { name: /^Artifact,/ });
     expect(row.id).toBe(`st-row-s:computer:${slot}:${id}`);
     expect(row.getAttribute("aria-selected")).toBe("true");
-    expect(within(studio.getByRole("tab", { name: /Artifact/ })).getByText("Build laptop")).toBeTruthy();
-    expect(studio.getByLabelText("Computers: Build laptop offline")).toBeTruthy();
+    const tab = studio.getByRole("tab", { name: /Artifact/ });
+    expect(within(tab).getByText("Build laptop").closest(".ph-no-capture")).not.toBeNull();
+    expect(tab.closest('[title="Artifact · Build laptop"]')?.closest(".ph-no-capture")).toBeTruthy();
+    expect(studio.getByLabelText("Computers: Build laptop offline").closest(".ph-no-capture")).not.toBeNull();
     fireEvent.click(studio.getByRole("button", { name: "Close Artifact" }));
-    expect(studio.getByText("Nothing open on Build laptop")).toBeTruthy();
+    expect(studio.getByText("Nothing open on Build laptop").closest(".ph-no-capture")).not.toBeNull();
     expect(studio.queryByText(/Nothing open on Main/i)).toBeNull();
   });
 });
