@@ -1,6 +1,6 @@
 import type { CanonicalChatNavigationPageQuery } from "@matrix-os/contracts";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
-import { createCanonicalShellChatClient } from "./canonical-chat-client";
+import { CanonicalShellChatRequestError, createCanonicalShellChatClient } from "./canonical-chat-client";
 
 const canonicalReadPath = /^\/api\/(?:chat-navigation(?:\/page)?|chats\/chat_[A-Za-z0-9_-]+)$/;
 
@@ -19,7 +19,13 @@ export function createBoundCanonicalShellChatReader(binding: ComputerBinding, li
       return binding.request(path, { expectedTarget: true, canonicalChatRead: true,
         signal: init?.signal ? AbortSignal.any([requestSignal, init.signal]) : requestSignal });
     } });
-    const result = await run(client);
+    const result = await run(client).catch(async (error: unknown) => {
+      if (error instanceof CanonicalShellChatRequestError && error.status === 409) {
+        // The Gateway can see a replacement between the host probe and dispatch.
+        await binding.verifyTarget?.(requestSignal);
+      }
+      throw error;
+    });
     await binding.verifyTarget(requestSignal);
     requestSignal.throwIfAborted();
     return result;
