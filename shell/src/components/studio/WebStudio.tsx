@@ -139,7 +139,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <WebProjectCheckoutContext.Provider value={projectPicker.occurrences}>
-    <WebHostedProjectComputersContext.Provider value={projectPicker.host.computers}>
+    <WebHostedProjectComputersContext.Provider value={projectPicker.computers}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
