@@ -68,6 +68,7 @@
 .st-owner-space-row > .st-row { flex: 1; min-width: 0; text-align: start; }
 .st-owner-space-row > .st-row[aria-pressed="true"] { background: var(--studio-sidebar-selected); }
 .st-owner-space-page { padding: 24px; }
+.st-inbox-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .st-sidebar-bottom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .st-sidebar-projects-help { margin: 0; padding: 0 8px 4px; color: var(--studio-text-muted); font: var(--studio-text-caption); }
 
