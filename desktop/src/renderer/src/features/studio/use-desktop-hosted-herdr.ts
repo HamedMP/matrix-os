@@ -74,31 +74,37 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
     const current = () => !lifetime.signal.aborted && binding.current();
     const { platformHost, runtimeSlot } = useConnection.getState();
     const connect = (includeAdoptedHerdr: boolean) => wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot,
-      scope: { owner: ownerKey, current, includeAdoptedHerdr } });
+      scope: { owner: ownerKey, current, includeAdoptedHerdr, onUnavailable: retireAdoptedProof } });
     let scoped = false;
+    let streamEpoch = 0;
     let stopStream = connect(false);
     function selectStream(nextScoped: boolean) {
       if (nextScoped === scoped) return;
       scoped = nextScoped;
       stopStream = connect(scoped);
     }
+    function retireAdoptedProof() {
+      streamEpoch++;
+      last.current = null;
+      setInventory(null);
+      selectStream(false);
+    }
     let pending = false;
     async function refresh() {
       if (pending || !current()) return;
       pending = true;
+      const attemptEpoch = streamEpoch;
       try {
         const response = await client.get<{ workspaces: unknown }>("/api/terminal/workspaces?scopes=herdr",
           { signal: lifetime.signal, maxBytes: 16 * 1024 * 1024 });
-        if (!current()) return;
+        if (!current() || attemptEpoch !== streamEpoch) return;
         const catalog = parseCatalog(response, ownerKey);
         last.current = catalog;
         setInventory(catalog);
         selectStream(catalog.members.size > 0);
       } catch (error: unknown) {
-        if (current()) {
-          last.current = null;
-          setInventory(null);
-          selectStream(false);
+        if (current() && attemptEpoch === streamEpoch) {
+          retireAdoptedProof();
           console.warn("[studio-herdr] Owner inventory unavailable", error instanceof Error ? error.name : "UnknownError");
         }
       } finally { pending = false; }
