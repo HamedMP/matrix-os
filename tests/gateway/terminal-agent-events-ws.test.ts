@@ -194,9 +194,13 @@ describe("terminal events socket", () => {
 });
 
 describe("opted-in adopted terminal event recovery", () => {
-  it.each(["normal delivery", "seen attention delivery"])(
-    "invalidates once and discards a pre-gap read when backlog is found by %s",
-    async (delivery) => {
+  it.each([
+    { delivery: "normal delivery", failedAgain: false },
+    { delivery: "seen attention delivery", failedAgain: false },
+    { delivery: "normal delivery followed by a failed ordinary poll", failedAgain: true },
+  ])(
+    "invalidates once and discards a pre-gap read when backlog is found by $delivery",
+    async ({ delivery, failedAgain }) => {
       const row: HostedHerdrRow = {
         ref: { workspaceId: "tws_48455244524144500123456789abcdef", tabId: "tt_cccccccccccccccccccccccccccccccc" },
         incarnation: "ti_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", admittedAt: "2026-11-11T10:00:00.000Z",
@@ -205,11 +209,17 @@ describe("opted-in adopted terminal event recovery", () => {
       };
       const preGap = Promise.withResolvers<HostedHerdrRow[]>();
       const postGap = Promise.withResolvers<HostedHerdrRow[]>();
+      const afterFailure = Promise.withResolvers<HostedHerdrRow[]>();
       const listAdopted = vi.fn(async () => [] as HostedHerdrRow[])
-        .mockResolvedValueOnce([row]).mockReturnValueOnce(preGap.promise).mockReturnValueOnce(postGap.promise);
+        .mockResolvedValueOnce([row]).mockReturnValueOnce(preGap.promise).mockReturnValueOnce(postGap.promise)
+        .mockReturnValueOnce(afterFailure.promise);
       const ordinary = workspace(matrixWorkspace, matrixTab, "exited");
+      let ordinaryUnavailable = false;
       const hub = createTerminalEventHub({
-        runtime: { listWorkspaces: async () => [ordinary] as never },
+        runtime: { listWorkspaces: async () => {
+          if (ordinaryUnavailable) throw new Error("fixture ordinary poll failed");
+          return [ordinary] as never;
+        } },
         status: { get: async () => undefined, list: async () => new Map() },
         listAdopted, seen: memorySeen(), autoStart: false,
       });
@@ -251,13 +261,28 @@ describe("opted-in adopted terminal event recovery", () => {
         expect(frames.slice(firstGap).filter((frame) => frame.type === "snapshot")).toEqual([]);
         expect(JSON.stringify(frames.slice(firstGap))).not.toContain(row.incarnation);
 
-        postGap.resolve([]);
+        if (failedAgain) {
+          ordinaryUnavailable = true;
+          await hub.tick();
+          expect(frames.filter((frame) => frame.type === "missed")).toHaveLength(1);
+          ordinaryUnavailable = false;
+          // Even this recovery read captured the old pane before the newer gap.
+          postGap.resolve([row]);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await hub.tick();
+          expect(listAdopted).toHaveBeenCalledTimes(4);
+          expect(frames.slice(firstGap).filter((frame) => frame.type === "snapshot")).toEqual([]);
+          afterFailure.resolve([]);
+        } else {
+          postGap.resolve([]);
+        }
         await expect.poll(() => frames.slice(firstGap).filter((frame) => frame.type === "snapshot")).toHaveLength(1);
         expect(frames.filter((frame) => frame.type === "missed")).toHaveLength(1);
         expect(JSON.stringify(frames.slice(firstGap))).not.toContain(row.incarnation);
       } finally {
         preGap.resolve([]);
         postGap.resolve([]);
+        afterFailure.resolve([]);
         events?.onClose?.(new CloseEvent("close"), peer);
         hub.shutdown();
       }
