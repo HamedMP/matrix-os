@@ -160,7 +160,7 @@ export function useWebStudioProjectPicker(covered: boolean) {
     },
   });
   const candidates = pickerRead.data;
-  const inventoryStatus = pickerRead.isFetching ? "loading" : pickerRead.isError ? "unavailable" : undefined;
+  const inventoryStatus = pickerRead.isFetching ? "loading" : pickerRead.isError || pickerRead.isPaused ? "unavailable" : undefined;
   const accept = useCallback<Accepted>((checkout, title, binding) => {
     const ref = studioProjectPageRef(checkout.projectId, checkout.computerId);
     const path = ref && webHostedProjectWindowPath(ref);
