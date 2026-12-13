@@ -16,34 +16,34 @@ function startOfToday() {
 const kindNames: Record<AttentionItemRef["kind"], string> = { chat: "chat", terminal: "terminal", agent: "agent", "native-terminal": "terminal" };
 const reasonNames = { visit: "Opened", "pr-merged": "PR merged", idle: "Idle", manual: "Settled" } as const;
 
-type History = { states: AttentionState[]; nextCursor: string | null };
-const EMPTY_HISTORY: History = { states: [], nextCursor: null };
+interface HistoryPage { states: AttentionState[]; nextCursor: string | null; capped?: boolean }
+const EMPTY_PAGE: HistoryPage = { states: [], nextCursor: null };
+const INITIAL_HISTORY = { page: EMPTY_PAGE, cursor: null as string | null, loading: true, error: false, retry: 0 };
+type History = typeof INITIAL_HISTORY;
 
 function InboxHistory({ host, shelf }: { host: StudioInboxHost; shelf: InboxShelf }) {
   const { list } = host.attention;
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [history, setHistory] = useState<History>(EMPTY_HISTORY);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
+  const [read, setRead] = useState<{ list: typeof list; history: History } | null>(null);
+  // A new signal or port supplies a new list function, even for the same owner.
+  const { page, cursor, loading, error, retry } = read?.list === list ? read.history : INITIAL_HISTORY;
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
     const input = shelf === "archive" ? { shelf: "archived" as const, limit: PAGE_SIZE }
       : { shelf: "settled" as const, since: startOfToday(), limit: PAGE_SIZE };
-    void list(cursor ? { ...input, cursor } : input, signal).then((page) => {
+    void list(cursor ? { ...input, cursor } : input, signal).then((result) => {
       if (signal.aborted) return;
-      setHistory((previous) => {
-        const states = (cursor ? [...previous.states, ...page.states] : page.states).slice(0, HISTORY_LIMIT);
-        return { states, nextCursor: states.length < HISTORY_LIMIT ? page.nextCursor : null };
+      setRead((previous) => {
+        const history = previous?.list === list ? previous.history : INITIAL_HISTORY;
+        const received = cursor ? [...history.page.states, ...result.states] : result.states;
+        const states = received.slice(0, HISTORY_LIMIT);
+        const capped = received.length > HISTORY_LIMIT || (states.length >= HISTORY_LIMIT && result.nextCursor !== null);
+        return { list, history: { ...history, page: { states, capped, nextCursor: capped ? null : result.nextCursor }, loading: false, error: false } };
       });
-      setLoading(false);
-      setError(false);
     }, (failure: unknown) => {
       if (signal.aborted) return;
       console.warn("[studio-attention] History unavailable", failure instanceof Error ? failure.name : "UnknownError");
-      setError(true);
-      setLoading(false);
+      setRead((previous) => ({ list, history: { ...(previous?.list === list ? previous.history : INITIAL_HISTORY), loading: false, error: true } }));
     });
     return () => controller.abort();
   }, [shelf, list, cursor, retry]);
@@ -51,24 +51,25 @@ function InboxHistory({ host, shelf }: { host: StudioInboxHost; shelf: InboxShel
   return <section aria-label={label}>
     {loading ? <p role="status">Loading {label.toLowerCase()}…</p> : null}
     {error ? <div><p role="status">Couldn’t load {label.toLowerCase()}.</p><Button tone="studio" variant="outline" size="sm" onClick={() => {
-      setLoading(true); setError(false); setRetry((value) => value + 1);
+      setRead({ list, history: { page, cursor, loading: true, error: false, retry: retry + 1 } });
     }}>Retry</Button></div> : null}
-    {!loading && !error && !history.states.length ? <p>{shelf === "archive" ? "Nothing archived" : "Nothing settled today"}</p> : null}
-    {history.states.length > 0 ? <ul className="st-owner-space-list" aria-label={label}>
-      {history.states.map(({ item, settleReason }) => <li key={attentionItemKey(item)} className="st-row">
+    {!loading && !error && !page.states.length ? <p>{shelf === "archive" ? "Nothing archived" : "Nothing settled today"}</p> : null}
+    {page.states.length > 0 ? <ul className="st-owner-space-list" aria-label={label}>
+      {page.states.map(({ item, settleReason }) => <li key={attentionItemKey(item)} className="st-row">
         <span className="st-row-label">{host.titleFor?.(item) ?? `${shelf === "archive" ? "Archived" : "Settled"} ${kindNames[item.kind]}`}</span>
         {shelf === "settled" && settleReason ? <span className="st-row-meta">{reasonNames[settleReason]}</span> : null}
       </li>)}
     </ul> : null}
-    {history.nextCursor && !loading && !error ? <Button tone="studio" variant="outline" size="sm" onClick={() => {
-      setLoading(true); setCursor(history.nextCursor);
+    {page.capped ? <p>Showing the {HISTORY_LIMIT} most recent entries.</p> : null}
+    {page.nextCursor && !loading && !error ? <Button tone="studio" variant="outline" size="sm" onClick={() => {
+      setRead({ list, history: { page, cursor: page.nextCursor, loading: true, error: false, retry } });
     }}>Show more</Button> : null}
   </section>;
 }
 
 function InboxShelves({ host, initialShelf }: { host: StudioInboxHost; initialShelf: InboxShelf }) {
   const [shelf, setShelf] = useState(initialShelf);
-  return <section className="st-owner-space-page ph-no-capture">
+  return <section className="st-owner-space-page st-inbox-scroll st-focus ph-no-capture" aria-label="Inbox" tabIndex={0}>
     <h1>Inbox</h1>
     <PageTabs label="Inbox shelves" items={SHELVES} value={shelf} onChange={(next) => setShelf(next === "settled" ? "settled" : "archive")} />
     <InboxHistory key={`${shelf}:${host.attention.revision}`} host={host} shelf={shelf} />
