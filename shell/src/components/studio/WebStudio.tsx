@@ -13,7 +13,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useComputerNumberKeys, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -290,6 +290,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   });
   const selectedComputer = sidebarV1.selectedComputer;
   const rows = sidebarV1.model.rows;
+  // ⌥1–9 select a computer in sidebar order, ⌥0 all computers (Hamed 2026-12-13).
+  const computerOrder = useMemo(() => sidebarV1.model.sections.find(({ id }) => id === "computers")?.rows
+    .flatMap(({ scope }) => scope.kind === "computer" ? [scope.id] : []) ?? [], [sidebarV1.model]);
+  useComputerNumberKeys(computerOrder, (id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id }));
   // ⌘K Go to: computers, spaces and projects with the sidebar's marks (Hamed 2026-12-13).
   const selectSidebarScope = sidebarV1.onSelect;
   const palettePlaces = useMemo(() => studioPalettePlaces(sidebarV1.model, selectSidebarScope), [sidebarV1.model, selectSidebarScope]);

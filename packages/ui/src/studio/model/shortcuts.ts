@@ -20,9 +20,11 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
   { id: "studio.view-studio", title: "Switch to Studio", group: "Views", shortcut: "Ctrl+Meta+3" },
   { id: "studio.new-terminal", title: "New terminal", group: "Tabs", shortcut: "Mod+T" },
   { id: "studio.tab-close", title: "Close tab", group: "Tabs", shortcut: "Mod+W" },
+  { id: "studio.terminal-end", title: "End terminal", group: "Tabs", shortcut: "Mod+Shift+W" },
   { id: "studio.tab-n", title: "Go to tab 1–9", group: "Tabs", shortcut: "Mod+1" },
   { id: "studio.tab-next", title: "Next tab", group: "Tabs", shortcut: "Ctrl+Tab" },
   { id: "studio.tab-reopen", title: "Reopen closed tab", group: "Tabs", shortcut: "Mod+Shift+T" },
+  { id: "studio.computer-n", title: "Go to computer 1–9 (0: all)", group: "Tabs", shortcut: "Alt+1" },
   // Split, focus and zoom are shown as the terminal binds them on this platform (terminalPaneShortcut).
   { id: "terminal.split-right", title: "Split right", group: "Terminal panes", shortcut: "Mod+D" },
   { id: "terminal.split-down", title: "Split down", group: "Terminal panes", shortcut: "Mod+Shift+D" },

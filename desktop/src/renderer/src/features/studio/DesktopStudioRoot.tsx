@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useComputerNumberKeys, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
@@ -521,6 +521,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     openChat: openStudioChatTab,
     chatProject: (id) => chatRecords.find((record) => record.chat.id === id)?.projectId,
   }), [placedSources, computerId, scope.computerId, chatRecords]);
+  // ⌥1–9 select a computer in sidebar order, ⌥0 all computers (Hamed 2026-12-13).
+  const computerOrder = useMemo(() => sidebarV1.sections.find(({ id }) => id === "computers")?.rows
+    .flatMap(({ scope }) => scope.kind === "computer" ? [scope.id] : []) ?? [], [sidebarV1]);
+  useComputerNumberKeys(computerOrder, (id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id }));
   // ⌘K Go to: computers, spaces and projects with the sidebar's marks (Hamed 2026-12-13).
   const palettePlaces = useMemo(() => studioPalettePlaces(sidebarV1, selectSidebarScope), [sidebarV1, selectSidebarScope]);
   const restoredPaletteItems = useMemo(() => desktopRestoredPaletteItems(visibleTabs, placedSources, computerId,
