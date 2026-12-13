@@ -1,4 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { temporarySpaces } from "./temporary-spaces.js";
+import { isMatrixClientError } from "@matrix-os/client";
 import type { MatrixClient } from "@matrix-os/client";
 import type {
   StudioSpace, StudioSpaceCreateInput, StudioSpaceDeleteInput, StudioSpaceImportLegacyInput, StudioSpaceItem,
@@ -7,6 +9,8 @@ import type {
 
 export type StudioSpacesSdk = MatrixClient["studio"]["spaces"];
 export interface StudioSpacesSnapshot {
+  readonly temporary?: boolean;
+  readonly canStartTemporary?: boolean;
   readonly spaces: readonly StudioSpace[];
   readonly status: "signed-out" | "loading" | "ready" | "unavailable";
 }
@@ -15,7 +19,7 @@ const LOADING: StudioSpacesSnapshot = { spaces: [], status: "loading" };
 
 /** One controller per host, shared by the shell, sidebar, tab restore and the 97.3 page. */
 export function createStudioSpacesController() {
-  let binding: { owner: string; client: StudioSpacesSdk; abort: AbortController; authority: symbol } | null = null;
+  let binding: { owner: string; client: StudioSpacesSdk; temporary?: StudioSpacesSdk; abort: AbortController; authority: symbol } | null = null;
   let snapshot = SIGNED_OUT;
   let epoch = 0;
   let refreshId = 0;
@@ -23,7 +27,7 @@ export function createStudioSpacesController() {
   const listeners = new Set<() => void>();
 
   function publish(next: StudioSpacesSnapshot) {
-    snapshot = next;
+    snapshot = binding?.temporary ? { ...next, temporary: true } : next;
     for (const listener of listeners) listener();
   }
 
@@ -39,7 +43,7 @@ export function createStudioSpacesController() {
     const signal = editorSignal ? AbortSignal.any([ownerSignal, editorSignal]) : ownerSignal;
     const run = queue.then(async () => {
       signal.throwIfAborted();
-      const result = await send(active.client, { signal });
+      const result = await send(active.temporary ?? active.client, { signal });
       ownerSignal.throwIfAborted();
       epoch += 1;
       publish({ status: "ready", spaces: apply(result, snapshot.spaces) });
@@ -75,6 +79,15 @@ export function createStudioSpacesController() {
       epoch += 1;
       publish(binding ? LOADING : SIGNED_OUT);
     },
+    startTemporary() {
+      if (!binding || !snapshot.canStartTemporary || snapshot.spaces.length || binding.temporary) return false;
+      binding.abort.abort();
+      binding = { ...binding, temporary: temporarySpaces(), authority: Symbol("Window Spaces"), abort: new AbortController() };
+      epoch += 1;
+      queue = Promise.resolve();
+      publish({status: "ready", spaces: []});
+      return true;
+    },
     async refresh() {
       const active = binding;
       if (!active) return;
@@ -82,16 +95,19 @@ export function createStudioSpacesController() {
       const id = ++refreshId;
       const applies = () => binding === active && id === refreshId && revision === epoch;
       try {
-        const { spaces } = await active.client.list({}, { signal: active.abort.signal });
+        const { spaces } = await (active.temporary ?? active.client).list({}, { signal: active.abort.signal });
         if (applies()) publish({ status: "ready", spaces });
       } catch (error: unknown) {
-        if (applies()) publish({ ...snapshot, status: "unavailable" });
+        if (applies()) {
+          const missing = isMatrixClientError(error) && error.code === "not_found" && !snapshot.spaces.length;
+          publish({ spaces: snapshot.spaces, status: "unavailable", ...(missing ? {canStartTemporary: true} : {}) });
+        }
         if (!active.abort.signal.aborted) throw error;
       }
     },
     async members(items: StudioSpaceItem[]) {
       const active = current();
-      const result = await active.client.members({ items }, { signal: active.abort.signal });
+      const result = await (active.temporary ?? active.client).members({ items }, { signal: active.abort.signal });
       active.abort.signal.throwIfAborted();
       return result.memberships;
     },

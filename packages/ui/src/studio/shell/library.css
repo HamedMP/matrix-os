@@ -660,3 +660,12 @@
   .st-menu.st-library-picker[data-state="closed"] { animation:st-picker-close 145ms cubic-bezier(.32,.08,.35,1); pointer-events:none; }
   @keyframes st-picker-close { to { opacity:0; transform:scale(.988); } }
 }
+
+.st-space-window-note {
+  margin: 4px 8px 8px;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.st-space-window-note > button { margin-bottom: 5px; }

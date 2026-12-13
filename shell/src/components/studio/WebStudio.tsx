@@ -877,6 +877,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onNew={startHere}
         onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}
         folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesState={spacesSnapshot.status}
+        temporarySpaces={spacesSnapshot.temporary}
+        startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
         retrySpaces={() => {
           void spacesController.refresh().catch((error: unknown) => {
             console.warn("Spaces refresh failed", error instanceof Error ? error.name : "UnknownError");

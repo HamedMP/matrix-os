@@ -133,6 +133,7 @@ it("preserves a preview after using its contents and supports back and forward",
 
 it("shows a recoverable Spaces error instead of reporting an empty collection", () => {
   const retry = vi.fn();
+  const startTemporary = vi.fn();
   const props = { tabs, activeId: "s", onActivate: vi.fn(), onClose: vi.fn() };
   render(
     <StudioLibrary
@@ -140,6 +141,7 @@ it("shows a recoverable Spaces error instead of reporting an empty collection", 
       model={{ sections: [], label: "Everything", count: 0, rows: [], terminalRows: [] }}
       spacesState="unavailable"
       retrySpaces={retry}
+      startTemporarySpaces={startTemporary}
       selection={STUDIO_SIDEBAR_ALL}
       onSelect={vi.fn()}
       openScope={vi.fn()}
@@ -155,6 +157,9 @@ it("shows a recoverable Spaces error instead of reporting an empty collection", 
   expect(screen.queryByText("No spaces yet.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledOnce();
+  expect(startTemporary).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", {name: "Use temporary Spaces"}));
+  expect(startTemporary).toHaveBeenCalledOnce();
 });
 
 it("restores the place on tab selection and keeps matching project folders on different computers distinct", () => {

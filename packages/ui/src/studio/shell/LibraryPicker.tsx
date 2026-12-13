@@ -1,3 +1,4 @@
+import { LibrarySpaceNotice } from "./LibrarySpaceNotice.js";
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowUpRight, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -115,6 +116,7 @@ export function LibraryPicker({ lib }: { lib: LibraryState }) {
               <ArrowUpRight />
             </button>
           </div>
+          {directory === "Spaces" && <LibrarySpaceNotice lib={lib} />}
           <div className="st-picker-list" ref={list}>
             {rows.map((row, index) => (
               <button
@@ -130,7 +132,7 @@ export function LibraryPicker({ lib }: { lib: LibraryState }) {
                 <small>{row.unavailable ? "Unavailable" : (row.computer?.meta ?? row.count)}</small>
               </button>
             ))}
-            {!rows.length && <p>No matches</p>}
+            {!rows.length && (directory !== "Spaces" || lib.spacesState === "ready") && <p>{query ? "No matches" : "No " + directory.toLowerCase() + " yet"}</p>}
           </div>
         </Popover.Content>
       </Popover.Portal>

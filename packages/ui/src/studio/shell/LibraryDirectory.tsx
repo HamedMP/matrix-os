@@ -1,3 +1,4 @@
+import { LibrarySpaceNotice } from "./LibrarySpaceNotice.js";
 import { PlaceMark, PlaceNavigation, PlaceStat } from "./LibraryPlace.js";
 import { ScopeCard } from "./ScopePageChrome.js";
 import { PlaceTitle } from "./PlaceTitle.js";
@@ -264,21 +265,9 @@ function Page({ lib }: { lib: LibraryState }) {
         <Pick label="Sort" value={sort} values={["Default", "Name"]} select={setSort} />
       </div>
       <div className="st-library-results">
+        {directory === "Spaces" && <LibrarySpaceNotice lib={lib}/>}
         {directory === "Spaces" && lib.spacesState && lib.spacesState !== "ready" ? (
-          <p role="status">
-            {lib.spacesState === "loading" ? (
-              "Loading Spaces…"
-            ) : lib.spacesState === "signed-out" ? (
-              "Sign in to sync Spaces."
-            ) : (
-              <>
-                Spaces are unavailable.{" "}
-                <button type="button" onClick={lib.retrySpaces}>
-                  Retry
-                </button>
-              </>
-            )}
-          </p>
+          lib.spacesState !== "unavailable" && <p role="status">{lib.spacesState === "loading" ? "Loading Spaces…" : "Sign in to sync Spaces."}</p>
         ) : (
           ordered.length === 0 && (
             <p>

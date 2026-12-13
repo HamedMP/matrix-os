@@ -1,3 +1,4 @@
+import { LibrarySpaceNotice } from "./LibrarySpaceNotice.js";
 import {PlaceMark} from "./LibraryPlace.js";
 import { useLibrary } from "./LibraryContext.js";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -259,13 +260,11 @@ export function SidebarScopePane({ query = "", clearQuery, model, selection, onS
               )}
             </div>
             {section.id === "spaces" && expanded && library && !term && (
-              library.spacesState === "unavailable" ? (
-                <div className="st-library-notice">
-                  <span role="status">Spaces unavailable</span>
-                  {library.retrySpaces && <Button tone="studio" variant="ghost" size="sm" onClick={library.retrySpaces}>Retry</Button>}
-                </div>
-              ) : library.spacesState === "loading" && !rows ? <span className="st-library-notice" role="status">Loading Spaces…</span>
-                : !rows && library.create?.Spaces ? <button type="button" className="st-row" onClick={library.create.Spaces}><Plus aria-hidden/>Create your first Space</button> : null
+              <>
+              <LibrarySpaceNotice lib={library} />
+              {library.spacesState === "loading" && !rows ? <span className="st-library-notice" role="status">Loading Spaces…</span>
+                : !rows && library.create?.Spaces ? <button type="button" className="st-row" onClick={library.create.Spaces}><Plus aria-hidden/>Create your first Space</button> : null}
+              </>
             )}
             {projects && expanded ? (
               <div className="st-v1-projects-list" data-library={library ? "" : undefined}>

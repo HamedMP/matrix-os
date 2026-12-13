@@ -19,6 +19,8 @@ export interface LibraryProps {
   folder?: { controller: StudioFolderBrowserController; host: StudioFolderBrowserHost };
   spacesState?: StudioSpacesSnapshot["status"];
   retrySpaces?: () => void;
+  temporarySpaces?: boolean;
+  startTemporarySpaces?: () => void;
   model: StudioSidebarV1Model;
   selection: StudioSidebarV1Scope;
   onSelect(scope: StudioSidebarV1Scope): void;
