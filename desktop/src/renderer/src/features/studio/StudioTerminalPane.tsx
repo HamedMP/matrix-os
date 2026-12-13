@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { presencePaneAction, StudioPaneHeader, StudioPaneHints, type StudioComputerIconKind } from "@matrix-os/ui/studio";
 import { useComputerBinding } from "@matrix-os/ui/computers";
 import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
-import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { captureTerminalPaneClose, currentStudioTerminalTab, requestTerminalPaneClose, STUDIO_CAPTURE_TERMINAL_CLOSE, STUDIO_CLOSE_TERMINAL_PANE, type StudioCaptureTerminalClose, type StudioCloseRequest, type StudioPaneCloseOrigin } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
@@ -51,7 +51,9 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder
   const handleClose = useEffectEvent((event: Event) => {
     const request = (event as CustomEvent<StudioCloseRequest>).detail;
     if (!tabId || request?.tabId !== tabId) return;
-    const intent = request.intent === "hide" && flagOn("studio_v2_terminals") ? "focused" : request.intent;
+    // Hamed 2026-12-13: ⌘W closes like the tab's ×, so the view goes and the terminal keeps running; ⌘⇧W ends the
+    // focused pane's terminal with its foreground proof.
+    const intent = request.intent === "end" && flagOn("studio_v2_terminals") ? "focused-end" : request.intent;
     if (closePane(intent, request.terminal)) event.preventDefault();
   });
   const handleCapture = useEffectEvent((event: Event) => {

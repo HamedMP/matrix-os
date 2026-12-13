@@ -78,6 +78,6 @@ export function terminalPaneMenuSections(actions: TerminalPaneMenuActions, keys:
   }
   if (actions.clearScrollback) items.push({ id: "clear", label: "Clear scrollback", icon: RotateCcw, ...key(keys.clear), onSelect: actions.clearScrollback });
   if (actions.close) items.push({ id: "close", label: "Close pane", icon: X, ...key(keys.close), onSelect: actions.close });
-  if (actions.end) items.push({ id: "end", label: "Close terminal", icon: X, shortcut: "Mod+Alt+W", onSelect: actions.end });
+  if (actions.end) items.push({ id: "end", label: "Close terminal", icon: X, shortcut: "Mod+Shift+W", onSelect: actions.end });
   return [{ id: "pane", items }];
 }

@@ -145,7 +145,7 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
     {chrome.summarySlot ? createPortal(panes.size > 1 ? `${panes.size} panes · ${titleOf(focused?.sessionId, focused?.cwd)}` : titleOf(focused?.sessionId, focused?.cwd), chrome.summarySlot) : null}
     <TerminalPaneTree tab={view} embedded paneKey={(leaf) => leaf.id}
       shortcutHints={{ "split-right": keys.splitRight ?? undefined, "split-down": keys.splitDown ?? undefined,
-        close: chrome.requestCloseTerminal ? formatShortcut("Mod+Alt+W", mac) : undefined }}
+        close: chrome.requestCloseTerminal ? formatShortcut("Mod+Shift+W", mac) : undefined }}
       onFocus={onFocusPane} onPaneButton={(paneId, action) => {
         if (action !== "close" || !end(paneId)) onAction(paneId, BUTTON_ACTION[action]);
       }}

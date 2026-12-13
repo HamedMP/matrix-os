@@ -17,7 +17,8 @@ export interface StudioCaptureTerminalClose {
   terminal: string;
   add(tabId: string, close: () => void): void;
 }
-export type StudioCloseIntent = "hide" | "end" | "focused";
+/** `focused-end` (⌘⇧W): end the focused pane's terminal with the foreground proof, never just hide it. */
+export type StudioCloseIntent = "hide" | "end" | "focused" | "focused-end";
 export interface StudioCloseRequest { tabId: string; intent: StudioCloseIntent; terminal?: string }
 
 export function currentStudioTerminalTab(id: string): Tab | undefined {
@@ -109,12 +110,13 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, inte
   if (intent === "hide" || (intent === "focused" && !isFinalPane())) { closeView(); return; }
   const currentTarget = () => captured.currentTarget() && (intent !== "focused" || isFinalPane());
   const pane = describe?.(name);
-  const focused = intent === "focused"
+  const focusedIntent = intent === "focused" || intent === "focused-end";
+  const focused = focusedIntent
     ? bindFocusedNativeTerminalEnd(name, pane?.nativeEnd) ?? bindHostedTerminalEnd(name, binding, true)
     : null;
   // Without a foreground proof (hosted runtimes don't report it yet) ⌘W on the last pane falls back to the
-  // same guarded End as ⌘⌥W, which still asks first whenever the session says a program is running.
-  const guarded = intent === "focused" && focused ? null : bindGuardedTerminalEnd(name, binding);
+  // same guarded End as ⌘⇧W, which still asks first whenever the session says a program is running.
+  const guarded = focusedIntent && focused ? null : bindGuardedTerminalEnd(name, binding);
   const end = focused?.end ?? guarded;
   if (!end || !currentTarget()) { toast.error("Couldn't end this terminal."); return; }
   const closeOtherViews = captureStudioTerminalViews(name, (id) => useTabs.getState().closeTab(id), tab.id);

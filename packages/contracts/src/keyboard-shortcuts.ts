@@ -190,7 +190,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("voice.dictate", "voice", "Dictate", "Type by voice into the focused field.", [], [], { keyUp: true, anywhere: true }),
   action("terminal.focus", "terminal", "Terminal", "Open or focus the Terminal.", ["Cmd+Alt+T"], ["Ctrl+Alt+T"]),
   action("terminal.window", "terminal", "Terminal window", "Open the Terminal in its own window.", ["Cmd+Alt+Shift+T"], ["Ctrl+Alt+Shift+T"]),
-  action("terminal.end", "terminal", "End Studio terminal", "End the focused terminal session in Studio.", ...mod("Alt+W")),
+  action("terminal.end", "terminal", "End Studio terminal", "End the focused terminal session in Studio.", ...mod("Shift+W")),
   ...TERMINAL_WINDOW_ACTIONS,
 ];
 

@@ -46,6 +46,7 @@ import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindReque
 import { useShellSessions, type ShellSessionSummary } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useLocalPaneThemes } from "@desktop/renderer/src/stores/studio/local-pane-themes";
+import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
@@ -566,7 +567,21 @@ describe("Studio terminal panes", () => {
     } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
-  it("V1 focused Close confirms the final busy pane before ending its exact birth", async () => {
+  // Hamed 2026-12-13: ⌘W behaves like the tab's ×: the last pane's tab closes and its terminal keeps running.
+  it("⌘W on the last pane closes the tab like × and ends nothing", () => {
+    flags.terminalLooks = true;
+    useTabs.setState({ tabs: [{ ...tab(), id: "w-like-x", closable: true }], activeTabId: "w-like-x" });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<StudioTab tab={useTabs.getState().tabs[0]!} slot={document.createElement("span")} />);
+      act(() => { runStudioShortcut("tabs.close"); });
+      expect(useTabs.getState().tabs.some((entry) => entry.id === "w-like-x")).toBe(false);
+      expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
+      expect(useEndTerminalRequest.getState().pending).toBeNull();
+    } finally { useStudioTabsView.getState().setMounted(false); }
+  });
+
+  it("⌘⇧W confirms the final busy pane before ending its exact birth (Hamed 2026-12-13: ⌘W only closes the view)", async () => {
     flags.terminalLooks = true;
     const active: Tab = { ...tab(), id: "v1-final-busy", closable: true };
     const origin: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
@@ -586,13 +601,13 @@ describe("Studio terminal panes", () => {
     try {
       render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
       const attachment = within(paneOf(ORIGIN)).getByTestId("terminal");
-      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("terminal.end"); });
       const confirm = screen.getByRole("alertdialog");
       expect(confirm).toHaveTextContent("codex is still running.");
       fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
       expect(screen.getByTestId("terminal")).toBe(attachment);
       expect(deletion).not.toHaveBeenCalled();
-      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("terminal.end"); });
       act(() => { useTerminalAgentEvents.setState({ runtimeSlot: "other-computer" }); });
       fireEvent.click(screen.getByRole("button", { name: "End" }));
       await waitFor(() => expect(screen.getByRole("alertdialog")).toHaveTextContent("It could not be ended."));
@@ -612,7 +627,7 @@ describe("Studio terminal panes", () => {
   it.each([
     ["t91", "zsh", undefined], ["t91", "codex", 1712345678901],
     ["ci/t91", "zsh", 1712345678902], ["ci/t91", "codex", undefined], ["ci/t91", "vim", 1712345678903],
-  ] as const)("ends the last native pane at %s, confirming only non-shell foreground (%s)", async (address, program, createdAtMs) => {
+  ] as const)("⌘⇧W ends the last native pane at %s, confirming only non-shell foreground (%s)", async (address, program, createdAtMs) => {
     flags.terminalLooks = true;
     const active: Tab = { ...tab(`local:${address}`), id: "v1-native-final", closable: true };
     const foreground = program === "codex" ? { name: program, agent: program } : { name: program };
@@ -640,7 +655,7 @@ describe("Studio terminal panes", () => {
     try {
       await waitFor(() => expect(paneOf(active.sessionName!)).toHaveTextContent(fact.title));
       const attachment = within(paneOf(active.sessionName!)).getByTestId("terminal");
-      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("terminal.end"); });
       if (program !== "zsh") {
         const confirm = screen.getByRole("alertdialog");
         expect(confirm).toHaveTextContent(`${program} is still running.`);
@@ -648,7 +663,7 @@ describe("Studio terminal panes", () => {
         fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
         expect(screen.getByTestId("terminal")).toBe(attachment);
         expect(end).not.toHaveBeenCalled();
-        act(() => { runStudioShortcut("tabs.close"); });
+        act(() => { runStudioShortcut("terminal.end"); });
         fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End" }));
       } else {
         expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -658,7 +673,7 @@ describe("Studio terminal panes", () => {
       expect(screen.getByTestId("terminal")).toBe(attachment);
       await act(async () => { settle({ ok: false }); });
       expect(screen.getByTestId("terminal")).toBe(attachment);
-      if (program === "zsh") act(() => { runStudioShortcut("tabs.close"); });
+      if (program === "zsh") act(() => { runStudioShortcut("terminal.end"); });
       else fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End" }));
       expect(end).toHaveBeenCalledTimes(2);
       expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([
@@ -694,7 +709,7 @@ describe("Studio terminal panes", () => {
     } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
-  it("V1 focused Close claims one idle End until it settles and permits retry", async () => {
+  it("⌘⇧W claims one idle End until it settles and permits retry", async () => {
     flags.terminalLooks = true;
     const active: Tab = { ...tab(), id: "v1-final-idle", closable: true };
     const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
@@ -714,14 +729,14 @@ describe("Studio terminal panes", () => {
     try {
       render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
       const attachment = screen.getByTestId("terminal");
-      act(() => { runStudioShortcut("tabs.close"); });
-      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("terminal.end"); });
+      act(() => { runStudioShortcut("terminal.end"); });
       expect(deletion).toHaveBeenCalledOnce();
       expect(screen.getByTestId("terminal")).toBe(attachment);
       await act(async () => { settleEnd(new Response(null, { status: 409 })); });
       expect(screen.getByTestId("terminal")).toBe(attachment);
       response = Promise.resolve(new Response(null, { status: 204 }));
-      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("terminal.end"); });
       await waitFor(() => expect(screen.queryByTestId("terminal")).toBeNull());
       expect(deletion).toHaveBeenCalledTimes(2);
     } finally {

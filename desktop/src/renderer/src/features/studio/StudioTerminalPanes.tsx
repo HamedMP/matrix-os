@@ -54,7 +54,7 @@ function paneShortcutHints(endsTerminal: boolean): Partial<Record<PaneButton, st
     "split-right": "split-right", "split-down": "split-down", zoom: "fullscreen", close: "close",
   };
   return Object.fromEntries(Object.entries(keys).flatMap(([button, key]) => {
-    const binding = button === "close" && endsTerminal ? "Mod+Alt+W" : bindings[key];
+    const binding = button === "close" && endsTerminal ? "Mod+Shift+W" : bindings[key];
     return binding ? [[button, formatShortcut(binding, mac)]] : [];
   }));
 }
@@ -331,7 +331,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         } : undefined,
       }, STUDIO_PANE_MENU_KEYS).map((section) => host?.endPane ? {
         ...section,
-        items: section.items.map((item) => item.id === "close" ? { ...item, label: "Close terminal", shortcut: "Mod+Alt+W" } : item),
+        items: section.items.map((item) => item.id === "close" ? { ...item, label: "Close terminal", shortcut: "Mod+Shift+W" } : item),
       } : section)}>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={ownAttachment || leaf.terminal !== sessionName}
