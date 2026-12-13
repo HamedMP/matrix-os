@@ -10,6 +10,10 @@ import { EmptyState } from "./EmptyState.js";
 
 export const STUDIO_SPACE_PAGE_PATH = "__space__";
 
+export function isStudioSpacePageRef(ref: StudioTabRef | null | undefined): boolean {
+  return ref?.kind === "builtin" && ref.path === STUDIO_SPACE_PAGE_PATH;
+}
+
 export interface StudioScopePageHost {
   spaces: readonly StudioSidebarOwnerSpace[];
   status: "signed-out" | "loading" | "ready" | "unavailable";
