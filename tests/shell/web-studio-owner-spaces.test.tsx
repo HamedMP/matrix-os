@@ -101,7 +101,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired membership", "admitted Open", "ordinary admitted Open", "real bound transcript", "real retired Chat admission", "refused Open", "retired Open", "retired Space token"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
+it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired membership", "admitted Open", "ordinary admitted Open", "real bound transcript", "real retired Chat admission", "ready reader refused", "initial reader refused", "refused Open", "retired Open", "retired Space token"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
   const { db } = await createTestPlatformDb({ serializeTransactions: true });
   const unregister = registerStudioSpacePage();
   const admission = Promise.withResolvers<boolean>();
@@ -130,6 +130,8 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
     clerk.session = { id: "space-session", getToken: async () => token };
     const calls: { path: string; body: unknown }[] = [];
     const chatReads: { path: string; target: ReturnType<typeof parseChatExpectedTargetHeader>; credentials?: RequestCredentials }[] = [];
+    const refusedReads: { path: string; status: number }[] = [];
+    let refuseTargetOnce = scenario === "ready reader refused" || scenario === "initial reader refused";
     let releaseMembers!: () => void;
     const heldMembers = new Promise<void>((resolve) => { releaseMembers = resolve; });
     let refused = false;
@@ -146,7 +148,21 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
         }
         chatReads.push({ path: url.pathname, target: parseChatExpectedTargetHeader(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER) ?? undefined), credentials: init?.credentials });
         const { gateway } = await (chatGateway ??= createSpaceChatGateway(token));
-        const response = await gateway.request(url.pathname.slice(gatewayPrefix.length) + url.search, { headers: new Headers(init?.headers) });
+        const upstream = url.pathname.slice(gatewayPrefix.length) + url.search;
+        const headers = new Headers(init?.headers);
+        const refuseTarget = refuseTargetOnce && (scenario === "initial reader refused" ? url.pathname.endsWith("/api/chat-navigation")
+          : url.pathname.endsWith(`/api/chats/${releaseChatId}`));
+        if (refuseTarget) {
+          refuseTargetOnce = false;
+          // Replace the target at Gateway dispatch only. The identity probe still sees the original machine.
+          vi.stubEnv("MATRIX_MACHINE_ID", "dispatch-replacement");
+          try {
+            const rejected = await gateway.request(upstream, { headers });
+            refusedReads.push({ path: url.pathname, status: rejected.status });
+            return new Response(await rejected.text(), { status: rejected.status, headers: rejected.headers });
+          } finally { vi.stubEnv("MATRIX_MACHINE_ID", activeMachineId); }
+        }
+        const response = await gateway.request(upstream, { headers });
         if (scenario === "real retired Chat admission" && url.pathname === `${gatewayPrefix}/api/chats/${releaseChatId}`) {
           const bytes = new Uint8Array(await response.arrayBuffer());
           return new Response(new ReadableStream({ async pull(stream) {
@@ -193,12 +209,12 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
       const liveChat = useCanonicalChatState({ navigationScope: "fixture-bound-space", navigationGeneration: "space-session" });
       return <WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={liveChat} />;
     }
-    render(<QueryClientProvider client={queries}>{scenario === "real bound transcript" || scenario === "real retired Chat admission" ? <CanonicalHost /> :
+    render(<QueryClientProvider client={queries}>{scenario === "real bound transcript" || scenario === "real retired Chat admission" || scenario === "ready reader refused" ? <CanonicalHost /> :
       <WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={chat} />}</QueryClientProvider>);
     expect(screen.getByTestId("web-studio")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name }));
     expect(useWindowManager.getState().windows).toHaveLength(0);
-    if (scenario === "refused" || scenario === "ordinary document" || scenario === "confirmed empty" || scenario === "retired membership") {
+    if (scenario === "refused" || scenario === "ordinary document" || scenario === "confirmed empty" || scenario === "retired membership" || scenario === "initial reader refused") {
       expect(screen.getByRole("button", { name: `Pin ${name}` })).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: `Open ${name} in tab` }));
       try {
@@ -220,6 +236,14 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
           expect(await page.findByRole("button", { name: "Open Release summary" })).toBeVisible();
           expect(itemsHeading).toHaveFocus();
           expect(calls.filter(({ path }) => path.endsWith(".members"))).toHaveLength(2);
+        } else if (scenario === "initial reader refused") {
+          expect(await page.findByText("Space items unavailable")).toBeVisible();
+          expect(refusedReads).toEqual([{ path: `${gatewayPrefix}/api/chat-navigation`, status: 409 }]);
+          expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(false);
+          expect(page.queryByRole("button", { name: "Open Release summary" })).toBeNull();
+          fireEvent.click(page.getByRole("button", { name: "Retry space items" }));
+          expect(await page.findByRole("button", { name: "Open Release summary" })).toBeVisible();
+          expect(chatReads.filter(({ path }) => path.endsWith("/api/chat-navigation"))).toHaveLength(2);
         } else if (scenario === "retired membership") {
           await waitFor(() => expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(true));
           expect(await page.findByText("Loading space items")).toBeVisible();
@@ -271,6 +295,19 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
       return;
     }
     fireEvent.click(await screen.findByRole("button", { name: "Open Release summary" }));
+    if (scenario === "ready reader refused") {
+      const page = within((await screen.findByRole("heading", { level: 1, name })).parentElement!);
+      await waitFor(() => expect(refusedReads).toEqual([{ path: `${gatewayPrefix}/api/chats/${releaseChatId}`, status: 409 }]));
+      expect(await page.findByText("Space items unavailable")).toBeVisible();
+      expect(page.queryByRole("button", { name: "Open Release summary" })).toBeNull();
+      expect(useWindowManager.getState().getFocusedWindow()?.path).toBe("__space__");
+      fireEvent.click(page.getByRole("button", { name: "Retry space items" }));
+      fireEvent.click(await page.findByRole("button", { name: "Open Release summary" }));
+      const transcript = within(await screen.findByRole("region", { name: "Chat transcript" }));
+      expect(transcript.getByRole("heading", { name: "Release summary" })).toBeVisible();
+      expect(screen.queryByTestId("ambient-chat")).toBeNull();
+      return;
+    }
     if (scenario === "real retired Chat admission") {
       await expect(detailWaiting.promise).resolves.toBe(200);
       expect(useWindowManager.getState().getFocusedWindow()?.path).toBe("__space__");

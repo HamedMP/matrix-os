@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computers";
 import { StudioSpaceItemSchema, studioSpaceItemKey, type StudioSpace, type StudioSpaceItem, type StudioSpaceMembership } from "@matrix-os/contracts/studio";
@@ -30,13 +30,23 @@ function useWebSpaceMemberships(controller: OwnerSpacesController, snapshot: Stu
   const bindingState = useComputerBinding();
   const binding = matchingChatBinding(bindingState.status === "bound" ? bindingState.binding : null, source?.ownerId);
   const session = source?.session;
+  const [readerGeneration, setReaderGeneration] = useState(0);
   // The reader belongs to the verified computer, so an admitted Chat can keep it after leaving this Space.
-  const reader = useMemo(() => binding && session ? createBoundCanonicalShellChatReader(binding) : null, [binding, session]);
+  const readerScope = useMemo(() => binding && session ? {
+    reader: createBoundCanonicalShellChatReader(binding), generation: readerGeneration,
+  } : null, [binding, session, readerGeneration]);
+  const reader = readerScope?.reader ?? null;
+  const subscribeReader = useCallback((listener: () => void) => {
+    reader?.signal.addEventListener("abort", listener, { once: true });
+    return () => reader?.signal.removeEventListener("abort", listener);
+  }, [reader]);
+  const readerRetired = useSyncExternalStore(subscribeReader, () => reader?.signal.aborted === true, () => false);
   const sessionKey = session?.key ?? null;
-  const canReadCurrentChat = () => Boolean(session?.isCurrent() && reader && matchingChatBinding(binding, source?.ownerId) === binding);
+  const canVerifyComputer = () => Boolean(session?.isCurrent() && reader && matchingChatBinding(binding, source?.ownerId) === binding);
+  const canReadCurrentChat = () => Boolean(reader && !reader.signal.aborted && canVerifyComputer());
   const readCatalog = Boolean(sessionKey && canReadCurrentChat() && snapshot.status === "ready" && snapshot.spaces.length);
   const catalogRead = useQuery({
-    queryKey: ["web-studio-space-chat-catalog", sessionKey, binding?.generation, binding?.target],
+    queryKey: ["web-studio-space-chat-catalog", sessionKey, binding?.generation, binding?.target, readerScope?.generation],
     enabled: readCatalog, retry: false, gcTime: 0,
     queryFn: async ({ signal }) => {
       if (!reader || !canReadCurrentChat()) throw new DOMException("Space source changed", "AbortError");
@@ -58,7 +68,7 @@ function useWebSpaceMemberships(controller: OwnerSpacesController, snapshot: Stu
   }, [reader, catalogRead.data]);
   const readMemberships = readCatalog && catalogRead.isSuccess && items.length > 0;
   const membershipRead = useQuery({
-    queryKey: ["web-studio-space-memberships", sessionKey, binding?.generation, binding?.target,
+    queryKey: ["web-studio-space-memberships", sessionKey, binding?.generation, binding?.target, readerScope?.generation,
       snapshot.spaces.map(({ id, revision }) => [id, revision]), items.map(({ item }) => studioSpaceItemKey(item))],
     enabled: readMemberships,
     retry: false,
@@ -79,14 +89,18 @@ function useWebSpaceMemberships(controller: OwnerSpacesController, snapshot: Stu
   let status: NonNullable<StudioSidebarOwnerSpace["membersStatus"]> = "unavailable";
   if (bindingState.status === "connecting" || (readCatalog && catalogRead.isPending) || (readMemberships && membershipRead.isPending)) status = "pending";
   else if (knownEmpty || (readMemberships && membershipRead.isSuccess)) status = "ready";
+  const retryRetiredReader = readerRetired && canVerifyComputer();
+  const retryFailedRead = readCatalog && (catalogRead.isError || membershipRead.isError);
   return {
     items,
     memberships: status === "ready" ? membershipRead.data ?? [] : [],
     status,
     reader,
     truncated: catalogRead.data?.truncated ?? false,
-    retry: readCatalog && (catalogRead.isError || membershipRead.isError) ? () => {
-      if (canReadCurrentChat()) void retryRead();
+    retry: retryRetiredReader || retryFailedRead ? () => {
+      if (reader?.signal.aborted) {
+        if (canVerifyComputer()) setReaderGeneration((generation) => generation + 1);
+      } else if (canReadCurrentChat()) void retryRead();
     } : undefined,
     isCurrent: canReadCurrentChat,
   };
