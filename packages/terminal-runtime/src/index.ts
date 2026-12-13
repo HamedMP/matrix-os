@@ -15,3 +15,4 @@ export * from "./input-frame-queue.js";
 export { TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 export * from "./screen-capture.js";
 export * from "./agent-status.js";
+export { HostedHerdrAdmitSchema, HostedHerdrIdentitySchema, HostedHerdrRowSchema, hostedHerdrAuthorityFromEnv, type HostedHerdrAuthority, type HostedHerdrRow } from "./hosted-herdr-registry.js";
