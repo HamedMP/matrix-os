@@ -6,7 +6,7 @@ import type { UpgradeWebSocket, WSEvents, WSContext } from "hono/ws";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader, type TerminalWorkspace } from "@matrix-os/contracts";
 import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
 import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
 import { registerStudioBuiltins } from "@matrix-os/ui/studio";
@@ -20,6 +20,7 @@ import { createApiClient } from "@desktop/renderer/src/lib/api";
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { useTerminalAgentEvents } from "@desktop/renderer/src/stores/terminal-agent-events";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "@desktop/shared/request-session";
 import { createTerminalLiveOwnership } from "../../packages/gateway/src/terminal-live-ownership.js";
@@ -74,12 +75,21 @@ const generation = 9;
 const requestSession = desktopRequestSessionKey({ runtimeSlot, authGeneration: generation });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it.each(["failed inventory", "classic chrome"] as const)(
+it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
   "keeps the original adopted Codex pane guarded through %s", async (scenario) => {
   await hostedHerdrFixture(async ({ root, create, calls, input, changeBirth }) => {
     const socketPath = join(root, "matrix", "terminal-runtime.sock");
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const time = new Date().toISOString();
+    const ordinary: TerminalWorkspace = { scope: "main", id: workspaceId, status: "running",
+      canonicalSize: { cols: 120, rows: 36 }, revision: 1, createdAt: time, updatedAt: time,
+      tabs: [{ workspaceId, id: tabId, name: "Ordinary shell", cwd: "", status: "running",
+        accessScope: "owner", revision: 1, order: 0, createdAt: time, updatedAt: time }],
+    };
+    let ordinaryStatus: "idle" | "blocked" = "idle";
     const server = new TerminalRuntimeSocketServer({
-      socketPath, runtime: { listWorkspaces: async () => [] } as never, hostedHerdr: { authority, adoption: create() },
+      socketPath, runtime: { listWorkspaces: async () => [ordinary] } as never, hostedHerdr: { authority, adoption: create() },
     });
     await server.start();
     const runtime = new TerminalRuntimeSocketClient({ socketPath });
@@ -88,13 +98,17 @@ it.each(["failed inventory", "classic chrome"] as const)(
     const getPrincipal = () => ({ source: "jwt" as const, userId: authority.ownerId });
     const terminalRuntimeOwnerIds = [authority.ownerId];
     const hub = createTerminalEventHub({
-      runtime, status: { list: async () => new Map() } as never,
+      runtime, status: { list: async () => new Map([[`${workspaceId}:${tabId}`, {
+        ref: { workspaceId, tabId }, status: ordinaryStatus, reportedAt: time,
+      }]]) } as never,
       autoStart: false, listAdopted: () => runtime.listAdoptedHerdr(authority),
     });
     const sockets: MountedSocket[] = [];
+    const activeEvents = () => sockets.filter(({ url, readyState }) => url.pathname === "/ws/terminal/events" && readyState === 1);
     const peers = new Map<number, WSEvents>();
     let holdAdoptedSnapshot = true;
     let failInventory = false;
+    const pendingInventory = Promise.withResolvers<void>();
     const upgradeWebSocket = ((createEvents: (c: Context) => WSEvents) => (c: Context) => {
       peers.set(Number(c.req.header("x-test-socket")), createEvents(c));
       return c.text("upgrade");
@@ -179,12 +193,13 @@ it.each(["failed inventory", "classic chrome"] as const)(
 
       const reads: Array<{ url: URL; binding: string | null }> = [];
       const api = createApiClient({ baseUrl: origin, getRuntimeSlot: () => runtimeSlot,
-        fetchFn(url, init) {
+        async fetchFn(url, init) {
           const parsed = new URL(url);
           const binding = new Headers(init?.headers).get(DESKTOP_REQUEST_SESSION_HEADER);
           reads.push({ url: parsed, binding });
           if (parsed.pathname === "/api/system/info") return Promise.resolve(Response.json({ runtime: { machineId: target.machineId, runtimeSlot } }));
           if (parsed.pathname.startsWith("/api/terminal/")) {
+            if (parsed.searchParams.has("scopes") && scenario === "delayed inventory") await pendingInventory.promise;
             if (parsed.searchParams.has("scopes") && failInventory) return Promise.resolve(Response.json({}, { status: 503 }));
             if (parsed.searchParams.has("scopes") && binding !== requestSession) return Promise.resolve(Response.json({}, { status: 401 }));
             return Promise.resolve(app.request(parsed.pathname + parsed.search, init));
@@ -208,16 +223,29 @@ it.each(["failed inventory", "classic chrome"] as const)(
 
       await waitFor(() => expect(reads.find(({ url }) => url.pathname === "/api/terminal/workspaces"
         && url.searchParams.get("scopes") === "herdr")).toMatchObject({ binding: requestSession }));
+      if (scenario === "delayed inventory") {
+        await waitFor(() => expect(activeEvents().map(({ url }) => url.searchParams.get("scopes"))).toEqual([null]));
+        await waitFor(() => expect(useTerminalAgentEvents.getState().tabs[`${workspaceId}:${tabId}`]?.agentStatus).toBe("idle"));
+        ordinaryStatus = "blocked";
+        await act(() => hub.tick());
+        expect(await screen.findByRole("treeitem", { name: "Ordinary shell, Needs you" })).toBeVisible();
+        expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull();
+        pendingInventory.resolve();
+      }
       const eventSocket = await waitFor(() => {
         const ready = sockets.find(({ heldSnapshot }) => heldSnapshot);
         expect(ready).toBeDefined();
         return ready!;
       });
+      expect(activeEvents()).toEqual([eventSocket]);
       const snapshot = eventSocket.heldSnapshot!;
-      expect(snapshot).toMatchObject({ type: "snapshot", tabs: [{ ref, sidebar: { incarnation, agentSessionTitle: "Review changes" } }] });
+      expect(snapshot).toMatchObject({ type: "snapshot", tabs: expect.arrayContaining([
+        expect.objectContaining({ ref, sidebar: expect.objectContaining({ incarnation, agentSessionTitle: "Review changes" }) }),
+      ]) });
       const stale = JSON.parse(JSON.stringify(snapshot));
-      stale.tabs[0].sidebar.incarnation = `ti_${"0".repeat(32)}`;
-      stale.tabs[0].sidebar.agentSessionTitle = "Stale Codex topic";
+      const stalePane = stale.tabs.find((tab: { ref: { workspaceId: string } }) => tab.ref.workspaceId === ref.workspaceId);
+      stalePane.sidebar.incarnation = `ti_${"0".repeat(32)}`;
+      stalePane.sidebar.agentSessionTitle = "Stale Codex topic";
       act(() => eventSocket.onmessage?.({ data: JSON.stringify(stale) }));
       expect(screen.queryByText("Stale Codex topic")).toBeNull();
       expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull();
@@ -227,8 +255,8 @@ it.each(["failed inventory", "classic chrome"] as const)(
       expect(within(row).getByRole("img", { name: "Codex" })).toBeVisible();
       expect(row).toHaveClass("ph-no-capture");
       expect(screen.queryByText("Unrelated OSC prompt")).toBeNull();
-      expect(sockets.filter(({ url }) => url.pathname === "/ws/terminal/events")).toHaveLength(1);
-      expect(sockets.find(({ url }) => url.pathname === "/ws/terminal/events")?.url.searchParams.get("sidebar")).toBe("herdr");
+      expect(sockets.filter(({ url, readyState }) => url.pathname === "/ws/terminal/events" && readyState === 1)).toHaveLength(1);
+      expect(eventSocket.url.searchParams.get("sidebar")).toBe("herdr");
       fireEvent.click(within(row).getByRole("button", { name: "Open Review changes in a tab" }));
       expect(await screen.findByText("original pane replay")).toBeVisible();
       const selected = useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId);
@@ -264,6 +292,11 @@ it.each(["failed inventory", "classic chrome"] as const)(
         fireEvent.click(inputButton);
         expect(input).toEqual(["pwd\n"]);
         expect(screen.getByRole("tab", { name: /^Herdr terminal/ })).toBeVisible();
+        await waitFor(() => expect(activeEvents().map(({ url }) => url.searchParams.get("scopes"))).toEqual([null]));
+        await waitFor(() => expect(useTerminalAgentEvents.getState().tabs[`${workspaceId}:${tabId}`]?.agentStatus).toBe("idle"));
+        ordinaryStatus = "blocked";
+        await act(() => hub.tick());
+        expect(await screen.findByRole("treeitem", { name: "Ordinary shell, Needs you" })).toBeVisible();
 
         failInventory = false;
         fireEvent.focus(window);
@@ -272,7 +305,8 @@ it.each(["failed inventory", "classic chrome"] as const)(
         const newStream = sockets.filter(({ url }) => url.pathname === "/ws/terminal/events").at(-1)!;
         expect(newStream).not.toBe(eventSocket);
         expect(eventSocket.readyState).toBe(3);
-      } else {
+        expect(activeEvents()).toEqual([newStream]);
+      } else if (scenario === "classic chrome") {
         fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
         await waitFor(() => expect(screen.queryByTestId("studio-root")).toBeNull());
         expect(screen.getByText("Open Studio to view this terminal.")).toBeVisible();
@@ -290,7 +324,7 @@ it.each(["failed inventory", "classic chrome"] as const)(
       await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull());
       expect(screen.queryByText("original pane replay")).toBeNull();
       expect(calls.filter(({ method }) => method === "terminal.attach" || method === "terminal.run"))
-        .toEqual(Array.from({ length: 3 }, () => ({ method: "terminal.attach", terminal: pane.address })));
+        .toEqual(Array.from({ length: scenario === "delayed inventory" ? 2 : 3 }, () => ({ method: "terminal.attach", terminal: pane.address })));
       expect(screen.getByRole("tab", { name: /^Herdr terminal/ })).toBeVisible();
       expect(screen.queryByText("Review changes")).toBeNull();
     } finally {

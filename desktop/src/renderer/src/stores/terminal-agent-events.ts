@@ -2,6 +2,7 @@
 // Matrix computer: drives remote tab status dots and attention toasts. The
 // trusted core injects the gateway Bearer header on the upgrade, so the URL
 // carries no credential.
+import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { useConnection } from "./connection";
@@ -22,7 +23,20 @@ export function buildTerminalEventsWsUrl(baseUrl: string, runtimeSlot: string): 
   return runtimeSlot === "primary" ? url : `${url}?runtime=${encodeURIComponent(runtimeSlot)}`;
 }
 
-let stopActive: (() => void) | null = null;
+let active: { owner: string | null; stop(preserveOrdinary: boolean): void } | null = null;
+
+function clearScope(preserveOrdinary: boolean) {
+  if (!preserveOrdinary) {
+    useTerminalAgentEvents.setState(EMPTY_DESKTOP_EVENTS, true);
+    return;
+  }
+  const state = useTerminalAgentEvents.getState();
+  const tabs = Object.fromEntries(Object.entries(state.tabs).filter(([, tab]) =>
+    !isHostedAdoptedHerdrWorkspaceId(tab.ref.workspaceId)));
+  const attention = state.attention && Object.fromEntries(Object.entries(state.attention).filter(([key]) =>
+    !isHostedAdoptedHerdrWorkspaceId(key.split(":")[0] ?? "")));
+  useTerminalAgentEvents.setState({ ...state, tabs, attention, herdrOwner: null }, true);
+}
 
 /**
  * Connect to the given computer's events stream, replacing any previous
@@ -31,35 +45,42 @@ let stopActive: (() => void) | null = null;
 export function wireTerminalAgentEvents(options: {
   baseUrl: string;
   runtimeSlot: string;
-  herdr?: { owner: string; current(): boolean };
+  scope?: { owner: string; current(): boolean; includeAdoptedHerdr: boolean };
   createSocket?: (url: string) => TerminalEventsSocket;
 }): () => void {
-  stopActive?.();
+  const scope = options.scope;
+  const owner = scope?.owner ?? null;
+  active?.stop(active.owner === owner && scope?.current() === true);
   const legacyUrl = buildTerminalEventsWsUrl(options.baseUrl, options.runtimeSlot);
-  const url = options.herdr ? `${legacyUrl}${legacyUrl.includes("?") ? "&" : "?"}scopes=herdr&sidebar=herdr` : legacyUrl;
+  const url = scope?.includeAdoptedHerdr ? `${legacyUrl}${legacyUrl.includes("?") ? "&" : "?"}scopes=herdr&sidebar=herdr` : legacyUrl;
   // A browser WebSocket has every member the client uses; DOM handler
   // signatures are only narrower in their `this` and event types.
   const createSocket = options.createSocket ?? ((target: string) => new WebSocket(target) as unknown as TerminalEventsSocket);
   let current = true;
   const client = createTerminalEventsClient({
-    url: () => options.herdr?.current() === false ? null : url,
+    url: () => scope?.current() === false ? null : url,
     createSocket,
     onState: (state) => {
-      if (current && options.herdr?.current() !== false) {
-        useTerminalAgentEvents.setState({ ...state, herdrOwner: options.herdr?.owner ?? null }, true);
+      if (current && scope?.current() !== false) {
+        useTerminalAgentEvents.setState({ ...state, herdrOwner: scope?.includeAdoptedHerdr ? owner : null }, true);
       }
     },
   });
-  const stop = () => {
-    if (!current) return;
-    current = false;
-    client.stop();
-    if (stopActive === stop) stopActive = null;
-    useTerminalAgentEvents.setState(EMPTY_DESKTOP_EVENTS, true);
+  const registration = {
+    owner,
+    stop(preserveOrdinary: boolean) {
+      if (!current) return;
+      current = false;
+      client.stop();
+      if (active === registration) {
+        active = null;
+        clearScope(preserveOrdinary);
+      }
+    },
   };
-  stopActive = stop;
+  active = registration;
   client.start();
-  return stop;
+  return () => registration.stop(false);
 }
 
 /** The classic view and Studio take turns owning the single renderer stream. */
