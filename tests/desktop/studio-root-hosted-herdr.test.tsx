@@ -1,0 +1,263 @@
+// @vitest-environment jsdom
+import React, { useEffect, useRef, useState } from "react";
+import { join } from "node:path";
+import { Hono, type Context } from "hono";
+import type { UpgradeWebSocket, WSEvents, WSContext } from "hono/ws";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
+import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
+import { registerStudioBuiltins } from "@matrix-os/ui/studio";
+import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
+import type { ActiveAttachment, AttachManager } from "@desktop/renderer/src/features/terminal/attach-manager";
+import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
+import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { invoke } from "@desktop/renderer/src/lib/operator";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
+import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "@desktop/shared/request-session";
+import { createTerminalLiveOwnership } from "../../packages/gateway/src/terminal-live-ownership.js";
+import { registerTerminalWebSocketRoutes } from "../../packages/gateway/src/server/terminal-ws-routes.js";
+import { createTerminalWorkspaceRoutes, createTerminalWorkspaceProjectAdmission } from "../../packages/gateway/src/shell/workspace-routes.js";
+import { createTerminalEventHub } from "../../packages/gateway/src/terminal-agent/events.js";
+import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
+import { hostedHerdrFixture, hostedHerdrFixtureOwner as authority, hostedHerdrFixturePane as pane } from "../helpers/hosted-herdr-fixture.js";
+
+// The hosted Herdr pane must bypass Zellij. jsdom cannot resolve the native Zellij WASM asset.
+vi.mock("../../packages/terminal-runtime/src/native-scroll-bridge.js", () => ({
+  prepareNativeScrollPlugin: () => { throw new Error("Unexpected Zellij plugin launch"); },
+  queryNativeScroll: () => { throw new Error("Unexpected Zellij scroll query"); },
+}));
+
+// A pre-existing Herdr pane has no managed Chat session or harness launch in this fixture.
+vi.mock("../../packages/gateway/src/agent-session-manager.js", () => ({
+  hasActiveWorkspaceSessionForTerminalRef: () => false,
+}));
+
+vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent: vi.fn(() => () => undefined) }));
+
+// jsdom replaces xterm drawing while the pane uses the actual AttachManager and ShellSocket.
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
+  default: function MountedTerminal({ sessionName, active, attachManager }: {
+    sessionName: string; active: boolean; attachManager: AttachManager;
+  }) {
+    const [paint, setPaint] = useState("");
+    const attachment = useRef<ActiveAttachment | null>(null);
+    useEffect(() => {
+      if (!active) return;
+      attachment.current = attachManager.attach(sessionName, {
+        onState: () => undefined,
+        onOutput: (bytes) => setPaint(String(bytes)),
+        onGap: () => undefined,
+        onExit: () => undefined,
+      });
+      return () => {
+        attachment.current = null;
+        attachManager.detachActive();
+      };
+    }, [active, attachManager, sessionName]);
+    return <><output aria-label="Terminal output">{paint}</output>
+      <button type="button" onClick={() => attachment.current?.write("pwd\n")}>Send terminal input</button></>;
+  },
+}));
+
+const origin = "https://studio-herdr.fixture.invalid";
+const runtimeSlot = "primary";
+const target = { ownerId: authority.ownerId, machineId: "fixture-machine", runtimeSlot };
+const generation = 9;
+const requestSession = desktopRequestSessionKey({ runtimeSlot, authGeneration: generation });
+const expectedTarget = encodeChatExpectedTargetHeader(target);
+
+it("opens the exact original adopted Codex pane and refuses it after birth replacement", async () => {
+  await hostedHerdrFixture(async ({ root, create, calls, input, changeBirth }) => {
+    const socketPath = join(root, "matrix", "terminal-runtime.sock");
+    const server = new TerminalRuntimeSocketServer({
+      socketPath, runtime: { listWorkspaces: async () => [] } as never, hostedHerdr: { authority, adoption: create() },
+    });
+    await server.start();
+    const runtime = new TerminalRuntimeSocketClient({ socketPath });
+    const hostedHerdr = { authority, runtimeIdentity: { machineId: target.machineId, runtimeSlot }, runtime };
+    const app = new Hono();
+    const getPrincipal = () => ({ source: "jwt" as const, userId: authority.ownerId });
+    const terminalRuntimeOwnerIds = [authority.ownerId];
+    const hub = createTerminalEventHub({
+      runtime, status: { list: async () => new Map() } as never,
+      autoStart: false, listAdopted: () => runtime.listAdoptedHerdr(authority),
+    });
+    const sockets: MountedSocket[] = [];
+    const peers = new Map<number, WSEvents>();
+    let holdAdoptedSnapshot = true;
+    const upgradeWebSocket = ((createEvents: (c: Context) => WSEvents) => (c: Context) => {
+      peers.set(Number(c.req.header("x-test-socket")), createEvents(c));
+      return c.text("upgrade");
+    }) as UpgradeWebSocket;
+    class MountedSocket {
+      readonly url: URL;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      heldSnapshot: Record<string, unknown> | null = null;
+      private remote: WSEvents | undefined;
+      private peer = {
+        send: (text: string) => {
+          if (holdAdoptedSnapshot && this.url.pathname === "/ws/terminal/events") {
+            const frame = JSON.parse(text);
+            if (frame.type === "snapshot" && frame.tabs.some((tab: { sidebar?: unknown }) => tab.sidebar)) {
+              this.heldSnapshot = frame;
+              return;
+            }
+          }
+          this.onmessage?.({ data: text });
+        },
+        close: () => queueMicrotask(() => this.close()),
+        raw: { bufferedAmount: 0 },
+      } as unknown as WSContext;
+
+      constructor(url: string) {
+        this.url = new URL(url);
+        const id = sockets.push(this);
+        void Promise.resolve(app.request(this.url.pathname + this.url.search, {
+          headers: { "x-test-socket": String(id) },
+        })).then(() => {
+          this.remote = peers.get(id);
+          peers.delete(id);
+          if (this.readyState !== 0 || !this.remote) return;
+          this.readyState = 1;
+          this.onopen?.();
+          this.remote.onOpen?.(new Event("open"), this.peer);
+        }).catch((error: unknown) => {
+          console.error("[hosted-herdr-test] Gateway fixture rejected a socket", error);
+          this.onerror?.();
+        });
+      }
+
+      send(data: string) { this.remote?.onMessage?.(new MessageEvent("message", { data }), this.peer); }
+      close() {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        this.remote?.onClose?.(new CloseEvent("close"), this.peer);
+        this.onclose?.();
+      }
+    }
+
+    app.route("/api/terminal", createTerminalWorkspaceRoutes({ runtime, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds, hostedHerdr }));
+    registerTerminalWebSocketRoutes({
+      app, upgradeWebSocket, homePath: root, terminalWorkspaceRuntime: runtime, hostedHerdr,
+      terminalLiveOwnership: createTerminalLiveOwnership(), workspaceSessionRuntimeBridge: { consumeSessionAttachment: vi.fn() } as never,
+      terminalRuntimeOwnerIds, chatRepository: null, terminalWorkspaceProjectAdmission: createTerminalWorkspaceProjectAdmission({ runtime }),
+      getPrincipal, captureTerminalEvent: vi.fn(), logBestEffortFailure: vi.fn(),
+      logUnexpectedJsonParseFailure: vi.fn(), logUnexpectedWsSendFailure: vi.fn(),
+    });
+    registerTerminalEventWebSocket({ app, upgradeWebSocket, hub, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds });
+
+    const previousConnection = useConnection.getState();
+    const previousSessions = useShellSessions.getState();
+    const unbind = bindDesktopStudioHost();
+    try {
+      const headers = { "content-type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: expectedTarget };
+      const candidates = await app.request("/api/terminal/herdr-import?binding=adopt-v1", { headers });
+      expect(candidates.status).toBe(200);
+      const [{ proof }] = (await candidates.json()).candidates;
+      const admitted = await app.request("/api/terminal/herdr-import/adopt", {
+        method: "POST", headers, body: JSON.stringify({ ...pane, proof }),
+      });
+      expect(admitted.status).toBe(201);
+      const { ref, incarnation } = await admitted.json();
+      const sessionName = `${ref.workspaceId}:${ref.tabId}`;
+
+      const reads: Array<{ url: URL; binding: string | null }> = [];
+      const api = createApiClient({ baseUrl: origin, getRuntimeSlot: () => runtimeSlot,
+        fetchFn(url, init) {
+          const parsed = new URL(url);
+          const binding = new Headers(init?.headers).get(DESKTOP_REQUEST_SESSION_HEADER);
+          reads.push({ url: parsed, binding });
+          if (parsed.pathname === "/api/system/info") return Promise.resolve(Response.json({ runtime: { machineId: target.machineId, runtimeSlot } }));
+          if (parsed.pathname.startsWith("/api/terminal/")) {
+            if (parsed.searchParams.has("scopes") && binding !== requestSession) return Promise.resolve(Response.json({}, { status: 401 }));
+            return Promise.resolve(app.request(parsed.pathname + parsed.search, init));
+          }
+          if (parsed.pathname === "/api/v1/studio.spaces.list") return Promise.resolve(Response.json({ ok: true, result: { spaces: [] } }));
+          return Promise.resolve(Response.json({ projects: [] }));
+        },
+      });
+      vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+      vi.stubGlobal("WebSocket", MountedSocket);
+      vi.mocked(invoke).mockImplementation(async (channel) => (channel === "local-terminal:watch" ? { status: "ready", terminals: [] } : { value: null }) as never);
+      useShellSessions.setState({ sessions: [], loading: false, creating: false, error: null });
+      useTabs.setState({ tabs: [], activeTabId: null });
+      useDesktopStudioGate.setState({ shell: true });
+      useConnection.setState({ status: "signed-in", userId: authority.ownerId, handle: "fixture", platformHost: origin,
+        authGeneration: generation, runtimeSlot, api });
+      registerStudioBuiltins();
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+
+      await waitFor(() => expect(reads.find(({ url }) => url.pathname === "/api/terminal/workspaces"
+        && url.searchParams.get("scopes") === "herdr")).toMatchObject({ binding: requestSession }));
+      const eventSocket = await waitFor(() => {
+        const ready = sockets.find(({ heldSnapshot }) => heldSnapshot);
+        expect(ready).toBeDefined();
+        return ready!;
+      });
+      const snapshot = eventSocket.heldSnapshot!;
+      expect(snapshot).toMatchObject({ type: "snapshot", tabs: [{ ref, sidebar: { incarnation, agentSessionTitle: "Review changes" } }] });
+      const stale = JSON.parse(JSON.stringify(snapshot));
+      stale.tabs[0].sidebar.incarnation = `ti_${"0".repeat(32)}`;
+      stale.tabs[0].sidebar.agentSessionTitle = "Stale Codex topic";
+      act(() => eventSocket.onmessage?.({ data: JSON.stringify(stale) }));
+      expect(screen.queryByText("Stale Codex topic")).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull();
+      holdAdoptedSnapshot = false;
+      act(() => eventSocket.onmessage?.({ data: JSON.stringify(snapshot) }));
+      const row = await screen.findByRole("treeitem", { name: /^Review changes/ });
+      expect(within(row).getByRole("img", { name: "Codex" })).toBeVisible();
+      expect(row).toHaveClass("ph-no-capture");
+      expect(screen.queryByText("Unrelated OSC prompt")).toBeNull();
+      expect(sockets.filter(({ url }) => url.pathname === "/ws/terminal/events")).toHaveLength(1);
+      expect(sockets.find(({ url }) => url.pathname === "/ws/terminal/events")?.url.searchParams.get("sidebar")).toBe("herdr");
+      fireEvent.click(within(row).getByRole("button", { name: "Open Review changes in a tab" }));
+      expect(await screen.findByText("original pane replay")).toBeVisible();
+      const selected = useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId);
+      expect(selected?.sessionName).toBe(sessionName);
+      expect(screen.getByRole("tab", { name: /^Codex Review changes/ })).toBeVisible();
+      const terminal = sockets.find(({ url }) => url.pathname === "/ws/terminal/tab");
+      expect(terminal?.url.searchParams.get("expectedIncarnation")).toBe(incarnation);
+      expect(terminal?.url.searchParams.get("lease")).toBe("exclusive");
+      fireEvent.click(screen.getByRole("button", { name: "Send terminal input" }));
+      await waitFor(() => expect(input).toEqual(["pwd\n"]));
+      expect(calls.filter(({ method }) => method === "terminal.attach" || method === "terminal.run"))
+        .toEqual([{ method: "terminal.attach", terminal: pane.address }]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Close Review changes" }));
+      await waitFor(() => expect(terminal?.readyState).toBe(3));
+      fireEvent.click(within(screen.getByRole("treeitem", { name: /^Review changes/ })).getByRole("button", { name: "Open Review changes in a tab" }));
+      expect(await screen.findByText("original pane replay")).toBeVisible();
+      expect(useTabs.getState().activeTabId).not.toBeNull();
+      expect(sockets.filter(({ url }) => url.pathname === "/ws/terminal/tab").map(({ url }) => url.searchParams.get("expectedIncarnation")))
+        .toEqual([incarnation, incarnation]);
+
+      changeBirth();
+      await hub.tick();
+      await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull());
+      expect(screen.queryByText("original pane replay")).toBeNull();
+      expect(calls.filter(({ method }) => method === "terminal.attach" || method === "terminal.run"))
+        .toEqual([{ method: "terminal.attach", terminal: pane.address }, { method: "terminal.attach", terminal: pane.address }]);
+    } finally {
+      cleanup();
+      sockets.forEach((socket) => socket.close());
+      hub.shutdown();
+      await server.close();
+      unbind();
+      useConnection.setState(previousConnection);
+      useShellSessions.setState(previousSessions);
+      useTabs.setState({ tabs: [], activeTabId: null });
+      useDesktopStudioGate.setState({ shell: null });
+      vi.unstubAllGlobals();
+    }
+  });
+}, 20_000);

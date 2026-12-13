@@ -2,7 +2,8 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react"
 import { ChevronDown, Plus } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
-import type { MachineConnection } from "../primitives/primitive-model.js";
+import { AgentMark } from "../primitives/AgentMark.js";
+import type { AgentMarkKind, MachineConnection } from "../primitives/primitive-model.js";
 
 interface RowBase {
   selected?: boolean;
@@ -18,6 +19,7 @@ interface RowBase {
   role?: "treeitem" | "option";
   level?: number;
   expanded?: boolean;
+  blockTitleReplay?: boolean;
 }
 
 function rowProps(base: RowBase, label: string) {
@@ -29,7 +31,7 @@ function rowProps(base: RowBase, label: string) {
     "aria-expanded": base.expanded,
     "aria-label": label,
     tabIndex: base.focused ? 0 : -1,
-    className: "st-row",
+    className: base.blockTitleReplay ? "st-row ph-no-capture" : "st-row",
     style: base.style,
     onClick: base.onClick,
     onKeyDown: base.onKeyDown,
@@ -95,15 +97,16 @@ export interface SessionRowProps extends RowBase {
   meta?: string;
   indent?: number;
   dim?: boolean;
+  foregroundAgent?: AgentMarkKind;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
-export function SessionRow({ title, kind, status, meta, indent = 26, dim, ...base }: SessionRowProps) {
+export function SessionRow({ title, kind, status, meta, indent = 26, dim, foregroundAgent, ...base }: SessionRowProps) {
   const Icon = kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal;
   return (
     <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <Status status={status} />
-      <Icon aria-hidden strokeWidth={1.75} />
+      {foregroundAgent ? <AgentMark agent={foregroundAgent} /> : <Icon aria-hidden strokeWidth={1.75} />}
       <span className="st-row-label">{title}</span>
       {meta ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
       {base.hoverAction}
