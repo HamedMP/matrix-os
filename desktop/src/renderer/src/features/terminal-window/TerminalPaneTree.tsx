@@ -17,6 +17,7 @@ export interface PaneInfo {
   detail?: string;
   icon?: ReactNode;
   working?: boolean;
+  canSplit?: boolean;
 }
 
 export type PaneButton = "split-right" | "split-down" | "zoom" | "close";
@@ -135,10 +136,11 @@ function ButtonIcon({ id, zoomed }: { id: PaneButton; zoomed: boolean }) {
   return <X size={12} aria-hidden="true" />;
 }
 
-function PaneButtons({ title, zoomed, onButton }: { title: string; zoomed: boolean; onButton(button: PaneButton): void }) {
+function PaneButtons({ title, zoomed, canSplit, onButton }: { title: string; zoomed: boolean; canSplit: boolean; onButton(button: PaneButton): void }) {
   return (
     <span className="flex shrink-0 items-center">
       {PANE_BUTTONS.map((button) => {
+        if (!canSplit && (button.id === "split-right" || button.id === "split-down")) return null;
         const label = button.id === "zoom" && zoomed ? "Restore" : button.label;
         return (
           <Button key={button.id} variant="ghost" title={`${label} (${button.keys})`} aria-label={`${label} pane ${title}`}
@@ -159,7 +161,8 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
     <div className="flex h-7 shrink-0 items-center gap-1 border-b px-1 text-[11px]"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
       {/* The title is the drag handle; Escape or a drop outside any pane ends a drag with no change. */}
-      <button type="button" draggable aria-label={`Move ${info.title}`} title="Drag onto another pane to split there"
+      <button type="button" draggable={info.canSplit !== false} aria-label={`Move ${info.title}`}
+        title={info.canSplit === false ? undefined : "Drag onto another pane to split there"}
         onDragStart={(event) => {
           event.dataTransfer?.setData("text/plain", leaf.id);
           setDrag({ source: leaf.id, target: null });
@@ -172,7 +175,7 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
         {info.working ? <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse rounded-full" style={{ background: FOCUS_OUTLINE }} /> : null}
         {info.detail ? <span className="min-w-0 truncate" style={secondaryText}>{info.detail}</span> : null}
       </button>
-      <PaneButtons title={info.title} zoomed={zoomed} onButton={(button) => props.onPaneButton(leaf.id, button)} />
+      <PaneButtons title={info.title} zoomed={zoomed} canSplit={info.canSplit !== false} onButton={(button) => props.onPaneButton(leaf.id, button)} />
     </div>
   );
 }
