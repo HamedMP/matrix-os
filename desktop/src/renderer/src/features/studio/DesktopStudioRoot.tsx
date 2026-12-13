@@ -29,6 +29,7 @@ import { localSessionName, useLocalTerminals } from "../terminal-window/use-loca
 import { createComputerTab } from "../terminal-window/computer-terminals";
 import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } from "./studio-terminal-launch";
 import { useDesktopProjectIngress } from "./use-desktop-project-ingress";
+import { useDesktopLocalProjectIngress } from "./use-desktop-local-project-ingress";
 import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
 import { desktopHostedAuthority } from "./desktop-exact-terminal";
@@ -149,9 +150,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return { ...ordinary, projects: [...ordinary.projects.filter(({ id }) => id !== "__loose__"), adopted] };
   }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, herdr.workspaces]);
   const localLabel = isMacPlatform() ? "This Mac" : "This computer";
+  const localProjectIngress = useDesktopLocalProjectIngress(localLabel, status === "signed-in", selection);
   const computers = useMemo<readonly TreeComputer[]>(() => native.state.status === "ready" ? [{
-    id: "local", label: localLabel, kind: "local", connection: "connected", projects: [],
-  }, computer] : [computer], [computer, localLabel, native.state.status]);
+    id: "local", label: localLabel, kind: "local", connection: "connected",
+    projects: localProjectIngress.projects.map(({ projectId, name }) => ({ id: projectId, name, sessions: [] })),
+  }, computer] : [computer], [computer, localLabel, native.state.status, localProjectIngress.projects]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const allRows = useMemo(() => buildSessionTree({ computers, selection: "all" }), [computers]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
@@ -221,6 +224,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
 
   const openRow = (row: SidebarRow) => {
+    if (row.type === "project" && row.computerId === "local") {
+      localProjectIngress.openKnownProject(row.project.id);
+      return;
+    }
     if (row.type === "session" && isHostedAdoptedHerdrWorkspaceId(row.session.id.split(":")[0] ?? "")) {
       if (row.computerId === computerId) herdr.open(row.session.id);
       return;
@@ -245,6 +252,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <Menu label={`New in ${row.label}`} trigger={<IconButton icon={Plus} label={`New in ${row.label}`} />}
         sections={[{ id: "create", items: [
           { id: "new-terminal", label: "New terminal", icon: Terminal, onSelect: () => startTerminal(row.id) },
+          ...(row.id === "local" && localProjectIngress.openFolder ? [{ id: "open-local-folder", label: "Choose a folder…",
+            onSelect: localProjectIngress.openFolder }] : []),
           ...(row.id === computerId && status === "signed-in" ? [{ id: "new-folder", label: "New folder",
             onSelect: () => setFolderCreate(bindDesktopStudioFolderCreate(row.id)) }] : []),
           ...(row.id === computerId && projectIngress.openFolder ? [{ id: "choose-folder", label: "Choose a folder…",
