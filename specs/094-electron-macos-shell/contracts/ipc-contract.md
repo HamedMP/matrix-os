@@ -13,6 +13,12 @@ logged (FR-081). The preload exposes exactly this surface via `contextBridge` as
 | `auth:poll` | `{}` | `{status: "pending"\|"authorized"\|"expired", profile?}` | profile = `{handle, userId}` — no token |
 | `auth:status` | `{}` | `{signedIn, handle?, runtimeSlot, platformHost}` | |
 | `auth:sign-out` | `{}` | `{ok}` | clears credential + embed partitions (FR-006) |
+| `studio:device-id` | `{legacyDeviceId?}` | `{deviceId}` | The main renderer can read the installation UUID and offer one valid previous UUID during first initialization. Main owns subsequent reads and writes. |
+| `studio:list-folders` | `{computerId:"local", path, includeHidden?, cursor?}` | Checked listing or typed refusal | Lists an installation-home directory with a bounded page. The empty path denotes home. The cursor is tied to the profile, directory and filter. |
+| `studio:project-checkout-list` | `{}` | Accepted Local Projects or typed refusal | Lists Projects with a stored Local Home for this installation. |
+| `studio:project-checkout-read` | `{projectId}` | Exact Local Project, checkout and target facts or typed refusal | Rechecks the stored checkout and its physical identity. |
+| `studio:project-checkout-resolve` | `{computerId:"local", path}` | Canonical Local checkout ref and path or typed refusal | Verifies the path before registering the checkout. The Project enters the accepted list after the opened receipt. |
+| `studio:project-checkout-opened` | `{projectId, computerId:"local", checkoutId}` | `{projectId, homeComputerId}` or typed refusal | Records the first accepted Home after checking the exact checkout, installation authority and main frame. |
 | `app:get-version` | `{}` | `{version, source: {commit, ancestors} \| null}` | Native version and build-time Git source; full 40-character hashes, at most 256 ancestors; no credentials |
 | `runtime:select` | `{slot: string(1-64)}` | `{ok}` | triggers socket teardown→rebuild broadcast |
 | `state:get` | `{key: enum}` | JSON value | window/layout/appearance reads |
