@@ -72,12 +72,3 @@ export function studioTabKey(ref: StudioTabRef): string {
     }
   }
 }
-
-const MAX_HOME_RELATIVE_FOLDER = 1024;
-export function isHomeRelativeFolderPath(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  if (value === "") return true;
-  // eslint-disable-next-line no-control-regex -- control characters are exactly what this refuses.
-  if (value.length > MAX_HOME_RELATIVE_FOLDER || value.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(value)) return false;
-  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
-}
