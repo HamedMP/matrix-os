@@ -19,7 +19,7 @@ export interface RailPaneState {
  * `registerSidebarPane({ railId, flag, component })`; a pane whose flag is off, or that is unregistered
  * while showing, falls back to the Computers pane.
  */
-/** Rail items that open a page in the main area and have no pane: they give the sidebar back to Computers. */
+/** Rail items that open a page in the main area: without a pane of their own they give the sidebar back to Computers. */
 const MAIN_AREA_RAILS = new Set(["apps", "files", "inbox"]);
 
 export function useRailPane(isFlagOn: (flag: string) => boolean): RailPaneState {
@@ -32,8 +32,9 @@ export function useRailPane(isFlagOn: (flag: string) => boolean): RailPaneState 
   const [selected, setSelected] = useState("studio");
   const pane = selected === "studio" ? simplePane : panes.find((entry) => entry.railId === selected) ?? null;
   const select = useCallback((railId: string) => {
-    if (railId === "studio" || MAIN_AREA_RAILS.has(railId)) setSelected("studio");
+    if (railId === "studio") setSelected("studio");
     else if (panes.some((entry) => entry.railId === railId)) setSelected(railId);
+    else if (MAIN_AREA_RAILS.has(railId)) setSelected("studio");
   }, [panes]);
   return { activeId: pane && pane.mode !== "simple" ? selected : "studio", pane, select };
 }
