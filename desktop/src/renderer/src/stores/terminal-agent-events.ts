@@ -45,7 +45,12 @@ function clearScope(preserveOrdinary: boolean) {
 export function wireTerminalAgentEvents(options: {
   baseUrl: string;
   runtimeSlot: string;
-  scope?: { owner: string; current(): boolean; includeAdoptedHerdr: boolean };
+  scope?: {
+    owner: string;
+    current(): boolean;
+    includeAdoptedHerdr: boolean;
+    onUnavailable?(): void;
+  };
   createSocket?: (url: string) => TerminalEventsSocket;
 }): () => void {
   const scope = options.scope;
@@ -61,9 +66,14 @@ export function wireTerminalAgentEvents(options: {
     url: () => scope?.current() === false ? null : url,
     createSocket,
     onState: (state) => {
-      if (current && scope?.current() !== false) {
-        useTerminalAgentEvents.setState({ ...state, herdrOwner: scope?.includeAdoptedHerdr ? owner : null }, true);
+      if (!current || scope?.current() === false) return;
+      if (!state.connected && scope?.includeAdoptedHerdr && scope.onUnavailable) {
+        // A scoped resnapshot may be waiting on Herdr. The host can hand off to
+        // the ordinary stream before publishing a gap that also drops its facts.
+        scope.onUnavailable();
+        return;
       }
+      useTerminalAgentEvents.setState({ ...state, herdrOwner: scope?.includeAdoptedHerdr ? owner : null }, true);
     },
   });
   const registration = {

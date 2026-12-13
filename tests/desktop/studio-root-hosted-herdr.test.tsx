@@ -27,6 +27,7 @@ import { createTerminalLiveOwnership } from "../../packages/gateway/src/terminal
 import { registerTerminalWebSocketRoutes } from "../../packages/gateway/src/server/terminal-ws-routes.js";
 import { createTerminalWorkspaceRoutes, createTerminalWorkspaceProjectAdmission } from "../../packages/gateway/src/shell/workspace-routes.js";
 import { createTerminalEventHub } from "../../packages/gateway/src/terminal-agent/events.js";
+import { createTerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
 import { hostedHerdrFixture, hostedHerdrFixtureOwner as authority, hostedHerdrFixturePane as pane } from "../helpers/hosted-herdr-fixture.js";
 
@@ -75,7 +76,7 @@ const generation = 9;
 const requestSession = desktopRequestSessionKey({ runtimeSlot, authGeneration: generation });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
+it.each(["delayed inventory", "failed inventory", "scoped event gap", "classic chrome"] as const)(
   "keeps the original adopted Codex pane guarded through %s", async (scenario) => {
   await hostedHerdrFixture(async ({ root, create, calls, input, changeBirth }) => {
     const socketPath = join(root, "matrix", "terminal-runtime.sock");
@@ -87,7 +88,7 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
       tabs: [{ workspaceId, id: tabId, name: "Ordinary shell", cwd: "", status: "running",
         accessScope: "owner", revision: 1, order: 0, createdAt: time, updatedAt: time }],
     };
-    let ordinaryStatus: "idle" | "blocked" = "idle";
+    let ordinaryStatus: "idle" | "working" | "blocked" | "done" = "idle";
     const server = new TerminalRuntimeSocketServer({
       socketPath, runtime: { listWorkspaces: async () => [ordinary] } as never, hostedHerdr: { authority, adoption: create() },
     });
@@ -97,11 +98,24 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
     const app = new Hono();
     const getPrincipal = () => ({ source: "jwt" as const, userId: authority.ownerId });
     const terminalRuntimeOwnerIds = [authority.ownerId];
+    const preGap = Promise.withResolvers<void>();
+    const postGap = Promise.withResolvers<void>();
+    let eventReadGate: Promise<void> | null = null;
+    let gatedReads = 0;
+    const seen = createTerminalSeenStore({ path: null });
     const hub = createTerminalEventHub({
       runtime, status: { list: async () => new Map([[`${workspaceId}:${tabId}`, {
         ref: { workspaceId, tabId }, status: ordinaryStatus, reportedAt: time,
       }]]) } as never,
-      autoStart: false, listAdopted: () => runtime.listAdoptedHerdr(authority),
+      autoStart: false, seen,
+      async listAdopted() {
+        const gate = eventReadGate;
+        if (gate) {
+          gatedReads++;
+          await gate;
+        }
+        return runtime.listAdoptedHerdr(authority);
+      },
     });
     const sockets: MountedSocket[] = [];
     const activeEvents = () => sockets.filter(({ url, readyState }) => url.pathname === "/ws/terminal/events" && readyState === 1);
@@ -121,12 +135,15 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
       onclose: (() => void) | null = null;
       onerror: (() => void) | null = null;
       heldSnapshot: Record<string, unknown> | null = null;
+      readonly backlog = { bufferedAmount: 0 };
+      missed = 0;
       private remote: WSEvents | undefined;
       private peer = {
         send: (text: string) => {
-          if (holdAdoptedSnapshot && this.url.pathname === "/ws/terminal/events") {
+          if (this.url.pathname === "/ws/terminal/events") {
             const frame = JSON.parse(text);
-            if (frame.type === "snapshot" && frame.tabs.some((tab: { sidebar?: unknown }) => tab.sidebar)) {
+            if (frame.type === "missed") this.missed++;
+            if (holdAdoptedSnapshot && frame.type === "snapshot" && frame.tabs.some((tab: { sidebar?: unknown }) => tab.sidebar)) {
               this.heldSnapshot = frame;
               return;
             }
@@ -134,7 +151,7 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
           this.onmessage?.({ data: text });
         },
         close: () => queueMicrotask(() => this.close()),
-        raw: { bufferedAmount: 0 },
+        raw: this.backlog,
       } as unknown as WSContext;
 
       constructor(url: string) {
@@ -306,6 +323,47 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
         expect(newStream).not.toBe(eventSocket);
         expect(eventSocket.readyState).toBe(3);
         expect(activeEvents()).toEqual([newStream]);
+      } else if (scenario === "scoped event gap") {
+        const beforeInput = screen.getByRole("button", { name: "Send terminal input" });
+        const observed = activeEvents()[0]!;
+        const ordinaryKey = `${workspaceId}:${tabId}`;
+        const countReads = () => reads.filter(({ url }) => url.searchParams.get("scopes") === "herdr").length;
+        await waitFor(() => expect(useTerminalAgentEvents.getState().tabs[ordinaryKey]?.agentStatus).toBe("idle"));
+        eventReadGate = preGap.promise;
+        observed.backlog.bufferedAmount = 2 * 1024 * 1024;
+        ordinaryStatus = "working";
+        await act(() => hub.tick());
+        expect(observed.missed).toBe(1);
+        await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull());
+        expect(losingSocket.readyState).toBe(3);
+        fireEvent.click(beforeInput);
+        expect(input).toEqual(["pwd\n"]);
+        observed.backlog.bufferedAmount = 0;
+
+        eventReadGate = postGap.promise;
+        await act(async () => { preGap.resolve(); });
+        const before = countReads();
+        fireEvent.focus(window);
+        await waitFor(() => expect(countReads()).toBeGreaterThan(before));
+        await waitFor(async () => {
+          await act(() => hub.tick());
+          expect(gatedReads).toBeGreaterThanOrEqual(2);
+        });
+        expect(screen.queryByText("original pane replay")).toBeNull();
+        ordinaryStatus = "blocked";
+        await act(() => hub.tick());
+        expect(await screen.findByRole("treeitem", { name: "Ordinary shell, Needs you" })).toBeVisible();
+        ordinaryStatus = "done";
+        await act(() => hub.tick());
+        await waitFor(() => expect(useTerminalAgentEvents.getState().attention?.[ordinaryKey])
+          .toEqual({ doneAt: time, seen: false }));
+        expect(activeEvents()).toHaveLength(1);
+        expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull();
+
+        eventReadGate = null;
+        await act(async () => { postGap.resolve(); });
+        await screen.findByRole("treeitem", { name: /^Review changes/ });
+        expect(await screen.findByText("original pane replay")).toBeVisible();
       } else if (scenario === "classic chrome") {
         fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
         await waitFor(() => expect(screen.queryByTestId("studio-root")).toBeNull());
@@ -328,9 +386,12 @@ it.each(["delayed inventory", "failed inventory", "classic chrome"] as const)(
       expect(screen.getByRole("tab", { name: /^Herdr terminal/ })).toBeVisible();
       expect(screen.queryByText("Review changes")).toBeNull();
     } finally {
+      preGap.resolve();
+      postGap.resolve();
       cleanup();
       sockets.forEach((socket) => socket.close());
       hub.shutdown();
+      await seen.close();
       await server.close();
       unbind();
       useConnection.setState(previousConnection);
