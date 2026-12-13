@@ -38,6 +38,7 @@ import { useShellChatNavigation } from "./useChatNavigation";
 import { useUnreadChatNavigation } from "./useUnreadChatNavigation";
 import { useCanonicalChatAuthority } from "./useCanonicalChatAuthority";
 import { useCanonicalChatSelection } from "./useCanonicalChatSelection";
+import { useBoundCanonicalChatConversation } from "./useBoundCanonicalChatConversation";
 import { useSocket } from "@/hooks/useSocket";
 import type { ChatState, ChatSubmitOptions } from "@/hooks/useChatState";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -187,6 +188,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const navigation = useShellChatNavigation(client, eventSource, navigationScope, navigationGeneration);
   const authority = useCanonicalChatAuthority(navigation, client.agents, navigationScope, navigationGeneration);
   const { isCurrent } = authority;
+  const boundChat = useBoundCanonicalChatConversation(authority.identity, isCurrent);
+  const { closeBoundConversation } = boundChat;
   const composerIdentity = useMemo(() => ({ client, scope: navigationScope }), [client, navigationScope]);
   const unreadNavigation = useUnreadChatNavigation(client, navigation, unreadOnly);
   const { records, update: updateUnreadRecords, refresh: refreshUnread } = unreadNavigation;
@@ -301,6 +304,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       if (!isCurrent()) return;
       const view = collaborationViewFromLocation(window.location.pathname, window.location.search);
       if (view) {
+        closeBoundConversation();
         activeChatIdRef.current = undefined;
         detailRef.current = null;
         detailRequestGeneration.current += 1;
@@ -312,7 +316,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     };
     window.addEventListener("popstate", synchronizeFromHistory);
     return () => window.removeEventListener("popstate", synchronizeFromHistory);
-  }, [setActiveChatId, isCurrent]);
+  }, [setActiveChatId, isCurrent, closeBoundConversation]);
 
   useEffect(() => {
     if (!initialDraft || initialDraftConsumed.current) return;
@@ -750,6 +754,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 
   const newChat = useCallback(async (projectId?: string) => {
     if (!isCurrent()) return;
+    closeBoundConversation();
     draftSendAttempt.current = null;
     draftSessionRef.current += 1;
     setDraftSession(draftSessionRef.current);
@@ -763,10 +768,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView(null);
     leaveSharedChatPath();
-  }, [setActiveChatId, setDraftProjectId, isCurrent]);
+  }, [setActiveChatId, setDraftProjectId, isCurrent, closeBoundConversation]);
 
   const switchConversation = useCallback((chatId: string) => {
     if (!isCurrent()) return;
+    closeBoundConversation();
     if (activeChatIdRef.current === chatId) {
       setActiveChatId(chatId);
       void loadDetail(chatId);
@@ -781,10 +787,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView(null);
     leaveSharedChatPath();
-  }, [setActiveChatId, setDraftProjectId, isCurrent, loadDetail]);
+  }, [setActiveChatId, setDraftProjectId, isCurrent, loadDetail, closeBoundConversation]);
 
   const openSharedChat = useCallback((scopeId: string) => {
     if (!isCurrent()) return;
+    closeBoundConversation();
     activeChatIdRef.current = undefined;
     detailRef.current = null;
     detailRequestGeneration.current += 1;
@@ -793,10 +800,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView({ kind: "chat", scopeId });
     pushShellChatPath(`/shared/chat/${encodeURIComponent(scopeId)}`);
-  }, [setActiveChatId, isCurrent]);
+  }, [setActiveChatId, isCurrent, closeBoundConversation]);
 
   const openSharedProject = useCallback((scopeId: string) => {
     if (!isCurrent()) return;
+    closeBoundConversation();
     activeChatIdRef.current = undefined;
     detailRef.current = null;
     detailRequestGeneration.current += 1;
@@ -805,10 +813,11 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView({ kind: "project", scopeId });
     pushShellChatPath(`/shared/project/${encodeURIComponent(scopeId)}`);
-  }, [setActiveChatId, isCurrent]);
+  }, [setActiveChatId, isCurrent, closeBoundConversation]);
 
   const openSharedHome = useCallback(() => {
     if (!isCurrent()) return;
+    closeBoundConversation();
     activeChatIdRef.current = undefined;
     detailRef.current = null;
     detailRequestGeneration.current += 1;
@@ -817,7 +826,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     setSafeError(null);
     setSelectedCollaborationView({ kind: "home" });
     pushShellChatPath("/shared");
-  }, [setActiveChatId, isCurrent]);
+  }, [setActiveChatId, isCurrent, closeBoundConversation]);
 
   const abortCurrent = useCallback(() => {
     if (!isCurrent()) return false;
@@ -1245,6 +1254,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     submitMessage,
     newChat,
     switchConversation,
+    ...boundChat,
     abortCurrent,
     submitApproval,
     retryTurn,
