@@ -11,7 +11,7 @@ import { registerStudioSpacePage, studioScopeToken } from "@matrix-os/ui/studio"
 import type { ChatState } from "../../shell/src/hooks/useChatState";
 import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatState";
 import { resetWindowManagerLayoutPersistenceForTests, useWindowManager } from "../../shell/src/hooks/useWindowManager";
-import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
+import { useDesktopMode } from "../../shell/src/stores/desktop-mode";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import { WebViewHost } from "../../shell/src/components/studio/WebViewHost";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../platform/platform-db-test-helper";
@@ -87,7 +87,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("Uint8Array", new TextEncoder().encode("").constructor);
   window.history.replaceState(null, "", "/vm/space-test?runtime=review");
-  useWebStudioShell.setState({ lastNonStudioView: "desktop" });
+  useDesktopMode.setState({ mode: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
 });
 
