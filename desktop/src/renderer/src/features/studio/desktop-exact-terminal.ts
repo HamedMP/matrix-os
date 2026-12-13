@@ -19,11 +19,13 @@ export function desktopHostedAuthority({ status, api, userId, platformHost, runt
     ? JSON.stringify([userId, platformHost, runtimeSlot, authGeneration]) : null;
 }
 
-export function openExactStudioTerminal({ title, computerId, ref, birth }: {
-  title: string; computerId: StudioComputerId; ref: TerminalRef; birth: StudioTerminalBirth;
+export type VerifyExactTerminal = (name: string, incarnation: string) => boolean;
+
+export function openExactStudioTerminal({ title, computerId, ref, birth, verify }: {
+  title: string; computerId: StudioComputerId; ref: TerminalRef; birth: StudioTerminalBirth; verify?: VerifyExactTerminal;
 }): void {
   const sessionName = `${ref.workspaceId}:${ref.tabId}`;
-  if (!bindExactStudioTerminal(computerId, sessionName, birth)?.current()) return;
+  if (!bindExactStudioTerminal(computerId, sessionName, birth, verify)?.current()) return;
   const id = useTabs.getState().openTab({
     kind: "terminal", title, sessionName, studioTerminalBirth: birth,
     studioRef: { kind: "terminal", computerId, terminal: ref },
@@ -31,11 +33,13 @@ export function openExactStudioTerminal({ title, computerId, ref, birth }: {
   activateStudioTab(id);
 }
 
-export function bindExactStudioTerminal(computerId: string, name: string, birth: StudioTerminalBirth): ExactPaneAttachment | null {
+export function bindExactStudioTerminal(computerId: string, name: string, birth: StudioTerminalBirth,
+  verify?: VerifyExactTerminal): ExactPaneAttachment | null {
   const connection = useConnection.getState();
   const binding = captureStudioRuntime(computerId);
   if (!binding || !connection.runtimeSlot || !connection.platformHost || desktopHostedAuthority(connection) !== birth.authority) return null;
-  const current = () => binding.current() && exactCatalogEntry(birth.authority, name, birth.incarnation);
+  if (birth.source === "hosted-herdr" && !verify) return null;
+  const current = () => binding.current() && (verify ? verify(name, birth.incarnation) : exactCatalogEntry(birth.authority, name, birth.incarnation));
   return { baseUrl: connection.platformHost, runtimeSlot: connection.runtimeSlot, expectedIncarnation: birth.incarnation, current };
 }
 
