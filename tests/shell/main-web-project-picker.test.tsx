@@ -12,7 +12,7 @@ import { CHAT_EXPECTED_TARGET_HEADER, parseChatExpectedTargetHeader } from "@mat
 import { useComputerBinding } from "@matrix-os/ui/computers";
 import { Hono } from "hono";
 import { Kysely } from "kysely";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
@@ -32,6 +32,11 @@ const laptopRoute = "/vm/owner/~runtime/owned-aabbccdd";
 const documentPath = "/vm/owner?runtime=owned-aabbccdd";
 const chosenPath = "studio-checkout";
 const address = window.location.href;
+
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+});
 
 afterEach(() => {
   cleanup();
@@ -200,6 +205,7 @@ it("opens the exact Main checkout, reuses its Project window and shows the resel
 
   const first = await openFromPicker("release-first");
   expect(await openFromPicker("release-first")).toEqual(first);
+  fireEvent.click(screen.getByRole("tab", { name: "Checkouts", exact: true }));
   await replaceCheckout();
   const next = await openFromPicker("release-second");
   expect(next).toMatchObject({ windowId: first.windowId, projectId: first.projectId });
