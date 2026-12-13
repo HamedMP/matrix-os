@@ -5,7 +5,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
-  StudioFolderBrowserDialog, StudioScopePageContext, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow, type StudioScopeItemRow,
+  isStudioInboxRef, StudioFolderBrowserDialog, StudioInboxContext, StudioScopePageContext, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow, type StudioScopeItemRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useWebSchedulesComputer } from "@/components/schedules/schedules-studio";
@@ -19,6 +19,7 @@ import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studi
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
+import { useWebStudioAttention } from "./use-web-studio-attention";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useWebSpaceChatLauncher } from "./use-web-space-chat-launcher";
 import { useWebStudioComputer } from "./use-web-studio-computer";
@@ -36,6 +37,7 @@ export interface WebStudioProps extends WebStudioStartupProps {
 
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
 export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
+  const attention = useWebStudioAttention(ownerSpaceSession?.session);
   const shellFlagLookup = useShellFlagLookup();
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
@@ -158,6 +160,7 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
     <StudioScopePageContext.Provider value={{ spaces: ownerSpaces.sidebar?.spaces ?? [], status: ownerSpaces.status, onOpen: openSpaceRow, canOpenRow: ownerSpaces.canOpenRow, retryMembers: ownerSpaces.retryMembers }}>
     <WebProjectCheckoutContext.Provider value={projectPicker.occurrences}>
     <WebHostedProjectComputersContext.Provider value={projectPicker.computers}>
+    <StudioInboxContext.Provider value={attention ? { attention } : null}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -175,6 +178,7 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
           <StudioSidebar
             computers={computers} rows={rows} selection={currentSelection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             onAddProject={projectPicker.onAddProject}
+            attention={attention} archiveSelected={activeWindow ? isStudioInboxRef(webBuiltinTabRef(activeWindow)) : false}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             ownerSpaces={ownerSpaces.sidebar}
             notice={ownerSpaces.error ? <p role="alert">{ownerSpaces.error}</p> : undefined}
@@ -226,6 +230,7 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
       <StudioFolderBrowserDialog controller={projectPicker.controller} host={projectPicker.host} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
+    </StudioInboxContext.Provider>
     </WebHostedProjectComputersContext.Provider>
     </WebProjectCheckoutContext.Provider>
     </StudioScopePageContext.Provider>
