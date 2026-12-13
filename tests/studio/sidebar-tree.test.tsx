@@ -38,6 +38,23 @@ describe("StudioSidebar Projects entry", () => {
     expect(onAddProject).toHaveBeenCalledExactlyOnceWith();
     expect(props.onOpen).not.toHaveBeenCalled();
   });
+
+  it("keeps the same focused Open folder button when the first computer arrives", () => {
+    const onAddProject = vi.fn();
+    const props = { rows: [], selection: "all", onSelect: vi.fn(), signedIn: true,
+      search: "", onSearch: vi.fn(), split: 0.35, onOpen: vi.fn(), onToggle: vi.fn(), onAddProject };
+    const view = render(<StudioSidebar {...props} computers={[]} />);
+    const open = screen.getByRole("button", { name: "Open folder…", exact: true });
+    open.focus();
+    expect(open).toHaveFocus();
+
+    view.rerender(<StudioSidebar {...props} computers={[computer(0)]} />);
+    expect(screen.getByRole("listbox", { name: "Computers" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open folder…", exact: true })).toBe(open);
+    expect(open).toHaveFocus();
+    fireEvent.click(open);
+    expect(onAddProject).toHaveBeenCalledExactlyOnceWith();
+  });
 });
 
 describe("SidebarTree", () => {
