@@ -76,7 +76,7 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
     },
 
     setMode: (mode) => {
-      if (get().mode === mode) return;
+      if (get().mode === mode && get().hydrated) return;
       modeRevision += 1;
       set({ mode });
       persistMode(mode);

@@ -8,12 +8,12 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 
 describe("Electron Studio view launch gate", () => {
-  it("refuses an unregistered view id and falls back to Studio without touching the native mode", () => {
+  it("refuses an unregistered view id without changing Studio intent or the native mode", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     useStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
     const modeBefore = useNativeDesktopMode.getState().mode;
     useStudioShell.getState().setView("acme-view" as never);
-    expect(useStudioShell.getState()).toMatchObject({ active: true, lastNonStudioView: "desktop" });
+    expect(useStudioShell.getState()).toMatchObject({ active: false, lastNonStudioView: "desktop" });
     expect(useNativeDesktopMode.getState().mode).toBe(modeBefore);
     expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
     warn.mockRestore();

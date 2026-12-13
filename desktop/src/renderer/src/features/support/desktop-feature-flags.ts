@@ -10,8 +10,17 @@ import { subscribePostHogFlag, type FeatureFlagListener, type FeatureFlagSource,
 export const MAX_PENDING_FLAG_LISTENERS = 96;
 
 let activeClient: PostHogFlagClient | null = null;
+let clientRevision = 0;
+const clientChanges = new EventTarget();
 type Subscription = { start(): void; stop(): void };
 const subscriptions = new Set<Subscription>();
+
+export const desktopFeatureFlagClientRevision = () => clientRevision;
+
+export function onDesktopFeatureFlagClientChange(listener: () => void): () => void {
+  clientChanges.addEventListener("change", listener);
+  return () => clientChanges.removeEventListener("change", listener);
+}
 
 /**
  * Support owns the live client. Gates wait for initialization and rebind when account or relay
@@ -20,6 +29,8 @@ const subscriptions = new Set<Subscription>();
 export function markDesktopFeatureFlagsReady(client: PostHogFlagClient | null = posthog): void {
   if (activeClient === client) return;
   activeClient = client;
+  clientRevision += 1;
+  clientChanges.dispatchEvent(new Event("change"));
   for (const subscription of subscriptions) {
     subscription.stop();
     subscription.start();
