@@ -9,17 +9,36 @@ import { useCommandStore } from "../../shell/src/stores/commands";
 import { registerStudioCommand } from "@matrix-os/ui/studio";
 import { useWebStudioView } from "../../shell/src/stores/studio/studio-shell";
 
-const flags = vi.hoisted(() => ({ shell: false, schedules: false }));
-vi.mock("@/components/studio/use-shell-studio-flags", () => ({
-  useShellStudioFlags: () => ({ shell: flags.shell }),
-  useShellFlagLookup: () => (flag: string) => flag === "studio_v2_schedules" && flags.schedules,
-}));
+const flags = vi.hoisted(() => {
+  let snapshot = { shell: false, schedules: false };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    set(patch: Partial<typeof snapshot>) {
+      snapshot = { ...snapshot, ...patch };
+      listeners.forEach((listener) => listener());
+    },
+  };
+});
+vi.mock("@/components/studio/use-shell-studio-flags", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useShellStudioFlags: () => useSyncExternalStore(flags.subscribe, flags.getSnapshot),
+    useShellFlagLookup: () => {
+      const { schedules } = useSyncExternalStore(flags.subscribe, flags.getSnapshot);
+      return (flag: string) => flag === "studio_v2_schedules" && schedules;
+    },
+  };
+});
 
 afterEach(() => {
   cleanup();
   useWebStudioView.getState().setScope(null);
-  flags.shell = false;
-  flags.schedules = false;
+  flags.set({ shell: false, schedules: false });
 });
 
 describe("web CommandPalette design", () => {
@@ -69,16 +88,15 @@ describe("web CommandPalette design", () => {
       id: "schedules.open", title: "Open Schedules", group: "Studio", flag: "studio_v2_schedules", run,
     });
     try {
-      flags.shell = true;
-      const view = render(<CommandPalette open onOpenChange={close} />);
+      flags.set({ shell: true });
+      render(<CommandPalette open onOpenChange={close} />);
       expect(screen.queryByText("Open Schedules")).toBeNull();
       act(() => {
         useWebStudioView.getState().setScope("test-owner");
         useWebStudioView.getState().enter("test-owner");
       });
       expect(screen.queryByText("Open Schedules")).toBeNull();
-      flags.schedules = true;
-      view.rerender(<CommandPalette open onOpenChange={close} />);
+      act(() => flags.set({ schedules: true }));
       fireEvent.click(screen.getByText("Open Schedules"));
       expect(run).toHaveBeenCalledOnce();
       expect(close).toHaveBeenCalledWith(false);
