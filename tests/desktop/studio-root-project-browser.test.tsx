@@ -14,12 +14,15 @@ import { expect, it, vi } from "vitest";
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { registerStudioBuiltins } from "@matrix-os/ui/studio";
 import CommandPalette from "@desktop/renderer/src/features/palette/CommandPalette";
+import DesktopViewHost from "@desktop/renderer/src/features/studio/DesktopViewHost";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
 import { createApiClient } from "@desktop/renderer/src/lib/api";
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
+import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
 import { useUi } from "@desktop/renderer/src/stores/ui";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "@desktop/shared/request-session";
@@ -42,8 +45,10 @@ const computerId = `computer:${target.runtimeSlot}`;
 const requestSession = desktopRequestSessionKey({ runtimeSlot: target.runtimeSlot, authGeneration });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it.each(["accepted checkout", "same-slot replacement", "palette", "New menu"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
+it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "classic title", "view round trip", "retired while away", "closed while away"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
   const previous = useConnection.getState();
+  const previousStudio = useStudioShell.getState();
+  const previousNativeMode = useNativeDesktopMode.getState();
   const homePath = await mkdtemp(join(tmpdir(), "matrix-electron-project-browser-"));
   vi.stubGlobal("Uint8Array", new TextEncoder().encode("").constructor);
   vi.stubGlobal("crypto", webcrypto);
@@ -111,7 +116,13 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu"] as
     useConnection.setState({ status: "signed-in", userId: target.ownerId, handle: "fixture", platformHost: origin,
       authGeneration, runtimeSlot: target.runtimeSlot, api });
     registerStudioBuiltins();
-    render(<QueryClientProvider client={queryClient}><DesktopStudioRoot onViewChange={vi.fn()} />
+    const switchViews = scenario === "classic title" || scenario === "view round trip" || scenario.endsWith("while away");
+    if (switchViews) {
+      useStudioShell.setState({ hydrated: true, active: true });
+      useNativeDesktopMode.setState({ hydrated: true, mode: "desktop" });
+    }
+    render(<QueryClientProvider client={queryClient}>
+      {switchViews ? <DesktopViewHost overlayOpen={false} /> : <DesktopStudioRoot onViewChange={vi.fn()} />}
       {scenario === "palette" ? <CommandPalette /> : null}
     </QueryClientProvider>);
 
@@ -149,6 +160,39 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu"] as
       expect(useTabs.getState().tabs).toEqual([expect.objectContaining({ studioRef: {
         kind: "builtin", computerId, path: "__project__", instance: expect.stringMatching(/^proj_/),
       } })]);
+      if (switchViews) {
+        const projectTabId = useTabs.getState().activeTabId;
+        fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
+        await waitFor(() => expect(screen.queryByTestId("studio-root")).toBeNull());
+        if (scenario === "classic title") {
+          expect(document.querySelector(`[title*="${path}"]`)).toBeNull();
+          expect(screen.queryByRole("button", { name: new RegExp(path) })).toBeNull();
+        } else {
+          if (scenario === "retired while away") {
+            // Returning to the original authority display cannot resurrect a retired receipt.
+            act(() => {
+              useConnection.setState({ authGeneration: authGeneration + 1 });
+              useConnection.setState({ authGeneration });
+            });
+          } else if (scenario === "closed while away") {
+            const tab = useTabs.getState().tabs.find(({ id }) => id === projectTabId)!;
+            act(() => {
+              useTabs.getState().closeTab(tab.id);
+              useTabs.getState().openTab({ kind: "studio", title: "Project", studioRef: tab.studioRef });
+            });
+          }
+          fireEvent.keyDown(window, { ctrlKey: true, metaKey: true, code: "Digit3" });
+          if (scenario === "view round trip") {
+            const reopened = within(await screen.findByRole("tabpanel", { name: "Overview" }));
+            expect(reopened.getByText(`~/${path}`)).toBeVisible();
+            expect(useTabs.getState().activeTabId).toBe(projectTabId);
+          } else {
+            await waitFor(() => expect(screen.getByRole("heading", { name: path })).toBeVisible());
+            expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
+            expect(within(screen.getByRole("tablist", { name: "Open tabs" })).getByRole("tab", { name: /^Project/ })).toBeVisible();
+          }
+        }
+      }
     }
     const guarded = operations.filter(({ url }) => url.searchParams.get("view") === "folders" || url.pathname === "/api/projects/folder-open"
       || url.pathname.endsWith("/files-location") || url.pathname.endsWith("/studio-checkout"));
@@ -166,7 +210,11 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu"] as
     queryClient.clear();
     useUi.getState().setPaletteOpen(false);
     unbind();
+    useStudioShell.getState().flush();
+    useStudioShell.setState(previousStudio);
+    useNativeDesktopMode.setState(previousNativeMode);
     useDesktopStudioGate.setState({ shell: null });
+    useTabs.setState({ tabs: [], activeTabId: null });
     useConnection.setState(previous);
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
