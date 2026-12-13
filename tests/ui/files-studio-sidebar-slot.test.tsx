@@ -22,7 +22,7 @@ function computer(id: string, name: string): FilesComputer {
     const url = new URL(String(input));
     return app.request(`${url.pathname}${url.search}`, { method: init?.method });
   }) as typeof fetch);
-  return { id, name, kind: "cloud", status: "online", provider };
+  return { id, name, kind: id === "local" ? "this_mac" : "cloud", status: "online", provider };
 }
 
 beforeEach(() => {
@@ -42,8 +42,13 @@ describe("Files in Studio's sidebar", () => {
     const aside = screen.getByTestId("studio-sidebar");
     const nav = await within(aside).findByRole("navigation", { name: "Files sidebar" });
     expect(screen.getAllByRole("navigation", { name: "Files sidebar" })).toHaveLength(1);
-    expect(nav.firstElementChild?.getAttribute("aria-label")).toBe("Computer: Main computer");
-    expect(within(nav).queryByText("Computers")).toBeNull();
+    // Hamed 2026-12-13: a Computers list like Studio's own sidebar, not a menu.
+    const computers = within(nav).getByRole("region", { name: "Computers" });
+    expect(nav.firstElementChild).toBe(computers);
+    expect(within(computers).getByRole("button", { name: "Main computer, online" })).toHaveProperty("ariaPressed", "true");
+    fireEvent.click(within(computers).getByRole("button", { name: "This computer, online" }));
+    await waitFor(() => expect(within(computers).getByRole("button", { name: "This computer, online" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(within(nav).getAllByText("Computers")).toHaveLength(1);
     expect(within(nav).getByRole("button", { name: /Home/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Hide sidebar" })).toBeNull();
   });

@@ -16,8 +16,14 @@
    frame; only the sidebar's contents ease in from 12px left (transform + opacity). Closing is instant. */
 .st-shell-sidebar > * { transition: opacity 200ms var(--studio-motion-easing), transform 260ms var(--studio-motion-easing); }
 .st-shell[data-sidebar="collapsed"] .st-shell-sidebar > * { opacity: 0; transform: translateX(-12px); transition-duration: 0ms; }
+/* Closing: the main area slides over the sidebar (use-sidebar-close-slide) while its contents fade out under it. */
+.st-shell[data-sidebar-closing] .st-shell-sidebar { visibility: visible; overflow: visible; z-index: 0; pointer-events: none; }
+.st-shell[data-sidebar-closing] .st-shell-sidebar > * { width: var(--st-sidebar-w); flex: none; animation: st-sidebar-out 240ms var(--studio-motion-easing) forwards; }
+.st-shell[data-sidebar-closing] .st-shell-main { position: relative; z-index: 1; }
+@keyframes st-sidebar-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-12px); } }
 @media (prefers-reduced-motion: reduce) {
   .st-shell-sidebar > *, .st-shell[data-sidebar="collapsed"] .st-shell-sidebar > * { transform: none; }
+  @keyframes st-sidebar-out { from { opacity: 1; } to { opacity: 0; } }
 }
 /* Compact (macOS, sidebar collapsed; Figma collapsed shell): no title row. The rail runs to the top with Studio's own
    close light, and the main card starts at the top with the sidebar toggle leading its tab strip. */
@@ -29,6 +35,22 @@
 .st-shell[data-chrome="compact"] .st-shell-rail > .st-rail { flex: 1; min-height: 0; height: auto; }
 /* The Files page's places, portaled in by FilesExplorer (one sidebar on the Files page). */
 .st-files-sidebar-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding-top: 4px; }
+/* Files' places in Studio's sidebar read like Studio's own sections: sentence-case muted headers, Studio rows. */
+.st-files-hosted-nav { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+.st-files-hosted-nav ul { list-style: none; margin: 0; padding: 0; }
+.st-files-section-title { color: var(--studio-text-muted); font: var(--studio-text-caption); padding-left: 17px; }
+.st-files-hosted-nav [data-files-section] { margin: 0; }
+.st-files-hosted-nav [data-files-section-title] {
+  height: 32px; display: flex; align-items: center; margin: 0; padding: 0 8px 0 25px; text-transform: none; letter-spacing: normal; opacity: 1;
+  color: var(--studio-text-muted); font: var(--studio-text-caption);
+}
+.st-files-hosted-nav [data-files-side-row] {
+  height: var(--studio-size-row); padding: 0 8px 0 25px; gap: 8px; border-radius: var(--studio-radius-md); font: var(--studio-text-body); color: var(--studio-text-primary);
+  transition-property: background-color; transition-duration: var(--studio-motion-status); transition-timing-function: ease;
+}
+.st-files-hosted-nav [data-files-side-row]:hover { background: var(--studio-sidebar-hover); }
+.st-files-hosted-nav [data-files-side-row][data-active] { background: var(--studio-sidebar-selected, var(--studio-surface-hover)); }
+.st-files-hosted-nav [data-files-side-row] svg { color: var(--studio-text-muted); }
 .st-shell-window-controls {
   /* The native close light's spot (trafficLightPosition 14, 13), so it does not move when the others hide. */
   flex: none; height: var(--studio-size-titlebar); display: flex; align-items: flex-start; padding: 13px 0 0 14px;

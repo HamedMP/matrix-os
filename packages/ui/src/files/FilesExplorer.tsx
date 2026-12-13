@@ -30,6 +30,7 @@ import { FilesTrashView } from "./FilesTrash";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useFilesSidebarSlot } from "./files-sidebar-slot";
+import { FilesStudioComputers } from "./FilesStudioComputers";
 import { useMinuteClock } from "../chat/use-minute-clock";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, formatRelativeDay, joinFilePath, parentFilePath } from "./file-presentation";
@@ -747,18 +748,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
         </nav>
       ) : null}
       {hostedSidebar && sidebarSlot ? createPortal(
-        <nav aria-label="Files sidebar" data-files-sidebar="" data-files-hosted="" className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
-          <DesktopDropdownMenu label="Choose computer" zIndex={1000} items={computers.map((candidate) => ({
-            kind: "radio" as const, id: candidate.id, label: candidate.name, checked: candidate.id === computer.id,
-            onSelect: () => go({ computerId: candidate.id, path: "" }),
-          }))}>
-            <button type="button" aria-label={`Computer: ${computer.name}`} data-files-computer-switch="" className={`${sidebarRow} mb-2 h-8`}>
-              <ComputerGlyph computer={computer} />
-              <span className="flex-1 truncate font-medium">{computer.name}</span>
-              <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: STATUS_DOT[computer.status] }} />
-              <ChevronDown size={14} aria-hidden="true" className="opacity-60" />
-            </button>
-          </DesktopDropdownMenu>
+        <nav aria-label="Files sidebar" data-files-sidebar="" data-files-hosted="" className="st-files-hosted-nav">
+          <FilesStudioComputers computers={computers} currentId={computer.id} onSelect={(computerId) => go({ computerId, path: "" })} />
           <SidebarSection title="Favorites">
             <button type="button" data-files-side-row="" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
               <Home size={14} aria-hidden="true" />Home

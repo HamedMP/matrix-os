@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useSidebarCloseSlide } from "./use-sidebar-close-slide.js";
 import { STUDIO_SIDEBAR_WIDTH } from "@matrix-os/contracts/studio";
 import { clampSidebarWidth } from "../model/layout.js";
 import { StudioComputerOrderContext } from "./sidebar-computer-order.js";
@@ -34,6 +35,8 @@ export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, righ
   const start = useRef<{ x: number; width: number } | null>(null);
   // A non-finite width ("NaNpx") would invalidate the whole grid-template-columns and collapse the sidebar.
   const width = dragWidth ?? (Number.isFinite(sidebarWidth) ? clampSidebarWidth(sidebarWidth) : STUDIO_SIDEBAR_WIDTH.default);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const closing = useSidebarCloseSlide(mainRef, Boolean(sidebarCollapsed), compact, width);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -54,7 +57,7 @@ export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, righ
   };
 
   return (
-    <div className="st-root st-shell" data-sidebar={sidebarCollapsed ? "collapsed" : "open"} data-chrome={compact ? "compact" : undefined} style={{ ["--st-sidebar-w" as string]: `${width}px` }}>
+    <div className="st-root st-shell" data-sidebar={sidebarCollapsed ? "collapsed" : "open"} data-chrome={compact ? "compact" : undefined} data-sidebar-closing={closing ? "" : undefined} style={{ ["--st-sidebar-w" as string]: `${width}px` }}>
       {compact ? null : <div className="st-shell-title">{titlebar}</div>}
       <div className="st-shell-rail">
         {compact ? <div className="st-shell-window-controls">{windowControls}</div> : null}
@@ -89,7 +92,7 @@ export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, righ
           />
         )}
       </div>
-      <div className="st-shell-main">
+      <div className="st-shell-main" ref={mainRef}>
         <div className="st-main-card">
           {banner}
           <StudioComputerOrderContext.Provider value={computerOrder}>{main}</StudioComputerOrderContext.Provider>
