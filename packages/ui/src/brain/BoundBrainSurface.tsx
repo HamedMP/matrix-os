@@ -12,7 +12,7 @@ const drafts = new Map<string, BrainPendingDraft>();
 
 function createBoundBrainClient(binding: ComputerBinding) {
   return createBrainClient({
-    fetch(path, { method, body, signal }) {
+    fetch: (path, { method, body, signal }) => {
       if (method !== "GET" && method !== "PUT" && method !== "POST" && method !== "PATCH" && method !== "DELETE") {
         throw new TypeError("Unsupported Brain request method");
       }
