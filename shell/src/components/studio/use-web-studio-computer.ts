@@ -2,12 +2,29 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useComputerBinding } from "@matrix-os/ui/computers";
+import { useComputerBinding, type ComputerBindingState } from "@matrix-os/ui/computers";
 import { fleetHealth } from "@matrix-os/ui/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { readWebComputerInventory } from "@/lib/web-computer-inventory";
 import { useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
 import { webCurrentComputer, webTabViews } from "./web-studio-model";
+
+function currentHostedComputer(state: ComputerBindingState) {
+  if (state.status !== "bound" || state.binding.kind !== "hosted" || state.binding.signal.aborted) return null;
+  return state.binding;
+}
+
+async function readComputerLabel(gatewayUrl: string, signal: AbortSignal) {
+  const inventory = await readWebComputerInventory(signal);
+  if (signal.aborted) return null;
+  // The account's inventory selection can change in another tab. Match the
+  // exact route that the document provider already verified.
+  const origin = new URL(gatewayUrl).origin;
+  const match = inventory.items.find(({ handle, runtimeSlot }) =>
+    `${origin}/vm/${handle}/~runtime/${runtimeSlot}` === gatewayUrl,
+  );
+  return match?.label ?? null;
+}
 
 interface WebStudioComputerOptions {
   windows: readonly AppWindow[];
@@ -18,25 +35,14 @@ interface WebStudioComputerOptions {
 
 export function useWebStudioComputer({ windows, connected, selection, activeId }: WebStudioComputerOptions) {
   const requiresBinding = useWebTerminalBindingRequired();
-  const state = useComputerBinding();
-  const bound = state.status === "bound" ? state.binding : null;
-  const binding = bound?.kind === "hosted" && !bound.signal.aborted ? bound : null;
+  const binding = currentHostedComputer(useComputerBinding());
   const gatewayUrl = binding && "gatewayUrl" in binding && typeof binding.gatewayUrl === "string" ? binding.gatewayUrl : null;
   const { data: label } = useQuery({
     queryKey: ["web-studio-computer-label", binding?.generation],
     enabled: gatewayUrl !== null,
-    queryFn: async ({ signal }) => {
-      if (!binding || !gatewayUrl) return null;
-      const lifetime = AbortSignal.any([binding.signal, signal]);
-      const inventory = await readWebComputerInventory(lifetime);
-      if (lifetime.aborted) return null;
-      // A different tab can change the inventory selection. Use the exact route
-      // already verified by this document's binding to find its display name.
-      const origin = new URL(gatewayUrl).origin;
-      return inventory.items.find(({ handle, runtimeSlot }) =>
-        `${origin}/vm/${handle}/~runtime/${runtimeSlot}` === gatewayUrl,
-      )?.label ?? null;
-    },
+    queryFn: ({ signal }) => binding && gatewayUrl
+      ? readComputerLabel(gatewayUrl, AbortSignal.any([binding.signal, signal]))
+      : null,
   });
   const computerId = binding?.computerId ?? (requiresBinding ? null : "local");
   const computerLabel = label ?? (binding?.target.runtimeSlot === "primary" ? "Main Computer" : "Current computer");
