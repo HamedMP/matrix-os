@@ -140,6 +140,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
             {row.unavailable || row.path || row.computer?.meta ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
             <span className="st-v1-scope-spacer" />
+            {row.pinned ? <Bookmark className="st-v1-pin-mark" data-pin-mark="" aria-hidden fill="currentColor" /> : null}
             {row.status ? <Status status={row.status} dot /> : null}
             {row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
           </button>

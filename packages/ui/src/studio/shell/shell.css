@@ -174,7 +174,7 @@
 }
 .st-row:hover { background: var(--studio-sidebar-hover); }
 .st-row[aria-selected="true"] { background: var(--studio-sidebar-selected); }
-.st-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-focus-color, var(--studio-ring)); }
+.st-row:focus-visible { box-shadow: inset 0 0 0 2px var(--studio-focus-color, var(--studio-ring)); }
 .st-row[data-dim="true"] { opacity: 0.6; }
 .st-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-row-label-with-detail { display: flex; flex-direction: column; min-width: 0; line-height: 13px; }
@@ -197,7 +197,7 @@
 .st-row[data-computer="tree"] { gap: 7px; padding-right: 4px; }
 .st-row[data-computer="tree"] .st-row-hover-action { display: inline-flex; }
 /* `.st-row svg` (14 px) must not widen the chevron: Figma's is 12 px, so the tile and name sit 2 px further left. */
-.st-row .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }
+.st-row .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) var(--studio-motion-easing); }
 /* Sidebar option A slice 2 (Figma 95.1 / 95.14): tree lines, grey process or role text, the pane's agent link. */
 .st-tree-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--studio-border-default); pointer-events: none; }
 .st-row-sub { color: var(--studio-text-faint); }
@@ -238,7 +238,7 @@
 /* Inactive tabs keep the close slot in the layout while its control is hidden. */
 .st-tab:not([data-selected="true"]):not(:hover):not(:focus-within) .st-tab-close { visibility: hidden; }
 .st-tab:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
-.st-tab[data-selected="true"] { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
+.st-tab[data-selected="true"] { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
 .st-tab svg { width: 14px; height: 14px; flex: none; }
 .st-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .st-tab-close { display: inline-flex; flex: 0 0 16px; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 4px; border: 0; background: transparent; color: var(--studio-text-muted); padding: 0; cursor: pointer; }
@@ -766,8 +766,8 @@
 .st-sidebar-v1 .st-sidebar-top { padding-bottom: 1px; }
 .st-sidebar-v1 .st-pane-divider { flex: 0 0 8px; height: 8px; box-sizing: border-box; margin: 0 -6px; border-top: 1px solid var(--studio-border-default); }
 .st-sidebar-v1 .st-pane-divider::after { width: 28px; height: 3px; }
-.st-sidebar-v1 .st-pane-divider:focus-visible { outline: 1px solid var(--studio-focus-color); outline-offset: -1px; }
-.st-sidebar-v1 .st-section-header[data-section="agents"] { flex: 0 0 40px; padding-inline: 8px; }
+.st-sidebar-v1 .st-pane-divider:focus-visible { outline: 2px solid var(--studio-focus-color); outline-offset: -2px; }
+.st-sidebar-v1 .st-section-header[data-section="agents"] { flex: 0 0 32px; padding-inline: 8px; }
 .st-section-header[data-section="agents"] .st-section-header-label { font-variant-numeric: tabular-nums; }
 .st-agents-new-chat { position: relative; }
 .st-agents-new-chat::before { content: ""; position: absolute; inset: -8px; }
@@ -783,22 +783,33 @@
 .st-v1-scopes li ul { margin-left: 14px; padding-left: 3px; border-left: 1px solid var(--studio-border-default); }
 .st-v1-section-header { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 3px 0 8px; }
 .st-v1-section-header > button:first-child { display: flex; align-items: center; gap: 5px; background: transparent; border: 0; padding: 0; color: var(--studio-text-muted); font: var(--studio-text-caption); cursor: pointer; }
-.st-v1-section-header > button:first-child:focus-visible { outline: 1px solid var(--studio-focus-color); outline-offset: 2px; }
+.st-v1-section-header > button:first-child:focus-visible { outline: 2px solid var(--studio-focus-color); outline-offset: 2px; border-radius: var(--studio-radius-sm); }
 .st-v1-section-line { flex: 1; min-width: 4px; background: var(--studio-border-default); height: 1px; }
 .st-v1-scope-wrap { position: relative; display: flex; align-items: center; min-width: 0; border-radius: var(--studio-radius-md); }
-.st-v1-scope-wrap[data-selected="true"] { background: var(--studio-sidebar-selected); }
+/* Hover and selection paint the whole row (name, marks and the action overlay) as one surface. */
+.st-v1-scope-wrap:hover { background-color: var(--studio-sidebar-hover); }
+.st-v1-scope-wrap[data-selected="true"], .st-v1-scope-wrap[data-selected="true"]:hover { background-color: var(--studio-sidebar-selected); }
+.st-v1-scope-wrap .st-row.st-v1-scope:hover { background-color: transparent; }
 .st-v1-scope { height: 28px; min-width: 0; flex: 1; gap: 6px; padding-left: 0; }
 .st-v1-disclosure { flex: 0 0 24px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--studio-text-muted); }
 button.st-v1-disclosure { cursor: pointer; }
-button.st-v1-disclosure:focus-visible { outline: 1px solid var(--studio-focus-color); outline-offset: -1px; }
+button.st-v1-disclosure:focus-visible { outline: 2px solid var(--studio-focus-color); outline-offset: -2px; border-radius: var(--studio-radius-sm); }
 .st-v1-scope-name, .st-v1-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .st-v1-meta { color: var(--studio-text-muted); font: var(--studio-text-small); }
 .st-v1-scope-spacer { flex: 1; }
 .st-v1-scopes .st-v1-chevron, .st-v1-scopes .st-row > .st-v1-chevron:first-child { width: 12px; height: 12px; flex: none; }
+.st-v1-chevron { transition: transform var(--studio-motion-status) var(--studio-motion-easing); }
 .st-v1-chevron[data-expanded="false"] { transform: rotate(-90deg); }
-.st-v1-scope-actions { display: flex; align-items: center; padding-right: 2px; }
-.st-v1-scope-actions button:not([aria-pressed="true"]) { opacity: 0; }
-.st-v1-scope-wrap:is(:focus-within,:hover) .st-v1-scope-actions button { opacity: 1; }
+/* R2.1: at rest the row shows its pin, dot and count; actions overlay that end on hover or focus, so names never lose width. */
+.st-v1-scope-actions {
+  position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center; padding: 0 2px 0 6px;
+  background-color: inherit; border-radius: 0 var(--studio-radius-md) var(--studio-radius-md) 0;
+}
+.st-v1-scope-wrap:not(:hover):not(:has(:focus-visible)) .st-v1-scope-actions { visibility: hidden; }
+.st-v1-scope-wrap:has(:focus-visible):not(:hover):not([data-selected="true"]) { background-color: var(--studio-sidebar-hover); }
+.st-v1-scope-actions:empty { display: none; }
+.st-v1-pin-mark { width: 13px; height: 13px; flex: none; color: var(--studio-focus-color); }
+.st-v1-scopes .st-row > .st-v1-pin-mark { width: 13px; height: 13px; color: var(--studio-focus-color); }
 .st-v1-scope-actions button[aria-pressed="true"] { color: var(--studio-focus-color); background: transparent; }
 .st-v1-computer-mark { width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--studio-radius-sm); flex: none; }
 .st-v1-computer-mark[data-kind="local"] { color: var(--studio-status-working); background: var(--studio-tint-working); }

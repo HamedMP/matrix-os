@@ -7,6 +7,7 @@ import { STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS } from "../icon-map.js";
 import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
 import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
+import { STUDIO_PANE_SPLIT } from "@matrix-os/contracts/studio";
 import { ComputerRow, RowNewMenu, RowTerminalChooser } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
@@ -225,6 +226,7 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
         drag.next = clampPaneSplit(drag.split + offset / drag.height);
         onPreview(drag.next);
       }}
+      onDoubleClick={() => onCommit?.(STUDIO_PANE_SPLIT.default)}
       onPointerUp={(event) => stop(event.pointerId, true)}
       onPointerCancel={(event) => stop(event.pointerId)}
       onLostPointerCapture={(event) => stop(event.pointerId)}
