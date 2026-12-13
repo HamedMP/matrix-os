@@ -17,7 +17,7 @@ export function isStudioSpacePageRef(ref: StudioTabRef | null | undefined): bool
 export interface StudioScopePageHost {
   spaces: readonly StudioSidebarOwnerSpace[];
   status: "signed-out" | "loading" | "ready" | "unavailable";
-  onOpen(row: StudioScopeItemRow): void;
+  onOpen(row: StudioScopeItemRow, spaceId: string): void;
   canOpenRow?(row: StudioScopeItemRow): boolean;
   renderRowActions?(row: StudioScopeItemRow): ReactNode;
 }
@@ -44,11 +44,13 @@ function StudioSpacePage({ tabRef }: TabSurfaceProps) {
     <section className="st-owner-space-page ph-no-capture">
       <h1>{space.label}</h1>
       <h2>Items</h2>
-      {space.rows.length === 0 ? <p>Nothing live in this space.</p> : (
+      {space.membersStatus === "pending" ? <p role="status">Loading space items</p> :
+        space.membersStatus === "unavailable" ? <p role="status">Space items unavailable</p> :
+        space.rows.length === 0 ? <p>Nothing live in this space.</p> : (
         <ul className="st-owner-space-list" aria-label={`Items in ${space.label}`}>
           {space.rows.map((row) => {
             const item = row.type === "chat" ? row.chat : row.session;
-            const open = host.canOpenRow?.(row) === false ? undefined : () => host.onOpen(row);
+            const open = host.canOpenRow?.(row) === false ? undefined : () => host.onOpen(row, space.id);
             return (
               <li key={row.key} className="st-row">
                 <Status status={item.status} />
