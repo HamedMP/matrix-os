@@ -1,7 +1,7 @@
 // Outcome: signed-out Studio lists This Mac first and each SSH server with its own terminals.
 // Faults detected: SSH terminals shown under This Mac, finished terminals listed as running, offline servers shown as connected.
 import { describe, expect, it } from "vitest";
-import { localFactStatus, localStudioComputers } from "@desktop/renderer/src/features/first-run/local-studio-model";
+import { localFactStatus, localStudioComputers, localStudioSidebarComputers } from "@desktop/renderer/src/features/first-run/local-studio-model";
 
 const fact = (id: string, status: "idle" | "working" | "blocked" | "error" | null, finished = false) => ({ id, title: id, status, statusAt: null, turn: 0, seenTurn: null, finished });
 
@@ -15,6 +15,19 @@ describe("signed-out Studio model", () => {
     expect(computers[0]!.projects[0]!.sessions.map((s) => s.id)).toEqual(["a1"]);
     expect(computers[1]!.projects[0]!.sessions[0]).toMatchObject({ id: "build/b1", status: "needs-you", meta: "Needs you" });
     expect(localStudioComputers("Linux x86_64", [], [])[0]!.label).toBe("This computer");
+  });
+
+  // Hamed 2026-12-13: Herdr names an agent "folder · topic"; Matrix showed only the folder. A running agent's
+  // terminal title (Claude Code writes its summary there) is its topic; a plain shell's title is not.
+  it("takes a running agent's topic from its terminal title, not a shell's", () => {
+    const agent = { ...fact("t1", "working"), title: "✳ Scaleway bare-metal memory overcommit", foreground: { name: "claude", agent: "claude" } };
+    const shell = { ...fact("t2", "idle"), title: "hamed@ci:~/projects", foreground: { name: "zsh" } };
+    const facts = [agent, shell] as never[];
+    const computers = localStudioComputers("MacIntel", facts as never, []);
+    const [computer] = localStudioSidebarComputers(computers, new Map(facts.map((entry: { id: string }) => [entry.id, entry])) as never, Date.now());
+    const terminal = (id: string) => computer!.terminals.find((entry) => entry.id === id);
+    expect(terminal("t1")?.agentSessionTitle).toBe("Scaleway bare-metal memory overcommit");
+    expect(terminal("t2")?.agentSessionTitle).toBeUndefined();
   });
 
   it("maps herdr statuses onto one lane", () => {

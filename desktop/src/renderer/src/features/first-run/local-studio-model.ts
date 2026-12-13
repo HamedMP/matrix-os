@@ -1,4 +1,4 @@
-import { terminalDisplayLabel, terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { agentTopicFromTerminalTitle, terminalDisplayLabel, terminalDisplayName } from "@matrix-os/ui/studio/model";
 import {
   localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
   type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
@@ -87,7 +87,8 @@ export function localStudioSidebarComputers(
         meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
         lastReplyAt: presence.lastReplyAt,
         parentTerminalId: fact.parent,
-        agentSessionTitle: fact.agentSessionTitle,
+        // Herdr's "folder · topic": the title the running agent sets, when herdr-core sends no session title.
+        agentSessionTitle: fact.agentSessionTitle ?? (foregroundAgent ? agentTopicFromTerminalTitle(fact.title, fact.id) : undefined),
         agentFolderLabel,
         currentAction: fact.currentAction,
         createdAtMs: fact.createdAtMs,

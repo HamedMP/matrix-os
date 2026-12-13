@@ -27,6 +27,6 @@ export * from "./sidebar-live-folder.js";
 export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDiscovered } from "./sidebar-forest.js";
 export * from "./sidebar-sources.js";
 export * from "./sidebar-pr-facts.js";
-export { terminalDisplayLabel, terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
+export { agentTopicFromTerminalTitle, terminalDisplayLabel, terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
 export * from "./sidebar-v1-placement.js";
 export { sidebarV1TerminalSpace } from "./sidebar-v1-tabs.js";
