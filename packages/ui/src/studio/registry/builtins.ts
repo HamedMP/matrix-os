@@ -1,5 +1,8 @@
+import { Folder } from "lucide-react";
 import { STUDIO_RAIL_ICONS } from "../icon-map.js";
-import { railItems, registerRailItem } from "./registries.js";
+import { STUDIO_PROJECT_PAGE_PATH } from "../project-page/project-page-host.js";
+import { StudioProjectPageSurface } from "../project-page/StudioProjectPage.js";
+import { railItems, registerRailItem, registerTabSurface, tabSurfaces } from "./registries.js";
 
 /**
  * WS-3's own rail items (Studio, Apps, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
@@ -13,4 +16,10 @@ export function registerStudioBuiltins(): void {
     { id: "settings", label: "Settings", icon: STUDIO_RAIL_ICONS.settings, shortcut: "Mod+," },
   ];
   for (const item of builtins) if (!railItems.get(item.id)) registerRailItem(item);
+
+  const projectSurfaceId = `builtin:${STUDIO_PROJECT_PAGE_PATH}`;
+  if (!tabSurfaces.get(projectSurfaceId)) {
+    registerTabSurface({ id: projectSurfaceId, kind: "builtin", path: STUDIO_PROJECT_PAGE_PATH,
+      title: "Project", icon: Folder, component: StudioProjectPageSurface });
+  }
 }
