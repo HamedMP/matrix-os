@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager";
-import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
 import "../../shell/src/components/studio/studio-registrations";
 import { WebViewHost } from "../../shell/src/components/studio/WebViewHost";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../platform/platform-db-test-helper";
@@ -41,7 +40,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("Uint8Array", new TextEncoder().encode("").constructor);
   window.history.replaceState(null, "", "/");
-  useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); clerk.user = null; clerk.session = null; });
@@ -84,6 +82,7 @@ it("opens mixed Archive in Web Studio and discards a held list when the owner se
       <WebViewHost computerOwnerId={ownerId} sessionId={sessionId} computerGatewayUrl={getGatewayUrl()} />
     </QueryClientProvider>;
     const { rerender } = render(view(firstOwner, "first-session"));
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     fireEvent.click(await screen.findByRole("treeitem", { name: "Archive, 2" }));
     expect(useWindowManager.getState().windows[0]?.studioBuiltinRef).toEqual({ kind: "builtin", computerId: "local", path: "__inbox__" });
     expect(await screen.findByRole("tab", { name: "Archive", selected: true })).toBeVisible();
@@ -91,6 +90,9 @@ it("opens mixed Archive in Web Studio and discards a held list when the owner se
     clerk.user = { id: secondOwner };
     clerk.session = { id: "second-session", getToken: async () => secondToken };
     rerender(view(secondOwner, "second-session"));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Archive" })).toBeNull();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     expect(await screen.findByRole("treeitem", { name: "Archive, 1" })).toBeVisible();
     const history = within(await screen.findByRole("list", { name: "Archive" }));
     expect(history.getByText("Archived agent")).toBeVisible();
