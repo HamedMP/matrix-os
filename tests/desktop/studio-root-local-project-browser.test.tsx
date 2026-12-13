@@ -29,12 +29,16 @@ const origin = "file:///main/index.html";
 
 // Only the Electron boundary is simulated. The renderer uses the real operator
 // wrapper, and the handlers use the installation store and on-disk checkout.
-it.each(["Projects", "New menu", "palette", "view round trip", "retired before acceptance", "replaced before Home"] as const)(
+it.each([
+  "Projects", "New menu", "palette", "view round trip", "retired before acceptance",
+  "replaced before Home", "replaced with newer foreground", "replaced with existing Project",
+] as const)(
   "browses the exact Local checkout from %s", async (scenario) => {
     const root = await mkdtemp(join(tmpdir(), "matrix-studio-local-project-"));
     const home = join(root, "home");
     const directory = join(home, "matrix-profile");
     const path = join(home, name);
+    const failedHome = scenario.startsWith("replaced");
     const before = useConnection.getState();
     const beforeShell = useStudioShell.getState();
     const beforeMode = useNativeDesktopMode.getState();
@@ -61,12 +65,21 @@ it.each(["Projects", "New menu", "palette", "view round trip", "retired before a
       registerLocalStudioProjectIpc(ipc, { directory, home, authorize, profileId: () => store.getStudioDeviceId() });
       const projects = () => handlers.get("studio:project-checkout-list")!(sender, {});
       await expect(projects()).resolves.toEqual({ status: "ok", result: { projects: [] } });
+      let existingProjectId: string | null = null;
+      if (scenario === "replaced with existing Project") {
+        const reply = await handlers.get("studio:project-checkout-resolve")!(sender, { computerId: "local", path: name });
+        expect(reply).toMatchObject({ status: "ok" });
+        const { projectId, checkoutId } = (reply as { result: { projectId: string; checkoutId: string } }).result;
+        await expect(handlers.get("studio:project-checkout-opened")!(sender, { projectId, checkoutId, computerId: "local" }))
+          .resolves.toMatchObject({ status: "ok" });
+        existingProjectId = projectId;
+      }
 
       async function invoke(channel: string, body: unknown) {
         calls.push({ channel, body, active: useTabs.getState().activeTabId });
         const handle = handlers.get(channel);
         if (!handle) return channel === "local-terminal:watch" ? { status: "ready", terminals: [] } : { value: null };
-        if (channel === "studio:project-checkout-opened" && scenario === "replaced before Home") {
+        if (channel === "studio:project-checkout-opened" && failedHome) {
           reached.resolve();
           await pendingRead.promise;
         }
@@ -90,6 +103,10 @@ it.each(["Projects", "New menu", "palette", "view round trip", "retired before a
       HTMLDialogElement.prototype.close ??= function () { this.open = false; };
       vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
       useTabs.setState({ tabs: [], activeTabId: null });
+      const existingTab = existingProjectId ? useTabs.getState().openTab({ kind: "studio", title: "Project",
+        studioRef: { kind: "builtin", path: "__project__", computerId: "local", instance: existingProjectId } }) : null;
+      if (failedHome) useTabs.getState().openTab({ kind: "apps", title: "Apps" });
+      const previousTab = useTabs.getState().activeTabId;
       useConnection.setState({ status: "signed-in", userId: "fixture-owner", authGeneration: 7, api: null });
       useDesktopStudioGate.setState({ shell: true });
       registerStudioBuiltins();
@@ -133,17 +150,27 @@ it.each(["Projects", "New menu", "palette", "view round trip", "retired before a
         await expect(projects()).resolves.toEqual({ status: "ok", result: { projects: [] } });
         return;
       }
-      if (scenario === "replaced before Home") {
+      if (failedHome) {
         await reached.promise;
         // Wait for the accepted tab's catalog to actually mount while its Home write is pending.
         expect(await screen.findByRole("heading", { name, exact: true })).toBeVisible();
         expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
+        if (scenario === "replaced with newer foreground") {
+          act(() => { useTabs.getState().openTab({ kind: "settings", title: "Settings" }); });
+        }
+        const restoredTab = scenario === "replaced with newer foreground" ? useTabs.getState().activeTabId : previousTab;
         await rename(path, join(home, "previous-folder"));
         await mkdir(path);
         await act(async () => { pendingRead.resolve(); });
         expect(await browser.findByRole("alert")).toHaveTextContent(/connection changed/i);
+        fireEvent.click(browser.getByRole("button", { name: "Cancel" }));
         expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
-        await expect(projects()).resolves.toEqual({ status: "ok", result: { projects: [] } });
+        expect(useTabs.getState().activeTabId).toBe(restoredTab);
+        expect(useTabs.getState().tabs.filter((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__project__").map(({ id }) => id))
+          .toEqual(existingTab ? [existingTab] : []);
+        await expect(projects()).resolves.toEqual({ status: "ok", result: {
+          projects: existingProjectId ? [{ projectId: existingProjectId, name, homeComputerId: "local" }] : [],
+        } });
         return;
       }
       const overview = within(await screen.findByRole("tabpanel", { name: "Overview" }));
@@ -155,7 +182,9 @@ it.each(["Projects", "New menu", "palette", "view round trip", "retired before a
       expect(tabs.tabs).toEqual([expect.objectContaining({ title: "Project", studioRef: {
         kind: "builtin", computerId: "local", path: "__project__", instance: expect.stringMatching(/^proj_/),
       } })]);
-      const projectId = tabs.tabs[0]!.studioRef!.instance;
+      const ref = tabs.tabs[0]?.studioRef;
+      if (ref?.kind !== "builtin" || !ref.instance) throw new Error("Missing accepted Project ref");
+      const projectId = ref.instance;
       await waitFor(async () => expect(await projects()).toEqual({ status: "ok", result: {
         projects: [{ projectId, name, homeComputerId: "local" }],
       } }));
@@ -167,10 +196,27 @@ it.each(["Projects", "New menu", "palette", "view round trip", "retired before a
       expect(calls.some(({ channel }) => /(?:folder:pick|select-directory|clone|ssh-folder)/.test(channel))).toBe(false);
 
       if (scenario === "Projects") {
-        act(() => { useTabs.getState().openTab({ kind: "apps", title: "Apps" }); });
+        execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial", "--allow-empty"],
+          { cwd: path, timeout: 5000 });
+        const secondPath = join(home, "second-checkout");
+        execFileSync("git", ["worktree", "add", "-qb", "second-branch", secondPath], { cwd: path, timeout: 5000 });
+        const resolved = await handlers.get("studio:project-checkout-resolve")!(sender, { computerId: "local", path: "second-checkout" });
+        expect(resolved).toMatchObject({ status: "ok", result: { projectId, computerId: "local", path: secondPath } });
+        act(() => { useTabs.getState().closeTab(tabs.activeTabId!); });
         const row = await screen.findByRole("treeitem", { name: new RegExp(name) });
         fireEvent.click(row);
-        expect(useTabs.getState().activeTabId).toBe(tabs.activeTabId);
+        const picked = within((await screen.findByText(secondPath)).closest(".st-project-checkout")! as HTMLElement);
+        const reopenedTab = useTabs.getState().activeTabId;
+        expect(reopenedTab).not.toBe(tabs.activeTabId);
+        expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
+        fireEvent.click(picked.getByRole("button", { name: "Open folder" }));
+        const reopened = within(await screen.findByRole("tabpanel", { name: "Overview" }));
+        expect(reopened.getByText(secondPath)).toBeVisible();
+        expect(reopened.getByText("second-branch")).toBeVisible();
+        expect(useTabs.getState().activeTabId).toBe(reopenedTab);
+        expect(calls.filter(({ channel }) => channel === "studio:project-checkout-opened").at(-1)?.body).toMatchObject({
+          projectId, computerId: "local", checkoutId: (resolved as { result: { checkoutId: string } }).result.checkoutId,
+        });
       }
 
       if (scenario === "view round trip") {
