@@ -14,7 +14,6 @@ import QuickOpen from "../files/QuickOpen";
 import { useGlobalShortcuts } from "./shortcuts";
 import { invoke } from "../../lib/operator";
 import { wireKernel } from "../../lib/kernel-wiring";
-import { wireTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { RemoteTerminalAttention } from "../terminal/RemoteTerminalAttention";
 import { codingAgentRuntimeScope } from "../../../../shared/coding-agent-project-workspace";
 import { useShellSessionSync } from "../../lib/shell-session-sync";
@@ -115,12 +114,6 @@ export default function MissionControl() {
     if (!api) return;
     const dispose = wireKernel();
     return dispose;
-  }, [api, platformHost, runtimeSlot]);
-
-  // Agent status for this computer's terminal tabs (sidebar dots, attention toasts).
-  useEffect(() => {
-    if (!api) return;
-    return wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot });
   }, [api, platformHost, runtimeSlot]);
 
   // Eagerly load the coding-agent runtime summary: the Agents page used to own
