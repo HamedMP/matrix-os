@@ -1,3 +1,4 @@
+import type { LucideIcon } from "lucide-react";
 import type { CanonicalComposerSelection } from "../../../canonical-composer-selection.js";
 
 export interface DraftPlacement {
@@ -19,9 +20,9 @@ export interface LibraryChatDraft {
 }
 
 export interface DraftPlaces {
-  computers: readonly { id: string; label: string; unavailable?: boolean }[];
+  computers: readonly { id: string; label: string; unavailable?: boolean; icon?: LucideIcon }[];
   projects: readonly { id: string; label: string; computerIds: readonly string[] }[];
-  spaces: readonly { id: string; label: string; chatIds?: readonly string[] }[];
+  spaces: readonly { id: string; label: string; chatIds?: readonly string[]; icon?: string | null; color?: string | null }[];
 }
 
 export function projectHost(places: DraftPlaces, projectId: string | null, computerId: string) {

@@ -19,7 +19,7 @@ const source: InventorySource = {
     Computers: [{ key: "local", scope: { kind: "computer", id: "local" }, label: "This computer" }],
     Projects: [{ key: "matrix", scope: { kind: "project", id: "matrix" }, label: "matrix-os" }],
     Spaces: [{ key: "design", scope: { kind: "space", id: "design" }, label: "Design review", tabs: [
-      { key: "t:local:agent", label: "Fix reconnect", status: "working", rows: rows.filter(row => row.type === "session" && row.key === "agent") },
+      { key: "t:local:agent", label: "Fix reconnect", status: "working", rows: rows.filter(row => row.type === "session").slice(0, 1) },
     ] }],
   },
 };

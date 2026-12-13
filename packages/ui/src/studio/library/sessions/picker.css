@@ -1,0 +1,18 @@
+.st-lib-segment { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--studio-surface-chrome); }
+.st-lib-segment > .st-lib-row { flex: 1; width: auto; min-width: 0; justify-content: center; white-space: nowrap; color: var(--studio-text-muted); }
+.st-lib-segment > .st-lib-row[aria-pressed="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); box-shadow: 0 1px 3px var(--studio-border-strong); }
+.st-lib-picker-sheet .st-lib-search { height: 44px; }
+.st-lib-picker-sheet .st-lib-segment > .st-lib-row { min-height: 32px; }
+.st-lib-picker-sheet .st-lib-picker-list { max-height: 40vh; }
+.st-lib-picker-sheet .st-lib-picker-list > .st-lib-row { min-height: 29px; }
+.st-lib-picker-sheet .st-lib-picker-list > .st-lib-row > .st-lib-cut { flex: 1; }
+.st-lib-picker-sheet .st-lib-picker-list small { color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-lib-picker-sheet .st-lib-picker-list .st-lib-cut small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.st-lib-picker-project { flex: none; width: 17px; height: 17px; display: grid; place-items: center; border: 1px solid var(--studio-border-strong); border-radius: 5px; background: var(--studio-surface-base); font: var(--studio-text-small-medium); }
+.st-lib-picker-actions { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding-block: 4px 8px; border-bottom: 1px solid var(--studio-border-default); }
+.st-lib-picker-actions .st-lib-row { width: auto; }
+.st-lib-picker-actions .st-lib-row:last-child { margin-inline-start: auto; color: var(--studio-text-muted); }
+.st-lib-picker-check { display: flex; align-items: center; gap: 6px; }
+.st-lib-picker-sheet p { margin: 0; color: var(--studio-text-muted); }
+.st-lib-search-studio.st-lib-row { background: var(--studio-sidebar-hover); color: var(--studio-text-muted); }
+.st-lib-search-studio kbd { margin-inline-start: auto; padding: 0 4px; border: 1px solid var(--studio-border-default); border-radius: 5px; background: var(--studio-surface-raised); font: var(--studio-text-caption); }

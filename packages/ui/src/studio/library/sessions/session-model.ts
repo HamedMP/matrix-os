@@ -50,7 +50,7 @@ export function sessionDetails(source: InventorySource, row: SessionRow, spaces:
   const updated = Date.parse(item.updatedAt ?? "") || 0;
   const index = [title, detail, status, kind, account, harness, branch, driver, ...spaces].join(" ").toLowerCase();
   const usage = { elapsedMs: item.activeMs, totalTokens: item.totalTokens, ...source.usageFor?.(row) };
-  return { item, driver, harness, account, computer, project, kind, status, checkout, title, detail, updated, index, row, usage };
+  return { item, driver, harness, account, computer, computerId: machine, project, kind, status, checkout, title, detail, updated, index, row, usage };
 }
 
 export type SessionEntry = ReturnType<typeof sessionDetails>;
@@ -64,7 +64,7 @@ export function sessionEntries(source: InventorySource, scope: StudioSidebarV1Sc
       for (const row of tab.rows) {
         const key = rowIdentity(row);
         const names = memberships.get(key);
-        if (names && !names.includes(space.label)) names.push(space.label);
+        if (names && names.length < SIDEBAR_ROW_CAP && !names.includes(space.label)) names.push(space.label);
         else if (!names && memberships.size < SIDEBAR_ROW_CAP) memberships.set(key, [space.label]);
       }
     }
@@ -88,7 +88,7 @@ export function filterSessions(entries: readonly SessionEntry[], filters: {
   return entries.filter(entry =>
     (!filters.view || filters.view === "All sessions" || entry.kind === filters.view) &&
     (!filters.status || filters.status === entry.status) &&
-    (!filters.computerId || filters.computerId === (entry.row.type === "session" ? entry.row.computerId : entry.row.chat.computerId ?? entry.row.chat.ref?.computerId)) &&
+    (!filters.computerId || filters.computerId === entry.computerId) &&
     !filters.exclude?.includes(entry.row.key) &&
     words.every(word => entry.index.includes(word)));
 }
