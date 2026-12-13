@@ -29,6 +29,23 @@ function safeError(code: CanonicalChatSafeError["code"], safeMessage: string, re
   return { error: CanonicalChatSafeErrorSchema.parse({ code, safeMessage, retryable }) };
 }
 
+function refusalResponse(c: Context, refusal: ReturnType<typeof studioOwnerTargetError>): Response | null {
+  switch (refusal) {
+    case null: return null;
+    case "invalid_request": return c.json({ error: "Invalid request" }, 400);
+    case "forbidden": return c.json(safeError("authorization_failed", "This action requires the computer owner."), 403);
+    case "conflict": return c.json(safeError("chat_unavailable", "This computer connection changed."), 409);
+    case "unavailable": return c.json(safeError("service_unavailable", "Computer identity unavailable.", true), 503);
+  }
+}
+
+/** Enforce the physical target on canonical reads that opt in to binding. */
+export function boundChatReadRefusal(c: Context, principal: RequestPrincipal, runtimeOwnerId?: string): Response | null {
+  if (c.req.header(CHAT_EXPECTED_TARGET_HEADER) === undefined) return null;
+  c.header("Cache-Control", "private, no-store");
+  return refusalResponse(c, studioOwnerTargetError(c, principal, runtimeOwnerId));
+}
+
 const mutations = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** Legacy Chat callers may omit the header. A bound caller must match before it can dispatch. */
@@ -36,14 +53,7 @@ export function registerChatExpectedTargetGuard(app: Hono, runtimeOwnerId?: stri
   const guard: MiddlewareHandler = async (c, next) => {
     if (!mutations.has(c.req.method) || c.req.header(CHAT_EXPECTED_TARGET_HEADER) === undefined) return next();
     try {
-      const refusal = studioOwnerTargetError(c, requireRequestPrincipal(c), runtimeOwnerId);
-      switch (refusal) {
-        case null: return next();
-        case "invalid_request": return c.json({ error: "Invalid request" }, 400);
-        case "forbidden": return c.json(safeError("authorization_failed", "This action requires the computer owner."), 403);
-        case "conflict": return c.json(safeError("chat_unavailable", "This computer connection changed."), 409);
-        case "unavailable": return c.json(safeError("service_unavailable", "Computer identity unavailable.", true), 503);
-      }
+      return refusalResponse(c, studioOwnerTargetError(c, requireRequestPrincipal(c), runtimeOwnerId)) ?? next();
     } catch (error: unknown) {
       if (!isRequestPrincipalError(error)) throw error;
       const mapped = mapRequestPrincipalError(error, "Computer identity unavailable.");

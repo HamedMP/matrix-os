@@ -13,6 +13,8 @@ export interface ComputerBinding {
   readonly target: ChatDefaultsWriteTarget;
   readonly generation: number;
   readonly signal: AbortSignal;
+  /** Revalidate the physical target after decoding a result, when the host supports it. */
+  verifyTarget?(signal?: AbortSignal): Promise<void>;
   request(path: string, init?: ComputerRequestInit): Promise<Response>;
 }
 
@@ -20,6 +22,8 @@ export interface ComputerRequestInit {
   method?: ComputerRequestMethod;
   /** Include this binding's target on a read whose producer requires it. */
   expectedTarget?: true;
+  /** Opt in to the canonical Chat response format for an owner-targeted read. */
+  canonicalChatRead?: true;
   /** JSON-encoded by the binding. Callers cannot pass headers: authority comes from the host only. */
   body?: unknown;
   /** Per-call cancellation (view unmount), combined with the binding's own signal. */
@@ -110,6 +114,10 @@ export function createBindingRequest({ target, signal, transport }: {
     const timeoutMs = Math.min(Math.max(1, init.timeoutMs ?? COMPUTER_REQUEST_DEFAULT_TIMEOUT_MS), COMPUTER_REQUEST_MAX_TIMEOUT_MS);
     const headers: Record<string, string> = { accept: "application/json" };
     if (WRITES.has(method) || init.expectedTarget === true) headers[CHAT_EXPECTED_TARGET_HEADER] = targetHeader;
+    if (method === "GET" && init.expectedTarget && init.canonicalChatRead) {
+      headers["x-matrix-chat-metadata"] = "1";
+      headers["x-matrix-chat-import-source"] = "1";
+    }
     let body: string | undefined;
     if (init.body !== undefined) {
       headers["content-type"] = "application/json";
