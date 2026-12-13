@@ -152,6 +152,12 @@ export function fixedKeyOwner(id: ShortcutActionId, binding: string, platform: S
   return space > 0 ? `Switch to space ${space}` : null;
 }
 
+/** Position carried by an Electron app-switch accelerator. Studio resolves it against its window bindings. */
+export function appSwitchPosition(actionId: string): number | undefined {
+  const match = /^app\.switch-([1-9])$/.exec(actionId);
+  return match ? Number(match[1]) : undefined;
+}
+
 const SWITCH_ACTIONS = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) =>
   action(`app.switch-${n}`, "apps", `Switch to app ${n}`, `Go to app ${n} in the taskbar.`, ...mod(String(n))),
 );

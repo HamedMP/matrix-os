@@ -24,7 +24,7 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
   { id: "studio.tab-n", title: "Go to tab 1–9", group: "Tabs", shortcut: "Mod+1" },
   { id: "studio.tab-next", title: "Next tab", group: "Tabs", shortcut: "Ctrl+Tab" },
   { id: "studio.tab-reopen", title: "Reopen closed tab", group: "Tabs", shortcut: "Mod+Shift+T" },
-  { id: "studio.computer-n", title: "Go to computer 1–9 (0: all)", group: "Tabs", shortcut: "Alt+1" },
+  { id: "studio.computer-n", title: "Go to computer 1–9 (⌥0: all)", group: "Tabs", shortcut: "Ctrl+Meta+1" },
   // Split, focus and zoom are shown as the terminal binds them on this platform (terminalPaneShortcut).
   { id: "terminal.split-right", title: "Split right", group: "Terminal panes", shortcut: "Mod+D" },
   { id: "terminal.split-down", title: "Split down", group: "Terminal panes", shortcut: "Mod+Shift+D" },
@@ -40,7 +40,10 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
  * Keys a browser keeps for itself (close tab, new tab, reopen tab, new window): a page never receives them,
  * so Web Studio does not list them.
  */
-export const BROWSER_RESERVED_SHORTCUTS: readonly string[] = ["Mod+W", "Mod+T", "Mod+Shift+T", "Mod+N"];
+export const BROWSER_RESERVED_SHORTCUTS: readonly string[] = [
+  "Mod+W", "Mod+T", "Mod+Shift+T", "Mod+N",
+  ...Array.from({ length: 9 }, (_, i) => `Mod+${i + 1}`),
+];
 
 /**
  * Figma L7.1 New… keys (Hamed via t14m, Dec 10, superseding program decision 41). Registrations use these tokens; the
