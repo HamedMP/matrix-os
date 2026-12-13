@@ -74,14 +74,18 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
     let releaseMembers!: () => void;
     const heldMembers = new Promise<void>((resolve) => { releaseMembers = resolve; });
     let refused = false;
+    const retryMembers = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "space-test", runtimeSlot: "review", machineId: "machine-review" } });
       if (path.startsWith("/api/v1/studio.spaces.")) {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
-        if (path === "/api/v1/studio.spaces.members" && scenario === "refused" && !refused) {
-          refused = true;
-          await heldMembers;
-          return Response.json({ ok: false, error: { code: "forbidden" } }, { status: 403 });
+        if (path === "/api/v1/studio.spaces.members" && scenario === "refused") {
+          if (!refused) {
+            refused = true;
+            await heldMembers;
+            return Response.json({ ok: false, error: { code: "forbidden" } }, { status: 403 });
+          }
+          await retryMembers.promise;
         }
         const headers = new Headers(init?.headers);
         headers.set("Host", "app.matrix-os.com");
@@ -114,8 +118,15 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
           expect(page.queryByText("Nothing live in this space.")).toBeNull();
           releaseMembers();
           expect(await page.findByText("Space items unavailable")).toBeVisible();
-          fireEvent.click(page.getByRole("button", { name: "Retry space items" }));
+          const retry = page.getByRole("button", { name: "Retry space items" });
+          retry.focus();
+          fireEvent.click(retry);
+          expect(await page.findByText("Loading space items")).toBeVisible();
+          const itemsHeading = page.getByRole("heading", { name: "Items" });
+          expect(itemsHeading).toHaveFocus();
+          retryMembers.resolve();
           expect(await page.findByRole("button", { name: "Open Release summary" })).toBeVisible();
+          expect(itemsHeading).toHaveFocus();
           expect(calls.filter(({ path }) => path.endsWith(".members"))).toHaveLength(2);
         } else if (scenario === "ordinary document") {
           expect(await page.findByText("Space items unavailable")).toBeVisible();
@@ -127,7 +138,7 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
           expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(true);
         }
         expect(switchConversation).not.toHaveBeenCalled();
-      } finally { releaseMembers(); }
+      } finally { releaseMembers(); retryMembers.resolve(); }
       return;
     }
     await waitFor(() => expect(screen.getByRole("treeitem", { name: /Release summary/ })).toBeVisible());
