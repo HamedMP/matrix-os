@@ -1,7 +1,22 @@
-import { MatrixComputerListSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+import { MatrixComputerListSchema, MatrixComputerRuntimeSlotSchema, type MatrixComputerList } from "@matrix-os/contracts";
 import { createBindingRequest, type ComputerBinding } from "@matrix-os/ui/computers";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
+
+export interface WebHostedComputerInventory {
+  ownerId: string;
+  key: string;
+  list(signal: AbortSignal): Promise<MatrixComputerList>;
+}
+
+async function readInventory(token: string, signal: AbortSignal): Promise<MatrixComputerList> {
+  const response = await fetch("/api/auth/computers?include=owned", {
+    credentials: "omit", headers: { Authorization: "Bearer " + token }, redirect: "error", cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  if (!response.ok) throw new Error("Computer inventory unavailable");
+  return MatrixComputerListSchema.parse(await response.json());
+}
 
 export type WebHostedComputerBindingFactory = (slot: string, signal: AbortSignal) => Promise<ComputerBinding | null>;
 
@@ -12,6 +27,22 @@ export function createExplicitWebComputerScope(ownerId: string, session: Setting
     active?.abort();
     active = undefined;
   }
+  const inventory: WebHostedComputerInventory = {
+    ownerId,
+    key: session.key,
+    async list(caller) {
+      if (!active || !session.isCurrent()) throw new DOMException("Computer session changed", "AbortError");
+      const signal = AbortSignal.any([active.signal, caller]);
+      signal.throwIfAborted();
+      const token = await session.token();
+      signal.throwIfAborted();
+      if (!session.isCurrent()) throw new DOMException("Computer session changed", "AbortError");
+      const result = await readInventory(token, signal);
+      signal.throwIfAborted();
+      if (!session.isCurrent()) throw new DOMException("Computer session changed", "AbortError");
+      return result;
+    },
+  };
   const bind: WebHostedComputerBindingFactory = async (slot, caller) => {
     if (!active || caller.aborted || !MatrixComputerRuntimeSlotSchema.safeParse(slot).success) return null;
     const retired = new AbortController();
@@ -32,12 +63,7 @@ export function createExplicitWebComputerScope(ownerId: string, session: Setting
 
     try {
       const token = await bearerFor(signal);
-      const response = await fetch("/api/auth/computers?include=owned", {
-        credentials: "omit", headers: { Authorization: "Bearer " + token }, redirect: "error", cache: "no-store",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      });
-      if (!response.ok) return null;
-      const inventory = MatrixComputerListSchema.parse(await response.json());
+      const inventory = await readInventory(token, signal);
       const computer = inventory.items.find(item => item.runtimeSlot === slot);
       assertCurrent(signal);
       if (!computer || computer.kind === "preview" || computer.availability !== "available") return null;
@@ -89,7 +115,7 @@ export function createExplicitWebComputerScope(ownerId: string, session: Setting
     }
   };
   return {
-    bind, stop,
+    bind, inventory, stop,
     start() { stop(); active = new AbortController(); },
   };
 }

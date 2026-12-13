@@ -51,7 +51,7 @@ export function Tab({ id, title, kind, badge = "none", foregroundAgent, computer
   };
   return (
     <div
-      className={blockTitleReplay ? "st-tab ph-no-capture" : "st-tab"}
+      className={blockTitleReplay || kind === "project" ? "st-tab ph-no-capture" : "st-tab"}
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       draggable
