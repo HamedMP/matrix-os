@@ -46,8 +46,8 @@ export const AttentionItemRefSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("agent"), computerId: StudioComputerIdSchema, nodeId: AgentNodeId }),
   /**
-   * A This Computer or SSH terminal from Electron's local engine, by its native address (fid-shell). Herdr reports no
-   * incarnation, so a reused address inherits the shelf state; a host that sees a terminal end can unarchive or wake it.
+   * Historical address-only records. This reference cannot identify an installation, a pane birth, or an SSH
+   * enrollment. Keep decoding these records for portability; the Platform owner routes withhold their shelf state.
    */
   z.strictObject({ kind: z.literal("native-terminal"), computerId: NativeComputerId, address: HerdrNativeTerminalAddressSchema }),
 ]);
