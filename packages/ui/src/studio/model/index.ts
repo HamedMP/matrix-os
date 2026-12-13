@@ -30,3 +30,5 @@ export * from "./sidebar-pr-facts.js";
 export { agentTopicFromTerminalTitle, terminalDisplayLabel, terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
 export * from "./sidebar-v1-placement.js";
 export { sidebarV1TerminalSpace } from "./sidebar-v1-tabs.js";
+
+export * from "./library-launch.js";

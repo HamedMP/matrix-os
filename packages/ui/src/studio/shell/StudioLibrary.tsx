@@ -307,7 +307,7 @@ export function LibrarySessions({ browse }: { browse?: React.ReactNode } = {}) {
         <span className="st-tabbar-spacer" />
         {browse}
         {lib.newMenu?.length ? (
-          <Menu label="New session" sections={lib.newMenu} trigger={<IconButton icon={Plus} label="New session" />} />
+          <Menu label="New session" sections={lib.newMenu} trigger={<IconButton icon={Plus} label="New session" data-testid="studio-new-menu" />} />
         ) : null}
       </div>
       <TabBar

@@ -210,7 +210,7 @@
   flex: 1;
   justify-content: center;
 }
-.st-library-page .st-library-switch button[aria-pressed="true"] {
+:is(.st-library-page, .st-library-picker) .st-library-switch button[aria-pressed="true"] {
   background: var(--studio-surface-raised);
   color: var(--studio-text-primary);
   box-shadow: 0 1px 3px var(--studio-border-strong);
@@ -629,4 +629,34 @@
   .st-scope-page[data-place] .st-scope-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .st-scope-page[data-place] .st-scope-subline { display: none; }
   .st-scope-page[data-place] .st-scope-header-actions { width: 100%; }
+}
+
+.st-menu.st-library-picker {
+  width: min(374px, calc(100vw - 20px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.st-picker-line { display:flex; align-items:center; justify-content:space-between; }
+.st-picker-line strong { font-size:15px; font-weight:600; }
+.st-picker-line button, .st-library-picker .st-library-switch button {
+  display:inline-flex; align-items:center; border:0; gap:6px; border-radius:6px;
+  padding:6px; background:transparent; color:inherit; font:inherit; cursor:pointer;
+}
+.st-picker-line svg, .st-picker-list svg { width:15px; height:15px; flex-shrink:0; }
+.st-library-picker .st-sidebar-search { margin:0; }
+.st-library-picker .st-sidebar-search input:focus { outline:none; box-shadow:none; }
+.st-library-picker .st-sidebar-search:focus-within { box-shadow:inset 0 0 0 1px var(--studio-border-strong); }
+.st-picker-line button:hover, .st-picker-list [data-highlighted] { background:var(--studio-surface-hover); }
+.st-picker-list { overflow:auto; max-height:340px; min-height:32px; }
+.st-picker-list .st-row { display:flex; align-items:center; gap:8px; width:100%; min-height:30px; padding:4px 8px; border:0; border-radius:6px; text-align:left; color:inherit; font:inherit; }
+.st-picker-list .st-row:not([data-highlighted]) { background:transparent; }
+.st-picker-list .st-row > span:not(.st-library-monogram) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.st-picker-list small { margin-left:auto; color:var(--studio-text-muted); }
+@media (prefers-reduced-motion:no-preference) {
+  .st-menu.st-library-picker[data-state="closed"] { animation:st-picker-close 145ms cubic-bezier(.32,.08,.35,1); pointer-events:none; }
+  @keyframes st-picker-close { to { opacity:0; transform:scale(.988); } }
 }

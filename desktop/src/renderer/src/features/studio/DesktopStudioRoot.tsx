@@ -1,5 +1,6 @@
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
 import { electronAppsPaneSource } from "../store/electron-apps-pane-source";
+import { localCheckoutRoot, useLibraryTarget } from "./library-target";
 import { buildStudioSidebarV1, sidebarV1TerminalSpace, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
@@ -646,18 +647,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
-  const libraryProject = sidebarScope.kind === "project" && sidebarScope.computerId === computerId
-    ? data.projects.find(p => (p.slug === sidebarScope.id || p.id === sidebarScope.id) && !p.archivedAt) : undefined;
-  const newChat = () => {
+  const launch = useLibraryTarget(sidebarScope, ownerSpaces, spacesAuthorityKey, computerId, selection,
+    activeTabEntry?.kind === "terminal" ? scope.computerId : undefined);
+  const projectId = sidebarScope.kind === "project" ? sidebarScope.id : launch?.folder
+    ? sidebarComputers.find(c => c.id === launch.computerId)?.projects.find(p => p.folder === launch.folder)?.id : undefined;
+  const libraryProject = projectId && launch?.computerId === computerId
+    ? data.projects.find(p => (p.slug === projectId || p.id === projectId) && !p.archivedAt) : undefined;
+  const newChat = useCallback(() => {
     if (libraryProject) openWorkProjectDraft(libraryProject);
-    else if (sidebarScope.kind === "project") {
+    else if (sidebarScope.kind === "project" || launch?.folder) {
       toast.error("Open this project on its computer to start a chat.");
       return;
+    } else if (launch?.computerId !== computerId) {
+      toast.error("Chat needs a connected Matrix computer. Select one to start a chat.");
+      return;
     } else useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" });
-    const id = useTabs.getState().activeTabId;
-    if (id) activateStudioTab(id);
-  };
-  const newTerminal = () => { void openNewStudioTerminal(); };
+    showActiveTab();
+  }, [libraryProject, sidebarScope.kind, launch?.folder, launch?.computerId, computerId]);
+  function newTerminal() { startHere(); }
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId; spaceMode?: ReturnType<typeof createStudioSpaceInlineMode>; authority?: string } | null>(null);
@@ -677,7 +684,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ? data.projects.find((project) => project.id === activeProject.id || project.slug === activeProject.slug) : null;
   const paletteProjectFolder = activePaletteProject?.localPath ? safeHomeRelativeFolder(activePaletteProject.localPath) : null;
   const paletteActions = studioPaletteActions(registeredPaletteActions, {
-    newTerminal: activePaletteProject && paletteProjectFolder
+    newTerminal: sidebarScope.kind === "all" && activePaletteProject && paletteProjectFolder
       ? { run: () => { void folderHost.openTerminal?.(computerId, paletteProjectFolder); }, context: `in ${activePaletteProject.name}` }
       : { run: newTerminal, shortcut: newTerminalKey },
     newChat: { run: newChat },
@@ -694,12 +701,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
     && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
-  const openNativeProject = useCallback(({ projectId, title, computerId }: { projectId: string; title: string; computerId?: string }) => {
+  const openNativeProject = useCallback(({ projectId, title, computerId, homeComputerId }: { projectId: string; title: string; computerId?: string; homeComputerId?: string }) => {
     const ref = studioProjectPageRef(projectId, computerId);
     if (!ref) return false;
     const id = useTabs.getState().openTab({ kind: "studio", title, studioRef: ref });
     activateStudioTab(id);
-    return useTabs.getState().activeTabId === id;
+    if (useTabs.getState().activeTabId !== id) return false;
+    // A folder choice focuses its own checkout without overwriting the separate computer pin.
+    if (homeComputerId ?? computerId) setSidebarScope({ kind: "project", id: projectId, computerId: homeComputerId ?? computerId });
+    return true;
   }, []);
   const hostedProjectActions = useMemo(() => ({ openProject: openNativeProject }), [openNativeProject]);
   const hostedFolders = useDesktopHostedFolderBrowser(signedIn, hostedProjectActions);
@@ -717,17 +727,22 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [hostedFolders, data.label]);
   // Project page header (Figma 5.4): New terminal in a checkout on the connected computer, New chat as a draft.
   const projectActions = useMemo(() => ({
-    canOpenTerminal: (checkout: StudioCheckout) => checkout.computerId === computerId && safeHomeRelativeFolder(checkout.path) !== null,
+    canOpenTerminal: (checkout: StudioCheckout) => checkout.computerId === STUDIO_LOCAL_COMPUTER_ID
+      ? checkout.path.startsWith("/") : checkout.computerId === computerId && safeHomeRelativeFolder(checkout.path) !== null,
     openTerminal: (checkout: StudioCheckout) => {
+      if (checkout.computerId === STUDIO_LOCAL_COMPUTER_ID) {
+        void openNewStudioTerminal(checkout.computerId, checkout.path);
+        return;
+      }
       const folder = safeHomeRelativeFolder(checkout.path);
       if (checkout.computerId === computerId && folder !== null) void folderHost.openTerminal?.(checkout.computerId, folder);
     },
-    newChat: () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
-  }), [computerId, folderHost]);
+    newChat,
+  }), [computerId, folderHost, newChat]);
   const hostedProjectPage = useMemo(() => ({ ...hostedProjectHost, ...projectActions }), [hostedProjectHost, projectActions]);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
     computers: placedSources.computers, machines: sshMachines, hosted: hostedFolders, scopeKey: studioSidebarV1ScopeKey(sidebarScope),
-    selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: scope.computerId,
+    selectedComputerId: sidebarScopeComputer(sidebarScope), focusedComputerId: launch?.computerId ?? scope.computerId,
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
   const nativeProjectPage = useMemo(() => ({ ...nativeProject.host, ...projectActions }), [nativeProject.host, projectActions]);
@@ -796,7 +811,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
   // Matrix computer; elsewhere it stays a plain shell. ⌘T is Electron's New terminal, shown on the chooser's Shell row.
   const terminalChooser = useDesktopTerminalChooser({
-    target: resolveNewTerminalTarget(selection, activeTabEntry, computerId),
+    target: resolveNewTerminalTarget(launch?.computerId ?? selection, activeTabEntry, computerId),
     computerId,
     onManage: () => openSettingsSection("agents-providers"),
     shellShortcut: "Mod+T",
@@ -805,19 +820,35 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newSpace = spacesAuthorityKey && spacesSnapshot.status==="ready" ? () => {
     setLayout({ sidebarCollapsed:false });
-    setInlineCreate({place:{computerId,parentFolder:""},initialMode:"space",authority:spacesAuthorityKey,
-      spaceMode:createStudioSpaceInlineMode({controller:spacesController,onCreated:space=>{
+    const target = launch?.computerId ?? computerId;
+    const identity = ownerSpaces.computers[target];
+    setInlineCreate({place:{computerId:target,parentFolder:""},initialMode:"space",authority:spacesAuthorityKey,
+      spaceMode:createStudioSpaceInlineMode({controller:spacesController,
+        scope: identity ? {placement:{kind:"computer",computer:identity}} : undefined,
+        onCreated:space=>{
         const scope = {kind:"space",id:"user:"+space.id} as const;
         selectSidebarScope(scope);
         openScope(scope);
       }})});
   } : undefined;
-  const startHere = () => {
+  function startHere() {
+    if (!launch) { toast.error("Reconnect this place’s computer to start a terminal."); return; }
     if(sidebarScope.kind==="project"){
       const target=rowFolderFor(sidebarScope);
       const start = folderHost.openTerminal;
       const openProject = async () => {
-        if (!start) return false;
+        if (launch.computerId === STUDIO_LOCAL_COMPUTER_ID) {
+          const catalog = nativeProject.host.catalog;
+          if (!catalog || catalog.signal.aborted) return false;
+          const before = readProjectForeground();
+          const project = await catalog.readProject(sidebarScope.id, catalog.signal);
+          if (catalog.signal.aborted || before !== readProjectForeground()) return true;
+          const root = localCheckoutRoot(project, sidebarScope.id);
+          if (!root) return false;
+          await openNewStudioTerminal(launch.computerId, root);
+          return true;
+        }
+        if (!start || launch.computerId !== computerId) return false;
         const root = target?.path ?? (libraryProject ? await readDesktopProjectRoot(computerId, libraryProject) : null);
         if (!root) return false;
         await start(target?.computerId ?? computerId, root);
@@ -831,16 +862,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       });
       return;
     }
-    if(sidebarScope.kind==="space"){
-      const linked=ownerSpaces.spaces.find(space=>"user:"+space.id===sidebarScope.id)?.linkedProject?.folder;
-      if(linked){
-        if(linked.computer.kind==="runtime" && linked.computer.runtimeSlot===data.runtimeSlot && safeHomeRelativeFolder(linked.path)!==null && folderHost.openTerminal)void folderHost.openTerminal(computerId,linked.path);
-        else toast.error("Open the linked computer to start a terminal.");
-        return;
-      }
+    if (launch.folder !== undefined) {
+      if (launch.computerId === STUDIO_LOCAL_COMPUTER_ID) void openNewStudioTerminal(launch.computerId, launch.folder);
+      else if (launch.computerId === computerId && safeHomeRelativeFolder(launch.folder) !== null && folderHost.openTerminal)
+        void folderHost.openTerminal(computerId, launch.folder);
+      else toast.error("Open the linked computer to start a terminal.");
+      return;
     }
-    newTerminal();
-  };
+    void openNewStudioTerminal(launch.computerId);
+  }
   const newMenu = useNewMenuSections({
     newSpace:newSpace ? {run:newSpace} : undefined,
     isFlagOn, newChat: { run: newChat, shortcut: "Mod+N" },

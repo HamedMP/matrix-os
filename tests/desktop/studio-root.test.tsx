@@ -246,6 +246,11 @@ describe("Electron Studio root", () => {
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
       expect(await screen.findByText(target === "ssh:ci" ? "Home: ci" : "Home: This computer")).toBeVisible();
       const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
+      if (target === "local" && scopeName === "All computers") {
+        // No second sidebar click should be necessary after accepting the folder.
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        await waitFor(() => expect(operator).toHaveBeenCalledWith("local-terminal:create", expect.objectContaining({ checkoutPath: path })));
+      }
       fireEvent.click(project);
       expect(picker).toBeEnabled();
       expect(requests[0]).toBe("initial");
@@ -1305,16 +1310,16 @@ describe("Electron Studio root", () => {
     }
     const localCalls = () => vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create");
 
-    // fid-harness 25.1 (t1jb ruling): the tab-bar + is L7.1's New… menu, and its New terminal opens the agent chooser
+    // fid-harness 25.1 (t1jb ruling): the session + is L7.1's New… menu, and its New terminal opens the agent chooser
     // in place (useDesktopTerminalChooser, 859b2bb41e), with Electron's ⌘T on the plain Shell row. Faults: New terminal
     // starting a bare shell with no choice on Electron while Web offers it, or the chooser missing the Shell row.
-    it("the tab-bar New… menu's New terminal opens the agent chooser on This computer", async () => {
+    it("the session menu's New terminal opens the agent chooser on This computer", async () => {
       const { restore, useStudioTarget } = await setup({ status: "ready", id: "t9" });
       vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:agents" ? { status: "unavailable" } : { value: null }) as never);
       try {
         useStudioTarget.setState({ selection: "local" });
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New session" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
         await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
         const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
         expect(shell).toHaveTextContent(/⌘T|Ctrl\+T/);
@@ -1329,7 +1334,7 @@ describe("Electron Studio root", () => {
         useStudioTarget.setState({ selection: "all" });
         useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t1" });
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New session" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
         await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
         const shell = await screen.findByRole("menuitem", { name: /^Shell/ });
         expect(localCalls()).toHaveLength(0);
@@ -1381,7 +1386,7 @@ describe("Electron Studio root", () => {
       try {
         useStudioTarget.setState({ selection: "ssh:build-server" });
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.pointerDown(screen.getByRole("button", { name: "New session" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
         await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
         expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
         expect(vpsCreate).not.toHaveBeenCalled();

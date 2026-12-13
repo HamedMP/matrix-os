@@ -17,7 +17,7 @@ import { useConnection } from "../../stores/connection";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 
-type Project = { projectId: string; title: string };
+type Project = { projectId: string; title: string; homeComputerId: string };
 type Foreground = string | { rowKey: string } | null;
 const EMPTY_SSH_BINDINGS: readonly SavedSshFolderBinding[] = [];
 interface Options {
@@ -176,7 +176,7 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         if (!current()) return { status: "error", code: "target_changed" };
         if (read.status === "error") return { status: "error", code: read.code === "wrong_target" ? "target_changed" : "unavailable" };
         if (!matchStudioProjectCheckout(target, reply.result, read.result)) return { status: "error", code: "target_changed" };
-        opened = openProject({ projectId, title: read.result.name });
+        opened = openProject({ projectId, title: read.result.name, homeComputerId: computerId });
         if (!opened || !authorityCurrent() || isTargetCurrent?.() === false) return { status: "error", code: "target_changed" };
         const ref = { projectId, checkoutId, computerId };
         const accepted = await invoke("studio:project-checkout-opened", { ...ref, ...lease });

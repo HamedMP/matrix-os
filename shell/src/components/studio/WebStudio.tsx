@@ -84,7 +84,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { buildStudioSidebarV1, gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, STUDIO_SIDEBAR_ALL, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { libraryLaunch, buildStudioSidebarV1, gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, STUDIO_SIDEBAR_ALL, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
@@ -586,7 +586,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     event.stopPropagation();
     if (action === "rename") setRenameRequest((n) => n + 1);
     else if (action === "find") setFindRequest((n) => n + 1);
-    else if (action === "new-terminal") newTerminal();
+    else if (action === "new-terminal") startHere();
     else if (action === "new-chat") newChat();
     else if ((action === "close" || action === "end-terminal") && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id, action === "end-terminal");
   });
@@ -639,12 +639,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     ready: terminals.loaded,
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
+  const launch = libraryLaunch(sidebarV1.selection, ownerSpaces, COMPUTER_ID);
   const newChat = () => {
     const scope = sidebarV1.selection;
-    const project = scope.kind === "project" && scope.computerId === COMPUTER_ID
-      ? terminals.projects.find(p => (p.slug === scope.id || p.id === scope.id) && !p.archivedAt) : undefined;
+    if (launch?.computerId !== COMPUTER_ID) { toast.error("Open this computer to start a chat."); return; }
+    const projectId = scope.kind === "project" ? scope.id : launch.folder
+      ? sidebarComputers.find(c => c.id === COMPUTER_ID)?.projects.find(p => p.folder === launch.folder)?.id : undefined;
+    const project = projectId
+      ? terminals.projects.find(p => (p.slug === projectId || p.id === projectId) && !p.archivedAt) : undefined;
     if (project) void chat?.newChat(project.id ?? project.slug);
-    else if (scope.kind === "project") { toast.error("Open this project on its computer to start a chat."); return; }
+    else if (scope.kind === "project" || launch.folder) { toast.error("Open this project on its computer to start a chat."); return; }
     else void chat?.newChat();
     open("Chat", "__chat__");
   };
@@ -690,8 +694,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
   const openCreatedSpace = useCallback((space: StudioSpace) => {
+    selectSidebarScope({ kind: "space", id: `user:${space.id}` });
     openStudioSpacePage({ spaceId: `user:${space.id}`, computerId: COMPUTER_ID, title: space.name });
-  }, []);
+  }, [selectSidebarScope]);
   const spacesReady = !!spaceAuthorityKey && spacesSnapshot.status === "ready";
   const createActionsForSpace = useMemo(() => spacesReady && spaceAuthorityKey ? createStudioSpacePageInlineActions({
     controller: spacesController, authorityKey: spaceAuthorityKey,
@@ -726,7 +731,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   };
   const openInlineSpace = (options?: { computerId?: string; project?: { id: string }; restoreFocus?: () => void }) => {
     if (!spacesReady || !spaceAuthorityKey) return;
-    const scoped = options?.computerId;
+    const scoped = options?.computerId ?? (ownerSpaces.computers[COMPUTER_ID] ? COMPUTER_ID : undefined);
     const computer = scoped ? ownerSpaces.computers[scoped] : undefined;
     if (scoped && !computer) return;
     const folder = options?.project ? sidebarComputers.find((entry) => entry.id === scoped)?.projects.find((project) => project.id === options.project?.id)?.folder : undefined;
@@ -751,6 +756,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const startHere = () => {
+    if (launch?.computerId !== COMPUTER_ID) { toast.error("Open this computer to start a terminal."); return; }
     const scope = sidebarV1.selection;
     if (scope.kind === "project") {
       if (scope.computerId !== COMPUTER_ID) { toast.error("Open this project's computer first."); return; }
@@ -821,9 +827,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const activePaletteProject = activeProject && panelScope?.computerId === panelComputerId
     ? terminals.projects.find((project) => project.id === activeProject.id || project.slug === activeProject.slug) : null;
   const paletteActions = studioPaletteActions(registeredPaletteActions, {
-    newTerminal: activePaletteProject
+    newTerminal: sidebarV1.selection.kind === "all" && activePaletteProject
       ? { run: () => newTerminalInProject({ id: activePaletteProject.id ?? activePaletteProject.slug, name: activePaletteProject.name }), context: `in ${activePaletteProject.name}` }
-      : { run: newTerminal, shortcut: "Alt+Shift+T" },
+      : { run: startHere, shortcut: "Alt+Shift+T" },
     newChat: { run: newChat, shortcut: "Alt+Shift+N" },
     splitRight: activePaletteTerminal ? { run: () => splitStudioFocusedPane(activePaletteTerminal), shortcut: studioShortcut("terminal.split-right") } : undefined,
     switchComputer: { run: () => window.location.assign("/runtime"), context: COMPUTER_LABEL },
@@ -923,7 +929,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             v1={sidebarV1}
             signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
+            onOpen={openRow} onToggle={toggleCollapsed} onNew={startHere} onNewChat={newChat}
             onAddProject={folderBrowser.openDefault}
             onNewSpace={spacesReady ? (restoreFocus) => openInlineSpace({ restoreFocus }) : undefined}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
@@ -959,7 +965,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           <>
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={settingsTakeover} aria-hidden={settingsTakeover ? true : undefined}>
-            {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />}
+            {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={startHere} newMenu={newMenu} />}
             <StudioPageBackContext.Provider value={backFromPage}>
             <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
@@ -971,7 +977,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={startHere} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />

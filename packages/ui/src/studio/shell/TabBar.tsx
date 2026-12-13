@@ -1,3 +1,4 @@
+import { LibraryPicker } from "./LibraryPicker.js";
 import { StudioFolderBrowserDialog } from "../folder-browser/StudioFolderBrowserDialog.js";
 import { useLayoutEffect, useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Status } from "../primitives/Status.js";
@@ -169,7 +170,7 @@ export function TabBar(props: TabBarProps) {
   const lib = useLibrary();
   const {vertical, onNew, newMenu, onMove, trailing, leading}=props;
   const tabs=lib?(vertical?lib.left:lib.top):props.tabs;
-  const activeId=lib?(lib.page||lib.folder?.controller.request?null:lib.activeId):props.activeId;
+  const activeId=lib?(lib.page||lib.folder?.controller.request?null:vertical?lib.activeLeft:lib.activeTop):props.activeId;
   const onActivate=lib?.onActivate??props.onActivate;
   const onClose=lib?.onClose??props.onClose;
   const dragging = useRef<string | null>(null);
@@ -218,7 +219,7 @@ export function TabBar(props: TabBarProps) {
         ))}
       </div>
       {lib && !vertical && lib.folder?.controller.request ? <button type="button" aria-label="Close Open folder" className="st-library-page-tab" onClick={()=>lib.show(null)}>Open folder<X aria-hidden/></button> : lib && !vertical && lib.page ? <button className="st-library-page-tab" onClick={()=>lib.show(null)} title="Return to tabs">{lib.page}<X aria-hidden/></button>:null}
-      {newMenu && newMenu.length > 0
+      {lib && !vertical && !lib.collapsed && !lib.appsVisible ? <LibraryPicker lib={lib} /> : newMenu && newMenu.length > 0
         ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" data-testid="studio-new-menu" />} />
         : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />

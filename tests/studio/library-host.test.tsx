@@ -236,3 +236,13 @@ it("teaches which close shortcut applies to the active session without changing 
   fireEvent.keyUp(window, { code: "AltLeft", key: "Alt" });
   expect(screen.getByRole("tab", { name: "Tests" }).textContent).not.toContain("1");
 });
+
+it("opens a place picker from the top plus and previews the selected computer", async () => {
+  const { open } = fixture();
+  fireEvent.click(screen.getByRole("button", { name: "Open place" }));
+  const search = await screen.findByPlaceholderText("Find computers…");
+  fireEvent.change(search, {target:{value:"This"}});
+  fireEvent.keyDown(search, {key:"Enter"});
+  expect(open).toHaveBeenCalledWith({kind:"computer",id:"local"});
+  expect(screen.queryByPlaceholderText("Find computers…")).toBeNull();
+});

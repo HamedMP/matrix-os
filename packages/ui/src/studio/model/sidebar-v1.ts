@@ -123,7 +123,7 @@ function chatComputerId(chat: Extract<Item, { kind: "chat" }>["chat"]): string |
   return chat.computerId ?? (chat.ref && "computerId" in chat.ref ? chat.ref.computerId : undefined);
 }
 
-function sameSpaceComputer(a: SpaceComputerIdentity | undefined, b: SpaceComputerIdentity): boolean {
+export function sameSpaceComputer(a: SpaceComputerIdentity | undefined, b: SpaceComputerIdentity): boolean {
   if (a?.kind === "runtime" && b.kind === "runtime") return a.runtimeSlot === b.runtimeSlot;
   return a?.kind === "native" && b.kind === "native" && a.deviceId === b.deviceId && a.sshHost === b.sshHost;
 }
