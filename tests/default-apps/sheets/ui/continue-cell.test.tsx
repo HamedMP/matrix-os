@@ -5,12 +5,15 @@
  * anchor-only touch, and Resume (or "Open the Assistant") opens the workbook
  * there. Renderer tests: the office home is faked at the bridge.
  */
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OfficeHomeAnchor, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
+import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { SheetsApp } from "../../../../home/apps/sheets/src/ui/SheetsApp";
 import { OfficeHomeTouchRequestSchema } from "../../../../packages/contracts/src/office-home";
-import { type FakeBridge, flush, gridOf, renderApp, workbookBytes } from "./harness";
+import { FakeBridge, flush, gridOf, renderApp, workbookBytes } from "./harness";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); });
 
@@ -38,29 +41,31 @@ function twoSheets() {
 
 async function setup(flag: boolean, rows: OfficeHomeItem[], files: Record<string, Uint8Array>) {
   const touches: Touch[] = [];
-  const app = await renderApp((bridge: FakeBridge) => {
-    for (const [path, bytes] of Object.entries(files)) bridge.fileStore.put(path, bytes);
-    Object.assign(bridge, {
-      features: { office_v2: flag },
-      capabilities: async () => ({ ai: true }),
-      ai: { generate: async () => ({ text: "ok" }) },
-      officeHome: {
-        enabled: async () => ({ enabled: true }),
-        list: async ({ view }: { view: string }) => ({ items: view === "pinned" ? [] : rows, nextCursor: null,
-          counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() }),
-        touch: async (request: Touch) => {
-          OfficeHomeTouchRequestSchema.parse({ ...request, app: "sheets" });
-          touches.push(request);
-          return { item: row(request.path, request.anchor ?? null) };
-        },
-        pin: async () => { throw new Error("not used"); },
-        remove: async () => ({ removed: true, revision: 2 }),
-        import: async () => ({ imported: 0 }),
-        thumbnail: async () => ({ thumbnail: { kind: "sheet", cols: 2, rows: 2, filled: "1111", headerRow: true } }),
-      },
-    });
-  });
+  const app = await renderApp((bridge: FakeBridge) => withHome(bridge, flag, rows, files, touches));
   return { app, touches };
+}
+
+function withHome(bridge: FakeBridge, flag: boolean, rows: OfficeHomeItem[], files: Record<string, Uint8Array>, touches: Touch[]): void {
+  for (const [path, bytes] of Object.entries(files)) bridge.fileStore.put(path, bytes);
+  Object.assign(bridge, {
+    features: { office_v2: flag },
+    capabilities: async () => ({ ai: true }),
+    ai: { generate: async () => ({ text: "ok" }) },
+    officeHome: {
+      enabled: async () => ({ enabled: true }),
+      list: async ({ view }: { view: string }) => ({ items: view === "pinned" ? [] : rows, nextCursor: null,
+        counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() }),
+      touch: async (request: Touch) => {
+        OfficeHomeTouchRequestSchema.parse({ ...request, app: "sheets" });
+        touches.push(request);
+        return { item: row(request.path, request.anchor ?? null) };
+      },
+      pin: async () => { throw new Error("not used"); },
+      remove: async () => ({ removed: true, revision: 2 }),
+      import: async () => ({ imported: 0 }),
+      thumbnail: async () => ({ thumbnail: { kind: "sheet", cols: 2, rows: 2, filled: "1111", headerRow: true } }),
+    },
+  });
 }
 
 function nameBox(): HTMLInputElement {
@@ -168,6 +173,36 @@ describe("Sheets Continue cell: leaving records the cell (HOME-3)", () => {
     await waitFor(() => expect(nameBox().value).toBe("C1"));
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     await waitFor(() => expect(anchorTouches(touches)).toContainEqual(expect.objectContaining({ path: "other.xlsx", anchor: expect.objectContaining({ ref: "C1", label: "Inputs, C1" }) })));
+  });
+
+  // Fault (Codex r10 P1 6): on a first open the open report was still in flight when the owner went Home,
+  // so the anchor reached the gateway first (`not_found`) and the later open made a row with no cell.
+  it("sends the anchor only after a slow first-open report settles", async () => {
+    // The app's own session host, which mirrors opens to the office home (the harness host has no mirror).
+    const bridge = new FakeBridge();
+    const touches: Touch[] = [];
+    withHome(bridge, true, [], { "model.xlsx": await twoSheets() }, touches);
+    const officeHome = (bridge as unknown as { officeHome: { touch: (request: Touch) => Promise<unknown> } }).officeHome;
+    const reply = officeHome.touch;
+    let releaseOpen!: () => void;
+    const held = new Promise<void>((resolve) => { releaseOpen = resolve; });
+    officeHome.touch = async (request) => {
+      if (request.intent === "open") await held;
+      return reply(request);
+    };
+    bridge.pendingRequest = { path: "model.xlsx", requestedAt: new Date(0).toISOString(), nonce: "n1" };
+    render(<ToastProvider><SheetsApp bridge={bridge} /></ToastProvider>);
+    const grid = await screen.findByRole("grid");
+    act(() => grid.focus());
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    await waitFor(() => expect(nameBox().value).toBe("B2"));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Sheets home" }));
+    await flush();
+    expect(touches).toEqual([]);
+    releaseOpen();
+    await waitFor(() => expect(anchorTouches(touches)).toHaveLength(1));
+    expect(touches.map((touch) => touch.intent)).toEqual(["open", "anchor"]);
   });
 
   // Fault: with the Office Home off, leaving a workbook starts sending anchors.

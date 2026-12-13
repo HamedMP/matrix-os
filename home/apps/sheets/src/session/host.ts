@@ -17,7 +17,7 @@
  */
 
 import type { Workbook } from "./engine";
-import { toSessionError } from "./file-io";
+import { SheetSessionError, formatOfPath, loadWorkbook, toSessionError } from "./file-io";
 import { openLocalSheetSession } from "./local";
 import { createSheetSession, openSheetSession } from "./open";
 import type { SheetSession } from "./session";
@@ -225,6 +225,25 @@ export class SessionHost {
     const session = createSheetSession(this.deps, { name: options.name, workbook: options.template?.() ?? undefined });
     this.replace(session);
     return { status: "opened", session };
+  }
+
+  /**
+   * Starts a new, unsaved workbook with a home file's content (Ask a rabbit, HOME-7, drafts on a
+   * copy): the file is only read, never written. A newer move made during the read wins.
+   */
+  async openDraftOf(path: string, options: { discardUnsaved?: boolean; name: string }): Promise<HostOpenResult> {
+    const ticket = ++this.ticket;
+    let workbook: Workbook;
+    try {
+      const format = formatOfPath(path);
+      if (format === null) throw new SheetSessionError("unsupported");
+      workbook = (await loadWorkbook((await this.deps.files.read(path)).bytes, format)).workbook;
+    } catch (error: unknown) {
+      const mapped = toSessionError(error);
+      return ticket === this.ticket ? { status: "error", code: mapped.code, message: mapped.message } : { status: "superseded" };
+    }
+    if (ticket !== this.ticket) return { status: "superseded" };
+    return this.openNew({ discardUnsaved: options.discardUnsaved, name: options.name, template: () => workbook });
   }
 
   /**

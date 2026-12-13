@@ -119,7 +119,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
     case "home.list": return service.list(owner, { app, view: input.view, source: input.source, cursor: input.cursor, limit: input.limit ?? 24 }, deadline);
     case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }, deadline) };
     case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }, deadline) };
-    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline);
+    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision, opId: input.opId }, deadline);
     case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline) };
     case "home.import": return service.import(owner, { app, entries: input.entries }, deadline);
     case "thumbnail": return service.thumbnail(input.path, deadline);

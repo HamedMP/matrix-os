@@ -287,6 +287,14 @@ describe("Calendar Today home Upcoming", () => {
     expect(screen.getAllByText("Standup").length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
     expect(screen.getByText(/one account couldn't be fully checked/)).toBeTruthy();
+    // Fault (Codex r10 P1 8): the store answers a failed provider read with `uncovered`, which Today
+    // treated as ready, so no Retry was offered. Retry reads the unread account and keeps the rest.
+    family.listEvents = FakeCalendarProvider.prototype.listEvents.bind(family);
+    const todaySection = screen.getByRole("heading", { name: /^Today/ }).closest("section")!;
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(freeBusy).getByRole("img", { name: /Family account: 0 busy blocks today/ })).toBeTruthy());
+    expect(screen.getAllByText("Standup").length).toBeGreaterThan(0);
+    expect(within(todaySection).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   // Fault (Codex r8 P2): Calendars (n) took the owner to Week instead of showing the calendars on Today.
@@ -404,6 +412,43 @@ describe("Calendar H.5 empty state", () => {
     expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
     fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
     expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
+  });
+
+  // Fault (Codex r10 P2): the card had no "or ask a rabbit to start one" (Figma H.5); a composer sat above it.
+  it("opens the rabbit composer from the card, with no composer above it", async () => {
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async () => ({ text: "{}" }) } };
+    await setup({ accounts: false, officeBridge: on });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(screen.queryByRole("region", { name: "Ask a rabbit" })).toBeNull();
+    fireEvent.click(await within(card).findByRole("button", { name: "or ask a rabbit to start one" }));
+    const input = within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox");
+    expect(document.activeElement).toBe(input);
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+  });
+
+  // Fault (Visual QA 5672e74416 P1): on a host with no calendar account the account listing fails, and
+  // Today showed "Couldn't load events" instead of the H.5 Connect card.
+  it("shows the Connect card with a Retry when the accounts could not be listed and none are known", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail = true;
+    const provider = new FakeCalendarProvider([calendarInfo("work", { name: "Work", primary: true })]);
+    const store = createCalendarStore({
+      connect: async () => { if (fail) throw new Error("no calendar integration"); return [{ account: ACCOUNT, provider }]; },
+      persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+      now: () => NOW,
+      log: () => undefined,
+    });
+    render(<CalendarApp store={store} now={() => NOW} officeBridge={on} />);
+    await act(async () => { await store.init(); });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText("See today, free-busy and proposals across your accounts.")).toBeTruthy();
+    expect(screen.getByText(/Couldn.t check your calendar accounts/)).toBeTruthy();
+    expect(screen.queryByText(/Couldn.t load events/)).toBeNull();
+    expect(screen.queryByText(/Couldn.t check the next days/)).toBeNull();
+    fail = false;
+    fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy());
+    expect(screen.queryByRole("region", { name: "Connect a calendar" })).toBeNull();
   });
 });
 

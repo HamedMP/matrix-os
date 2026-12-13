@@ -105,5 +105,6 @@ export async function askAboutCell(ctx: AgentContext, selection: SheetSelection,
   const workbook = ctx.session.workbook;
   const location = cellAskContext(workbook, selection.sheet, selection.range.start).location;
   const reply = await askAboutWorkbook(ctx, cellAskPrompt(workbook, selection.sheet, selection.range.start, question));
-  return { text: cleanAnswer(reply), subject: location, highlights: [] };
+  const { row, col } = selection.range.start;
+  return { text: cleanAnswer(reply), subject: location, highlights: [], cell: { sheet: selection.sheet, row, col } };
 }

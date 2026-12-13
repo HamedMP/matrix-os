@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeListReply } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
-import { HOME_PAGE_CAP, HOME_PAGE_SIZE, cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome, type HomeListView } from "./office-home-memory";
+import { HOME_PAGE_SIZE, HOME_ROW_CAP, cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, nextHomeCursor, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome, type HomeListView } from "./office-home-memory";
 import { clearHomeThumbnails } from "./office-home-thumbnails";
 
 export { useThumbnails } from "./office-home-thumbnails";
@@ -131,33 +131,38 @@ export const UNDO_MAX = 5;
 const PIN_RECOVERY_MAX = 64;
 type PinFailure = { id: string; message: string } & ({ kind: "write"; pinned: boolean } | { kind: "lookup" });
 
-/** Pages the server reads at most to find one row: the whole 500-row home at 50 a page, per view. */
-const FIND_ROW_MAX_PAGES = Math.ceil(500 / 50);
-
 /** The row's current server state from Pinned, then Recent, or null when it is not on the home. */
 async function findCurrentRow(officeHome: MatrixOSOfficeHome, id: string): Promise<OfficeHomeItem | null> {
   for (const view of ["pinned", "recent"] as const) {
-    let cursor: string | undefined;
-    for (let page = 0; page < FIND_ROW_MAX_PAGES; page++) {
-      const reply = await officeHome.list({ view, limit: 50, ...(cursor ? { cursor } : {}) });
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    let rows = 0;
+    do {
+      const reply: OfficeHomeListReply = await officeHome.list({ view, limit: 50, ...(cursor ? { cursor } : {}) });
       const found = reply.items.find((entry) => entry.id === id);
       if (found) return found;
-      if (!reply.nextCursor) break;
-      cursor = reply.nextCursor;
-    }
+      if (cursor) seen.add(cursor);
+      rows += reply.items.length;
+      cursor = nextHomeCursor(seen, reply.nextCursor, rows);
+    } while (cursor && seen.size < HOME_ROW_CAP);
   }
   return null;
 }
 
 /** Use fresh cursors, and stop if a new request replaces this one during pagination. */
 async function readHomePages(officeHome: MatrixOSOfficeHome, view: HomeListView, pages: number, active: () => boolean): Promise<OfficeHomeListReply | null> {
-  let reply = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
+  const first = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
+  const seen = new Set<string>();
+  let reply = { ...first, nextCursor: nextHomeCursor(seen, first.nextCursor, first.items.length) };
   for (let page = 1; page < pages && reply.nextCursor && active(); page++) {
-    const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor: reply.nextCursor });
+    const cursor: string = reply.nextCursor;
+    seen.add(cursor);
+    const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor });
     if (next.pinsVersion !== reply.pinsVersion || (view === "pinned" && next.counts.pinned !== reply.counts.pinned)) return null;
-    reply = { ...reply, items: mergeById(next.items, reply.items), nextCursor: next.nextCursor };
+    const items = mergeById(next.items, reply.items);
+    reply = { ...reply, items, nextCursor: nextHomeCursor(seen, next.nextCursor, items.length) };
   }
-  return pages === HOME_PAGE_CAP ? { ...reply, nextCursor: null } : reply;
+  return reply;
 }
 
 export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheKey: string, now: () => Date = () => new Date()): OfficeHomeState {
@@ -211,22 +216,29 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     return () => { current = false; };
   }, [officeHome, cacheKey, generation, mutation]);
 
+  // The cursor each view's Show more is reading: a repeated click waits for that answer.
+  const moreInFlight = useRef<Partial<Record<HomeListView, string>>>({});
   /** Appends the next page of Recent or Pinned. */
   const loadMore = useCallback((view: "recent" | "pinned") => {
     const cursor = cached?.cursors[view];
-    if (!officeHome || !cursor) return;
+    if (!officeHome || !cursor || moreInFlight.current[view] === cursor) return;
+    moreInFlight.current[view] = cursor;
     const generationAtStart = listGeneration.current;
     const mutationGeneration = homeGeneration(cacheKey);
+    // A newer list load or another page took this request's place.
+    const superseded = () => !live.current || generationAtStart !== listGeneration.current || readHomeMemory(cacheKey)?.snapshot?.cursors[view] !== cursor;
     setMoreFailed(null);
     officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor }).then(
       (reply) => {
-        if (!live.current || generationAtStart !== listGeneration.current) return;
+        if (moreInFlight.current[view] === cursor) delete moreInFlight.current[view];
+        if (superseded()) return;
         if (!cacheHomePage(cacheKey, view, cursor, reply, mutationGeneration)) reload();
       },
       (error: unknown) => {
+        if (moreInFlight.current[view] === cursor) delete moreInFlight.current[view];
         console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError");
         // The loaded rows stay; the owner sees the failure and can ask for that page again.
-        if (live.current) setMoreFailed(view);
+        if (!superseded()) setMoreFailed(view);
       },
     );
   }, [officeHome, cacheKey, cached?.cursors, reload]);
@@ -329,7 +341,13 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     resolutions.current.delete(item.id);
     clearPinFailure(item.id);
     setPending((list) => list.filter((entry) => entry.id !== item.id));
-    officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
+    // `unavailable` may have committed after the answer. The same request under the same operation id
+    // answers the committed removal (or makes it), so Undo starts from a confirmed removal.
+    const request = { id: item.id, baseRevision: item.revision, opId: globalThis.crypto?.randomUUID?.() };
+    officeHome.remove(request).catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code !== "unavailable" || !request.opId) throw error;
+      return officeHome.remove(request);
+    }).then(
       ({ revision }) => {
         commitHomeMutation(cacheKey, { kind: "remove", item: { ...item, revision } });
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
@@ -341,8 +359,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
-        // `unavailable` may have committed after the answer: a removal moves the revision exactly one on,
-        // so Undo stays offered for that revision, and shows only once the refreshed list no longer has the card.
+        // Still `unavailable` after asking again: a removal moves the revision exactly one on, so Undo
+        // stays offered for that revision, and shows only once the refreshed list no longer has the card.
         const unconfirmed = (error as { code?: unknown } | null)?.code === "unavailable";
         if (unconfirmed) {
           setRemovals((list) => [...list, { item, revision: item.revision + 1, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));

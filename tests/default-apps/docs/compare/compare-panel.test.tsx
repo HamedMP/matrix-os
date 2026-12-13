@@ -218,6 +218,31 @@ describe("Compare with siblings (spec 2788 OFF-2)", () => {
     expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
   });
 
+  // Fault (Codex r10 P1 5): an edited document from this computer has no file to save to, so
+  // "Save changes and apply" was refused after the preview succeeded. The panel now offers Save as
+  // first (never a silent block); once saved, Apply opens the comparison and writes nothing more.
+  it("offers Save as first for an edited document with no file, then applies without another write", async () => {
+    const { session, files } = await contractSession();
+    await session.openLocal({ name: "draft.docx", bytes: fixture("contract.docx") });
+    const paragraph = session.requireDocument().getView().body.blocks.find((block) => block.type === "paragraph")!;
+    session.apply([{ type: "insertText", at: { blockId: paragraph.id, offset: 0 }, text: "Edited " }]);
+    const saveAs = vi.fn();
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={files} suggestVersions onClose={() => undefined} saveAs={saveAs} />);
+    fireEvent.change(screen.getByLabelText("Word document to compare with"), { target: { files: [new File([fixture("contract-v2.docx")], "contract-v2.docx")] } });
+    await until(() => screen.queryByRole("article") !== null);
+    expect(screen.queryByRole("button", { name: "Save changes and apply" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save as…" }));
+    expect(saveAs).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/has no file in your home yet/)).toBeTruthy();
+    // The owner saves it to the home (the app's Save as dialog).
+    await act(async () => { await session.saveAs("Documents/draft.docx"); });
+    const writes = files.writes.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Apply as tracked changes" }));
+    await until(() => session.getState().path === null);
+    expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
+    expect(files.writes).toHaveLength(writes);
+  });
+
   // Fault: a preview that the owner left (edited the document) still opened when applied.
   it("drops a preview once the open document is edited", async () => {
     const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
