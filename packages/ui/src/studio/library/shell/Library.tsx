@@ -1,0 +1,84 @@
+"use client";
+
+import { ChevronDown, ChevronRight, LayoutList, MessageSquare, Plus, Search, SquareTerminal } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
+import { Cut, Icon, Row, TabStrip } from "../ui";
+import type { TabItem } from "../ui";
+import { domain, type Directory } from "./nav";
+import { directoryIcons, newPlaceLabels, placeId, PlaceContents, type PlaceRow, type PlacesByDirectory } from "./Places";
+
+export interface LibrarySidebarProps {
+  scopes: PlacesByDirectory;
+  activePlace?: PlaceRow;
+  selected?: string;
+  sessionCount: number;
+  allSessions: boolean;
+  onAllSessions: () => void;
+  onChoose: (row: PlaceRow) => void;
+  onCreate: (directory: Directory, anchor: HTMLElement) => void;
+  onSearch: (anchor: HTMLElement) => void;
+  onNewSession: (anchor: HTMLElement) => void;
+  onNewChat: () => void;
+  onNewTerminal: () => void;
+  onOverview: () => void;
+  searchRef: Ref<HTMLButtonElement>;
+  sessionTabs: readonly TabItem[];
+  modifier: string;
+  showHints?: boolean;
+  detached?: boolean;
+  browser?: boolean;
+  onMoveSession: (id: string, dest: string) => void;
+  sidebarExtra?: ReactNode;
+}
+
+export function Library({ scopes, activePlace, selected, sessionCount, allSessions, onAllSessions, onChoose, onCreate,
+  onSearch, onNewSession, onNewChat, onNewTerminal, onOverview, searchRef, sessionTabs, modifier, showHints, detached,
+  browser, onMoveSession, sidebarExtra }: LibrarySidebarProps) {
+  const [folded, setFolded] = useState<Partial<Record<Directory, boolean>>>({});
+  const scope = activePlace?.label ?? "All computers";
+  const activate = (event: MouseEvent<HTMLButtonElement>) => onSearch(event.currentTarget);
+  return <>
+    {!detached && <>
+      <Row ref={searchRef} className="st-lib-sidebar-search" onClick={activate}><Search /><Cut>Search Studio</Cut><kbd>⌘K</kbd></Row>
+      <Row className="st-lib-all-sessions" data-active={allSessions || undefined} aria-current={allSessions ? "page" : undefined} onClick={onAllSessions}>
+        <LayoutList /><Cut>All sessions</Cut><small>{sessionCount}</small>
+      </Row>
+      <div className="st-lib-library-groups">
+        {domain.map(directory => {
+          const Mark = directoryIcons[directory];
+          const Chevron = folded[directory] ? ChevronRight : ChevronDown;
+          return <section className="st-lib-place-group" key={directory}>
+            <div className="st-lib-group-title">
+              <Row onClick={() => setFolded(current => ({ ...current, [directory]: !current[directory] }))}
+                aria-expanded={!folded[directory]}><Chevron /><Mark />{directory}</Row>
+              <Icon label={newPlaceLabels[directory]} icon={Plus} onClick={event => onCreate(directory, event.currentTarget)} />
+            </div>
+            {!folded[directory] && scopes[directory].map(row => {
+              const current = placeId(row) === selected && !allSessions;
+              return <Row className="st-lib-place" key={placeId(row)} aria-current={current ? "page" : undefined}
+                data-active={current || undefined} onClick={() => onChoose(row)} title={row.label}>
+                <PlaceContents row={row} current={current} owner={placeId(row) === (activePlace && placeId(activePlace))} />
+              </Row>;
+            })}
+          </section>;
+        })}
+      </div>
+    </>}
+    {sidebarExtra ?? <>
+      <div className="st-lib-tab-owner">
+        <Row onClick={onOverview} title={`Show ${scope}`} className="st-lib-cut">Tabs · {scope}</Row>
+        <small>{sessionTabs.length}</small>
+        <span className="st-lib-spacer" />
+        <Icon label={`New tab in ${scope}`} icon={Plus} onClick={event => onNewSession(event.currentTarget)} />
+      </div>
+      {sessionTabs.length
+        ? <TabStrip label="Session tabs" items={sessionTabs} orientation="vertical" modifier={modifier}
+          hintKind={detached ? "place" : "session"} showHints={showHints} onMoveTab={onMoveSession} />
+        : <Row onClick={event => onSearch(event.currentTarget)}>Open a session…</Row>}
+      <div className="st-lib-quick-starts" aria-label={`Start in ${scope}`}>
+        <Row onClick={onNewChat}><MessageSquare />New chat <kbd>{browser ? "⌥⇧" : "⌘"}N</kbd></Row>
+        <Row onClick={onNewTerminal}><SquareTerminal />New terminal <kbd>{browser ? "⌥⇧" : "⌘"}T</kbd></Row>
+      </div>
+    </>}
+  </>;
+}

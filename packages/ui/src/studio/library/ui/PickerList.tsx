@@ -36,6 +36,7 @@ export function PickerList({ label, placeholder, query, onQuery, items, onSelect
             event.preventDefault();
             const offset = event.key === "ArrowUp" ? -1 : 1;
             const next = enabled[(enabled.indexOf(active) + offset + enabled.length) % enabled.length];
+            if (!next) return;
             setSelected(next.id);
             list.current?.ownerDocument.getElementById(optionId(next.id))?.scrollIntoView?.({ block: "nearest" });
           }

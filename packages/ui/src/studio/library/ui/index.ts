@@ -1,6 +1,7 @@
 export * from "./Controls";
 export * from "./Dialog";
 export * from "./Marks";
+export * from "./Menu";
 export * from "./PickerList";
 export * from "./shared";
 export * from "./Tab";

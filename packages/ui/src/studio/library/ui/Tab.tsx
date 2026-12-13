@@ -1,8 +1,8 @@
 "use client";
 
 import { Pin, X } from "lucide-react";
-import { useState, type DragEvent, type ReactNode } from "react";
-import { ContextMenu } from "../../shell/Menu.js";
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ContextMenu } from "./Menu";
 import { Icon } from "./shared";
 import { tabActions, type TabActions } from "./TabActions";
 import "./ui.css";
@@ -10,6 +10,7 @@ import "./ui.css";
 export interface TabItem extends TabActions {
   id: string;
   title: string;
+  focusId?: string;
   label?: string;
   detail?: ReactNode;
   tooltip?: string;
@@ -33,11 +34,17 @@ interface TabStripProps {
 
 export function TabStrip({ items, orientation = "horizontal", label, modifier, hintKind, showHints, onMoveTab, trailing }: TabStripProps) {
   const vertical = orientation === "vertical";
+  const strip = useRef<HTMLElement>(null);
+  const stripId = useId();
+  const active = items.findIndex(tab => tab.selected);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, items.length]);
   const [dragged, setDragged] = useState<string>();
   const [target, setTarget] = useState<string>();
   const clear = () => { setDragged(undefined); setTarget(undefined); };
   return (
-    <nav aria-label={label} className="st-lib-strip" data-axis={orientation} data-hint-kind={hintKind} data-hints={showHints || undefined}>
+    <nav ref={strip} aria-label={label} className="st-lib-strip" data-axis={orientation} data-hint-kind={hintKind} data-hints={showHints || undefined}>
       {items.map((item, index) => {
         const forward = items.findIndex(tab => tab.id === dragged) < index;
         const dropSide = item.id === target && (vertical ? (forward ? "bottom" : "top") : (forward ? "right" : "left"));
@@ -68,7 +75,7 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setTarget(undefined);
               }}
               onDrop={drop} onDragEnd={clear}>
-              <button type="button" className="st-lib-tab-focus" onClick={item.onSelect}
+              <button type="button" id={item.focusId ?? `${stripId}-${index}`} className="st-lib-tab-focus" onClick={item.onSelect}
                 title={(item.tooltip ?? item.label ?? item.title) + shortcut + (item.preview ? " · Preview · Click to keep" : "")}
                 aria-label={item.label ?? item.title} aria-current={item.selected ? "page" : undefined}
                 aria-description={item.preview ? "Preview. Click to keep this tab open." : undefined}>
