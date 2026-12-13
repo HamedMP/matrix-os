@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import { isStudioSpacePageRef, type TabView } from "@matrix-os/ui/studio";
+import { isStudioSpacePageRef, studioProjectPageId, type TabView } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { studioNativeComputerId } from "./studio-terminal-launch";
 
@@ -16,7 +16,8 @@ export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerCh
   return tabs.map((tab) => ({
     id: tab.id,
     title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
-    kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
+    kind: studioProjectPageId(tab.studioRef) ? "project"
+      : tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
     badge: "none",
     blockTitleReplay: isStudioSpacePageRef(tab.studioRef),
     computer: tab.kind === "terminal" && tab.sessionName && localLabel ? terminalComputer(tab.sessionName, localLabel) ?? computer : computer,
