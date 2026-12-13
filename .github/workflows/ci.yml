@@ -684,6 +684,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Build node-pty for fake-harness PostgreSQL qualification
+        run: node scripts/build-node-pty.mjs
+
+      - name: Qualify fake-harness suites on PostgreSQL
+        run: node scripts/ci/remaining-postgres.mjs --fake-harness
+
+      - name: Upload fake-harness PostgreSQL qualification
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fake-harness-postgres-qualification
+          path: output/ci/fake-harness-postgres/*.json
+          if-no-files-found: error
+          retention-days: 7
+
   routine-postgres:
     name: Routine PostgreSQL
     needs: changes

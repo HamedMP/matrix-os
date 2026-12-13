@@ -1,5 +1,6 @@
 export interface RemainingPostgresInventory {
   files: string[];
+  fakeHarnessFiles: string[];
   requirements: Array<{ file: string; environments: string[]; factories: string[] }>;
   existingHostedOverlaps: string[];
   legacyEnvironment: Record<string, string>;
@@ -14,3 +15,4 @@ export function runRemainingPostgres(
   files?: string[],
   now?: () => number,
 ): number;
+export const runFakeHarnessPostgres: typeof runRemainingPostgres;

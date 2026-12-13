@@ -16,6 +16,7 @@
   "tests/gateway/collaboration-chat-orchestrator.test.ts",
   "tests/gateway/collaboration-chat-queue.test.ts",
   "tests/gateway/collaboration-chat-scope-postgres.test.ts",
+  "tests/gateway/collaboration-chat-scope-stop-postgres.test.ts",
   "tests/gateway/collaboration-confirmation-key.test.ts",
   "tests/gateway/collaboration-cutover-postgres.test.ts",
   "tests/gateway/collaboration-direct-owner-routes.test.ts",

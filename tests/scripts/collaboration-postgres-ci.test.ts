@@ -54,6 +54,14 @@ describe("collaboration PostgreSQL CI inventory", () => {
     put(root, "tests/other/new.test.tsx", `import { ${factory} as database } from '../gateway/collaboration-test-support.js';`);
     expect(() => collaborationPostgresFiles(root)).toThrow("tests/other/new.test.tsx");
   });
+  it("leaves explicitly owned fixtures in Remaining and rejects double ownership", () => {
+    const root = fixture();
+    const storeMigration = "tests/platform/store/migration-scope.test.ts";
+    put(root, storeMigration, `import { ${factory} } from '../../gateway/collaboration-test-support.js';`);
+    expect(collaborationPostgresFiles(root)).not.toContain(storeMigration);
+    manifest(root, [...anchors, "tests/gateway/real.test.ts", storeMigration]);
+    expect(() => collaborationPostgresFiles(root)).toThrow(/already assigned.*migration-scope/i);
+  });
   it("follows a real fixture wrapper without including pure PGlite consumers", () => {
     const root = fixture();
     put(root, "tests/helpers/real.ts", `export { ${factory} as database } from '../gateway/collaboration-test-support.js';`);

@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { REMAINING_POSTGRES_FILES } from './remaining-postgres.mjs';
 
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts', 'tests/platform/collaboration-test-support.ts']);
 const anchors = ['tests/gateway/owner-database-chat-foundation-postgres.test.ts',
@@ -51,7 +52,11 @@ export function collaborationPostgresFiles(root) {
       || file.split('/').some(part => part === '..' || part === '.') || !lstatSync(path.join(root, file)).isFile())
     || new Set(files).size !== files.length || files.some((file, index) => index && files[index - 1] >= file)) throw Error('Invalid sorted collaboration PostgreSQL manifest');
   const discovered = discover(root);
-  const missing = discovered.filter(file => !files.includes(file));
+  const remaining = new Set(REMAINING_POSTGRES_FILES);
+  const overlap = files.filter(file => remaining.has(file));
+  if (overlap.length) throw Error(`Collaboration PostgreSQL files already assigned to Remaining: ${overlap.join(', ')}`);
+  // The fixture is shared. An explicit Remaining assignment satisfies real-PG coverage.
+  const missing = discovered.filter(file => !files.includes(file) && !remaining.has(file));
   const stale = files.filter(file => !discovered.includes(file));
   if (missing.length || stale.length) throw Error(`Collaboration PostgreSQL manifest drift; missing: ${missing.join(', ')}; stale: ${stale.join(', ')}`);
   return files;

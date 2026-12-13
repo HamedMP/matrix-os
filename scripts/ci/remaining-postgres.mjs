@@ -11,6 +11,9 @@ import { gmailPostgresFiles } from './gmail-postgres.mjs';
 export const REMAINING_POSTGRES_FILES = [
   'tests/ai-usage/history-db.test.ts',
   'tests/ai-usage/history-refresh-db.test.ts',
+  'tests/gateway/ai-accounts/exhausted.test.ts',
+  'tests/gateway/ai-accounts/member-limit-reset.test.ts',
+  'tests/gateway/ai-accounts/switch.test.ts',
   'tests/gateway/app-db-json-arrays-postgres.test.ts',
   'tests/gateway/app-db-registry-postgres.test.ts',
   'tests/gateway/bots/bot-creation-proposal-runtime.test.ts',
@@ -23,6 +26,9 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/bots/saved-settings-proposal.test.ts',
   'tests/gateway/bots/sessions-repository.test.ts',
   'tests/gateway/bots/tasks-repository.test.ts',
+  'tests/gateway/chat-account-switch-joint.test.ts',
+  'tests/gateway/chat-navigation-last-failure.test.ts',
+  'tests/gateway/chat-navigation-last-reply.test.ts',
   'tests/gateway/chat-order-title.test.ts',
   'tests/gateway/discovery/discovery-postgres.test.ts',
   'tests/gateway/jev-inbox-batch-postgres.test.ts',
@@ -32,10 +38,16 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/office/home/home-postgres-race.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
+  'tests/gateway/studio-computer-defaults.test.ts',
+  'tests/gateway/studio-owner-preferences.test.ts',
+  'tests/gateway/ws5/chat-defaults-postgres.test.ts',
+  'tests/gateway/ws5/memory-publication-race-postgres.test.ts',
   'tests/guardian/cases.test.ts',
   'tests/guardian/fleet.test.ts',
   'tests/guardian/store.test.ts',
+  'tests/platform/academy/academy-migration-upgrade.test.ts',
   'tests/platform/ai-funded-metal-free-runtime.test.ts',
+  'tests/platform/computer-identities-postgres-race.test.ts',
   'tests/platform/free-funded-policy.test.ts',
   'tests/platform/free-prepaid-unknown-usage.test.ts',
   'tests/platform/free-tier-invites-postgres.test.ts',
@@ -63,6 +75,11 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/platform/team/invites-postgres.test.ts',
   'tests/platform/telegram-service.test.ts',
   'tests/platform/trial-retention-postgres.test.ts',
+];
+const fakeHarnessFiles = [
+  'tests/gateway/chat-account-switch-joint-binaries.test.ts',
+  'tests/gateway/chat-account-switch-joint-codex.test.ts',
+  'tests/gateway/qa-fake-harness-preflight.test.ts',
 ];
 const testFile = /\.(?:test|integration)\.tsx?$/;
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts',
@@ -131,12 +148,25 @@ function validateFiles(files, sources, label) {
   }
 }
 
+function hostedFakeHarnessFiles(steps, sources) {
+  const commands = steps.filter(step => step.if == null || step.if === true || step.if === '${{ true }}')
+    .map(step => step.run?.trim());
+  const command = 'node scripts/ci/remaining-postgres.mjs --fake-harness';
+  const index = commands.indexOf(command);
+  if (index !== commands.lastIndexOf(command)) throw Error('Hosted fake-harness PostgreSQL step runs more than once');
+  const prerequisites = commands.slice(0, Math.max(0, index));
+  if (!prerequisites.includes('bun run test:prepare') || !prerequisites.includes('node scripts/build-node-pty.mjs')) return [];
+  validateFiles(fakeHarnessFiles, sources, 'fake-harness');
+  return fakeHarnessFiles;
+}
+
 export function remainingPostgresInventory(root = process.cwd(), remainingFiles = REMAINING_POSTGRES_FILES) {
   const sources = sourceInventory(root);
   validateFiles(remainingFiles, sources, 'remaining');
   const collaborationFiles = JSON.parse(readFileSync(path.join(root, 'scripts/ci/collaboration-postgres-files.json'), 'utf8'));
   validateFiles(collaborationFiles, sources, 'collaboration');
   const workflow = parseYaml(readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const fakeFiles = hostedFakeHarnessFiles(workflow?.jobs?.['funded-postgres']?.steps ?? [], sources);
   // Both hosted PostgreSQL lanes count: routine suites run beside the funded ones.
   const steps = ['funded-postgres', 'routine-postgres'].flatMap(id => workflow?.jobs?.[id]?.steps ?? []);
   // Recognize canonical command lines, not a filename mentioned by echo/comment.
@@ -160,6 +190,9 @@ export function remainingPostgresInventory(root = process.cwd(), remainingFiles 
   const funded = new Set(fundedFiles), collaboration = new Set(collaborationFiles), remaining = new Set(remainingFiles);
   const overlap = remainingFiles.filter(file => funded.has(file) || collaboration.has(file));
   if (overlap.length) throw Error(`Remaining PostgreSQL files already assigned to a hosted lane: ${overlap.join(', ')}`);
+  const fakeOverlap = fakeHarnessFiles.filter(file => funded.has(file) || collaboration.has(file) || remaining.has(file));
+  if (fakeOverlap.length) throw Error(`Fake-harness PostgreSQL files already assigned to a hosted lane: ${fakeOverlap.join(', ')}`);
+  const fake = new Set(fakeFiles);
   const inspected = new Map([...sources].map(([file, source]) => [file, inspectSource(file, source, sources)]));
   const requires = new Set([...inspected].filter(([, row]) => row.environments.size || row.factories.size).map(([file]) => file));
   let changed;
@@ -171,11 +204,11 @@ export function remainingPostgresInventory(root = process.cwd(), remainingFiles 
     }
   } while (changed);
   const requirements = [...requires].filter(file => testFile.test(file)).sort();
-  const missing = requirements.filter(file => !funded.has(file) && !collaboration.has(file) && !remaining.has(file));
-  const stale = remainingFiles.filter(file => !requires.has(file));
+  const missing = requirements.filter(file => !funded.has(file) && !collaboration.has(file) && !remaining.has(file) && !fake.has(file));
+  const stale = [...remainingFiles, ...fakeFiles].filter(file => !requires.has(file));
   if (missing.length) throw Error(`Unassigned real PostgreSQL suites: ${missing.join(', ')}`);
   if (stale.length) throw Error(`Stale remaining PostgreSQL suites: ${stale.join(', ')}`);
-  return { files: [...remainingFiles], requirements: requirements.map(file => ({ file,
+  return { files: [...remainingFiles], fakeHarnessFiles: [...fakeFiles], requirements: requirements.map(file => ({ file,
     environments: [...inspected.get(file).environments].sort(), factories: [...inspected.get(file).factories].sort() })),
     existingHostedOverlaps: fundedFiles.filter(file => collaboration.has(file)).sort(),
     legacyEnvironment: { CHAT_TEST_DATABASE_URL: 'MATRIX_TEST_POSTGRES_URL' } };
@@ -215,18 +248,31 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   output = path.join(root, 'output/ci/remaining-postgres'), files = REMAINING_POSTGRES_FILES, now = Date.now) {
   const url = disposableUrl(env.MATRIX_TEST_POSTGRES_URL);
   const inventory = remainingPostgresInventory(root, files);
+  // Hosted batches take 30–60s. Keep a per-batch cap and scale the total by batch count.
+  return runPostgresBatches(root, { ...env, MATRIX_TEST_POSTGRES_URL: url, CHAT_TEST_DATABASE_URL: url }, execute,
+    output, inventory, { size: 4, budgetMs: 60000, timeoutMs: 90000 }, now);
+}
+
+export function runFakeHarnessPostgres(root = process.cwd(), env = process.env, execute = spawnSync,
+  output = path.join(root, 'output/ci/fake-harness-postgres'), remainingFiles = REMAINING_POSTGRES_FILES, now = Date.now) {
+  const url = disposableUrl(env.MATRIX_TEST_POSTGRES_URL);
+  const inventory = remainingPostgresInventory(root, remainingFiles);
+  if (!inventory.fakeHarnessFiles.length) throw Error('Missing prepared fake-harness PostgreSQL assignment');
+  // Preflight runs real subprocesses and the no-DB baseline alone took over two minutes.
+  return runPostgresBatches(root, { ...env, MATRIX_TEST_POSTGRES_URL: url }, execute, output,
+    { ...inventory, files: inventory.fakeHarnessFiles }, { size: 1, budgetMs: 240000, timeoutMs: 240000 }, now);
+}
+
+function runPostgresBatches(root, env, execute, output, inventory, batch, now) {
+  const { files } = inventory;
   mkdirSync(output, { recursive: true });
-  // This alias has one reviewed owner: chat-order-title's independent-pool variant.
-  const childEnv = { ...env, MATRIX_TEST_POSTGRES_URL: url, CHAT_TEST_DATABASE_URL: url };
   let failed = false, assertions = 0;
   const batches = [];
-  // Hosted batch 2 exceeded 60s while all assertions seen before the timeout passed.
-  // Keep a bounded per-batch cap, and a total that grows with the batch count:
-  // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
-  const deadline = now() + Math.ceil(files.length / 4) * 60000;
-  for (let offset = 0; offset < files.length; offset += 4) {
-    const selected = files.slice(offset, offset + 4), report = path.join(output, `batch-${1 + offset / 4}.json`);
-    if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');
+  const deadline = now() + Math.ceil(files.length / batch.size) * batch.budgetMs;
+  for (let offset = 0; offset < files.length; offset += batch.size) {
+    const number = 1 + offset / batch.size;
+    const selected = files.slice(offset, offset + batch.size), report = path.join(output, `batch-${number}.json`);
+    if (existsSync(report)) throw Error('PostgreSQL report already exists');
     const args = ['exec', 'vitest', 'run', ...selected, '--maxWorkers=1', '--no-file-parallelism',
       '--reporter=default', '--reporter=json', `--outputFile.json=${report}`];
     const remainingMs = deadline - now();
@@ -236,8 +282,8 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
       continue;
     }
     const processGroup = process.platform !== 'win32';
-    const result = execute('pnpm', args, { cwd: root, env: childEnv, stdio: 'inherit',
-      timeout: Math.min(90000, remainingMs), killSignal: 'SIGKILL', detached: processGroup });
+    const result = execute('pnpm', args, { cwd: root, env, stdio: 'inherit',
+      timeout: Math.min(batch.timeoutMs, remainingMs), killSignal: 'SIGKILL', detached: processGroup });
     if (processGroup && result.error?.code === 'ETIMEDOUT' && result.pid) {
       try { process.kill(-result.pid, 'SIGKILL'); }
       catch (error) { if (error.code !== 'ESRCH') console.error('PostgreSQL batch process cleanup failed', error.code); }
@@ -248,7 +294,7 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
     if (now() > deadline) error = 'Total PostgreSQL runner budget exceeded';
     if (result.status !== 0 || error) {
       failed = true;
-      console.error(`Remaining PostgreSQL batch ${1 + offset / 4} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
+      console.error(`PostgreSQL batch ${number} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
     }
     batches.push({ files: selected, exitCode: result.status ?? null, report: path.basename(report), error });
   }
@@ -257,6 +303,11 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   return failed ? 1 : 0;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { process.exitCode = runRemainingPostgres(); }
-  catch (error) { console.error(error instanceof Error ? error.message : 'Remaining PostgreSQL qualification failed'); process.exitCode = 1; }
+  try {
+    const args = process.argv.slice(2);
+    if (!args.length) process.exitCode = runRemainingPostgres();
+    else if (args.length === 1 && args[0] === '--fake-harness') process.exitCode = runFakeHarnessPostgres();
+    else throw Error('Expected no arguments or --fake-harness');
+  }
+  catch (error) { console.error(error instanceof Error ? error.message : 'PostgreSQL qualification failed'); process.exitCode = 1; }
 }

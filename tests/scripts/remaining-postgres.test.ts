@@ -2,9 +2,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remainingPostgresInventory, runRemainingPostgres } from "../../scripts/ci/remaining-postgres.mjs";
+import * as postgres from "../../scripts/ci/remaining-postgres.mjs";
 import { gmailPostgresFiles } from "../../scripts/ci/gmail-postgres.mjs";
 
+const { remainingPostgresInventory, runRemainingPostgres, runFakeHarnessPostgres } = postgres;
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const remaining = "tests/gateway/remaining.test.ts";
@@ -52,6 +53,32 @@ describe("remaining real PostgreSQL qualification", () => {
     const inventory = remainingPostgresInventory(root, [remaining]);
     expect(inventory.files).toEqual([remaining]);
     expect(inventory.requirements.map(row => row.file)).toEqual([collaboration, remaining, funded].sort());
+  });
+
+  it("requires prepared fake-harness PostgreSQL suites exactly once and rejects skips", () => {
+    const fakeFiles = ["tests/gateway/chat-account-switch-joint-binaries.test.ts",
+      "tests/gateway/chat-account-switch-joint-codex.test.ts", "tests/gateway/qa-fake-harness-preflight.test.ts"];
+    const { root, write } = fixture(Object.fromEntries(fakeFiles.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])));
+    const prepare = "      - run: bun run test:prepare\n";
+    const buildPty = "      - run: node scripts/build-node-pty.mjs\n";
+    const qualify = "      - run: node scripts/ci/remaining-postgres.mjs --fake-harness\n";
+    const assign = (steps: string) => write(".github/workflows/ci.yml", `jobs:\n  funded-postgres:\n    steps:\n      - run: pnpm exec vitest run ${funded}\n${steps}`);
+    for (const steps of [prepare + qualify, prepare + qualify + buildPty, prepare + buildPty + qualify.replace("- run:", "- if: false\n        run:")]) {
+      assign(steps);
+      expect(() => remainingPostgresInventory(root, [remaining])).toThrow(/unassigned.*joint-binaries/i);
+    }
+    assign(prepare + buildPty + qualify + qualify);
+    expect(() => remainingPostgresInventory(root, [remaining])).toThrow(/fake-harness.*more than once/i);
+    assign(prepare + buildPty + qualify);
+    expect(() => remainingPostgresInventory(root, [remaining, ...fakeFiles].sort())).toThrow(/already assigned.*joint-binaries/i);
+    expect(remainingPostgresInventory(root, [remaining]).fakeHarnessFiles).toEqual(fakeFiles);
+
+    const execute = executor(root, report => { report.testResults[0]!.assertionResults[0]!.status = "pending"; });
+    expect(() => runFakeHarnessPostgres(root, {}, execute, join(root, "no-url"), [remaining])).toThrow(/loopback/i);
+    expect(execute).not.toHaveBeenCalled();
+    expect(runFakeHarnessPostgres(root, env, execute, join(root, "fake"), [remaining])).toBe(1);
+    expect(execute.mock.calls.map(([, args]) => args.filter(arg => arg.endsWith(".test.ts")))).toEqual(fakeFiles.map(file => [file]));
+    expect(JSON.parse(readFileSync(join(root, "fake", "inventory.json"), "utf8"))).toMatchObject({ qualified: false, verifiedPassedAssertions: 0 });
   });
 
   it("rejects new unassigned environment consumers, but ignores comments and source-text contracts", () => {
