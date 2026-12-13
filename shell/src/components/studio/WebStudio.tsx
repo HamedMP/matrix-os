@@ -42,12 +42,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sheetOpen, setSheetOpen] = useState(false);
   useStudioRootAttributes(true);
 
-  const { computerId, computers, tabs, health, emptyTitle } = useWebStudioComputer(windows, chat?.connected ?? true);
-  const currentSelection = computers.find((computer) => computer.id === selection)?.id ?? "all";
-  const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: currentSelection, collapsed, filter: search, chats }), [computers, currentSelection, collapsed, search, chats]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
+  const { computers, tabs, health, emptyTitle, selectedKey, selection: currentSelection } = useWebStudioComputer({
+    windows, activeId, selection, connected: chat?.connected ?? true,
+  });
+  const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection: currentSelection, collapsed, filter: search, chats }), [computers, currentSelection, collapsed, search, chats]);
   const surfaces = visibleEntries(useRegistry(tabSurfaces), shellFlagLookup);
   const activeWindow = windows.find((win) => win.id === activeId);
   const activeSurface = activeWindow && resolveTabSurface(webBuiltinTabRef(activeWindow), surfaces);
@@ -145,7 +146,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             computers={computers} rows={rows} selection={currentSelection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
-            selectedKey={activeId && computerId ? `s:${computerId}:${activeId}` : null}
+            selectedKey={selectedKey}
           />
           </div>
         )}

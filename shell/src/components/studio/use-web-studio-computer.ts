@@ -9,7 +9,14 @@ import { readWebComputerInventory } from "@/lib/web-computer-inventory";
 import { useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
 import { webCurrentComputer, webTabViews } from "./web-studio-model";
 
-export function useWebStudioComputer(windows: readonly AppWindow[], connected: boolean) {
+interface WebStudioComputerOptions {
+  windows: readonly AppWindow[];
+  connected: boolean;
+  selection: string;
+  activeId: string | null;
+}
+
+export function useWebStudioComputer({ windows, connected, selection, activeId }: WebStudioComputerOptions) {
   const requiresBinding = useWebTerminalBindingRequired();
   const state = useComputerBinding();
   const bound = state.status === "bound" ? state.binding : null;
@@ -39,5 +46,12 @@ export function useWebStudioComputer(windows: readonly AppWindow[], connected: b
     ? [webCurrentComputer({ id: computerId, label: computerLabel, connected, windows })]
     : [], [computerId, computerLabel, connected, windows]);
   const tabs = useMemo(() => webTabViews(windows, { name: computerLabel, kind: "matrix", connection }), [windows, computerLabel, connection]);
-  return { computerId, computers, tabs, health: fleetHealth(computers, true), emptyTitle: computerId ? `Nothing open on ${computerLabel}` : "Nothing open" };
+  return {
+    computers,
+    tabs,
+    selection: selection === computerId ? selection : "all",
+    selectedKey: activeId && computerId ? `s:${computerId}:${activeId}` : null,
+    health: fleetHealth(computers, true),
+    emptyTitle: computerId ? `Nothing open on ${computerLabel}` : "Nothing open",
+  };
 }
