@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { parseChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { useComputerBinding } from "@matrix-os/ui/computers";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,6 +9,12 @@ import {
   WebComputerBindingProvider, useWebHostedComputerBindingFactory,
 } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
 import { useWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
+import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatState";
+import { WebChatSurface } from "../../shell/src/components/studio/WebChatSurface";
+import { createBoundCanonicalShellChatReader } from "../../shell/src/lib/canonical-chat-bound-reader";
+
+vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true }) }));
+vi.mock("@/components/ChatApp", () => ({ ChatApp: () => <div>Ordinary Chat</div> }));
 
 const main = { handle: "alice", runtimeSlot: "primary", machineId: "main-machine" };
 const laptop = { handle: "alice", runtimeSlot: "owned-aabbccdd", machineId: "laptop-machine" };
@@ -31,6 +37,7 @@ function fixture() {
   let mainIdentity: typeof main | { handle: string; runtimeSlot: string; machineId: null } = main;
   let mainInventory = inventory;
   let listMain = async () => Response.json({ entries: ["main-folder"] });
+  let chatRead = async (_path: string) => new Response(null, { status: 404 });
   const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
     const path = new URL(url, window.location.origin).pathname;
     if (path === "/api/auth/computers") return Response.json({ items: [mainInventory], selectedSlot: null, hasMore: false, limit: 20 });
@@ -38,6 +45,7 @@ function fixture() {
     if (path === documentRoute + "/api/files/list") return Response.json({ entries: ["laptop-folder"] });
     if (path === mainRoute + "/api/system/info") return Response.json({ runtime: mainIdentity });
     if (path === mainRoute + "/api/files/list") return listMain();
+    if (path.startsWith(mainRoute + "/api/chat")) return chatRead(path.slice(mainRoute.length));
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", fetcher);
@@ -59,8 +67,110 @@ function fixture() {
     setMainIdentity: (identity: typeof mainIdentity) => { mainIdentity = identity; },
     setMainInventory: (record: typeof inventory) => { mainInventory = record; },
     setMainList: (list: typeof listMain) => { listMain = list; },
+    setChatRead: (read: typeof chatRead) => { chatRead = read; },
   };
 }
+
+it.each(["catalog", "detail"] as const)("discards the decoded canonical %s after same-slot replacement", async read => {
+  const f = fixture();
+  await waitFor(() => expect(f.displayed()).toMatchObject({ status: "bound" }));
+  const binding = await f.factory()!("primary", new AbortController().signal);
+  const reader = createBoundCanonicalShellChatReader(binding!);
+  const chat = { id: "chat_space_exact", ownerScope: { type: "personal", ownerId: "owner-a" }, title: "Exact Chat",
+    lifecycle: "active", attention: "none", revision: 1, messageCount: 0,
+    createdAt: "2026-12-13T10:00:00Z", updatedAt: "2026-12-13T10:00:00Z" };
+  const { ownerScope: _ownerScope, ...catalogChat } = chat;
+  const snapshot = { version: 1, truncated: false, items: [{ chat: catalogChat,
+    readState: { unread: false, markedUnread: false, version: 0, latestIncomingSeq: 0, readThroughSeq: 0 },
+    classification: { kind: "ordinary" }, persistence: "personal" }] };
+  const detail = { record: { chat }, messages: [], activities: [], turns: [], runs: [] };
+  const detailPath = `/api/chats/${chat.id}`;
+  f.setChatRead(async path => Response.json(path === detailPath ? detail : snapshot));
+  await expect(reader.navigation()).resolves.toEqual(snapshot);
+  await expect(reader.detail(chat.id)).resolves.toMatchObject({ record: { chat: { id: chat.id } } });
+  const chatCalls = () => f.fetcher.mock.calls.filter(([url]) => url.includes(mainRoute + "/api/chat"));
+  for (const [, init] of chatCalls()) {
+    const headers = new Headers(init?.headers);
+    expect(parseChatExpectedTargetHeader(headers.get("x-matrix-expected-target") ?? undefined))
+      .toEqual({ status: "present", target: binding!.target });
+    expect(headers.get("authorization")).toBe("Bearer owner-token");
+    expect(init?.credentials).toBe("omit");
+  }
+  const release = Promise.withResolvers<void>();
+  function heldBody(value: object) {
+    return new Response(new ReadableStream({ async start(controller) {
+      await release.promise;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));
+      controller.close();
+    } }), { headers: { "content-type": "application/json" } });
+  }
+  const response = heldBody(read === "catalog" ? snapshot : detail);
+  const decode = vi.spyOn(response, read === "catalog" ? "text" : "json");
+  f.setChatRead(async () => response);
+  const pending = read === "catalog" ? reader.navigation() : reader.detail(chat.id);
+  const rejected = expect(pending).rejects.toThrow();
+  await waitFor(() => expect(decode).toHaveBeenCalled());
+  expect(binding!.signal.aborted).toBe(false);
+  f.setMainIdentity({ ...main, machineId: "main-replaced" });
+  release.resolve();
+  await rejected;
+  expect(binding!.signal.aborted).toBe(true);
+  await expect(reader.detail(chat.id)).rejects.toThrow();
+  expect(chatCalls()).toHaveLength(3);
+});
+
+it("admits Open through the bound reader and refreshes it after the origin closes", async () => {
+  const f = fixture();
+  await waitFor(() => expect(f.displayed()).toMatchObject({ status: "bound" }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const binding = await f.factory()!("primary", new AbortController().signal);
+  const reader = createBoundCanonicalShellChatReader(binding!);
+  let state: ReturnType<typeof useCanonicalChatState>;
+  function Surface() {
+    state = useCanonicalChatState();
+    return <WebChatSurface chat={state} active visible windowId="bound-window" />;
+  }
+  render(<Surface />);
+  const chat = { id: "chat_space_selected", ownerScope: { type: "personal", ownerId: "owner-a" }, title: "Initial title",
+    lifecycle: "active", attention: "none", revision: 1, messageCount: 0,
+    createdAt: "2026-12-13T10:00:00Z", updatedAt: "2026-12-13T10:00:00Z" };
+  const snapshot = () => Response.json({ record: { chat }, messages: [], activities: [], turns: [], runs: [] });
+  const route = `/api/chats/${chat.id}`;
+  f.setChatRead(async path => path === route ? snapshot() : new Response(null, { status: 404 }));
+  const origin = new AbortController();
+  const cancelled = new AbortController();
+  const held = Promise.withResolvers<Response>();
+  const dispatched = Promise.withResolvers<void>();
+  expect(screen.getByText("Ordinary Chat")).toBeTruthy();
+  f.setChatRead(async () => { dispatched.resolve(); return held.promise; });
+  await act(async () => {
+    const pending = state.openBoundConversation!(reader, chat.id, { signal: cancelled.signal });
+    await dispatched.promise;
+    cancelled.abort();
+    held.resolve(snapshot());
+    expect(await pending).toBe(false);
+  });
+  expect(screen.getByText("Ordinary Chat")).toBeTruthy();
+  f.setChatRead(async path => path === route ? snapshot() : new Response(null, { status: 404 }));
+  await act(async () => {
+    expect(await state.openBoundConversation!(reader, chat.id, { signal: origin.signal })).toBe(true);
+  });
+  expect(screen.getByRole("heading", { name: "Initial title" })).toBeTruthy();
+  expect(screen.queryByText("Ordinary Chat")).toBeNull();
+  origin.abort();
+  chat.title = "Refreshed title";
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("heading", { name: "Refreshed title" })).toBeTruthy();
+  f.setMainIdentity({ ...main, machineId: "new-physical-machine" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("Chat is unavailable on this computer.")).toBeTruthy();
+  expect(screen.queryByText("Ordinary Chat")).toBeNull();
+  expect(binding!.signal.aborted).toBe(true);
+  await expect(state!.openBoundConversation!(reader, chat.id)).resolves.toBe(false);
+  const detailCalls = f.fetcher.mock.calls.filter(([url]) => url.includes(route));
+  expect(detailCalls).toHaveLength(3);
+  expect(detailCalls.every(([url]) => url.includes(mainRoute + route))).toBe(true);
+});
 
 it("binds Main through the authenticated inventory without switching the Laptop document", async () => {
   const f = fixture();

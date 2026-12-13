@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sql, type KyselyPlugin } from "kysely";
-import { CanonicalChatListResponseSchema, CanonicalChatNavigationResponseSchema } from "@matrix-os/contracts";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader, CanonicalChatListResponseSchema, CanonicalChatNavigationResponseSchema } from "@matrix-os/contracts";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createChatNavigationRepository } from "../../packages/gateway/src/chat/navigation-repository.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
@@ -10,7 +10,7 @@ import { MissingRequestPrincipalError } from "../../packages/gateway/src/request
 import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, type CollaborationTestDatabase } from "./collaboration-test-support.js";
 const owner = { type: "personal" as const, ownerId: "navigation_owner" };
 let fixture: CollaborationTestDatabase | undefined;
-afterEach(async () => { await fixture?.destroy(); fixture = undefined; });
+afterEach(async () => { vi.unstubAllEnvs(); await fixture?.destroy(); fixture = undefined; });
 async function setup(real = false) {
   fixture = await (real ? createRealCollaborationTestDatabase() : createCollaborationTestDatabase());
   const repository = new ChatRepository(fixture.db);
@@ -29,6 +29,45 @@ async function seed(db: NonNullable<typeof fixture>["db"], size: number, ownerId
     SELECT 'chat_' || ${ownerId} || '_' || i, 'personal', ${ownerId}, 'req_' || i, 'Title ' || i,
       'active', 'none', '2026-10-08T00:00:00Z'::timestamptz FROM generate_series(1,${size}::int) i`.execute(db);
 }
+it("guards the bound catalog and exact Chat detail without changing ordinary owner reads", async () => {
+  vi.stubEnv("MATRIX_MACHINE_ID", "original-machine");
+  vi.stubEnv("MATRIX_RUNTIME_SLOT", "primary");
+  const target = { ownerId: owner.ownerId, machineId: "original-machine", runtimeSlot: "primary" };
+  const { repository, service } = await setup();
+  const otherOwner = { ownerId: "foreign-owner" };
+  const created = await repository.create(owner, { id: "chat_space_exact", clientRequestId: "req_space_exact", title: "Exact Chat" });
+  const getDetail = vi.spyOn(service, "getDetail");
+  const navigation = vi.spyOn(service, "navigation");
+  const navigationPage = vi.spyOn(service, "navigationPage");
+  const options = { service, runtimeOwnerId: owner.ownerId, getPrincipal: () => ({ source: "jwt" as const, userId: owner.ownerId }) };
+  const app = createCanonicalChatRoutes(options);
+  const paths = ["/api/chat-navigation?version=1", "/api/chat-navigation/page?group=done", `/api/chats/${created.chat.id}`];
+  const headers = { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) };
+  for (const path of paths) {
+    expect((await app.request(path)).status).toBe(200);
+    expect((await app.request(path, { headers })).status).toBe(200);
+  }
+  const payload = await (await app.request(paths[2]!, { headers })).json();
+  expect(payload).toMatchObject({ record: { chat: { id: created.chat.id, title: "Exact Chat" } } });
+  for (const spy of [getDetail, navigation, navigationPage]) spy.mockClear();
+  vi.stubEnv("MATRIX_MACHINE_ID", "replacement-machine");
+  for (const path of paths) {
+    expect((await app.request(path, { headers })).status).toBe(409);
+  }
+  expect(getDetail).not.toHaveBeenCalled();
+  expect(navigation).not.toHaveBeenCalled();
+  expect(navigationPage).not.toHaveBeenCalled();
+  vi.stubEnv("MATRIX_MACHINE_ID", "original-machine");
+  const foreign = createCanonicalChatRoutes({ ...options, getPrincipal: () => ({ source: "jwt", userId: otherOwner.ownerId }) });
+  for (const path of paths) {
+    expect((await foreign.request(path, { headers })).status).toBe(403);
+    for (const changed of [{ ownerId: otherOwner.ownerId }, { runtimeSlot: "preview" }]) {
+      const wrong = { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader({ ...target, ...changed }) };
+      expect((await app.request(path, { headers: wrong })).status).toBe(409);
+    }
+  }
+});
+
 for (const [label, real] of [["PostgreSQL-compatible", false], ["real PostgreSQL", true]] as const) {
   const suite = real && !process.env.MATRIX_TEST_POSTGRES_URL ? describe.skip : describe;
   suite(`${label} navigation snapshot`, () => {
