@@ -65,7 +65,7 @@ export async function inspectLocalProjectCheckout(home: string, protectedPaths: 
     if ((git.status === "clean" || git.status === "dirty") && verified.kind !== "git") {
       throw new StudioProjectCheckoutError("wrong_target");
     }
-    async function assertCurrent() {
+    const assertCurrent = async () => {
       signal.throwIfAborted();
       try {
         const latest = await captureLocalFolderRoot(home, protectedPaths);
@@ -83,7 +83,7 @@ export async function inspectLocalProjectCheckout(home: string, protectedPaths: 
         }
         throw error;
       }
-    }
+    };
     await assertCurrent();
     signal.throwIfAborted();
     return { path: canonical, name: basename(canonical), git, checkoutIdentity: verified.value, worktreeFamily: verified.worktreeFamily, assertCurrent };
