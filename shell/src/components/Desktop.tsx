@@ -11,7 +11,6 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useCommandStore } from "@/stores/commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
@@ -104,13 +103,14 @@ interface DesktopProps {
   launchAppPath?: string | null;
   sharedTerminalScopeId?: string | null;
   onOpenCommandPalette?: () => void;
+  onOpenStudio?: () => void;
   chat?: import("@/hooks/useChatState").ChatState;
   cacheScope?: ShellSnapshotScope | null;
   sessionId?: string | null;
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, vocalMounted, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
-export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId }: DesktopProps) {
+export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, onOpenStudio, chat, cacheScope, sessionId }: DesktopProps) {
   const {
     fullscreenWindowId, desktopMaximizedWindowIds, isDesktopWindowHidden,
   } = useWebWindowPresentation();
@@ -395,6 +395,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   // of AppViewer, so dock, command-palette, launcher, and deep-link launches
   // must all resolve them before opening a window.
   const openAppOrFocus = useCallback((path: string, name?: string) => {
+    if (isRetiredBuiltInAppPath(path)) return;
     const builtInLaunch = resolveWebDesktopBuiltInLaunch(path);
     if (builtInLaunch?.kind === "external") {
       window.open(builtInLaunch.url, "_blank", "noopener,noreferrer");
@@ -829,13 +830,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       onOpenSettings={openWebSettings}
       onOpenFirstWork={openGettingStartedWork}
       onOpenCommandPalette={onOpenCommandPalette}
+      onOpenStudio={onOpenStudio}
     />
   ) : null;
 
-  const studioLauncherAvailable = useWebStudioShell((s) => s.available);
   const launcherApps = useMemo(
-    () => buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable),
-    [installedApps, desktopMode, studioLauncherAvailable],
+    () => buildWebDesktopLauncherApps(installedApps, desktopMode),
+    [installedApps, desktopMode],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {
@@ -1280,6 +1281,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onActivateWindow={(id) => wmRestoreAndFocusWindow(id)}
               onCloseWindow={wmCloseWindow}
               onShowDesktop={showWebDesktop}
+              onOpenStudio={onOpenStudio}
               onToggleFullscreen={wmToggleFullscreen}
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}

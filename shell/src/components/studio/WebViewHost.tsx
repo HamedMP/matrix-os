@@ -1,43 +1,48 @@
 "use client";
 
 import type { ComponentProps } from "react";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { ManagedWebStudioBinding } from "@/components/settings/sections/WebComputerBindingProvider";
 import { Desktop } from "@/components/Desktop";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
-import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
+import { useWebStudioShell, useWebStudioView } from "@/stores/studio/studio-shell";
 import { WebStudio } from "./WebStudio";
 import { useShellStudioFlags } from "./use-shell-studio-flags";
 
-/**
- * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
- * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
- */
-export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: ComponentProps<typeof Desktop> & {
+/** Web Desktop and Canvas are the startup views. Open Studio through the View menu or shortcut. */
+export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: Omit<ComponentProps<typeof Desktop>, "onOpenStudio"> & {
   computerOwnerId?: string | null;
   computerGatewayUrl?: string;
 }) {
   const flags = useShellStudioFlags();
-  const active = useWebStudioShell((s) => s.active);
-  const setView = useWebStudioShell((s) => s.setView);
+  const availableScope = flags.shell === true ? JSON.stringify([
+    computerOwnerId ?? props.cacheScope?.userId ?? null,
+    props.sessionId ?? null,
+    computerGatewayUrl ?? null,
+    props.cacheScope?.runtimeScope ?? null,
+  ]) : null;
+  const active = useWebStudioView((state) => state.active && state.scope === availableScope);
+  const setView = useWebStudioShell((state) => state.setView);
+
+  useLayoutEffect(() => {
+    const { setScope } = useWebStudioView.getState();
+    setScope(availableScope);
+    return () => setScope(null);
+  }, [availableScope]);
 
   useEffect(() => {
-    setWebStudioAvailable(flags.shell === true);
-  }, [flags.shell]);
-
-  useEffect(() => {
-    if (flags.shell !== true || active) return;
+    if (availableScope === null || active) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.shiftKey) return;
       if (event.ctrlKey && event.metaKey && event.code === "Digit3") {
         event.preventDefault();
-        setView("studio");
+        useWebStudioView.getState().enter(availableScope);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flags.shell, active, setView]);
+  }, [availableScope, active]);
 
-  if (flags.shell === true && active) {
+  if (active) {
     const studio = (
       <WebStudio
         chat={props.chat}
@@ -53,5 +58,5 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: C
       ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{studio}</ManagedWebStudioBinding>
       : studio;
   }
-  return <Desktop {...props} />;
+  return <Desktop {...props} onOpenStudio={availableScope === null ? undefined : () => useWebStudioView.getState().enter(availableScope)} />;
 }

@@ -25,7 +25,7 @@ interface WebStudioStartupTargets {
 
 /**
  * The shared startup Desktop runs (layout restore, launch links, shared-terminal links, the automatic
- * Chat open), so arriving with Studio saved as active restores the same windows and honours deep links.
+ * Chat open), so explicitly opening Studio restores the same windows and honours app deep links.
  */
 export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cacheScope, sessionId, openSettings, open }: WebStudioStartupProps & WebStudioStartupTargets): void {
   // Built-ins included, so launch links to Terminal, Files or Chat resolve as they do on Web Desktop.
