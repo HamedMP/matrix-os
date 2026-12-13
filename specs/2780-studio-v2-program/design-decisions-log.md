@@ -423,3 +423,268 @@ Specs: `specs/2782-agents-orchestration/mission-control.md` and `block-model.md`
 - 2026-12-08 (Hamed): the lightweight compute node (matrix-node) is a single static Rust binary like herdr-core; gateway, kernel and shell stay TypeScript; Laravel Rust not used for core (possible Store app template later).
 
 - 2026-12-08 (Hamed): less text on every screen: titles 1-4 words, one short supporting line at most, details behind (i) tooltips / hover / progressive disclosure; a copy-pass pane may edit text layers in existing Figma frames (no structural edits).
+
+- 2026-12-08 (Hamed): admin-merge everything waiting on him, bypassing only the approval gate and never with failing checks: docs stack #4071-#4078 now; ENG-635 bottom-up as CI turns green; #4055 after its tests are fixed.
+
+- 2026-12-08 (orchestrator, parity rule): Rabbit Hatch "Works" hours and "Reports to" (mobile M6.10) are added to desktop Hatch as well.
+
+- 2026-12-08 (Hamed): Starter ($20, 4 GB) includes background and scheduled tasks (limited by its computer size), not Builder-only.
+
+- 2026-12-08 (Hamed): Working status is blue (distinct from Needs you amber) across Figma and code.
+
+- 2026-12-08 (Hamed): computers are identified by an icon/emoji + accent color (auto-assigned, editable); tabs show the mark instead of the name chip; hover card shows computer status and later agent status.
+
+- 2026-12-08 (Hamed): matrix-node CJ-7: swap >= 80% is critical only together with low available memory; swap alone is a warning.
+
+- 2026-12-09 (Hamed): rail More opens a "customize the rail" picker (pin/unpin items); Settings keeps the Figma 720 px column; dev AI uses Matrix AI from preview secrets ($20/day cap).
+
+- 2026-12-09 (Hamed): Brain Forget keeps owner-edited learned blocks as the owner's own note (provenance dropped); untouched learned blocks are deleted. Google purge obligations still apply to Google-derived content.
+
+- 2026-12-09 (Hamed): no more merges to main until he has tested the combined dev build and says go; then merge as a native stack. #3948 stays merged.
+
+- 2026-12-09 (Hamed): a cloud agent swarm builds all unbuilt sections (84, 85, 86, 87, Mail): skeleton first, then one agent per section for backend + wiring, delivered as draft PRs off hamed/studio-v2-dev; the local swarm keeps core Studio and 89/90/91.
+
+- 2026-12-09 11:10 CET · Hamed: Office Slides (38.5) and add-ins (38.10) stay deferred (v1.1 / later). They are excluded from the Figma 100/100 target. WS-10 builds 38.7 Research only.
+
+- 2026-12-09 11:25 CET · Hamed: Discover hidden-name interviews, option B. For launch, hidden-name answers appear only as aggregate evidence: themes, counts, and quotes too short to identify anyone. No individual hidden-name transcripts. Named transcripts are unchanged. This replaces spec R10–R12 individual hidden-name transcripts for launch.
+
+- 2026-12-09 11:30 CET · Hamed: pause J11 (Discover & automate the business) for now (pause, not drop: it returns later). It is out of the current push. Priority: a UI skeleton matching Figma for every other screen, as soon as possible. Build UI first with fixture or stub data, and wire the backend after. The B decision for hidden-name interviews stands for whenever J11 returns.
+- 2026-12-09 11:30 CET · Orchestrator: WS-12 parks J11 (commit and push WIP, status recorded) and takes Simple mode (section 52, 31.x; moved from the cloud swarm) plus the 88 Info tip shared primitive (taken off WS-3's queue).
+
+- 2026-12-09 11:50 CET · Hamed: matrix-node downloads a pinned, checksum-verified Tailscale binary into its own state dir when none is installed, and runs it in user-space mode (no root, no system service), the same way it handles herdr-core.
+
+- 2026-12-09 12:00 CET · Hamed: the default private network for matrix-node is a **Matrix-hosted Headscale**. At enrollment, the platform issues a single-use, short-TTL pre-auth key, so users don't need a Tailscale account. "Use my own Tailscale" (system tailscaled or the user's account) and SSH stay as options. Hamed: "alerting user anyway". Before matrix-node downloads Tailscale or joins Matrix's network, it tells the user plainly what will be installed and what it connects to, and the user confirms (CLI prompt or enrollment screen; `--yes` for scripted installs). Running the Headscale server costs money, so it needs Hamed's direct go before anything is provisioned. Spec and code can proceed now.
+
+- 2026-12-09 12:30 CET · WS-6 (implementation note, not a Hamed decision): the Rabbits gallery header has a ⋯ "Rabbit views" menu (Daily routine, Relationships, World) beside Templates and New rabbit. R.1 shows only Templates and New rabbit, and R.7/R.8/R.9 have no entry point in Figma. Figma should add that menu to R.1 or draw another entry point; until then the code follows this note (UI review t1rq nit 2).
+
+- 2026-12-09 12:20 CET · Hamed: Factory (26.1 `3134:74458`, 26.2 `3134:75045`) and Triggers (27.1 `3134:76762`, 27.2 `3134:77251`) are now **in** the 100/100 target. WS-11 builds the UI skeleton to match Figma with fixture data; the backend comes later. This overrides the Q28/Q13 deferral for the UI only. 28.2 Effective policy stays post-launch and out of the target.
+
+- 2026-12-09 13:30 CET · Hamed (WS-6, R.10): keep the runtime change (`0325a1fe5c`) so Grant and continue truly stops asking. An explicit saved Allow on push_code, post_github_comment or send_message on a rabbit skips the per-call approval for that rabbit's private runs; the deny/pause effect guard still runs. It needs a human security review before merge, flagged in the PR body. One-click standing grants cover pushes and PRs only: messages to outside people stay Grant once.
+
+- 2026-12-09 14:10 CET · Hamed, product direction:
+  - **Free with your own compute.** Matrix is free to use; people run on their own (often unused) compute through matrix-node, as much as they want.
+  - **One host computer.** One of a user's computers can be the host, similar to how herdr-core manages its host.
+  - **Updates never stop running agents.** This holds for the gateway/host bundle, matrix-node self-update, herdr-core handover and Electron updates.
+  - **Matrix servers later.** People can buy them later, possibly through cloud partners (Scaleway, Hetzner, DigitalOcean, Vultr…), each choosing their provider.
+  - **Priorities:** the simplest possible onboarding; value from unused compute; swarms of agents; easy collaboration with colleagues, friends and partners; everything reachable from mobile.
+
+- 2026-12-09 14:50 CET · Hamed: This Mac (and any of the user's own machines) becomes a full Matrix computer through matrix-node. Chat, Settings › Agents & providers, and agent runs work there with the user's locally installed and signed-in harnesses (Pi, OpenCode, Claude, Codex), not only terminals. This needs a local Chat/harness runtime on the node. Owners: matrix-node (the node runtime), WS-15 (provider settings V3 per computer), WS-5 (Chat routing to the node). Fits the free-on-your-own-compute direction.
+
+- 2026-12-09 14:55 CET · Hamed: support every harness and model t3code supports: Codex, Claude, OpenCode, Pi, Cursor, Antigravity, Kiro, Fx and Muse, plus ACP agents generally, with live model discovery. On the user's own machines, matrix-node runs the same gateway (t3code's single-server-everywhere model). See requests/this-mac-full-computer.md.
+
+- 2026-12-09 15:10 CET · Hamed: accounts and usage.
+  - **Safe per-provider logins.** Claude via a shared `setup-token` (never refresh tokens). Codex via a device-code sign-in on each computer. Gemini via a single refresher that hands out access tokens. Existing logins are adopted in place, and the risky copy is stopped.
+  - **Opt-in auto-switch** at limits, which never swaps a running session.
+  - **Live usage per account**, CodexBar-style.
+  - Details and owners: requests/accounts-and-usage-research.md.
+
+- 2026-12-09 15:40 CET · Hamed: AI employee mailbox. Build both, **delegated first**:
+  1. **Now:** connect an existing Google Workspace or Microsoft 365 mailbox or alias to an employee, through the existing integrations.
+  2. **Next:** Matrix-issued addresses on a Matrix mail domain. This needs a mail provider, DNS/DKIM and spend, so ask Hamed before creating any account.
+
+- 2026-12-09 16:25 CET · Hamed: three decisions for This Mac as a full Matrix computer (matrix-node 2798 §3.4.1):
+  1. **Database:** PGlite. It counts as Postgres under the constitution, with the Kysely dialect.
+  2. **Home folder:** harnesses run with the user's real HOME, so existing ~/.claude, ~/.codex and ~/.gemini logins work.
+  3. **Reach:** the Mac's gateway is reachable from the owner's other devices from day one, over the private network (Headscale/Tailscale pairing), not just loopback. Secure it accordingly: auth on every route, no LAN exposure without pairing.
+
+  Also, the Linux host side of matrix-node (signed host request/grant, host slot in the heartbeat) gets built now, node side only. matrix-node does not touch install-server.sh.
+
+- **2026-12-09 WS-6 R.10 focused card (3157:106538), `dfd75e6d34`.** Built as drawn, with two choices:
+  1. **Caption:** the card says "Also waiting in its chat", not "Also in your inbox, Slack and phone". No producer sends Needs you items to an inbox, Slack or a phone yet. A test keeps that promise out until one does.
+  2. **Dismiss:** the frame has no close control. Escape or a click beside the card sets it aside for the profile, which keeps the same answers in its Needs you list.
+
+- 2026-12-09 17:20 CET · Hamed approved the phase plan (status/phase-plan.md).
+  - **Phase 1, Agent workstation:** everyone focuses here now.
+    - Phase 1 includes source control and Tests/CI.
+    - Phase 2 holds PR review (3h.2/3h.5), Desktop & Canvas, and the Notion-like pages.
+    - Phase 3 holds paid computers: billing, job computers and paid provisioning.
+  - **Missing designs:** a Claude design agent adds them to Figma, add-only, for Hamed's review.
+  - **Account switching:** 5.6 and 34.11 are revised to match the opt-in auto-switch decision.
+
+- 2026-12-09 18:00 CET · Hamed approved the orchestration layer (requests/orchestration-layer-design.md).
+  - **Phase 1 core:**
+    - the `matrix agents` verbs (spawn, send, read, wait, events, ask, report, heavy, move) as one registry API for the CLI, REST and MCP;
+    - the no-LLM conductor (events → notify, wake, nudge or spawn; it replaces the swarm watcher scripts);
+    - hooks for Claude Code, Codex, agy and OpenCode;
+    - an AGENTS.md section and a Matrix skill;
+    - the built-in Matrix orchestrator as an agent session: Pi + Matrix AI by default or any model, request → goal → plan approval.
+  - **Phase 2:** PR/CI watches, automatic Move, and the orchestrator in Chat.
+  - **Phase 3:** overlay suggestions.
+  - **Its own lane:** the orchestrator gets a separate reserved lane on Matrix AI (a cheap model with a tight budget), so it never queues behind its workers.
+
+## 2026-12-09 23:10 CET · Hamed: finish the fresh Electron app (apps/studio-next)
+After trying both on his Mac: the fresh app has too many placeholders and the current app isn't good enough (chat, terminals, look and feel, speed, many parts unbuilt). Decision: finish the fresh app (workflow wf_753dccc3-c69: terminals, chat, computers+settings, agents+swarm+schedules, placeholder pages, Electron main port, speed+polish; then Mac verify + fix). The swarm panes keep building backend and Web. Sidebar feedback (New chat from "+", collapsible groups, projects, Board/Tasks reachable) applies to both apps.
+
+## 2026-12-10 11:1x CET · Hamed: OS-shipped icons are template-managed if unchanged
+Updates may replace an OS icon in `system/icons/` only when the home copy still matches a version Matrix shipped (a per-name manifest of shipped hashes); user-replaced and user-uploaded icons are never touched. Same model as the seven bundled wallpapers. Owner: fid-shell.
+
+## 2026-12-10 11:1x CET · Hamed: small main PR for Linear/GitHub assigned-issues actions (ENG-768)
+Freeze lifted for that one PR only (actions + tests). Hamed merges; the platform deploy follows with his approval.
+
+## 2026-12-10 12:3x CET · Hamed: Herdr import
+Offer all Herdr sessions the owner has; each adopted session shows as a "Herdr" space on its computer, keeping Herdr's spaces/tabs; adopt a whole space in one click with exceptions; un-adopt never kills. Owner: herdr-parity. Proposal: studio-v2-swarm/requests/herdr-import.md.
+
+## 2026-12-10 12:3x CET · Hamed: new Figma designs in Light only
+Dark versions are derived later. Applies to figma-designer and every new Figma addition; built UI keeps supporting Dark.
+
+## 2026-12-10 13:0x CET · Hamed: Cmd+Shift+N = New agent session
+Supersedes Decision 41. New folder moves to Cmd+Alt+N. Matches Figma L7.1 (3184:125248).
+
+## 2026-12-10 13:4x CET · Hamed: sidebar = option A (Herdr-like spaces), default Group by = Space
+Figma section 95 on the Studio page (95.1 node 3566:282258, 95.1b 3566:282657). Computer › space › the space's agents; agents hold subagents and terminals; a split terminal is one row with its panes under it; repo-bound spaces fill themselves; status chips in search; an "Idle 3d+" group with bulk close; Group by switcher (Space default, Computer, Project, Folder). Adopted Herdr sessions appear as Herdr spaces.
+
+## 2026-12-10 13:5x CET · Hamed: sidebar A details + composable UI
+- Keep option A (spaces + Group by), and projects must stay visible too.
+- Scoped tabs: open a space, computer, project or folder in its own tab (row ⋯ menu or an open-in-tab icon); that tab filters terminals, chats and agents to the scope; scoped tabs can be pinned.
+- Clicking a computer header collapses it (never filters).
+- Rows keep live agent/process icons (zsh, claude, codex…).
+- Composable UI like Herdr: an agent-readable matrix.md / matrix/agents.md describes the UI config, so a user can ask an agent "make spaces stars", "add favourites", "pin this space" and it changes the sidebar safely. Research how Herdr installs and uses its agent instructions and config first.
+
+## 2026-12-10 14:0x CET · Hamed: composable UI, broader than the sidebar
+Approve the Herdr-style mechanism (requests/composable-ui.md) with a schema that covers the sidebar, rail, tabs and status bar from the start: ~/system/ui/*.json (schema-checked, live reload, last-good + .error sidecar, 50-step undo), `matrix ui get/set/patch/undo/reset`, ~/matrix.md regenerated on start + ~/matrix.local.md for the owner's notes, a matrix-ui skill, owner-only, size caps, reset escape. Owner: herdr-parity (store, schema, CLI, docs); fid-shell (sidebar), WS-3 (rail, tabs, status bar) consume it.
+
+## 2026-12-10 14:3x CET · Hamed: sidebar model = 97.2 lenses, plus status inside each group
+Adopt 97.2 (lenses: Space default, Project, Computer, Status; Pinned / Live / Idle zones; every group header opens its page). Add a secondary grouping by status inside each space, project or computer group: subheaders Needs you, Running, Idle, Done (in that order), so the roll-up badge can go. It acts as a "Then by: Status" secondary Group by, on by default. Rows move between subheaders as soon as an agent's state changes.
+
+## 2026-12-10 14:5x CET · Hamed: no sign-up required; progressive from your own computer
+The app must work with no account and no user: it starts on the computer it runs on (This Mac / this machine) with local terminals, chats and agents. Adding more computers, Matrix cloud computers, teams, sync and sharing are progressive steps that ask for sign-in only at that moment. Builds on "Matrix is free on your own compute" (matrix-node, one host computer, PGlite on the Mac).
+
+## 2026-12-10 15:0x CET · Hamed: every folder has a UI view; inline project creation
+- Clicking a block (project, space, folder, or a terminal's folder) opens its page: the chats, agents and terminals in that block, plus files for folders/projects.
+- A project is a folder with more in it (git, board, docs, people, tools).
+- No modal for new projects: create inline, like a new folder in Finder or the sidebar (editable row), on the current computer and folder; "Make it a project" later adds git/board.
+- From the terminal: create a folder (mkdir/cd) and it shows up; the terminal's current folder (shell integration) puts it under that folder in the sidebar and its header offers "Open folder view"; `matrix open .` opens the folder view from any terminal; `matrix project init` turns a folder into a project.
+
+## 2026-12-10 14:3x CET · Hamed: adopt the UX research refinements (research/ux-organization-synthesis.md)
+1. Status subheaders: Needs you · Review (open PR) · Working · Idle · Done; Failed folds into Needs you (red mark).
+2. A cross-computer Home / Inbox (needs-you queue) plus a "next item needing you" shortcut.
+3. Done settles automatically on visit, PR merge or 7 idle days (reversible, separate from Archive); the sidebar shows the last 7 days by default, older history paged.
+4. Snooze presets plus "until the agent replies".
+Composable UI: no ~/system/ui file mirror for launch (agents use `matrix ui`, ~/matrix.md says so); the owner-verified gateway route for a file mirror comes later.
+
+## 2026-12-10 14:4x CET · Hamed: a project is a folder with metadata (no separate "make it a project")
+There is no explicit project creation step. Any folder is a project as soon as it has something to remember (chats, agents, a board, docs, people, a git repo); the metadata attaches to the folder. The UI shows folders; folders with metadata simply show more tabs. "Make it a project" is removed.
+
+## 2026-12-10 15:1x CET · Hamed: spec 2800 local-first defaults approved; This Mac Files root = real home
+D1 PGlite · D2 Electron main supervises until matrix-node is enrolled · D3 browser "Open in browser" via one-time token in phase 2 · D4 no analytics/events until sign-in, local flag defaults · D5 private Unix socket / named pipe · D6 RunAsNode fuse on for v1 (revisit when matrix-node bundles Node). Files on This Mac shows the user's real home (~), excluding ~/.ssh, keychains, the Matrix data folder (MATRIX_HOME) and the node's config/state.
+
+## 2026-12-10 15:2x CET · Hamed: "This computer", not "This Mac"
+The local computer is called "This computer" everywhere (UI copy, Figma, specs, code identifiers going forward). It works on macOS, Windows and Linux; the OS may show as a secondary detail (icon or subtitle), never as the name.
+
+## 2026-12-10 15:3x CET · Hamed: Figma rename everywhere
+Approved renaming "This Mac" to "This computer" in place across the whole Figma file, including original designer frames and the 13 main components (text only; styles kept; nothing deleted). One-time exception to the add-only rule.
+
+## 2026-12-10 15:3x CET · Hamed: computer names are easy to rename
+"This computer" is only the default name. Any computer, including this one, can be renamed inline (double-click or F2 on its row or header, or Rename in its menu) and from its Settings page; the name is stored with the computer identity (icon and colour) and syncs once signed in; with no account it is saved locally. "This computer" may remain as a quiet subtitle/badge so the local one is still recognisable.
+
+## 2026-12-10 16:2x CET · Hamed: default computer names
+Smart default + suggestions. A new computer uses its own device name when meaningful ("MacBook Pro", "Frankfurt cloud"); when that's generic (e.g. "ubuntu-4gb", "localhost") or duplicates an existing name, it gets a friendly name from the owner's theme. At add time (and in Rename) show suggestion chips: a Places row (Home, Work, Studio, Office, Bedroom, Cloud…) and a theme row. Themes: Plants & flowers (Juniper, Fern, Lotus, Sage…), Places & landscapes (Fjord, Dune, Harbor, Summit…), Sky & space (Nova, Comet, Orion, Aurora…); the owner picks the theme in Settings › Computers. Names stay unique per owner (no two computers share a name; suggestions skip taken ones).
+
+## 2026-12-10 18:2x CET · Hamed: team sharing in Studio, design now, build in Phase 1
+Share… on folders/projects, chats and terminals (people or a team; viewer or editor), a Team / Shared with me section in the sidebar, live presence and who-typed-what in shared terminals and chats, take control back, stop sharing. Wire Studio (Web + Electron) to the existing spec 121 collaboration API (scopes, invitations, members, roles); team terminals per spec 2710 (ENG-570).
+
+## 2026-12-10 19:4x CET · Hamed: team sharing spec 2789 §19 approvals
+1. Standalone chat sharing (to people or the team) is approved as a narrow exception to spec 124; project chats inherit the project's access.
+2. Any folder can be shared with no extra step: Share… registers the folder silently (like first use) and shares that folder root; a subfolder can be shared as its own folder. No "Create project from folder" step.
+3. Mobile (Web Mobile + Native) can accept or decline invitations, then views read-only.
+Spec 2789 §19 is approved with these answers; implementation may start once section 100 frame ids are in the spec.
+
+## 2026-12-10 21:5x CET · Hamed: matrix-node update behaviour
+Drain now, survive later: ship drain-and-restart first (60 s drain, unfinished runs marked interrupted with recovery); the live gateway hand-off across node restarts/updates (Chats keep running, per the Dec 9 "updates never stop agents" direction) is the next step after the first version runs against a real gateway.
+
+## 2026-12-10 22:3x CET · Hamed: Claude Agent SDK binary installs on demand
+The local gateway bundle does not ship the Claude Agent SDK Linux binary (~326 MB unpacked per arch); the Claude harness installs on first use with progress, like the other harnesses. Keeps the bundle under the 200 MB compressed cap.
+
+## 2026-12-11 ~12:00 CET · Hamed: Herdr-style sidebar by default; fix terminal scrolling
+Hamed is lost in the current sidebar. Decisions:
+1. Default sidebar = Herdr-style tree: workspace/space → tab → panes and sub-agents indented; each row = agent icon (detected from the terminal's foreground program, e.g. Claude/Codex/OpenCode, or shell) + the tab's real name (user/Herdr tab name > agent session title > folder name; never the shell prompt title like user@host:~) + a right-aligned status dot (needs-you = attention mark). Compact rows (Herdr density). Computer shown once on its group, not on every row. Status is NOT a subheader grouping by default (dot + Inbox count only); lenses stay available in Group by.
+2. Terminal scrolling like Herdr on Web + Electron: WebGL renderer (fallback canvas/DOM), tuned scroll sensitivity and smooth scrolling, correct mouse-wheel handling in alternate-screen apps (Claude Code, vim, less); measured side by side with Herdr.
+Root causes: status-as-structure flattened the tree (Idle 109); names came from OSC titles; no foreground-process/agent detection for terminals (95.14 gap); no nesting; oversized rows; Electron xterm ran the DOM renderer.
+
+## 2026-12-11 ~12:10 CET · Hamed: Herdr-style terminal inside Studio; Herdr's agent icons
+- Studio's terminal tab reuses the Electron Terminal window's Herdr-style pane tree (splits, pane headers, focus, sizing, spaces) on Electron AND Web: one terminal experience everywhere. The Matrix-style single pane (PaneGrid + Matrix header) is retired from Studio. (Context: 92d9521d83 made New terminal open a Studio pane instead of the Terminal window, which Hamed experienced as a regression.)
+- Use exactly the same agent icons as Herdr (Claude, Codex, Antigravity, OpenCode, Pi, shell) everywhere agents appear (sidebar rows, tabs, pane headers, chooser).
+
+## 2026-12-11 ~13:00 CET · Hamed: sidebar + terminal UX fixes
+Visible lens tabs (Space/Project/Computer/Status), no status subheaders inside groups (attention order + dot; >7d idle in a collapsed Older footer); real names (tab name > agent topic > folder; never bare "Terminal"); Herdr model: clicking a terminal shows it in the main terminal area, tabs only when explicitly opened; ⌘W closes the pane but keeps the terminal running, ⌘⌥W ends it (confirm if a program runs); tab × without layout shift; row menu Close terminal vs Archive + bulk close; Herdr-style terminal + WebGL is the top priority. Full brief: studio-v2-swarm/requests/hamed-sidebar-terminal-ux-2026-12-11.md
+
+## 2026-12-11 13:15 CET · Hamed: remote scroll + tabs
+Remote (ci/ssh) terminal scrolling must feel like local; tabs show one icon (agent mark/kind glyph) + title + status dot, no computer emoji/colour avatars (computer stays in the pane header).
+
+## 2026-12-11 13:40 CET · Hamed: stabilisation pass before design fine-tuning
+Feature freeze except the daily core path; idle agents re-tasked to core-path bugs; a gating core-path smoke (QA Web + QA Electron + passive check on Hamed's Mac) blocks merges when red; the pass ends after two consecutive green days with no new P0/P1. Brief: studio-v2-swarm/requests/stabilisation-pass-2026-12-11.md
+
+## 2026-12-11 14:45 CET · Hamed: core path includes real spaces, real row data, one keyboard model, inline create
+See studio-v2-swarm/requests/stabilisation-pass-2026-12-11.md steps 9–12.
+
+## 2026-12-11 ~16:30 CET · Hamed: v1 = sidebar, terminal, chat, project, space; spaces like Herdr
+V1 focuses only on sidebar, terminal, chat, project and space; goal: Hamed builds Matrix in Matrix (leaving Herdr). Spaces are user-created named groups like Herdr workspaces, spanning computers; projects (folders) can auto-create their space; default sidebar = spaces (Pinned, Live, Unsorted); computers are a lens. New Figma section 101 · V1 core replaces section 98 for v1 (journeys: leave Herdr/dogfood day; start terminal/agent/chat; add a computer; projects and spaces). Brief: studio-v2-swarm/handoff/figma-v1-core-journeys.md
+
+## 2026-12-11 ~16:50 CET · Hamed: two-pane sidebar (supersedes the 16:30 sidebar shape and the 13:00 ⌘W rule)
+Top pane: computers → spaces (and projects), Herdr-style, height-resizable against the bottom pane. Bottom pane: the agents, chats and terminals of the selection (computer/space/project, or all), each with agent icon, real title, its space/project, status dot, sub-agents indented. ⌘T new terminal, ⌘N new chat; opening a terminal/chat also creates a tab in the top tab bar; closing a terminal tab (⌘W or ×) ends the terminal fully, unless it has split panes (then ⌘W closes the focused pane). Explore first as a clickable web prototype, then Figma 101 from the agreed version.
+
+## 2026-12-11 ~17:30 CET · Hamed: Figma source of truth + archive; active pane + ⌘W
+- New Figma page "V1 · Source of truth": only the Phase 1 frames and the user journey, rebuilt from the approved clickable prototype (https://claude.ai/artifact/Ln4Z3USnxcTCks3wi4knm4). Every old frame that conflicts is MOVED (not deleted) to a page "Archive (superseded)" with a note why. One-time exception to add-only for the move.
+- Focused pane clearly highlighted (Herdr-like accent border; unfocused panes dimmed). ⌘W closes the focused pane only; closing the last pane ends the terminal (confirm if a program runs).
+
+## 2026-12-11 ~17:50 CET · Hamed approved the v1 sidebar prototype ("this does make sense overall")
+Prototype: https://claude.ai/artifact/Ln4Z3USnxcTCks3wi4knm4 (copy: studio-v2-swarm/handoff/v1-sidebar-prototype.html). Additions since 16:50: hover actions on every computer/space/project (open in new tab, pin); Pinned section; space/project/computer pages as tabs; tinted computer icons (laptop/server/cloud) with online dot; clicking a computer, a space with projects, or a section header toggles collapse (no need to hit the triangle); focused pane highlighted; ⌘W closes the focused pane only.
+
+## 2026-12-11 ~18:00 CET · Hamed: v1 scope, malleable, cross-computer projects
+- V1 polish focus: computers (add etc.), terminals, spaces, projects, chats (+ sidebar/tabs/keyboard). Everything else (AI models, harnesses, apps/creation, settings, Brain, Schedules, Files, Browser…) must keep working as before, without redesign. A Figma "V1 · Scope" page records in/as-before/out.
+- Everything malleable like Herdr: sidebar sections, styles and layout are composable (owner UI config + `matrix ui`, editable by agents).
+- New terminal/chat computer = follow context: focused pane's computer, else the selected computer/space item; a selected multi-computer project uses its home computer (per project; first = where opened); the new tab shows a computer chip to switch; ⌥⌘T/⌥⌘N open the chooser.
+- A project lives on several computers as checkouts per computer (clone/worktree), shown on the project page (path, branch, ahead/behind, status) with "Clone here".
+- Journey: install → first launch (no sign-in) → adopt Herdr → open project → add a second computer → clone there → run agents across computers.
+Brief: studio-v2-swarm/handoff/figma-v1-scope-and-onboarding.md
+
+## 2026-12-11 ~18:15 CET · Hamed: three placement/close details
+1. New terminal/chat with no single space in the selection joins the focused pane's space, else Unsorted (no prompt; drag into a space later).
+2. The computer chip on a new terminal/chat is switchable until something runs (no command run / no message sent); then it is a label and "Open on another computer" starts a new one.
+3. × on a terminal tab with split panes ends the whole tab (one confirm listing running programs); ⌘W still closes only the focused pane.
+
+## 2026-12-11 ~18:25 CET · Hamed: 95 and 96 are the basis of V1, not superseded
+Hamed: the approved two-pane sidebar is essentially section 95 option A (95.16 spaces pane + its list) with additions; 96 (project view) stays. Move sections 95 and 96 back from Archive to the Studio page, label 95 option A (95.11–95.16) and 96 as "basis of V1"; inside them mark only the specific frames that conflict as superseded (status subheader/chip frames, "Idle 3d+" group, 95.1 three-options exploration, 95.2/95.3 tree-sidebar variants), each with the decision that replaced it. The V1 page builds on 95/96 frames (reuse components, extend with: computers→spaces→linked projects in the top pane, hover open-in-tab/pin, Pinned section, click-to-collapse, Herdr agent icons, per-computer checkouts on the project page).
+
+## 2026-12-11 ~18:40 CET · Hamed: onboarding includes harness downloads, provider logins and imports
+First-run onboarding covers installing missing coding agents (per computer, visible progress), provider logins (detect existing logins like ~/.claude/~/.codex with one consent; Matrix AI; free starter route), and importing history from Claude Code, Codex, Pi, OpenCode plus adopting live Herdr/tmux sessions. See handoff/figma-v1-scope-and-onboarding.md §4.
+
+## 2026-12-11 ~20:40 CET · Hamed: V1 sidebar round 2 (Herdr parity)
+Bottom pane = Agents only (agent sessions + chats; plain terminals stay tabs, ⌘W closes them); spaces under computers in the top pane (Herdr workspaces, expandable to their tabs, rolling up the most urgent state); adopt every Herdr space/tab with real names; Projects always shows + and a teaching empty state; polish pass per emil-ui-polish. Brief: studio-v2-swarm/requests/hamed-v1-sidebar-round2-2026-12-11.md
+
+## 2026-12-11 ~22:00 CET · Hamed: adopt four T3 Code patterns for computers and projects
+After the T3 Code research (studio-v2-swarm/research/t3code-machines.md, t3code-projects.md), Hamed chose all four:
+1. Computers map in Settings: Map/List of This computer → computers (→ linked computers). Each way in (SSH, Tailscale, Matrix relay) is drawn as its own line, In use or Standby, with status shown by text and line style as well as colour. Search, zoom and fit; icon (laptop/server/cloud) and default name detected automatically, user can override.
+2. SSH add from ~/.ssh/config: Add computer suggests hosts from ~/.ssh/config and known_hosts (⌘1–9). Matrix installs itself on the remote (uname → checksummed archive → lock → port → pairing), the password is held in memory only, and progress is shown step by step (T3 has only "Adding…"; we do better).
+3. Add project to another computer: one dialog, source computer/path → git clone + gitignored .env files (pre-checked) → target computer/folder (editable). Opens on the target at once with clone progress in place (stages, Stalled, Cancel/Retry/Remove). The same project is recognised across computers by its git remote canonical key; checkouts per computer.
+4. Move live work between computers: carries uncommitted changes and unpushed commits (git bundle + working-tree snapshot, size cap). The old copy becomes read-only with "Open on {computer}". If the target lacks the project, the button becomes "Add project and move".
+
+## 2026-12-11 ~23:00 CET · Hamed: Open folder is an in-app browser on any computer
+"Open folder…" must not use the OS-native picker. It opens an in-app folder browser inside Matrix. Step 1: choose the computer (This computer, hmp, ci, Main computer…; defaults to the selected or focused computer). Step 2: browse that computer's folders (lazy listing; breadcrumb; path field accepting a pasted or typed path, with ~ allowed; Git repos marked; hidden folders toggle; recent folders; offline/SSH auth/permission states). Then "Open as project" (or "Create folder" inline). The result is a checkout on that computer. Same pattern as T3 Code's "Local folder" step, which browses the selected machine's filesystem over RPC. The same component serves the folder field in Add project to another computer and Clone.
+
+## 2026-12-13 CET · Hamed: UX polish pass order approved
+The V1 fine-tuning pass runs in this order: sidebar rhythm → selected/hover/focus states → collapse and resize → tabs → keyboard → terminal panes → chat → motion clean-up → folder browser, project page, Settings › Computers and onboarding. Rules: keyboard actions never wait on motion (instant collapse, instant ⌘K, no animation on ⌘W), and every looping animation respects reduced motion. Briefs: studio-v2-swarm/requests/ux-polish-*.md, routed through the orchestrator (t3zm).
+- 2026-12-13 (Hamed): the UX polish chat implements the polish itself (no hand-off to Codex panes); Hamed decides how it lands.
+
+## 2026-12-13 CET · Hamed: ⌘W closes like the tab ×, ⌘⇧W ends
+⌘W behaves like the tab's ×: the tab or pane view closes and the agent or terminal keeps running. ⌘⇧W fully ends it (confirm while a program runs). Supersedes the 2026-12-11 rule that ⌘W on the last pane ends the terminal. The chat inspector's "New terminal" moves to its + tab only.
+
+## 2026-12-13 CET · Hamed: Rabbits hold every agent identity; tabs restore; small V1 rules
+- Rabbits are the one home for agent identities: Chat agents appear in the Rabbits gallery and new ones are created only as rabbits (conversational in Chat, or Hatch). The Agents tab stays the live view of running work (sessions, swarms, Board, Activity) and links each run to its rabbit. Research: studio-v2-swarm/research/rabbits-vs-agents-2026-12-13.md
+- Studio restores open terminal and agent tabs after an app restart, re-attaching to the still-running terminals.
+- The space chip above a terminal opens its space. Working is the Status spinner everywhere; every status names itself on hover.
+- ⌥1–9 switch computers (⌥0 all), like ⌘1–9 for tabs; spaces get number keys later.
+
+## 2026-12-13 CET · Hamed: Library sidebar with place tabs (port of his navigation prototype)
+- Sidebar: Library. Rail, All sessions, foldable Computers / Projects / Spaces, then the current place's session tabs.
+- Full model from the prototype (~/.codex/visualizations/2026/12/13/01a270c6-…/studio): place tabs across the top (computer, project or Space; preview tab kept on use), session tabs in the sidebar.
+- Keys (rebindable, swap on clash): top tabs ⌘1–9 and ⌘W, left tabs ⌥1–9 and ⌥W, computers ⌘⌃1–9, Spaces ⌃1–9, views ⌘⌥1–4, directories ⌥C/⌥P/⌥S then 1–9, ⌘0 overview, ⌥0 all computers, ⌘[ ⌘] back/forward. Holding a modifier shows numbers on its tabs.
+- Tab right-click: Pin/Unpin, Move left/right, Add to Space, Edit Space/project, Open in new window, Close. Pinned tabs stay first.
+- Closing the sidebar moves only its left edge (main area clip), Hamed 2026-12-13.
+
+## 2026-12-13 late CET · Hamed: ship Studio to everyone tomorrow
+- Audience: every user tomorrow (2026-12-14), Studio as a new mode next to everything the current app has. Hamed accepted the open risks named in status/ship-readiness-2026-12-14.md.
+- Route: main carry. Lift the main-merge pause; land main's CI fixes first, then Studio as reviewed stacks (PR, Greptile 5/5, size limits). Each merge and release still needs Hamed's approval.
+- matrix-node: Hamed creates the release signing key and Apple codesign/notarization this week; then the release workflow, manifest and installer --join/--pair go up for review.
+- t2xf (matrix-node) resumes for fixes only: restack the 18 layers into two stacks of at most 10, address review findings, open PRs for layers 7-18. No new features.
+- Clarified the same evening: Studio ships as an opt-in view only. Desktop and Canvas stay the defaults; people see Studio only if they switch to it on purpose (View picker / ⌃⌘3).
