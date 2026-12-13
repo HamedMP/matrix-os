@@ -38,11 +38,9 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   notice?: ReactNode;
 }
 
-function NoComputers({ search, onSearch, onAddComputer, onUseThisMac, projects }:
-  Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac"> & { projects: ReactNode }) {
+function NoComputers({ onAddComputer, onUseThisMac }: Pick<StudioSidebarProps, "onAddComputer" | "onUseThisMac">) {
   return (
-    <div className="st-sidebar">
-      <SidebarSearch value={search} onChange={onSearch} />
+    <>
       <SectionHeader label="Computers" count={0} />
       <EmptyState
         align="start"
@@ -56,8 +54,7 @@ function NoComputers({ search, onSearch, onAddComputer, onUseThisMac, projects }
           </>
         )}
       />
-      {projects}
-    </div>
+    </>
   );
 }
 
@@ -158,6 +155,7 @@ export function StudioSidebar({ onAddProject, ...props }: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const showWorkspacePanes = computers.length > 0;
   const projects = onAddProject ? (
     <section aria-label="Projects">
       <SectionHeader
@@ -168,32 +166,33 @@ export function StudioSidebar({ onAddProject, ...props }: StudioSidebarProps) {
       <p className="st-sidebar-projects-help">Open a folder to make it a project.</p>
     </section>
   ) : null;
-  if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} projects={projects} />;
   const selected = computers.find((c) => c.id === selection);
   return (
     <div className="st-sidebar" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} />
-      <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
+      {showWorkspacePanes ? <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
         <ComputersList computers={computers} selection={selection} onSelect={onSelect} computerActions={computerActions} computerInlineCreate={computerInlineCreate} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
-      </div>
+      </div> : <NoComputers onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />}
       {projects}
-      <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
-      <div className="st-sidebar-bottom">
-        <SectionHeader
-          label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
-          note={selection === "all" ? "grouped by computer" : undefined}
-          actions={<>
-            <IconButton icon={ListFilter} label="Filter" />
-            {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
-          </>}
-        />
-        {notice}
-        <SidebarTree rows={rows} {...tree} />
-      </div>
+      {showWorkspacePanes ? <>
+        <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
+        <div className="st-sidebar-bottom">
+          <SectionHeader
+            label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
+            note={selection === "all" ? "grouped by computer" : undefined}
+            actions={<>
+              <IconButton icon={ListFilter} label="Filter" />
+              {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
+            </>}
+          />
+          {notice}
+          <SidebarTree rows={rows} {...tree} />
+        </div>
+      </> : null}
     </div>
   );
 }
