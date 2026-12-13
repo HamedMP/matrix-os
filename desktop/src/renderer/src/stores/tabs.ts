@@ -29,6 +29,11 @@ export type TabKind =
 
 export type WorkRoute = "chat" | "projects" | "project";
 
+export interface StudioTerminalBirth {
+  authority: string;
+  incarnation: string;
+}
+
 export interface Tab {
   id: string;
   kind: TabKind;
@@ -42,6 +47,8 @@ export interface Tab {
   chatView?: "index" | "draft" | "conversation";
   workRoute?: WorkRoute;
   sessionName?: string;
+  /** Studio pins this viewer to the exact owner runtime and catalog birth. */
+  studioTerminalBirth?: StudioTerminalBirth;
   slug?: string;
   appIdentity?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
@@ -71,9 +78,13 @@ export const FILES_WORKSPACE_TAB_SPEC = {
 const MAX_TABS = 24;
 
 function identityKey(
-  spec: Pick<Tab, "kind" | "projectSlug" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef">,
+  spec: Pick<Tab, "kind" | "projectSlug" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef" | "studioTerminalBirth">,
 ): string {
   if (spec.kind === "work") return "work";
+  if (spec.kind === "terminal" && spec.studioTerminalBirth) {
+    const { authority, incarnation } = spec.studioTerminalBirth;
+    return JSON.stringify([spec.kind, spec.sessionName, authority, incarnation]);
+  }
   if (spec.kind === "studio") return `studio|${spec.studioRef ? studioTabKey(spec.studioRef) : ""}`;
   return [
     spec.kind,
