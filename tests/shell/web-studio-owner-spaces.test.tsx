@@ -87,7 +87,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("Uint8Array", new TextEncoder().encode("").constructor);
   window.history.replaceState(null, "", "/vm/space-test?runtime=review");
-  useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
+  useWebStudioShell.setState({ lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
 });
 
@@ -211,6 +211,8 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
     }
     render(<QueryClientProvider client={queries}>{scenario === "real bound transcript" || scenario === "real retired Chat admission" || scenario === "ready reader refused" ? <CanonicalHost /> :
       <WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={chat} />}</QueryClientProvider>);
+    expect(screen.getByTestId("web-desktop")).toBeVisible();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     expect(screen.getByTestId("web-studio")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name }));
     expect(useWindowManager.getState().windows).toHaveLength(0);
@@ -410,10 +412,14 @@ it("discards a held owner catalog reply after the Web session changes", async ()
       <WebViewHost computerOwnerId={ownerId} sessionId={sessionId} computerGatewayUrl={getGatewayUrl()} />
     </QueryClientProvider>;
     const { rerender } = render(host(owner, "old-session"));
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     await waitFor(() => expect(capturedSignal).toBeDefined());
     clerk.user = { id: otherOwner };
     clerk.session = { id: "new-session", getToken: async () => newToken };
     rerender(host(otherOwner, "new-session"));
+    expect(screen.getByTestId("web-desktop")).toBeVisible();
+    expect(screen.queryByRole("button", { name: replacementName })).toBeNull();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     await screen.findByRole("button", { name: replacementName });
     expect(capturedSignal?.aborted).toBe(true);
     release();
