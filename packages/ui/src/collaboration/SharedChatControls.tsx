@@ -15,8 +15,14 @@ import { CHAT_CONTENT_WIDTH_CLASS } from "../chat/ChatConversation.js";
 import { useCallback, useEffect, useReducer, useRef, type ReactNode } from "react";
 import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 import type { CollaborationDraft } from "./chat-state.js";
+import {
+  sharedChatAgentReasonCopy,
+  sharedChatComposerModel,
+  type SharedChatAiStatus,
+  type SharedChatComposerModel,
+} from "./shared-chat-composer-model.js";
 
-type AiAvailability = "checking" | "available" | "unavailable" | "owner_reconnect_required";
+type AiAvailability = SharedChatAiStatus;
 type SharedAiError = "request" | "control" | "recovery" | null;
 type SharedAiState = {
   availability: AiAvailability;
@@ -53,6 +59,10 @@ export function SharedChatControls({
   refreshVersion,
   renderHistory,
   renderedMessageIds,
+  changeDraftMode,
+  discussionSending,
+  discussionError,
+  sendDiscussion,
 }: {
   api: CollaborationApi;
   scope: CollaborationScope;
@@ -69,8 +79,8 @@ export function SharedChatControls({
   renderedMessageIds?: readonly string[];
 }) {
   const controller = useSharedAiController({ api, scope, actorId, resourceRevision, draft, updateDraft, refreshVersion });
-  const { state, submitAi, control, decide } = controller;
-  const presentation = sharedComposerPresentation(scope, state);
+  const { state, model, submitAi, control, decide } = controller;
+  const presentation = sharedComposerPresentation(scope, state, model, draft, discussionSending);
   // Response pages contain at most 100 requests; these render-local indexes are
   // rebuilt on refresh and retain only the latest page after optimistic submits.
   const inlineRequests = state.requests.slice(-COLLABORATION_PAGE_LIMIT).filter(request => request.messageId);
@@ -96,12 +106,25 @@ export function SharedChatControls({
     <div className={`mx-auto ${CHAT_CONTENT_WIDTH_CLASS}`}>
       <OptionalSharedAiQueue visible={presentation.showQueue} requests={relevantRequests} approvals={state.approvals.filter(approval => !renderHistory || !inlineApprovals.has(approval.requestId))}
         actorId={actorId} role={scope.role} pendingAction={state.pendingAction} control={control} decide={decide} />
-      <SharedAiErrors discussionError={false} error={state.error} />
-      {!presentation.canCompose ? <p role="status" className="mb-2 text-xs text-muted-foreground">
-        {presentation.status}
-      </p> : null}
-      <SharedComposerInput presentation={presentation} draft={{ ...draft, mode: "ai" }}
-        updateDraft={(text) => updateDraft(text, "ai")} submit={submitAi} />
+      <SharedAiErrors discussionError={discussionError} error={state.error} />
+      {model.composer === "none"
+        ? <p role="status" data-slot="shared-chat-read-only"
+          className="rounded-lg bg-[var(--bg-hover)] px-3 py-2.5 text-sm text-muted-foreground">
+          You are a viewer. You can read this chat and the team discussion.
+        </p>
+        : <>
+          {presentation.agentReason ? <p role="status" className="mb-2 text-xs text-muted-foreground">
+            {presentation.agentReason}
+          </p> : null}
+          <SharedComposerInput presentation={presentation} model={model} draft={draft}
+            updateDraft={updateDraft} changeTarget={changeDraftMode}
+            submit={presentation.target === "ai" ? submitAi : sendDiscussion} />
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {model.composer === "team+agent"
+              ? "Ask the agent adds your request to the queue. Message team does not start the agent. Your draft stays private."
+              : "Message team does not start the agent. Your draft stays private."}
+          </p>
+        </>}
       <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
         <Users aria-hidden className="size-3" />
         {scope.membershipMode === "inherited"
@@ -113,43 +136,37 @@ export function SharedChatControls({
 }
 
 type SharedComposerPresentation = {
-  canRequestAi: boolean;
-  canCompose: boolean;
+  /** Where Send goes. Only an explicit choice selects the agent. */
+  target: CollaborationDraft["mode"];
+  canSubmit: boolean;
   sending: boolean;
   showQueue: boolean;
-  status: string;
-  inputLabel: string;
+  agentReason: string | null;
   placeholder: string;
-  submitLabel: string;
   modelLabel?: string;
 };
 
 function sharedComposerPresentation(
   scope: CollaborationScope,
   state: SharedAiState,
+  model: SharedChatComposerModel,
+  draft: CollaborationDraft,
+  discussionSending: boolean,
 ): SharedComposerPresentation {
-  const writableRole = scope.role === "owner" || scope.role === "editor";
-  const canRequestAi = scope.lifecycle === "shared" && writableRole
-    && scope.capabilities.requestAi && (state.availability === "available"
-      || scope.membershipMode === "inherited" && state.availability === "checking");
-  const sending = state.pendingAction === "submit";
-  const status = !writableRole ? "Viewers can read this Chat but cannot post messages or request AI."
-    : state.availability === "checking" ? "Checking shared AI…"
-      : state.availability === "available" ? "One active run · up to 32 pending"
-        : state.availability === "owner_reconnect_required"
-          ? "Reconnect your Claude account or API key in Settings → Agents & providers to resume AI requests."
-          : "AI requests are unavailable.";
+  // Without an advertised agent action there is nothing to choose: Send is Message team.
+  const target = model.agent.visible ? draft.mode : "discussion";
+  const sending = target === "ai" ? state.pendingAction === "submit" : discussionSending;
+  const canSubmit = model.composer !== "none" && (target === "discussion" || model.agent.enabled);
   const relevantRequests = state.requests.filter((request) => request.state !== "completed");
   const retryable = relevantRequests.some((request) => ["cancelled", "interrupted", "unauthorized", "unavailable"].includes(request.state));
   return {
-    canRequestAi, canCompose: canRequestAi, sending, status,
+    target, canSubmit, sending,
+    agentReason: model.agent.visible && model.agent.reason ? sharedChatAgentReasonCopy(model.agent.reason, scope.role) : null,
     showQueue: state.availability === "available"
       && (relevantRequests.length > 0
         || retryable
         || state.approvals.some((approval) => approval.state === "pending")),
-    inputLabel: "Message Chat",
-    placeholder: !writableRole ? "Read-only access" : canRequestAi ? "Message Chat…" : "AI is unavailable",
-    submitLabel: sending ? "Sending…" : "Send",
+    placeholder: target === "ai" ? "Ask the agent…" : "Message the team…",
     ...(state.selection ? { modelLabel: `${state.selection.instanceId === "codex_default" ? "Codex"
       : ["claude_shared", "claude_code_default"].includes(state.selection.instanceId) ? "Claude" : "AI"} · ${state.selection.model}` } : {}),
   };
@@ -159,19 +176,32 @@ function OptionalSharedAiQueue({ visible, ...props }: Parameters<typeof SharedAi
   return visible ? <SharedAiQueue {...props} /> : null;
 }
 
-function SharedComposerInput({ presentation, draft, updateDraft, submit }: {
+function SharedComposerInput({ presentation, model, draft, updateDraft, changeTarget, submit }: {
   presentation: SharedComposerPresentation;
+  model: SharedChatComposerModel;
   draft: CollaborationDraft;
   updateDraft(text: string, mode: CollaborationDraft["mode"]): void;
+  changeTarget(mode: CollaborationDraft["mode"]): void;
   submit(): Promise<void>;
 }) {
+  const targets = model.agent.visible ? <div role="group" aria-label="Send to" className="flex items-center gap-1">
+    <Button type="button" size="sm" variant={presentation.target === "discussion" ? "secondary" : "ghost"}
+      aria-pressed={presentation.target === "discussion"} disabled={presentation.sending}
+      onClick={() => changeTarget("discussion")}>Message team</Button>
+    <Button type="button" size="sm" variant={presentation.target === "ai" ? "secondary" : "ghost"}
+      aria-pressed={presentation.target === "ai"} disabled={!model.agent.enabled || presentation.sending}
+      onClick={() => changeTarget("ai")}>Ask the agent</Button>
+  </div> : null;
   return <div data-slot="shared-chat-composer">
     <ChatPromptInput value={draft.text} onChange={text => updateDraft(text, draft.mode)}
       onSubmit={() => void submit()} busy={presentation.sending}
-      disabled={!presentation.canCompose || presentation.sending}
-      ariaLabel={presentation.inputLabel} placeholder={presentation.placeholder}
-      controls={presentation.modelLabel ? <span aria-label="Configured agent" className="px-2 py-1 text-xs text-muted-foreground">{presentation.modelLabel}</span> : null}
-      sendLabel={presentation.submitLabel} />
+      disabled={presentation.sending}
+      canSubmit={presentation.canSubmit && draft.text.trim().length > 0}
+      ariaLabel="Message Chat" placeholder={presentation.placeholder}
+      controls={targets}
+      trailingControls={presentation.target === "ai" && presentation.modelLabel
+        ? <span aria-label="Configured agent" className="px-2 py-1 text-xs text-muted-foreground">{presentation.modelLabel}</span> : null}
+      sendLabel="Send" />
   </div>;
 }
 
@@ -213,13 +243,10 @@ function useSharedAiController({ api, scope, actorId, resourceRevision, draft, u
     void load();
   }, [load, refreshVersion, scope.capabilities.requestAi]);
 
-  const writableRole = scope.role === "owner" || scope.role === "editor";
-  const canRequestAi = scope.lifecycle === "shared" && writableRole
-    && scope.capabilities.requestAi && (state.availability === "available"
-      || scope.membershipMode === "inherited" && state.availability === "checking");
+  const model = sharedChatComposerModel({ scope, aiStatus: state.availability });
 
   const submitAi = async () => {
-    if (!canRequestAi || !draft.text.trim() || state.pendingAction) return;
+    if (!model.agent.enabled || draft.mode !== "ai" || !draft.text.trim() || state.pendingAction) return;
     dispatch({ type: "action_started", key: "submit" });
     try {
       const accepted = CollaborationAiRequestAcceptedResponseSchema.parse(await api.post(`${endpoint}/requests`, {
@@ -278,7 +305,7 @@ function useSharedAiController({ api, scope, actorId, resourceRevision, draft, u
       dispatch({ type: "action_finished" });
     }
   };
-  return { state, submitAi, control, decide };
+  return { state, model, submitAi, control, decide };
 }
 
 function reduceSharedAi(state: SharedAiState, action: SharedAiAction): SharedAiState {
@@ -286,7 +313,7 @@ function reduceSharedAi(state: SharedAiState, action: SharedAiAction): SharedAiS
     case "loaded":
       return {
         ...state,
-        availability: sharedAiAvailability(action.response.capability.status),
+        availability: action.response.capability.status,
         requests: action.response.requests,
         approvals: action.response.approvals,
         selection: action.response.capability.effectiveSelection,
@@ -296,12 +323,13 @@ function reduceSharedAi(state: SharedAiState, action: SharedAiAction): SharedAiS
       return { ...state, availability: "unavailable", error: null };
     case "refresh_failed":
       // A failed refresh keeps the last confirmed state: an available queue is
-      // retained with a recovery notice, and an owner reconnect requirement is
-      // never promoted to available or degraded to the generic copy.
+      // retained with a recovery notice, and an owner reconnect or binding
+      // requirement is never promoted to available or degraded to the generic copy.
       return {
         ...state,
         availability: action.retainQueue ? "available"
-          : state.availability === "owner_reconnect_required" ? "owner_reconnect_required" : "unavailable",
+          : state.availability === "owner_reconnect_required" || state.availability === "owner_binding_required"
+            ? state.availability : "unavailable",
         error: action.retainQueue ? "recovery" : null,
       };
     case "action_started": return { ...state, pendingAction: action.key, error: null };
@@ -312,13 +340,6 @@ function reduceSharedAi(state: SharedAiState, action: SharedAiAction): SharedAiS
         ? state
         : { ...state, requests: [...state.requests, action.request].sort(compareAcceptedSequence) };
   }
-}
-
-function sharedAiAvailability(
-  status: "available" | "unavailable" | "owner_binding_required" | "owner_reconnect_required",
-): AiAvailability {
-  if (status === "available" || status === "owner_reconnect_required") return status;
-  return "unavailable";
 }
 
 function SharedAiErrors({ discussionError, error }: { discussionError: boolean; error: SharedAiError }) {
@@ -400,5 +421,3 @@ function decisionLabel(decision: "approve" | "approve_for_session" | "decline" |
   return decision === "approve_for_session" ? "Approve for session"
     : decision[0]!.toUpperCase() + decision.slice(1);
 }
-
-const buttonClass = "rounded-xl border px-4 py-2 text-sm font-medium transition-colors hover:enabled:bg-[var(--bg-hover)] disabled:opacity-50";

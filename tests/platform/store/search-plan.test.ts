@@ -68,4 +68,47 @@ describe('platform store search (R-BR-6, R-BR-7)', () => {
     expect((await app().request(`/api/store/v2/search?q=${encodeURIComponent("invoice & !planner | ')")}`)).status).toBe(200);
     expect((await app().request(`/api/store/v2/search?q=${'a'.repeat(101)}`)).status).toBe(400);
   });
+
+  /**
+   * Outcome: "Works with Google Drive" lists every public app that works with Google Drive, most
+   * installed first, across pages. Fault (Codex r6 P1-3, round 7): search needed text, the chip
+   * sent the service's label, and a listing that names the integration "Drive" was excluded.
+   */
+  it('a works-with filter with no text matches every listing with that service, paged by installs', async () => {
+    await sql`INSERT INTO store_listings (id, publisher_id, slug, name, tagline, description, category, icon, works_with, works_with_names, highlights, visibility, status, live_version_id, install_count, published_at, created_at, updated_at)
+      VALUES ('drive1', 'p', 'backup', 'Backup', 'Keeps copies', 'Copies files', 'work', '{"type":"system","slug":"folio"}'::jsonb,
+        '[{"id":"google_drive","name":"Drive","optional":false,"actions":[]}]'::jsonb, 'Drive', '[]'::jsonb, 'public', 'live', 'drive1@1', 7, ${NOW}, ${NOW}, ${NOW})`.execute(db.executor);
+    await sql`INSERT INTO store_listing_versions (id, listing_id, version, manifest, capabilities, state, submitted_at)
+      VALUES ('drive1@1', 'drive1', '1.0.0', '{}'::jsonb, '[]'::jsonb, 'live', ${NOW})`.execute(db.executor);
+    const read = async (qs: string) => StoreSearchPageSchema.parse(await (await app().request(`/api/store/v2/search?${qs}`)).json());
+
+    // The label as text is what excluded it.
+    expect((await read('q=Google%20Drive&worksWith=google_drive')).items).toEqual([]);
+    const drive = await read('worksWith=google_drive');
+    expect(drive.items.map(i => i.listing.id)).toEqual(['drive1']);
+    expect(drive).toMatchObject({ match: 'all', nextCursor: null });
+    expect(drive.items[0]!.matched).toEqual(['integrations']);
+    // Empty text beside the filter, and any mode, are the same search.
+    expect((await read('q=&worksWith=google_drive&match=any')).items.map(i => i.listing.id)).toEqual(['drive1']);
+
+    // 200 listings work with Stripe: nine pages, none repeated, most installed first.
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page = await read(`worksWith=stripe${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(page.items.length).toBeLessThanOrEqual(24);
+      expect(page.items.every(i => i.listing.worksWith.some(s => s.id === 'stripe'))).toBe(true);
+      seen.push(...page.items.map(i => i.listing.id));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 20);
+    expect(pages).toBe(9);
+    expect(seen).toEqual(Array.from({ length: 200 }, (_, i) => `l${10000 - i * 50}`));
+    // A category alone is a search too; nothing at all is not.
+    expect((await read('category=work')).items.map(i => i.listing.id)).toEqual(['drive1']);
+    expect((await app().request('/api/store/v2/search')).status).toBe(400);
+    expect((await app().request('/api/store/v2/search?q=')).status).toBe(400);
+    expect((await app().request(`/api/store/v2/search?q=${encodeURIComponent('!!')}`)).status).toBe(400);
+  });
 });

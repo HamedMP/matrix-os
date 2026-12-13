@@ -106,6 +106,8 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
   const timers: Record<string, unknown> = {};
   const inFlight: Partial<Record<string, Promise<void>>> = {};
   const resave: Record<string, true> = {};
+  // Only live drafts reserve a slot while a discard waits for the provider.
+  const discarding = new Set<string>();
 
   function clearTimer(id: string): void {
     if (timers[id] !== undefined) ctx.timers.clearTimeout(timers[id]);
@@ -141,6 +143,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
 
   /** Runs one save; settles the in-flight slot and chains another save when edits arrived meanwhile. */
   function save(id: string): Promise<void> {
+    if (discarding.has(id)) return Promise.resolve();
     const existing = inFlight[id];
     if (existing) {
       resave[id] = true;
@@ -164,7 +167,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
         const stored = await entry.provider.saveDraft(composed);
         const current = ctx.get().drafts[id];
         if (!current) {
-          if (stored.id && !draft.draft.id && entry.provider.deleteDraft) await entry.provider.deleteDraft(stored.id);
+          if (stored.id && !draft.draft.id && entry.provider.deleteDraft) await entry.provider.deleteDraft(stored.id, stored.providerMessageId);
           return;
         }
         const unchanged = current.revision === revision;
@@ -173,7 +176,8 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
           savedRevision: Math.max(current.savedRevision, revision),
           savedAt: ctx.now(),
           error: null,
-          draft: { ...current.draft, id: stored.id ?? current.draft.id, attachments: unchanged ? withStoredIds(current.draft.attachments, stored.attachments) : current.draft.attachments },
+          draft: { ...current.draft, id: stored.id ?? current.draft.id, providerMessageId: stored.providerMessageId ?? current.draft.providerMessageId,
+            attachments: unchanged ? withStoredIds(current.draft.attachments, stored.attachments) : current.draft.attachments },
         }));
       } catch (error: unknown) {
         ctx.log("draft.save.failed", error);
@@ -182,7 +186,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
         const current = ctx.get().drafts[id];
         if (partial && !current && !draft.draft.id && entry.provider.deleteDraft) {
           try {
-            await entry.provider.deleteDraft(partial.id);
+            await entry.provider.deleteDraft(partial.id, partial.providerMessageId);
           } catch (deleteError: unknown) {
             ctx.log("draft.discard.failed", deleteError);
           }
@@ -198,7 +202,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
     })().finally(() => {
       delete inFlight[id];
       const after = ctx.get().drafts[id];
-      if (!after) return;
+      if (!after || discarding.has(id)) return;
       const dirty = after.revision > after.savedRevision;
       if (resave[id] || (dirty && !after.error)) {
         delete resave[id];
@@ -288,6 +292,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
           ? listedAttachments(message).map(({ id, name, mimeType, size }) => ({ id, name, mimeType, size }))
           : await copyAttachments(entry.provider, message, draftFromProviderMessage(thread, message, { ...options, attachments: [] }).draft, { keepIds: true });
         const built = draftFromProviderMessage(thread, message, { bodyHtml: options.bodyHtml, attachments });
+        if (entry.account.provider === "gmail") built.draft.providerMessageId = message.id;
         return add(entry.account.id, built.kind, built.draft, null, key);
       } catch (error: unknown) {
         ctx.log("draft.reopen.failed", error);
@@ -298,7 +303,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
 
     editDraft(id, edit) {
       const draft = ctx.get().drafts[id];
-      if (!draft || draft.sending) return;
+      if (!draft || draft.sending || discarding.has(id)) return;
       const next = { ...draft.draft, ...edit };
       const issues = draftIssues(composeDraft({ draft: next, quote: draft.quote }));
       ctx.set((s) => patchDraft(s, id, { draft: next, revision: draft.revision + 1, issues, error: null }));
@@ -313,7 +318,7 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
 
     closeDraft(id) {
       const draft = ctx.get().drafts[id];
-      if (!draft) return;
+      if (!draft || discarding.has(id)) return;
       clearTimer(id);
       ctx.set((s) => patchDraft({ ...s, activeDraftId: s.activeDraftId === id ? null : s.activeDraftId }, id, { open: false }));
       const dirty = draft.revision > draft.savedRevision;
@@ -333,24 +338,39 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
 
     async discardDraft(id) {
       const draft = ctx.get().drafts[id];
-      if (!draft || draft.sending) return;
+      if (!draft || draft.sending || discarding.has(id)) return;
+      if (discarding.size >= MAX_OPEN_DRAFTS) {
+        ctx.fail(localMailError("discard_busy"));
+        return;
+      }
       clearTimer(id);
       delete resave[id];
-      ctx.set((s) => removeDraft(s, id));
-      const entry = ctx.entry(draft.accountId);
-      const providerId = draft.draft.id;
-      if (!providerId || !entry?.provider.deleteDraft) return;
+      if (!draft.draft.id && !inFlight[id]) {
+        ctx.set((s) => removeDraft(s, id));
+        return;
+      }
+      discarding.add(id);
       try {
-        await entry.provider.deleteDraft(providerId);
+        await inFlight[id];
+        const current = ctx.get().drafts[id]?.draft;
+        if (!current?.id) return;
+        const provider = ctx.entry(draft.accountId)?.provider;
+        if (!provider?.deleteDraft) throw localMailError("no_account");
+        await provider.deleteDraft(current.id, current.providerMessageId);
+        ctx.set((s) => removeDraft(s, id));
       } catch (error: unknown) {
         ctx.log("draft.discard.failed", error);
-        ctx.fail(toMailError(error));
+        const failure = asMailError(error);
+        ctx.set((s) => patchDraft(s, id, { error: failure }));
+        ctx.fail(failure);
+      } finally {
+        discarding.delete(id);
       }
     },
 
     async sendDraft(id) {
       let draft = ctx.get().drafts[id];
-      if (!draft || draft.sending) return false;
+      if (!draft || draft.sending || discarding.has(id)) return false;
       const issues = draftIssues(composeDraft(draft), { forSend: true });
       if (issues.length) {
         ctx.set((s) => patchDraft(s, id, { issues, error: localMailError("draft_invalid") }));
@@ -364,11 +384,12 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
       clearTimer(id);
       if (inFlight[id]) await inFlight[id];
       draft = ctx.get().drafts[id];
-      if (!draft || draft.sending) return false;
+      if (!draft || draft.sending || discarding.has(id)) return false;
       const snapshot = draft;
       ctx.set((s) => patchDraft(s, id, { sending: true, error: null }));
       try {
         let providerId = snapshot.draft.id;
+        let providerMessageId = snapshot.draft.providerMessageId;
         if (!providerId || snapshot.revision > snapshot.savedRevision) {
           let stored: Draft;
           try {
@@ -379,10 +400,11 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
             throw error;
           }
           providerId = stored.id;
-          ctx.set((s) => patchDraft(s, id, { draft: { ...snapshot.draft, id: providerId }, savedRevision: snapshot.revision }));
+          providerMessageId = stored.providerMessageId;
+          ctx.set((s) => patchDraft(s, id, { draft: { ...snapshot.draft, id: providerId, providerMessageId }, savedRevision: snapshot.revision }));
         }
         if (!providerId) throw localMailError("draft_invalid");
-        await entry.provider.sendDraft(providerId);
+        await entry.provider.sendDraft(providerId, providerMessageId);
         ctx.set((s) => removeDraft(s, id));
         return true;
       } catch (error: unknown) {

@@ -14,6 +14,7 @@ import type { RequestPrincipal } from "./request-principal.js";
 import { getMimeType } from "./file-utils.js";
 import { parseByteRange } from "./file-download-stream.js";
 import { isDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
+import { ownerFileServedPolicy, storeQuarantinedFileResponse } from "./store/served-content.js";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 const SNIFF_BYTES = 512;
@@ -332,12 +333,15 @@ export function createFilePreviewService(options: FilePreviewServiceOptions): Fi
           ETag: etag,
           "X-Content-Type-Options": "nosniff",
         };
-        if (descriptor.mimeType === "text/html") {
-          // The in-app viewer fetches source and renders it in a sandboxed
-          // frame. A direct content URL must never execute under the gateway.
-          headers["Content-Type"] = "text/plain; charset=utf-8";
+        // The in-app viewer fetches source and renders it in a sandboxed frame. A direct content
+        // URL must never execute under the gateway: markup is returned inert, and Matrix Store
+        // code is refused when its listing is quarantined.
+        const store = await ownerFileServedPolicy(options.homePath, opened.path, descriptor.mimeType);
+        if (store?.blocked) return storeQuarantinedFileResponse();
+        if (store) {
+          Object.assign(headers, store.headers);
+          // Always a download here, and it keeps its file name.
           headers["Content-Disposition"] = safeDisposition(descriptor.name, true);
-          headers["Content-Security-Policy"] = "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'";
         }
         if (range) headers["Content-Range"] = `bytes ${position}-${end}/${size}`;
         const status = range ? 206 : 200;

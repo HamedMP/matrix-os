@@ -165,6 +165,8 @@ export interface DraftAttachment {
 export interface Draft {
   /** Absent for a draft the provider has not stored yet. */
   id?: string;
+  /** Gmail's message ID for the saved version of this draft. */
+  providerMessageId?: string;
   /** The thread a reply belongs to. */
   threadId?: string;
   /** The message being answered; adapters derive reply headers from it. */
@@ -247,13 +249,13 @@ export interface MailProvider {
   /** Creates the draft when `draft.id` is absent, otherwise replaces it. Returns it with its id. */
   saveDraft(draft: Draft): Promise<Draft>;
   /** Discards an unsent draft. Absent when the provider cannot. */
-  deleteDraft?(draftId: string): Promise<void>;
+  deleteDraft?(draftId: string, providerMessageId?: string): Promise<void>;
   /**
    * Sends a stored draft. Call this only from an explicit owner click on Send
    * (or an owner-approved agent tool call). Never call it from an effect, a
    * retry loop, a timer or a background task.
    */
-  sendDraft(draftId: string): Promise<void>;
+  sendDraft(draftId: string, providerMessageId?: string): Promise<void>;
   getAttachment(messageId: string, attachmentId: string): Promise<AttachmentContent>;
   /**
    * The owner's most recent sent messages to one address, newest first, at most
@@ -412,6 +414,7 @@ export function draftRequestBytes(draft: Draft): number {
     to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc),
     subject: draft.subject, bodyHtml: draft.bodyHtml, bodyText: draft.bodyText,
     attachments: draft.attachments.map(({ name, mimeType, contentBase64 }) => ({ filename: name, mimeType, contentBase64 })),
+    ...(draft.providerMessageId ? { draftId: draft.id, expectedMessageId: draft.providerMessageId } : {}),
   }) + (draft.inReplyToMessageId ? MAX_REPLY_THREADING_BYTES : 0);
 }
 

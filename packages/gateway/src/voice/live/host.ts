@@ -9,6 +9,9 @@ import { matchEndOfAnswer } from "./grammar.js";
 
 export const MAX_SAY_CHARS = 500;
 export const MAX_NOTED_PER_SESSION = 64;
+const MAX_OUTBOUND_BYTES = VOICE_SESSION_LIMITS.maxOutboundQueueBytes;
+const OUTBOUND_RESUME_BYTES = MAX_OUTBOUND_BYTES / 2;
+const MAX_SERVER_FRAME_HEADER_BYTES = 10;
 
 /** An interview answer, from the owner's own final transcripts or typed input only. */
 export interface InterviewAnswer { sessionId: string; ownerId: string; briefId: string; answer: string; source: "voice" | "typed" }
@@ -17,7 +20,7 @@ export interface InterviewAnswer { sessionId: string; ownerId: string; briefId: 
 export interface VoiceSocket {
   send(text: string): void;
   close(code?: number, reason?: string): void;
-  /** Bytes queued and not yet sent; audio is dropped above the outbound cap. */
+  /** Bytes queued and not yet sent, for the cap on every outbound frame. */
   bufferedAmount(): number;
 }
 
@@ -26,6 +29,7 @@ export type VoiceEndReason = Extract<VoiceServerFrame, { type: "ended" }>["reaso
 export const WS_CLOSE_NORMAL = 1000;
 export const WS_CLOSE_POLICY = 1008;
 export const WS_CLOSE_TOO_BIG = 1009;
+const WS_CLOSE_TRY_AGAIN = 1013;
 
 /**
  * One live voice session on one socket: validates every inbound frame, drives the
@@ -73,6 +77,8 @@ export function createVoiceSessionHost(options: {
   let pausedAt: number | null = null;
   let started = false;
   let backpressureNotified = false;
+  let outboundTimeout: ReturnType<typeof setTimeout> | null = null;
+  let outboundControlLost = false;
   let media: VoiceMediaAdapterSession | null = null;
   // The answer so far: final input transcripts since the last "that's it", at most maxTranscriptChars.
   let answerSoFar = "";
@@ -86,27 +92,56 @@ export function createVoiceSessionHost(options: {
   lengthTimer.unref?.();
   const inboundGate = createFrameRateGate({ perSecond: VOICE_SESSION_LIMITS.maxInboundFramesPerSecond, now });
 
-  const send = (event: VoiceServerEvent): void => {
-    if (ended && event.type !== "ended") return;
-    // Audio is dropped first when the socket is backed up; control frames always go.
-    if (event.type === "response.audio" && options.socket.bufferedAmount() > VOICE_SESSION_LIMITS.maxOutboundQueueBytes) {
-      if (!backpressureNotified) {
-        backpressureNotified = true;
-        send({ type: "backpressure", droppedAudioMs: 0 });
+  function writeFrame(event: VoiceServerEvent): boolean {
+    const text = JSON.stringify({ ...event, epoch: options.epoch, seq: seq + 1 });
+    const bytes = Buffer.byteLength(text) + MAX_SERVER_FRAME_HEADER_BYTES;
+    if (options.socket.bufferedAmount() + bytes > MAX_OUTBOUND_BYTES) return false;
+    try {
+      options.socket.send(text);
+      seq += 1;
+      return true;
+    } catch (error: unknown) {
+      log("send failed", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+  }
+
+  function watchOutboundBackpressure(droppedControl: boolean): void {
+    outboundControlLost ||= droppedControl;
+    if (outboundTimeout) return;
+    outboundTimeout = setTimeout(() => {
+      outboundTimeout = null;
+      if (!outboundControlLost && options.socket.bufferedAmount() <= OUTBOUND_RESUME_BYTES) {
+        backpressureNotified = false;
+        return;
       }
-      return;
+      // Use the retryable close code even when the error frame cannot fit.
+      fail("provider_unavailable", true, WS_CLOSE_TRY_AGAIN);
+    }, VOICE_SESSION_LIMITS.heartbeatOfflineMs);
+    outboundTimeout.unref?.();
+  }
+
+  function send(event: VoiceServerEvent): boolean {
+    if (ended && event.type !== "ended") return false;
+    const closing = event.type === "error" || event.type === "ended";
+    if (outboundControlLost && !closing) return false;
+    if (!writeFrame(event)) {
+      if (!closing) {
+        const audio = event.type === "response.audio";
+        watchOutboundBackpressure(!audio);
+        if (audio && !backpressureNotified) {
+          backpressureNotified = true;
+          writeFrame({ type: "backpressure", droppedAudioMs: 0 });
+        }
+      }
+      return false;
     }
     if (event.type === "response.audio") {
       backpressureNotified = false;
       spokenUntil = Math.max(spokenUntil, now()) + pcm16DurationMs(event.data, options.adapter.outputSampleRateHz);
     }
-    seq += 1;
-    try {
-      options.socket.send(JSON.stringify({ ...event, epoch: options.epoch, seq }));
-    } catch (error: unknown) {
-      log("send failed", error instanceof Error ? error.name : typeof error);
-    }
-  };
+    return true;
+  }
 
   const fail = (code: SafeVoiceErrorCode, retryable: boolean, closeCode = WS_CLOSE_POLICY) => {
     send({ type: "error", code, retryable });
@@ -118,6 +153,7 @@ export function createVoiceSessionHost(options: {
     send({ type: "ended", reason });
     ended = true;
     clearTimeout(lengthTimer);
+    if (outboundTimeout) clearTimeout(outboundTimeout);
     connectAbort.abort();
     try { media?.close(); } catch (error: unknown) { log("adapter close failed", error instanceof Error ? error.name : typeof error); }
     media = null;
@@ -164,9 +200,9 @@ export function createVoiceSessionHost(options: {
           // A turn the provider heard or answered is activity; an interruption also ends the reply's playing time.
           if (event.type === "transcript.provisional" || event.type === "transcript.final" || event.type === "response.segment" || event.type === "interrupted") lastActivity = now();
           if (event.type === "interrupted") spokenUntil = lastActivity;
-          send(event);
+          const sent = send(event);
           // Only the adapter's transcription of the owner's input can end an answer; model output never does.
-          if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
+          if (sent && event.type === "transcript.final") onOwnerFinal(event.text, "voice");
         },
         ...(locale ? { locale } : {}),
       });
@@ -214,7 +250,7 @@ export function createVoiceSessionHost(options: {
       return true;
     },
     receive(raw: string | ArrayBuffer | Uint8Array): void {
-      if (ended) return;
+      if (ended || outboundControlLost) return;
       if (typeof raw !== "string") { fail("invalid_frame", false); return; }
       if (Buffer.byteLength(raw) > VOICE_SESSION_LIMITS.maxFrameBytes) { fail("invalid_frame", false, WS_CLOSE_TOO_BIG); return; }
       if (!inboundGate()) { fail("invalid_frame", false); return; }
@@ -247,7 +283,10 @@ export function createVoiceSessionHost(options: {
         case "capture": if (turnModeIsPushToTalk) capturing = frame.state === "started"; media.setCapture(frame.state); return;
         case "text_input":
           // Interview mode with the mic unavailable: a typed answer is the whole answer (HR-2 fallback).
-          if (options.interview) { send({ type: "transcript.final", turnId: `vturn_typed${lastActivity}`, text: frame.text }); onOwnerFinal(frame.text, "typed"); return; }
+          if (options.interview) {
+            if (send({ type: "transcript.final", turnId: `vturn_typed${lastActivity}`, text: frame.text })) onOwnerFinal(frame.text, "typed");
+            return;
+          }
           media.sendText(frame.text);
           return;
         // The client has stopped the playback: nothing is being spoken to the owner any more.

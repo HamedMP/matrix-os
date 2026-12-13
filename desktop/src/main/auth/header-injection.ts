@@ -5,6 +5,7 @@
 // native principal).
 
 import { CHAT_EXPECTED_TARGET_HEADER, MATRIX_BILLING_DEFAULT_PLAN_HEADER } from "@matrix-os/contracts";
+import { STORE_CLIENT_SHAPE_HEADER } from "@matrix-os/contracts/store";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
@@ -375,6 +376,8 @@ export function installGatewayCors(
           CHAT_EXPECTED_TARGET_HEADER,
           MATRIX_BILLING_DEFAULT_PLAN_HEADER,
           ...COLLABORATION_REQUEST_HEADERS,
+          // The Store transport sends it on every request, reads included, so each is preflighted.
+          STORE_CLIENT_SHAPE_HEADER,
         ].join(", "),
       ];
       responseHeaders["Access-Control-Allow-Credentials"] = ["true"];

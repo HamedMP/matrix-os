@@ -25,7 +25,7 @@ export type DocumentAction =
   /** `onOpened` runs only when this workbook opened, with its session (Resume binds to it); never for a blocked or superseded open. */
   | { kind: "open"; path: string; onOpened?: (session: object) => void }
   /** `onOpened` runs only when this new workbook opened (also after Discard), with its session; never for a blocked or superseded one. */
-  | { kind: "new"; rows?: string[][]; template?: SheetsTemplateId; onOpened?: (session: object) => void }
+  | { kind: "new"; rows?: string[][]; template?: SheetsTemplateId; draftOf?: { path: string; name: string }; onOpened?: (session: object) => void }
   | { kind: "local"; name: string; bytes: Uint8Array }
   | { kind: "close" };
 
@@ -94,7 +94,9 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
           ? await host.open(action.path, { discardUnsaved })
           : action.kind === "local"
             ? await host.openLocal(action.name, action.bytes, { discardUnsaved })
-            : await host.openNew({ discardUnsaved, ...newWorkbookOptions(action) });
+            : action.draftOf
+              ? await host.openDraftOf(action.draftOf.path, { discardUnsaved, name: action.draftOf.name })
+              : await host.openNew({ discardUnsaved, ...newWorkbookOptions(action) });
       if (result.status === "unsaved") {
         setPending(action);
         return "kept";
@@ -108,8 +110,10 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
           if (result.code === "not_found") void recents.remove(action.path);
           // With a workbook still open, the error view is not shown: say it here.
           if (host.session !== null) toast.show({ title: `${fileName(action.path)} could not be opened`, description: result.message, tone: "danger" });
-        } else if (action.kind === "local") {
-          toast.show({ title: `${fileName(action.name)} could not be opened`, description: result.message, tone: "danger" });
+        } else {
+          // A file from this computer, or the home file an Ask a rabbit draft was copying.
+          const name = action.kind === "local" ? action.name : action.draftOf?.path;
+          if (name !== undefined) toast.show({ title: `${fileName(name)} could not be opened`, description: result.message, tone: "danger" });
         }
         return "failed";
       }

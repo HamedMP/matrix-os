@@ -8,7 +8,7 @@ const base = {
 };
 
 describe("native shared Chat projection", () => {
-  it("keeps AI requests and responses in sequence while excluding human-only discussion", () => {
+  it("keeps Message team notes, AI requests and responses in sequence, marking who each human message was for", () => {
     const projected = projectSharedChatTimeline([
       { ...base, id: "note", sequence: "1", role: "user" as const, purpose: "discussion" as const,
         actor: { actorId: "user_editor", displayName: "Ada" }, parts: [{ type: "text" as const, text: "Private note" }] },
@@ -18,10 +18,12 @@ describe("native shared Chat projection", () => {
         actor: { actorId: "matrix_ai", displayName: "Matrix AI" }, parts: [{ type: "text" as const, text: "Release plan" }] },
     ]);
 
-    expect(projected.map((message) => message.id)).toEqual(["prompt", "answer"]);
-    expect(projected[0]).toMatchObject({ side: "human", attribution: { displayName: "Ada" } });
-    expect(projected[1]).toMatchObject({ side: "ai" });
-    expect(projected[1]).not.toHaveProperty("attribution");
+    expect(projected.map((message) => message.id)).toEqual(["note", "prompt", "answer"]);
+    expect(projected[0]).toMatchObject({ side: "human", audience: "team", attribution: { displayName: "Ada" } });
+    expect(projected[1]).toMatchObject({ side: "human", audience: "agent", attribution: { displayName: "Ada" } });
+    expect(projected[2]).toMatchObject({ side: "ai" });
+    expect(projected[2]).not.toHaveProperty("attribution");
+    expect(projected[2]).not.toHaveProperty("audience");
   });
 
   it("uses a safe deterministic fallback for an unavailable human author", () => {

@@ -47,6 +47,8 @@ export interface DirectoryEventInput {
   };
   /** A shared project's Chat route: same home, owner and organization as the project, no recipients of its own. */
   parentScopeId?: string;
+  /** Spec 2789 §19 Stop sharing: withdraw every entry of the scope, listed in this event or not. */
+  scopeRevoked?: true;
   authorityGeneration: number;
   metadataRevision: number;
   recipients: Array<{
@@ -252,6 +254,19 @@ export class PlatformCollaborationRepository {
           last_event_id: input.eventId,
           updated_at: now,
         })).execute();
+      }
+      // Stop sharing withdraws every entry of the scope in one set-based write under the directory row lock,
+      // including organization-grant members and audiences no event listed. The audience and grant pointer
+      // were already cleared above because a scope-wide revocation carries neither.
+      if (input.scopeRevoked) {
+        await trx.updateTable("collaboration_user_index").set({
+          status: "revoked",
+          invitation_id: null,
+          grant_id: null,
+          locator_generation: input.authorityGeneration,
+          last_event_id: input.eventId,
+          updated_at: now,
+        }).where("scope_id", "=", input.scopeId).execute();
       }
       return true;
     });

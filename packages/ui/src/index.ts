@@ -182,6 +182,14 @@ export { ChatContextMenu } from "./chat/ChatContextMenu.js";
 export { chatStartTitle, compactChatStartLabel } from "./chat/chat-start-label.js";
 export { useMinuteClock } from "./chat/use-minute-clock.js";
 export { ChatSharingButton } from "./chat/ChatSharingButton.js";
+export {
+  chatShareEligibility,
+  publishStandaloneChatShare,
+  TEAM_CHAT_SHARES_FLAG,
+  type ChatShareEligibility,
+  type ChatShareUnavailableReason,
+} from "./collaboration/chat-share-eligibility.js";
+export { useTeamChatShare, type TeamChatShareHost } from "./collaboration/useTeamChatShare.js";
 export { ChatAttachments, AttachmentImage, type ChatMessageAttachment } from "./chat/ChatAttachments.js";
 export { ChatCollaboratorsDialog, type CollaborationApi } from "./collaboration/ChatCollaboratorsDialog.js";
 export {
@@ -197,6 +205,14 @@ export {
   type SharedChatMembershipProjection,
 } from "./collaboration/chat-projection.js";
 export { SharedChatControls } from "./collaboration/SharedChatControls.js";
+export {
+  sharedChatAgentReasonCopy,
+  sharedChatComposerModel,
+  sharedChatScopeForAccessRole,
+  type SharedChatAgentReason,
+  type SharedChatAiStatus,
+  type SharedChatComposerModel,
+} from "./collaboration/shared-chat-composer-model.js";
 export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.js";
 export { StudioTeamTerminal, type StudioTeamTerminalViewport } from "./collaboration/StudioTeamTerminal.js";
 export { connectStudioTeamTerminal, type StudioTeamTerminalTarget, type StudioTeamTerminalState } from "./collaboration/studio-team-terminal.js";

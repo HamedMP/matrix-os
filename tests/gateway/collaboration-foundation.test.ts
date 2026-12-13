@@ -22,6 +22,7 @@ import { registerChatRoutes } from "../../packages/gateway/src/collaboration/cha
 import { registerTerminalRoutes } from "../../packages/gateway/src/collaboration/terminal-routes.js";
 import { registerProjectRoutes } from "../../packages/gateway/src/collaboration/project-routes.js";
 import { registerLifecycleRoutes } from "../../packages/gateway/src/collaboration/lifecycle-routes.js";
+import { registerChatScopeStopRoutes } from "../../packages/gateway/src/collaboration/chat-scope-stop-routes.js";
 import { registerExecutionPolicyRoutes } from "../../packages/gateway/src/collaboration/execution-policy-routes.js";
 import { registerResourceRoutes } from "../../packages/gateway/src/collaboration/resource-routes.js";
 import { registerOrganizationDriveRoutes } from "../../packages/gateway/src/organization-drive/routes.js";
@@ -100,6 +101,8 @@ const ROUTE_BASELINE: ReadonlyArray<readonly [string, string]> = [
   ["POST", "/api/collaboration/scopes/:scopeId/lifecycle"],
   ["GET", "/api/collaboration/scopes/:scopeId/operations/:operationId"],
   ["GET", "/api/collaboration/scopes/:scopeId/exports/:exportId"],
+  // Spec 2789 §19: owner Stop sharing for a standalone Chat registers after lifecycle.
+  ["POST", "/api/collaboration/scopes/:scopeId/stop"],
   // S08 execution policy routes register after the S01 baseline.
   ["GET", "/api/collaboration/scopes/:scopeId/execution-policy/options"],
   ["GET", "/api/collaboration/scopes/:scopeId/execution-policy"],
@@ -171,6 +174,7 @@ describe("gateway collaboration route registration (S01 foundation)", () => {
     registerTerminalRoutes(app, stubOptions);
     registerProjectRoutes(app, stubOptions);
     registerLifecycleRoutes(app, stubOptions);
+    registerChatScopeStopRoutes(app, stubOptions);
     registerExecutionPolicyRoutes(app, stubOptions);
     registerResourceRoutes(app, stubOptions);
     registerOrganizationDriveRoutes(app, stubOptions);

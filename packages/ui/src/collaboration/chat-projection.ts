@@ -32,23 +32,29 @@ export interface NativeSharedChatMessage {
   state: "pending" | "committed" | "failed";
   parts: z.infer<typeof CollaborationSharedChatMessageSchema>["parts"];
   attribution?: { actorId: string; displayName: string };
+  /** Human messages only: Message team notes start no run; agent requests join the queue. */
+  audience?: "team" | "agent";
   createdAt: string;
 }
 
-/** Projects canonical shared history into the ordinary Chat timeline. */
+/**
+ * Projects canonical shared history into the ordinary Chat timeline. Message team
+ * notes stay in sequence with the agent requests they discuss (spec 2789 100.4).
+ */
 export function projectSharedChatTimeline(
   messages: readonly z.infer<typeof CollaborationSharedChatMessageSchema>[],
 ): NativeSharedChatMessage[] {
-  return messages
-    .filter((message) => message.purpose !== "discussion")
-    .map((message) => ({
-      id: message.id,
-      sequence: message.sequence,
-      side: message.role === "user" ? "human" as const : "ai" as const,
-      role: message.role,
-      state: message.state,
-      parts: message.parts,
-      ...(message.role === "user" ? { attribution: message.actor } : {}),
-      createdAt: message.createdAt,
-    }));
+  return messages.map((message) => ({
+    id: message.id,
+    sequence: message.sequence,
+    side: message.role === "user" ? "human" as const : "ai" as const,
+    role: message.role,
+    state: message.state,
+    parts: message.parts,
+    ...(message.role === "user" ? {
+      attribution: message.actor,
+      audience: message.purpose === "discussion" ? "team" as const : "agent" as const,
+    } : {}),
+    createdAt: message.createdAt,
+  }));
 }

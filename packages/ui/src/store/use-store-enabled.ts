@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
 import { createStoreClient, type StorePort } from "./store-port.js";
 
-/** swarm-stub: client.flags.get("studio_v2_store") from WS-2. Off until the gateway says on. */
+/** Off until this gateway connection has supplied its Store flag. */
 export function useStoreEnabled(port: StorePort | null): boolean {
-  const [enabled, setEnabled] = useState(false);
+  const [result, setResult] = useState<{ port: StorePort; enabled: boolean } | null>(null);
   useEffect(() => {
-    if (!port) { setEnabled(false); return; }
+    if (!port) return;
     const controller = new AbortController();
     createStoreClient(port).enabled(controller.signal).then(
-      value => { if (!controller.signal.aborted) setEnabled(value); },
-      () => { if (!controller.signal.aborted) setEnabled(false); },
+      enabled => { if (!controller.signal.aborted) setResult({ port, enabled }); },
+      () => { if (!controller.signal.aborted) setResult({ port, enabled: false }); },
     );
     return () => controller.abort();
   }, [port]);
-  return enabled;
+  return result?.port === port && result.enabled;
 }

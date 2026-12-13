@@ -176,11 +176,11 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(screen.queryByTestId("web-inbox-caught-up")).toBeNull();
   });
 
-  it("switches to the classic launcher from More", async () => {
+  it("opens the app launcher from More → My apps", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
     renderSwitch();
     fireEvent.click(screen.getByRole("tab", { name: "More" }));
-    fireEvent.click(screen.getByText("Classic launcher"));
+    fireEvent.click(screen.getByRole("button", { name: /^My apps/ }));
     expect(screen.getByTestId("classic-mobile-shell")).toBeInTheDocument();
   });
 });
@@ -271,7 +271,7 @@ describe("Web Mobile Rabbits, Brain and Store (C5, D4)", () => {
     renderSwitch();
     await screen.findByText("fix-ci · claude");
     fireEvent.click(screen.getByRole("tab", { name: "More" }));
-    fireEvent.click(screen.getByText("Store"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Matrix Store/ }));
     expect(await screen.findByLabelText("Notes, Write things down, Made by Matrix")).toBeInTheDocument();
     expect(screen.getByText("This section didn't load.")).toBeInTheDocument();
     expect(screen.queryByText("New this week")).toBeNull();

@@ -9,8 +9,8 @@ export const StorePublishableAppSchema = z.strictObject({
   slug: StoreSlugSchema,
   name: z.string().min(1).max(80),
   runtime: z.string().max(16),
-  /** null when publishable; otherwise the fixed reason (R-PB-7). */
-  blockedReason: z.enum(["needs_server", "no_build"]).nullable(),
+  /** null when publishable; otherwise the fixed reason (R-PB-7). `reserved_name`: isReservedStoreSlug. */
+  blockedReason: z.enum(["needs_server", "no_build", "reserved_name"]).nullable(),
   tables: z.number().int().min(0).max(64),
   updatedAt: z.iso.datetime().nullable(),
   draftId: StoreDraftIdSchema.nullable(),

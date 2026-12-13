@@ -84,7 +84,7 @@ async function openSettings() {
 
 describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", () => {
   beforeEach(() => {
-    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
+    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null, sharedWithMe: null });
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
   });
   afterEach(() => {
@@ -92,14 +92,23 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     vi.restoreAllMocks();
   });
 
-  it("groups More like Native: Agents (Browser runs), Apps, then You with Settings", async () => {
+  it("groups More as Figma M12.1: Team and Browser runs, then Apps, then You, each row with an icon and a chevron", async () => {
     renderMore();
     await screen.findByRole("heading", { name: "More" });
-    // Store and Browser runs appear once the home computer is known.
-    expect(await screen.findByRole("button", { name: /^Store/ })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Agents", "Apps", "You"]);
-    expect(screen.getByRole("button", { name: /^Browser runs/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Files/ }));
+    // Matrix Store and Browser runs appear once the home computer is known.
+    expect(await screen.findByRole("button", { name: /^Matrix Store/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Apps", "You"]);
+    const rows = screen.getAllByRole("button").filter((b) => b.dataset.moreRow);
+    expect(rows.map((b) => b.dataset.moreRow)).toEqual(["shared", "browser", "store", "files", "apps", "chats", "settings"]);
+    for (const row of rows) expect(row.querySelectorAll("svg")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /^(Terminal|Academy)/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
+    expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Browser runs/ }));
+    expect(await screen.findByRole("heading", { name: "Browser runs" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Files/ }));
     expect(useMobileShellStore.getState()).toMatchObject({ classic: true, classicLaunch: "__file-browser__" });
   });
 
@@ -153,6 +162,7 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it("lists each computer with its kind, status word and the count, like Native", async () => {
@@ -164,16 +174,30 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     expect(row).toHaveTextContent("Matrix cloud");
     expect(row).toHaveTextContent("Online");
     expect(screen.getByRole("button", { name: "Add a computer" })).toBeInTheDocument();
+    // M12.4 (QA c12cf3d727: 'blank grey circles, no chevrons, no header +'): a kind icon and a chevron on the row,
+    // + in the header opens Add a computer, and a row opens Studio on that computer.
+    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Add computer" }));
+    expect(await screen.findByRole("textbox")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(within(await screen.findByRole("listitem")).getByRole("button", { name: /^Main computer/ }));
+    expect(useMobileShellStore.getState()).toMatchObject({ tab: "studio", selection: "alice:primary" });
   });
 
-  it("chooses System, Light or Dark and follows the system for motion", async () => {
+  it("chooses System, Light or Dark and remembers reduced motion when Appearance is reopened", async () => {
     await openSettings();
     fireEvent.click(screen.getByRole("button", { name: /^Appearance/ }));
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
     expect(within(theme).getAllByRole("radio").map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["System", "false"], ["Light", "false"], ["Dark", "true"]]);
     fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
     expect(mockChange).toHaveBeenCalledWith({ mode: "light" });
-    expect(screen.getByText("Reduce motion")).toBeInTheDocument();
+    const motion = screen.getByRole("switch", { name: "Reduce motion" });
+    expect(motion).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(motion);
+    expect(motion).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Appearance/ }));
+    expect(screen.getByRole("switch", { name: "Reduce motion" })).toHaveAttribute("aria-checked", "true");
   });
 });
 
@@ -210,7 +234,9 @@ describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveTextContent("82% left");
     expect(row).toHaveTextContent("Resets Dec 11, 2026");
-    expect(within(row).getByRole("meter")).toHaveAttribute("aria-valuenow", "18");
+    const meter = within(row).getByRole("meter", { name: "ChatGPT Pro used" });
+    expect(meter).toHaveAttribute("aria-valuenow", "18");
+    expect(meter.firstElementChild).toHaveStyle({ width: "18%" });
   });
 });
 

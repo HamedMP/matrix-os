@@ -17,11 +17,13 @@ const SKEW_MS = COLLABORATION_DIRECT_LIMITS.clockSkewSeconds * 1_000;
 const MAX_SESSIONS = 256;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const RUNTIME_PATH = new RegExp(`^/api/collaboration/runtimes/((?:[A-Za-z0-9:_-]|%3[Aa]){1,128})/(catalog/(?:lookup|resolve|${UUID}/reauthorization/(?:inspect|confirm))|scopes/preflight|scopes)$`);
-const OWNER_PROJECT_PATH = new RegExp(`^/api/collaboration/scopes/(${UUID})(?:/(members|project/inventory|project/confirm|grants|grants/${UUID}))?$`);
+const OWNER_PROJECT_PATH = new RegExp(`^/api/collaboration/scopes/(${UUID})(?:/(members|project/inventory|project/confirm|grants|grants/${UUID}|stop))?$`);
 
 /** The verbs each private-project setup route accepts; anything else is refused before the signature is read. */
 function ownerProjectMethodAllowed(route: string | undefined, method: OwnerRuntimeRequest["method"]): boolean {
   if (route === "project/confirm") return method === "POST";
+  // Spec 2789 §19: the owner's Stop sharing for a standalone Chat takes this runtime-bound session.
+  if (route === "stop") return method === "POST";
   // Choosing who gets access before sharing: list and create grants, then change or revoke one.
   if (route === "grants") return method === "GET" || method === "POST";
   if (route?.startsWith("grants/")) return method === "PATCH" || method === "DELETE";

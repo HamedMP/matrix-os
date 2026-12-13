@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PREFERENCES,
+  MAX_APPROVALS,
   MAX_VISIBILITY_ENTRIES,
   PREFERENCES_TABLE,
   PROPOSALS_TABLE,
@@ -132,5 +133,26 @@ describe("calendar preferences", () => {
 
     const reopened = parsePreferences(await createDbPersistence(db).loadPreferences());
     expect(reopened).toMatchObject({ view: "agenda", weekStart: 0, calendarVisibility: { work: false } });
+  });
+
+  // Outcome (C4): one proposal is approved for one calendar, whichever window asks.
+  // Fault (Codex r10 P1 4): two windows each record their own calendar for the same proposal
+  // (check-then-insert, or a lost compare-and-swap), and both go on to create an event.
+  it("records one approval per proposal across windows, and keeps a bounded number of them", async () => {
+    const db = memoryDb();
+    const [first, second] = [createDbPersistence(db), createDbPersistence(db)];
+    await first.savePreferences({ ...DEFAULT_PREFERENCES, view: "agenda" });
+    expect(await Promise.all([first.approveProposal("agent:p1", "work"), second.approveProposal("agent:p1", "personal")])).toEqual(["work", "work"]);
+    expect(await Promise.all([first.approveProposal("agent:p2", "work"), second.approveProposal("agent:p3", "personal")])).toEqual(["work", "personal"]);
+    // Only the approval on record can be taken back; then another calendar can be chosen.
+    await second.withdrawApproval("agent:p1", "personal");
+    expect(await createDbPersistence(db).approveProposal("agent:p1", "personal")).toBe("work");
+    await first.withdrawApproval("agent:p1", "work");
+    expect(await second.approveProposal("agent:p1", "personal")).toBe("personal");
+    for (let index = 0; index < MAX_APPROVALS; index += 1) await first.approveProposal(`agent:more-${index}`, "work");
+    const rows = db.tables[PREFERENCES_TABLE];
+    expect(rows.map((row) => row.slot)).toEqual(["preferences", "proposal-approvals"]);
+    expect((rows[1].payload as { approvals: unknown[] }).approvals).toHaveLength(MAX_APPROVALS);
+    expect(parsePreferences(await second.loadPreferences()).view).toBe("agenda");
   });
 });

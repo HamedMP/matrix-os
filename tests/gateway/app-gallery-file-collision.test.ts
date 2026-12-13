@@ -3,10 +3,15 @@ import * as filesystem from "../../packages/gateway/src/app-gallery/filesystem.j
 import { indexOwnerApps, readOwnerManifest } from "../../packages/gateway/src/app-gallery/owner-index.js";
 import { GalleryFileError, type PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import { createAppGalleryService } from "../../packages/gateway/src/app-gallery/service.js";
+import * as installRecord from "../../packages/gateway/src/app-gallery/install-record.js";
 
 vi.mock("../../packages/gateway/src/app-gallery/filesystem.js", async original => ({
   ...await original<typeof import("../../packages/gateway/src/app-gallery/filesystem.js")>(),
   pinDirectory: vi.fn(), readLimited: vi.fn(), readTemplate: vi.fn(), createPrivateStage: vi.fn(),
+}));
+// The gallery's starter record lives on the real filesystem; these doubles have none.
+vi.mock("../../packages/gateway/src/app-gallery/install-record.js", () => ({
+  readGalleryInstallRecord: vi.fn(async () => null), writeGalleryInstallRecord: vi.fn(async () => undefined), removeGalleryInstallRecord: vi.fn(async () => undefined),
 }));
 afterEach(() => vi.resetAllMocks());
 
@@ -32,6 +37,9 @@ it("installation reports a conflict without publishing over the owner file", asy
   const { stage, service } = setup();
   await expect(service.install("folio")).rejects.toMatchObject({ status: 409 });
   expect(stage.publish).not.toHaveBeenCalled(); expect(stage.release).toHaveBeenCalledOnce();
+  // No folder was created, so no unfinished copy stays on record for a later install to clear.
+  expect(vi.mocked(installRecord.writeGalleryInstallRecord).mock.calls.map(call => call[1].state)).toEqual(["copying"]);
+  expect(installRecord.removeGalleryInstallRecord).toHaveBeenCalledOnce();
 });
 it("unexpected filesystem failures remain errors", async () => {
   await expect(setup("EIO").service.list()).rejects.toMatchObject({ code: "EIO" });

@@ -37,6 +37,7 @@ import { DOCS_ACCEPT } from "./accept";
 import { StartScreen } from "./StartScreen";
 import { DocsHomeScreen } from "./DocsHome";
 import { type ParagraphAnchor, type ResumeRequest } from "./home-anchor";
+import type { DocsTemplateId } from "./templates";
 import { type SessionHandles, useDocsSession, useDocumentActions, useRecentDocuments } from "./use-docs-session";
 import { useOpenRequests } from "./use-open-requests";
 
@@ -102,7 +103,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   // Save as and the picker belong to the document they were opened for: another one opening closes them.
   const [saveAs, setSaveAs] = useDocumentBound<SaveAsRequest>(session);
   const requestSaveAs = useCallback((after: () => void) => setSaveAs({ mode: "save", after }), [setSaveAs]);
-  const actions = useDocumentActions(handles, author, { requestSaveAs });
+  const actions = useDocumentActions(handles, author, { requestSaveAs, readFile: (path) => files.read(path) });
   const recents = useRecentDocuments(handles.recents, state.documentKey);
   const [markdownOpen, setMarkdownOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
@@ -214,7 +215,13 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
           // The prompt binds to the document this create opened, never to one a racing open put in its place.
-          onAskRabbit={(prompt) => void actions.newBlank(() => setRabbitPrompt({ prompt }))}
+          onAskRabbit={(prompt, source) => {
+            const start = () => setRabbitPrompt({ prompt });
+            // HOME-7: the named Home file is drafted on an unsaved copy (never written); a named template starts from it.
+            if (source?.kind === "file") void actions.newDraftOf(source.item.path, `Copy of ${source.item.name}`, start);
+            else if (source?.kind === "template") void actions.newFromTemplate(source.id as DocsTemplateId, start);
+            else void actions.newBlank(start);
+          }}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
           refreshKey={homeRefresh}

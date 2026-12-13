@@ -67,17 +67,21 @@ export function SessionDiscussionLayer({ open, onClose, discussion, zIndex }: {
       </div>
       <footer className="border-t p-4">
         {discussion.error ? <p role="alert" className="mb-2 text-xs text-destructive">Discussion is unavailable. Try again.</p> : null}
-        <label><span className="sr-only">Add a discussion note</span>
-          <textarea aria-label="Add a discussion note" rows={3} value={discussion.draft}
-            disabled={discussion.readOnly || discussion.sending}
-            placeholder={discussion.readOnly ? "View-only discussion" : "Add a note for collaborators…"}
-            onChange={(event) => discussion.setDraft(event.target.value)}
-            className="block w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm disabled:opacity-60" />
-        </label>
-        <div className="mt-2 flex justify-end"><button type="button" disabled={discussion.readOnly || discussion.sending || !discussion.draft.trim()}
-          onClick={() => void discussion.send()} className="rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50">
-          {discussion.sending ? "Posting…" : "Post note"}
-        </button></div>
+        {/* Phase 1 Viewers read the discussion; there is no comment box (spec 2789 TS-03). */}
+        {discussion.readOnly ? <p role="status" className="text-xs text-muted-foreground">
+          You are a viewer. You can read this discussion.
+        </p> : <>
+          <label><span className="sr-only">Add a discussion note</span>
+            <textarea aria-label="Add a discussion note" rows={3} value={discussion.draft}
+              disabled={discussion.sending} placeholder="Add a note for collaborators…"
+              onChange={(event) => discussion.setDraft(event.target.value)}
+              className="block w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm disabled:opacity-60" />
+          </label>
+          <div className="mt-2 flex justify-end"><button type="button" disabled={discussion.sending || !discussion.draft.trim()}
+            onClick={() => void discussion.send()} className="rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50">
+            {discussion.sending ? "Posting…" : "Post note"}
+          </button></div>
+        </>}
       </footer>
     </section>
   </div>;

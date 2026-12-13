@@ -191,12 +191,25 @@ describe("Docs home content (HOME-2)", () => {
   });
 
   // Fault (Codex P1/P2): a first-run home hides This computer and offers only a canned rabbit prompt.
-  it("keeps the sources and the editable Ask a rabbit box on an empty home", async () => {
+  // Codex r10 P2: Figma H.5 puts "or ask a rabbit to start one" on the card, which opens the editable box.
+  it("keeps the sources and opens the editable Ask a rabbit box from the empty card", async () => {
     installOfficeHome(true, { rows: [] });
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { capabilities: async () => ({ ai: true }) });
     renderApp();
     await screen.findByRole("heading", { name: "No documents yet" });
     expect(within(screen.getByRole("group", { name: "Sources" })).getByRole("button", { name: /This computer/ })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Ask a rabbit" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "or ask a rabbit to start one" }));
+    const input = within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("hides the empty card's rabbit when AI is not allowed", async () => {
+    installOfficeHome(true, { rows: [] });
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { capabilities: async () => ({ ai: false }) });
+    renderApp();
+    await screen.findByRole("heading", { name: "No documents yet" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "or ask a rabbit to start one" })).toBeNull());
   });
 
   // Fault: the slot import runs on every load, or the mark is written before the import succeeds.
@@ -508,6 +521,36 @@ describe("Ask a rabbit (HOME-7)", () => {
     expect(bridge.files.writes).toHaveLength(0);
   });
 
+  // Fault (Codex r10 P1 9): "Redline the Acme MSA" opened a blank document and sent only the prompt.
+  it("drafts on an unsaved copy of the Home file the request names, with track changes on", async () => {
+    const bytes = await docxFromParagraphs(["Acme master services terms"]);
+    const { bridge } = installOfficeHome(true, { rows: [row("Documents/a.docx"), row("Documents/Acme MSA.docx")] }, { "Documents/Acme MSA.docx": bytes });
+    const prompts: string[] = [];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      capabilities: async () => ({ ai: true }),
+      ai: { routes: async () => ({ routes: [], defaultRoute: null }), generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{\"kind\":\"docx\",\"edits\":[]}" }; } },
+    });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Redline the Acme MSA" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await findSurface();
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Redline the Acme MSA") && prompt.includes("Acme master services terms"))).toBe(true));
+    expect((await screen.findAllByText(/Copy of Acme MSA/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("Track changes on")).toBeTruthy();
+    expect(bridge.files.writes).toHaveLength(0);
+  });
+
+  it("picks the named Home file or template for a rabbit request", async () => {
+    const { rabbitSource } = await import("../../../../home/apps/_shared/office-ui/home/home-model");
+    const templates = [{ id: "memo", label: "Memo" }, { id: "blank", label: "Blank document" }];
+    const acme = row("Documents/Acme MSA.docx");
+    const acmeOld = row("Archive/acme-msa.docx");
+    expect(rabbitSource("Redline the Acme MSA", [acme, acmeOld], templates)).toEqual({ kind: "file", item: acme });
+    expect(rabbitSource("Turn last week's notes into a memo", [acme], templates)).toEqual({ kind: "template", id: "memo" });
+    expect(rabbitSource("Update my memory notes", [acme], templates)).toBeNull();
+  });
+
   // Fault (Codex P1): an open that wins the race against the rabbit's create gets the rabbit's prompt.
   it("never runs the rabbit's prompt against a document that replaced its new one", async () => {
     const bytes = await docxFromParagraphs(["Signed contract"]);
@@ -524,11 +567,12 @@ describe("Ask a rabbit (HOME-7)", () => {
     });
     renderApp();
     const box = await screen.findByRole("region", { name: "Ask a rabbit" });
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff memo" } });
+    // A request naming no Home file or template starts blank (a "memo" request would start from the Memo template).
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff note" } });
     fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
     await findSurface();
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(false);
+    expect(prompts.some((prompt) => prompt.includes("Draft a kickoff note"))).toBe(false);
   });
 
   // Fault: without AI access the box still offers a run that cannot work.

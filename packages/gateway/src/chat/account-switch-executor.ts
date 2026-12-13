@@ -19,6 +19,8 @@ import type { ChatProviderCatalogService } from "./provider-catalog.js";
 import type { ChatOwner } from "./records.js";
 import { driversForPoolHarness, poolHarnessForDriver, type ChatRunAccountProof } from "./run-account-proof.js";
 import type { CanonicalTurnProvenance } from "./turn-admission.js";
+import { planClaudeProfileSwitch } from "./account-switch-claude-profile.js";
+import type { ClaudeProfileConsumer } from "./claude-profile-launch.js";
 
 export interface ChatAccountSwitchExecutorDeps {
   db: Kysely<ChatDatabase>;
@@ -29,6 +31,8 @@ export interface ChatAccountSwitchExecutorDeps {
   accounts: ChatRunAccountProof;
   /** This gateway's slot: a continuation runs on the same computer as its source. */
   runtimeSlot: string;
+  /** Per-account Claude profiles (ENG-771); absent keeps today's refusal for a Claude -> Claude switch. */
+  claudeProfiles?: ClaudeProfileConsumer | null;
 }
 
 /** Idempotency keys derived from the switch event: one fork and one turn per event, on every retry. */
@@ -69,6 +73,10 @@ export function createChatAccountSwitchExecutor(deps: ChatAccountSwitchExecutorD
     if (source.runtimeSlot !== deps.runtimeSlot) return refuse("computer_mismatch");
     if (poolHarnessForDriver(source.driverKind) !== request.fromHarness) return refuse("harness_mismatch");
     if (request.accountRef === source.accountRef) return refuse("same_account");
+    if (deps.claudeProfiles && request.fromHarness === "claude" && request.targetHarness === "claude") {
+      const profile = await planClaudeProfileSwitch(deps.claudeProfiles, request, source, await deps.catalog.getCatalog(principal));
+      return profile.ok ? { ok: true, source, selection: profile.selection } : profile;
+    }
     if (request.accountKind === "team_seat") return refuse("team_seat_unverifiable");
     const accounts = await deps.accounts.read();
     if (accounts.kindOf(request.accountRef) !== request.accountKind) return refuse("account_kind_mismatch");

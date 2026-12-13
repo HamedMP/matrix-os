@@ -2,6 +2,9 @@
 
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
+import { MATRIX_STORE_BUILTIN_PATH, storeListingFromPath } from "@matrix-os/ui/store";
+import { studioHost } from "@matrix-os/ui/studio";
 import { appKeys } from "@/api/apps";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -9,6 +12,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import type { ShellSnapshotScope } from "@/lib/shell-snapshot-cache";
 import { useDesktopBootstrap } from "@/components/desktop/useDesktopBootstrap";
 import { useDesktopChatStartup } from "@/components/desktop/useDesktopChatStartup";
+import { useWebStoreEnabled, useWebStoreLink } from "@/components/store/use-web-store-launcher";
 import { openWebStudioApp, useWebStudioApps } from "./use-web-studio-apps";
 
 export interface WebStudioStartupProps {
@@ -21,6 +25,15 @@ export interface WebStudioStartupProps {
 interface WebStudioStartupTargets {
   openSettings: (section?: "integrations") => void;
   open: (name: string, path: string) => void;
+}
+
+function openStoreListing(path: string): void {
+  const listing = storeListingFromPath(path);
+  if (!listing) return;
+  studioHost.host.openTab(
+    { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: MATRIX_STORE_BUILTIN_PATH, params: { listing } },
+    { title: "Matrix Store" },
+  );
 }
 
 /**
@@ -36,6 +49,8 @@ export function useWebStudioStartup({ launchAppPath, sharedTerminalScopeId, cach
   const focusWindow = useCallback((id: string) => useWindowManager.getState().restoreAndFocusWindow(id), []);
   const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, sessionId ?? null, getGatewayUrl()]);
   const { loadModules, settled, navigationChangedRef } = useDesktopBootstrap({ cacheScope, entryKey, openWindow });
+  const storeEnabled = useWebStoreEnabled();
+  useWebStoreLink(settled && storeEnabled, openStoreListing);
   // Desktop's watcher is unmounted while Studio is on screen: newly built apps still appear and refresh search.
   const queryClient = useQueryClient();
   useFileWatcher((path: string, event: string) => {

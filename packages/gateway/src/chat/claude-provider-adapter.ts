@@ -30,6 +30,10 @@ import {
 } from "./claude-chat-launch.js";
 import type { MatrixMcpCapabilityIssuer } from "./matrix-mcp-launch.js";
 import {
+  CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused, SHARED_CLAUDE_INSTANCES, applyClaudeProfileEnvironment,
+  claudeProfileHostEnvironment, confirmBeforeClaudeSpawn, sameClaudeProfile, type ClaudeProfileConsumer, type ClaudeProfileLaunch,
+} from "./claude-profile-launch.js";
+import {
   buildKernelCredentialLaunch,
   type KernelCredentialLaunch,
 } from "../kernel-credentials.js";
@@ -124,6 +128,8 @@ export function createClaudeChatProviderAdapter(options: {
   gmailChatRoutes?: Pick<ChatRunRouteRegistry, "register">;
   /** Saved-Gmail continuation checks; required wherever Gmail chat routes are installed. */
   gmailChatContinuation?: ClaudeGmailContinuation;
+  /** Per-account Claude profiles (ENG-771). Absent or null keeps every launch on today's path. */
+  claudeProfiles?: ClaudeProfileConsumer | null;
 }): ClaudeChatProviderAdapter {
   async function resolveCredentialLaunch(input: Pick<CanonicalProviderRunInput, "runId" | "selection">): Promise<KernelCredentialLaunch> {
     if (options.resolveCredentialLaunch) return options.resolveCredentialLaunch({ runId: input.runId, instanceId: input.selection.instanceId });
@@ -149,7 +155,20 @@ export function createClaudeChatProviderAdapter(options: {
     blockIds = { text: 0, reasoning: 0 },
     approvalReady = true,
   ): AsyncGenerator<CanonicalProviderRunEvent> {
-    const input = parseCanonicalProviderRunInput(inputValue);
+    const parsedInput = parseCanonicalProviderRunInput(inputValue);
+    let profile: ClaudeProfileLaunch | null;
+    try {
+      profile = await options.claudeProfiles?.admitLaunch({ owner: parsedInput.owner, chatId: parsedInput.chatId, runId: parsedInput.runId,
+        instanceId: parsedInput.selection.instanceId }) ?? null;
+    } catch (error: unknown) {
+      if (!(error instanceof ClaudeProfileLaunchRefused)) throw error;
+      yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE);
+      return;
+    }
+    // A native session belongs to one instance and generation: any other one starts a fresh session.
+    const ownSession = !resumeState || sameClaudeProfile(resumeState.profile, profile?.identity);
+    if (!ownSession) resumeState = undefined;
+    const input = ownSession ? parsedInput : { ...parsedInput, resumeState: undefined };
     const processController = new AbortController();
     let browserRun: NativeSharedBrowserRun | undefined;
     let browserCleanupUnconfirmed = false;
@@ -208,7 +227,8 @@ export function createClaudeChatProviderAdapter(options: {
       });
       if (browserRun) configureClaudeSharedBrowser(launch, browserRun);
       finishClaudeChatLaunch(launch, resumeState?.canonicalHistoryRequired ? undefined : resumeState?.sessionId);
-      credentialLaunch = await resolveCredentialLaunch(input);
+      // A profile launch never reads the shared login or an ambient credential.
+      credentialLaunch = profile ? { env: claudeProfileHostEnvironment() } : await resolveCredentialLaunch(input);
       if (approvalClient) {
         try {
           const registered = await approvalClient.registerRun(input.runId);
@@ -235,6 +255,7 @@ export function createClaudeChatProviderAdapter(options: {
       // machine bearer. The wrapper requires the scoped bearer for this launch.
       runEnv.MATRIX_AGENT_INTEGRATIONS_TOKEN = capability.token;
     }
+    if (profile) applyClaudeProfileEnvironment(runEnv, profile.environment);
 
     const queue = createCanonicalCliEventQueue<CanonicalProviderRunEvent>();
     let stderrEvidence = "";
@@ -356,7 +377,8 @@ export function createClaudeChatProviderAdapter(options: {
         // a turn that will replace the child runs the probed executable.
         const source = await resolveNativeSource(protocol.command);
         return options.nativeSessions.retainedVersion({ input, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
-          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint) }) ?? protocol.version;
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint), ...(profile ? { profile: profile.identity } : {}) })
+          ?? protocol.version;
       } catch (error: unknown) { if (error instanceof ClaudeNativeProbeCleanupError) input.onCleanupUnconfirmed?.(); throw error; }
     };
     if (await gmail.admitContinuation(runEnv, resumeState, continuationVersion) === "denied") {
@@ -608,7 +630,7 @@ export function createClaudeChatProviderAdapter(options: {
       flushPendingDelta();
       const state = ClaudeChatStateSchema.parse({
         sessionId, ...(currentModel ? { model: currentModel } : {}),
-        ...(canonicalHistoryRequired ? { canonicalHistoryRequired } : {}),
+        ...(canonicalHistoryRequired ? { canonicalHistoryRequired } : {}), ...(profile ? { profile: profile.identity } : {}),
       });
       emittedState = state;
       queue.push(CanonicalProviderRunEventSchema.parse({ type: "state.updated", state }));
@@ -751,7 +773,7 @@ export function createClaudeChatProviderAdapter(options: {
         const source = await resolveNativeSource(protocol.command);
         return await options.nativeSessions!.runTurn({ ...transport, command: protocol.command, ...remainingLifetime(),
           input, creationPolicy, sourceFingerprint: source.fingerprint, schedulingAllowed: source.schedulingAllowed,
-          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint),
+          legacySourceFingerprints: source.legacy?.map(candidate => candidate.fingerprint), ...(profile ? { profile: profile.identity } : {}),
           requireProtectedSession: resumeState?.canonicalHistoryRequired,
           onProtectedSession(sessionId) { protectedSessionId = sessionId; observeSessionState(sessionId); },
         });
@@ -761,7 +783,7 @@ export function createClaudeChatProviderAdapter(options: {
         throw transport.signal.aborted ? new CanonicalCliError("aborted") : error;
       }
     } : runCanonicalCli;
-    void runPhase({
+    void (profile ? confirmBeforeClaudeSpawn(profile, runPhase) : runPhase)({
       command: launch.command,
       args: launch.args,
       cwd: launch.cwd,
@@ -973,6 +995,8 @@ export function createClaudeChatProviderAdapter(options: {
     try {
       if (input.context?.projectSetupDraft?.mode === "interview") {
         if (resume) throw new Error("Project setup interview cannot resume a native session");
+        // The interview launches with the shared login only: a pool instance never falls back to it.
+        if (options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.selection.instanceId)) { yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE); return; }
         yield* runClaudeProjectSetupInterview(input, { homePath: options.homePath, spawnFn: options.spawnFn,
           resolveCredentials: () => resolveCredentialLaunch(input) });
         return;
@@ -989,7 +1013,8 @@ export function createClaudeChatProviderAdapter(options: {
     stateSchemaVersion: 1,
     bindNativeScheduledHandler: handler => { options.nativeSessions?.setScheduledHandler(handler); },
     closeNativeSessions: () => options.nativeSessions?.close() ?? Promise.resolve(),
-    prepareNativeRecovery: input => prepareClaudeNativeRecovery({
+    // Protected recovery cannot carry a per-account profile: a pool instance's recovery is refused.
+    prepareNativeRecovery: input => options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.run.instanceId) ? Promise.resolve(null) : prepareClaudeNativeRecovery({
       homePath: options.homePath, resolveCredentialLaunch: options.resolveCredentialLaunch,
       resolveNativeProtocol: options.resolveNativeProtocol ?? resolveClaudeNativeProtocol,
       resolveSessionSource: options.resolveSessionSource ?? resolveClaudeSessionSource,

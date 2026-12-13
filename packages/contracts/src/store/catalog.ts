@@ -23,6 +23,12 @@ export const StoreCatalogQuerySchema = z.strictObject({
 });
 export type StoreCatalogQuery = z.infer<typeof StoreCatalogQuerySchema>;
 
+/** The platform browse endpoint can page at a smaller size. */
+export const StorePlatformCatalogQuerySchema = StoreCatalogQuerySchema.extend({
+  limit: z.string().regex(/^\d{1,2}$/).transform(Number).pipe(z.int().min(1).max(STORE_CATALOG_PAGE_MAX)).optional(),
+});
+export type StorePlatformCatalogQuery = z.infer<typeof StorePlatformCatalogQuerySchema>;
+
 const HOME_SECTION_MAX = 12;
 
 /** One home section either loaded or failed on its own (R-BR / graceful degradation). */

@@ -34,9 +34,10 @@ type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
 export const OFFICE_HOME_UNDO_TTL_MS = 30_000;
 /**
  * A removed row is kept this long as the record of its removal, then deleted
- * by the next write. It is also the reporting window of a dated edit: a save
- * report older than this never creates a row, so a report written before a
- * removal is refused by the tombstone while it exists and by its age after.
+ * by the next write. It is also the reporting window of a dated edit: a
+ * report older than this never creates a row (the owner's dated save never
+ * does), so a report written before a removal is refused by the tombstone
+ * while it exists and by its age after.
  */
 export const OFFICE_HOME_REMOVED_TTL_MS = 15 * 60_000;
 /** Removed rows kept per (owner, app); the oldest removals beyond it are deleted. */
@@ -110,7 +111,13 @@ export interface OfficeHomeTouch {
 
 const OWNER_ACTOR: OfficeActor = { kind: "owner", label: "You" };
 
-export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean }
+export interface OfficeHomePinState { count: number; version: string }
+export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean; pins: OfficeHomePinState }
+
+function pinStateOf(row: { n: string; hash: string } | undefined): OfficeHomePinState {
+  const count = Number(row?.n ?? 0);
+  return { count, version: `${count}:${row?.hash ?? "0"}` };
+}
 
 export class OfficeHomeRepository {
   constructor(private readonly db: OfficeHomeDb, private readonly clock: () => Date = () => new Date()) {}
@@ -146,7 +153,11 @@ export class OfficeHomeRepository {
     }
   }
 
-  /** Recent (newest open first) or Pinned (newest pin first), one keyset page. */
+  /**
+   * Recent (newest open first) or Pinned (newest pin first), one keyset page,
+   * with the pin state of the same instant: one statement reads both, so a
+   * page never carries the version of a pinned list it was not read from.
+   */
   async page(ownerId: string, app: OfficeApp, view: "recent" | "pinned", options: { after?: OfficeHomeKeyset; limit: number; source?: OfficeSource }): Promise<OfficeHomePage> {
     const sortColumn = view === "pinned" ? "pinned_at" : "last_opened_at";
     let query = this.db.selectFrom("office_home_items").selectAll()
@@ -160,12 +171,25 @@ export class OfficeHomeRepository {
         eb.and([eb(sortColumn, "=", after.at), eb("id", "<", after.id)]),
       ]));
     }
-    const rows = await query.orderBy(sortColumn, "desc").orderBy("id", "desc").limit(options.limit + 1).execute();
+    // The pin state is one row, so an empty page still answers it (with null item columns).
+    const joined = await this.db.selectFrom(this.pinsQuery(ownerId, app).as("pins"))
+      .leftJoin(query.orderBy(sortColumn, "desc").orderBy("id", "desc").limit(options.limit + 1).as("item"), (join) => join.onTrue())
+      .selectAll("item").select(["pins.n", "pins.hash"])
+      .orderBy(`item.${sortColumn}`, "desc").orderBy("item.id", "desc").execute();
+    const rows = joined.filter((row) => row.id !== null) as unknown as Row[];
     const hasMore = rows.length > options.limit;
     const records = rows.slice(0, options.limit).map(toRecord);
     const tail = records.at(-1);
     const last = hasMore && tail ? { at: (view === "pinned" ? tail.pinnedAt : tail.lastOpenedAt) as string, id: tail.id } : null;
-    return { records, last, hasMore };
+    return { records, last, hasMore, pins: pinStateOf(joined[0]) };
+  }
+
+  private pinsQuery(ownerId: string, app: OfficeApp) {
+    return this.db.selectFrom("office_home_items").select([
+      sql<string>`count(*)`.as("n"),
+      sql<string>`hashtextextended(coalesce(string_agg(id::text || '@' || extract(epoch from pinned_at)::text, ',' ORDER BY id), ''), 0)::text`.as("hash"),
+    ]).where("owner_id", "=", ownerId).where("app", "=", app)
+      .where("removed_at", "is", null).where("pinned_at", "is not", null);
   }
 
   async countPinned(ownerId: string, app: OfficeApp): Promise<number> {
@@ -180,14 +204,8 @@ export class OfficeHomeRepository {
    * with an open, a save or an anchor, and not with the clock. The same list
    * always has the same version.
    */
-  async pinState(ownerId: string, app: OfficeApp): Promise<{ count: number; version: string }> {
-    const row = await this.db.selectFrom("office_home_items").select([
-      sql<string>`count(*)`.as("n"),
-      sql<string>`hashtextextended(coalesce(string_agg(id::text || '@' || extract(epoch from pinned_at)::text, ',' ORDER BY id), ''), 0)::text`.as("hash"),
-    ]).where("owner_id", "=", ownerId).where("app", "=", app)
-      .where("removed_at", "is", null).where("pinned_at", "is not", null).executeTakeFirst();
-    const count = Number(row?.n ?? 0);
-    return { count, version: `${count}:${row?.hash ?? "0"}` };
+  async pinState(ownerId: string, app: OfficeApp): Promise<OfficeHomePinState> {
+    return pinStateOf(await this.pinsQuery(ownerId, app).executeTakeFirst());
   }
 
   /**
@@ -214,13 +232,15 @@ export class OfficeHomeRepository {
     const afterRemoval = by && input.editedAt
       ? sql<boolean>`(office_home_items.removed_at IS NULL OR office_home_items.removed_at < ${editedAt})`
       : sql<boolean>`true`;
-    // A dated report older than the removal retention may describe a write from before a removal
-    // whose tombstone is already purged: it updates a row that is there and never creates one.
-    const tooOldToCreate = Boolean(by && input.editedAt) && editedAt.getTime() < at.getTime() - OFFICE_HOME_REMOVED_TTL_MS;
+    // A dated report may describe a write from before a removal whose tombstone is already gone
+    // (purged, or evicted at the cap). The owner's dated save is of a file they had open, so it
+    // updates the row that is there and never creates one; neither does any report past the retention.
+    const updateOnly = Boolean(by && input.editedAt)
+      && ((intent === "save" && by?.kind === "owner") || editedAt.getTime() < at.getTime() - OFFICE_HOME_REMOVED_TTL_MS);
     return this.write(budget, async (trx) => {
       // The lock keeps the row checked here in place until the upsert: every insert and delete holds it.
       await lockOwnerApp(trx, input.ownerId, input.app);
-      if (tooOldToCreate) {
+      if (updateOnly) {
         const known = await trx.selectFrom("office_home_items").select("id")
           .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path).executeTakeFirst();
         if (!known) throw new OfficeHomeError("not_found");
@@ -308,18 +328,27 @@ export class OfficeHomeRepository {
    * remove never refreshes the tombstone. Under the owner/app lock, so the
    * removals it deletes (past retention, or beyond `OFFICE_HOME_MAX_REMOVED`)
    * cannot vanish between a touch's check and its write.
+   *
+   * `opId` names the caller's operation and is kept on the removed row, for
+   * as long as the row stays removed. A caller told `unavailable` cannot know
+   * whether its removal committed; asking again with the same `opId` answers
+   * the committed revision (changing nothing) or makes the removal now.
    */
-  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget): Promise<number> {
+  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget, opId?: string): Promise<number> {
     const at = this.clock();
     const row = await this.write(budget, async (trx) => {
+      // The lock also holds a repeat until the first attempt has committed or rolled back.
       await lockOwnerApp(trx, ownerId, app);
       const removed = await trx.updateTable("office_home_items")
-        .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
+        .set({ removed_at: at, removal_op: opId ?? null, revision: sql`revision + 1`, updated_at: at })
         .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
         .where("revision", "=", baseRevision).where("removed_at", "is", null)
         .returning("revision").executeTakeFirst();
       if (removed) await purgeRemoved(trx, ownerId, app, at);
-      return removed;
+      if (removed || !opId) return removed;
+      return trx.selectFrom("office_home_items").select("revision")
+        .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+        .where("removal_op", "=", opId).where("removed_at", "is not", null).executeTakeFirst();
     });
     if (row) return Number(row.revision);
     throw new OfficeHomeError(await missOrConflict(this.db, ownerId, app, id));

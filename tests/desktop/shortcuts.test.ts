@@ -516,7 +516,7 @@ describe("shortcuts that open or focus an app", () => {
     expectShownAndActive(settingsId);
   });
 
-  it.each(["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const)(
+  it.each(["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate", "studio.right-panel"] as const)(
     "%s is announced to the feature that owns it",
     (id) => {
       const seen: unknown[] = [];

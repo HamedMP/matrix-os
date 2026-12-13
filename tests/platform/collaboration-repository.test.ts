@@ -193,6 +193,60 @@ describe("PlatformCollaborationRepository", () => {
       .toBeNull();
   });
 
+  // Spec 2789 §19 Stop sharing: one scope-wide revocation withdraws every entry of the scope, also the
+  // ones an event does not list (organization-grant members, audiences past the per-event cap).
+  it("withdraws every entry of a scope on a scope-wide revocation, listed or not", async () => {
+    const base = {
+      scopeId, runtimeId: "runtime_owner", ownerId: platformCollaborationActors.owner,
+      kind: "chat" as const, organizationId: "org_matrix_team", authorityGeneration: 1,
+    };
+    await repository.applyDirectoryEvent({
+      ...base, eventId: "20000000-0000-4000-8000-000000000301", metadataRevision: 2,
+      audience: "organization", organizationGrantId: "70000000-0000-4000-8000-000000000001",
+      recipients: [
+        { actorId: platformCollaborationActors.recipientWithoutComputer, status: "accepted" },
+        { actorId: platformCollaborationActors.outsider, status: "invited",
+          invitationId: "30000000-0000-4000-8000-000000000301" },
+      ],
+    });
+    expect(await repository.listForActor(platformCollaborationActors.outsider)).toHaveLength(1);
+    expect((await repository.listOrganizationSharesForActorPage("user_platform_org_member", ["org_matrix_team"],
+      { limit: 100 })).items).toHaveLength(1);
+
+    // The Stop event names only the owner (its other recipients were in an earlier chunk or never listed).
+    await repository.applyDirectoryEvent({
+      ...base, eventId: "20000000-0000-4000-8000-000000000302", metadataRevision: 3, authorityGeneration: 2,
+      scopeRevoked: true, recipients: [{ actorId: platformCollaborationActors.owner, status: "revoked" }],
+    });
+    expect(await repository.listForActor(platformCollaborationActors.recipientWithoutComputer)).toEqual([]);
+    expect(await repository.listForActor(platformCollaborationActors.outsider)).toEqual([]);
+    expect((await repository.listOrganizationSharesForActorPage("user_platform_org_member", ["org_matrix_team"],
+      { limit: 100 })).items).toEqual([]);
+    const rows = await fixture.collaborationDb.selectFrom("collaboration_user_index")
+      .select(["actor_id", "status", "invitation_id", "grant_id", "locator_generation"])
+      .where("scope_id", "=", scopeId).execute();
+    expect(rows.map((row) => ({ ...row, locator_generation: Number(row.locator_generation) }))
+      .sort((left, right) => left.actor_id.localeCompare(right.actor_id))).toEqual([
+      { actor_id: platformCollaborationActors.outsider, status: "revoked", invitation_id: null, grant_id: null, locator_generation: 2 },
+      { actor_id: platformCollaborationActors.owner, status: "revoked", invitation_id: null, grant_id: null, locator_generation: 2 },
+      { actor_id: platformCollaborationActors.recipientWithoutComputer, status: "revoked", invitation_id: null, grant_id: null,
+        locator_generation: 2 },
+    ]);
+
+    // A delayed older event cannot reopen the stopped share; a later re-share publishes fresh entries.
+    await repository.applyDirectoryEvent({
+      ...base, eventId: "20000000-0000-4000-8000-000000000303", metadataRevision: 2,
+      recipients: [{ actorId: platformCollaborationActors.recipientWithoutComputer, status: "accepted" }],
+    });
+    expect(await repository.listForActor(platformCollaborationActors.recipientWithoutComputer)).toEqual([]);
+    await repository.applyDirectoryEvent({
+      ...base, eventId: "20000000-0000-4000-8000-000000000304", metadataRevision: 4, authorityGeneration: 3,
+      recipients: [{ actorId: platformCollaborationActors.owner, status: "accepted" }],
+    });
+    expect(await repository.listForActor(platformCollaborationActors.owner)).toMatchObject([{ authorityGeneration: 3 }]);
+    expect(await repository.listForActor(platformCollaborationActors.outsider)).toEqual([]);
+  });
+
   it("keeps a member grant pointer only while the grant is pending for that member", async () => {
     // Adding the column to an index created before grant pointers existed is part of the bootstrap.
     await sql`ALTER TABLE collaboration_user_index DROP COLUMN grant_id`.execute(fixture.collaborationDb);

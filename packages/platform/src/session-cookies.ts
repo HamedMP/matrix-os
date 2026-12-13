@@ -11,6 +11,7 @@ export const SHELL_ROUTE_COOKIE = 'matrix_shell_route';
 export const SHELL_RUNTIME_SLOT_COOKIE = 'matrix_shell_runtime_slot';
 export const CODE_SESSION_EXPIRES_IN_SEC = 12 * 60 * 60;
 export const NATIVE_APP_SESSION_PROXY_HEADER = 'x-matrix-native-app-session';
+export const HUMAN_UNVERIFIED_PROXY_HEADER = 'x-matrix-human-unverified';
 export const PLATFORM_SESSION_PROXY_HEADER = 'x-matrix-platform-session';
 
 const SAFE_CLERK_CLEAR_COOKIE_NAME = /^(?:__session|__client_uat)_[A-Za-z0-9_-]{1,128}$/;

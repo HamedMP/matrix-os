@@ -69,6 +69,8 @@ const flags = {
   browser_agent_runs: sub("studio_v2_ws9", 9),
   // WS-10 office
   studio_v2_office: ws(10, { killEnv: "MATRIX_OFFICE_HOME" }),
+  studio_v2_research: sub("studio_v2_office", 10),
+  studio_v2_research_fixture: sub("studio_v2_research", 10),
   // WS-11 team and org
   studio_v2_team_org: ws(11, { posthogKey: "studio-v2-team-org" }),
   team_invite_links: sub("studio_v2_team_org", 11, { posthogKey: "team-invite-links" }),
@@ -77,6 +79,8 @@ const flags = {
   org_connectors: sub("studio_v2_team_org", 11, { posthogKey: "org-connectors" }),
   task_sources: sub("studio_v2_team_org", 11, { posthogKey: "task-sources" }),
   fde_fleets: sub("studio_v2_team_org", 11, { posthogKey: "fde-fleets" }),
+  // WS-5 standalone org-bound Chat shares under Team (spec 2789 §19 TS-03). Gates new creation only.
+  team_chat_shares: sub("studio_v2_team_org", 5, { posthogKey: "team-chat-shares" }),
   // WS-12 discover
   studio_v2_discover: ws(12),
   discover_voice: sub("studio_v2_discover", 12),

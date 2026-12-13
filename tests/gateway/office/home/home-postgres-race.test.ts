@@ -40,9 +40,42 @@ describe.runIf(Boolean(url))("office home on real Postgres", () => {
   // Fault: two first boots race on CREATE TABLE or record a version twice.
   it("applies each migration once under concurrent boots", async () => {
     const results = await Promise.all([bootstrapOfficeHomeDatabase(a), bootstrapOfficeHomeDatabase(b), bootstrapOfficeHomeDatabase(a)]);
-    expect(results.flatMap((result) => result.applied)).toEqual([1]);
-    expect(await a.selectFrom("office_home_schema_migrations").select("version").execute()).toEqual([{ version: 1 }]);
+    expect(results.flatMap((result) => result.applied)).toEqual([1, 2]);
+    expect(await a.selectFrom("office_home_schema_migrations").select("version").orderBy("version").execute()).toEqual([{ version: 1 }, { version: 2 }]);
   });
+
+  // Fault (Codex r10 P1 1): a removal whose COMMIT lands after its caller gave up could not be reconciled:
+  // asking again answered `not_found`, whether or not the row was removed.
+  it("reconciles a removal that commits after its caller gave up, by its operation id", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    const row = await new OfficeHomeRepository(a).touch({ ownerId: OWNER, app: "docs", path: "docs/late-commit.docx", source: "matrix_home", edited: false });
+    const opId = "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11";
+    const commit = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    const pool = new pg.Pool({ connectionString: url, max: 1, options: `-c search_path=${SCHEMA}` });
+    pool.on("connect", (client) => {
+      const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+      (client as { query: unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] !== "string" || !/^commit$/i.test(args[0])) return query(...args);
+        reached.resolve();
+        return commit.promise.then(() => query(...args));
+      };
+    });
+    const slow = new Kysely<OfficeHomeDatabase>({ dialect: new PostgresDialect({ pool }) });
+    try {
+      const first = new OfficeHomeRepository(slow).remove(OWNER, "docs", row.id, row.revision, undefined, opId);
+      await reached.promise;
+      // The first attempt still holds the owner/app lock: the repeat cannot tell yet, and says so.
+      await expect(new OfficeHomeRepository(b).remove(OWNER, "docs", row.id, row.revision, undefined, opId)).rejects.toMatchObject({ code: "unavailable" });
+      commit.resolve();
+      const revision = await first;
+      expect(await new OfficeHomeRepository(b).remove(OWNER, "docs", row.id, row.revision, undefined, opId)).toBe(revision);
+      expect((await new OfficeHomeRepository(b).restore(OWNER, "docs", row.id, revision)).id).toBe(row.id);
+    } finally {
+      commit.resolve();
+      await slow.destroy();
+    }
+  }, 15_000);
 
   // Fault: two writers at the same base revision both win (lost update).
   it("of two pins on two connections at the same baseRevision exactly one wins", async () => {

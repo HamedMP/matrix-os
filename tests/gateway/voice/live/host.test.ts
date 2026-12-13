@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VoiceServerFrameSchema, type VoiceServerEvent, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
+import { VOICE_SESSION_LIMITS, VoiceServerFrameSchema, type VoiceServerEvent, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { createVoiceSessionHost, type VoiceSocket } from "../../../../packages/gateway/src/voice/live/host.js";
 import { createVoiceSessionRegistry } from "../../../../packages/gateway/src/voice/live/registry.js";
 import { createMockVoiceAdapter } from "../../../../packages/gateway/src/voice/live/adapters/mock.js";
@@ -93,17 +93,40 @@ describe("voice session host", () => {
     expect(JSON.stringify(s.frames)).not.toContain("provider-secret-detail");
   });
 
-  it("drops reply audio, never control frames, when the socket is backed up", async () => {
+  it("drops reply audio while small control frames still fit the socket budget", async () => {
     vi.useFakeTimers();
-    const { s, send } = host();
+    const { h, s, send } = host();
     send(START);
     await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
-    s.setBuffered(3 * 1024 * 1024);
+    s.setBuffered(VOICE_SESSION_LIMITS.maxOutboundQueueBytes - 256);
     send({ type: "text_input", text: "hello" });
     await vi.advanceTimersByTimeAsync(400);
     expect(s.frames.some((frame) => frame.type === "response.audio")).toBe(false);
     expect(s.frames.filter((frame) => frame.type === "backpressure")).toHaveLength(1);
     expect(s.frames.some((frame) => frame.type === "response.segment")).toBe(true);
+    s.setBuffered(0);
+    await vi.advanceTimersByTimeAsync(VOICE_SESSION_LIMITS.heartbeatOfflineMs);
+    expect(h.isEnded()).toBe(false);
+    send({ type: "ping", t: 1 });
+    expect(s.frames.at(-1)).toMatchObject({ type: "pong", t: 1 });
+  });
+
+  it("bounds even pong frames and releases an undrained session for retry", async () => {
+    vi.useFakeTimers();
+    const { h, s, send, onEnded } = host();
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    const sent = s.frames.length;
+    s.setBuffered(VOICE_SESSION_LIMITS.maxOutboundQueueBytes - 1);
+    send({ type: "ping", t: 1 });
+    send({ type: "ping", t: 2 });
+    expect(s.frames).toHaveLength(sent);
+
+    await vi.advanceTimersByTimeAsync(VOICE_SESSION_LIMITS.heartbeatOfflineMs);
+    expect(h.isEnded()).toBe(true);
+    expect(s.frames).toHaveLength(sent);
+    expect(s.closes).toEqual([{ code: 1013, reason: "error" }]);
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith("vs_test", "error");
   });
 
   it("keeps a paused session quiet and refuses 24 kHz input", async () => {

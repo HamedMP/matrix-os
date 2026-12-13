@@ -6,7 +6,7 @@ const databases: TestPlatformDb[] = [];
 const expectedScopes = [
   'academy', 'api-token-revocations', 'billing-google-purchases', 'computer-identities', 'core', 'discovery-public',
   'funded-conservative-fence', 'funded-pricing-review', 'funded-probe-cache',
-  'messaging-v2', 'owned-machines', 'platform-external-actions', 'preview-pairs',
+  'matrix-store', 'messaging-v2', 'owned-machines', 'platform-external-actions', 'preview-pairs',
   'sites', 'sites-social', 'studio-attention', 'studio-rail', 'studio-ui', 'whatsapp',
 ];
 

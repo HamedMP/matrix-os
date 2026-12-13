@@ -1,7 +1,7 @@
 /** Assistant result cards and how a proposal's card follows the journal after review. */
 
 import type { Finding } from "./checks";
-import { type SheetId, type Workbook, isOfficeError } from "./engine";
+import { type SheetCellRef, type SheetId, type Workbook, isOfficeError } from "./engine";
 
 export type AssistantResultStatus = "proposed" | "accepted" | "rejected";
 
@@ -28,6 +28,8 @@ export interface AnswerResult extends ResultBase {
   kind: "answer";
   subject: string;
   text: string;
+  /** The cell asked about (Ask about this), offered as a jump back. */
+  cell?: SheetCellRef;
 }
 
 /** Findings of the integrity checks, and what the run could not look at. */

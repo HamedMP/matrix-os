@@ -8,7 +8,8 @@ export function listingStateLine(listing: StorePublisherListing): { label: strin
   if (!latest) return { label: "Draft", detail: "Not submitted", tone: "pending" };
   const rating = listing.rating.count > 0 ? ` · ★ ${listing.rating.average.toFixed(1)}` : "";
   switch (latest.state) {
-    case "live": return { label: "Live", detail: `v${latest.version} · ${VISIBILITY[listing.visibility]} · ${listing.installCount} install${listing.installCount === 1 ? "" : "s"}${rating}`, tone: "live" };
+    // Only a public listing can be installed by anyone else, so only it is called Live.
+    case "live": return listing.visibility !== "public" ? { label: "Not available yet", detail: `v${latest.version} · ${VISIBILITY[listing.visibility]} · Coming soon`, tone: "pending" } : { label: "Live", detail: `v${latest.version} · ${VISIBILITY[listing.visibility]} · ${listing.installCount} install${listing.installCount === 1 ? "" : "s"}${rating}`, tone: "live" };
     case "checks": return listing.status === "live" ? { label: "New version pending", detail: `v${latest.version} · live users keep the current version until it passes`, tone: "pending" } : { label: "Automatic checks", detail: `v${latest.version} · running`, tone: "pending" };
     case "in_review": return { label: "In review", detail: `v${latest.version} · usually within 1 business day`, tone: "pending" };
     case "rejected": {
@@ -20,4 +21,3 @@ export function listingStateLine(listing: StorePublisherListing): { label: strin
     default: { const exhaustive: never = latest.state; return exhaustive; }
   }
 }
-

@@ -42,8 +42,8 @@ export function SubmittedTimeline({ client, draft, busy, onNewVersion }: { clien
       <ol className="mxst-timeline">
         {steps.map(step => <li key={step.label} data-state={step.state}><strong>{step.label}</strong>{step.detail ? <span className="mxst-muted"> · {step.detail}</span> : null}</li>)}
       </ol>
-      {/* A new version is offered once this one is settled (live or rejected); live users keep it until the next passes. */}
-      {onNewVersion && (live || steps[3]?.state === "failed") ? (
+      {/* A new version is offered once this one is settled (live, rejected, withdrawn or replaced); live users keep it until the next passes. */}
+      {onNewVersion && (live || steps[3]?.state === "failed" || steps[3]?.state === "skipped") ? (
         <div className="mxst-dialog__actions"><Button variant="secondary" size="sm" disabled={busy} onClick={onNewVersion}>Publish a new version</Button></div>
       ) : null}
     </section>

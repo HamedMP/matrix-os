@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { createSourceFile, isFunctionDeclaration, ScriptKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareAppBridgeFetch, readAppBridgeResponse, appBridgeTimeoutMs } from "../../shell/src/components/app-capability-request";
-import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-request";
+import { authorizeBridgeFetchRequest, prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-request";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 
@@ -48,7 +48,7 @@ describe("explicit computer API isolation", () => {
     const handleBridgeFetch = runInNewContext(transpileModule(`${handler!.getText(parsed)}\nhandleBridgeFetch;`, {
       compilerOptions: { target: ScriptTarget.ES2022 },
     }).outputText, {
-      prepareAppBridgeFetch, prepareBridgeFetchRequest, resolveBridgeFetchUrl, readAppBridgeResponse, appBridgeTimeoutMs, isAllowedBridgeFetchUrl,
+      prepareAppBridgeFetch, prepareBridgeFetchRequest, authorizeBridgeFetchRequest, resolveBridgeFetchUrl, readAppBridgeResponse, appBridgeTimeoutMs, isAllowedBridgeFetchUrl,
       getGatewayUrl, fetch: fetcher, AbortSignal, console,
       GATEWAY_URL: "https://matrix.test/vm/stale-computer",
     }) as (app: string, payload: unknown, port: { postMessage: (value: unknown) => void; close: () => void }, signal: AbortSignal) => Promise<void>;
@@ -73,6 +73,20 @@ describe("explicit computer API isolation", () => {
       expect(port.close).toHaveBeenCalledOnce();
     }
     expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // ENG-764 P0-1: the host asks this computer's gateway whether the folder behind a starter's
+    // name is the bundled starter before it reads the owner's inventory from the platform.
+    const gateway = "https://matrix.test/vm/computer-b/~runtime/primary";
+    for (const [starter, expected] of [[true, [`${gateway}/api/app-gallery/subscriptions/provenance`, "https://matrix.test/api/integrations"]], [false, [`${gateway}/api/app-gallery/subscriptions/provenance`]]] as const) {
+      const calls: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => { calls.push(url); return Response.json({ starter }); }));
+      fetcher.mockClear();
+      fetcher.mockImplementation(async (...args: unknown[]) => { calls.push(String(args[0])); return Response.json([]); });
+      const port = { postMessage: vi.fn(), close: vi.fn() };
+      await handleBridgeFetch("subscriptions", { url: "/api/integrations" }, port, new AbortController().signal);
+      expect(calls).toEqual(expected);
+      expect(port.postMessage).toHaveBeenCalledWith(starter ? { ok: true, status: 200, body: [] } : { ok: false, error: "App request unavailable" });
+    }
   });
 
   it.each(["owner", "other-owner", null])("only injects authenticated gateway owner headers for session %s", async (userId) => {

@@ -1,6 +1,8 @@
 import type { ColumnType, Generated } from 'kysely';
 
 type Json<T> = ColumnType<T, string, string>;
+/** A JSONB column with a database default: an insert may leave it out. */
+type JsonWithDefault<T> = ColumnType<T, string | undefined, string>;
 
 export interface StorePublishersTable {
   id: string;
@@ -90,6 +92,11 @@ export interface StoreRatingsTable {
   updated_at: string;
 }
 
+/**
+ * One row per listing, owner and computer. Delivered (artifact served, install not confirmed):
+ * `removed_at = installed_at`. Installed: `removed_at` null. Uninstalled: `removed_at` later than
+ * `installed_at`. See ratings-repository.ts.
+ */
 export interface StoreInstallsTable {
   listing_id: string;
   owner_clerk_id: string;
@@ -103,6 +110,7 @@ export interface StoreInstallEventsTable {
   id: string;
   listing_id: string;
   version_id: string | null;
+  /** StoreInstallSource (contracts); the column's CHECK constraint lists the same six ids. */
   source: 'search' | 'category' | 'made_for_you' | 'link' | 'org' | 'other';
   day: string;
 }
@@ -112,8 +120,16 @@ export interface OrgStoreRequestsTable {
   id: string; org_id: string; requester_clerk_id: string; requester_name: Generated<string>; listing_id: string; reason: Generated<string>;
   scopes: Json<unknown>; status: Generated<'pending' | 'approved' | 'declined' | 'expired'>; decided_by: string | null; revision: Generated<number>;
   created_at: string; decided_at: string | null;
+  /** The live release when the member asked; null on rows from before approvals were bound to a release. */
+  version_id: string | null;
 }
-export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number> }
+/**
+ * `version_id` and `scopes`: the release an admin reviewed and every `service.action` it declared.
+ * `reviewed_version_id`: set, to that release, only by an admin's decision on a request. A row
+ * counts as an approval only while it equals `version_id`; null (a row from before, or one the old
+ * toggle created) is no approval.
+ */
+export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number>; version_id: string | null; scopes: JsonWithDefault<unknown>; reviewed_version_id: Generated<string | null> }
 
 /** Quarantined listings (kill list); `seq` is the published list's sequence when this row last changed. */
 export interface StoreKillListTable { listing_id: string; quarantined: boolean; reason: Generated<string>; seq: string | number; actor: string; updated_at: string }

@@ -137,7 +137,7 @@ function ScreenView({ props, apps }: { props: OnboardingWidgetProps; apps: AppsV
   const screen = state.screen;
   switch (screen.kind) {
     case "tasks": return <TasksScreen state={state} apps={props.apps} appsUnavailable={props.appsUnavailable} userName={props.userName} taskOrder={props.taskOrder} intro={props.intro} buildSuggestion={props.buildSuggestion} actions={actions} />;
-    case "apps": return <AppsScreen apps={props.apps} actions={actions} query={apps.appQuery} onQuery={apps.onAppQuery} connectedBefore={apps.appsConnectedBefore} />;
+    case "apps": return <AppsScreen apps={props.apps} actions={actions} query={apps.appQuery} onQuery={apps.onAppQuery} filter={apps.filter} onFilter={apps.onFilter} connectedBefore={apps.appsConnectedBefore} />;
     case "question": return <QuestionScreen taskId={screen.taskId} actions={actions} />;
     case "connect": return <ConnectScreen taskId={screen.taskId} status={props.appsUnavailable ? "unavailable" : screen.status} apps={props.apps} actions={actions} />;
     case "repo": return <RepoScreen repos={props.repos} actions={actions} />;

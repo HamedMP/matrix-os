@@ -20,6 +20,7 @@ import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrat
 import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
+import { registerOfficeResearchStudio } from "@/components/office/research-registrations"; // WS-10 Research (38.7)
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
@@ -78,6 +79,7 @@ const missionComputer = () => webAgentsSource.rowFor(currentDocumentSlot());
 const missionHuman = createMissionHumanTransport(); // same-origin session, like getShellMatrixClient
 setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman, missionComputer) : null));
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
+registerOfficeResearchStudio(host); // WS-10 Research (38.7)
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 // ws16 growth: WebStudio registers it with this page's gateway client, per signed-in owner (no side-effect import).
 registerTerminalSettings(registerSettingsPage, { // WS-1

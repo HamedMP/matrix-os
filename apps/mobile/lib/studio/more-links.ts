@@ -21,12 +21,10 @@ const HREFS: Record<MoreLinkId, string> = {
   schedules: "/agents/schedules",
   shared: "/(studio)/shared",
   browser: "/browser-runs",
-  academy: "/academy",
   store: "/store",
-  chats: "/(drawer)",
   apps: "/apps",
   files: "/files",
-  terminal: "/terminal",
+  chats: "/(drawer)",
   settings: "/(studio)/(tabs)/more/settings",
 };
 

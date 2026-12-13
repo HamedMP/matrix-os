@@ -106,3 +106,25 @@ export function withPendingPins(items: readonly OfficeHomeItem[], pending: reado
 export function pinnedItems(items: readonly OfficeHomeItem[]): OfficeHomeItem[] {
   return items.filter((item) => item.pinnedAt !== null).sort((a, b) => (b.pinnedAt as string).localeCompare(a.pinnedAt as string));
 }
+
+/** What an Ask a rabbit request starts from (HOME-7): a Home file (drafted on an unsaved copy) or a template. */
+export type RabbitSource = { kind: "file"; item: OfficeHomeItem } | { kind: "template"; id: string };
+
+const words = (value: string) => ` ${value.toLowerCase().replace(/\.[a-z0-9]{2,5}$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+
+/**
+ * The file or template a request names, e.g. "Redline the Acme MSA" and `Acme MSA.docx`: the longest
+ * whole-word file name among `files` (pinned first, then recent; the first wins a tie), else a template
+ * label, else null (a blank start).
+ */
+export function rabbitSource(prompt: string, files: readonly OfficeHomeItem[], templates: readonly { id: string; label: string }[]): RabbitSource | null {
+  const text = words(prompt);
+  let best: OfficeHomeItem | null = null;
+  for (const item of files) {
+    const name = words(item.name);
+    if (name.length > 4 && text.includes(name) && (best === null || name.length > words(best.name).length)) best = item;
+  }
+  if (best !== null) return { kind: "file", item: best };
+  const template = templates.find((entry) => words(entry.label).length > 4 && text.includes(words(entry.label)));
+  return template ? { kind: "template", id: template.id } : null;
+}

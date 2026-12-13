@@ -272,12 +272,12 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
         </div>
         {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
           <>
-            {/* The same editable request (or AI access message) as a populated home, not a canned prompt. */}
-            {askRabbit && <AskRabbitBox {...askRabbit} />}
+            {/* H.5: the card's "or ask a rabbit" opens the same editable request as a populated home. */}
             <EmptyHome
               {...empty}
               secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
               disabled={busy}
+              {...(askRabbit && !askRabbit.unavailable ? { rabbit: <AskRabbitBox {...askRabbit} /> } : {})}
             />
             {sourceChips}
           </>

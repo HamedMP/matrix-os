@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, rm, chmod } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm, chmod, realpath } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod/v4";
 import { resolveWithinHome } from "../path-security.js";
 
@@ -24,6 +25,14 @@ export class ProfilePathRefused extends Error {
   constructor() { super("profile_path_refused"); this.name = "ProfilePathRefused"; }
 }
 
+const resolvedClaudeProfile = Symbol("resolvedClaudeProfile");
+export type ExistingClaudePoolProfile = Readonly<{
+  [resolvedClaudeProfile]: true;
+  directory: string;
+  runtimeHome: string;
+  assertCurrent(): Promise<void>;
+}>;
+
 async function refuseSymlinks(homePath: string, target: string): Promise<void> {
   const segments = target.slice(homePath.length).split("/").filter(Boolean);
   let current = homePath;
@@ -44,6 +53,58 @@ function profilePath(homePath: string, memberId: string): string {
   const target = resolveWithinHome(homePath, `${ACCOUNT_PROFILE_ROOT}/${memberId}`);
   if (!target) throw new ProfilePathRefused();
   return target;
+}
+
+async function assertUnsharedClaudeFiles(directory: string, uid: bigint): Promise<void> {
+  for (const name of [".credentials.json", ".claude.json", ".claude.json.backup"]) {
+    try {
+      const state = await lstat(join(directory, name), { bigint: true });
+      if (!state.isFile() || state.uid !== uid || state.nlink !== 1n || (state.mode & 0o022n) !== 0n) {
+        throw new ProfilePathRefused();
+      }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
+/** Inspect the profile of an already authorized member without creating or changing files. */
+export async function inspectClaudePoolProfile(homePath: string, memberId: string): Promise<ExistingClaudePoolProfile | null> {
+  const runtimeHome = resolve(homePath);
+  const uid = process.getuid?.();
+  if (uid === undefined) throw new ProfilePathRefused();
+  // Validate the member even when its runtime directory has not been provisioned.
+  profilePath(runtimeHome, memberId);
+  try {
+    const home = await realpath(runtimeHome);
+    const directory = profilePath(home, memberId);
+    const poolRoot = dirname(directory);
+    const ancestors = [home, dirname(poolRoot), poolRoot, directory];
+    const ownerUid = BigInt(uid);
+    const readIdentity = async () => {
+      if (await realpath(runtimeHome) !== home) throw new ProfilePathRefused();
+      const identity = [];
+      for (const ancestor of ancestors) {
+        const info = await lstat(ancestor, { bigint: true });
+        const writableByOthers = (info.mode & 0o022n) !== 0n;
+        const privateProfile = ancestor !== directory || (info.mode & 0o777n) === 0o700n;
+        if (!info.isDirectory() || info.uid !== ownerUid || writableByOthers || !privateProfile) throw new ProfilePathRefused();
+        identity.push(`${info.dev}:${info.ino}`);
+      }
+      await assertUnsharedClaudeFiles(directory, ownerUid);
+      return identity.join("/");
+    };
+    const identity = await readIdentity();
+    return Object.freeze({
+      [resolvedClaudeProfile]: true as const, runtimeHome, directory,
+      async assertCurrent() {
+        if (await readIdentity() !== identity) throw new ProfilePathRefused();
+      },
+    });
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /**

@@ -345,6 +345,7 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
               assistantSlot={assistantSlot}
               composeComment={composeComment}
               onComposeHandled={() => setComposeComment(false)}
+              saveAs={() => file.saveAs(state.source === "local" ? "copy" : "save")}
             />
           )
         }

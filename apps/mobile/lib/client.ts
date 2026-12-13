@@ -90,6 +90,7 @@ import {
 import { fetchComputers } from "@/lib/requests/computers";
 import { createSettingsClient, type SettingsClientMembers } from "@/lib/settings-client";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
+import { createTerminalEventsClient, type TerminalEventsSocket, type TerminalEventsState } from "@matrix-os/ui/terminal-agents";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -235,6 +236,8 @@ export interface ComputerClient {
     rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
+    /** Watch owner-scoped terminal facts for the same gateway that supplied the inventory. */
+    watchAgentPresence(baseUrl: string, onState: (state: TerminalEventsState) => void): () => void;
     /** Creates a terminal tab in `inWorkspace`, or the computer's `main` workspace; returns its session id. */
     create(name: string, inWorkspace?: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
@@ -310,6 +313,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
   // One terminal connector per listed computer; cleared when the list changes.
   const connectors = new Map<string, TerminalConnector>();
+  let inventoryRead: Promise<StudioComputer[]> | undefined;
+
+  function list(): Promise<StudioComputer[]> {
+    inventoryRead ??= loadInventory().finally(() => { inventoryRead = undefined; });
+    return inventoryRead;
+  }
 
   /**
    * A screen restored from the launch cache can ask for a computer before this
@@ -327,7 +336,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     return known.get(computerId);
   }
 
-  async function list(): Promise<StudioComputer[]> {
+  async function loadInventory(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
     if (!deps.isHosted(connection.url)) {
@@ -584,6 +593,27 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
       },
       terminals: {
+        watchAgentPresence: (baseUrl, onState) => {
+          let gateway: GatewayClient | undefined;
+          const controller = new AbortController();
+          const events = createTerminalEventsClient({
+            url: async () => {
+              if (controller.signal.aborted) return null;
+              // A restored Studio can show cached computers before the client loads its inventory.
+              const entry = await knownEntry(computerId);
+              if (controller.signal.aborted || entry?.computer.baseUrl !== baseUrl || entry.computer.availability !== "available") return null;
+              gateway = new GatewayClient(baseUrl, entry.token);
+              return gateway.getTerminalEventsUrl(entry.computer, controller.signal);
+            },
+            createSocket: (url) => {
+              if (!gateway) throw new Error(COMPUTER_UNAVAILABLE);
+              return gateway.openTerminalEventsWebSocket(url) as unknown as TerminalEventsSocket;
+            },
+            onState,
+          });
+          events.start();
+          return () => { controller.abort(); events.stop(); };
+        },
         create: async (name, inWorkspace) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);

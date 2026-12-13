@@ -1,10 +1,13 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
-import { StoreHomeSchema, type StoreCatalogPage, type StoreListing } from "../../../packages/contracts/src/store/index.js";
+import { firstPartyListingFromGalleryApp, StoreHomeSchema, type StoreCatalogPage, type StoreListing } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { StoreCatalogCache } from "../../../packages/gateway/src/store/catalog-cache.js";
@@ -31,11 +34,11 @@ function community(id: string, overrides: Partial<StoreListing> = {}): StoreList
 }
 const page = (items: StoreListing[]): StoreCatalogPage => ({ items, nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false });
 
-function build(options: { userId?: string | null; env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; platform?: null } = {}) {
+function build(options: { userId?: string | null; env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; platform?: null; homePath?: string } = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); if (options.userId !== null) setPlatformVerifiedPrincipal(c, options.userId ?? "owner"); await next(); });
   const platform = options.platform === null ? null : createStorePlatformClient({ url: "http://platform.test", fetchImpl: options.fetchImpl ?? (async () => Response.json(page([]))) });
-  registerStoreRoutes(app, { homePath: "/nonexistent", ownerIds: ["owner"], env: options.env ?? ENV, gallery: fakeGallery(["folio"]), platform });
+  registerStoreRoutes(app, { homePath: options.homePath ?? "/nonexistent", ownerIds: ["owner"], env: options.env ?? ENV, gallery: fakeGallery(["folio"]), platform });
   return app;
 }
 
@@ -73,7 +76,11 @@ describe("gateway store catalog: auth and flags", () => {
 
 describe("gateway store catalog: home", () => {
   it("shows the 31 bundled starters as Made by Matrix with local install state, even without a platform", async () => {
-    const res = await build({ platform: null }).request("/api/store/catalog/home");
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-store-catalog-"));
+    await mkdir(join(homePath, "apps/folio"), { recursive: true });
+    await writeFile(join(homePath, "apps/folio/matrix.json"), JSON.stringify({ icon: "gallery-folio", listingTrust: "first_party" }));
+    const res = await build({ platform: null, homePath }).request("/api/store/catalog/home")
+      .finally(() => rm(homePath, { recursive: true, force: true }));
     expect(res.status).toBe(200);
     const home = StoreHomeSchema.parse(await res.json());
     expect(home.sections.madeByMatrix.status).toBe("ok");
@@ -89,6 +96,49 @@ describe("gateway store catalog: home", () => {
     const res = await build({ fetchImpl: async () => Response.json(page([community("c1")])) }).request("/api/store/catalog/home");
     const home = StoreHomeSchema.parse(await res.json());
     expect(home.sections.topApps).toMatchObject({ status: "ok", items: [{ id: "c1", installed: false }] });
+  });
+
+  it("carries the Store's own link for a listing through browse and detail, for community and Made by Matrix apps (Codex P1-14)", async () => {
+    const link = (id: string) => `https://app.matrix-os.com/store/listing/${id}`;
+    const folio = { ...firstPartyListingFromGalleryApp(gallery.apps.find(app => app.id === "folio")!, "2026-12-01T00:00:00.000Z"), installCount: 7, permalink: link("matrix:folio") };
+    const c1 = community("c1", { permalink: link("c1") });
+    let platformUp = true;
+    const app = build({ fetchImpl: async url => {
+      if (!platformUp) return new Response("down", { status: 503 });
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/listings/c1")) return Response.json(c1);
+      if (path.endsWith("/listings/matrix%3Afolio") || path.endsWith("/listings/matrix:folio")) return Response.json(folio);
+      return Response.json(page([c1, folio]));
+    } });
+    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home")).json());
+    if (home.sections.topApps.status !== "ok") throw new Error("unreachable");
+    expect(home.sections.topApps.items.map(item => [item.id, item.permalink])).toEqual([["c1", link("c1")], ["matrix:folio", link("matrix:folio")]]);
+    expect(await (await app.request("/api/store/listings/c1")).json()).toMatchObject({ id: "c1", permalink: link("c1") });
+    expect(await (await app.request("/api/store/listings/matrix:folio")).json()).toMatchObject({ id: "matrix:folio", firstParty: true, installCount: 7, permalink: link("matrix:folio") });
+    // Without the platform a bundled app still opens; it has no link to share, and none is invented.
+    platformUp = false;
+    const offline = await (await app.request("/api/store/listings/matrix:folio")).json() as Record<string, unknown>;
+    expect(offline).toMatchObject({ id: "matrix:folio", firstParty: true, installCount: 0 });
+    expect(offline).not.toHaveProperty("permalink");
+  });
+
+  // Codex r9 P3-1. Outcome: a Made by Matrix app's version history shows when its release came out.
+  // Fault: the merge of the platform's copy into the bundled listing kept counts and the link and
+  // dropped `releasedAt`, so the date was missing even though the platform had sent it.
+  it("shows the platform's release date for a bundled app when it is about the bundled release, and none when it is about another", async () => {
+    const bundled = firstPartyListingFromGalleryApp(gallery.apps.find(app => app.id === "folio")!, "2026-12-01T00:00:00.000Z");
+    let platformCopy: StoreListing = { ...bundled, releasedAt: "2026-12-03T10:00:00.000Z" };
+    const app = build({ fetchImpl: async url => new URL(String(url)).pathname.includes("/listings/") ? Response.json(platformCopy) : Response.json(page([platformCopy])) });
+    expect(await (await app.request("/api/store/listings/matrix:folio")).json()).toMatchObject({ id: "matrix:folio", version: bundled.version, releasedAt: "2026-12-03T10:00:00.000Z" });
+    const home = StoreHomeSchema.parse(await (await app.request("/api/store/catalog/home")).json());
+    if (home.sections.madeByMatrix.status !== "ok" || home.sections.topApps.status !== "ok") throw new Error("unreachable");
+    expect(home.sections.topApps.items.find(item => item.id === "matrix:folio")).toMatchObject({ releasedAt: "2026-12-03T10:00:00.000Z" });
+
+    // The platform's live release is not the one this computer bundles: its date says nothing about ours.
+    platformCopy = { ...bundled, version: "9.9.9", releasedAt: "2027-01-01T00:00:00.000Z" };
+    const other = await (await app.request("/api/store/listings/matrix:folio")).json() as Record<string, unknown>;
+    expect(other).toMatchObject({ id: "matrix:folio", version: bundled.version });
+    expect(other).not.toHaveProperty("releasedAt");
   });
 
   it("a platform outage with nothing cached fails only the community sections; Made by Matrix still renders", async () => {

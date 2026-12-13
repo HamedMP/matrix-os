@@ -641,6 +641,48 @@ describe("Desktop launcher dock button by mode", () => {
     expect(document.apps).toContainEqual(expect.objectContaining({ path: "__chat__", state: "open" }));
   });
 
+  it.each(["desktop", "canvas"] as const)("restores saved %s windows before taking a Store permalink", async (mode) => {
+    const { WebViewHost } = await import("../../shell/src/components/studio/WebViewHost.js");
+    const { useCommandStore } = await import("../../shell/src/stores/commands.js");
+    const { STORE_LINK_COOKIE } = await import("@matrix-os/contracts/store");
+    const bootstrap = deferredResponse();
+    const listingPath = "__matrix-store__:listing:matrix:folio";
+    const savedPath = "__file-browser__";
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/store/flags")) return jsonResponse({ enabled: true });
+      if (url.includes("/api/shell/bootstrap")) return bootstrap.promise;
+      if (url.includes("/api/settings/onboarding-status")) return jsonResponse({ complete: true });
+      return jsonResponse({});
+    }));
+    resetShellMode(mode, true);
+    window.history.replaceState(null, "", "/?store=matrix%3Afolio&from=share");
+    document.cookie = `${STORE_LINK_COOKIE}=matrix%3Afolio; Path=/`;
+    const view = render(<QueryClientProvider client={queryClient}><WebViewHost sessionId={`store-${mode}`} /></QueryClientProvider>);
+    try {
+      await waitFor(() => expect(useCommandStore.getState().commands.has("action:open-matrix-store")).toBe(true));
+      expect(window.location.search).toContain("store=matrix%3Afolio");
+      expect(windowManagerStore.getState().windows.map(window => window.path)).not.toContain(listingPath);
+
+      await act(async () => bootstrap.resolve(await jsonResponse({
+        layout: { windows: [{ path: savedPath, title: "Files", x: 12, y: 30, width: 400, height: 300 }] },
+        apps: [], modules: [],
+      })));
+      await waitFor(() => {
+        const { windows, focusedWindowId } = windowManagerStore.getState();
+        expect(windows).toContainEqual(expect.objectContaining({ path: savedPath }));
+        expect(windows.filter(window => window.path === listingPath)).toHaveLength(1);
+        expect(windows.find(window => window.id === focusedWindowId)?.path).toBe(listingPath);
+      });
+      expect(window.location.search).toBe("?from=share");
+      expect(document.cookie).not.toContain(STORE_LINK_COOKIE);
+    } finally {
+      view.unmount();
+      window.history.replaceState(null, "", "/");
+      document.cookie = `${STORE_LINK_COOKIE}=; Max-Age=0; Path=/`;
+    }
+  });
+
   it("opens the canonical Browser window from its Web Desktop command without external navigation", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);

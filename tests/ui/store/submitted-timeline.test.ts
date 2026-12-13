@@ -4,7 +4,7 @@ import { timelineSteps } from "../../../packages/ui/src/store/submitted-timeline
 
 const draft = { visibility: "public" as const, submission: { listingId: "l", versionId: "v", version: "1.0.0", submittedAt: "2026-12-08T03:00:00.000Z" } };
 const listing = (latest: Partial<NonNullable<StorePublisherListing["latest"]>>): StorePublisherListing => ({
-  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, live: null,
   latest: { versionId: "v", version: "1.0.0", state: "checks", reviewRequired: true, submittedAt: "2026-12-08T03:00:00.000Z", decidedAt: null, checks: [], review: null, ...latest },
 });
 
@@ -30,5 +30,24 @@ describe("Submitted timeline (R-RV-3, no vacuous success)", () => {
   it("a skipped check is not a pass", () => {
     const steps = timelineSteps(draft, listing({ state: "rejected", checks: [{ checkId: "manifest", status: "passed", detail: "" }, { checkId: "size", status: "skipped", detail: "" }] }));
     expect(steps[1]?.state).toBe("failed");
+  });
+
+  it("a newer version submitted elsewhere is never shown as this draft's result (Codex P1)", () => {
+    const passed = [{ checkId: "manifest" as const, status: "passed" as const, detail: "" }];
+    const steps = timelineSteps(draft, listing({ versionId: "other", version: "1.1.0", state: "live", reviewRequired: false, checks: passed }));
+    expect(steps[3]).toMatchObject({ label: "Live", state: "skipped", detail: "Replaced by version 1.1.0, submitted from another computer" });
+    expect(steps.slice(1).every(s => s.state !== "done")).toBe(true);
+  });
+
+  it("a withdrawn version says so instead of waiting forever (Codex P1)", () => {
+    const steps = timelineSteps(draft, listing({ state: "withdrawn" }));
+    expect(steps[3]).toMatchObject({ label: "Live", state: "failed", detail: "Withdrawn" });
+  });
+
+  it.each(["org", "link"] as const)("a version published %s-only is never shown as Live: nobody else can install it yet (Codex P0-4)", visibility => {
+    const passed = [{ checkId: "manifest" as const, status: "passed" as const, detail: "" }];
+    const steps = timelineSteps({ ...draft, visibility }, { ...listing({ state: "live", reviewRequired: false, checks: passed }), visibility, status: "live" });
+    expect(steps[3]).toEqual({ label: "Live", state: "skipped", detail: "Not available yet · sharing with your org or by link is coming soon. Publish a new version as Public to list it." });
+    expect(steps.some(step => step.detail.includes("Live in the Matrix Store"))).toBe(false);
   });
 });

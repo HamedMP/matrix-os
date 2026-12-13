@@ -54,12 +54,22 @@ export function verifyKillList(list: StoreKillList, keyring: StoreKeyring): bool
 /**
  * Accepts a list only when it is signed by a pinned key and its sequence is not older than the one
  * stored, so a forged or replayed list can neither quarantine nor release an app.
+ *
+ * One sequence names one set of listings. A list at the stored sequence is therefore either the
+ * stored list again (`applied`, nothing written) or a different one, which is `rejected`: the
+ * stored list stays, and only a list with a higher sequence replaces it.
  */
 export async function applyKillList(homePath: string, raw: unknown, keyring: StoreKeyring): Promise<"applied" | "stale" | "rejected"> {
   const parsed = StoreKillListSchema.safeParse(raw);
   if (!parsed.success || !verifyKillList(parsed.data, keyring)) return "rejected";
   const current = await readStateFile(homePath);
   if (parsed.data.sequence < current.sequence) return "stale";
+  if (parsed.data.sequence === current.sequence) {
+    const stored = new Set(current.listingIds);
+    const same = stored.size === new Set(parsed.data.listingIds).size && parsed.data.listingIds.every(id => stored.has(id));
+    if (!same) console.warn("[store] kill list names other listings at the stored sequence", parsed.data.sequence);
+    return same ? "applied" : "rejected";
+  }
   const path = killListPath(homePath);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}.tmp`;
@@ -131,7 +141,7 @@ export function createStoreKillListPoller(options: { homePath: string; fetchList
   const tick = async () => {
     try {
       const outcome = await applyKillList(options.homePath, await options.fetchList(), await options.keyring());
-      if (outcome === "rejected") console.warn("[store] kill list rejected (bad shape or signature)");
+      if (outcome === "rejected") console.warn("[store] kill list rejected (bad shape, signature or sequence)");
     } catch (error) {
       console.warn("[store] kill list poll failed", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
     } finally {

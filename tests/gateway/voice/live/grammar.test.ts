@@ -12,6 +12,11 @@ describe("end-of-answer grammar (HR-2)", () => {
     expect(matchEndOfAnswer("that's it for the chores, then there's work").ended).toBe(false);
     expect(matchEndOfAnswer("I work at a design studio").ended).toBe(false);
   });
+
+  it("keeps the answer when punctuation joins it to the closing phrase", () => {
+    expect(matchEndOfAnswer("I live with Sam-that’s it.")).toEqual({ ended: true, answer: "I live with Sam" });
+    expect(matchEndOfAnswer("I  live with Sam, that is all!")).toEqual({ ended: true, answer: "I  live with Sam" });
+  });
 });
 
 describe("confirm grammar (TK-8)", () => {
