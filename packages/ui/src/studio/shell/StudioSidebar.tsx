@@ -190,6 +190,8 @@ export function StudioSidebar(props: StudioSidebarProps) {
           </>}
         />
         {notice}
+        {selectedSpace?.membersStatus === "pending" ? <p role="status">Loading space items</p> : null}
+        {selectedSpace?.membersStatus === "unavailable" ? <p role="status">Space items unavailable</p> : null}
         <SidebarTree rows={scopedRows ?? rows} {...tree} />
       </div>
     </div>
