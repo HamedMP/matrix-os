@@ -25,12 +25,12 @@ describe("Electron Studio view launch gate", () => {
     expect(result.current).toBe("canvas");
   });
 
-  it("refuses an unregistered view id and falls back to Studio without touching the native mode", () => {
+  it("refuses an unregistered view id and keeps Canvas active", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     useStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
     const modeBefore = useNativeDesktopMode.getState().mode;
     useStudioShell.getState().setView("acme-view" as never);
-    expect(useStudioShell.getState()).toMatchObject({ active: true, lastNonStudioView: "desktop" });
+    expect(useStudioShell.getState()).toMatchObject({ active: false, lastNonStudioView: "desktop" });
     expect(useNativeDesktopMode.getState().mode).toBe(modeBefore);
     expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
     warn.mockRestore();

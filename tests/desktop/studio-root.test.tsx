@@ -630,11 +630,11 @@ describe("Electron Studio root", () => {
       return beforeInvoke(channel, payload);
     });
     useConnection.setState({ status: "signed-in", userId: "owner_event_fixture", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 45, api });
-    useStudioShell.setState({ active: true, hydrated: true });
-    useStudioShell.getState().setView("studio");
+    useStudioShell.setState({ active: false, hydrated: true });
     useDesktopStudioGate.setState({ shell: true });
     const view = render(<NativeChatEventsProvider><DesktopViewHost overlayOpen={false} /></NativeChatEventsProvider>);
     try {
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
       await waitFor(() => { expect(navigation).toHaveBeenCalledOnce(); expect(openStream).toHaveBeenCalledOnce(); });
       expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
       items = [row];
@@ -668,7 +668,7 @@ describe("Electron Studio root", () => {
       items = [{ ...row, chat: { ...row.chat, id: nextId, title: "Published while in Desktop" } }];
       emit({ cursor: 4, chatId: nextId, revision: 1, eventType: "chat.created" });
       await waitFor(() => expect(badgeReads.mock.calls.length).toBeGreaterThan(lastBadgeRead));
-      await act(async () => { useStudioShell.getState().setView("studio"); });
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
       if (pendingOldRead) {
         expect(navigation).toHaveBeenCalledTimes(3);
         await act(async () => { releaseRead?.(); });
@@ -1681,17 +1681,18 @@ describe("Electron Studio root", () => {
       return restoreInvoke(method, args);
     });
     const get = vi.fn(async () => ({}));
-    useConnection.setState({ api: { get, forRuntime: () => ({ get, forSession: () => ({ get }) }) } as never });
+    useConnection.setState({ status: "signed-in", userId: "owner_scoped_new_fixture", authGeneration: 7, api: { get, forRuntime: () => ({ get, forSession: () => ({ get }) }) } as never });
     useShellSessions.setState({ create: hosted as never });
-    useStudioShell.setState({ active: true, hydrated: true });
+    useStudioShell.setState({ active: false, hydrated: true });
     useDesktopStudioGate.setState({ shell: true });
     const view = render(<DesktopViewHost overlayOpen={false} />);
     try {
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
       fireEvent.click(await sidebarScopes().findByRole("button", { name: "ci", exact: true }));
       act(() => useStudioShell.getState().setView("desktop"));
       expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
-      act(() => useStudioShell.getState().setView("studio"));
-      expect(sidebarScopes().getByRole("button", { name: "All computers", exact: true })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+      expect(sidebarScopes().getByRole("button", { name: "All computers", exact: true })).toHaveAttribute("aria-current", "page");
       await act(async () => { runStudioShortcut("tabs.new"); });
       expect(invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.objectContaining({ machine: "ci" }));
       expect(hosted).toHaveBeenCalledTimes(1);
@@ -2290,16 +2291,17 @@ describe("Studio theme follows Settings → Appearance", () => {
 });
 
 describe("view switching", () => {
-  it("Studio persists to studioShell and never to desktopShell; leaving Studio restores the chosen view", async () => {
+  it("persists the selected ordinary view and saves Studio layout with an inactive legacy hint", async () => {
     vi.useFakeTimers();
     vi.mocked(invoke).mockClear();
-    useStudioShell.getState().setView("studio");
+    useStudioShell.setState({ hydrated: true });
     useStudioShell.getState().setView("canvas");
-    useStudioShell.getState().setView("studio");
+    useStudioShell.getState().setLayout({ paneSplit: 0.6 });
     await vi.advanceTimersByTimeAsync(300);
-    const keys = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "state:set").map(([, payload]) => (payload as { key: string; value: unknown }));
-    expect(keys.filter((k) => k.key === "desktopShell").every((k) => (k.value as { mode: string }).mode !== "studio")).toBe(true);
-    expect(keys.filter((k) => k.key === "studioShell").at(-1)?.value).toMatchObject({ active: true, lastNonStudioView: "canvas" });
+    expect(invoke).toHaveBeenCalledWith("state:set", { key: "desktopShell", value: { mode: "canvas" } });
+    expect(invoke).toHaveBeenCalledWith("state:set", { key: "studioShell", value: expect.objectContaining({
+      active: false, lastNonStudioView: "canvas", layout: expect.objectContaining({ paneSplit: 0.6 }),
+    }) });
     expect(useNativeDesktopMode.getState().mode).toBe("canvas");
   });
 });

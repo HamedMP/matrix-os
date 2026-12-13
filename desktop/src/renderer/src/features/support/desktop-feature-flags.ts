@@ -10,6 +10,8 @@ import { subscribePostHogFlag, type FeatureFlagListener, type FeatureFlagSource,
 export const MAX_PENDING_FLAG_LISTENERS = 96;
 
 let activeClient: PostHogFlagClient | null = null;
+let clientRevision = 0;
+export const desktopFeatureFlagClientRevision = () => clientRevision;
 const clientChangeListeners = new Set<() => void>();
 const MAX_CLIENT_CHANGE_LISTENERS = 16;
 
@@ -33,6 +35,7 @@ const subscriptions = new Set<Subscription>();
 export function markDesktopFeatureFlagsReady(client: PostHogFlagClient | null = posthog): void {
   if (activeClient === client) return;
   activeClient = client;
+  clientRevision += 1;
   for (const listener of [...clientChangeListeners]) listener();
   for (const subscription of subscriptions) {
     subscription.stop();

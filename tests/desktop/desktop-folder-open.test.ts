@@ -16,7 +16,7 @@ afterEach(() => vi.resetAllMocks());
 
 const folderLink = (path: string): OpenFolderDeepLink => ({ kind: "open", computerId: "local", path });
 
-it("opens the latest verified local folder through the registered Studio surface", async () => {
+it("opens the latest verified local folder without switching the workspace view", async () => {
   const openTab = vi.fn();
   const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
   let releaseOld!: (result: { path: string }) => void;
@@ -35,7 +35,7 @@ it("opens the latest verified local folder through the registered Studio surface
     releaseOld({ path: "old" });
     await Promise.resolve();
     expect(openTab).toHaveBeenCalledExactlyOnceWith({ kind: "builtin", computerId: "local", path: "__folder__", params: { path: "work/new" } }, { title: "new" });
-    expect(setView).toHaveBeenCalledExactlyOnceWith("studio");
+    expect(setView).not.toHaveBeenCalled();
     expect(activate).toHaveBeenCalledExactlyOnceWith("folder-tab");
   } finally {
     dispose();
