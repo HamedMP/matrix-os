@@ -202,6 +202,8 @@ describe("Area 1 Web Studio runtime and Editor", () => {
     expect(screen.getByTestId("web-studio")).toBe(root);
     expect(studio.getByRole("tab", { name: /Chat/ }).id).toBe(`st-tab-${id}`);
     expect(studio.queryByRole("option", { name: /^Build laptop,/ })).toBeNull();
+    expect(studio.queryByRole("treeitem", { name: /^Chat,/ })).toBeNull();
+    expect(tab.closest('[title="Chat · Build laptop"]')).toBeNull();
     expect(studio.queryByText("Build laptop")).toBeNull();
     expect(studio.queryByLabelText("Computers: Build laptop offline")).toBeNull();
     expect(studio.getByLabelText("Computers: No computers")).toBeTruthy();

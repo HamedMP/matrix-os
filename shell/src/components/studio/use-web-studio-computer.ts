@@ -2,17 +2,11 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useComputerBinding, type ComputerBindingState } from "@matrix-os/ui/computers";
 import { fleetHealth } from "@matrix-os/ui/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { readWebComputerInventory } from "@/lib/web-computer-inventory";
-import { useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
+import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
 import { webCurrentComputer, webTabViews } from "./web-studio-model";
-
-function currentHostedComputer(state: ComputerBindingState) {
-  if (state.status !== "bound" || state.binding.kind !== "hosted" || state.binding.signal.aborted) return null;
-  return state.binding;
-}
 
 async function readComputerLabel(gatewayUrl: string, signal: AbortSignal) {
   const inventory = await readWebComputerInventory(signal);
@@ -35,13 +29,12 @@ interface WebStudioComputerOptions {
 
 export function useWebStudioComputer({ windows, connected, selection, activeId }: WebStudioComputerOptions) {
   const requiresBinding = useWebTerminalBindingRequired();
-  const binding = currentHostedComputer(useComputerBinding());
-  const gatewayUrl = binding && "gatewayUrl" in binding && typeof binding.gatewayUrl === "string" ? binding.gatewayUrl : null;
+  const binding = useWebTerminalBinding();
   const { data: label } = useQuery({
     queryKey: ["web-studio-computer-label", binding?.generation],
-    enabled: gatewayUrl !== null,
-    queryFn: ({ signal }) => binding && gatewayUrl
-      ? readComputerLabel(gatewayUrl, AbortSignal.any([binding.signal, signal]))
+    enabled: binding !== null,
+    queryFn: ({ signal }) => binding
+      ? readComputerLabel(binding.gatewayUrl, AbortSignal.any([binding.signal, signal]))
       : null,
   });
   const computerId = binding?.computerId ?? (requiresBinding ? null : "local");
