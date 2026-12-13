@@ -4,6 +4,7 @@ import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./t
 import { agentOrchestrationToolDefinitions } from "./tools/agent-orchestration.js";
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
 import { documentToolDefinitions, type DocumentKernelTools } from "./tools/documents.js";
+import { projectTaskKernelContext, projectTaskToolDefinitions, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
 import { z } from "zod/v4";
 import { readFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -76,20 +77,21 @@ export interface OsViewAgentTools {
 type IpcToolsArgs = [
   db: MatrixDB, homePath?: string, osViewTools?: OsViewAgentTools,
   ownerAudioTranscriber?: OwnerAudioTranscriber, terminalTools?: TerminalAgentKernelTools,
-  documentTools?: DocumentKernelTools, memoryPort?: KernelMemoryPort,
+  documentTools?: DocumentKernelTools, memoryPort?: KernelMemoryPort, projectTasks?: ProjectTaskKernelBinding,
 ];
 
 export async function createIpcServer(...args: [...IpcToolsArgs, disabled?: readonly McpBuiltinId[]]) {
   const { createSdkMcpServer } = await import("@anthropic-ai/claude-agent-sdk");
-  const [db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort, disabled = []] = args;
-  const tools = await buildIpcTools(db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort);
+  const [db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort, projectTasks, disabled = []] = args;
+  const tools = await buildIpcTools(db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort, projectTasks);
   return createSdkMcpServer({
     name: "matrix-os-ipc",
     tools: tools.filter(tool => !disabled.includes(ipcBuiltinGroup(tool.name))),
   });
 }
 
-export async function buildIpcTools(...[db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort]: IpcToolsArgs) {
+export async function buildIpcTools(...[db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort, projectTasks]: IpcToolsArgs) {
+  const projectTaskContext = projectTasks ? projectTaskKernelContext(projectTasks) : undefined;
   const { tool } = await import("@anthropic-ai/claude-agent-sdk");
   const transcribeOwnerAudio = homePath && ownerAudioTranscriber
     ? createTranscribeAudioToolHandler({ homePath, transcriber: ownerAudioTranscriber })
@@ -105,6 +107,9 @@ export async function buildIpcTools(...[db, homePath, osViewTools, ownerAudioTra
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       ...(documentTools ? (await documentToolDefinitions(documentTools)).map(definition => tool(
+        definition.name, definition.description, definition.schema.shape, definition.handler,
+      )) : []),
+      ...(projectTaskContext ? projectTaskToolDefinitions(projectTaskContext).map(definition => tool(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       tool(

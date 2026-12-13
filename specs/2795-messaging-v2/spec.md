@@ -241,7 +241,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 - **R-X2 One writer per state.** Route settings, bindings, grants, caps, preferences and connections are revision-checked (`WHERE revision = :base`).
 - **R-X3 Exactly-once approvals.** Slack buttons, WhatsApp and Telegram buttons, approval pages and Studio all decide through one writer per approval kind:
   - Chat approvals: the canonical service `submitApproval` (`gateway/src/chat/routes.ts:246`, route at `:891`).
-  - Coding-agent approvals: WS-4 `agents.approvals.decide`, echoing `actionDigest`, `sessionGeneration`, `baseRevision` and `clientRequestId` (spec 2782 APR-2).
+  - Coding-agent approvals: WS-4 `agents.approvals.decide` (the `ApprovalDecisionPort`, spec 2782 APR-8) with `revision`, `decision`, `actionDigest`, `sessionGeneration` and `clientRequestId`.
 
   The first decision wins, and the others show "Already decided in <surface>".
 
@@ -333,9 +333,10 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 
 - `request_text` now means the mention text only.
 - One idempotent scrub job (`slack/storage-scrub.ts`) runs at startup, in bounded batches of 100:
-  - truncates inbox rows at the fixed marker `\n\nSlack thread (untrusted source material`;
-  - rewrites `company_brain_documents` rows of kind `slack_thread` at `\nBounded thread context:`, through the normal revisioned write;
-  - truncates canonical Chat user messages in Slack-bound Chats at the same marker.
+  - reconstructs the original Slack mention from the stored event envelope using the producer's existing normalization and cap. Replace the derived request text while retaining a one-way digest of its original enqueue identity for reconciliation. Coordinate with the inbox claim so a resumed worker can reconcile an already accepted exact turn or enqueue the clean mention once. The existing owner, chat, actor and request ID fence still applies;
+  - rewrites each attributable `company_brain_documents` row of kind `slack_thread` with the authorized Matrix-addressed mention recovered by its source identity, through the normal revisioned write. Leave ambiguous rows out of search until repaired;
+  - rewrites the exact canonical user turn identified by the inbox request and accepted-turn identity with the recovered mention. Leave rows whose original mention or turn cannot be established out of normal reads and report them for repair. Do not infer the original text from a heading that the author could have typed.
+- Regressions cover a legacy request with Brain excerpts and no fetched thread, a literal generated heading inside the author's mention, and a restart after canonical enqueue but before inbox acknowledgment. Verify the owner text remains, retrieved context is gone, and the same request settles once.
 - It records `slack_storage_scrub_version` in owner state.
 
 ## Contracts
@@ -378,7 +379,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 - `POST /webhooks/slack/interactions`
 - `POST /webhooks/telegram/:pathSecret`
 - Home to platform: `POST /internal/slack/progress`, `POST /internal/slack/spend`, `POST /internal/messaging/notify`
-- Platform to home (gateway): `POST /api/messaging/rabbit/inbound-media`, `POST /api/messaging/rabbit/speak`, and decisions on `POST /api/chats/:chatId/runs/:runId/approvals/:approvalId` through `whatsapp/agent-client.ts` (R-W7). After a conflict, an authenticated GET on the same path reads the recorded outcome for that owner's exact approval.
+- Platform to home (gateway): `POST /api/messaging/rabbit/inbound-media`, `POST /api/messaging/rabbit/speak`, and decisions on the existing `POST /api/chats/:chatId/runs/:runId/approvals/:approvalId` through `whatsapp/agent-client.ts` (R-W7)
 
 **SDK** (`@matrix-os/client`, namespace module `packages/client/src/namespaces/messaging.ts`):
 

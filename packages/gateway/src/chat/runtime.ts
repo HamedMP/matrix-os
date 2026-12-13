@@ -1,5 +1,6 @@
 import { createChatMemoryContextSource } from "../memory/context-builder.js";
 import { createReplyResolver } from "./reply-reference.js";
+import { createBotSelectedChatReader } from "./bot-selected-chat.js";
 import { CanonicalChatOrchestrator } from "./orchestrator.js";
 import { ChatAgentStore } from "./agent-store.js";
 import { ChatAgentContext, ChatAgentContextError } from "./agent-context.js";
@@ -42,6 +43,7 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   if (!options.agents) await agents.bootstrap();
   const memory = createChatMemoryContextSource(options.repository.kysely as never);
   const context = new ChatAgentContext({
+    selectedChats: createBotSelectedChatReader(options.repository),
     repository: options.repository, agents, recipes, enabled: options.enabled ?? (() => true),
     admitJevWorkflow: options.admitJevWorkflow,
     drives: options.drives,

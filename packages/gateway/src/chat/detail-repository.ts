@@ -67,6 +67,7 @@ export class ChatDetailRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    turnLimit?: number;
   }): Promise<ChatDetailPage | null> {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     const parsedChatId = CanonicalChatIdSchema.parse(chatId);
@@ -85,9 +86,20 @@ export class ChatDetailRepository {
       .orderBy("seq", "desc")
       .limit(limit + 1)
       .execute();
-    const hasOlder = messageRows.length > limit;
-    const selectedMessageRows = messageRows.slice(0, limit).reverse();
-    const turnIds = [...new Set(selectedMessageRows.flatMap((row) => row.turn_id ? [row.turn_id] : []))];
+    // Stop at the public turn budget before including a message that would
+    // lose its turn metadata. Keep the older messages reachable by the cursor.
+    const selectedMessageRows = [];
+    const selectedTurnIds = new Set<string>();
+    for (const row of messageRows.slice(0, limit)) {
+      if (row.turn_id && !selectedTurnIds.has(row.turn_id)) {
+        if (input.turnLimit !== undefined && selectedTurnIds.size >= input.turnLimit) break;
+        selectedTurnIds.add(row.turn_id);
+      }
+      selectedMessageRows.push(row);
+    }
+    const hasOlder = messageRows.length > selectedMessageRows.length;
+    selectedMessageRows.reverse();
+    const turnIds = [...selectedTurnIds];
     const turnRows = turnIds.length === 0 ? [] : await this.kysely.selectFrom("chat_turns").selectAll()
       .where("chat_id", "=", parsedChatId)
       .where("id", "in", turnIds)
@@ -184,7 +196,7 @@ export class ChatDetailRepository {
       .orderBy("position")
       .limit(20)
       .execute();
-    const storedActivities = toActivities(boundedActivityRows);
+    const storedActivities = toActivities(boundedActivityRows, record);
     const activities = storedActivities.some(isBotSetupActivity) && !await privateBotSourceChat(this.kysely, owner, parsedChatId)
       ? storedActivities.filter(activity => !isBotSetupActivity(activity)) : storedActivities;
     return {

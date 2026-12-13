@@ -11,12 +11,14 @@ export function ResponseMessage({
   showMetadata,
   streaming,
   animateOnMount,
+  bubble,
 }: {
   message: ConversationMessagePresentation;
   callbacks: ConversationPresentationCallbacks;
   showMetadata: boolean;
   streaming: boolean;
   animateOnMount: boolean;
+  bubble?: boolean;
 }) {
   const previousMessageId = useRef(message.id);
   const previousStreaming = useRef(streaming);
@@ -90,7 +92,7 @@ export function ResponseMessage({
               loadImage={callbacks.loadImage}
             />
           ) : null}
-          {callbacks.renderPlanReply?.(message, body) ?? <Bubble variant="ghost">
+          {callbacks.renderPlanReply?.(message, body) ?? <Bubble variant={bubble ? "outline" : "ghost"}>
             <BubbleContent className="w-full max-w-full overflow-visible">{body}</BubbleContent>
           </Bubble>}
           {streaming ? null : callbacks.renderMessageMeta?.(message)}

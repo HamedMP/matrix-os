@@ -104,7 +104,10 @@ export function createSlackInteractionRoutes(options: SlackAppRouteOptions & { d
     let edited = false;
     let outcome: "applied" | "already_decided" | "failed" | "denied";
     try {
-      const live = await authorizeSlackDestination(options, key, prompt.owner_id);
+      const receipt = await options.repository.getReplyDestination(key);
+      const live = receipt?.runtimeId ? await authorizeSlackDestination(options, key, {
+        ownerId: prompt.owner_id, runtimeId: receipt.runtimeId,
+      }) : null;
       const installed = live?.installed ?? await options.repository.getInstallation(key.appId, key.teamId);
       if (installed?.state === "active") token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
       if (!live || live.destination.slackUserId !== prompt.requester_slack_user) outcome = "denied";

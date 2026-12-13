@@ -408,3 +408,65 @@ it("keeps Slack review-policy proposals unavailable on a runtime without the pol
   expect(screen.queryByText(slackReviewPolicy)).toBeNull();
   expect(f.update).not.toHaveBeenCalled();
 });
+
+it("lets the owner choose an approved Slack route from the saved Agent's connection action", async () => {
+  const f = connectionFixture({ resource: { kind: "integration", service: "slack" } });
+  const agent = { ...saved, recipeRef: { recipeId: "custom", version: "1" } };
+  f.list.mockResolvedValue({ enabled: true, agents: [agent] });
+  const catalog = await f.recipeCatalog();
+  f.recipeCatalog.mockResolvedValue({ ...catalog, services: [{ id: "slack", name: "Slack" }] });
+  f.integrations.mockResolvedValue([{ service: "slack", account_label: "QA", account_email: null, status: "active" }]);
+  const candidate = { id: `source_${"a".repeat(48)}`, kind: "slack_channel" as const, routeKind: "summary" as const, label: "#approved · Summarize new messages" };
+  const savedGrant = { ...candidate, id: `rgr_${"a".repeat(32)}`, revision: 1 };
+  const resourceGrants = {
+    list: vi.fn().mockResolvedValueOnce({ candidates: [candidate], grants: [] }).mockResolvedValue({ candidates: [], grants: [savedGrant] }),
+    grant: vi.fn().mockResolvedValue({ grant: savedGrant }),
+    revoke: vi.fn(),
+  };
+  const client = { ...f.props.client, bots: { ...f.props.client.bots!, resourceGrants,
+    authority: vi.fn(async () => ({ grants: [], connections: [], memory: { items: [] }, routines: [], pendingInteractions: [] })),
+    interactions: vi.fn(async () => []), tasks: vi.fn(async () => []), recipes: vi.fn(async () => []),
+  } } satisfies ChatAgentClient;
+  render(<ChatAgentsWorkspace><ChatAgentsContent client={client} scopeKey="dev" hostedChrome>
+    <BotChatPanel {...f.props} client={client}><BotRunMessageBody runIds={[f.runId]} /></BotChatPanel>
+  </ChatAgentsContent></ChatAgentsWorkspace>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Choose for this Agent" }));
+  const editor = within(await screen.findByRole("region", { name: "Edit Agent" }));
+  const assign = await editor.findByRole("button", { name: "Assign #approved · Summarize new messages to this Agent" });
+  expect(resourceGrants.grant).not.toHaveBeenCalled();
+  fireEvent.click(assign);
+  await editor.findByText("#approved · Summarize new messages · Results in this Agent’s private Chat");
+  expect(resourceGrants.grant).toHaveBeenCalledExactlyOnceWith(agent.id, candidate.id);
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.update).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("shows the exact Slack review policy and waits for owner Save (already saved: %s)", async alreadySaved => {
+  const f = connectionFixture();
+  const detail = await f.fetchDetail();
+  const activity = detail.activities[0];
+  if (activity?.type !== "bot.connection.requested") throw new Error("Expected the direct Chat fixture activity");
+  const { id, chatId, runId, occurredAt, sessionId, baseDraftRevision, proposalId } = activity;
+  const slackReviewPolicy = "Review follow-ups in the linked Slack thread and answer in this Chat.";
+  detail.activities = [{ id, chatId, runId, occurredAt, type: "bot.draft.proposed",
+    sessionId, baseDraftRevision, proposalId, patch: { slackReviewPolicy } }];
+  const client = {
+    ...f.props.client,
+    bots: { ...f.props.client.bots, directBot: vi.fn(async () => saved.id) },
+  } as ChatAgentClient;
+  if (alreadySaved) {
+    const current = { ...saved, slackReviewPolicy };
+    f.list.mockResolvedValue({ enabled: true, agents: [current] });
+  }
+  const updated = { ...saved, revision: saved.revision + 1, slackReviewPolicy };
+  f.update.mockResolvedValue(updated);
+  render(<BotChatPanel {...f.props} client={client} connectionRunId={undefined} settingsRunId={f.runId}>
+    <BotRunMessageBody runIds={[f.runId]}/>
+  </BotChatPanel>);
+  const save = await screen.findByRole("button", { name: "Save changes" });
+  expect(screen.getByText(slackReviewPolicy)).toBeTruthy();
+  expect(f.update).not.toHaveBeenCalled();
+  fireEvent.click(save);
+  await waitFor(() => expect(f.update).toHaveBeenCalledExactlyOnceWith(saved.id, { baseRevision: saved.revision, slackReviewPolicy }));
+});

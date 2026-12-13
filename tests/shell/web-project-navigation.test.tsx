@@ -275,35 +275,49 @@ it("keeps the owner's projects visible when the account is also an organization 
 });
 
 it("shows an empty state and a retryable error without making project records disappear", async () => {
-  const response = vi.fn()
-    .mockResolvedValueOnce(Response.json({ projects: [], nextCursor: null }))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ projects: [{ id: "proj_france", slug: "france", name: "France" }], nextCursor: null }));
-  vi.stubGlobal("fetch", response);
   const props = { gatewayUrl: "https://example.test/vm/main", scopeKey: "owner/main", chats: [], onSelectChat: vi.fn() };
+  const url = `${props.gatewayUrl}/api/workspace/projects`;
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ projects: [] }));
+  vi.stubGlobal("fetch", ((input, init) => String(input) === url
+    ? request(input, init)
+    : Promise.resolve(new Response(null, { status: 404 }))) satisfies typeof fetch);
   const view = render(<Nav {...props} />);
   expect(await screen.findByText("No projects on this computer yet.")).toBeTruthy();
+
+  request.mockImplementation(async () => new Response(null, { status: 503 }));
   view.rerender(<Nav {...props} scopeKey="owner/main/reloaded" />);
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Projects could not be loaded.");
+
+  request.mockImplementation(async () => Response.json({ projects: [{ id: "proj_france", slug: "france", name: "France" }] }));
   fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
   expect(await screen.findByRole("button", { name: "Expand France chats" })).toBeTruthy();
-  expect(response).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it("drops prior computer projects immediately and ignores their late response", async () => {
   let finishOld!: (response: Response) => void;
   const oldRequest = new Promise<Response>(resolve => { finishOld = resolve; });
-  const response = vi.fn(async (url: string) => url.includes("/vm/old/")
+  const oldGateway = "https://example.test/vm/old";
+  const newGateway = "https://example.test/vm/new";
+  const oldUrl = `${oldGateway}/api/workspace/projects`;
+  const newUrl = `${newGateway}/api/workspace/projects`;
+  const request = vi.fn<typeof fetch>(async (input) => String(input) === oldUrl
     ? oldRequest
-    : Response.json({ projects: [{ id: "proj_new", slug: "new", name: "New computer" }], nextCursor: null }));
-  vi.stubGlobal("fetch", response);
+    : Response.json({ projects: [{ id: "proj_new", slug: "new", name: "New computer" }] }));
+  vi.stubGlobal("fetch", ((input, init) => [oldUrl, newUrl].includes(String(input))
+    ? request(input, init)
+    : Promise.resolve(new Response(null, { status: 404 }))) satisfies typeof fetch);
   const props = { scopeKey: "owner", chats: [], onSelectChat: vi.fn() };
-  const view = render(<Nav {...props} gatewayUrl="https://example.test/vm/old" />);
-  view.rerender(<Nav {...props} gatewayUrl="https://example.test/vm/new" />);
+  const view = render(<Nav {...props} gatewayUrl={oldGateway} />);
+  expect(request).toHaveBeenCalledExactlyOnceWith(oldUrl, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  view.rerender(<Nav {...props} gatewayUrl={newGateway} />);
   expect(await screen.findByRole("button", { name: "Expand New computer chats" })).toBeTruthy();
-  finishOld(Response.json({ projects: [{ id: "proj_old", slug: "old", name: "Old computer" }], nextCursor: null }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Expand Old computer chats" })).toBeNull());
-  expect(response).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    finishOld(Response.json({ projects: [{ id: "proj_old", slug: "old", name: "Old computer" }] }));
+  });
+  expect(screen.queryByRole("button", { name: "Expand Old computer chats" })).toBeNull();
+  expect(request.mock.calls.map(([input]) => input)).toEqual([oldUrl, newUrl]);
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });
 
 it("does not show one account's projects when the account changes on the same computer", async () => {

@@ -48,6 +48,7 @@ export interface ChatsTable {
   last_turn_revision: Generated<number | null>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
+  slack_private_source: Generated<boolean>;
   user_state: JsonValue | null;
   shell_state: JsonValue | null;
   fork_provenance: JsonValue | null;
@@ -149,12 +150,13 @@ export interface ChatAttachmentsTable {
 }
 
 export interface ChatTurnsTable {
+  /** Server-only original-input provenance; never projected into public Turn JSON. */
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
   base_message_seq: number;
   input_message_id: string;
-  owner_http_input: Generated<boolean>;
   status: "accepted" | "running" | "completed" | "failed" | "aborted";
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -191,6 +193,7 @@ export interface ChatRunsTable {
 }
 
 export interface ChatQueuedTurnsTable {
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
@@ -208,7 +211,6 @@ export interface ChatQueuedTurnsTable {
   position: number;
   status: "queued" | "claimed" | "cancelled" | "interrupted" | "unauthorized" | "unavailable";
   parts: JsonValue;
-  owner_http_input: Generated<boolean>;
   driver_kind: string;
   instance_id: string;
   selection: JsonValue;
@@ -248,6 +250,7 @@ export interface ChatRunEventsTable {
   /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
   write_seq?: string | number | null;
   event: JsonValue;
+  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -374,6 +377,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       revision BIGINT NOT NULL DEFAULT 0,
       message_count BIGINT NOT NULL DEFAULT 0,
       collaboration JSONB,
+      slack_private_source BOOLEAN NOT NULL DEFAULT FALSE,
       user_state JSONB,
       shell_state JSONB,
       fork_provenance JSONB,
@@ -389,6 +393,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS last_turn_revision BIGINT`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS slack_private_source BOOLEAN NOT NULL DEFAULT FALSE`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_side_threads (
       id TEXT PRIMARY KEY,
@@ -595,9 +600,9 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       UNIQUE (chat_id, client_request_id)
     )
   `.execute(db);
-  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS actor_request_id TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS requesting_actor_id TEXT`.execute(db);
@@ -715,7 +720,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
+    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
   `.execute(db);
   await sql`
     WITH existing_max AS (

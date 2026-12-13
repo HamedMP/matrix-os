@@ -214,4 +214,21 @@ describe("toolSourcesFromConfig", () => {
     expect(sources.loki).toEqual({ url: "https://loki.example" });
     expect(toolSourcesFromConfig({ posthogAppHost: "eu.posthog.com", posthogPersonalApiKey: "phx" }).posthog).toBeUndefined();
   });
+
+  it("cloud_logs answers unavailable, without a request, when the credentials file is missing", async () => {
+    // The ops compose sets GOOGLE_APPLICATION_CREDENTIALS even when the operator mounted no key.
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/nonexistent/guardian-gcp/credentials.json");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { toolSourcesFromConfig } = await import("../../packages/guardian/src/agent/sources.js");
+      const fetchImpl = vi.fn<typeof fetch>();
+      const sources = toolSourcesFromConfig({ posthogAppHost: "eu.posthog.com", gcpProjectId: "matrix-prod" }, { fetchImpl });
+      const tools = createGuardianToolHandlers(userOf("user_A1", "alice"), sources);
+      expect(await tools.cloudLogs(10)).toBe("unavailable");
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(JSON.stringify(consoleError.mock.calls)).not.toContain("/nonexistent");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

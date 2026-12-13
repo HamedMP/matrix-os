@@ -25,6 +25,13 @@ export const ChatRunContextSchema = z.object({
   version: z.literal(1),
   requestHash: z.string().regex(/^[a-f0-9]{64}$/),
   botCreation: BotCreationSnapshotSchema.optional(),
+  botChatSources: z.object({
+    botId: ChatAgentIdSchema,
+    sources: z.array(z.object({
+      chatId: ChatContextSnapshotSchema.shape.chatId, throughSeq: ChatContextSnapshotSchema.shape.throughSeq,
+      digest: z.string().regex(/^[a-f0-9]{64}$/),
+    }).strict()).min(1).max(3),
+  }).strict().optional(),
   routineCreation: z.literal("matrix").optional(),
   projectSetupDraft: z.object({
     revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -60,7 +67,9 @@ export const ChatRunContextSchema = z.object({
     }).strict()).min(1).max(24),
     truncated: z.boolean(),
   }).strict().optional(),
-}).strict().refine(value => !value.botCreation || (!value.routineCreation && !value.history && !value.agent
+}).strict().refine(value => !value.botChatSources || (!value.botCreation && !value.routineCreation && !value.history && !value.agent && !value.chats.length && !value.drives?.length), {
+  message: "Selected private Chat sources belong only to an interactive direct Bot turn",
+}).refine(value => !value.botCreation || (!value.routineCreation && !value.history && !value.agent
   && !value.chats.length && !value.drives?.length && !value.projectSetupDraft && !value.memory && !value.reply), {
   message: "Bot creation cannot inherit saved Agent or reference authority",
 }).refine((value) => canonicalEncodedByteLength(value) <= 64 * 1024, {

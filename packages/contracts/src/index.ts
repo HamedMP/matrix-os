@@ -1613,3 +1613,6 @@ export * from "#native-mobile-target";
 
 export * from "#matrix-openai-connection";
 export * from "#owned-machine";
+
+export * from "#bot-creation-draft";
+export * from "#bot-creation-wire";

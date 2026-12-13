@@ -37,6 +37,7 @@ import { WebRunOnControl } from "./chat/WebRunOnControl";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
+import { useShellConnectionChanges } from "./onboarding-widget/use-shell-connection-changes";
 import { BotModelRecoveryProvider, useDirectBotBinding, useBotExecution, BotBindingStatus, BotDraftRecoveryPanel, useBotConversationSummaries, BotChatPanel, BotComposerControls, ChatAgentsRailSection, ChatAgentsWorkspace, ChatAgentsContent, createAgentProviderCatalogSource, useChatAgentsNavigation, useCloseAgentsOnDraftRequest, type ChatAgentClient } from "@matrix-os/ui";
 import type { ChatSubmitOptions } from "@/hooks/useChatState";
 import { ChatSharing } from "./chat/ChatSharing";
@@ -291,6 +292,7 @@ function ChatAppContent({
   const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
   const agentsNavigation = useChatAgentsNavigation();
   const settingsNavigation = useContext(WebProjectAgentContextNavigation);
+  const subscribeToConnectionChanges = useShellConnectionChanges();
   const setupReview = botSetupReview?.chatId === sessionId ? botSetupReview : undefined;
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
@@ -544,9 +546,12 @@ function ChatAppContent({
       return onSubmit(text, files, { ...submission, ...(editQueuedTurnId ? { editQueuedTurnId } : {}), ...callbacks });
     };
     if (directBotId && botPresentation) {
+      const resources = botPresentation.kind === "custom"
+        ? [...(mentionOptions?.resources ?? []), ...botExecution.consentResources]
+        : mentionOptions?.resources;
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
         interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.kind === "custom" ? mentionOptions?.permissionMode ?? botPresentation.permissionMode : "default", modelOptions: botPresentation.selection.options ?? [],
-        ...((botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources)?.length ? { resources: botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources } : {}),
+        ...(resources?.length ? { resources } : {}),
         ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
       });
     }
@@ -843,6 +848,7 @@ function ChatAppContent({
         ) : <>
         {projectSetup.header}
         <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
+          subscribeToConnectionChanges={subscribeToConnectionChanges}
           settingsRunId={setupReview?.settingsRunId} connectionRunId={setupReview?.connectionRunId}
           onOpenResourceSettings={settingsNavigation?.openMcpSettings}
           headerLeading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}

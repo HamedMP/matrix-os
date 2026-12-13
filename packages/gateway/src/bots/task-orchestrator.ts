@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BotSettingsProposalInput } from "@matrix-os/contracts";
+import type { BotSelectedChatReader, SelectedBotChats } from "../chat/bot-selected-chat.js";
+import { isRoutedSlackInstruction, readonlySlackSystemPrompt, ROUTED_REVIEW_INSTRUCTION, type SlackSummaryRunAuthority } from "./slack-summary-run.js";
 import type { BotInputHistoryReader } from "./historical-input.js";
 import { createBotWorkerDrain } from "./worker-drain.js";
 import { BOT_FUNDED_IMAGE_TOTAL_MAX_BYTES } from "@matrix-os/contracts";
@@ -29,6 +31,7 @@ import { isRoutineDirectChatId } from "./routine-direct-chat-identity.js";
 import {
   BotRunOutcomeSchema,
   BotRunSpecSchema,
+  SLACK_THREAD_REFERENCE_SYSTEM_RULE,
   type BotEvent,
   type BotRunSpec,
   type BotRunStatus,
@@ -50,7 +53,7 @@ import { createBotTasksRepository, type BotBlockedReason, type BotTask } from ".
 import { BotRouteError, type ResolvedBotRoute } from "./route-resolver.js";
 import { requireGroupBotAuthority, type GroupBotAuthorizer, BOT_RUNTIME_REGISTRY_CAPACITY, isManagedPiBinding, type BotRuntimeRegistry } from "./runtime-registry.js";
 import { readOwnerSoul, OwnerPersonalityError, type OwnerPersonalityConfig } from "./owner-personality.js";
-import { buildBotSystemPrompt, BotSystemPromptError, delegatedMailboxInstructions } from "./system-prompt.js";
+import { BOT_SYSTEM_PROMPT_TOKEN_BUDGET, estimatePromptTokens, buildBotSystemPrompt, BotSystemPromptError, delegatedMailboxInstructions } from "./system-prompt.js";
 import { ROUTINE_CHAT_CONTEXT_RESERVATION, ROUTINE_OCCURRENCE_CONTEXT_SUFFIX, withApprovedRoutineOccurrence } from "./routine-prompt-context.js";
 import { BotSetupStepError, runBotSetupStep } from "./setup-step.js";
 
@@ -89,7 +92,10 @@ export interface BotTurnHandle {
 }
 
 interface ActiveRun {
+  routedOutput?: string;
   settingsDraft?: { botId: string; revision: number; proposed: boolean };
+  selectedChats?: SelectedBotChats;
+  readonlySummary?: true;
   ownerId: string;
   chatId: string;
   inputs?: SteerableBotInputs;
@@ -115,6 +121,9 @@ export class BotTurnError extends Error {
 
 export function createBotTaskOrchestrator(deps: {
   homePath?: string; expectedOwnerId?: string | null; inputHistory?: BotInputHistoryReader;
+  slackSummaries?: SlackSummaryRunAuthority & Partial<Pick<import("../slack/mention-summary.js").SlackMentionSummaries, "reviewBatch" | "saveReviewResult">>;
+  selectedChatReader?: BotSelectedChatReader;
+  slackThreadContext?(input: { ownerId: string; botId: string; chatId: string; signal: AbortSignal }): Promise<string | undefined>;
   assertSource?(binding: import("./runtime-registry.js").PiRuntimeBinding, signal: AbortSignal): Promise<void>;
   bindings: Pick<BotBindingsRepository, "forChat">;
   /** Task writes and their `bot.task.updated` events commit together. */
@@ -122,6 +131,7 @@ export function createBotTaskOrchestrator(deps: {
   interactions?: Pick<BotInteractionService, "answerWithMessage">;
   settingsProposals?(ownerId: string, chatId: string, runId: string, botId: string): Promise<boolean>;
   routineTools?: boolean;
+  slackRuleTools?: boolean;
   resolveRoutineProposalRoute?(ownerId: string, model: string): Promise<ResolvedBotRoute>;
   /** Server-owned durable checker; no request or model field can provide phase authority. */
   routineExecution?: Pick<import("./routine-execution.js").BotRoutineExecution, "assertOccurrencePhase"> & Partial<Pick<import("./routine-execution.js").BotRoutineExecution, "describeChatPhase" | "approvalReply">>;
@@ -177,7 +187,7 @@ export function createBotTaskOrchestrator(deps: {
    * Starts the run's task: the bot's task waiting for the owner continues
    * with this message; otherwise a new task begins.
    */
-  async function begin(input: { ownerId: string; botId: string; chatId: string; runId: string; text: string; backgroundTaskId?: string }): Promise<{ task: BotTask; continued: boolean; routineProposalModel?: string }> {
+  async function begin(input: { ownerId: string; botId: string; chatId: string; runId: string; text: string; backgroundTaskId?: string; readonlySummary?: true }): Promise<{ task: BotTask; continued: boolean; routineProposalModel?: string }> {
     return deps.transact(input.ownerId, tx => beginBotTask(tx, { ...input, now: now() }, { beginRoutineProposal: deps.routineProposals?.beginWithin }));
   }
 
@@ -285,7 +295,7 @@ export function createBotTaskOrchestrator(deps: {
     return { status: "failed" };
   }
 
-  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string }, run: ActiveRun): Promise<BotTurnResult> {
+  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true; readonlyReviewDigest?: string; readonlyReviewBatched?: true }, run: ActiveRun): Promise<BotTurnResult> {
     const owner = { type: "personal" as const, ownerId: input.ownerId };
     const setup = <T>(operation: () => Promise<T>, onLateSuccess?: (value: T) => void | Promise<void>) =>
       runBotSetupStep(operation, run.setupAbort.signal, onLateSuccess);
@@ -305,6 +315,7 @@ export function createBotTaskOrchestrator(deps: {
     if (bindings.length !== 1) return { status: "failed" };
     const chatBinding = bindings[0]!;
     // Personal routines cannot borrow shared authority or mutate a group task.
+    if (input.readonlySummary && (chatBinding.kind !== "direct" || input.backgroundTaskId || !deps.slackSummaries || !await setup(() => deps.slackSummaries!.assertAuthorized(input)))) return { status: "blocked", blockedReason: "policy_denied" };
     if (input.backgroundTaskId && chatBinding.kind !== "direct") return { status: "failed" };
     let group: GroupBotRunRequest | undefined;
     if (chatBinding.kind === "group") {
@@ -338,12 +349,13 @@ export function createBotTaskOrchestrator(deps: {
       return { status: interruptedStatus() };
     }
     if (!botId || !agent || agent.archived || !agent.recipeRef) return { status: "failed" };
+    if (run.selectedChats && (group || run.selectedChats.botId !== botId || !deps.selectedChatReader)) return { status: "blocked", blockedReason: "policy_denied" };
     let recipe;
     let mailboxInstructions = "";
     try {
       if (isManagedCustomBot(agent) && (!deps.resolveProcedure || !sameCustomCoordinatorSelection(input.selection, agent.selection))) return { status: "failed" };
-      recipe = await setup(async () => resolveRuntimeProcedure(deps, input.ownerId, agent, !group));
-      if (!group && !input.backgroundTaskId && deps.mailboxes) {
+      recipe = await setup(async () => resolveRuntimeProcedure(deps, input.ownerId, agent, !group && !input.readonlySummary));
+      if (!group && !input.readonlySummary && !input.backgroundTaskId && deps.mailboxes) {
         const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId).catch((error: unknown) => {
           console.warn("[bots] delegated mailbox unavailable:", error instanceof Error ? error.name : "UnknownError");
           return null;
@@ -361,8 +373,9 @@ export function createBotTaskOrchestrator(deps: {
     let selection: import("@matrix-os/contracts").CanonicalChatModelSelection | undefined;
     let isolatedModel: import("@matrix-os/contracts").IsolatedChatEnvelope["modelId"] | undefined;
     try {
-      isolatedModel = !group ? deps.isolatedChat?.selectCanonical?.({ ownerId: input.ownerId, chatId: input.chatId,
+      isolatedModel = !group && !input.readonlySummary ? deps.isolatedChat?.selectCanonical?.({ ownerId: input.ownerId, chatId: input.chatId,
         botId, recipeRef: agent.recipeRef }) : undefined;
+      if (isolatedModel && run.selectedChats) return { status: "blocked", blockedReason: "policy_denied" };
       if (isolatedModel) {
         selection = recipeCoordinatorSelection(input.selection, agent.selection);
         deps.isolatedChat?.selectCanonical?.({ ownerId: input.ownerId, chatId: input.chatId,
@@ -381,7 +394,7 @@ export function createBotTaskOrchestrator(deps: {
     let routineProposalModel: string | undefined;
     try {
       ({ task, continued, routineProposalModel } = await setup(
-        () => begin({ ownerId: input.ownerId, botId, chatId: input.chatId, runId: input.runId, text: input.text, ...(input.backgroundTaskId ? {backgroundTaskId:input.backgroundTaskId}: {}) }),
+        () => begin({ ownerId: input.ownerId, botId, chatId: input.chatId, runId: input.runId, text: input.text, ...(input.readonlySummary ? { readonlySummary: true as const } : {}), ...(input.backgroundTaskId ? {backgroundTaskId:input.backgroundTaskId}: {}) }),
         ({ task: lateTask }) => settle(lateTask, interruptedStatus()).then(() => undefined),
       ));
     } catch (error: unknown) {
@@ -451,12 +464,16 @@ export function createBotTaskOrchestrator(deps: {
       if (!(error instanceof BotRouteError)) console.warn("[bots] model route unavailable:", error instanceof Error ? error.name : "UnknownError");
       return settle(task, "blocked", "model_unavailable");
     }
+    if (input.readonlySummary) {
+      if (resolved.route.api === "openai-responses") return settle(task, "blocked", "policy_denied");
+      resolved = { ...resolved, route: { ...resolved.route, maxOutputTokens: Math.min(2048, resolved.route.maxOutputTokens) } };
+    }
     // Shared turns cannot mount the runtime owner's personal uploads or retained input history.
     if (group && input.parts?.some(part => part.type === "attachment_reference")) {
       return { ...await settle(task, input.signal.aborted ? "cancelled" : "blocked", "policy_denied"), inputUnavailable: !input.signal.aborted };
     }
     try {
-      run.inputs = await setup(() => prepareSteerableBotInputs({ homePath: group ? undefined : deps.homePath, expectedOwnerId: deps.expectedOwnerId, ownerId: input.ownerId, chatId: input.chatId, runId: input.runId, history: isolatedModel || group ? undefined : deps.inputHistory, historyFileRead: recipe.capabilities.includes("artifact.read"), parts: input.parts ?? [], route: resolved.route, imageTotalMaximum: resolved.accessSourceId === "matrix_included" ? BOT_FUNDED_IMAGE_TOTAL_MAX_BYTES : undefined, signal: input.signal,
+      run.inputs = await setup(() => prepareSteerableBotInputs({ homePath: group || input.readonlySummary ? undefined : deps.homePath, expectedOwnerId: deps.expectedOwnerId, ownerId: input.ownerId, chatId: input.chatId, runId: input.runId, history: isolatedModel || group || input.readonlySummary ? undefined : deps.inputHistory, historyFileRead: recipe.capabilities.includes("artifact.read"), parts: input.parts ?? [], route: resolved.route, imageTotalMaximum: resolved.accessSourceId === "matrix_included" ? BOT_FUNDED_IMAGE_TOTAL_MAX_BYTES : undefined, signal: input.signal,
         assertActive: () => { if (run.stopping || run.finished || active.get(input.runId) !== run) throw new BotBrokerActionError("stale_generation"); } }),
       (lateInputs) => lateInputs.dispose());
     } catch (error: unknown) {
@@ -464,11 +481,11 @@ export function createBotTaskOrchestrator(deps: {
       if (!(error instanceof BotBrokerActionError)) console.warn("[bots] submitted input unavailable:", error instanceof Error ? error.name : "UnknownError");
       return { ...await settle(task, input.signal.aborted ? "cancelled" : "blocked", "policy_denied"), inputUnavailable: !input.signal.aborted };
     }
-    const capabilities = isolatedModel ? [] : recipe.capabilities.filter((capability) => SERVED_CAPABILITIES.includes(capability)
+    const capabilities = isolatedModel || input.readonlySummary ? [] : recipe.capabilities.filter((capability) => SERVED_CAPABILITIES.includes(capability)
       && (capability !== "github.developer" || !input.backgroundTaskId)
       && (!group || ["integration.inventory", "integration.call"].includes(capability)));
-    if (!isolatedModel && !group && !input.backgroundTaskId && deps.routineTools) capabilities.push("routine.propose", "routine.control");
-    if (deps.settingsProposals && chatBinding.kind === "direct" && !isolatedModel && !input.backgroundTaskId && !internalScheduleChat) {
+    if (!input.readonlySummary && !isolatedModel && !group && !input.backgroundTaskId && deps.routineTools) capabilities.push("routine.propose", "routine.control");
+    if (deps.settingsProposals && chatBinding.kind === "direct" && !input.readonlySummary && !isolatedModel && !input.backgroundTaskId && !internalScheduleChat) {
       try {
         if (await setup(() => deps.settingsProposals!(input.ownerId, input.chatId, input.runId, botId))) {
           capabilities.push("bot.settings.propose");
@@ -479,31 +496,32 @@ export function createBotTaskOrchestrator(deps: {
         console.warn("[bots] Settings proposal unavailable:", error instanceof Error ? error.name : "UnknownError");
       }
     }
+    if(!input.readonlySummary && !isolatedModel && !group && !input.backgroundTaskId && deps.slackRuleTools)capabilities.push("slack.rules");
     if (run.inputs.fileAliases.length && !capabilities.includes("artifact.read")) return settle(task, "blocked", "policy_denied");
-    try { if (!isolatedModel && !group && !input.backgroundTaskId && await setup(async () => await deps.executorReady?.(input.ownerId, botId))) capabilities.push('agent.task'); }
+    try { if (!input.readonlySummary && !isolatedModel && !group && !input.backgroundTaskId && await setup(async () => await deps.executorReady?.(input.ownerId, botId))) capabilities.push('agent.task'); }
     catch (error) { console.warn('[bots] Saved task executor unavailable:', error instanceof Error ? error.name : 'UnknownError'); return interrupted(error) ? settle(task, interruptedStatus()) : settle(task, 'blocked', 'policy_denied'); }
     let memory: string[];
     try {
-      memory = !group && deps.memory ? await setup(() => deps.memory!.admitted({ ownerId: input.ownerId, botId, chatId: input.chatId })) : [];
+      memory = !input.readonlySummary && !group && deps.memory ? await setup(() => deps.memory!.admitted({ ownerId: input.ownerId, botId, chatId: input.chatId })) : [];
     } catch (error: unknown) {
       console.warn("[bots] admitted memory failed:", error instanceof Error ? error.name : "UnknownError");
       return settle(task, interrupted(error) ? interruptedStatus() : "failed");
     }
     try {
       let ownerSoul: string | undefined;
-      if (!group && recipe.identitySource === "owner_soul" && deps.personality?.runtimeOwnerId === input.ownerId) {
+      if (!input.readonlySummary && !group && recipe.identitySource === "owner_soul" && deps.personality?.runtimeOwnerId === input.ownerId) {
         if (!await setup(async () => await deps.admission.ownsDirectChat?.({ ownerId: input.ownerId, botId, chatId: input.chatId }))) {
           throw new OwnerPersonalityError("unsafe_file");
         }
         ownerSoul = await setup(() => readOwnerSoul(deps.personality!.homePath));
       }
-      const instructions = isManagedCustomBot(agent) || agent.recipe && deps.resolveProcedure
+      const instructions = group || isManagedCustomBot(agent) || agent.recipe && deps.resolveProcedure
         ? recipe.instructions : agent.instructions;
       run.spec = BotRunSpecSchema.parse({
         route: resolved.route,
-        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: instructions + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
+        systemPrompt: input.readonlySummary ? readonlySlackSystemPrompt(input.text) : buildBotSystemPrompt({ botName: agent.name, instructions: instructions + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
         capabilities,
-        limits: isolatedModel ? { maxToolActions: 1, maxInferenceCalls: 1 } : limits,
+        limits: isolatedModel || input.readonlySummary ? { maxToolActions: 1, maxInferenceCalls: 1 } : limits,
         turn: { kind: "prompt", text: run.inputs.prompt(input.text), ...(run.inputs.imageCount ? { imageCount: run.inputs.imageCount } : {}) },
       });
     } catch (error: unknown) {
@@ -518,6 +536,9 @@ export function createBotTaskOrchestrator(deps: {
       await setup(() => run.inputs!.revalidate());
       runtime = await setup(() => deps.admission.admit({
         ownerId: input.ownerId, botId, chatId: input.chatId, taskId: task.taskId, runId: input.runId,
+        ...(input.readonlySummary ? { readonlySummary: true as const } : {}),
+        ...(input.readonlyReviewDigest ? { readonlyReviewDigest: input.readonlyReviewDigest } : {}),
+        ...(input.readonlyReviewBatched ? { readonlyReviewBatched: true as const } : {}),
         ...(isolatedModel ? { recipeRef: agent.recipeRef } : {}),
         ...(isManagedCustomBot(agent) ? { managedDefinitionRevision: agent.revision } : {}),
         route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), ...(resolved.openaiApi ? { openaiApi: resolved.openaiApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
@@ -563,7 +584,7 @@ export function createBotTaskOrchestrator(deps: {
       if (run.stopping === "lease_lost") return await settle(task, "failed");
       await setup(async () => { await deps.assertSource?.(binding, input.signal); });
       if (input.signal.aborted || run.stopping) return await settle(task, run.stopping === "lease_lost" ? "failed" : "cancelled");
-      const proposal = await deps.routineProposals?.consume(binding, run.signal);
+      const proposal = !input.readonlySummary ? await deps.routineProposals?.consume(binding, run.signal) : undefined;
       if (proposal) return proposal; // Its pending approval/task state committed atomically; never generic settle/inference.
       if (internalScheduleChat && routineProposalModel) return await settle(task, "blocked", "policy_denied");
       run.worker = createBotWorkerDrain({ graceMs: cancelGraceMs,
@@ -579,7 +600,15 @@ export function createBotTaskOrchestrator(deps: {
       if (run.stopping === "lease_lost" || reply === null) return await settle(task, "failed");
       const outcome = reply.ok ? BotRunOutcomeSchema.safeParse(reply.reply) : undefined;
       if (!outcome?.success || outcome.data.runId !== input.runId) return await settle(task, "failed");
+      if (input.readonlyReviewDigest && outcome.data.status === "failed") {
+        console.warn("[slack-agent-review] Worker failed", { runId: input.runId, code: outcome.data.failureCode ?? "unknown" });
+      }
       if (await deps.routineProposals?.recover({ ownerId: task.ownerId, taskId: task.taskId, chatId: task.chatId, runId: input.runId })) return { status: "waiting_person" };
+      if (run.routedOutput !== undefined && outcome.data.status === "completed") {
+        const output = await deps.slackSummaries?.routedResult?.(binding,run.routedOutput);
+        if (!output || run.stopping || run.signal.aborted) return await settle(task, "failed");
+        if (typeof output === "string") run.queue.push({ kind: "event", event: { type:"assistant_delta", text:output } });
+      }
       return await settle(task, outcome.data.status, outcome.data.blockedReason);
     } catch (error: unknown) {
       if (!run.stopping) console.warn("[bots] bot run failed:", error instanceof Error ? error.name : "UnknownError");
@@ -593,24 +622,82 @@ export function createBotTaskOrchestrator(deps: {
     }
   }
 
+  async function selectedChatReference(binding: import("./runtime-registry.js").BotRuntimeBinding): Promise<string | undefined> {
+    const run = active.get(binding.runId);
+    const selected = run?.selectedChats;
+    if (!run || !selected) return undefined;
+    if (!deps.selectedChatReader || run.stopping || run.finished || run.signal.aborted
+      || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId || selected.botId !== binding.botId
+      || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration
+      || binding.group || binding.readonlySummary || binding.requestClass !== "interactive" || isRoutineDirectChatId(binding.chatId)) throw new BotBrokerActionError("denied");
+    if (await runBotSetupStep(() => directBot(binding.ownerId, binding.chatId), run.signal) !== selected.botId) throw new BotBrokerActionError("denied");
+    const reference = await runBotSetupStep(() => deps.selectedChatReader!.read({ type: "personal", ownerId: binding.ownerId }, binding.chatId, selected), run.signal);
+    if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
+    return reference;
+  }
+
   const runSource: BotRunSource = {
-    async loadRunSpec(binding) {
+    async loadRunSpec(binding, reviewBatch) {
       const run = active.get(binding.runId);
       const spec = run?.spec;
       if (!spec || run.stopping || run.finished || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId
         || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration) throw new BotBrokerActionError("stale_generation");
+      if (binding.readonlySummary) {
+        if (!deps.slackSummaries || !await deps.slackSummaries.assertAuthorized(binding)) throw new BotBrokerActionError("denied");
+        const systemPrompt = binding.readonlyReviewDigest
+          ? spec.systemPrompt + " Use a short paragraph or up to three short bullets, with no tables or code blocks. Prioritize the highest-impact finding and keep its exact quote short."
+          : spec.systemPrompt;
+        if (binding.readonlyReviewBatched) {
+          const batch = await deps.slackSummaries.reviewBatch?.(binding, reviewBatch ?? 0, run.signal);
+          if (!batch || run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run)
+            throw new BotBrokerActionError("denied");
+          return BotRunSpecSchema.parse({ ...spec,
+            systemPrompt: systemPrompt + " Review only this numbered part of the complete diff. A file or hunk may continue in another part. If this part has no changed line, quote exact file context. Give your part's findings without claiming coverage of the whole pull request.",
+            slackReviewReference: batch.reference, slackReviewBatch: { index: batch.index, count: batch.count } });
+        }
+        const reference = await deps.slackSummaries.prompt(binding, run.signal);
+        if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
+        return BotRunSpecSchema.parse({ ...spec, systemPrompt, ...(binding.readonlyReviewDigest
+          ? { slackReviewReference: reference } : { slackThreadReference: reference }) });
+      }
       if (!isManagedPiBinding(binding) && !binding.group && binding.requestClass === "background" && deps.routineExecution) {
         // Recheck at delivery, rather than caching a phase from prepareRun before queue/admission.
         await runBotSetupStep(() => deps.routineExecution!.assertOccurrencePhase(binding), run.signal);
         if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
         return { ...spec, systemPrompt: withApprovedRoutineOccurrence(spec.systemPrompt) };
       }
+      const selected = !isManagedPiBinding(binding) ? await selectedChatReference(binding) : undefined;
+      let prepared = selected ? { ...spec, selectedChatReference: selected } : spec;
       if (!isManagedPiBinding(binding) && !binding.group && binding.requestClass === "interactive" && deps.routineExecution?.describeChatPhase) {
         const phase = await runBotSetupStep(() => deps.routineExecution!.describeChatPhase!(binding), run.signal);
         if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
-        if (phase) return { ...spec, systemPrompt: spec.systemPrompt + phase };
+        if (phase) prepared = { ...prepared, systemPrompt: spec.systemPrompt + phase };
       }
-      return spec;
+      const readSlackContext = deps.slackThreadContext;
+      if (!readSlackContext || isManagedPiBinding(binding) || binding.group || binding.requestClass !== "interactive"
+        || spec.isolatedTurn || isRoutineDirectChatId(binding.chatId)
+        || estimatePromptTokens(`${prepared.systemPrompt}\n\n${SLACK_THREAD_REFERENCE_SYSTEM_RULE}`) > BOT_SYSTEM_PROMPT_TOKEN_BUDGET) return prepared;
+      // Provisioned runtime and bot identity are known here; quote only currently authorized data.
+      try {
+        const source = await runBotSetupStep(() => readSlackContext({ ownerId: binding.ownerId, botId: binding.botId,
+          chatId: binding.chatId, signal: run.signal }), run.signal);
+        if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
+        if (source) {
+          const withSource = BotRunSpecSchema.safeParse({ ...prepared, slackThreadReference: source });
+          if (withSource.success) return withSource.data;
+        }
+      } catch (error) {
+        if (run.stopping || run.finished || run.signal.aborted || active.get(binding.runId) !== run) throw new BotBrokerActionError("stale_generation");
+        console.warn("[bots] Slack thread context unavailable", error instanceof Error ? error.name : "UnknownError");
+      }
+      return prepared;
+    },
+    async saveReviewResult(binding, result) {
+      const run = active.get(binding.runId);
+      if (!run || run.stopping || run.finished || run.signal.aborted || !binding.readonlyReviewBatched
+        || run.ownerId !== binding.ownerId || run.chatId !== binding.chatId
+        || run.runtime?.runtimeHandle !== binding.runtimeHandle || run.runtime.executionGeneration !== binding.executionGeneration) return false;
+      return Boolean(await deps.slackSummaries?.saveReviewResult?.(binding, result, run.signal));
     },
     async readImageChunk(binding, request) {
       const run = active.get(binding.runId);
@@ -635,12 +722,19 @@ export function createBotTaskOrchestrator(deps: {
         await deps.assertSource?.(binding, run.signal);
         if (active.get(binding.runId) !== run || run.stopping || run.finished) throw new BotBrokerActionError("stale_generation");
       }
+      if (run.routedOutput !== undefined && event.event.type === "assistant_delta") {
+        if (run.routedOutput.length + event.event.text.length > 16_384) throw new BotBrokerActionError("denied");
+        run.routedOutput += event.event.text;
+        return;
+      }
       run.queue.push({ kind: "event", event: event.event });
     },
   };
 
   return {
     runSource,
+    selectedChatReference,
+    hasSelectedChats: (runId: string) => Boolean(active.get(runId)?.selectedChats),
     eventSink,
     proposeSettings(binding: import("./runtime-registry.js").BotRuntimeBinding, proposal: BotSettingsProposalInput) {
       const run = active.get(binding.runId);
@@ -674,11 +768,15 @@ export function createBotTaskOrchestrator(deps: {
       return result;
     },
     /** Starts one turn. Events stream until the run's outcome is known. */
-    start(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string }): BotTurnHandle {
+    start(input: { selectedChats?: SelectedBotChats; ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string; readonlySummary?: true; readonlyReviewDigest?: string; readonlyReviewBatched?: true }): BotTurnHandle {
       if (!input.text.trim() && !input.parts?.some(part => part.type === "attachment_reference")) throw new BotTurnError("invalid_request");
       if (active.has(input.runId) || active.size >= BOT_RUNTIME_REGISTRY_CAPACITY) throw new BotTurnError("capacity_exceeded");
       const prelaunch = new AbortController();
-      const run: ActiveRun = { ownerId: input.ownerId, chatId: input.chatId, prelaunch, signal: AbortSignal.any([input.signal, prelaunch.signal]), setupAbort: prelaunch, queue: createCanonicalCliEventQueue<BotTurnEvent>(MAX_QUEUED_EVENTS) };
+      if (input.selectedChats && (input.readonlySummary || input.backgroundTaskId || isRoutineDirectChatId(input.chatId))) throw new BotTurnError("invalid_request");
+      if (input.readonlyReviewDigest && (!input.readonlySummary || input.text !== ROUTED_REVIEW_INSTRUCTION)) throw new BotTurnError("invalid_request");
+      if (input.readonlyReviewBatched && !input.readonlyReviewDigest) throw new BotTurnError("invalid_request");
+      const run: ActiveRun = { ...(input.selectedChats ? { selectedChats: input.selectedChats } : {}), ...(input.readonlySummary ? { readonlySummary: true as const } : {}), ownerId: input.ownerId, chatId: input.chatId, prelaunch, signal: AbortSignal.any([input.signal, prelaunch.signal]), setupAbort: prelaunch, queue: createCanonicalCliEventQueue<BotTurnEvent>(MAX_QUEUED_EVENTS) };
+      if (input.readonlySummary && isRoutedSlackInstruction(input.text)) run.routedOutput = "";
       active.set(input.runId, run);
       const onAbort = () => {
         void stopRuntime(run, input.runId, "cancelled").catch((error: unknown) => {
@@ -704,7 +802,7 @@ export function createBotTaskOrchestrator(deps: {
     /** Relays a person's steering message to the running worker. */
     async steer(runId: string, text: string, parts: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[] = []): Promise<boolean> {
       const run = active.get(runId);
-      if (!run?.runtime || run.finished || run.stopping || run.signal.aborted || run.spec?.isolatedTurn) return false;
+      if (!run?.runtime || run.finished || run.stopping || run.signal.aborted || run.spec?.isolatedTurn || run.readonlySummary) return false;
       const binding = deps.registry.lookupRun({ ...run.runtime, runId });
       if (!binding) return false;
       if (binding.group) {

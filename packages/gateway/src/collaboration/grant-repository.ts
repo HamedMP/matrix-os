@@ -1,6 +1,7 @@
 import {
   type Kysely,
 } from "kysely";
+import { hasPrivateSlackChatMaterial } from "../chat/drive-sharing-guard.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import {
   appendMutationRecords,
@@ -52,6 +53,9 @@ export class CollaborationGrantRepository {
     return this.db.transaction().execute(async (trx) => {
       const scope = await lockDirectScope(trx, input.scopeId);
       await requireAcceptedOwner(trx, input.scopeId, input.actorId);
+      if (scope.kind === "chat" && await hasPrivateSlackChatMaterial(trx, scope.resource_id)) {
+        throw new CollaborationRepositoryError("conflict", "Chat audience policy is unavailable");
+      }
       const replay = await readOperationReplay<InvitationMutationResult>(trx, input, "invitation.create");
       if (replay) return replay;
       requireInvitationMutationLifecycle(scope);

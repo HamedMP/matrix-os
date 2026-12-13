@@ -13,6 +13,7 @@ import { buildIpcTools, createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import { AGENT_ORCHESTRATION_IPC_TOOL_NAMES } from "./tools/agent-orchestration.js";
+import { PROJECT_TASK_IPC_TOOL_NAMES, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
@@ -257,12 +258,14 @@ export interface KernelConfig {
   /** Document and sheet tools over the gateway document service, provided by the gateway. */
   documentTools?: DocumentKernelTools;
   /** WS-5 C4: Postgres memory for the remember/recall/forget/list_memories tools. */
+  /** The project board for a run that belongs to a project; the tools stay inside that project. */
+  projectTasks?: ProjectTaskKernelBinding;
   memoryPort?: import("./memory-port.js").KernelMemoryPort;
 }
 
 export async function countKernelMcpTools(config: KernelConfig): Promise<Record<McpBuiltinId, number | null>> {
   const tools = await buildIpcTools(config.db, config.homePath, config.osViewTools, config.ownerAudioTranscriber,
-    config.terminalTools, config.documentTools, config.memoryPort);
+    config.terminalTools, config.documentTools, config.memoryPort, config.projectTasks);
   const counts = { "matrix-core": 0, "matrix-agents": 0,
     "matrix-browser": await loadBrowserConfig(config.homePath) ? 1 : null, "matrix-memory": 0 };
   for (const tool of tools) counts[ipcBuiltinGroup(tool.name)]++;
@@ -291,6 +294,7 @@ export async function kernelOptions(config: KernelConfig) {
     config.terminalTools,
     config.documentTools,
     config.memoryPort,
+    ...(config.projectTasks || config.disabledMcpBuiltins ? [config.projectTasks] as const : []),
     ...(config.disabledMcpBuiltins ? [config.disabledMcpBuiltins] as const : []),
   );
   const coreAgents = getCoreAgents(homePath);
@@ -348,6 +352,7 @@ export async function kernelOptions(config: KernelConfig) {
         ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
         ...(config.terminalTools?.orchestration ? AGENT_ORCHESTRATION_IPC_TOOL_NAMES : []),
         ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
+        ...(config.projectTasks ? PROJECT_TASK_IPC_TOOL_NAMES : []),
       ].filter(name => !config.disabledMcpBuiltins?.includes(ipcBuiltinGroup(name))),
       ...browserToolNames,
     ],

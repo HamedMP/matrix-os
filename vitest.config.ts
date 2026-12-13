@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import postgresOnlyFiles from "./scripts/ci/remaining-postgres-only-files.json";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
 import { reactCompilerForTests } from "./tests/helpers/react-compiler-vite-plugin";
 
@@ -143,6 +144,7 @@ export default defineConfig({
       "@matrix-os/herdr-core-client": path.resolve(__dirname, "packages/herdr-core-client/src/index.ts"),
       "@matrix-os/contracts/preview-pair-artifact": path.resolve(__dirname, "packages/contracts/src/preview-pair-artifact.ts"),
       "@matrix-os/contracts/preview-pair-launch": path.resolve(__dirname, "packages/contracts/src/preview-pair-launch.ts"),
+      "@matrix-os/contracts/project-task-client": path.resolve(__dirname, "packages/contracts/src/project-task-client.ts"),
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
@@ -232,6 +234,8 @@ export default defineConfig({
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
     exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // The funded PostgreSQL lane runs every assertion in these suites via remaining-postgres.mjs.
+      ...(!process.env.MATRIX_TEST_POSTGRES_URL ? postgresOnlyFiles : []),
       // Mandatory Collaboration PostgreSQL lane owns the archive-delete lock race.
       ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/chat-archive-delete-postgres.test.ts"] : []),
       ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/ws5/*-postgres.test.ts"] : []),

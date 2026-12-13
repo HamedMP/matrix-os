@@ -83,7 +83,7 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
     const input = SlackSpendSettleSchema.safeParse(await json(c));
     if (!input.success) return fail(c, "invalid", 422);
     const key = { appId: options.config.appId, teamId: input.data.teamId, eventId: input.data.eventId };
-    if (!await authorizeSlackDestination(options, key, runtime.ownerId)) return fail(c, "forbidden", 403);
+    if (!await authorizeSlackDestination(options, key, runtime)) return fail(c, "forbidden", 403);
     return c.json(await options.spend.settle(key, input.data.microusd));
   });
   return app;

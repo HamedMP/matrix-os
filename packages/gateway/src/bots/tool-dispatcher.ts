@@ -56,6 +56,7 @@ function rememberScanOffset(directory: string, offset: number): void {
 const EFFECTS: Record<BotToolRequest["capability"], BotEffectClass> = {
   "bot.creation.propose": "read",
   "bot.settings.propose": "read",
+  "slack.rules":"write",
   "routine.cli": "write",
   "routine.propose":"write",
   "routine.control":"write",
@@ -205,6 +206,7 @@ export function createBotToolDispatcher(deps: {
   githubDeveloper?: import("./github-developer-tools.js").BotGithubDeveloperTools;
   managedRoutine?: { execute(binding: PiRuntimeBinding, operation: import("@matrix-os/contracts").RoutineCliOperation, toolCallId: string, signal: AbortSignal): Promise<BotToolResult> };
   proposeSettings?(binding: import("./runtime-registry.js").BotRuntimeBinding, proposal: BotSettingsProposalInput): void;
+  slackRules?: import("../slack/rule-tools.js").SlackRuleTools;
   routines?: Pick<import("./routine-execution.js").BotRoutineExecution,"propose"|"list"|"control">;
   submittedArtifact?(binding: PiRuntimeBinding, args: Extract<BotToolRequest, { capability: "artifact.read" }>["args"]): Promise<string | undefined>;
   jev?: Pick<import("./jev-tools.js").BotJevTools, "call">;
@@ -359,7 +361,7 @@ export function createBotToolDispatcher(deps: {
     if (request.args.selection.model !== binding.route.modelId) throw new BotBrokerActionError("invalid_arguments");
   }
   return {
-    effectClass: (request) => request.capability === "github.developer" ? request.args.action === "status" ? "read" : ["push", "pull_request"].includes(request.args.action) ? "send" : "write" : request.capability === "routine.cli" ? (["list", "show", "request"].includes(request.args.operation) ? "read" : "write") : request.capability === "routine.control" && request.args.operation === "list" ? "read" : request.capability === "jev.inbox" && ["discover", "select", "batch_status"].includes(request.args.operation) ? "read" : request.capability === "integration.call" && getAction(request.args.service, request.args.action)?.risk === "read" ? "read" : EFFECTS[request.capability],
+    effectClass: (request) => request.capability === "slack.rules" ? (["list", "get"].includes(request.args.operation) || request.args.operation === "preview_workspace_scope" && !request.args.definition) ? "read" : "write" : request.capability === "github.developer" ? request.args.action === "status" ? "read" : ["push", "pull_request"].includes(request.args.action) ? "send" : "write" : request.capability === "routine.cli" ? (["list", "show", "request"].includes(request.args.operation) ? "read" : "write") : request.capability === "routine.control" && request.args.operation === "list" ? "read" : request.capability === "jev.inbox" && ["discover", "select", "batch_status"].includes(request.args.operation) ? "read" : request.capability === "integration.call" && getAction(request.args.service, request.args.action)?.risk === "read" ? "read" : EFFECTS[request.capability],
     async prepare(binding, request, signal) {
       if (request.capability === "github.developer" || request.capability === "routine.cli")
         await deps.authorizeExternalEgress?.(binding, signal);
@@ -400,15 +402,18 @@ export function createBotToolDispatcher(deps: {
         }) };
       }
       if (request.capability === "bot.settings.propose") {
-        if (!deps.proposeSettings || isManagedPiBinding(binding) || binding.group || binding.requestClass !== "interactive") throw new BotBrokerActionError("not_granted");
+        if (!deps.proposeSettings || isManagedPiBinding(binding) || binding.group || binding.readonlySummary || binding.requestClass !== "interactive") throw new BotBrokerActionError("not_granted");
         const { args } = request;
-        if ("patch" in args && args.patch.slackReviewPolicy !== undefined) throw new BotBrokerActionError("not_granted");
         if ("resource" in args && args.resource.kind === "integration" && getService(args.resource.service)?.id !== args.resource.service) {
           throw new BotBrokerActionError("not_granted");
         }
         deps.proposeSettings(binding, args);
         return { result: textResult("resource" in args ? "The Settings action is ready. No connection or grant has changed."
           : "The proposed changes are ready for the owner to review and save.") };
+      }
+      if(request.capability==="slack.rules"){
+        if(!deps.slackRules || isManagedPiBinding(binding))throw new BotBrokerActionError("not_granted");
+        return {result:await deps.slackRules.execute(binding,request.args,signal)};
       }
       if (request.capability === "routine.propose" || request.capability === "routine.control") {
         const native = await deps.nativeTask?.routine?.(binding, request, signal);

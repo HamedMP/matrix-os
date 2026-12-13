@@ -16,7 +16,7 @@ export async function captureChatContent(
   getRecord: (owner: ChatOwner, chatId: string) => Promise<ChatRecord | null>,
 ): Promise<CanonicalChatContent | undefined> {
   // Owner-local read/pin state does not advance Chat revision; keep its legacy refresh semantics.
-  if (eventType === "chat.user_state_updated" || eventType === "chat.deleted") return undefined;
+  if (eventType === "chat.user_state_updated" || eventType === "chat.deleted" || payload.refreshDetail === true) return undefined;
   // Bot events change no Chat content; clients refetch bot state through authorized reads.
   if (BOT_EVENT_TYPES.includes(eventType)) return undefined;
   const record = await getRecord(owner, chatId);
@@ -47,7 +47,7 @@ export async function captureChatContent(
   if (run) activityQuery = activityQuery.where("run_id", "=", run.id);
   if (activityIds?.length) activityQuery = activityQuery.where("id", "in", activityIds);
   const activities = run ? toActivities(await activityQuery.orderBy("occurred_at", "desc")
-    .orderBy("run_seq", "desc").limit(500).execute()) : [];
+    .orderBy("run_seq", "desc").limit(500).execute(), record) : [];
   const queues = !hot ? await db.selectFrom("chat_queued_turns").selectAll()
     .where("chat_id", "=", chatId).where("status", "=", "queued").orderBy("position").limit(20).execute() : undefined;
   const terminals = !hot || activities.some((a) => a.type === "terminal.bound")

@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import type { SlackChannelMetadata, SlackWorkspaceChannel } from "@matrix-os/contracts/slack-bridge";
 import { z } from "zod/v4";
 
 export const SlackAppIdSchema = z.string().regex(/^A[A-Z0-9]{2,63}$/);
@@ -32,7 +33,7 @@ export type SlackBlock =
   | { type: "context"; elements: Array<{ type: "plain_text"; text: string }> }
   | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger" }> };
 export interface SlackApi {
-  exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
+  exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string; slackUserId?: string }>;
   postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
   /** Spec 2795 R-S4: edit the progress checklist or an approval prompt in place (`chat.update`). */
   updateMessage?(input: { token: string; channelId: string; ts: string; text: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<void>;
@@ -42,10 +43,17 @@ export interface SlackApi {
   postEphemeral?(input: { token: string; channelId: string; userId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<void>;
   replies(input: { token: string; channelId: string; ts: string; cursor?: string; includeActionIds?: boolean; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
-  conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean }>;
+  conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{
+    isExternalShared: boolean; canAccess: boolean; channelMetadata?: SlackChannelMetadata; workspaceChannel?: SlackWorkspaceChannel;
+  }>;
+  listWorkspaceChannels?(input: { token: string; cursor?: string; signal: AbortSignal }): Promise<{
+    channels: SlackWorkspaceChannel[]; nextCursor?: string;
+  }>;
+  hasChannelMember?(input: { token: string; channelId: string; userId: string; signal?: AbortSignal }): Promise<boolean>;
   addReaction(input: { token: string; channelId: string; ts: string; name: string; signal?: AbortSignal }): Promise<void>;
 }
-export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string; actionIds?: string[] }>; nextCursor?: string; hasMore: boolean }
+export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string; reply_count?: number; latest_reply?: string; actionIds?: string[] }>; nextCursor?: string; hasMore: boolean }
+export interface SlackRuntimeIdentity { ownerId: string; runtimeId: string }
 export interface SlackAuthorityDependencies {
   resolveActor(c: Context): Promise<string | null>;
   /** Must independently fetch/validate fresh membership AND administrator authority. */
@@ -57,7 +65,7 @@ export interface SlackAuthorityDependencies {
   resolveDestination(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent }): Promise<{ ownerId: string; runtimeId: string }>;
   /** Must durably commit to the selected owner home; dedup by app/team/eventId. A resolved promise acknowledges that commit. */
   dispatch(input: { installation: SlackInstallation; link: SlackEmployeeLink; binding: SlackChannelBinding | null; event: SlackInboundEvent; destination: SlackReplyDestination; signal: AbortSignal }): Promise<{ ownerId: string }>;
-  authenticateRuntime?(c: Context): Promise<{ ownerId: string } | null>;
+  authenticateRuntime?(c: Context): Promise<SlackRuntimeIdentity | null>;
   authorizeReply?(input: { installation: SlackInstallation; destination: SlackReplyDestination; ownerId: string; publication?: { textDigest: string } }): Promise<boolean>;
 }
 

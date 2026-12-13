@@ -22,7 +22,7 @@ export function botSetupReview(detail: CanonicalChatDetailResponse | null | unde
   return review.settingsRunId || review.connectionRunId ? review : undefined;
 }
 
-export type AgentProfilePatch = Omit<BotSavedSettingsPatch, "slackReviewPolicy">;
+export type AgentProfilePatch = BotSavedSettingsPatch;
 
 export interface SavedBotProposal {
   agentId: string;
@@ -47,8 +47,7 @@ export function savedBotProposals(detail: CanonicalChatDetailResponse, chatId: s
       && message.role === "user" && message.actorId === ownerId)) return [];
     const patch = BotSavedSettingsPatchSchema.safeParse(activity.patch);
     if (!patch.success || activity.baseDraftRevision < 1) return [];
-    const { slackReviewPolicy, ...fields } = patch.data;
-    if (slackReviewPolicy !== undefined) return [];
+    const fields = patch.data;
     return [{ agentId, chatId, runId: activity.runId, proposalId: activity.proposalId, revision: activity.baseDraftRevision, patch: fields }];
   });
 }

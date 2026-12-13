@@ -1,4 +1,4 @@
-import { INFERENCE_RESPONSE_BUFFER_MAX_BYTES, INFERENCE_RESPONSE_CHUNK_MAX_BYTES } from '@matrix-os/contracts';
+import { INFERENCE_RESPONSE_BODY_MAX_BYTES, INFERENCE_RESPONSE_BUFFER_MAX_BYTES, INFERENCE_RESPONSE_CHUNK_MAX_BYTES } from '@matrix-os/contracts';
 
 /** Bounds one transport chunk, independently of the lifetime output volume. */
 export function* inferenceChunks(text: string): Generator<string> {
@@ -55,6 +55,18 @@ export async function* inferenceResponseText(response: Response, signal: AbortSi
   }
 }
 
+/** Withhold automated output until EOF so its source authority can be checked
+ * immediately before any result is published. Keep the regular body limit. */
+export async function* bufferInferenceOutput(source: AsyncIterable<string>): AsyncGenerator<string> {
+  let pending = "", bytes = 0;
+  for await (const frame of source) {
+    bytes += Buffer.byteLength(frame);
+    if (bytes > INFERENCE_RESPONSE_BODY_MAX_BYTES) throw new RangeError("response_too_large");
+    pending += frame;
+  }
+  if (pending) yield pending;
+}
+
 /** Await at most one source chunk; downstream pull provides backpressure. */
 export async function* guardInferenceStream(source: AsyncIterable<string>, options: {
   signal: AbortSignal; authorized(): Promise<boolean>; abort(): void;
@@ -76,6 +88,29 @@ export async function* guardInferenceStream(source: AsyncIterable<string>, optio
     // A non-cooperative source must not keep Stop waiting for its return().
     void iterator.return?.().catch(error => console.warn('[bots] inference stream cancellation failed:', error instanceof Error ? error.name : 'UnknownError'));
   }
+}
+
+/** Batch small provider frames for selected private inputs so source revalidation occurs at
+ * publication, without rereading the selected Chat for every token. Other streams keep their latency. */
+export async function* publishSelectedChatOutput(source: AsyncIterable<string>, current: () => Promise<boolean>,
+  signal: AbortSignal): AsyncGenerator<string> {
+  let pending = "", bytes = 0;
+  const allowed = async () => {
+    signal.throwIfAborted();
+    if (!await current()) throw new Error("Selected Chat unavailable");
+    signal.throwIfAborted();
+  };
+  for await (const piece of source) {
+    // The source already emits bounded broker chunks. Never retain more than two chunks.
+    pending += piece;
+    bytes += Buffer.byteLength(piece);
+    if (bytes >= INFERENCE_RESPONSE_CHUNK_MAX_BYTES) {
+      for (const chunk of inferenceChunks(pending)) { await allowed(); yield chunk; }
+      pending = "";
+      bytes = 0;
+    }
+  }
+  if (pending) { await allowed(); yield pending; }
 }
 
 /** Buffer only a single complete SSE event; total stream volume is unbounded.

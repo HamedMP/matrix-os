@@ -39,14 +39,15 @@ export function BotTranscriptMessages({groups,children}:{groups:MessageGroup[];c
   const state=useRoutineMessageState();
   const rows=routineMessageTimeline(groups,state?.occurrences??[],group=>group.type==="message"&&group.message.role==="user"?group.message.metadata?.routineRequestId:undefined,
     group=>group.type==="message"?group.message.timestamp:group.messages[0]!.timestamp);
-  return <>{rows.map(row=>row.kind==="occurrence"?<RoutineOccurrenceMessage key={`scheduled:${row.occurrence.fire.fireId}`} occurrence={row.occurrence}/>
+  return <>{rows.map(row=>row.kind==="occurrence"
+    ? row.occurrence.fire.status === "completed" ? null : <RoutineOccurrenceMessage key={`scheduled:${row.occurrence.fire.fireId}`} occurrence={row.occurrence}/>
     :<Fragment key={row.value.type==="message"?row.value.message.id:row.value.messages[0]!.id}>{children(row.value,groups.indexOf(row.value),row.occurrence)}</Fragment>)}<RoutineMessageReadNotice/></>;
 }
 
 /** An unadmitted fire is content even when the server has not admitted any Chat turns. */
 export function BotTranscriptLayout({empty,children}:{empty:boolean;children:(empty:boolean)=>ReactNode}){
   const state=useRoutineMessageState();
-  return children(empty&&!(state?.occurrences.length));
+  return children(empty&&!state?.occurrences.some(({ fire })=>fire.status !== "completed"));
 }
 
 export function BotScheduledInputText({text,scheduled}:{text:string;scheduled:boolean}){

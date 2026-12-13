@@ -1,0 +1,319 @@
+# 2780 Studio v2: cross-workstream interfaces
+
+Status: reconciled 2026-12-07 by the program architect. Source of truth for names. When a workstream spec and this file disagree, this file wins and the workstream spec is fixed (each spec has a "Program reconciliation (2780)" section listing what changed).
+
+Rules:
+- A consumer uses the producer's name. A mismatch is fixed in the consumer spec, never with an alias. The only aliases allowed are the thin `chats.create` wrappers in WS-5 R19 and the one-release `matrix shell spawn` alias.
+- Every SDK namespace lives in `packages/client/src/<domain>/**` and is owned by the domain workstream. WS-2 owns `packages/client/src/*.ts` (core, transports, flags, computers, views, themes, tokens) and the generated names (2773 S7).
+- Every operation is one `APP_OS_OPERATIONS` entry plus one `PUBLIC_API_BINDINGS` line, landed through the WS-2 contract PR the coordinator owns. REST paths are mounted with `defineApiRoute`. MCP tools and CLI commands are generated from the bindings by WS-2 (no `registerMcpTool`, `defineRoute` or `defineOperation`).
+- Streams use the WS-2 S5 cursor convention: input `{ after?: cursor }`, monotonic per-owner `seq`, bounded replay, `resync_required`. Gateway streams: `client.computer(slot).subscribe(name, { after })`. Platform streams: `client.subscribe(name, { after })` (added to WS-2 A4 by this reconciliation). There is no `client.events.subscribe`.
+- Event and operation names are dot-separated (`slack.mention`, `messaging.changed`, `rabbit.routine.completed`). No colons.
+- Scopes are dot form (`agents.read`, `brain.read`). Every `*.approve` scope is human-only (2773 K3). Figma's colon names are illustrative.
+- Flags are read only through WS-2 `featureGate(flag)` (server) and `client.flags.get(name)` (client, and the `MatrixOS.features` bridge snapshot for sandboxed apps). A disabled gate answers 503 `unavailable`, never 404. Per-workstream host env kill switches (`MATRIX_STUDIO_V2_AGENTS`, `MATRIX_FEATURE_RABBITS`, `MATRIX_CHAT_BRANCHING`, …) are the first step of `featureGate`, not a separate mechanism.
+
+## Program flags (one per workstream)
+
+All live in `packages/contracts/src/public-api/flags.ts` (`STUDIO_V2_FLAGS`, owned by WS-2). Platform `PLATFORM_FEATURE_FLAGS` may store a kebab-case PostHog key; the snapshot id is the snake_case key below.
+
+| WS | Umbrella flag | Notes |
+|---|---|---|
+| all | `studio_v2` | dev build = `main` with every flag on (`MATRIX_FLAGS` env for local dev, 2773 F1) |
+| 1 | `studio_v2_terminals` | engine chosen by host `MATRIX_TERMINAL_ENGINE`; `terminal_direct_link` |
+| 2 | `studio_v2_api` | host `MATRIX_PUBLIC_API`, `MATRIX_THIRD_PARTY_VIEWS` |
+| 3 | `studio_v2_shell`, `studio_v2_first_run` | |
+| 4 | `studio_v2_agents` | host `MATRIX_STUDIO_V2_AGENTS` |
+| 5 | `studio_v2_chat` | host `MATRIX_CHAT_BRANCHING`, `MATRIX_MEMORY_LEARNING`; `chat_file_restore` |
+| 6 | `studio_v2_rabbits` | host `MATRIX_FEATURE_RABBITS`; `studio_v2_rabbits_{webhooks,triggers_poll,world,chat_hatch}` |
+| 7 | `studio_v2_brain` | `brain_company`, `brain_her`, `brain_personal_apps`, kill switches |
+| 8 | `studio_v2_store` (was `store_v2`) | platform `matrix-store`, `matrix-store-install`, `matrix-store-publish` |
+| 9 | `studio_v2_ws9` | `ws9_routed_browser_kill`, `ws9_file_transfer_kill` |
+| 10 | `studio_v2_office` | host `MATRIX_OFFICE_HOME` |
+| 11 | `studio_v2_team_org` (`studio-v2-team-org`) | `team-invite-links`, `org-apps`, `org-app-roles`, `org-connectors`, `task-sources`, `fde-fleets` |
+| 12 | `studio_v2_discover` | `discover_voice`, `discover_capture`, `discover_public_links` |
+| 13 | `studio_v2_messaging` (`studio-v2-messaging`) | `messaging-whatsapp-rabbit`, `messaging-telegram-rabbit`, `messaging-slack-routes`, `messaging-bridge` |
+| 14 | `studio_v2_voice` (was `ws14_voice`) | host `MATRIX_VOICE_LIVE_ENABLED`; `studio_v2_voice_local_stt` |
+| 15 | `studio_v2_lifecycle` | `free-upgrade-enabled`, `plan-change`, `account-pool-autoswitch` |
+| 16 | `studio_v2_growth` | `growth-*` kill switches, `gmail-public-access` |
+| 17 | `studio_v2_mobile` (was `ws17_mobile`) | `ws17_push_actions`, `ws17_live_activities`, `ws17_widgets`, `ws17_watch` |
+
+## Interfaces by producer
+
+Contract location: Zod schemas in `packages/contracts/src/…` (subpath export), SDK in `packages/client/src/<domain>/`, UI in `packages/ui/src/…`. "Added" marks an interface a consumer needed that the producer spec did not list; it was added to the producer spec by this reconciliation.
+
+### WS-1 Terminal engine (2772)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `terminals.run({ computerId, parent, lifetime, focus, placement, labels, cwd? })`, `terminals.children`, `terminals.wait`, `terminals.send`, `terminals.read`; `terminal.children` stream; wait-cycle reports | WS-4 (spawn), WS-9 (F-12 "Open terminal here", **`cwd` added**), WS-15 (quick commands), WS-16 (first agent) | `packages/client/src/terminals/terminals.ts`; contracts in `terminal-engine.ts` |
+| `TerminalView` (with `inputOverlay` slot), warm-attach manager with `prefetch(ref)` (canonical for "prewarm"/"terminal.prefetch"), `resolveTerminalTheme()`, E7 connection states | WS-3, WS-4, WS-9, WS-14 (overlay slot), WS-17 | `packages/ui/src/terminal/**`, `packages/ui/src/terminal/warm-attach.ts`, `packages/terminal-themes` |
+| `terminals.appearance.get|patch`, `terminals.themes.*`, `terminals.setThemeOverride`, `TerminalThemeGallery` (renamed from `ThemeGallery`), `AppearanceTerminalRow` | WS-15 (Appearance page block), WS-17 | `terminal-appearance.ts`, `terminal-themes.ts`, `packages/ui/src/terminal-appearance/**` |
+| `terminals.search`, `terminals.directory`, address links | WS-3 (⌘P), WS-17 | `terminal-search.ts` |
+| `terminals.engine.status|migrateNow`, `terminal.engine.migration` | WS-3 (banner slot) | `terminal-engine.ts` |
+| `computers.herdrRoute` + `/ws/herdr/direct` | Electron (WS-1 own), WS-3 route kind display | `herdr-direct.ts` |
+| **Added:** `terminals.agentStatus(ref) → { agent, nativeSessionId, state }`, `terminals.markContinuedInChat(ref)` | WS-5 D2 (terminal → chat) | `terminal-engine.ts`; lands in WS-1 A3 |
+| **Added:** `TerminalTranscriptReader.readCommitted(tabRef, sinceSeq, maxBytes)` (gateway-internal port) | WS-7 7A-L6 (opted-in terminals as a brain source) | `packages/gateway/src/terminal-search/transcript-reader.ts`; lands in WS-1 C3 |
+| Not produced: `herdr.files`, `computerLink` | WS-9 falls back to its own providers; WS-4 owns `computerLink` (see WS-4) | — |
+
+### WS-2 Client SDK, API, tokens, MCP, CLI, views, themes (2773)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `createMatrixClient({ platformUrl, auth, fetch?, WebSocket? })`, `client.computers.list|get`, `client.computer(slot)` (canonical; not `forComputer`), `.connection`, `client.capabilities` | every UI workstream, WS-17 (React Native-safe) | `packages/client/src/*.ts` |
+| S5 cursor convention, `client.computer(slot).subscribe(name, { after })` | WS-1, WS-4, WS-5, WS-6 (`rabbits.events`), WS-7, WS-8, WS-9, WS-12 (`discovery.events`), WS-16 | `packages/client/src/subscribe.ts` |
+| **Added:** platform streams `client.subscribe(name, { after })` (same S5 rules, `target: "platform"`) | WS-8 (review and org delivery; replaces the 30 s poll), WS-11 (org events), WS-15 (lifecycle events), WS-16 (waitlist) | `packages/client/src/subscribe.ts`; lands in WS-2 A4 |
+| `featureGate(flag)` (server), `client.flags.get` (client), `STUDIO_V2_FLAGS` | all | `packages/gateway/src/public-api/feature-gate.ts`, platform twin, `packages/contracts/src/public-api/flags.ts` |
+| **Added:** `MatrixOS.features` bridge snapshot (read-only projection of `client.flags`) | WS-10 (sandboxed office apps) | `shell/src/lib/os-bridge.ts`, `home/apps/_shared/matrix-os.d.ts`; lands in WS-2 A2 |
+| **Added:** manifest `availability: { flag }` field | WS-9 D-16 launcher, WS-10 Mail | `packages/gateway/src/app-runtime/manifest-schema.ts`; contract PR before WS-9 A4 |
+| `APP_OS_OPERATIONS` + `PUBLIC_API_BINDINGS` lines, `defineApiRoute(app, op, { method, path })`, OpenAPI | all | `packages/contracts/src/app-os/operations.ts`, `packages/contracts/src/public-api/**`, `packages/gateway/src/public-api/define-route.ts` |
+| Scoped tokens, `api-token` principal, scope catalog (dot form), `verifyScopedToken`, `createScopedMcpEndpoint`, `createdBy` provenance | WS-4, WS-5, WS-6, WS-7 (org MCP), WS-1 | `packages/contracts/src/app-os/scopes.ts`, `packages/platform/src/api-tokens/**` |
+| `registerCoreMcpServers(deps)`; MCP and CLI generation from bindings; `CLI_MAP` | WS-4, WS-5, WS-7, every WS with a 39.2 row | `packages/sync-client/src/mcp/**`, `packages/sync-client/src/cli/**`, `packages/contracts/src/cli-map.ts` |
+| `ViewIdSchema`, `BUILTIN_VIEW_IDS`, `normalizeViewId`, `<ViewPicker>` | WS-3, WS-9 | `packages/contracts/src/view-registry.ts`, `packages/ui/src/view-picker` |
+| `themes.list({ has })`, `themes.active` (mode signal), `themes.apply` (single writer of `system/theme.json`), `ThemeGallery`, `CoreMcpServers`, `McpServerFailureCard` | WS-1, WS-15 | `packages/contracts/src/theme-file.ts`, `packages/gateway/src/themes/**`, `packages/ui/src/{theme-gallery,mcp-settings}` |
+| View import boundary (§10) | WS-3, WS-9, WS-17 and every renderer | `scripts/review/check-view-imports.mjs` |
+
+### WS-3 Studio shell (2781)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| Registries `registerRailItem`, `registerSidebarPane`, `registerTabSurface` (not `registerStudioSurface`), `registerRightPanelTab`, `registerStatusSegment` (not `StatusBar.registerSegment`), `registerStudioCommand` (not `registerCommand`), `registerSidebarRowMenu`, `registerPaneMenuItem`, `registerShellBanner`, `registerFirstRunStep`, `registerComputersColumn` | WS-1, WS-4, WS-5, WS-6, WS-7, WS-8, WS-9, WS-11, WS-12, WS-14, WS-15, WS-16 | `packages/ui/src/studio/registries/**` |
+| **Added:** `registerCreateAction({ id, label, icon, run })` (the New… menu, B6) | WS-6 (New rabbit), WS-3 project/workspace, WS-8 (New app) | `packages/ui/src/studio/registries/create-actions.ts` |
+| `studio.openTab({ surface, ref, computerId, placement?, focus? })` | WS-4 (spaces), WS-5, WS-6, WS-8, WS-9 | `packages/ui/src/studio` |
+| **Added:** `studio.openComputer(computerId)` (open a computer tab; the "Teleport" entry for rabbits) | WS-6 B4, WS-11 A5 | `packages/ui/src/studio`; lands in WS-3 B3 |
+| Store `createStudioComputersStore`, `useStudioComputers()` (not `useComputers()`), `clientFor(computerId)`, `defaultTargetFor`, `pickTarget`, `ComputerPicker`, connection state (the canonical "computer health"; there is no `computers.health` event) | WS-1, WS-4, WS-6, WS-7, WS-8, WS-9, WS-11, WS-17 | `packages/ui/src/studio`, `@matrix-os/contracts/studio` |
+| `ComputerDirectory.primaryComputerId()`: the oldest `computer:<slot>`, else the first enrolled owned machine; changeable in Settings → Computers | WS-1 (account appearance doc), WS-9 (Desktop state) | `packages/ui/src/studio/computers` |
+| `useActiveContext()`, titlebar slot `topBar.agentSlot`, `RightPanelHost` | WS-14 | `packages/ui/src/studio` |
+| Computer-health `InboxSource` (offline > 5 min) | WS-4 | `packages/ui/src/studio` |
+| `studio.computerSummary` op, `studio.projectClone.*` | WS-17, WS-4 | `packages/contracts/src/studio/**`, `packages/gateway/src/studio/**` |
+| **Added:** `projects.listArchived|restore|deleteForever` (archive, L11; answers 2781 Q11) | WS-5 (ArchivedKindProvider), WS-17 | `packages/gateway/src/studio/`; lands in WS-3 B6 |
+| `@matrix-os/ui/studio/model` (session tree, fleet health, tabs, checklist facts) | WS-17 | `packages/ui/src/studio/model` |
+| Studio primitives (`Menu`/`ContextMenu`, `Toast` with Undo, `Dialog`, `VirtualList`, `EmptyState`, `ViewSwitcher`, …), tokens `@matrix-os/brand/studio` | every UI workstream | `packages/ui/src/studio/**`, `packages/brand/src/studio/**` |
+| **Added:** perf harness `tests/perf/harness/**` (shared runner and budgets reporter) | WS-5, WS-9, every perf lane | `tests/perf/harness/**`; lands in WS-3 A2 |
+
+### WS-4 Agents (2782)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `InboxSource { source, list(cursor), subscribe(onChange) }`, `ActivityInboxItemSchema` | WS-3 (computer health), WS-5 (chat), WS-6 (`rabbit`), WS-8 (`store`, was `inbox.items.upsert`), WS-9 (`files_jobs`), WS-11 (`access_requests`), WS-12 (`discovery`), WS-13 (reads), WS-17 | `@matrix-os/contracts/agents-orchestration/inbox.ts`. **Added:** `source` is an open, registered set; kinds are namespaced by source (`store.review`, `discovery.capture_request`, …) |
+| `agents.inbox.{list,counts,act,markRead}` (not `inbox.counts`, not `agentInbox.subscribe`) | WS-3 (rail badge via registries), WS-14 (overlay builds its `AgentInboxModel` locally), WS-17 | `packages/client/src/agents/**` |
+| `agents.stream.subscribe({ after })` (S5: `resync_required` on a stale cursor) with `inbox.item.upserted|resolved`, `approval.*`, `node.spawned|status|finished|removed`, `race.*`, `waitgraph.cycle`, `watchdog.stall`, … | WS-13, WS-14, WS-16 (`node.finished`, not `agent.run.settled`), WS-17 | `@matrix-os/contracts/agents-orchestration/stream.ts` |
+| `agents.approvals.{get,decide}` | WS-13, WS-17 | `approvals.ts` |
+| **Added:** internal `ApprovalDecisionPort.decide({ approvalId, revision, decision, actionDigest, sessionGeneration, clientRequestId, actor: { kind: "human", via: "studio" \| "mobile_action" \| "channel_link" \| "voice" } }) → { outcome, revision, decidedAt, replayed }`, the single writer for agent approvals (2782 APR-8). `decision` is `allow_once \| allow_session \| deny`; a repeat with the same `(approvalId, clientRequestId)` returns the stored result with `replayed: true`; any other late caller gets `stale_approval` with the real outcome | WS-13 C5, WS-14 B4, WS-17 B1 | `packages/gateway/src/agents/approvals/decision-port.ts`; lands in WS-4 A2 |
+| `agents.spawn`, `agents.nodes.*`, `agents.spaces.*`, `agents.races.*`, `agents.benchmarks.rerun`, `agents.waitGraph.{get,register}`, `agents.sessions.*`, `agents.broadcast`, `agents.reviewBatches.*`, `agents.ask` | WS-5, WS-6 (`parent: { kind: "rabbit" }`), WS-11, WS-16, WS-17 | `packages/client/src/agents/**` |
+| **Added:** `HarnessLimitSignal` emission, `session.turnBoundary`, `spawn.queued`, `agents.sessions.pause|resume` | WS-15 E4–E6, F1 | `@matrix-os/contracts/ai-accounts/limit-signal.ts` (schema by WS-15), emitted from `packages/gateway/src/agents/watchdog`; lands in WS-4 A6 |
+| `computerLink`: WS-4 adapter over WS-2 `client.computer(slot)` with the token transport (no WS-1 dependency; gateways never call each other) | WS-4 only | `packages/gateway/src/agents/computer-link.ts` |
+| UI `AgentsPage`, `ActivityInbox`, `ApprovalCard`, `AgentToastCard`, `ChildCardStrip`, `SpawnPicker`, `SpaceTree`, `WorkerTree`, `RaceView`, `RaceLauncher`, `OrchestrationSettings`; Agents tab slot | WS-6 (Rabbits tab, `WorkerTree`), WS-11, WS-16 | `packages/ui/src/agents/**` |
+| Race benchmark scores (for `eval_score`) | WS-6 | `race.ts` |
+| Not produced in v1: `approvals.policy`, `policy.explain`, `matrix policy` (post-launch, WS-4), session move (M2.8), always-allow (open question) | WS-9, WS-17 | — |
+
+### WS-5 Chat and memory (2783)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `chats.create({ intent?, prompt?, cwd?, computerId?, projectId?, context?, seedSkill? })` (canonical for `chats.startTask`, `chat.startWithContext`, `chat.send`) | WS-2 (views), WS-3, WS-4, WS-8, WS-9, WS-12 | `packages/contracts/src/chat-master.ts`, `packages/client/src/chat/**` |
+| `chats.fork|rewind|undoRewind|checkpoint|fromTerminal|ensureMaster|search|sideChat.*` | WS-4, WS-7 (`chats.search`), WS-17 | `chat-branching.ts` |
+| `MemoryPort { remember, recall, forget, list, suggest, recallForConsumer }`, `memory.*` SDK, `memory_remember`/`memory_recall` MCP | kernel, WS-6, WS-7, WS-14, WS-16, WS-17 | `packages/contracts/src/memory.ts`, `packages/kernel/src/memory-port.ts` |
+| `ChatTabSurface`, chat row status, master-chat slot data | WS-3 | `packages/ui/src/chat/**` |
+| `registerComposerAction`, chat-attention `InboxSource`, `ArchivedKindProvider`, queue/steer | WS-4, WS-3 | `packages/ui/src/archive/**`, `packages/ui/src/chat/**` |
+| `openChatTab`, `resolveDefaultMatrixChat`, re-exported `chatAdmission.submitTurn`, `approvals.respond` (chat-run approvals), `chatEvents.subscribe` | WS-14, WS-13 | `packages/client/src/chat/**` |
+| Chat turn boundary, `ChatComposer` toast host; run-settled hook, composer prefill, banner slot | WS-15, WS-16 | `packages/ui/src/chat/**` |
+| `ChatEphemeralContextPort`, `CanonicalChatActivityRetention`, chat-header origin slot; `MessageOrigin` on messages (WS-2 contract PR) | WS-13 | `packages/gateway/src/chat/**`, `packages/contracts/src/messaging-origin.ts` |
+| chats `ShareLinkSource` | WS-11 | `packages/ui/src/chat` |
+
+### WS-6 Rabbits (2784)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `client.computer(slot).rabbits.{list,get,update,pause,resume,archive,unarchive,needs.*,memory.*,drafts.*,templates.*,warrens.*,relationships.*,routine.*,triggers.*,world,resolveHandle,approvalRules.*}` | WS-5 (`memory.*` = `RabbitMemoryService`), WS-7 (`drafts`, `routine.updateSchedule`), WS-10, WS-12, WS-13 (`resolveHandle`), WS-16 (`drafts.create({ source: "growth", prefillTask })` + `drafts.hatch`, not `rabbits.hatch`), WS-17 | `@matrix-os/contracts/rabbits`, `packages/client/src/rabbits/**` |
+| **Added:** `rabbits.list({ default: true })` returns "The rabbit" (FR-40) | WS-10, WS-14 | same |
+| Events `rabbit.updated|status|needs_you|needs_resolved|hatched|level_up`, `warren.updated`, `rabbit.trigger.delivered`; **added:** `rabbit.routine.completed { rabbitId, routineId, runId, outcome }`, and `rabbit.hatched` carries `draftId` | WS-4, WS-12, WS-13 (C4) | `RabbitEventSchema` |
+| **Added:** server-side `rabbits.tasks.run(rabbitId, { input, outputSchema, authorizedEffects, timeoutMs })` | WS-12 analysis jobs, WS-7 message drafts | `packages/gateway/src/rabbits/tasks.ts`; lands in WS-6 C6 (Wave 3) |
+| `InboxSource` source `rabbit` | WS-4, WS-13 | — |
+| `RabbitAvatar`, `RabbitGallery`, `RabbitProfileView`, `HatchFlow`, `RabbitApprovalRulesSection`, `rabbitContextMenuItems`, `RabbitWorldView` | WS-4 (Rabbits tab), WS-7 C7, WS-11, WS-12, WS-15 Settings | `packages/ui/src/rabbits/**` |
+| Mascot manifest, `resolveMascotAsset(look, pose, size)` | WS-14, WS-17, site | `packages/brand/src/mascot/**` |
+| `RabbitEvidenceIngestor.record()` | WS-11 (factory outcomes) | gateway-internal |
+
+### WS-7 Brain (2785)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `@matrix-os/client/brain` (`brain.*`, `companyBrain.*`), events `brain.*` | WS-10 (`brain.ask`), WS-17 | `@matrix-os/contracts/brain`, `packages/client/src/brain/**` |
+| `BrainSearchPort` | WS-5 (kernel `memory_search`, "when present") | gateway-internal port in contracts |
+| `BrainCapturePort` + `POST /api/internal/brain/captures` | WS-13, WS-17 (share sheet) | same |
+| `brain.daily.get`, `brain.entities.list` | WS-6 routines | same |
+| `CompanyBrainService.{retrieveForRun, verifyEvidence, captureMatrixMessage}` | WS-13 | `packages/gateway/src/company-brain/**` |
+| MCP `brain.search|ask|fetch_source` (`/mcp/org/:orgSlug`) | external agents | `packages/platform/src/brain-mcp/**` |
+| `BrainSettingsPanel` | WS-15 | `packages/ui/src/brain/**` |
+| **Added:** `brain.onboarding.learnFromImport({ jobId })` and the Her onboarding step registry `registerOnboardingStep` | WS-16 D1, D4 | `@matrix-os/contracts/brain`; lands in WS-7 7B-L2 (registry) and 7B-L4 (import) |
+
+### WS-8 Matrix Store (2786)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `client.store.{catalog,install,installed,ratings,publish,publisher,org}`, `store.*` events, `StoreView`, `__matrix-store__` | WS-17, WS-2 (CLI/MCP) | `@matrix-os/contracts/store`, `packages/client/src/store/**` |
+| **Added:** `StoreListingSchema.kind: "app" \| "view" \| "theme" \| "rabbit_template"`, `store.catalog.list({ kind })`, `store.catalog.killList()`; non-app installs delegate to the owner op (`views.install.preview`, `themes.apply`, `rabbits.templates.import`) | WS-2 B6 gallery (was `store.listings.list`/`store.killList`), WS-6 B5 | lands in WS-8 S-A1 (schema, read) and S-A4 (delegated install) |
+| `store.installed.uninstall`, `UninstallDialog` | WS-9 | `packages/ui/src/store` |
+| `classifyStoreRisk`, `analyzeAppCapabilities`, `store.install.plan` | WS-11 (fleet templates) | `@matrix-os/contracts/store` |
+
+### WS-9 Desktop, Files, Browser (2787)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `desktop.*` incl. `desktop.icons.placeNew({ path, badge, undoMs })`, `desktop.favorites()`, `desktop.dock.pin` | WS-3, WS-7, WS-8 | `packages/contracts/src/desktop-extras.ts`, `packages/client/src/desktop/**` |
+| `files.*` incl. `files.search`, `files.versions.list|read`, `files.trash.list({ ext })`, `files.moved` (not `file.moved`), `files.transfer`, `files.job` | WS-2 CLI, WS-7, WS-10, WS-17 | `files-api.ts`, `file-jobs.ts`, `packages/client/src/files/**` |
+| `browser.tabs.open({ url, via })`, `browser.stream.open`, `browser.*` library | WS-4 (preview ports), WS-6 C2 | `routed-browser.ts`, `browser-library.ts` |
+| `registerBuiltinSurface(path, component)` (built-in window registry) | WS-6, WS-7 (`__brain__`), WS-12 (`__discover__`) | `shell/src/components/desktop/ws9-builtins.tsx` |
+| `AppContextMenu`, `FilesExplorer` (incl. right-panel variant), `FilePreview`, `ViewOnlyDesktop`, launcher tab mount, `BrowserSettingsSection` | WS-3, WS-11, WS-15, WS-17 | `packages/ui/src/{desktop,files,browser}` |
+| `InboxSource` source `files_jobs` | WS-4 | — |
+| Not produced in v1: `browser.recordings.*`, routed-browser navigation hook, Browser visit signal | WS-6 C3, WS-12 capture, WS-7 Subscriptions | open questions |
+
+### WS-10 Office, Mail, Calendar (2788)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `client.office.home.*`, `office.home.changed`, `client.office.thumbnail` | WS-17 | `packages/contracts/src/office-home.ts` |
+| `AskAboutContextSchema` | WS-14 (`openMatrixAgent({ context })`) | `packages/contracts/src/ask-about.ts` |
+| `calendar.createEvent` (owner-confirmed), `mail.open(ref)` | WS-7 (hidden until Wave 3) | `packages/client/src/office/**` |
+| Gmail and Outlook office actions (agent tools) | kernel, WS-6 rabbits | `packages/gateway/src/integrations/office-actions.ts` |
+
+### WS-11 Team, org, sharing (2789)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `team.*`, `join.*`, `sharing.*`, `apps.accessRequests.*`, `orgApps.*`, `connectors.*`, `taskSources.*`, `vault.*` (also `matrix secrets`), `fleet.*`; org events | WS-12, WS-17, WS-2 CLI | `packages/contracts/src/{team-org,org-apps,fleet}.ts`, `packages/client/src/{team,org-apps,fleet}/**` |
+| `OrgComputerRef` / `organizationComputers.orgHost(orgId)`, `resolveOrgAgentComputer(orgId)`, `resolveOrgPrincipal`, `org_service` principal, `resolveGroupMembership` | WS-7, WS-12, WS-13 | platform `organizations/**` |
+| `resolveOrgRole`, `sharing.shareAppWithOrg` | WS-8 | same |
+| `PersonRef` | WS-6 | `team-org.ts` |
+| `orgOwnership.blockingOrgs(actorId)` (lands in WS-11 A1) | WS-15 C4 (interim local check until then) | platform |
+| `ShareLinkSource` (implemented by WS-1, WS-5, WS-6, WS-9, WS-16) | those | `packages/ui/src/share` |
+| `OrgSwitcher`, `TeamSidebarGroupSlot` (the "Team sidebar group registry"), `OrgAppsLauncherTab`, `OrgAppsSidebarGroup`, teleport banner | WS-9, WS-12, WS-8 | `packages/ui/src/team/**`, `packages/ui/src/org-apps/**` |
+| **Added (built by WS-11, reviewed by WS-15):** `billing.quoteComputers`, `billing.organizationAccount`, `billing.setOrganizationPayer`, `usage.orgRoi` | WS-11 D3/D5, A4 | `packages/contracts/src/fleet.ts` |
+| **Added (Q31, accepted 2026-12-08):** `sharing.sharedWithMe` (items shared with the caller, read-only list) and `sharing.openDialog` (opens the shared Share dialog for a file or app ref), both built in WS-11 B1 | WS-10 (Office "Shared with me" and Share) | `packages/contracts/src/team-org.ts`, `packages/client/src/team/**` |
+| Not produced in v1: `org.drive.list`, `team.freeBusy` (Q31: Office hides Org drive and the team free-busy row in v1) | WS-10 | — |
+
+### WS-12 Discover (2790)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `client.discovery.*`, `discovery.events`, MCP `discovery.get_sop|report_outcome|add_finding`, `InboxSource` source `discovery`, briefs for WS-6/WS-5 | WS-4, WS-17 | `@matrix-os/contracts/discovery` |
+
+### WS-13 Messaging (2795)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `POST /internal/messaging/notify` | WS-4, WS-6 | `packages/contracts/src/messaging-v2.ts` |
+| `messaging.changed`, `slack.mention` (dot form) | WS-6 B6 (Slack source, Wave 3), WS-15 | same |
+| `messaging.*` SDK, `/approve/:token` resolve/decide | WS-17 | `packages/client/src/messaging/**` (was `namespaces/messaging.ts`) |
+| `MessagingOverview` | WS-15 Settings search | `packages/ui/src/messaging/**` |
+
+### WS-14 Voice and overlay (2791)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `openMatrixAgent({ context?, prefill? })` (canonical for `overlay.open`, `overlay.askAbout`) | WS-3, WS-9, WS-10 | `packages/ui/src/matrix-agent/**` |
+| **Added:** `matrixAgent.state` (idle, working, needs-you, open) | WS-3 titlebar | lands in WS-14 A1 |
+| `voice.capabilities()` (personas live in `talk.personas`; there is no `voice.voices.list` or `voice.catalog`), `voice.preferences.*`, `voice.sessions.open({ mode })`, `speech.dictation.open` | WS-5, WS-6, WS-7, WS-12, WS-17 | `@matrix-os/contracts/voice-session`, `voice-preferences` |
+| **Added:** host-internal `voice.sessions.openForRespondent({ briefId, maxSessionMs, locale, persona })`; interview `briefId` is opaque (breaks the WS-7 ↔ WS-14 cycle) | WS-12, WS-7 | lands in WS-14 D1 |
+| **Added:** Electron main `registerGlobalShortcut(id, accelerator, handler)` (the "Electron global-shortcut registry") | WS-7 quick capture, WS-9 | `desktop/src/main/speech/global-shortcuts.ts`; lands in WS-14 B3 |
+| `speech:synthesize` platform op; **added:** `audio/ogg; codecs=opus` transcription input | WS-13 C3, kernel `speak` | `packages/platform/src/speech/**`; lands in WS-14 D2 |
+| `VoiceSettingsSection`, `DictationTargetRegistry`, `MatrixOS.dictation.insert` | WS-15, WS-1 (overlay slot) | `packages/ui/src/voice-settings/**` |
+
+### WS-15 Lifecycle and billing (2792)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `registerSettingsPage` (`SettingsSectionRegistry`), `SettingsEmptyCard` | WS-1, WS-2, WS-3, WS-4, WS-6, WS-7, WS-9, WS-11, WS-13, WS-14, WS-16 | `packages/ui/src/settings/**` |
+| `openSignUp({ returnTo })`, sign-up `?invite=<token>` | WS-3, WS-11 | platform `auth-pages.ts` |
+| `FreeOfferSlot`, `provisionFreeRuntimeForRequest` with optional `capacity` (`FreeCapacityPort`), `pauseFreeComputer`/`resumeFreeComputer` | WS-16 | `packages/platform/src/free-tier/**` |
+| `billing.*`, `account.*`, `settings.appearance.*` (composition over WS-2 `themes.active|apply`, not `themes.get`), `usage.summary|history`, `accountPool.*` incl. `accountPool.choices(harness)`, `budgets.*`, `system.capacity`, `resolveHarnessAccountEnv` | WS-3, WS-4, WS-5, WS-17 | `packages/contracts/src/{lifecycle,ai-accounts,settings}/**`, `packages/client/src/{billing,account,usage,ai-accounts,budgets,system}/**` |
+| **Added:** optional `attribution { kind, id }` on ai-usage records | WS-13 B6 (per-requester Slack spend) | `packages/contracts/src/ai-usage/**` |
+| Lifecycle PostHog events (`lifecycle_*`), `lifecycle.free.asleep` | WS-16 (funnel), WS-17 (push) | — |
+
+### WS-16 Launch and growth (2793)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `growth.*` (waitlist, holds, first run, credit state, milestones, referral), `runShares.*`, `imports.*`, `growthAdmin.*` | WS-15, WS-17 | `@matrix-os/contracts/growth`, `packages/client/src/{growth,run-shares,imports}/**` (was `modules/*.ts`) |
+| `growth.credit` (canonical; not `credit.starter.state`), `growth.milestone`, the `activated` milestone | WS-15, WS-12 | same |
+| Campaign claim API (starter, referral, paid; **also the free onboarding allowance**, campaign `her_onboarding`) | WS-15, WS-7 (was `freeOnboardingAllowance`) | `packages/platform/src/growth/**` |
+| `WaitlistCard`, `ClaimHoldCard`, `FirstAgentCard`, `CreditLowBanner`, `RunShareDialog`, `ReferralRow`, `ChatImportPanel` v2 | WS-15, WS-3 | `packages/ui/src/growth/**` |
+
+### WS-17 Mobile (2794)
+
+| Interface | Consumers | Contract location |
+|---|---|---|
+| `@matrix-os/contracts/mobile`, `@matrix-os/client/mobile`, `mobile.decoratePush` | WS-4 push, WS-12, WS-15, WS-16 | `packages/contracts/src/mobile.ts`, `packages/client/src/mobile/**` |
+| Native push, Live Activities, widgets, share-sheet `BrainCapturePort` source | WS-7, WS-12, WS-15, WS-16 | `apps/mobile/**` |
+
+## Dependency cycles found and how they are broken
+
+| Cycle | Break |
+|---|---|
+| WS-3 ↔ WS-4 (rail dot needs `agents.inbox.counts`; WS-4 needs WS-3 registries) | Inversion: WS-4 registers its rail badge and status segment through `registerRailItem`/`registerStatusSegment`. WS-3 never imports WS-4. |
+| WS-3 ↔ WS-14 (titlebar rabbit button; overlay needs `topBar.agentSlot`) | Inversion: WS-14 mounts `MatrixAgentButton` into `topBar.agentSlot` and exposes `matrixAgent.state`. |
+| WS-3 ↔ WS-5, WS-3 ↔ WS-9, WS-3 ↔ WS-15 | Same: `registerTabSurface`, `registerRightPanelTab`, `registerSettingsPage` are mounted by the producer of the content. |
+| WS-5 ↔ WS-7 (`MemoryPort` / `BrainSearchPort`) | Both ports are interfaces in contracts and injected at gateway startup. WS-5 C4 delegates "when present"; WS-7 consumes `MemoryPort` from Wave 1. |
+| WS-7 ↔ WS-14 (Her onboarding needs interview mode; interview mode needs WS-7 brief ids) | WS-14 D1 takes an opaque `briefId` and ships with a mock brief; WS-7 registers brief content. |
+| WS-9 A4 ↔ WS-11 A5/B4 (teleport view, launcher Org tab, share menu) | WS-9 A4 ships mount points (`ViewOnlyDesktop`, launcher tab mount, `AppContextMenu` item registry); WS-11 registers its items. A4 lands late Wave 2 after WS-11 B1. |
+| WS-15 ↔ WS-16 (Free-card slot / waitlist; free admission / capacity port) | Contract first: WS-16 contract PR defines `FreeCapacityPort`, WS-15 implements it in `provision-free-runtime.ts`, WS-16 A1 mounts `WaitlistCard` into `FreeOfferSlot`. |
+| WS-4 ↔ WS-15 (spawn picker account row needs `accountPool.choices`; account switching needs `HarnessLimitSignal`) | WS-4 emits `HarnessLimitSignal` in A6 (Wave 1); the A3 account row stays hidden until WS-15 E2 (Wave 2). |
+| WS-6 ↔ WS-13 (`slack.mention` trigger; `rabbits.resolveHandle`) | Layer order: WS-6 A1 (Wave 1) gives `resolveHandle`; the WS-6 B6 Slack source stays hidden until WS-13 Stack B (Wave 3). |
+| WS-11 ↔ WS-15 (invite sign-up; delete-account org check) | WS-15 C1 ships `?invite=` in Wave 1; WS-15 C4 ships an interim org-owner check behind `orgOwnership.blockingOrgs`'s signature until WS-11 A1 (Wave 2). |
+| WS-2 C (CLI parity) ↔ every workstream | Not a real cycle: WS-2 A is Wave 0; WS-2 C consumes finished operations in Waves 2-3. |
+
+No cycle remains at layer level.
+
+## Coordinator decisions (overnight build, 2026-12-08)
+
+Decisions made while the swarm runs. Each names the request, the contract, and who was told.
+
+- **D1 · fast-check (request `ws15-fast-check`).** `fast-check ^4.11.0` is a root devDependency, added once on `hamed/sv2-fast-check` (commit `7142a04c76`, PR #4080). Workstreams merge that exact commit instead of adding the dependency themselves, so lockfiles do not conflict. Told: all 17 workstreams and the integrator.
+- **D2 · Shared mount files.** `vitest.config.ts` aliases, `packages/contracts/{package.json,src/index.ts}` exports and `packages/platform/src/feature-flags/server-flags.ts` flag entries are additive, one line per workstream. The integrator resolves conflicts there by keeping every side's line.
+- **D3 · Formal model CI (request `ws13-alloy-ci`).** One runner, `scripts/formal/check-models.sh`, and one workflow, `Formal Models`, on `hamed/sv2-formal-ci` (commit `70b1ebac1d`, PR #4081). TLA+ models are `specs/<ws>/models/<Name>.tla` with `<Name>.cfg` or `<Name>-<variant>.cfg`; Alloy models are `*.als`, where every `check` must be UNSAT and every `run` SAT. The jars are pinned by sha256. Workstreams merge that commit and do not ship their own runners. Told: all workstreams and the integrator.
+- **D4 · vitest thread cap.** vitest 4.1 rejects `--poolOptions.forks.maxForks`; use `--pool=forks --maxWorkers=2`.
+- **D5 · Stubs while ENG-635 is unmerged.** WS-2 builds on the ENG-635 stack, which is not on `main` yet. Workstream branches keep their `// swarm-stub` and match WS-2's contract: flag names from `STUDIO_V2_FLAGS`, a flag is on only when its parents are on, `MATRIX_FLAGS` is a comma list where `all` turns every flag on and `-name` turns one off, and an off flag returns 503, never 404. Workstream branches do not merge WS-2's branch. Only `hamed/studio-v2-dev` merges it. Stubs are swapped for the real contract once ENG-635 is on `main`.
+- **D6 · Waitlist slot and capacity port (request `ws16-waitlist-mount`).** WS-15 owns `FreeOfferSlot` and `provision-free-runtime.ts` and does not import WS-16 code. It exposes two seams, typed structurally in its own files:
+  - `FreeOfferSlot` takes `waitlist?: () => ReactNode`.
+  - Admission takes an optional `capacity?: { admit(trx, { clerkUserId, at }): Promise<'ok' | 'busy'> }`. It is called right after `takeCapacityLock(trx)` in both `admit` and `claimFreeSlot`, and `busy` returns `{ kind: 'busy' }`. Without `capacity`, behaviour is unchanged.
+
+  WS-16 exports `WaitlistCard`, `createGrowthClient` and `createFreeCapacityPort`. The composition line that passes them in lives at the mount site: the integrator adds it in `hamed/studio-v2-dev`, and on `main` it goes in whichever of the two PRs lands second. `FreeOfferState` derives from `GET /api/growth/free-capacity` (`open|full|closed`).
+- **D7 · Temporary mounts before the registries land (request `ws6-rabbits-mounts`).** WS-3's Studio registries (`registerRailItem`, `registerSidebarPane`, `registerStudioCommand`, `registerCreateAction`, `registerTabSurface`) and WS-9's `registerBuiltinSurface` are the only mount paths, and their contracts are already fixed.
+  - Until a registry lands, a consumer (WS-6, WS-7 `__brain__`, WS-12 `__discover__`, WS-8, and others) may add one-line mounts in WS-3 or WS-9 files on its own branch, each marked `// swarm-stub: mount via <registry> from WS-<n>`.
+  - The integrator keeps both sides of these lines in `hamed/studio-v2-dev`.
+  - When the registry lands, the consumer replaces its one-line mounts with registry calls in its own files. Such a mount never reaches a PR to `main`.
+  - WS-3 ships `packages/ui/src/studio/registry/` and WS-9 ships `ws9-builtins.tsx` as early as their plans allow, because many consumers depend on them.
+- **D8 · WS-3 registries are available (refines D7).** The registries landed at `d6df0ca7b0` on `hamed/ws3-studio-shell`: 2.5k lines including WS-3 A1, based on `main`, with no ENG-635. Import them from `@matrix-os/ui/studio`: `registerRailItem`, `registerSidebarPane`, `registerTabSurface`, `registerRightPanelTab`, `registerStatusSegment`, `registerStudioCommand`, `registerCreateAction`, `registerSidebarRowMenu`, `registerPaneMenuItem`, `registerShellBanner`, `registerFirstRunStep` and `registerComputersColumn`. Each takes an optional `{ flag }`. The rail ids are `studio, agents, team, rabbits, brain, schedules, apps, more, settings`.
+  - Consumers that mount into Studio merge exactly `d6df0ca7b0` (`git merge --no-edit d6df0ca7b0`) and register from their own files, replacing their D7 one-liners in WS-3 files.
+  - Their PRs then depend on WS-3's first PR and stay draft until it is on `main` (waves.md rule).
+  - The same rule applies to WS-9's `registerBuiltinSurface` once WS-9 posts its commit.
+- **D9 · Shortcut contract PR #2 (request `ws14-shortcut-contract`, per Q41).** The bindings:
+  - `agent.toggle` is ⌘J / Ctrl+J, and opens the overlay everywhere.
+  - `chat.new-thread` moves to ⌘⇧J.
+  - `agent.side-panel` is ⌘⌥J / Ctrl+Alt+J, not ⌘⇧K, which is "Ask about this" on Web.
+  - `voice.talk` is ⌘⇧Space with `keyUp: true`. `voice.dictate` is ⌘E on Mac and Ctrl+Alt+E elsewhere, with `keyUp: true`. Both are in the group `voice`.
+  - Brain quick capture is ⌘⇧C.
+  - Action definitions get `keyUp?: true`, and `desktop/src/main/shortcuts/input-matcher.ts` passes key-up only for those actions.
+
+  Conflicts this resolves: WS-3 R41's right-panel toggle moves off ⌘J to ⌘⌥B / Ctrl+Alt+B. WS-4 INB-8/INB-10 "⌘J jumps to the session" becomes ↩ on a focused inbox item or ping, plus click.
+
+  Landed at `249268b562`, PR #4083. WS-14 writes this one contract commit on its own branch `hamed/sv2-shortcuts-contract` from `origin/main`. It touches only `packages/contracts/src/keyboard-shortcuts.ts`, `input-matcher.ts` and their tests, TDD. WS-3, WS-4, WS-7 and WS-14 merge that exact commit, which goes up as its own PR with ENG-756.
+- **D10 · Schema revision generations (bug `ws8-ws16-schema-generation-42-clash`).** `packages/platform/src/database/migration-revision.ts`, and any gateway equivalent, holds one global counter, so it is serialized. Each branch bumps to `main`'s generation + 1. Whichever PR lands on `main` second rebases, takes the next number and recomputes the fingerprint. That is a rebase step, not a bug. In `hamed/studio-v2-dev` the integrator renumbers in merge order. Workstreams never pre-claim numbers ahead of `main`.
+- **D11 · WS-9 built-in surface registry is available.** `registerBuiltinSurface('__<name>__', Component)` landed at `5c8d534c63` on `hamed/ws9-desktop-files-browser`, in `shell/src/components/desktop/ws9-builtins.tsx`. The component receives `{ windowId, path, title, active, visible, mobile, presentation, close }`. It is rendered in `DesktopWindow` (Web Desktop) and `CanvasWindow` (Web Canvas).
+  - A consumer adds exactly one import line for its registering module to `shell/src/components/desktop/builtin-surface-mounts.ts`. That file is a shared mount file, additive per D2.
+  - Consumers merge exactly `5c8d534c63` and delete their D7 one-liners in WS-9 files. On Electron, tabs register through WS-3's `registerTabSurface` (D8).
+- **D12 · Studio built-in paths and the Electron registration host (request `ws7-studio-brain-mount`).** WS-3 makes two changes:
+  1. `STUDIO_BUILTIN_PATHS` (`packages/contracts/src/studio/tab-ref.ts`) is no longer a closed list that every consumer edits. A built-in tab path is any `__[a-z0-9-]+__`. `registerTabSurface({ kind: "builtin", path })` validates against that pattern and against the set of registered surfaces. Retired paths such as `__workspace__` are still refused.
+  2. Electron gets one startup registration host, `desktop/src/renderer/src/features/studio-registrations.ts`. It is imported once before the first render, and the Web shell gets the same host at `shell/src/components/studio/studio-registrations.ts`. Each consumer adds exactly one import line for its own registration module to these files, which are additive per D2. Consumers keep their D7 one-liners until WS-3 posts this commit's sha, then delete them in the same change that switches to the registry.
+- **D13 · Opening tabs from registered entries (request `ws11-team-tab`; extends D12).**
+  - The D12 startup host calls each workstream's `register<Name>Studio(host)` with one `StudioHost`, `{ openTab(ref: TabRef), openSettings(pageId) }`, provided by WS-3 for both Electron and Web. Registered `onSelect` and `run` handlers close over `host`, and no workstream imports Studio stores.
+  - Built-in tab refs may carry bounded params: `{ kind: "builtin", path: "__team__", params?: Record<string, string> }`, with at most 8 keys and values matching `SAFE_SLUG` or UUID. Team uses `params.organizationId`.
+  - Applies to WS-6 `registerRabbitsStudio`, WS-7 `registerBrainStudio`, WS-11 `registerTeamStudio` and later consumers.
+- **D14 · View-import ratchet vs. D5 stub clients (bug `program-ws2-s10-ratchet-vs-d5-stubs`).** Option (c), with a dev-only bridge.
+  - On `main`, the merge order is ENG-635 → WS-2 A1/A2 → consumers. Each consumer rebases onto `main` once WS-2 A2 is there and replaces its stub client (`*-client.ts` with direct `fetch` or IPC) with its `@matrix-os/client` namespace before it leaves draft.
+  - Nobody adds stub files to `view-import-baseline.json`, and nobody adds `pattern-allow` lines for them.
+  - In `hamed/studio-v2-dev` only, the integrator keeps one dev-only commit that lists the stub files in the baseline. It never reaches a PR.
+  - WS-2 publishes how a consumer gets a namespace: its routes declared with `defineApiRoute` generate `client.<domain>`. WS-5, 7, 9, 11, 12 and 16 write their gateway routes that way now, so the swap is mechanical.
+- **D15 · Self-serve client domains without breaking D5.** WS-2 (`e45ef44f2f`) lets each domain self-serve: a domain adds its own `domains/<domain>.ts`, one line in `domains/index.ts`, and `registerOperationHandler` / `registerPlatformOperationHandler` calls. Because D5 still holds (workstream branches do not merge WS-2, which carries ENG-635), this work goes on a separate side branch:
+  - The side branch is `hamed/ws<N>-ops` from `e45ef44f2f`. It holds only the domain file, the index line and the handler registrations, with the schemas copied from or re-exported by the producer's contracts.
+  - The integrator merges it into `hamed/studio-v2-dev`, so the dev build gets real `client.<domain>` calls.
+  - On `main` it becomes the consumer's first layer after WS-2 lands, at which point D14's stub swap happens.
+  - Priority: after the workstream's planned layers for tonight. Stubs already make the dev build testable.

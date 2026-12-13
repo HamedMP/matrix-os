@@ -5,7 +5,7 @@ import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminal
 
 const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
   home: "builtin", browser: "builtin", work: "chat", chat: "chat", projects: "project", project: "project",
-  task: "project", terminal: "terminal", terminals: "terminal", files: "builtin", editor: "builtin",
+  terminal: "terminal", terminals: "terminal", files: "builtin", editor: "builtin",
   vscode: "builtin", notes: "app", apps: "app", app: "app", settings: "builtin", shared: "chat", studio: "builtin",
 };
 

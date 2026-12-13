@@ -1,3 +1,4 @@
+import { SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { admittedOwnerHttpInput, hasOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
@@ -68,6 +69,7 @@ export interface CanonicalTurnProvenance extends OwnerHttpInputProvenance {
     revision: number; mode: "interview"; prompt: string;
     withheldMarkdown: ProjectSetupMarkdownKind[];
   };
+  [SLACK_SUMMARY_DISPATCH]?: true;
   [ROUTINE_DIRECT_DISPATCH]?: RoutineDirectDispatch;
   [ACCOUNT_SWITCH_CONTINUATION]?: AccountSwitchContinuationGrant;
   routineCreationProof?: string;
@@ -148,7 +150,7 @@ async function admitTimedTurn(
     const record = await deps.repository.get(owner, chatId);
     if (!record || (interview && (!record.projectId || record.chat.collaboration))) return mapRepositoryError(new ChatNotFoundError(chatId));
     let prepared;
-    try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input); }
+    try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input, ownerHttpInput); }
     catch (error: unknown) { return mapRepositoryError(error); }
     if (input.botCreation && !prepared?.context?.botCreation) throw new CanonicalChatOrchestrationError(
       safeError("capability_mismatch", "Bot drafting is unavailable in this Chat."), 400);

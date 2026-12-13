@@ -22,25 +22,36 @@ export function useBotConnectionRequest(
     if (!client?.setupChat || !chatId || !agentId || !runId) return;
     const source = client.setupChat;
     let current = true;
-    void source.detail(chatId).then(detail => {
-      const { chat, projectId } = detail.record;
-      if (!current || chat.id !== chatId || chat.ownerScope.type !== "personal"
-        || chat.lifecycle !== "active" || chat.collaboration || projectId) return;
-      const run = detail.runs.find(row => row.id === runId && row.chatId === chatId && row.driverKind === "matrix_bot"
-        && row.instanceId === "matrix_bot_default");
-      if (run?.status !== "completed") return;
-      const turn = detail.turns.find(row => row.id === run.turnId && row.chatId === chatId);
-      const ownerId = chat.ownerScope.ownerId;
-      if (!detail.messages.some(message => message.id === turn?.inputMessageId && message.chatId === chatId
-        && message.role === "user" && message.state === "committed" && message.actorId === ownerId)) return;
-      const activity = detail.activities.find(row => row.type === "bot.connection.requested" && row.chatId === chatId
-        && row.runId === runId && row.sessionId === agentId);
-      const resource = activity && readBotConnectionRequest(activity);
-      if (resource) setRead({ client, request: { chatId, agentId, runId, resource } });
-    }).catch((failure: unknown) => {
-      if (current) console.warn("[bots] Connection request unavailable:", failure instanceof Error ? failure.name : "UnknownError");
-    });
-    return () => { current = false; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + 60_000;
+    const load = async () => {
+      try {
+        const detail = await source.detail(chatId);
+        const { chat, projectId } = detail.record;
+        if (!current || chat.id !== chatId || chat.ownerScope.type !== "personal"
+          || chat.lifecycle !== "active" || chat.collaboration || projectId) return;
+        const run = detail.runs.find(row => row.id === runId && row.chatId === chatId && row.driverKind === "matrix_bot"
+          && row.instanceId === "matrix_bot_default");
+        if (run?.status !== "completed") {
+          if (run && run.status !== "failed" && run.status !== "aborted" && Date.now() < deadline) {
+            timer = setTimeout(() => { void load(); }, 1500);
+          }
+          return;
+        }
+        const turn = detail.turns.find(row => row.id === run.turnId && row.chatId === chatId);
+        const ownerId = chat.ownerScope.ownerId;
+        if (!detail.messages.some(message => message.id === turn?.inputMessageId && message.chatId === chatId
+          && message.role === "user" && message.state === "committed" && message.actorId === ownerId)) return;
+        const activity = detail.activities.find(row => row.type === "bot.connection.requested" && row.chatId === chatId
+          && row.runId === runId && row.sessionId === agentId);
+        const resource = activity && readBotConnectionRequest(activity);
+        if (resource) setRead({ client, request: { chatId, agentId, runId, resource } });
+      } catch (failure: unknown) {
+        if (current) console.warn("[bots] Connection request unavailable:", failure instanceof Error ? failure.name : "UnknownError");
+      }
+    };
+    void load();
+    return () => { current = false; clearTimeout(timer); };
   }, [client, chatId, agentId, runId]);
   const request = read?.request;
   return read?.client === client && request?.chatId === chatId && request?.agentId === agentId && request?.runId === runId

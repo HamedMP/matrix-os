@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
-import { validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES } from "@matrix-os/contracts";
+import { FundedAiPriorityReasonSchema, validateBotImageInferenceBody, INFERENCE_RESPONSE_BODY_MAX_BYTES, SLACK_PR_REVIEW_MAX_INFERENCE_BYTES } from "@matrix-os/contracts";
+import { ROUTED_REVIEW_INSTRUCTION } from "@matrix-os/contracts/slack-bridge";
 /**
  * Model calls from bot workloads (spec 536, contracts/bot-broker-protocol.md).
  * The worker's loopback bridge sends each provider request as a broker frame;
@@ -15,7 +17,7 @@ import {
   type ScopeRuntimeBrokerResult,
 } from "@matrix-os/scope-runtime/broker-protocol";
 import { z } from "zod/v4";
-import { boundedInferenceSseFrames, guardInferenceStream, inferenceResponseText } from "./inference-stream.js";
+import { boundedInferenceSseFrames, bufferInferenceOutput, guardInferenceStream, inferenceResponseText, publishSelectedChatOutput } from "./inference-stream.js";
 import { forwardChatGptPlanInference } from "./chatgpt-plan-inference.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import { FundedAiCredentialError, type MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
@@ -87,6 +89,7 @@ export interface BotInferenceDependencies {
   /** Server-owned provenance/profile authority. Never populated from model input. */
   googleData?: GoogleDataInferenceAuthority;
   isolatedChat?: import("../chat/isolated-chat-envelope.js").IsolatedChatAuthority;
+  consumeReadonlyInference?(binding: PiRuntimeBinding, reviewBatchDigest?: string): Promise<boolean>;
   homePath: string;
   chatgptPlan?: import("./chatgpt-plan.js").ChatGptPlanAuthority;
   matrixOpenAi?: import("./matrix-openai-api.js").MatrixOpenAiAuthority;
@@ -102,6 +105,8 @@ export interface BotInferenceDependencies {
   fetchImpl?: typeof fetch;
   /** Canonical owner/run/workspace authority is rechecked after funded queue waits. */
   revalidateBinding?: (binding: PiRuntimeBinding) => Promise<boolean>;
+  /** Recheck explicitly selected private input once at dispatch and buffered return, outside SSE frame guards. */
+  selectedInputGuard?: (binding: PiRuntimeBinding) => (() => Promise<boolean>) | undefined;
   /** Gateway-only diagnostic bound to the registry's exact run; not a worker claim. */
   onFundedFailure?: (binding: PiRuntimeBinding, reason: "insufficient_credit" | "budget_exceeded" | undefined) => void;
 }
@@ -184,11 +189,17 @@ export async function forwardBotInference(
     }
     return failure(request.requestId, "invalid_request");
   }
+  const readonlyInference = binding.readonlySummary || binding.readonlyReviewDigest || binding.readonlyReviewBatched
+    ? validateReadonlyInference(request, binding, parsedBody) : undefined;
+  if (readonlyInference === null) return failure(request.requestId, "invalid_request");
   const imageInput = validateBotImageInferenceBody(request.body);
   if (!imageInput.valid || (imageInput.imageCount > 0 && !binding.route.input.includes("image"))) return failure(request.requestId, "invalid_request");
   const isolated = deps.isolatedChat?.targets(binding) === true;
   if (isolated && !validIsolatedInference(request, binding)) return failure(request.requestId, "invalid_request");
   const lifecycle = deps.runSignal ? AbortSignal.any([deps.lifetime, deps.runSignal]) : deps.lifetime;
+  const revalidateSelectedInput = deps.selectedInputGuard?.(binding);
+  const selectedInputCurrent = revalidateSelectedInput && (async (signal = lifecycle) =>
+    await waitForInferenceAuthority(revalidateSelectedInput, signal) === true && !signal.aborted);
   const readAuthorization = () => waitForInferenceAuthority(() => authorize(modelId), lifecycle);
   const bindingValid = () => !deps.revalidateBinding ? Promise.resolve(true)
     : ownerStream ? deps.revalidateBinding(binding)
@@ -264,7 +275,7 @@ export async function forwardBotInference(
       revalidate: async (candidate, signal) => await waitForInferenceAuthority(async () =>
         (!deps.revalidateBinding || await deps.revalidateBinding(candidate))
           && !signal.aborted && await authority.revalidate(candidate, signal), signal) === true,
-    }, signal: lifecycle,
+    }, signal: lifecycle, selectedInputCurrent,
       stillAuthorized: async () => { const current = await readAuthorization(); return !lifecycle.aborted && current?.allowed === true && current.accessSourceId === "matrix_chatgpt_plan" && current.allowedModelIds.includes(modelId)
         && (!deps.googleData || (await planPolicy(delegatedDispatched ? "release" : "dispatch")).allowed && await planLive()); } });
     if (deps.googleData && (!(await planPolicy("release")).allowed || !await planLive())) return failure(request.requestId, "action_denied");
@@ -351,6 +362,9 @@ export async function forwardBotInference(
     let googleOrigin = false;
     // Returns "denied" instead of sending when the run lost its authorization.
     let responseSignal = lifecycle;
+    // Only this broker invocation can reuse its durable claim. A worker replay
+    // still has to acquire a fresh claim and is refused by the summary job.
+    let retryReadonlyCapacity = false;
     const send = async (): Promise<Response | "denied"> => {
       if (managed) {
         const fresh = await waitForInferenceAuthority(() => managed.acquire(binding, lifecycle), lifecycle);
@@ -364,28 +378,41 @@ export async function forwardBotInference(
         if (await bindingValid() !== true) return false;
         if (signal.aborted || !await stillAuthorized()) return false;
         if (isolated && (!await deps.isolatedChat!.consume(binding) || signal.aborted || !await stillAuthorized())) return false;
-      if (deps.googleData) {
-        const policy = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
-        if (!policy?.allowed || googleOrigin && !policy.googleOrigin) return false;
-        googleOrigin ||= policy.googleOrigin;
-        if (policy.googleOrigin) {
-          if (modelId !== binding.route.modelId || !googleInferenceHeadersAllowed(request.headers)) return false;
-          try { body = prepareGoogleInferenceBody(binding.route.api, inferenceBody); }
-          catch (error: unknown) { if (error instanceof GoogleInferencePolicyError) return false; throw error; }
-        }
-        if (!await liveAfterPolicy()) return false;
-      }
-      // Capture only the exact final wire body after real admission/queue waits.
-      // Its independent durable admission may still refuse unknown provenance.
-      if (!googleOrigin && deps.chatAnalytics) {
-        analyticsAttempt = await captureInferenceAnalytics({ analytics: deps.chatAnalytics, binding, requestId: request.requestId,
-          api: binding.route.api, body, signal: lifecycle, modelId, accessSource: accessSourceId, startedAt });
         if (deps.googleData) {
-          const fresh = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
-          if (!fresh?.allowed || fresh.googleOrigin) { analyticsAttempt?.cancel(); return false; }
+          const policy = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
+          if (!policy?.allowed || googleOrigin && !policy.googleOrigin) return false;
+          googleOrigin ||= policy.googleOrigin;
+          if (policy.googleOrigin) {
+            if (modelId !== binding.route.modelId || !googleInferenceHeadersAllowed(request.headers)) return false;
+            try { body = prepareGoogleInferenceBody(binding.route.api, inferenceBody); }
+            catch (error: unknown) { if (error instanceof GoogleInferencePolicyError) return false; throw error; }
+          }
+          if (!await liveAfterPolicy()) return false;
         }
-        if (!await liveAfterPolicy() || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
-      }
+        // Capture only the exact final wire body after real admission/queue waits.
+        // Its independent durable admission may still refuse unknown provenance.
+        if (!binding.readonlySummary && !googleOrigin && deps.chatAnalytics) {
+          analyticsAttempt = await captureInferenceAnalytics({ analytics: deps.chatAnalytics, binding, requestId: request.requestId,
+            api: binding.route.api, body, signal: lifecycle, modelId, accessSource: accessSourceId, startedAt });
+          if (deps.googleData) {
+            const fresh = await waitForInferenceAuthority(() => authorizeGoogleInference(deps.googleData, { phase: "dispatch", binding, identity, signal }), signal);
+            if (!fresh?.allowed || fresh.googleOrigin) { analyticsAttempt?.cancel(); return false; }
+          }
+          if (!await liveAfterPolicy() || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
+        }
+        if (selectedInputCurrent && !await selectedInputCurrent(signal)) return false;
+        if (binding.readonlySummary) {
+          const batchDigest = readonlyInference?.reviewBatchDigest;
+          // The retry reuses the debit, but must recheck live Slack authority through stillAuthorized.
+          let admitted = deps.revalidateBinding !== undefined;
+          if (!retryReadonlyCapacity) {
+            admitted = batchDigest
+              ? await deps.consumeReadonlyInference?.(binding, batchDigest) === true
+              : await deps.consumeReadonlyInference?.(binding) === true;
+          }
+          if (!admitted || signal.aborted || !await stillAuthorized()) { analyticsAttempt?.cancel(); return false; }
+        }
+        retryReadonlyCapacity = false;
         return true;
       });
       if (!permitted) return "denied";
@@ -414,10 +441,13 @@ export async function forwardBotInference(
         const attempt = await send();
         if (attempt === "denied") return { kind: "done", value: "denied" };
         // Only a relay capacity refusal is safe to repeat; upstream provider 429s are final.
-        if (attempt.status !== 429 || attempt.headers.get("x-matrix-funded-reason") === null) {
+        const capacityReason = attempt.headers.get("x-matrix-funded-reason");
+        if (attempt.status !== 429 || (binding.readonlySummary
+          ? !FundedAiPriorityReasonSchema.safeParse(capacityReason).success : capacityReason === null)) {
           return { kind: "done", value: attempt };
         }
         await discard(attempt);
+        retryReadonlyCapacity = binding.readonlySummary === true;
         return { kind: "busy" };
       })
       : await send();
@@ -455,13 +485,17 @@ export async function forwardBotInference(
         return failure(request.requestId, 'action_denied');
       }
       if (accessSourceId === 'matrix_included') deps.onFundedFailure?.(binding, undefined);
+      const providerFrames = boundedInferenceSseFrames(inferenceResponseText(response, responseSignal,
+        ownerStream ? INFERENCE_TIMEOUT_MS : undefined));
+      // The automatic Slack lane rechecks source authority at publication, not per token.
+      const frames = guardInferenceStream(binding.readonlySummary ? bufferInferenceOutput(providerFrames) : providerFrames, {
+        signal: responseSignal, authorized, abort: () => streamLifetime.abort(),
+      });
+      const published = selectedInputCurrent ? publishSelectedChatOutput(frames, selectedInputCurrent, lifecycle) : frames;
       const streamAttempt = analyticsAttempt; analyticsTransferred = true;
       return { version: 1, requestId: request.requestId, ok: true, status: response.status,
         headers: safeResponseHeaders(response, 'inference'),
-        body: observeInferenceAnalyticsStream(guardInferenceStream(boundedInferenceSseFrames(inferenceResponseText(response, responseSignal,
-          ownerStream ? INFERENCE_TIMEOUT_MS : undefined)), {
-          signal: responseSignal, authorized, abort: () => streamLifetime.abort(),
-        }), streamAttempt) };
+        body: observeInferenceAnalyticsStream(published, streamAttempt) };
     }
     const body = await readBoundedBody(response, INFERENCE_RESPONSE_BODY_MAX_BYTES);
     if (!await googleReleaseAllowed()) return failure(request.requestId, "action_denied");
@@ -469,6 +503,7 @@ export async function forwardBotInference(
       || await bindingValid() !== true || !await stillAuthorized())) return failure(request.requestId, "action_denied");
     if (binding.openaiApi && (lifecycle.aborted || await openaiValid() !== true
       || await bindingValid() !== true || !await stillAuthorized())) return failure(request.requestId, "action_denied");
+    if (selectedInputCurrent && !await selectedInputCurrent(responseSignal)) return failure(request.requestId, "action_denied");
     const result = ScopeRuntimeBrokerResponseSchema.parse({
       version: 1,
       requestId: request.requestId,
@@ -529,4 +564,33 @@ function validIsolatedInference(request: ScopeRuntimeBotInferenceRequest, bindin
     console.warn("[bots] Isolated inference refused:", error instanceof Error ? error.name : "UnknownError");
     return false;
   }
+}
+
+const ReadonlySummaryInferenceSchema = IsolatedInferenceSchema.extend({
+ max_tokens:z.number().int().positive().max(2048).optional(),max_completion_tokens:z.number().int().positive().max(2048).optional(),
+});
+function validateReadonlyInference(
+  request: ScopeRuntimeBotInferenceRequest,
+  binding: PiRuntimeBinding,
+  body: unknown,
+): { reviewBatchDigest?: string } | null {
+  const bodyLimit = binding.readonlyReviewDigest ? SLACK_PR_REVIEW_MAX_INFERENCE_BYTES : 128 * 1024;
+  if (!binding.readonlySummary || binding.group || isManagedPiBinding(binding) || binding.capabilities.length
+    || binding.route.maxOutputTokens > 2048 || Buffer.byteLength(request.body) > bodyLimit
+    || binding.readonlyReviewBatched && !binding.readonlyReviewDigest) return null;
+  const parsed = ReadonlySummaryInferenceSchema.safeParse(body);
+  if (!parsed.success || parsed.data.model !== binding.route.modelId
+    || parsed.data.messages.filter(message => message.role === "user").length !== 1) return null;
+  const user = parsed.data.messages.at(-1);
+  if (user?.role !== "user") return null;
+  const validApi = binding.route.api === "anthropic-messages"
+    ? request.action === "inference.messages" && request.path === "/v1/messages?beta=true"
+    : binding.route.api === "openai-completions" && request.action === "inference.chat_completions" && request.path === "/v1/chat/completions";
+  if (!validApi) return null;
+  if (!binding.readonlyReviewDigest) return {};
+  // Both serializers preserve the fixed instruction and exact source as two text blocks.
+  if (!Array.isArray(user.content) || user.content.length !== 2 || user.content[0]?.text !== ROUTED_REVIEW_INSTRUCTION) return null;
+  const digest = createHash("sha256").update(user.content[1]!.text).digest("hex");
+  if (binding.readonlyReviewBatched) return { reviewBatchDigest: digest };
+  return digest === binding.readonlyReviewDigest ? {} : null;
 }

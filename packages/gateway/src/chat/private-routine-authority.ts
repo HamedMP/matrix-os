@@ -1,9 +1,11 @@
-import type { BotCreationSnapshot } from "@matrix-os/contracts";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
-import { sql, type Expression, type Kysely, type Transaction } from "kysely";
+import type { BotCreationSnapshot } from "@matrix-os/contracts";
+import { slackRulePublicationCurrent } from "../slack/rule-publication.js";
+import { sql, type Expression, type Kysely, type QueryExecutorProvider, type Transaction } from "kysely";
 import type { ChatDatabase } from "./database.js";
 import type { ChatOwner } from "./records.js";
 import { ChatConflictError } from "./errors.js";
+import { markPrivateSlackChat } from "./drive-sharing-guard.js";
 
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 
@@ -21,33 +23,45 @@ export function hasNonPrivateChatScopeSql(
   )`;
 }
 
-export async function hasNonPrivateChatScope(executor: Executor, owner: ChatOwner, chatId: string): Promise<boolean> {
+export async function hasNonPrivateChatScope(executor: QueryExecutorProvider, owner: ChatOwner, chatId: string): Promise<boolean> {
   const predicate = hasNonPrivateChatScopeSql(sql.val(owner.type), sql.val(owner.ownerId), sql.val(chatId));
   const result = await sql<{ non_private: boolean }>`SELECT ${predicate} AS non_private`.execute(executor);
   // Missing schema and database failures propagate; neither proves private authority.
   return result.rows[0]!.non_private;
 }
 
-/** Settings suggestions only use an owner's active direct Chat without a wider audience. */
-export async function privateBotSourceChat(db: Pick<Kysely<ChatDatabase>, "selectFrom">, owner: ChatOwner, chatId: string) {
+/** A named recipient must have the direct Chat to itself. */
+export function hasOtherBotBindingSql(chatId: Expression<string>, expectedBotId?: Expression<string>) {
+  return sql<boolean>`EXISTS (SELECT 1 FROM bot_chat_bindings binding WHERE binding.chat_id = ${chatId}
+    AND binding.removed_at IS NULL
+    AND (binding.kind <> 'direct' ${expectedBotId ? sql`OR binding.bot_id <> ${expectedBotId}` : sql``}))`;
+}
+
+/** A source (or destination) must be an active, personal Chat with no wider audience. */
+export async function privateBotSourceChat(db: Executor, owner: ChatOwner, chatId: string, expectedBotId?: string) {
   if (owner.type !== "personal" || isRoutineDirectChatId(chatId)) return undefined;
   return db.selectFrom("chats").select("title")
     .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", owner.ownerId)
     .where("lifecycle", "=", "active").where("project_id", "is", null).where("collaboration", "is", null)
-    .where(sql<boolean>`NOT EXISTS (
-      SELECT 1 FROM bot_chat_bindings binding
-      WHERE binding.chat_id = chats.id AND binding.removed_at IS NULL AND binding.kind <> 'direct'
-    )`)
+    .where(eb => eb.not(hasOtherBotBindingSql(eb.ref("chats.id"), expectedBotId ? sql.val(expectedBotId) : undefined)))
     .where(eb => eb.not(hasNonPrivateChatScopeSql(eb.ref("chats.owner_type"), eb.ref("chats.owner_id"), eb.ref("chats.id"))))
     .where(eb => eb.not(eb.exists(eb.selectFrom("chat_shares").select("id")
       .whereRef("chat_shares.chat_id", "=", "chats.id").where("expires_at", ">", new Date()))))
     .executeTakeFirst();
 }
 
-/** Caller holds the Chat row lock through admission/output commit. Never lock a scope after Chat. */
+function isPrivateAutomaticRequest(requestId: string): boolean {
+  return requestId.startsWith("req_routine_") || requestId.startsWith("req_slack_summary_");
+}
+
+/** Caller holds the Chat row lock through admission/output commit. Never lock a scope after Chat.
+ * Private automatic sources include routines and opted-in Slack summaries. */
 export async function assertPrivateRoutineRequest(executor: Executor, owner: ChatOwner, chatId: string, requestId: string): Promise<void> {
-  if (!requestId.startsWith("req_routine_")) return;
-  if (owner.type !== "personal" || await hasNonPrivateChatScope(executor, owner, chatId)) {
+  if (!isPrivateAutomaticRequest(requestId)) return;
+  if (owner.type !== "personal" || await hasNonPrivateChatScope(executor, owner, chatId) || !await slackRulePublicationCurrent(executor,owner.ownerId,chatId,requestId)) {
+    throw new ChatConflictError(chatId, 0);
+  }
+  if (requestId.startsWith("req_slack_summary_") && !await markPrivateSlackChat(executor, owner.ownerId, chatId)) {
     throw new ChatConflictError(chatId, 0);
   }
 }
@@ -55,7 +69,8 @@ export async function assertPrivateRoutineRequest(executor: Executor, owner: Cha
 /** Managed Pi stores its transcript by owner and Chat; a setup Chat may resume only its own seed/session.
  * Called under the Chat row lock for direct and queued admissions before any content is written. */
 export async function assertPrivateChatAdmission(executor: Executor, owner: ChatOwner, chatId: string,
-  requestId: string, setup?: BotCreationSnapshot): Promise<void> {
+  requestId: string, setup?: BotCreationSnapshot, selectedChats = false): Promise<void> {
+  if (selectedChats && !await privateBotSourceChat(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
   await assertPrivateRoutineRequest(executor, owner, chatId, requestId);
   const history = executor.selectFrom("chat_runs").select("id").where("chat_id", "=", chatId);
   const incompatible = setup
@@ -69,21 +84,26 @@ export async function assertPrivateChatAdmission(executor: Executor, owner: Chat
 export async function assertPrivateRoutineTurn(executor: Executor, owner: ChatOwner, chatId: string, turnId: string): Promise<void> {
   const turn = await executor.selectFrom("chat_turns").select("client_request_id")
     .where("id", "=", turnId).where("chat_id", "=", chatId).executeTakeFirst();
-  if (turn?.client_request_id.startsWith("req_routine_")) {
+  if (turn && isPrivateAutomaticRequest(turn.client_request_id)) {
     return assertPrivateRoutineRequest(executor, owner, chatId, turn.client_request_id);
   }
   const queued = await executor.selectFrom("chat_queued_turns").select("client_request_id")
     .where("chat_id", "=", chatId).where("claimed_turn_id", "=", turnId)
-    .where("client_request_id", "like", "req\\_routine\\_%").limit(1).executeTakeFirst();
+    .where(eb => eb.or([
+      eb("client_request_id", "like", "req\\_routine\\_%"),
+      eb("client_request_id", "like", "req\\_slack\\_summary\\_%"),
+    ])).limit(1).executeTakeFirst();
   if (queued) await assertPrivateRoutineRequest(executor, owner, chatId, queued.client_request_id);
 }
 
 /** Use the persisted turn, including retries whose run request ID changes. */
 export async function assertPrivateRoutineRun(executor: Executor, owner: ChatOwner, chatId: string, runId: string): Promise<void> {
   const run = await executor.selectFrom("chat_runs")
-    .select(["turn_id", sql<boolean>`context_snapshot->'botCreation' IS NOT NULL`.as("drafting")])
+    .select(["turn_id", sql<boolean>`context_snapshot ? 'botCreation'`.as("privateContext"),
+      sql<boolean>`context_snapshot ? 'botChatSources'`.as("selectedSource")])
     .where("id", "=", runId).where("chat_id", "=", chatId).executeTakeFirst();
-  if (run?.drafting && !await privateBotSourceChat(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
+  if (run?.selectedSource && !await privateBotSourceChat(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
+  if (run?.privateContext && await hasNonPrivateChatScope(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
   if (run) await assertPrivateRoutineTurn(executor, owner, chatId, run.turn_id);
 }
 

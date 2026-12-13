@@ -124,7 +124,7 @@ Frames: 42.0 3141:87648; B5 3161:110165 (the copy only).
 
 **Failing tests first:**
 
-1. Seeded legacy rows that contain the marker are truncated.
+1. Seed a legacy request with retrieved Brain context and no fetched thread. Recover the exact mention in the inbox, canonical turn and Brain copy from the stored event and source identities. Include literal generated headings in the mention and verify that all three copies preserve the whole owner text while removing derived context. After enqueue succeeds and inbox acknowledgment is interrupted, retry settles the same canonical turn.
 2. A second run makes no writes.
 3. Brain sources get a new revision, and their old revision is not searchable.
 4. A crash mid-batch resumes.
@@ -304,7 +304,7 @@ Frames: 42.4 3141:88506.
 
 **Failing tests first:**
 
-1. Two concurrent requests at $19.50 with a $2 ceiling admit only one.
+1. With $18 already spent against the $20 monthly cap, two concurrent requests each reserving $2 admit exactly one. With $19.50 already spent, both are refused.
 2. A duplicate settle callback is a no-op.
 3. A leaked reservation is released after 24 h.
 4. An empty month shows the empty state, not "$0 under cap".
@@ -649,3 +649,12 @@ If a split would push a stack past 6 layers, the overflow becomes a follow-on st
 - Each layer emits its PostHog events from the spec list and adds its panel to the "Messaging" SLO dashboard.
 - Every new React file uses only `packages/ui` components and `@matrix-os/brand` tokens; ⌘K entries (spec R-U4) ship with the UI that they open.
 - Bug fixes record red/green proof (the failing test on the original fault, then green), per `docs/dev/testing-effectiveness.md`.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering connecting Slack, WhatsApp and Telegram, what the rabbit does in each, limits, and the bridge. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-13 builder (ENG-769), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_messaging` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-769 and from that last layer's PR body.

@@ -100,6 +100,7 @@ export interface CanonicalChatStartupInput {
   readonly resolveModule: (specifier: string) => string;
   /** process.env itself, read at the same points as before. */
   readonly env: NodeJS.ProcessEnv;
+  readonly slackPlatform?: import("./slack-platform.js").SlackBotPlatform | null;
   /** Checked non-null by server.ts before it calls this. */
   readonly chatRepository: ChatRepository;
   readonly canonicalChatExecutionRoots: ChatExecutionRootResolver;
@@ -209,6 +210,7 @@ export async function startCanonicalChat(input: CanonicalChatStartupInput, slots
     console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
   }
   slots.botServices = await startBots({
+    slackPlatform: input.slackPlatform,
     mailboxMembership: input.gatewayCollaboration?.organizationPrecondition,
     gmailChat,
     ...(slots.chatUsageRuntime ? { chatAnalytics: slots.chatUsageRuntime.classifier } : {}),

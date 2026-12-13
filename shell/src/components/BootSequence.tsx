@@ -1,5 +1,8 @@
 "use client";
 
+import { GuardianOnboardingLayer } from "@/components/onboarding/GuardianOnboardingLayer";
+import { guardianBottomInsetPadding } from "@/components/onboarding/guardian-bottom-inset";
+
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth, RedirectToSignIn } from "@clerk/nextjs";
 import { palette as c, fonts, lightFg } from "@matrix-os/brand";
@@ -102,6 +105,7 @@ function BootShell({
   return (
     <main
       data-matrix-boot-sequence="true"
+      style={{ paddingBottom: guardianBottomInsetPadding("2.5rem") }}
       className="flex min-h-screen flex-col items-center justify-center bg-page-bg px-6 py-10 text-center text-forest/80"
     >
       <section
@@ -537,6 +541,7 @@ function BootSequenceInner({
     return <>{children}</>;
   }
 
+  const renderPhase = (): ReactNode => {
   switch (state.phase) {
     case "plan_required":
       return <MatrixLoadingScreen />;
@@ -676,4 +681,9 @@ function BootSequenceInner({
         </BootShell>
       );
   }
+  };
+  return <>
+    {renderPhase()}
+    <GuardianOnboardingLayer state={state} onResolved={refreshJourney} />
+  </>;
 }

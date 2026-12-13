@@ -10,6 +10,7 @@ import {
 import { type JourneyReadinessAnnotation } from './journey.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
+import { createGuardianJourneyMessageRoutes, loadJourneyGuardianMessage } from './guardian/journey-message-routes.js';
 import { AccountOwnerIdSchema } from './account-deletion/owner-id.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
@@ -201,7 +202,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     if (!parsedQuery.success) return c.json({ error: 'Invalid request' }, 400);
     try {
       await reconcileStale(clerkUserId, parsedQuery.data.runtimeSlot ?? 'primary');
-      return c.json(await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot), 200);
+      const journey = await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot);
+      // Only the user-facing response carries the help card, never the shared loader.
+      const guardianMessage = await loadJourneyGuardianMessage(options.db, clerkUserId, now());
+      return c.json(guardianMessage ? { ...journey, guardianMessage } : journey, 200);
     } catch (err: unknown) {
       logOperatorDetail('[journey] state derivation failed', err);
       logEvent('ERROR', 'journey.state_derivation_failed', {
@@ -210,6 +214,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       return c.json({ error: 'journey_unavailable' }, 503);
     }
   });
+
+  app.route('/', createGuardianJourneyMessageRoutes({
+    db: options.db, resolveUserId: options.resolveUserId, applyNoStore, now,
+  }));
 
   app.post('/api/journey/retry-provision', bodyLimit({ maxSize: RETRY_BODY_LIMIT }), async (c) => {
     applyNoStore(c);

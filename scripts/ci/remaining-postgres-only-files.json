@@ -1,0 +1,14 @@
+[
+  "tests/gateway/chat-owner-http-origin.test.ts",
+  "tests/gateway/slack-agent-route-intake.test.ts",
+  "tests/gateway/slack-enrollment.test.ts",
+  "tests/gateway/slack-native-read.test.ts",
+  "tests/gateway/slack-owner-rule-integration.test.ts",
+  "tests/gateway/slack-pilot-review-intake.test.ts",
+  "tests/gateway/slack-platform-startup.test.ts",
+  "tests/gateway/slack-rule-broker.test.ts",
+  "tests/gateway/slack-rule-publication.test.ts",
+  "tests/gateway/slack-rule-revocation.test.ts",
+  "tests/gateway/slack-rule-tools.test.ts",
+  "tests/gateway/slack-rules.test.ts"
+]

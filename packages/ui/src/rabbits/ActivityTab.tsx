@@ -9,6 +9,7 @@ const RESULT: Record<RabbitRun["status"], string> = {
   blocked: "Blocked", completed: "Done", failed: "Failed", cancelled: "Cancelled",
 };
 const CAPABILITY: Record<RabbitRunStep["capability"], string> = {
+  "slack.rules": "Manage Slack summaries",
   "routine.cli": "Run a routine command", "routine.propose": "Propose a routine", "routine.control": "Change a routine",
   "agent.task": "Hand a task to another agent", "browser.action": "Use the browser", "github.developer": "GitHub",
   "integration.inventory": "List connected apps", "integration.call": "Use a connected app", "integration.describe": "Read integration details",

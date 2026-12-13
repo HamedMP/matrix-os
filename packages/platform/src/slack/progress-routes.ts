@@ -134,7 +134,7 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
     const parsed = SlackProgressRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "invalid" }, 422);
     const key = { appId: options.config.appId, teamId: parsed.data.teamId, eventId: parsed.data.eventId };
-    const authorized = await authorizeSlackDestination(options, key, runtime.ownerId);
+    const authorized = await authorizeSlackDestination(options, key, runtime);
     if (!authorized) return c.json({ error: "forbidden" }, 403);
     const { installed, destination } = authorized;
     // Messaging v2 is per organization; off is 503 (the owner computer keeps working without a checklist).

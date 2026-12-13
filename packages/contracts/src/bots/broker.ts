@@ -1,4 +1,5 @@
 import { BotConnectionRequestInputSchema, BotCreationDraftPatchSchema, BotSettingsProposalInputSchema, BotSetupQuestionInputSchema } from "#bot-creation-draft";
+import { SlackRuleOperationSchema } from "#bots/slack-rules";
 import { RoutineCliOperationSchema } from "#bots/routine-cli";
 import { BotToolDisplaySchema } from "#bots/tool-display";
 import {BotRoutineProposalSchema,BotRoutineToolControlSchema} from "#bots/routines";
@@ -32,6 +33,7 @@ const textEncoder = new TextEncoder();
 export const BotToolCapabilitySchema = z.enum([
   "bot.creation.propose",
   "bot.settings.propose",
+  "slack.rules",
   "routine.cli",
   "routine.propose",
   "routine.control",
@@ -62,6 +64,7 @@ const capability = <Name extends z.infer<typeof BotToolCapabilitySchema>, Args e
 const BotToolRequestUnionSchema = z.discriminatedUnion("capability", [
   capability("bot.creation.propose", z.union([z.object({ patch: BotCreationDraftPatchSchema }).strict(), BotSetupQuestionInputSchema, BotConnectionRequestInputSchema])),
   capability("bot.settings.propose", BotSettingsProposalInputSchema),
+  capability("slack.rules", SlackRuleOperationSchema),
   capability("browser.action", SharedBrowserActionSchema),
   capability("github.developer", GithubDeveloperActionSchema),
   capability("routine.cli", RoutineCliOperationSchema),

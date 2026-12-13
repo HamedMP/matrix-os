@@ -8,6 +8,7 @@ export * from "#bots/interactions";
 export * from "#bots/authority";
 export * from "#bots/broker";
 export * from "#bots/github-developer";
+export * from "#bots/pr-review";
 export * from "#bots/worker";
 export * from "#bots/view-model";
 export * from "#bots/selection";
@@ -25,3 +26,5 @@ export * from "#bots/routines";
 export * from "#bots/routine-management";
 export * from "#bots/output-policy";
 export * from "#bots/routine-cli";
+
+export * from "#bots/slack-rules";

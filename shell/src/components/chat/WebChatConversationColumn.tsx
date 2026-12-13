@@ -175,7 +175,7 @@ function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }:
   // An input request renders as a form whatever its role; other system messages are failures or approvals.
   if (msg.metadata?.canonicalInput || msg.role === "system") return <WebChatSystemMessage column={column} msg={msg} {...approval} />;
   if (setupReply) return null;
-  const reply = <AssistantBubble content={msg.content} attachments={msg.attachments} openAttachment={path => openMessageFile(path, true)}
+  const reply = <AssistantBubble automaticSlackSummary={msg.metadata?.automaticSlackSummary === true} content={msg.content} attachments={msg.attachments} openAttachment={path => openMessageFile(path, true)}
     openFile={openMessageFile} loadImage={loadShellChatImage} onAction={submit} />;
   const plan = column.planReply?.messageId === msg.id ? column.planReply : undefined;
   if (!plan) return reply;

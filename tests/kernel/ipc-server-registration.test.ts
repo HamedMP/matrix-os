@@ -15,7 +15,7 @@ describe("IPC server dependency registration", () => {
   afterEach(() => vi.clearAllMocks());
 
   it("keeps memory off a new MCP server while leaving the other groups available", async () => {
-    await createIpcServer(db, undefined, undefined, undefined, undefined, undefined, undefined, ["matrix-memory"]);
+    await createIpcServer(db, undefined, undefined, undefined, undefined, undefined, undefined, undefined, ["matrix-memory"]);
     const config = sdk.createSdkMcpServer.mock.calls[0]?.[0] as { tools: Array<{ name: string }> };
     const tools = config.tools.map(tool => tool.name);
     expect(tools).toContain("list_tasks");
@@ -80,5 +80,31 @@ describe("IPC document tool registration", () => {
       "document_create", "sheet_describe", "sheet_read_range", "sheet_propose_edits", "sheet_list_changes",
       "sheet_accept_changes", "sheet_reject_changes",
     ]));
+  });
+});
+
+describe("IPC project task registration", () => {
+  afterEach(() => vi.clearAllMocks());
+  const session = { projectId: "proj_alpha", projectSlug: "matrix-os", taskId: "task_42" };
+  const client = Object.fromEntries(["listTasks", "getTask", "createTask", "updateTask", "moveTask", "listComments", "createComment", "listActivity", "startTask"]
+    .map((method) => [method, vi.fn()])) as never;
+
+  // Fault detected: a kernel run inside a task could not read or update its own board.
+  it("registers the board tools only when the run carries a project binding", async () => {
+    await createIpcServer({} as MatrixDB, "/home/matrix/home");
+    let config = sdk.createSdkMcpServer.mock.calls[0]?.[0] as { tools: Array<{ name: string }> };
+    expect(config.tools.map((registered) => registered.name)).not.toContain("project_task_list");
+
+    await createIpcServer({} as MatrixDB, "/home/matrix/home", undefined, undefined, undefined, undefined, undefined, { client, session });
+    config = sdk.createSdkMcpServer.mock.calls[1]?.[0] as { tools: Array<{ name: string }> };
+    expect(config.tools.map((registered) => registered.name)).toEqual(expect.arrayContaining([
+      "project_task_list", "project_task_get", "project_task_create", "project_task_update",
+      "project_task_move", "project_task_comment", "project_task_start", "list_tasks",
+    ]));
+  });
+
+  it("fails at registration when the binding is incomplete", async () => {
+    await expect(createIpcServer({} as MatrixDB, "/home/matrix/home", undefined, undefined, undefined, undefined,
+      undefined, { client: { ...(client as object), startTask: undefined } as never, session })).rejects.toThrow();
   });
 });

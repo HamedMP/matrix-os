@@ -15,6 +15,7 @@ import { chatAttachmentComposerPolicy, PLAN_INTERACTION_MODE, planAwaitingApprov
 import { QUEUED_EDIT_PLACEHOLDER, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openAgentResourceSettings, openProviderSettings } from "../settings/open-provider-settings";
+import { useIntegrations } from "../integrations/integrations-store";
 import { useProviderPreferences } from "../settings/provider-preferences";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { projectContext } from "./canonical-project-context";
@@ -126,6 +127,12 @@ type WorktreeDraft = {
 
 const EMPTY_PROVIDER_SUMMARIES: AgentProviderSummary[] = [];
 
+
+function subscribeToAgentConnectionChanges(refresh: () => void): () => void {
+  return useIntegrations.subscribe((current, previous) => {
+    if (current.connections !== previous.connections) refresh();
+  });
+}
 
 export function CanonicalChatWorkspace(props: ComponentProps<typeof CanonicalChatWorkspaceContent>) {
   return <BrowserPermissionReviewProvider><CanonicalChatWorkspaceContent {...props}/></BrowserPermissionReviewProvider>;
@@ -370,7 +377,7 @@ function CanonicalChatWorkspaceContent({
   const sendHandoff = useComposerSendHandoff(attachments.items);
   const selection = botIdentityUnknown ? null : directBotId ? botPresentation ? { ...botPresentation.selection, options: botPresentation.selection.options ?? [], interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.permissionMode } : null : providerSelection;
   const botRouteAvailable = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available) : canonicalComposerSelectionIsAvailable(providerCatalog, selection));
-  const permissionResources = directBotId ? botExecution.consentResources : mentionResources;
+  const permissionResources = directBotId ? [...mentionResources, ...botExecution.consentResources] : mentionResources;
   const mentionPermission = useChatMentionPermission(routedComposerChatId ?? `new:${projectId ?? "global"}`, permissionResources,
     selection?.permissionMode ?? "supervised", draftRequestIdentity);
   const selectionAvailable = botRouteAvailable && (!botPresentation?.requiresFullAccess || mentionPermission.confirmed);
@@ -1352,6 +1359,7 @@ function CanonicalChatWorkspaceContent({
             {!directBotId ? chatSharingAction : null}
             <BotChatPanel key={controller.detail.record.chat.id} chatId={controller.detail.record.chat.id} visible={live && !inspectorExclusive}
               settingsRunId={setupReview?.settingsRunId} connectionRunId={setupReview?.connectionRunId} onOpenResourceSettings={openAgentResourceSettings}
+              subscribeToConnectionChanges={subscribeToAgentConnectionChanges}
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>

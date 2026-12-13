@@ -69,6 +69,8 @@ export interface JourneyState {
    */
   waiting?: { reason: 'capacity'; since: string };
   readiness?: JourneyReadinessAnnotation;
+  /** The pre-VPS Guardian help card; only `GET /api/journey` sets it. */
+  guardianMessage?: { id: string; text: string; createdAt: string; dismissible: true };
 }
 
 export interface JourneyDerivationInputs {

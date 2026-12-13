@@ -11,7 +11,6 @@ import {
   type GuardianSignal,
   type SignalSink,
 } from "../signals.js";
-import { INGEST_BODY_LIMIT } from "./pubsub-route.js";
 
 // PostHog webhook destination -> here. The destination's body template must be
 //   { "event": {event}, "person": {person}, "replayUrl": "<replay link>" }
@@ -38,6 +37,8 @@ const WebhookSchema = z.object({
 });
 type Webhook = z.infer<typeof WebhookSchema>;
 
+/** 64 KiB: the webhook forwards a handful of short properties, never stack traces. */
+export const POSTHOG_BODY_LIMIT = 64 * 1024;
 const FAILURE_EVENTS = new Set(["$exception", "onboarding_failed", "matrix_vps_provision_failed"]);
 const SAFE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SIGNATURE = /^[a-f0-9]{64}$/i;
@@ -119,7 +120,7 @@ export function createPosthogRoutes(options: PosthogRouteOptions): Hono {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
 
-  app.post("/ingest/posthog", bodyLimit({ maxSize: INGEST_BODY_LIMIT }), async (c) => {
+  app.post("/ingest/posthog", bodyLimit({ maxSize: POSTHOG_BODY_LIMIT }), async (c) => {
     const header = c.req.header("x-posthog-signature");
     if (!header) return c.json({ error: "Unauthorized" }, 401);
     const raw = await c.req.text();

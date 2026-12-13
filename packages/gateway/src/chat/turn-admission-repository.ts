@@ -153,12 +153,12 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         }).execute();
       }
       await trx.insertInto("chat_turns").values({
+        owner_http_input: !source && hasOwnerHttpInput(owner, input, message.actorId),
         id: turn.id,
         chat_id: input.chatId,
         client_request_id: turn.clientRequestId,
         base_message_seq: turn.baseMessageSeq,
         input_message_id: turn.inputMessageId,
-        owner_http_input: !source && hasOwnerHttpInput(owner, input, message.actorId),
         status: turn.status,
         created_at: turn.createdAt,
         updated_at: turn.updatedAt,

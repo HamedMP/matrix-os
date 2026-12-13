@@ -17,7 +17,13 @@ import {
 // that carry `jsonPayload.clerkUserId` become signals; everything else is
 // acknowledged and dropped so Pub/Sub does not redeliver it forever.
 
-export const INGEST_BODY_LIMIT = 64 * 1024;
+/**
+ * 256 KiB. Pub/Sub carries the log entry base64-encoded (4/3 larger) inside a
+ * JSON envelope, so a lower cap would 413 the WARNING/ERROR entries with stack
+ * traces, which then retry 5 times and land in the dead-letter topic.
+ * Keep in step with logs-edge `max_size` for this route.
+ */
+export const PUBSUB_BODY_LIMIT = 256 * 1024;
 const OIDC_TIMEOUT_MS = 10_000;
 
 export interface OidcClaims {
@@ -49,7 +55,7 @@ export interface PubsubRouteOptions {
 
 const EnvelopeSchema = z.object({
   message: z.object({
-    data: z.string().min(1).max(INGEST_BODY_LIMIT).regex(/^[A-Za-z0-9+/_-]+={0,2}$/),
+    data: z.string().min(1).max(PUBSUB_BODY_LIMIT).regex(/^[A-Za-z0-9+/_-]+={0,2}$/),
     messageId: z.string().max(256).optional(),
     publishTime: z.string().max(64).optional(),
   }),
@@ -133,7 +139,7 @@ export function createPubsubRoutes(options: PubsubRouteOptions): Hono {
     return !options.serviceAccountEmail || claims.email === options.serviceAccountEmail;
   }
 
-  app.post("/ingest/pubsub", bodyLimit({ maxSize: INGEST_BODY_LIMIT }), async (c) => {
+  app.post("/ingest/pubsub", bodyLimit({ maxSize: PUBSUB_BODY_LIMIT }), async (c) => {
     if (!await authorized(c)) return c.json({ error: "Unauthorized" }, 401);
     let raw: unknown;
     try {

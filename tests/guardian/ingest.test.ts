@@ -120,9 +120,15 @@ describe("POST /ingest/pubsub", () => {
     expect((await pushPubsub(app, notJson)).status).toBe(400);
   });
 
-  it("caps the request body at 64 KB", async () => {
-    const { app } = pubsubApp(goodClaims);
-    const response = await pushPubsub(app, JSON.stringify({ message: { data: "A".repeat(70 * 1024) } }));
+  it("accepts a ~100 KB log entry (base64 inside the envelope) and caps the body at 256 KiB", async () => {
+    // Fault: WARNING/ERROR entries with stack traces 413 -> 5 retries -> DLQ.
+    const { app, signals } = pubsubApp(goodClaims);
+    const big = { ...logEntry, jsonPayload: { ...logEntry.jsonPayload, stack: "x".repeat(100 * 1024) } };
+    const body = envelope(big);
+    expect(body.length).toBeGreaterThan(130 * 1024);
+    expect((await pushPubsub(app, body)).status).toBe(200);
+    expect(signals).toHaveLength(1);
+    const response = await pushPubsub(app, JSON.stringify({ message: { data: "A".repeat(257 * 1024) } }));
     expect(response.status).toBe(413);
   });
 
@@ -248,7 +254,7 @@ describe("POST /ingest/posthog", () => {
     expect((await pushPosthog(app, JSON.stringify({ nope: 1 }))).status).toBe(400);
   });
 
-  it("caps the request body at 64 KB", async () => {
+  it("caps the request body at 64 KiB", async () => {
     const { app } = posthogApp();
     const body = posthogBody("$exception", { pad: "x".repeat(70 * 1024) });
     expect((await pushPosthog(app, body)).status).toBe(413);

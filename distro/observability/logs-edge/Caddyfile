@@ -1,7 +1,8 @@
 # Authenticated push-only ingest edge for Loki.
 # Exposed exclusively through the cloudflared tunnel as logs.matrix-os.com;
-# the container publishes no host port. Only POST /loki/api/v1/push is
-# forwarded; every other path returns 404 so the Loki query API is never
+# the container publishes no host port. Only POST /loki/api/v1/push and the
+# Onboarding Guardian's three POST routes are forwarded; every other path
+# returns 404 so neither the Loki query API nor Guardian /healthz is
 # reachable from outside the docker network.
 
 {
@@ -22,6 +23,44 @@
 		# Senders must not steer Loki multi-tenancy.
 		request_header -X-Scope-OrgID
 		reverse_proxy loki:3100
+	}
+
+	# Onboarding Guardian. Each route authenticates itself (Google OIDC,
+	# PostHog HMAC, service bearer token); the edge only narrows the surface.
+	@guardian_pubsub {
+		method POST
+		path /ingest/pubsub
+	}
+	@guardian_posthog {
+		method POST
+		path /ingest/posthog
+	}
+	@guardian_ack {
+		method POST
+		path_regexp ^/fleet/[^/]{1,200}/ack$
+	}
+
+	# Pub/Sub wraps each log entry base64 inside JSON; keep in step with
+	# PUBSUB_BODY_LIMIT in packages/guardian/src/ingest/pubsub-route.ts.
+	handle @guardian_pubsub {
+		request_body {
+			max_size 256KiB
+		}
+		reverse_proxy guardian:8790
+	}
+
+	handle @guardian_posthog {
+		request_body {
+			max_size 64KiB
+		}
+		reverse_proxy guardian:8790
+	}
+
+	handle @guardian_ack {
+		request_body {
+			max_size 4KiB
+		}
+		reverse_proxy guardian:8790
 	}
 
 	handle /healthz {

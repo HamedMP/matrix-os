@@ -28,6 +28,7 @@ vi.mock("../../desktop/src/renderer/src/features/mission-control/shortcuts", () 
 }));
 vi.mock("../../desktop/src/renderer/src/lib/kernel-wiring", () => ({
   wireKernel: () => () => undefined,
+  getKernelSocket: () => null,
 }));
 
 // Requests stay pending: the panels around the board must not fail and log
@@ -94,7 +95,6 @@ describe("MissionControl initial project selection", () => {
     useBoard.setState({
       projects: [],
       activeProjectSlug: null,
-      cardsByProject: {},
       firstLoadPending: false,
       refreshing: false,
       error: null,
@@ -112,14 +112,12 @@ describe("MissionControl initial project selection", () => {
       selectProject,
       projects: [],
       activeProjectSlug: null,
-      cardsByProject: {},
     });
-    const api = useConnection.getState().api;
 
     render(<MissionControl />);
 
     await waitFor(() => {
-      expect(selectProject).toHaveBeenCalledWith(api, "alpha");
+      expect(selectProject).toHaveBeenCalledWith("alpha");
     });
   });
 });

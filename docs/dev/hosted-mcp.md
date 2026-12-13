@@ -56,7 +56,7 @@ Computer discovery remains capped at 20 entries with `hasMore`. Explicit runtime
 
 ## Validation
 
-1. Merge CLI first; retarget this stack to main and require green CI and Greptile 5/5. Publish/deploy the matching gateway for stable tab IDs/cwd before terminal testing.
+1. Merge CLI first; retarget this stack to main and require green CI, resolved review findings, and an approval. Publish/deploy the matching gateway for stable tab IDs/cwd before terminal testing.
 2. Deploy the platform with hosted MCP disabled. Configure the trusted OAuth issuer/resource/JWKS and client registration. Validate the token contract without printing or committing token contents.
 3. Enable in a controlled environment. Check anonymous discovery and 401 challenge; reject session cookies, wrong audiences/scopes, expired tokens and untrusted browser origins.
 4. In Codex: `codex mcp add matrix --url https://app.matrix-os.com/mcp`, then `codex mcp login matrix`. In Claude Code: `claude mcp add --transport http --scope user matrix https://app.matrix-os.com/mcp`, then `/mcp` browser authentication. Use the controlled endpoint URL instead when testing preproduction.

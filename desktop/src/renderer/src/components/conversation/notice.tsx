@@ -33,7 +33,9 @@ export function ConversationNotice({
               if (action) await callbacks.performAction?.(action, undefined);
             } : undefined}
           >
-            <MessageResponse copyText={callbacks.copyText} openFile={callbacks.openFile} openWebLink={callbacks.openWebLink}>{notice.markdown}</MessageResponse>
+            {notice.bodyFormat === "plain"
+              ? <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{notice.markdown}</p>
+              : <MessageResponse copyText={callbacks.copyText} openFile={callbacks.openFile} openWebLink={callbacks.openWebLink}>{notice.markdown}</MessageResponse>}
           </ChatNoticeCard>
         </MessageContent>
       </Message>

@@ -161,6 +161,7 @@ import type { ScopeRuntimeHost } from "./scope-runtime-host/index.js";
 import type { BotServices } from "./startup/bots.js";
 import { startCanonicalChat, type CanonicalChatSlots } from "./startup/canonical-chat.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
+import { resolveSlackPlatform } from "./startup/slack-platform.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import type { ChatUsageRuntime } from "./chat-usage-routes.js";
 import { withBotProviderInstance } from "./bots/provider-instance.js";
@@ -392,6 +393,7 @@ export async function createGateway(config: GatewayConfig) {
   const readinessCache = new ReadinessStatusCache<ReadinessResponse>({ maxEntries: 512, ttlMs: 10_000 });
   const internalPlatformUrl = process.env.PLATFORM_INTERNAL_URL;
   const internalPlatformToken = process.env.UPGRADE_TOKEN;
+  const slackPlatform = resolveSlackPlatform(process.env);
   const internalHandle = process.env.MATRIX_HANDLE;
   // Shared native Gmail gate for chat harnesses; bound when the Google broker runtime starts.
   const gmailChat = createGmailChatRuntime();
@@ -1504,6 +1506,7 @@ export async function createGateway(config: GatewayConfig) {
     // Extraction plan for this 1,000+ line composition entrypoint:
     // specs/536-conversational-bots/plan.md#gateway-entrypoint-extraction.
     await startCanonicalChat({
+      slackPlatform: slackPlatform.botConnection,
       app, homePath, port, resolveModule: specifier => import.meta.resolve(specifier), env: process.env, chatRepository, canonicalChatExecutionRoots, fundedCredentialProvider, fundedAdmission,
       fundedAiRuntimeConfig, canonicalPhaseDiscovery, logBestEffortFailure, terminalRuntimeOwnerId, aiProviderService,
       nativeProviderProfileGuard, get gatewayCollaboration() { return gatewayCollaboration; }, collaborationConfig, gmailChat,
@@ -1549,8 +1552,8 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   slackRuntime = await startOwnerSlack({
-    app, ownerId: process.env.MATRIX_USER_ID?.trim(), token: internalPlatformToken,
-    platformUrl: internalPlatformUrl, handle: internalHandle, repository: chatRepository,
+    app, ownerId: slackPlatform.connection?.devTarget?.ownerId ?? process.env.MATRIX_USER_ID?.trim(),
+    ...slackPlatform.connection, repository: chatRepository,
     orchestrator: canonicalChatOrchestrator, executionRoots: canonicalChatExecutionRoots,
     collaboration: gatewayCollaboration, bots: botServices,
   });
