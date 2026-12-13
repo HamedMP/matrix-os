@@ -73,10 +73,8 @@ async function fixture(options: FixtureOptions = {}) {
   const { WebComputerBindingProvider, useWebHostedComputerBindingFactory } = await import(
     "../../shell/src/components/settings/sections/WebComputerBindingProvider"
   );
-  const { useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell");
   const { useWindowManager } = await import("../../shell/src/hooks/useWindowManager");
   (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
-  useWebStudioShell.setState({ active: true });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
 
   const temp = await mkdtemp(join(tmpdir(), "main-web-project-picker-"));
@@ -167,6 +165,8 @@ async function fixture(options: FixtureOptions = {}) {
     </WebComputerBindingProvider>
   </QueryClientProvider>);
   await waitFor(() => expect(displayed).toMatchObject({ status: "bound", binding: { target: { machineId: laptop.machineId } } }));
+  fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+  expect(screen.getByTestId("web-studio")).toBeVisible();
   return {
     bindMain: () => factory?.("primary", new AbortController().signal),
     forwarded,
