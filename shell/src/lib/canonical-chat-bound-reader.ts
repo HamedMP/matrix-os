@@ -6,27 +6,34 @@ const canonicalReadPath = /^\/api\/(?:chat-navigation(?:\/page)?|chats\/chat_[A-
 
 /** The Web owner catalog and detail use one pinned, authenticated computer. */
 export function createBoundCanonicalShellChatReader(binding: ComputerBinding, lifetime?: AbortSignal) {
-  const signal = lifetime ? AbortSignal.any([binding.signal, lifetime]) : binding.signal;
+  const bindingLifetime = lifetime ? AbortSignal.any([binding.signal, lifetime]) : binding.signal;
+  const retired = new AbortController();
+  const signal = AbortSignal.any([bindingLifetime, retired.signal]);
 
   async function read<T>(run: (client: ReturnType<typeof createCanonicalShellChatClient>) => Promise<T>, caller?: AbortSignal) {
     const requestSignal = caller ? AbortSignal.any([signal, caller]) : signal;
     requestSignal.throwIfAborted();
-    if (binding.kind !== "hosted" || !binding.verifyTarget) throw new Error("Chat computer unavailable");
+    const verifyTarget = binding.verifyTarget?.bind(binding);
+    if (binding.kind !== "hosted" || !verifyTarget) throw new Error("Chat computer unavailable");
     const client = createCanonicalShellChatClient({ gatewayUrl: "", followUpSuggestions: true, fetchFn: async (path, init) => {
       if (typeof path !== "string" || !canonicalReadPath.test(path.split("?", 1)[0]!) || (init?.method && init.method !== "GET")) {
         throw new TypeError("Expected a canonical Chat read");
       }
-      return binding.request(path, { expectedTarget: true, canonicalChatRead: true,
+      const response = await binding.request(path, { expectedTarget: true, canonicalChatRead: true,
         signal: init?.signal ? AbortSignal.any([requestSignal, init.signal]) : requestSignal });
-    } });
-    const result = await run(client).catch(async (error: unknown) => {
-      if (error instanceof CanonicalShellChatRequestError && error.status === 409) {
-        // The Gateway can see a replacement between the host probe and dispatch.
-        await binding.verifyTarget?.(requestSignal);
+      if (response.status === 409) {
+        // The data endpoint has refused this target. Only a fresh reader can use it again.
+        retired.abort();
+        const probeSignal = caller ? AbortSignal.any([bindingLifetime, caller]) : bindingLifetime;
+        if (!probeSignal.aborted) await verifyTarget(probeSignal);
+        throw new CanonicalShellChatRequestError(409, "chat_unavailable");
       }
-      throw error;
-    });
-    await binding.verifyTarget(requestSignal);
+      requestSignal.throwIfAborted();
+      return response;
+    } });
+    const result = await run(client);
+    requestSignal.throwIfAborted();
+    await verifyTarget(requestSignal);
     requestSignal.throwIfAborted();
     return result;
   }
