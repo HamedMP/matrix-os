@@ -1,24 +1,31 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { scanDarwinLocalDirectory } from "@desktop/main/local-folder-darwin";
 import { registerLocalFolderListingIpc } from "@desktop/main/local-folder-listing";
 
 const CHANNEL = "studio:list-folders";
 const folders: string[] = [];
-const filesystem = vi.hoisted(() => ({ beforeOpen: vi.fn<(path: unknown) => Promise<void>>() }));
+const filesystem = vi.hoisted(() => ({
+  beforeOpen: vi.fn<(path: unknown) => Promise<void>>(), substitute: new Map<string, string>(),
+}));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return { ...actual, async open(...args: Parameters<typeof actual.open>) {
     await filesystem.beforeOpen(args[0]);
-    return actual.open(...args);
+    const [path, ...rest] = args;
+    return actual.open(filesystem.substitute.get(String(path)) ?? path, ...rest);
+  }, async opendir(path: Parameters<typeof actual.opendir>[0], options?: Parameters<typeof actual.opendir>[1]) {
+    return actual.opendir(filesystem.substitute.get(String(path)) ?? path, options);
   } };
 });
 
 afterEach(async () => {
   filesystem.beforeOpen.mockReset();
+  filesystem.substitute.clear();
   vi.unstubAllGlobals();
   await Promise.all(folders.splice(0).map((folder) => rm(folder, { force: true, recursive: true })));
 });
@@ -122,6 +129,38 @@ describe("This computer folder browser listing", () => {
 
     await expect(list("workspace")).resolves.toMatchObject({ status: "ok", entries: [{ name: "repo", isGitRepo: false }] });
     expect(filesystem.beforeOpen).toHaveBeenCalledWith(join(metadata, "HEAD"));
+  });
+
+  it("refuses an opened directory that disagrees with the verified named directory", async () => {
+    const { home, fixture, list } = await setup();
+    const requested = join(await realpath(home), "chosen");
+    const decoy = join(fixture, "decoy");
+    await mkdir(requested);
+    await mkdir(decoy);
+    await writeFile(join(decoy, "private-decoy.txt"), "not under the verified home");
+    // Model the independently resolved open returning a different kernel identity,
+    // while both public-name observations still report the admitted directory.
+    filesystem.substitute.set(requested, decoy);
+    await expect(list("chosen")).resolves.toEqual({ status: "error", code: "target_changed" });
+  });
+
+  it("checks the Darwin helper's exact open handle before reading names or types", async () => {
+    const { home, fixture, list } = await setup();
+    const actual = join(home, "chosen");
+    const replacement = join(fixture, "replacement");
+    await mkdir(actual);
+    await mkdir(replacement);
+    await mkdir(join(actual, "nested"));
+    await writeFile(join(actual, "notes.txt"), "fixture");
+    await symlink(replacement, join(actual, "link"), "dir");
+    await writeFile(join(replacement, "outside.txt"), "outside");
+    const admitted = await stat(actual, { bigint: true });
+    await expect(scanDarwinLocalDirectory(replacement, admitted, 100, new AbortController().signal))
+      .rejects.toMatchObject({ code: "target_changed" });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
+    await expect(list("chosen")).resolves.toEqual({ status: "ok", computerId: "local", path: "chosen", truncated: false, entries: [
+      { name: "nested", isDir: true, isGitRepo: false }, { name: "notes.txt", isDir: false, isGitRepo: false },
+    ] });
   });
 
   it("keeps Windows OS-home browsing unavailable before reading the installation profile", async () => {
