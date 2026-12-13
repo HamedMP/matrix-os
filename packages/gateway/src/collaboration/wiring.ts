@@ -888,7 +888,7 @@ async function createPreparedGatewayCollaboration(options: {
       });
       return { available: true };
     },
-    register(input: { app: Hono; upgradeWebSocket: UpgradeWebSocket }): void {
+    register(input: { app: Hono; upgradeWebSocket: UpgradeWebSocket; teamChatSharesEnabled?: () => Promise<boolean> }): void {
       if (registered || closing) throw new Error("Collaboration routes are already registered or shutting down");
       registered = true;
       input.app.route("/", createCollaborationRoutes({
@@ -929,6 +929,7 @@ async function createPreparedGatewayCollaboration(options: {
         ...(teamComputers ? { teamComputers } : {}),
         ...(organizationDrive ? { organizationDrive } : {}),
         ...(collaborativeAppReadiness ? { collaborativeAppReadiness } : {}),
+        ...(input.teamChatSharesEnabled ? { teamChatSharesEnabled: input.teamChatSharesEnabled } : {}),
         onScopeCommitted: async (scopeId) => {
           await eventRegistry.broadcastScope(scopeId);
           // Spec 2710: a revoked or removed grant closes that member's live terminal at once.

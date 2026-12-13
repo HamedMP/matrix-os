@@ -4,6 +4,7 @@ import { isShareableAppReadiness } from "./collaborative-app-access.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import { requireSecureCollaborationPlatformBaseUrl } from "./platform-base-url.js";
 import { PROJECT_CHAT_ROUTE_EVENT } from "./project-chat-routes.js";
+import { SCOPE_SHARING_STOPPED_EVENT } from "./chat-scope-stop.js";
 import type { CollaborativeAppPresentation } from "./collaborative-app-presentation.js";
 
 const BATCH_SIZE = 25;
@@ -46,6 +47,8 @@ interface ClaimedDirectoryEvent {
   };
   /** A shared project's Chat route names its project; read inside the claim transaction. */
   parentScopeId: string | null;
+  /** Spec 2789 §19 Stop sharing: the platform withdraws every entry of the scope, listed or not. */
+  scopeRevoked: boolean;
   attempt: number;
 }
 
@@ -114,7 +117,9 @@ export class CollaborationDirectoryOutbox {
     for (const event of claimed) {
       // S05/S06: both resolved inside the claim transaction; a failed lookup leaves the event unclaimed.
       const organizationId = event.organizationId;
-      const audience = event.audience;
+      // A scope-wide revocation publishes nothing, even if the scope was shared again before it was delivered.
+      const audience = event.scopeRevoked ? null : event.audience;
+      const organizationGrantId = event.scopeRevoked ? null : event.organizationGrantId;
       const payload = CollaborationDirectoryEventSchema.parse({
         eventId: event.eventId,
         scopeId: event.scopeId,
@@ -123,7 +128,7 @@ export class CollaborationDirectoryOutbox {
         kind: event.kind,
         ...(organizationId ? { organizationId } : {}),
         ...(audience ? { audience } : {}),
-        ...(event.organizationGrantId ? { organizationGrantId: event.organizationGrantId } : {}),
+        ...(organizationGrantId ? { organizationGrantId } : {}),
         ...(event.app ? { app: event.app } : {}),
         ...(event.parentScopeId ? { parentScopeId: event.parentScopeId } : {}),
         authorityGeneration: event.authorityGeneration,
@@ -132,8 +137,27 @@ export class CollaborationDirectoryOutbox {
           ...recipient,
           status: recipient.status ?? (event.discoveryState === "deleted" ? "revoked" : event.discoveryState),
         })),
+        ...(event.scopeRevoked ? { scopeRevoked: true as const } : {}),
       });
       try {
+        if (payload.scopeRevoked) {
+          // A platform that predates scope-wide revocation rejects the field; the listed recipients
+          // are still withdrawn by the same event without it.
+          let response = await this.putDirectoryEvent(payload);
+          if (response.status === 422) {
+            await response.body?.cancel();
+            const { scopeRevoked: _scopeRevoked, ...listed } = payload;
+            response = await this.putDirectoryEvent(listed);
+          }
+          await response.body?.cancel();
+          if (!response.ok) {
+            console.warn("[collaboration-directory] platform rejected event", response.status);
+            await this.settleFailedAttempt(event);
+            continue;
+          }
+          if (await this.markDelivered(event)) delivered += 1;
+          continue;
+        }
         const presented = payload.app && payload.app.state !== "stopped"
           ? await this.presentApp(payload.app.appId)
           : {};
@@ -152,20 +176,24 @@ export class CollaborationDirectoryOutbox {
           await this.settleFailedAttempt(event);
           continue;
         }
-        const result = await this.options.db.updateTable("collaboration_directory_outbox").set({
-          delivered_at: this.now().toISOString(),
-        }).where("event_id", "=", event.eventId)
-          .where("attempts", "=", event.attempt)
-          .where("delivered_at", "is", null)
-          .returning("event_id")
-          .executeTakeFirst();
-        if (result) delivered += 1;
+        if (await this.markDelivered(event)) delivered += 1;
       } catch (error: unknown) {
         console.warn("[collaboration-directory] platform unavailable", error instanceof Error ? error.name : "UnknownError");
         await this.settleFailedAttempt(event);
       }
     }
     return delivered;
+  }
+
+  private async markDelivered(event: ClaimedDirectoryEvent): Promise<boolean> {
+    const result = await this.options.db.updateTable("collaboration_directory_outbox").set({
+      delivered_at: this.now().toISOString(),
+    }).where("event_id", "=", event.eventId)
+      .where("attempts", "=", event.attempt)
+      .where("delivered_at", "is", null)
+      .returning("event_id")
+      .executeTakeFirst();
+    return Boolean(result);
   }
 
   private putDirectoryEvent(payload: ReturnType<typeof CollaborationDirectoryEventSchema.parse>): Promise<Response> {
@@ -367,6 +395,8 @@ export class CollaborationDirectoryOutbox {
             ? null
             : row.organization_grant_id ?? null,
           parentScopeId,
+          // Only a revocation of a scope that is still direct (never a project Chat route) is scope-wide.
+          scopeRevoked: row.event_type === SCOPE_SHARING_STOPPED_EVENT && row.discovery_state === "revoked" && !parentScopeId,
           attempt,
           ...(appState && row.app_id && row.app_catalog_id && row.app_readiness_id
             && row.app_registration_incarnation && row.app_build_id ? {

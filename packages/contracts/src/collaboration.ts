@@ -128,7 +128,8 @@ export const CollaborationScopePreflightRequestSchema = z.object({
 
 export const CollaborationScopePreflightResponseSchema = z.object({
   eligible: z.boolean(),
-  reason: z.enum(["active_work", "unsupported", "unavailable", "organization_mismatch"]).optional(),
+  /** `project_access`: the resource belongs to a project; manage it through that project's access (spec 2789 §19 TS-03). */
+  reason: z.enum(["active_work", "unsupported", "unavailable", "organization_mismatch", "project_access"]).optional(),
   resourceRevision: CollaborationRevisionSchema,
   confirmationToken: z.string().min(64).max(4_096).regex(/^[A-Za-z0-9_.-]+$/).optional(),
   existingScopeId: CollaborationIdSchema.optional(),
@@ -337,6 +338,30 @@ export const CollaborationProjectUnshareResponseSchema = z.object({
   scopeId: CollaborationIdSchema,
   lifecycle: z.literal("private"),
   revision: CollaborationRevisionSchema,
+}).strict();
+
+/** Spec 2789 §19: the owner stops sharing a standalone (direct) Chat; `expectedRevision` is the scope revision. */
+export const CollaborationScopeStopRequestSchema = z.object({
+  clientRequestId: CollaborationIdSchema,
+  expectedRevision: CollaborationRevisionSchema,
+}).strict();
+
+/** The 409 `code` values a refused stop names, besides the generic `conflict`. */
+export const CollaborationScopeStopConflictSchema = z.enum(["already_stopped", "stale_revision", "project_access"]);
+
+const StopCountSchema = z.number().int().min(0).max(1_000_000);
+
+export const CollaborationScopeStopReceiptSchema = z.object({
+  scope: z.object({
+    id: CollaborationIdSchema,
+    lifecycle: z.literal("private"),
+    revision: CollaborationRevisionSchema,
+    authorityGeneration: CollaborationRevisionSchema,
+  }).strict(),
+  stoppedAt: z.iso.datetime(),
+  revokedGrants: StopCountSchema,
+  revokedInvitations: StopCountSchema,
+  cancelledQueuedTurns: StopCountSchema,
 }).strict();
 
 export const CollaborationProjectTransitionSchema = z.object({
@@ -889,7 +914,16 @@ export const CollaborationDirectoryEventSchema = z.object({
    * the parent project's membership, so it carries no recipients or audience of its own.
    */
   parentScopeId: CollaborationIdSchema.optional(),
+  /**
+   * Spec 2789 §19 Stop sharing: withdraw every entry of the scope, listed here or not (organization-grant
+   * members, audiences past the per-event recipient cap). Carries only revoked recipients and nothing to publish.
+   */
+  scopeRevoked: z.literal(true).optional(),
 }).strict().superRefine((event, context) => {
+  if (event.scopeRevoked && (event.audience || event.organizationGrantId || event.parentScopeId || event.app
+    || event.recipients.some((recipient) => recipient.status !== "revoked" || recipient.grantId))) {
+    context.addIssue({ code: "custom", path: ["scopeRevoked"], message: "A scope-wide revocation publishes nothing" });
+  }
   if (event.parentScopeId
     && !(event.kind === "chat" && event.recipients.length === 0 && !event.audience && !event.organizationGrantId
       && event.organizationId !== undefined && event.parentScopeId !== event.scopeId)) {
@@ -980,6 +1014,8 @@ export type CollaborationProjectMembershipEffect = z.infer<typeof CollaborationP
 export type CollaborationProjectTransition = z.infer<typeof CollaborationProjectTransitionSchema>;
 export type CollaborationRole = z.infer<typeof CollaborationRoleSchema>;
 export type CollaborationScope = z.infer<typeof CollaborationScopeSchema>;
+export type CollaborationScopeStopRequest = z.infer<typeof CollaborationScopeStopRequestSchema>;
+export type CollaborationScopeStopReceipt = z.infer<typeof CollaborationScopeStopReceiptSchema>;
 export type CollaborationScopeExport = z.infer<typeof CollaborationScopeExportSchema>;
 export type CollaborationTerminal = z.infer<typeof CollaborationTerminalSchema>;
 export type CollaborationTerminalAction = z.infer<typeof CollaborationTerminalActionSchema>;

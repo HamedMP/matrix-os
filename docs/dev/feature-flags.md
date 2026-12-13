@@ -117,6 +117,12 @@ The flag is optional: without it new connections stay open. Create it and turn i
 | --- | --- | --- | --- | --- |
 | `matrix-store` | Platform rollout and kill switch for the Store: `/api/store/v2/*`, the machine routes under `/internal/containers/:handle/store/*` and the checks worker, evaluated for the subject `platform:matrix-store`. Closed answers `503 paused`; operator review under `/admin/store` keeps working. | flag | closed | open (local development and self-hosting) |
 
+## Team Chat shares flag (spec 2789 §19)
+
+| Flag | Gates | Flag known | Cold start / missing | No key configured |
+| --- | --- | --- | --- | --- |
+| `team-chat-shares` (`team_chat_shares`) | New standalone, organization-bound Chat scopes on the owner gateway: Chat preflight eligibility and `POST /api/collaboration/runtimes/:runtimeId/scopes` with `kind: "chat"`. Child of `studio-v2-team-org`. Off: preflight answers `eligible: false, reason: "unsupported"` and creation answers `403`. Existing scopes, members, grants, revoke and stop sharing keep working. | flag, evaluated per owner and served to the gateway in its Studio v2 flag snapshot | closed | closed (`MATRIX_FLAGS=studio_v2,studio_v2_team_org,team_chat_shares` turns it on in local development) |
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.

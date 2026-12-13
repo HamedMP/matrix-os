@@ -29,7 +29,9 @@ export type CollaborationChatScopeErrorCode =
   | "active_work"
   | "conflict"
   | "invalid_confirmation"
-  | "shared_execution_disabled";
+  | "shared_execution_disabled"
+  /** The Chat belongs to a project or its scope is inherited: use the project's access (spec 2789 §19 TS-03). */
+  | "project_access";
 
 export interface SharedChatExecutionCapability {
   executionGeneration: number;
@@ -71,7 +73,7 @@ export class CollaborationChatScopeService {
 
   async preflight(input: { ownerId: string; organizationId: string; chatId: string }): Promise<{
     eligible: boolean;
-    reason?: "active_work" | "unsupported";
+    reason?: "active_work" | "unsupported" | "project_access";
     chatRevision: number;
     confirmationToken?: string;
     existingScopeId?: string;
@@ -79,7 +81,7 @@ export class CollaborationChatScopeService {
   }> {
     if (isRoutineDirectChatId(input.chatId)) throw new CollaborationChatScopeError("not_found", "Chat not found");
     const chat = await this.db.selectFrom("chats")
-      .select(["revision", "collaboration"])
+      .select(["revision", "collaboration", "project_id"])
       .where("id", "=", input.chatId)
       .where("owner_type", "=", "personal")
       .where("owner_id", "=", input.ownerId)
@@ -88,18 +90,22 @@ export class CollaborationChatScopeService {
     if (!chat) throw new CollaborationChatScopeError("not_found", "Chat not found");
     const chatRevision = Number(chat.revision);
     const existing = await this.db.selectFrom("collaboration_scopes")
-      .select(["id", "organization_id", "lifecycle"])
+      .select(["id", "organization_id", "lifecycle", "membership_mode", "parent_scope_id"])
       .where("owner_type", "=", "personal")
       .where("owner_id", "=", input.ownerId)
       .where("kind", "=", "chat")
       .where("resource_id", "=", input.chatId)
-      .where("membership_mode", "=", "direct")
       .where("deleted_at", "is", null)
       .where("lifecycle", "!=", "deleted")
       .executeTakeFirst();
-    const existingScope = existing?.organization_id === input.organizationId
+    // Only a direct scope is reported: a legacy one keeps its compatibility management path (TS-03).
+    const existingScope = existing && isDirectScope(existing) && existing.organization_id === input.organizationId
       ? { existingScopeId: existing.id, existingLifecycle: existing.lifecycle }
       : {};
+    // A project Chat, or one already bound to a project's inherited scope, is managed through project access.
+    if (chat.project_id !== null || (existing && !isDirectScope(existing))) {
+      return { eligible: false, reason: "project_access", chatRevision, ...existingScope };
+    }
     if (await hasGoogleContextMarker(this.db, input.ownerId, input.chatId) || await hasCompanyDriveMaterial(this.db, input.chatId)) {
       return { eligible: false, reason: "unsupported", chatRevision, ...existingScope };
     }
@@ -145,12 +151,16 @@ export class CollaborationChatScopeService {
         .forUpdate()
         .executeTakeFirst();
       if (!chat) throw new CollaborationChatScopeError("not_found", "Chat not found");
+      // Under the Chat row lock: a project Chat is never shared standalone, not even as a replay (TS-03).
+      if (chat.project_id !== null) throw projectAccess();
       if (await hasGoogleContextMarker(trx, input.ownerId, input.chatId) || await hasCompanyDriveMaterial(trx, input.chatId)) {
         throw new CollaborationChatScopeError("conflict", "Chat audience policy is unavailable");
       }
       const existingBinding = parseBinding(chat.collaboration);
       if (existingBinding) {
         const existing = await selectScope(trx, existingBinding.scopeId);
+        // A bound scope reparented into a project is inherited now: never replay it as a standalone share.
+        if (existing && !isDirectScope(existing)) throw projectAccess();
         if (existing && existing.kind === "chat" && existing.resource_id === input.chatId
           && existing.lifecycle === "shared") {
           if (existing.organization_id !== input.organizationId) {
@@ -216,8 +226,11 @@ export class CollaborationChatScopeService {
         .where("kind", "=", "chat")
         .where("resource_id", "=", input.chatId)
         .where("deleted_at", "is", null)
+        .where("lifecycle", "!=", "deleted")
         .forUpdate()
         .executeTakeFirstOrThrow();
+      // The conflict winner may be a project's inherited scope; only a direct scope is this standalone share.
+      if (!isDirectScope(scope)) throw projectAccess();
       if (scope.organization_id !== input.organizationId) {
         throw new CollaborationChatScopeError("conflict", "Chat is shared in another organization");
       }
@@ -578,6 +591,14 @@ function signPreflight(payload: z.infer<typeof PreflightPayloadSchema>, secret: 
 
 function invalidConfirmation(): CollaborationChatScopeError {
   return new CollaborationChatScopeError("invalid_confirmation", "Share confirmation is invalid");
+}
+
+function projectAccess(): CollaborationChatScopeError {
+  return new CollaborationChatScopeError("project_access", "Chat access is managed by its project");
+}
+
+function isDirectScope(scope: { membership_mode: string; parent_scope_id: string | null }): boolean {
+  return scope.membership_mode === "direct" && scope.parent_scope_id === null;
 }
 
 function parseBinding(value: unknown): { scopeId: string } | null {

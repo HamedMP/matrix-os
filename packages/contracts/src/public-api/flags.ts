@@ -77,6 +77,8 @@ const flags = {
   org_connectors: sub("studio_v2_team_org", 11, { posthogKey: "org-connectors" }),
   task_sources: sub("studio_v2_team_org", 11, { posthogKey: "task-sources" }),
   fde_fleets: sub("studio_v2_team_org", 11, { posthogKey: "fde-fleets" }),
+  // WS-5 standalone org-bound Chat shares under Team (spec 2789 §19 TS-03). Gates new creation only.
+  team_chat_shares: sub("studio_v2_team_org", 5, { posthogKey: "team-chat-shares" }),
   // WS-12 discover
   studio_v2_discover: ws(12),
   discover_voice: sub("studio_v2_discover", 12),
