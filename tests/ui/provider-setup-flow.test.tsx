@@ -117,7 +117,17 @@ describe("server-advertised setup dispatch", () => {
   it("opens only the selected agent's canonical command", async () => {
     const openCommand = vi.fn().mockResolvedValue(true);
     await expect(openProviderAgentSetup({ harness: "opencode", getCatalog: async () => canonicalCatalog(), openCommand })).resolves.toBe(true);
-    expect(openCommand).toHaveBeenCalledWith("sh -lc 'opencode'");
+    expect(openCommand).toHaveBeenCalledWith(`sh -lc 'opencode'; exec "\${SHELL:-sh}" -l`);
+  });
+
+  // Hamed 2026-12-13: quitting Claude (Ctrl+C) in its sign-in terminal said "session exited (code 0)" instead of
+  // returning to the shell: herdr-core runs the command as the tab's program, with no shell to hand back to.
+  it("hands the sign-in terminal back to the owner's shell, once", async () => {
+    const openCommand = vi.fn().mockResolvedValue(true);
+    const catalog = canonicalCatalog();
+    catalog.instances[0]!.setupActions = [{ id: "opencode_connect", kind: "foreground_terminal", label: "Connect", command: `sh -lc 'opencode; exec "\${SHELL:-sh}" -l'` }];
+    await openProviderAgentSetup({ harness: "opencode", getCatalog: async () => catalog, openCommand });
+    expect(openCommand).toHaveBeenCalledWith(`sh -lc 'opencode; exec "\${SHELL:-sh}" -l'`);
   });
 
   it("maps Claude to its canonical claude_code driver and claude action prefix", async () => {
@@ -163,7 +173,7 @@ describe("server-advertised setup dispatch", () => {
       method: "POST", signal: expect.any(AbortSignal), body: "{}",
     }));
     expect(fetcher).toHaveBeenNthCalledWith(3, expect.stringContaining(`/api/terminal/workspaces/${workspaceId}/tabs`), expect.objectContaining({
-      method: "POST", signal: expect.any(AbortSignal), body: expect.stringContaining('"command":["sh","-lc","sh -lc \'opencode\'"]'),
+      method: "POST", signal: expect.any(AbortSignal), body: expect.stringContaining('"command":["sh","-lc","sh -lc \'opencode\'; exec \\"${SHELL:-sh}\\" -l"]'),
     }));
     expect(onOpenTerminal).toHaveBeenCalledWith(`${workspaceId}:${tabId}`);
   });

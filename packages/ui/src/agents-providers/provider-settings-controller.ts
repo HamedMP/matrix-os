@@ -529,6 +529,15 @@ export interface UseProviderSettingsControllerResult extends ProviderSettingsCon
 }
 
 /** Only server-advertised setup commands run; surfaces provide transport and Terminal chrome. */
+const SHELL_HANDBACK = 'exec "${SHELL:-sh}" -l';
+/**
+ * Hamed 2026-12-13: a sign-in terminal runs its command as the tab's program (herdr-core has no shell wrapper), so
+ * quitting the agent ended the session. Hand the tab back to the owner's login shell, once.
+ */
+function withShellHandback(command: string): string {
+  return command.includes(SHELL_HANDBACK) ? command : `${command}; ${SHELL_HANDBACK}`;
+}
+
 export async function openProviderAgentSetup(input: {
   harness: ProviderHarnessKind;
   terminalSignIn?: ProviderTerminalSignIn;
@@ -538,7 +547,7 @@ export async function openProviderAgentSetup(input: {
   try {
     if (input.terminalSignIn !== undefined) {
       const action = ProviderTerminalSignInSchema.safeParse(input.terminalSignIn);
-      return input.harness === "opencode" && action.success && await input.openCommand(action.data.command);
+      return input.harness === "opencode" && action.success && await input.openCommand(withShellHandback(action.data.command));
     }
     const catalog = CanonicalProviderCatalogSchema.parse(await input.getCatalog());
     const driverKind = input.harness === "claude" ? "claude_code" : input.harness;
@@ -547,7 +556,7 @@ export async function openProviderAgentSetup(input: {
       .flatMap((instance) => instance.setupActions)
       .find((candidate) => candidate.kind === "foreground_terminal" && candidate.id.startsWith(`${prefix}_`));
     if (!action || action.kind !== "foreground_terminal") return false;
-    return await input.openCommand(action.command);
+    return await input.openCommand(withShellHandback(action.command));
   } catch (error) {
     console.warn("[provider-settings] Agent setup unavailable:", error instanceof Error ? error.name : typeof error);
     return false;
