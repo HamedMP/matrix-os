@@ -43,3 +43,6 @@ export * from "./model/sidebar-v1.js";
 export type { StudioSidebarOwnerSpacesProps } from "./shell/SidebarScopePane.js";
 export * from "./shell/StudioSpacePage.js";
 export * from "./shell/studio-spaces.js";
+export * from "./folder-browser/folder-browser-host.js";
+export { StudioFolderBrowserDialog } from "./folder-browser/StudioFolderBrowserDialog.js";
+export * from "./project-page/project-page-host.js";
