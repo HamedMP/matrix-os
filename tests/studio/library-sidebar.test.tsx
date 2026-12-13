@@ -194,3 +194,23 @@ it("opens scoped Library search from the sidebar and jumps straight to matching 
   expect(screen.getByRole("tab", { name: "Docs" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("edits a project from its header, reflects the mark everywhere and restores it for the same account only", async () => {
+  const view = render(<Host canOpen={false} account="first" />);
+  const open = () => fireEvent.click(within(screen.getByRole("region", { name: "Projects" })).getByText("Docs"));
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "Edit project Docs" }));
+  const editor = await screen.findByRole("dialog", { name: "Edit project" });
+  fireEvent.click(within(editor).getByRole("button", { name: "Rocket" }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Violet" }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Save changes" }));
+  const tab = () => screen.getByRole("tab", { name: "Docs" });
+  await waitFor(() => expect(tab().querySelector('[data-symbol="Rocket"][data-color="violet"]')).toBeTruthy());
+  view.unmount();
+  const restored = render(<Host canOpen={false} account="first" />);
+  open();
+  expect(tab().querySelector('[data-symbol="Rocket"]')).toBeTruthy();
+  restored.rerender(<Host account="other" canOpen={false} />);
+  open();
+  expect(tab().querySelector('[data-symbol="Rocket"]')).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { EditPlaceIcon } from "./LibraryAppearance.js";
 import { LibrarySessionsPage, SessionMark, sessionDetails } from "./LibrarySessionsPage.js";
 import { LibrarySpaceNotice } from "./LibrarySpaceNotice.js";
 import { PlaceMark, PlaceNavigation, PlaceStat } from "./LibraryPlace.js";
@@ -111,9 +112,7 @@ function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1
   return (
     <section className="st-scope-page st-library-project ph-no-capture" data-place="" aria-label="Project overview">
       <header className="st-scope-header">
-        <span className="st-project-page-icon" aria-hidden>
-          {Array.from(row.label)[0]?.toLowerCase()}
-        </span>
+        <EditPlaceIcon row={row}/>
         <PlaceTitle title={row.label} kind="Project" rename={lib.projectRename?.(row)} />
         <small>{machine?.label}</small>
         <span className="st-tabbar-spacer" />

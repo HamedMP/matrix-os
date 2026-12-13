@@ -1,3 +1,6 @@
+import { useLibrary } from "../shell/LibraryContext.js";
+import { PlaceTitle } from "../shell/PlaceTitle.js";
+import { EditPlaceIcon } from "../shell/LibraryAppearance.js";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Folder, GitBranch, MessageSquare, RotateCw, Terminal } from "lucide-react";
 import {
@@ -84,6 +87,7 @@ function ProjectPage({ projectId, host, catalog, active }: {
   catalog: StudioProjectPageCatalog;
   active: boolean;
 }) {
+  const library=useLibrary();
   const [state, setState] = useState<ProjectState>({ status: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [openFailed, setOpenFailed] = useState(false);
@@ -148,6 +152,7 @@ function ProjectPage({ projectId, host, catalog, active }: {
     actions={<Button tone="studio" variant="outline" onClick={onReload}><RotateCw aria-hidden />Retry</Button>} />;
 
   const { project } = state;
+  const row=library?.scopes.Projects.find(r=>r.scope.kind==="project" && r.scope.id===project.projectId && (!project.homeComputerId || project.homeComputerId===r.scope.computerId));
   const home = project.homeComputerId && (host.computerFor(project.homeComputerId)?.name ?? project.homeComputerId);
   // Figma 5.4: the header names the home checkout's branch and starts work there.
   const homeCheckout = project.checkouts.find(({ computerId }) => computerId === project.homeComputerId) ?? project.checkouts[0];
@@ -155,8 +160,8 @@ function ProjectPage({ projectId, host, catalog, active }: {
   return (
     <div className="st-project-page ph-no-capture">
       <header className="st-project-page-header">
-        <span className="st-project-page-icon" aria-hidden>{project.name.slice(0, 1)}</span>
-        <h1>{project.name}</h1>
+        {row ? <><EditPlaceIcon row={row}/><PlaceTitle title={row.label} kind="Project" rename={library?.projectRename?.(row)}/></> : <><span className="st-project-page-icon" aria-hidden>{project.name.slice(0, 1)}</span>
+        <h1>{project.name}</h1></>}
         {branch ? <span className="st-project-page-repo" aria-label={`Branch ${branch}`}><GitBranch aria-hidden />{branch}</span> : null}
         {home ? <span className="st-project-page-home">Home: {home}{project.homeState === "unavailable" ? " · unavailable" : ""}</span> : null}
         <span className="st-project-page-spacer" />

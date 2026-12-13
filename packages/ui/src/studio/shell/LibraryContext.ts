@@ -18,6 +18,7 @@ export interface LibraryProps {
   account?: string | null;
   projectRename?(row: StudioSidebarV1ScopeRow): import("./PlaceTitle.js").RenamePlace | undefined;
   folder?: { controller: StudioFolderBrowserController; host: StudioFolderBrowserHost };
+  spacesController?: import("./studio-spaces.js").StudioSpacesController;
   spacesState?: StudioSpacesSnapshot["status"];
   retrySpaces?: () => void;
   temporarySpaces?: boolean;
@@ -48,6 +49,8 @@ export interface LibraryProps {
   sessionKey?: (id: string) => string | undefined;
 }
 export interface LibraryState extends LibraryProps {
+  appearance(row: StudioSidebarV1ScopeRow): import("./LibraryAppearance.js").Appearance | undefined;
+  editPlace(row: StudioSidebarV1ScopeRow, element?: HTMLElement): void;
   project?: StudioSidebarV1ScopeRow;
   top: TabView[];
   left: TabView[];

@@ -137,7 +137,7 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
   return (
     <FolderPage
-      projectTitle={project ? {name:project.label,rename:active ? library?.projectRename?.(project) : undefined} : undefined}
+      projectTitle={project ? {row:project,name:project.label,rename:active ? library?.projectRename?.(project) : undefined} : undefined}
       computerName={host.computerName(computerId)}
       path={path}
       itemCount={itemCount}

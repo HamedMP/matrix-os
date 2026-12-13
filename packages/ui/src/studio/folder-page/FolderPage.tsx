@@ -1,3 +1,4 @@
+import { EditPlaceIcon } from "../shell/LibraryAppearance.js";
 import { PlaceTitle, type RenamePlace } from "../shell/PlaceTitle.js";
 import type { ReactNode } from "react";
 import { ArrowRight, Bot, ExternalLink, Folder, FolderOpen, MessageSquare, Plus, Sparkles, Terminal } from "lucide-react";
@@ -32,7 +33,7 @@ export interface FolderPageTab {
 }
 
 export interface FolderPageProps {
-  projectTitle?: {name:string;rename?:RenamePlace};
+  projectTitle?: {row?:import("../model/sidebar-v1.js").StudioSidebarV1ScopeRow;name:string;rename?:RenamePlace};
   computerName: string;
   /** Home-relative folder ("" = home), e.g. "code/kiki-tools". */
   path: string;
@@ -176,7 +177,7 @@ export function FolderPage(props: FolderPageProps) {
         ))}
       </nav>
       <header className="st-folder-head">
-        <span className="st-folder-tile" aria-hidden><Folder /></span>
+        {props.projectTitle?.row ? <EditPlaceIcon row={props.projectTitle.row}/> : <span className="st-folder-tile" aria-hidden><Folder /></span>}
         <div className="st-folder-titles">
           <PlaceTitle className="st-folder-title" kind="Project" title={props.projectTitle?.name ?? name} rename={props.projectTitle?.rename} />
           <p className="st-folder-sub">{subtitle(props)}</p>

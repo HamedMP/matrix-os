@@ -1020,7 +1020,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         })}
         onNew={startHere} onNewChat={newChat} newMenu={newMenu} onOpen={row=>openRow(row,"tab")}
         openScope={openScope} canOpen={scope=>Boolean(nativeProjectFor(scope))||scopeOpener.canOpen(scope)}
-        folder={{controller:nativeProject.controller, host:nativeProject.browserHost}} spacesState={spacesSnapshot.status}
+        folder={{controller:nativeProject.controller, host:nativeProject.browserHost}} spacesController={spacesController} spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
         retrySpaces={() => {

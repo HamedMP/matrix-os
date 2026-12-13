@@ -680,3 +680,19 @@
 .st-library-command .st-palette-query input:focus {outline:none;box-shadow:none}
 .st-library-command .st-palette-results {padding:0; min-height:0}
 .st-library-command .st-palette-footer {padding:10px 0 0; gap:10px}
+
+.st-place-edit-icon, .st-appearance-name>span, .st-appearance [role=group] button {
+  display:inline-grid; place-items:center; padding:0; width:30px; height:30px; flex:none;
+  border:1px solid var(--studio-border-default); border-radius:8px; background:var(--studio-surface-raised); color:inherit; cursor:pointer;
+}
+.st-place-edit-icon:hover, .st-appearance [role=group] button:hover {background:var(--studio-surface-chrome)}
+.st-place-edit-icon .st-library-monogram {border:none; font-size:14px;background:none}
+.st-library-symbol, .st-appearance-name>span, .st-library-monogram[data-color] {color:var(--st-computer-accent,currentColor)}
+.st-menu.st-appearance {width:min(320px,calc(100vw - 24px));padding:14px;gap:14px}
+.st-appearance form {display:grid;gap:12px}
+.st-appearance [role=group], .st-appearance-name {display:flex;gap:5px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+.st-appearance-name input {flex:1;min-width:0}
+.st-appearance [role=group] button {border-color:transparent}
+.st-appearance [role=group] button[aria-pressed=true] {background:var(--studio-surface-chrome);border-color:var(--studio-border-strong)}
+.st-appearance [role=group] button span {border-radius:50%;width:16px;height:16px;background:var(--st-computer-accent)}
+.st-appearance small {color:var(--studio-text-muted)}

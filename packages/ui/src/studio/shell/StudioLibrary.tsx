@@ -1,3 +1,4 @@
+import { useAppearance } from "./LibraryAppearance.js";
 import { useLibraryProjects } from "./use-library-projects.js";
 import { scopePageToken, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH } from "./scope-page-open.js";
 import { studioScopeToken } from "../model/scope-pages.js";
@@ -211,6 +212,7 @@ export function StudioLibrary(host: LibraryProps) {
     }
     return -1;
   }
+  const {editor, appearance, editPlace, scopeMenu} = useAppearance(props, keep);
   const lib: LibraryState = {
     ...props,
     project,
@@ -225,7 +227,7 @@ export function StudioLibrary(host: LibraryProps) {
     page,
     quick,
     jump,
-    scopes,
+    scopes, appearance, editPlace, scopeMenu,
     owner,
     show,
     choose,
@@ -279,6 +281,7 @@ export function StudioLibrary(host: LibraryProps) {
   return (
     <LibraryContext.Provider value={lib.disabled ? null : lib}>
       {props.children}
+      {editor}
       {lib.disabled && props.folder && <StudioFolderBrowserDialog {...props.folder} />}
     </LibraryContext.Provider>
   );

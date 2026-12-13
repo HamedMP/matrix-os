@@ -159,7 +159,7 @@ export function SidebarScopePane({ query = "", clearQuery, model, selection, onS
     }
     if (onPinScope) items.push({ id: "pin", label: row.pinned ? "Unpin" : "Pin", icon: Bookmark, onSelect: () => onPinScope(scope, !row.pinned) });
     const sections: MenuSection[] = items.length ? [{ id: "scope", items }] : [];
-    return [...sections, ...(rowMenu?.(row) ?? [])];
+    return [...sections, ...((library?.scopeMenu ?? rowMenu)?.(row) ?? [])];
   };
 
   const renderRow = (row: StudioSidebarV1ScopeRow, parent: string | null): ReactNode => {

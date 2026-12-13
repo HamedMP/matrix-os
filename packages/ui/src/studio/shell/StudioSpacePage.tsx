@@ -1,3 +1,4 @@
+import { EditPlaceIcon } from "./LibraryAppearance.js";
 import {useLibrary} from "./LibraryContext.js";
 import {PlaceNavigation} from "./LibraryPlace.js";
 import type { ReactNode } from "react";
@@ -90,6 +91,7 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
     if (section === "Settings") setSection("Work");
     setEditor({ kind, action });
   };
+  const editableRow = lib?.scopes.Spaces.find(row=>row.scope.id===model.id && model.id.startsWith("user:"));
   const focused = lib?.selection.kind === "space" && lib.selection.id === model.id;
   const startTerminal = focused && (!model.linkedProject || onNewTerminal) ? lib.onNew : onNewTerminal;
   const hasActions = focused || createActions?.space || createActions?.folder || startTerminal || saveHerdrSpace;
@@ -97,7 +99,7 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
     <div className="st-scope-page" data-place={lib ? "" : undefined}>
       <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
       <ScopeHeader
-        lead={<span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
+        lead={editableRow ? <EditPlaceIcon row={editableRow}/> : <span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
         title={model.label}
         renameSpace={renameSpace}
         subline={spaceSubline(model)}

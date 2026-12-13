@@ -877,7 +877,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
         onNew={startHere}
         onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}
-        folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesState={spacesSnapshot.status}
+        folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesController={spacesController} spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
         retrySpaces={() => {
