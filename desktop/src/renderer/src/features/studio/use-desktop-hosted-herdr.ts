@@ -73,7 +73,15 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
     const ownerKey = owner;
     const current = () => !lifetime.signal.aborted && binding.current();
     const { platformHost, runtimeSlot } = useConnection.getState();
-    let stopStream: (() => void) | null = null;
+    const connect = (includeAdoptedHerdr: boolean) => wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot,
+      scope: { owner: ownerKey, current, includeAdoptedHerdr } });
+    let scoped = false;
+    let stopStream = connect(false);
+    function selectStream(nextScoped: boolean) {
+      if (nextScoped === scoped) return;
+      scoped = nextScoped;
+      stopStream = connect(scoped);
+    }
     let pending = false;
     async function refresh() {
       if (pending || !current()) return;
@@ -85,13 +93,12 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
         const catalog = parseCatalog(response, ownerKey);
         last.current = catalog;
         setInventory(catalog);
-        stopStream ??= wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot, herdr: { owner: ownerKey, current } });
+        selectStream(catalog.members.size > 0);
       } catch (error: unknown) {
         if (current()) {
           last.current = null;
           setInventory(null);
-          stopStream?.();
-          stopStream = null;
+          selectStream(false);
           console.warn("[studio-herdr] Owner inventory unavailable", error instanceof Error ? error.name : "UnknownError");
         }
       } finally { pending = false; }
@@ -101,7 +108,7 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
     window.addEventListener("focus", refresh);
     return () => {
       lifetime.abort();
-      stopStream?.();
+      stopStream();
       last.current = null;
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
