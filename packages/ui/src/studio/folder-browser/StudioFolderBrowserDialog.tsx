@@ -68,11 +68,13 @@ function BrowserSession({ host, request, close }: {
   const [manualSelection, setManualSelection] = useState<StudioComputerId | null>(null);
   const [choice, setChoice] = useState<FolderChoice | null>(null);
   const captured = useRef(false);
-  const selected = manualSelection ?? initial.computerId
+  const requestedComputer = initial.requiredComputerId ?? initial.computerId;
+  const selected = manualSelection ?? initial.requiredComputerId
+    ?? choiceFor(host, initial.computerId ?? null)?.computerId
     ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null;
   const only = host.computers.length === 1 ? host.computers[0] : undefined;
-  const automatic = !choice && !manualSelection && only && (!initial.computerId || initial.computerId === only.computerId)
-    ? choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined) : null;
+  const automatic = !choice && !manualSelection && only && (!initial.requiredComputerId || initial.requiredComputerId === only.computerId)
+    ? choiceFor(host, only.computerId, requestedComputer === only.computerId ? initialPath : undefined) : null;
   const choose = useCallback((target: FolderSelection) => {
     if (captured.current || request.signal.aborted || target.source.signal.aborted) return;
     captured.current = true;
@@ -134,7 +136,7 @@ function BrowserSession({ host, request, close }: {
   return <form onSubmit={(event) => {
     event.preventDefault();
     if (request.signal.aborted) return;
-    const target = choiceFor(host, selected, selected === initial.computerId ? initialPath : undefined);
+    const target = choiceFor(host, selected, selected === requestedComputer ? initialPath : undefined);
     if (target) choose(target);
   }}>
     <div className="st-folder-browser-body">
