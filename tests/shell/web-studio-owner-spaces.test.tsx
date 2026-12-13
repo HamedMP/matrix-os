@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { Hono } from "hono";
+import { sql } from "kysely";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerStudioSpacePage, studioScopeToken } from "@matrix-os/ui/studio";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
@@ -13,6 +16,12 @@ import { WebViewHost } from "../../shell/src/components/studio/WebViewHost";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../platform/platform-db-test-helper";
 import { createStudioSpacesFixtureApp, seedStudioSpace, seedStudioSpaceMembership, studioSpacesFixtureToken, STUDIO_SPACES_FIXTURE_ORIGIN } from "../platform/studio-spaces-fixture";
 import { JWT_SECRET } from "../platform/proxy-routing-test-utils";
+import { createCollaborationTestDatabase } from "../gateway/collaboration-test-support";
+import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes";
+import { createChatNavigationRepository } from "../../packages/gateway/src/chat/navigation-repository";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository";
+import { createCanonicalChatService } from "../../packages/gateway/src/chat/service";
+import { markAuthContextReady, requireRequestPrincipal, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal";
 
 const clerk = vi.hoisted(() => ({ user: null as { id: string } | null, session: null as { id: string; getToken(): Promise<string> } | null }));
 vi.mock("@clerk/nextjs", () => ({ useClerk: () => clerk }));
@@ -35,7 +44,39 @@ vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefi
 const owner = "user_web_space";
 const id = "fe34e9de-c642-4d97-a30b-12075d85f104";
 const name = "Private Web release";
+const otherSpaceId = "a0c1a616-f3f8-45b0-a32e-7b6fc777fc89";
 const computer = { kind: "runtime", runtimeSlot: "review" };
+const releaseChatId = "chat_release";
+const unrelatedChatId = "chat_unrelated";
+const machineId = "machine-review";
+const gatewayPrefix = "/vm/space-test/~runtime/review";
+const expectedChatTarget = { ownerId: owner, machineId, runtimeSlot: "review" };
+
+async function createSpaceChatGateway(token: string) {
+  const fixture = await createCollaborationTestDatabase();
+  try {
+    const repository = new ChatRepository(fixture.db);
+    await repository.bootstrap();
+    await sql`CREATE TABLE bot_chat_bindings (owner_id TEXT NOT NULL, bot_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+      kind TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), removed_at TIMESTAMPTZ)`.execute(fixture.db);
+    const principal = { type: "personal" as const, ownerId: owner };
+    await repository.create(principal, { id: releaseChatId, clientRequestId: "req_release", title: "Release summary" });
+    await repository.create(principal, { id: unrelatedChatId, clientRequestId: "req_unrelated", title: "Unrelated chat" });
+    const navigation = createChatNavigationRepository(fixture.db);
+    const service = createCanonicalChatService(repository, { navigation });
+    const gateway = new Hono().use("*", (context, next) => {
+      if (context.req.header("authorization") !== `Bearer ${token}`) return context.body(null, 401);
+      markAuthContextReady(context);
+      setPlatformVerifiedPrincipal(context, owner);
+      return next();
+    });
+    gateway.route("/", createCanonicalChatRoutes({ service, getPrincipal: requireRequestPrincipal, runtimeOwnerId: owner }));
+    return { gateway, destroy: fixture.destroy };
+  } catch (error: unknown) {
+    await fixture.destroy();
+    throw error;
+  }
+}
 
 beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
@@ -56,27 +97,41 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
+it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted Open", "ordinary admitted Open", "refused Open", "retired Open", "retired Space token"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
   const { db } = await createTestPlatformDb({ serializeTransactions: true });
   const unregister = registerStudioSpacePage();
+  const admission = Promise.withResolvers<boolean>();
+  let chatGateway: ReturnType<typeof createSpaceChatGateway> | undefined;
   try {
+    vi.stubEnv("MATRIX_MACHINE_ID", machineId);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", "review");
     await seedStudioSpace(db, owner, id, name);
     if (scenario !== "confirmed empty") {
-      await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer, chatId: "release" }, true);
+      await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer, chatId: releaseChatId }, true);
     }
-    if (scenario === "ordinary document") window.history.replaceState(null, "", "/");
-    await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer: { ...computer, runtimeSlot: "primary" }, chatId: "unrelated" }, true);
+    if (scenario === "ordinary document" || scenario === "ordinary admitted Open") window.history.replaceState(null, "", "/");
+    if (scenario === "retired Space token") await seedStudioSpace(db, owner, otherSpaceId, "Another Space");
+    await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer: { ...computer, runtimeSlot: "primary" }, chatId: unrelatedChatId }, true);
     const token = await studioSpacesFixtureToken(owner, "review");
     const app = createStudioSpacesFixtureApp(db);
     clerk.user = { id: owner };
     clerk.session = { id: "space-session", getToken: async () => token };
     const calls: { path: string; body: unknown }[] = [];
+    const chatReads: { path: string; target: ReturnType<typeof parseChatExpectedTargetHeader>; credentials?: RequestCredentials }[] = [];
     let releaseMembers!: () => void;
     const heldMembers = new Promise<void>((resolve) => { releaseMembers = resolve; });
     let refused = false;
     const retryMembers = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "space-test", runtimeSlot: "review", machineId: "machine-review" } });
+      if (path.endsWith("/api/system/info")) return Response.json({ runtime: {
+        handle: "space-test", runtimeSlot: "review", machineId: scenario === "ordinary document" ? null : machineId,
+      } });
+      const url = new URL(path, window.location.origin);
+      if (url.pathname === `${gatewayPrefix}/api/chat-navigation` || url.pathname.startsWith(`${gatewayPrefix}/api/chats/`)) {
+        chatReads.push({ path: url.pathname, target: parseChatExpectedTargetHeader(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER) ?? undefined), credentials: init?.credentials });
+        const { gateway } = await (chatGateway ??= createSpaceChatGateway(token));
+        return gateway.request(url.pathname.slice(gatewayPrefix.length) + url.search, init);
+      }
       if (path.startsWith("/api/v1/studio.spaces.")) {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
         if (path === "/api/v1/studio.spaces.members" && scenario === "refused") {
@@ -94,11 +149,15 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
       return Response.json([]);
     }));
     const switchConversation = vi.fn();
+    const openBoundConversation = vi.fn(async (reader: { detail(chatId: string): Promise<unknown> }, chatId: string, _options: { signal: AbortSignal }) => {
+      await reader.detail(chatId);
+      return admission.promise;
+    });
     const chat = {
       connected: true, gatewayUrl: getGatewayUrl(), navigationFresh: true, isCurrentAuthority: () => true,
-      switchConversation, conversations: [
-        { id: "release", preview: "Release summary", updatedAt: 2, canonicalRecord: { chat: { id: "release" } } },
-        { id: "unrelated", preview: "Unrelated chat", updatedAt: 1, canonicalRecord: { chat: { id: "unrelated" } } },
+      switchConversation, openBoundConversation, conversations: [
+        { id: releaseChatId, preview: "Release summary", updatedAt: 2, canonicalRecord: { chat: { id: releaseChatId } } },
+        { id: unrelatedChatId, preview: "Unrelated chat", updatedAt: 1, canonicalRecord: { chat: { id: unrelatedChatId } } },
       ],
     } as unknown as ChatState;
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -106,7 +165,7 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
     expect(screen.getByTestId("web-studio")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name }));
     expect(useWindowManager.getState().windows).toHaveLength(0);
-    if (scenario !== "ready") {
+    if (scenario === "refused" || scenario === "ordinary document" || scenario === "confirmed empty") {
       expect(screen.getByRole("button", { name: `Pin ${name}` })).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: `Open ${name} in tab` }));
       try {
@@ -143,9 +202,9 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
     }
     await waitFor(() => expect(screen.getByRole("treeitem", { name: /Release summary/ })).toBeVisible());
     expect(screen.queryByRole("treeitem", { name: /Unrelated chat/ })).toBeNull();
-    expect(calls).toContainEqual({ path: "/api/v1/studio.spaces.members", body: { items: [
-      { kind: "chat", computer, chatId: "release" }, { kind: "chat", computer, chatId: "unrelated" },
-    ] } });
+    expect(calls).toContainEqual({ path: "/api/v1/studio.spaces.members", body: { items: expect.arrayContaining([
+      { kind: "chat", computer, chatId: releaseChatId }, { kind: "chat", computer, chatId: unrelatedChatId },
+    ]) } });
     fireEvent.click(screen.getByRole("button", { name: `Pin ${name}` }));
     const pinned = await screen.findByRole("region", { name: "Pinned" });
     expect(calls).toContainEqual({ path: "/api/v1/studio.spaces.update", body: { id, baseRevision: 1, pinned: true } });
@@ -159,11 +218,53 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("
     expect(screen.getByRole("button", { name: `Close ${name}` }).closest(".ph-no-capture")).toBe(blockedTab);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "does not match" } });
     expect(screen.queryByRole("treeitem", { name: /Release summary/ })).toBeNull();
+    if (scenario === "ready") {
+      const { gateway } = await (chatGateway ??= createSpaceChatGateway(token));
+      const headers = { authorization: `Bearer ${token}`, [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(expectedChatTarget) };
+      const navigation = await gateway.request("/api/chat-navigation?version=1", { headers });
+      expect(navigation.status).toBe(200);
+      await expect(navigation.json()).resolves.toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ chat: expect.objectContaining({ id: releaseChatId, title: "Release summary" }) })]) });
+      const detail = await gateway.request(`/api/chats/${releaseChatId}`, { headers });
+      expect(detail.status).toBe(200);
+      await expect(detail.json()).resolves.toMatchObject({ record: { chat: { id: releaseChatId } } });
+      return;
+    }
     fireEvent.click(await screen.findByRole("button", { name: "Open Release summary" }));
-    expect(switchConversation).toHaveBeenCalledExactlyOnceWith("release");
+    expect(switchConversation).not.toHaveBeenCalled();
+    await waitFor(() => expect(openBoundConversation).toHaveBeenCalledExactlyOnceWith(expect.anything(), releaseChatId, { signal: expect.any(AbortSignal) }));
+    expect(chatReads).toContainEqual({ path: `${gatewayPrefix}/api/chat-navigation`, target: { status: "present", target: expectedChatTarget }, credentials: "omit" });
+    await waitFor(() => expect(chatReads).toContainEqual({
+      path: `${gatewayPrefix}/api/chats/${releaseChatId}`, target: { status: "present", target: expectedChatTarget }, credentials: "omit",
+    }));
+    const signal = openBoundConversation.mock.calls[0]![2].signal;
+    expect(signal.aborted).toBe(false);
+    expect(useWindowManager.getState().windows.map(({ path }) => path)).toEqual(["__space__"]);
+    if (scenario === "retired Open") {
+      act(() => useWindowManager.getState().openWindow("Terminal", "__terminal__"));
+      expect(signal.aborted).toBe(true);
+    }
+    if (scenario === "retired Space token") {
+      const spaceWindow = useWindowManager.getState().focusedWindowId;
+      act(() => useWindowManager.getState().openWindow("Another Space", "__space__", 0, {
+        studioBuiltinRef: { kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${otherSpaceId}`) } },
+      }));
+      expect(useWindowManager.getState().focusedWindowId).toBe(spaceWindow);
+      expect(signal.aborted).toBe(true);
+    }
+    await act(async () => {
+      admission.resolve(scenario !== "refused Open");
+      await openBoundConversation.mock.results[0]!.value;
+    });
+    const state = useWindowManager.getState();
+    const admitted = scenario === "admitted Open" || scenario === "ordinary admitted Open";
+    expect(state.getFocusedWindow()?.path).toBe(admitted ? "__chat__" : scenario === "retired Open" ? "__terminal__" : "__space__");
+    expect(state.windows.some(({ path }) => path === "__chat__")).toBe(admitted);
+    expect(switchConversation).not.toHaveBeenCalled();
   } finally {
+    admission.resolve(false);
     cleanup();
     unregister();
+    if (chatGateway) await (await chatGateway).destroy();
     await destroyTestPlatformDb(db);
   }
 }, 30_000);
