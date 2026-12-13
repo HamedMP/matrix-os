@@ -1,4 +1,5 @@
 import { eraseStudioSpacesOwner } from '../studio-spaces/account-data.js';
+import { eraseStudioAttentionOwner } from '../studio-attention/account-data.js';
 import { readCustomerChargeRelease } from "../ai-funded-customer-charge-release.js";
 import { createHash, randomUUID } from 'node:crypto';
 import { eraseOwnerSiteRegistry, recordSiteRecipientLifecycle } from '../sites/account-lifecycle.js';
@@ -213,6 +214,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     await trx.executor.updateTable('port_assignments').set({ handle: null }).where('handle','in',handles).execute();
     await eraseOwnerSiteRegistry(trx, owner);
     await eraseStudioSpacesOwner(trx.executor, owner);
+    await eraseStudioAttentionOwner(trx.executor, owner);
     await trx.executor.deleteFrom('user_machines').where('clerk_user_id','=',owner).execute();
     await trx.executor.deleteFrom('containers').where('clerk_user_id','=',owner).execute();
     // Gateway integration tables reference users with ON DELETE CASCADE, erasing encrypted credentials too.
