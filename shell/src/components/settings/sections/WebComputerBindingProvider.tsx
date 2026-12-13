@@ -72,17 +72,23 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
         const verified = await resolveHostedSettingsComputer(selected.gatewayUrl, lifetime.signal, ownerBearer);
         if (!current()) return;
         if (verified?.machineId !== selected.machineId || verified.gatewayUrl !== selected.gatewayUrl) { disconnect(); return; }
+        const selectedGatewayUrl = selected.gatewayUrl;
         const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
+        async function verifyTarget(requestSignal: AbortSignal, token: string) {
+          const latest = await resolveHostedSettingsComputer(selectedGatewayUrl, requestSignal, token);
+          if (!current() || requestSignal.aborted) throw new Error("Computer connection changed");
+          if (latest?.gatewayUrl !== selectedGatewayUrl || latest.machineId !== target.machineId
+            || latest.runtimeSlot !== target.runtimeSlot) {
+            disconnect();
+            throw new Error("Computer connection changed");
+          }
+        }
         const requestFor = (canDispatch?: () => boolean) => createBindingRequest({ target, signal: lifetime.signal, transport: async (path, init) => {
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           const token = await session.token();
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           if (init.method !== "GET" || init.headers[CHAT_EXPECTED_TARGET_HEADER]) {
-            const latest = await resolveHostedSettingsComputer(selected.gatewayUrl, init.signal, token);
-            if (!latest || latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
-              if (current()) disconnect();
-              throw new Error("Computer connection changed");
-            }
+            await verifyTarget(init.signal, token);
           }
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           const headers = new Headers(init.headers);
@@ -96,6 +102,13 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
         const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
           generation: nextWebBindingGeneration(), target, request: requestFor(), signal: lifetime.signal,
           documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl,
+          async verifyTarget(signal = lifetime.signal) {
+            const requestSignal = AbortSignal.any([lifetime.signal, signal]);
+            if (!current() || requestSignal.aborted) throw new Error("Computer connection changed");
+            const token = await session.token();
+            if (!current() || requestSignal.aborted) throw new Error("Computer connection changed");
+            await verifyTarget(requestSignal, token);
+          },
           async requestWhen(path, init, canDispatch) {
             try {
               return await requestFor(canDispatch)(path, init);
