@@ -75,6 +75,8 @@ import {
 import { DesktopAnalyticsDetailSchema } from "./desktop-analytics";
 import { TerminalClipboardResultSchema } from "./terminal-clipboard";
 import { TERMINAL_WINDOW_EVENTS, TERMINAL_WINDOW_INVOKE } from "./terminal-window";
+import { LOCAL_FOLDER_LISTING_INVOKE } from "./local-folder-listing-ipc";
+import { STUDIO_PROJECT_CHECKOUT_INVOKE } from "./project-checkout-ipc";
 import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
 import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
 import { INSTALLED_APPS_EVENTS, INSTALLED_APPS_INVOKE } from "./installed-apps-ipc";
@@ -175,6 +177,8 @@ export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
+  ...LOCAL_FOLDER_LISTING_INVOKE,
+  ...STUDIO_PROJECT_CHECKOUT_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
   ...LOCAL_CHAT_IMPORT_INVOKE,
@@ -406,6 +410,7 @@ export const INVOKE_CHANNELS = {
   // app:zoom-changed event.
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
   "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
+  "studio:device-id": { request: z.strictObject({ legacyDeviceId: z.uuid().optional() }), response: z.strictObject({ deviceId: z.uuid() }) },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
