@@ -120,3 +120,24 @@ it("cancels a superseded membership read before dispatching its next batch", asy
   await result;
   expect(client.members).toHaveBeenCalledTimes(1);
 });
+
+it("retains a newer focus catalog revision delivered after the pin acknowledgement", async () => {
+  const controller = studio.createStudioSpacesController<typeof record, typeof item, typeof membership>();
+  const client = port();
+  const ack = deferred<typeof record>();
+  const latestList = deferred<{ spaces: (typeof record)[] }>();
+  controller.bind("owner:session", client);
+  await controller.refresh();
+  client.update.mockReturnValueOnce(ack.promise);
+  const pendingPin = controller.setPinned(`user:${record.id}`, true);
+  await vi.waitFor(() => expect(client.update).toHaveBeenCalledOnce());
+  client.list.mockReturnValueOnce(latestList.promise);
+  const focusRefresh = controller.refresh();
+  ack.resolve({ ...record, revision: 2, pinned: true });
+  await pendingPin;
+  expect(controller.getSnapshot().spaces[0]?.revision).toBe(2);
+  const newer = { ...record, revision: 3, name: "Renamed elsewhere" };
+  latestList.resolve({ spaces: [newer] });
+  await focusRefresh;
+  expect(controller.getSnapshot().spaces).toEqual([newer]);
+});
