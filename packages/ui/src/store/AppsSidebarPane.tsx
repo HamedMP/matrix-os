@@ -180,7 +180,7 @@ function OrgSection({ groups, first, row, onOpen }: { groups: readonly AppsPaneG
  * Recently used, Mine, Org apps (by org team) and Shared with me. Only Mine always shows (with its
  * loading, error and empty states); the others appear when the host supplies apps for them.
  */
-export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSource; onOpenStore(): void }) {
+export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSource; onOpenStore?(): void }) {
   const list = source.useApps();
   const storeOpen = source.useStoreOpen();
   const recentList = source.useRecent?.();
@@ -196,7 +196,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const orgGroups = useMemo(() => (orgList?.status === "ready" ? orgList.groups : [])
     .map(group => ({ name: group.name, items: matching(group.items, needle) })).filter(group => group.items.length > 0), [orgList, needle]);
   // Row order for the keyboard: New app, Matrix Store, Recently used, Mine, Org apps, Shared with me.
-  const lead = source.newApp ? 2 : 1;
+  const lead = Number(!!source.newApp) + Number(!!onOpenStore);
   const mineFirst = lead + recent.length;
   const orgFirst = mineFirst + (list.status === "ready" ? mine.length : 0);
   const sharedFirst = orgFirst + orgGroups.reduce((n, group) => n + group.items.length, 0);
@@ -211,7 +211,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
         {source.newApp ? (
           <SidebarItem label="New app" meta="opens the agent" lead={<Plus aria-hidden strokeWidth={1.75} />} {...row(0, () => source.newApp?.())} />
         ) : null}
-        <SidebarItem label="Matrix Store" meta="browse and install" selected={storeOpen} lead={<StoreGlyph />} {...row(lead - 1, onOpenStore)} />
+        {onOpenStore && <SidebarItem label="Matrix Store" meta="browse and install" selected={storeOpen} lead={<StoreGlyph />} {...row(lead - 1, onOpenStore)} />}
         <AppSection label="Recently used" apps={recent} first={lead} row={row} onOpen={open} />
         <MineSection list={list} owned={owned.length} mine={mine} search={search} first={mineFirst} row={row} onOpen={open} />
         <OrgSection groups={orgGroups} first={orgFirst} row={row} onOpen={open} />

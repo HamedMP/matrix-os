@@ -6,6 +6,7 @@
 import { browseSessionTree } from "../studio/browse-session-tree";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browseFolderComputer, browseThisComputer, chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
@@ -1147,6 +1148,19 @@ describe("Electron Studio root", () => {
     expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
     fireEvent.keyDown(window, chord);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+  });
+
+  it("Apps round trip restores the previous Studio tab and its sidebar on Electron", async () => {
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    const previous = useTabs.getState().activeTabId;
+    render(<QueryClientProvider client={new QueryClient()}><DesktopStudioRoot onViewChange={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("tree", { name: "Apps" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+    expect(useTabs.getState().activeTabId).toBe(previous);
+    expect(screen.queryByRole("tree", { name: "Apps" })).toBeNull();
+    expect(useTabs.getState().tabs.some(tab => tab.kind === "apps")).toBe(true);
   });
 
   it("⌘T opens a terminal and the launcher shortcut opens Apps, as Studio tabs", () => {

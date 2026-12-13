@@ -27,6 +27,7 @@ export interface LibraryProps {
   onOpen(row: SidebarRow): void;
   tabs: readonly TabView[];
   activeId: string | null;
+  isAppsTab?(id: string): boolean;
   onActivate(id: string): void;
   onClose(id: string): void;
   reorder?(ids: string[]): void;
@@ -62,6 +63,8 @@ export interface LibraryState extends LibraryProps {
   pin(id: string): void;
   keep(): void;
   history(delta: number): void;
+  appsVisible: boolean;
+  returnFromApps(): void;
   backward: boolean;
   forward: boolean;
   scopes: Record<(typeof directories)[number], StudioSidebarV1ScopeRow[]>;

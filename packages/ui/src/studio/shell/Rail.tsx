@@ -1,3 +1,4 @@
+import { useLibrary } from "./LibraryContext.js";
 import type { ComponentPropsWithRef } from "react";
 import type { LucideIcon } from "lucide-react";
 import { DEFAULT_STUDIO_RAIL_PREFS } from "@matrix-os/contracts/studio";
@@ -46,7 +47,19 @@ export interface RailProps {
  * section 91). Items whose owner flag is off are hidden. Studio and More stay at the top, Settings
  * at the bottom.
  */
-export function Rail({ activeId, onSelect, isFlagOn, only, customize }: RailProps) {
+export function Rail({ activeId, onSelect: select, isFlagOn, only, customize }: RailProps) {
+  const lib = useLibrary();
+  if (lib?.appsVisible) activeId = "apps";
+  else if (activeId === "apps" && lib?.isAppsTab) activeId = "studio";
+  function onSelect(id: string) {
+    select(id);
+    if (id === "studio" && lib?.appsVisible) lib.returnFromApps();
+    if (id === "apps" && lib) {
+      const apps = lib.top.find(tab => lib.isAppsTab?.(tab.id));
+      if (apps) lib.onActivate(apps.id);
+      else lib.show(null);
+    }
+  }
   const items = visibleEntries(useRegistry(railItems), isFlagOn).filter((item) => !only || only.includes(item.id));
   const layout = railLayout(items, customize?.prefs ?? DEFAULT_STUDIO_RAIL_PREFS);
   const studio = items.find((item) => item.id === "studio");

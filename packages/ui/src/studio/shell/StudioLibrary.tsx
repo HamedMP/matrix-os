@@ -231,6 +231,13 @@ export function StudioLibrary(host: LibraryProps) {
     choose,
     keep,
     onActivate: activate,
+    appsVisible: Boolean(activeId && props.isAppsTab?.(activeId) && !page && !project && !props.folder?.controller.request),
+    returnFromApps() {
+      const candidates = sorted.filter(tab => !props.isAppsTab?.(tab.id));
+      const id = mostRecent(candidates) ?? candidates[0]?.id;
+      if (id) activate(id);
+      else show("All sessions");
+    },
     onNew: () => {
       keep();
       show(null);
@@ -275,6 +282,12 @@ export function StudioLibrary(host: LibraryProps) {
       {lib.disabled && props.folder && <StudioFolderBrowserDialog {...props.folder} />}
     </LibraryContext.Provider>
   );
+}
+
+// An in-memory project preview or directory may sit over the same live Apps tab.
+export function LibrarySidebarSlot({ apps, children }: { apps: React.ReactNode; children: React.ReactNode }) {
+  const lib = useLibrary();
+  return lib?.appsVisible ? apps : children;
 }
 
 export function LibrarySessions({ browse }: { browse?: React.ReactNode } = {}) {

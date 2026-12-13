@@ -1,3 +1,5 @@
+import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
+import { electronAppsPaneSource } from "../store/electron-apps-pane-source";
 import { buildStudioSidebarV1, sidebarV1TerminalSpace, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
@@ -6,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useStudioSpaceMembershipRead, useSidebarSpaceActions, createStudioSpaceInlineMode, sidebarChatKey,
@@ -545,8 +547,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const newTerminalKey = useDesktopPaletteNewTerminalKey();
   const activeTabEntry = mainTerminal?.tab ?? tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
-  const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
+  const activeRail = activeTabEntry?.kind === "apps" ? "apps" : tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
+  const previousRail = useRef(activeRail);
+  useLayoutEffect(() => {
+    const left = previousRail.current;
+    previousRail.current = activeRail;
+    if (left === "apps" && !activeRail && railPane.activeId === "apps") railPane.select("studio");
+  }, [activeTabId, activeRail, railPane.activeId, railPane.select]);
   const homeRailOffRail = useFollowTabRail(activeTabId, activeRail, railPane.select, useRailItemOnRail(isFlagOn, railCustomize?.prefs), railPane.activeId);
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
@@ -628,7 +636,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, sessionsLoaded, teamSharing.invitations]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   // Hamed 2026-12-13: Files, Apps and Inbox light their own rail item while their tab is active (Brain stayed lit).
-  const mainAreaRail = activeTabEntry?.kind === "files" ? "files" : activeTabEntry?.kind === "apps" ? "apps" : inboxSelected ? "inbox" : null;
+  const mainAreaRail = activeTabEntry?.kind === "files" ? "files" : activeRail === "apps" ? "apps" : inboxSelected ? "inbox" : null;
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
@@ -985,7 +993,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             attentionNotify.error("Couldn’t refresh Spaces. Try again.");
           });
         }}
-        disabled={pageActive || settingsActive || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed} sessionKey={sessionKey}
+        isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.kind === "apps" || (tab.studioRef?.kind === "builtin" && tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH)))}
+        disabled={pageActive || settingsActive || (!!railPane.pane && railPane.pane.railId !== "apps") || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed} sessionKey={sessionKey}
         tabRef={id => panelTabs.find(tab => tab.id === id)?.studioRef}
         create={{Computers:openComputersPage,Projects:openFolderBrowser,Spaces:newSpace}}
         inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
@@ -1026,7 +1035,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
           // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
           : mainAreaRail === "files" ? <FilesSidebarSlot />
-          : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
+          : railPane.pane && railPane.pane.railId !== "apps" ? <RailPaneHost pane={railPane.pane} />
+          : <LibrarySidebarSlot apps={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <AppsSidebarPane source={electronAppsPaneSource} />}>
           <StudioSidebar
             computers={sidebarTreeComputers}
             onNewChat={newChat}
@@ -1069,7 +1079,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
             onOpenScope={openScope} canOpenScope={(scope) => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
           />
-        )}
+          </LibrarySidebarSlot>}
         main={main}
         rightPanel={layout.rightPanel.open ? (
           <RightPanelHost

@@ -1,5 +1,7 @@
 "use client";
 
+import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
+import { createWebAppsPaneSource } from "../store/web-apps-pane-source";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
@@ -13,7 +15,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -418,7 +420,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRef = useWebWindowRef(activeWindow?.path, COMPUTER_ID);
   const activeMeta = tabSurfaceMeta(activeRef);
-  const activeRail = activeMeta.railId;
+  const activeRail = activeWindow?.path === WEB_APPS_PATH ? "apps" : activeMeta.railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
   const homeRailOffRail = useFollowTabRail(activeId, activeRail, railPane.select, useRailItemOnRail(shellFlagLookup, railCustomize?.prefs), railPane.activeId);
   // Leaving a rail-bound tab (Apps) for a tab with no rail hands the sidebar back to Studio, unless the owner
@@ -875,7 +877,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             attentionNotify.error("Couldn’t refresh Spaces. Try again.");
           });
         }}
-        disabled={pageActive || settingsTakeover || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed}
+        isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
+        disabled={pageActive || settingsTakeover || (!!railPane.pane && railPane.pane.railId !== "apps") || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed}
         tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
         sessionKey={id => {
           if (id === activeId && selectedSidebarKey) return selectedSidebarKey;
@@ -913,7 +916,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
             // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
             : mainAreaRail === "files" ? <FilesSidebarSlot />
-            : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
+            : railPane.pane && railPane.pane.railId !== "apps" ? <RailPaneHost pane={railPane.pane} />
+          : <LibrarySidebarSlot apps={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <AppsSidebarPane source={createWebAppsPaneSource(studioHost.host)} />}><StudioSidebar
             computers={sidebarTreeComputers} rows={rows} selection={selectedComputer ?? "all"}
             onSelect={(id) => sidebarV1.onSelect(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
             v1={sidebarV1}
@@ -948,7 +952,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
             onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
             scopeRowMenu={spaceRowMenu}
-          />}
+          /></LibrarySidebarSlot>}
           </div>
         )}
         main={(

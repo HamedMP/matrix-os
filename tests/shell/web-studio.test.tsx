@@ -806,6 +806,36 @@ describe("Web Studio", () => {
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["apps/notes/index.html:bg", "__apps__:active"]);
   });
 
+  it("Apps round trip with no previous tab returns to All sessions and can reopen Apps", () => {
+    useWindowManager.setState({ windows: [], focusedWindowId: null });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const rail = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
+    fireEvent.click(rail("Apps"));
+    fireEvent.click(rail("Studio"));
+    expect(rail("Studio")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("tree", { name: "Apps" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeVisible();
+    fireEvent.click(rail("Apps"));
+    expect(screen.getByRole("tree", { name: "Apps" })).toBeVisible();
+    expect(useWindowManager.getState().windows).toHaveLength(1);
+  });
+
+  it("Apps round trip replaces the sidebar without Store and returns to the prior tab", () => {
+    useWindowManager.setState({ windows: [{ id: "notes", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "notes" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const rail = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
+    fireEvent.click(rail("Apps"));
+    expect(screen.getByRole("tree", { name: "Apps" })).toBeInTheDocument();
+    fireEvent.click(rail("Studio"));
+    expect(rail("Studio")).toHaveAttribute("aria-current", "page");
+    expect(useWindowManager.getState().focusedWindowId).toBe("notes");
+    expect(screen.queryByRole("tree", { name: "Apps" })).toBeNull();
+    fireEvent.click(appsTab());
+    expect(screen.getByRole("tree", { name: "Apps" })).toBeInTheDocument();
+  });
+
   // D68: the Apps tab's home rail is Apps. Faults: the sidebar not showing the Apps pane while the Apps tab is
   // active, or keeping it after the owner moves to a tab with no rail.
   it("the sidebar shows the Apps pane while the Apps tab is active and Studio's sidebar on other tabs", async () => {
@@ -1531,8 +1561,7 @@ describe("Web Studio", () => {
     expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__preview-window__");
   });
 
-  // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar while Apps shows
-  // must reach the terminal; Apps is an ordinary tab now, so it stays open beside it.
+  // Apps owns its sidebar. After returning to Studio, both terminal entry points must leave Apps open.
   it("a sidebar session click and the sidebar's New terminal switch to the Terminal tab and keep the Apps tab", () => {
     useWindowManager.setState({ windows: [
       { id: "t1", title: "api", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
@@ -1542,10 +1571,12 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(appsTab()).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
     fireEvent.click(upperTerminalTab("api"));
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
     openNewWebTerminal.mockClear();
     // Hamed 2026-12-09: the computer "+" opens the New… menu; New terminal is in it.
     fireEvent.pointerDown(screen.getAllByRole("button", { name: /^New in / })[0]!, { button: 0, ctrlKey: false, pointerType: "mouse" });

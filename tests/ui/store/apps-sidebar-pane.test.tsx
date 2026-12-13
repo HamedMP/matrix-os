@@ -189,3 +189,10 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     without();
   });
 });
+
+it("Apps without Store keeps search and new app, and hides the gated Store row", () => {
+  render(<AppsSidebarPane source={source()} />);
+  expect(screen.getByPlaceholderText("Search apps")).toBeTruthy();
+  expect(screen.getByText("New app")).toBeTruthy();
+  expect(screen.queryByText("Matrix Store")).toBeNull();
+});

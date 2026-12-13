@@ -65,7 +65,7 @@ export * from "./shell/StatusBar.js";
 export * from "./shell/StudioDialog.js";
 export * from "./shell/TabBar.js";
 export { LibrarySettings } from "./shell/LibrarySettings.js";
-export { StudioLibrary } from "./shell/StudioLibrary.js";
+export { StudioLibrary, LibrarySidebarSlot } from "./shell/StudioLibrary.js";
 export { dispatchLibraryCommand } from "./shell/LibraryContext.js";
 export * from "./shell/WindowCloseButton.js";
 export * from "./shell/Titlebar.js";

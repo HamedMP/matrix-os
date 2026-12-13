@@ -14,7 +14,7 @@ export const STORE_STUDIO_FLAG = "studio_v2_store";
  */
 export function registerStoreStudioSurfaces(host: StudioHost, component: ComponentType<TabSurfaceProps>): void {
   if (!tabSurfaces.get("matrix-store")) {
-    registerTabSurface({ id: "matrix-store", kind: "builtin", path: MATRIX_STORE_BUILTIN_PATH, flag: STORE_STUDIO_FLAG, title: "Matrix Store", icon: LayoutGrid, component });
+    registerTabSurface({ id: "matrix-store", kind: "builtin", path: MATRIX_STORE_BUILTIN_PATH, railId: "apps", flag: STORE_STUDIO_FLAG, title: "Matrix Store", icon: LayoutGrid, component });
   }
   for (const command of STORE_COMMANDS) {
     if (studioCommands.get(command.id)) continue;
