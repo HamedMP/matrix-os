@@ -12,6 +12,7 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { HostedHerdrCandidateSchema, HostedHerdrIdentitySchema, HostedHerdrRowSchema, type HostedHerdrAuthority, type HostedHerdrAdmitSchema } from "./hosted-herdr-registry.js";
 import { terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
@@ -162,6 +163,22 @@ export class TerminalRuntimeSocketClient {
     );
   }
 
+  async discoverAdoptableHerdr(authority: HostedHerdrAuthority) {
+    return z.array(HostedHerdrCandidateSchema).max(256).parse(await this.call("DiscoverAdoptableHerdr", authority));
+  }
+
+  async listAdoptedHerdr(authority: HostedHerdrAuthority) {
+    return z.array(HostedHerdrRowSchema).max(256).parse(await this.call("ListAdoptedHerdr", authority));
+  }
+
+  async adoptHerdrPane(authority: HostedHerdrAuthority, pane: z.infer<typeof HostedHerdrAdmitSchema>) {
+    return HostedHerdrIdentitySchema.parse(await this.call("AdoptHerdrPane", { authority, pane }));
+  }
+
+  async releaseHerdrPane(authority: HostedHerdrAuthority, identity: z.infer<typeof HostedHerdrIdentitySchema>): Promise<void> {
+    await this.call("ReleaseHerdrPane", { authority, ...identity });
+  }
+
   async deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void> {
     await this.call("DeleteWorkspace", { workspaceId, ...input });
   }
@@ -169,6 +186,7 @@ export class TerminalRuntimeSocketClient {
   attach(input: {
     ref: { workspaceId: string; tabId: string };
     expectedIncarnation?: string;
+    adoptedHerdr?: { authority: HostedHerdrAuthority; observe: boolean };
     viewerId: string;
     fromSeq?: number;
     mode: "hard" | "soft";
@@ -192,7 +210,8 @@ export class TerminalRuntimeSocketClient {
       requestId,
       operation: "Attach",
       input: { ...input.ref, viewerId: input.viewerId, fromSeq: input.fromSeq ?? 0, mode: input.mode, size: input.size,
-        ...(input.expectedIncarnation ? { expectedIncarnation: input.expectedIncarnation } : {}) },
+        ...(input.expectedIncarnation ? { expectedIncarnation: input.expectedIncarnation } : {}),
+        ...(input.adoptedHerdr ? { adoptedHerdr: input.adoptedHerdr } : {}) },
     }));
     socket.on("data", (chunk) => {
       try {
