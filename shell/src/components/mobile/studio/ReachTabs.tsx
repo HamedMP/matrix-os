@@ -7,7 +7,39 @@ import { askOutcome, captureFiledLabel, type StoreCard, type StudioComputer, typ
 import { Button } from "@/components/ui/button";
 import { WebBrainToday } from "./WebBrainToday";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
-import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture } from "./web-mobile-reach";
+import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture, WebMobileReachRequestError } from "./web-mobile-reach";
+
+type CaptureReceipt = {
+  id: string;
+  label: string;
+  computer: StudioComputer;
+  undoError?: "retry" | "unavailable";
+};
+
+function BrainCaptureReceipt({ receipt, undoing, onUndo }: {
+  receipt: CaptureReceipt;
+  undoing: boolean;
+  onUndo: () => void;
+}) {
+  const unavailable = receipt.undoError === "unavailable";
+  return (
+    <>
+      <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
+        {receipt.label}
+        {!unavailable ? (
+          <Button type="button" variant="ghost" className="min-h-11 px-2" disabled={undoing} onClick={onUndo}>Undo</Button>
+        ) : null}
+      </div>
+      {receipt.undoError && !undoing ? (
+        <p role="alert" className="mx-4 text-sm">
+          {unavailable
+            ? "Undo is no longer available for this capture."
+            : "Couldn't confirm Undo. The capture still shows as saved. Try again."}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -24,12 +56,15 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Ws7AskResult | null>(null);
   const [text, setText] = useState("");
-  const [filed, setFiled] = useState<{ id: string; label: string } | null>(null);
+  const [filed, setFiled] = useState<CaptureReceipt | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [opened] = useState(() => new Date());
   const queryClient = useQueryClient();
   // A capture or its Undo changes today's note.
-  const refreshToday = () => { if (home) void queryClient.invalidateQueries({ queryKey: ["web-mobile-brain-daily", home.id] }); };
+  const refreshToday = (computer: StudioComputer) => {
+    void queryClient.invalidateQueries({ queryKey: ["web-mobile-brain-daily", computer.id] });
+  };
   const ask = async () => {
     if (!home || !question.trim()) return;
     setNotice(null);
@@ -46,12 +81,26 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
     try {
       const saved = await captureToBrain(home, text.trim());
       setText("");
-      setFiled({ id: saved.id, label: captureFiledLabel(saved.targetPath) });
-      refreshToday();
+      setFiled({ id: saved.id, label: captureFiledLabel(saved.targetPath), computer: home });
+      refreshToday(home);
     } catch (error: unknown) {
       console.warn("[web-mobile] capture failed", error instanceof Error ? error.name : typeof error);
       setNotice("Couldn't save that. Your text is still here.");
     }
+  };
+  const undo = async () => {
+    if (!filed || undoing || filed.undoError === "unavailable") return;
+    setUndoing(true);
+    try {
+      await undoBrainCapture(filed.computer, filed.id);
+      setFiled((current) => current === filed ? null : current);
+      refreshToday(filed.computer);
+    } catch (error: unknown) {
+      console.warn("[web-mobile] capture undo failed", error instanceof Error ? error.name : typeof error);
+      const undoError = error instanceof WebMobileReachRequestError && error.status === 409 ? "unavailable" : "retry";
+      setFiled((current) => current === filed ? { ...filed, undoError } : current);
+    }
+    setUndoing(false);
   };
   const outcome = answer ? askOutcome(answer) : null;
   return (
@@ -73,12 +122,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
         <textarea aria-label="Quick capture" value={text} onChange={(event) => setText(event.target.value)} maxLength={8_000} placeholder="Capture a thought, a todo, a person…" className="min-h-20 rounded-md border p-3" />
         <Button variant="secondary" className="min-h-11" disabled={!home || !text.trim()} onClick={() => void capture()}>Capture</Button>
       </div>
-      {filed ? (
-        <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
-          {filed.label}
-          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => { const id = filed.id; setFiled(null); if (home) void undoBrainCapture(home, id).then(refreshToday); }}>Undo</button>
-        </div>
-      ) : null}
+      {filed ? <BrainCaptureReceipt receipt={filed} undoing={undoing} onUndo={() => void undo()} /> : null}
       {notice ? <p role="alert" className="mx-4 text-sm">{notice}</p> : null}
     </div>
   );

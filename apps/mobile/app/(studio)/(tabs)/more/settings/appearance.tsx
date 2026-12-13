@@ -4,10 +4,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { SettingsCard, SettingsLinkRow, SettingsSectionTitle, StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
 import { MSegmentedControl } from "@/components/m/SegmentedControl";
+import { SettingsSwitchRow } from "@/components/settings/SettingsSurface";
 import { useMobileClient } from "@/lib/client";
 import type { ThemeChoice } from "@/lib/settings-client";
 import { settingsQueryKeys, THEME_LABELS, useAppearanceSettings, useSettingsOwner } from "@/lib/studio/settings-queries";
-import { useReduceMotion } from "@/lib/use-reduce-motion";
+import { setReduceMotionPreference, useReduceMotionMode } from "@/lib/use-reduce-motion";
 
 const THEMES: readonly ThemeChoice[] = ["system", "light", "dark"];
 const IOS = Platform.OS === "ios";
@@ -19,7 +20,7 @@ function textSizeOf(fontScale: number): string {
 
 /**
  * M12.7 Appearance `3233:10999`. Theme is this phone's stored preference;
- * Reduce motion and text size follow the system and are shown, not set, here.
+ * Reduce motion respects the device setting. Text size follows the device.
  * Terminal theme and app icon have no stored setting on this phone yet, so they are left out.
  */
 export default function AppearanceSettingsScreen() {
@@ -27,7 +28,7 @@ export default function AppearanceSettingsScreen() {
   const owner = useSettingsOwner();
   const queryClient = useQueryClient();
   const appearance = useAppearanceSettings();
-  const reduceMotion = useReduceMotion();
+  const motionMode = useReduceMotionMode();
   const { fontScale } = useWindowDimensions();
   const setTheme = useMutation({
     mutationFn: async (theme: ThemeChoice) => {
@@ -37,10 +38,17 @@ export default function AppearanceSettingsScreen() {
       return theme;
     },
     // The control moves only after the preference is stored.
-    onSuccess: (theme) => queryClient.setQueryData(settingsQueryKeys.appearance(owner), (current: { theme: ThemeChoice; reduceMotion: boolean } | undefined) => ({ reduceMotion, ...current, theme })),
+    onSuccess: (theme) => queryClient.setQueryData(settingsQueryKeys.appearance(owner), (current: { theme: ThemeChoice; reduceMotion: boolean } | undefined) => ({ reduceMotion: motionMode !== "off", ...current, theme })),
     onError: (error: Error) => {
       console.warn("[mobile] theme setting failed", error.name);
       Alert.alert("Couldn't update the theme", "Try again in a moment.");
+    },
+  });
+  const setMotion = useMutation({
+    mutationFn: setReduceMotionPreference,
+    onError: (error: Error) => {
+      console.warn("[mobile] Reduce motion setting failed", error.name);
+      Alert.alert("Couldn't save Reduce motion", "Try again in a moment.");
     },
   });
   const current = appearance.data?.theme;
@@ -59,10 +67,12 @@ export default function AppearanceSettingsScreen() {
       <View style={styles.section}>
         <SettingsSectionTitle>Motion and text</SettingsSectionTitle>
         <SettingsCard>
-          <SettingsLinkRow
-            label="Reduce motion"
-            detail={IOS ? "Follows iOS Reduce Motion. Skips hatch, approve and winner animations" : "Follows the system setting. Skips hatch, approve and winner animations"}
-            value={reduceMotion ? "On" : "Off"}
+          <SettingsSwitchRow
+            title="Reduce motion"
+            detail={motionMode === "system" ? "On in your device settings" : "Skips the animation after approving"}
+            value={motionMode !== "off"}
+            disabled={motionMode === "system" || setMotion.isPending}
+            onValueChange={(enabled) => setMotion.mutate(enabled)}
           />
           <SettingsLinkRow
             label="Text size"

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** "all" or a computer id (`handle:slot`). */
 export type StudioSelection = string;
@@ -32,20 +32,24 @@ export async function writeStudioSelection(ownerId: string, selection: StudioSel
 
 /** The computer filter on Studio, remembered per user (MB-S1). */
 export function useStudioSelection(ownerId: string | null | undefined) {
-  const [selection, setSelection] = useState<StudioSelection>(ALL_COMPUTERS);
+  const [stored, setStored] = useState<{ ownerId: typeof ownerId; selection: StudioSelection }>({ ownerId, selection: ALL_COMPUTERS });
+  const selectionVersion = useRef(0);
   useEffect(() => {
     if (!ownerId) return;
     let active = true;
+    const version = selectionVersion.current;
     void readStudioSelection(ownerId).then((value) => {
-      if (active) setSelection(value);
+      if (active && version === selectionVersion.current) setStored({ ownerId, selection: value });
     });
     return () => {
       active = false;
     };
   }, [ownerId]);
   const select = useCallback((next: StudioSelection) => {
-    setSelection(next);
+    if (!SELECTION_PATTERN.test(next)) return;
+    selectionVersion.current += 1;
+    setStored({ ownerId, selection: next });
     if (ownerId) void writeStudioSelection(ownerId, next);
   }, [ownerId]);
-  return [selection, select] as const;
+  return [stored.ownerId === ownerId ? stored.selection : ALL_COMPUTERS, select] as const;
 }

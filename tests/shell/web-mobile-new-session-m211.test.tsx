@@ -11,9 +11,12 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => false }));
-vi.mock("../../shell/src/components/mobile/MobileChatApp.js", () => ({ MobileChatApp: () => <div data-testid="mobile-chat-app" /> }));
+vi.mock("../../shell/src/components/mobile/MobileChatApp.js", async () => {
+  const { useChatContext } = await import("../../shell/src/stores/chat-context.js");
+  return { MobileChatApp: () => <div data-testid="mobile-chat-app">{useChatContext()?.sessionId}</div> };
+});
 const { mockNewChat } = vi.hoisted(() => ({ mockNewChat: vi.fn(async () => undefined) }));
-vi.mock("../../shell/src/stores/chat-context.js", () => ({ useChatContext: () => ({ newChat: mockNewChat }) }));
+vi.mock("../../shell/src/stores/chat-context.js", () => ({ useChatContext: () => ({ newChat: mockNewChat, sessionId: "existing-chat" }) }));
 
 import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/MobileShellSwitch.js";
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";
@@ -53,6 +56,7 @@ async function openSheet() {
 
 describe("Web Mobile New session sheet matches M2.11 (Figma 3216:2170)", () => {
   beforeEach(() => {
+    mockNewChat.mockClear();
     useMobileShellStore.setState({ tab: "studio", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
   });
   afterEach(() => {
@@ -115,6 +119,15 @@ describe("Web Mobile New session sheet matches M2.11 (Figma 3216:2170)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
     expect(screen.queryByTestId("mobile-chat-app")).toBeNull();
     expect(await screen.findByRole("button", { name: "New session" })).toBeInTheDocument();
+  });
+
+  it("reopens the existing conversation from More without a new draft or an online computer", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/auth/computers": () => json({ items: [], hasMore: false, limit: 20, selectedSlot: null }) }));
+    renderSwitch();
+    fireEvent.click(await screen.findByRole("tab", { name: "More" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+    expect(await screen.findByTestId("mobile-chat-app")).toHaveTextContent("existing-chat");
+    expect(mockNewChat).not.toHaveBeenCalled();
   });
 
   it("tells floating sheets to clear the tab bar only while the tab bar shows", async () => {
