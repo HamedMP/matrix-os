@@ -127,7 +127,8 @@ vi.mock("../../shell/src/components/MissionControl.js", () => ({
   },
 }));
 
-vi.mock("../../shell/src/components/DotGrid.js", () => ({
+vi.mock("../../shell/src/components/DotGrid.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../shell/src/components/DotGrid")>(),
   DotGrid: () => null,
 }));
 
@@ -150,14 +151,16 @@ vi.mock("../../shell/src/components/canvas/CanvasRenderer.js", () => ({
   CanvasRenderer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", () => ({
-  CanvasToolbar: () => (
+const canvasToolbarFixture = vi.hoisted(() => ({ actual: false }));
+vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", async (importOriginal) => {
+  const { CanvasToolbar } = await importOriginal<typeof import("../../shell/src/components/canvas/CanvasToolbar")>();
+  return { CanvasToolbar: (props: React.ComponentProps<typeof CanvasToolbar>) => canvasToolbarFixture.actual ? <CanvasToolbar {...props} /> : (
     <>
       <button type="button" data-testid="canvas-zoom-control">Zoom</button>
       <input data-testid="canvas-zoom-slider" aria-label="Canvas zoom" type="range" />
     </>
-  ),
-}));
+  ) };
+});
 
 vi.mock("../../shell/src/components/VocalPanel.js", () => ({
   VocalPanel: () => null,
@@ -272,6 +275,7 @@ describe("Desktop launcher dock button by mode", () => {
   beforeEach(async () => {
     vi.resetModules();
     studioFlagListeners.clear();
+    canvasToolbarFixture.actual = false;
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "");
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const storage = createMemoryStorage();
@@ -346,8 +350,9 @@ describe("Desktop launcher dock button by mode", () => {
     const { routeAppBridgeLaunch } = await import("../../shell/src/lib/builtin-apps");
     resetShellMode("desktop", true);
     const storage = useWebStudioShell.persist.getOptions().storage!;
+    const write = vi.fn(storage.setItem);
     let release!: () => void;
-    useWebStudioShell.persist.setOptions({ storage: { ...storage, getItem: () => new Promise((resolve) => {
+    useWebStudioShell.persist.setOptions({ storage: { ...storage, setItem: write, getItem: () => new Promise((resolve) => {
       release = () => resolve({ state: { version: 1, active: true, lastNonStudioView: "canvas", layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, sidebarCollapsed: true } } });
     }) } });
     const hydrated = useWebStudioShell.persist.rehydrate();
@@ -355,6 +360,7 @@ describe("Desktop launcher dock button by mode", () => {
       render(<QueryClientProvider client={queryClient}><WebViewHost launchAppPath="__studio__" /></QueryClientProvider>);
       studioAvailable();
       await screen.findByRole("tab", { name: "Desktop" });
+      expect(write).not.toHaveBeenCalled();
       await act(async () => { release(); await hydrated; });
       expect(screen.queryByTestId("web-studio")).toBeNull();
       expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(true);
@@ -368,15 +374,18 @@ describe("Desktop launcher dock button by mode", () => {
     }
   });
 
-  it("admits Studio only through the real View picker or shortcut, and requires fresh intent after owner or flag changes", async () => {
+  it.each(["desktop", "canvas"] as const)("admits Studio from the real %s View picker or shortcut and requires fresh intent after owner or flag changes", async (mode) => {
     const { WebViewHost } = await import("../../shell/src/components/studio/WebViewHost");
-    resetShellMode("desktop", true);
+    canvasToolbarFixture.actual = true;
+    resetShellMode(mode, true);
     const view = (owner: string, session: string) => <QueryClientProvider client={queryClient}>
       <WebViewHost computerOwnerId={owner} sessionId={session} />
     </QueryClientProvider>;
     const mounted = render(view("owner-a", "session-a"));
     const menu = async () => {
-      fireEvent.keyDown(await screen.findByRole("tab", { name: "Desktop" }), { key: "Enter" });
+      const trigger = mode === "desktop" ? await screen.findByRole("tab", { name: "Desktop" })
+        : await screen.findByRole("button", { name: "Workspace view" });
+      fireEvent.keyDown(trigger, { key: "Enter" });
       return within(await screen.findByRole("menu"));
     };
     let picker = await menu();
@@ -387,10 +396,16 @@ describe("Desktop launcher dock button by mode", () => {
     expect(screen.queryByTestId("web-studio")).toBeNull();
     studioFlag("studio_v2", true);
     expect(screen.queryByTestId("web-studio")).toBeNull();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true, altKey: true });
+    expect(screen.queryByTestId("web-studio")).toBeNull();
     picker = await menu();
     fireEvent.click(picker.getByRole("menuitem", { name: "Studio view" }));
     await screen.findByTestId("web-studio");
 
+    mounted.rerender(view("owner-a", "session-b"));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    pressStudioShortcut();
+    await screen.findByTestId("web-studio");
     mounted.rerender(view("owner-b", "session-b"));
     expect(screen.queryByTestId("web-studio")).toBeNull();
     mounted.rerender(view("owner-a", "session-a"));

@@ -7,7 +7,7 @@ import { CommandPalette } from "../../shell/src/components/CommandPalette";
 import { useCommandStore } from "../../shell/src/stores/commands";
 
 import { registerStudioCommand } from "@matrix-os/ui/studio";
-import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
+import { useWebStudioView } from "../../shell/src/stores/studio/studio-shell";
 
 const flags = vi.hoisted(() => ({ shell: false, schedules: false }));
 vi.mock("@/components/studio/use-shell-studio-flags", () => ({
@@ -17,7 +17,7 @@ vi.mock("@/components/studio/use-shell-studio-flags", () => ({
 
 afterEach(() => {
   cleanup();
-  useWebStudioShell.setState({ active: false });
+  useWebStudioView.getState().setScope(null);
   flags.shell = false;
   flags.schedules = false;
 });
@@ -72,14 +72,17 @@ describe("web CommandPalette design", () => {
       flags.shell = true;
       const view = render(<CommandPalette open onOpenChange={close} />);
       expect(screen.queryByText("Open Schedules")).toBeNull();
-      act(() => useWebStudioShell.setState({ active: true }));
+      act(() => {
+        useWebStudioView.getState().setScope("test-owner");
+        useWebStudioView.getState().enter("test-owner");
+      });
       expect(screen.queryByText("Open Schedules")).toBeNull();
       flags.schedules = true;
       view.rerender(<CommandPalette open onOpenChange={close} />);
       fireEvent.click(screen.getByText("Open Schedules"));
       expect(run).toHaveBeenCalledOnce();
       expect(close).toHaveBeenCalledWith(false);
-      act(() => useWebStudioShell.setState({ active: false }));
+      act(() => useWebStudioView.getState().leave());
       expect(screen.queryByText("Open Schedules")).toBeNull();
     } finally { unregister(); }
   });

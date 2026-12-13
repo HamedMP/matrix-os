@@ -77,12 +77,14 @@ describe("Web Studio tab surfaces", () => {
   // Fault: an app asking for Web Desktop from inside Studio only changed the Desktop mode, so the user stayed in Studio.
   it("an app's request for a Desktop/Canvas destination leaves Studio", async () => {
     const { OS_VIEW_DESTINATION_PATHS } = await import("@matrix-os/contracts");
-    const { useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell");
+    const { useWebStudioView } = await import("../../shell/src/stores/studio/studio-shell");
     const { fireEvent } = await import("@testing-library/react");
     expect(OS_VIEW_DESTINATION_PATHS.desktop).toBe("__os-view-desktop__");
-    useWebStudioShell.setState({ active: true });
+    useWebStudioView.getState().setScope("test-owner");
+    useWebStudioView.getState().enter("test-owner");
     render(<WebTabSurface win={win("apps/notes/index.html")} active />);
     fireEvent.click(screen.getByRole("button", { name: "open desktop" }));
-    expect(useWebStudioShell.getState().active).toBe(false);
+    expect(useWebStudioView.getState().active).toBe(false);
+    useWebStudioView.getState().setScope(null);
   });
 });

@@ -16,7 +16,7 @@ import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import { ChatProvider } from "../../shell/src/stores/chat-context";
 import { useCommandStore } from "../../shell/src/stores/commands";
 import { useDesktopMode } from "../../shell/src/stores/desktop-mode";
-import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
+import { useWebStudioView } from "../../shell/src/stores/studio/studio-shell";
 import { clientFixture } from "../desktop/chat-agents-fixture";
 
 const controls = vi.hoisted(() => ({ gate: true as boolean | null, rabbit: true, toast: vi.fn() }));
@@ -73,7 +73,7 @@ function App({ chat, isCurrentOwnerSession }: { chat: ChatState; isCurrentOwnerS
 beforeEach(() => {
   resetWindowManagerLayoutPersistenceForTests();
   useWindowManager.setState(useWindowManager.getInitialState(), true);
-  useWebStudioShell.setState({ active: false, available: false });
+  useWebStudioView.getState().setScope(null);
   controls.gate = true;
   controls.rabbit = true;
   controls.toast.mockClear();
@@ -85,9 +85,12 @@ afterEach(() => { cleanup(); resetWindowManagerLayoutPersistenceForTests(); vi.u
 
 it.each(["desktop", "canvas", "studio"] as const)("opens the exact owner chooser from the Web %s palette without a setup write", async mode => {
   useDesktopMode.setState({ mode: mode === "canvas" ? "canvas" : "desktop" });
-  useWebStudioShell.setState({ active: mode === "studio" });
   const { chat, setupChat } = chatFixture();
   render(<App chat={chat} isCurrentOwnerSession={() => true} />);
+  if (mode === "studio") {
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+    expect(screen.getByTestId("web-studio")).toBeTruthy();
+  }
   const rows = screen.getAllByRole("option", { name: /New rabbit/ });
   expect(rows).toHaveLength(1);
   fireEvent.click(rows[0]!);

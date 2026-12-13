@@ -38,6 +38,7 @@ vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefi
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
+let useWebStudioView: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioView;
 let useWindowManager: typeof import("../../shell/src/hooks/useWindowManager").useWindowManager;
 let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesktopMode;
 let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
@@ -45,7 +46,7 @@ let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
-  ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
+  ({ useWebStudioShell, useWebStudioView } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
   ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
   launch = await import("../../shell/src/lib/web-desktop-app-launch");
@@ -55,10 +56,15 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   localStorage.clear();
-  useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
+  useWebStudioView.getState().setScope(null);
   useWindowManager.setState({ windows: [], focusedWindowId: null });
 });
 afterEach(cleanup);
+
+function renderStudio() {
+  render(<WebViewHost />);
+  fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+}
 
 describe("Web Studio", () => {
   it("renders Desktop until Studio is chosen, then only Studio", () => {
@@ -77,16 +83,14 @@ describe("Web Studio", () => {
       ],
       focusedWindowId: "w1",
     });
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Terminal"), expect.stringContaining("Notes")]);
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
   });
 
   it("reuses a registered built-in window with the newly requested computer", async () => {
     const { studioHost } = await import("@matrix-os/ui/studio");
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
 
     const laptop = { kind: "builtin", path: "__schedules__", computerId: "computer:laptop" } as const;
     const main = { ...laptop, computerId: "computer:primary" };
@@ -107,11 +111,10 @@ describe("Web Studio", () => {
     const unregisterSurface = registerTabSurface({ id: "schedules", kind: "builtin", path: ref.path, component: () => null,
       page: true, railId: "schedules" });
     onTestFinished(() => { unregisterSurface(); unregisterRail(); });
-    useWebStudioShell.setState({ active: true });
     useWebStudioShell.getState().setLayout({ sidebarCollapsed: false });
     useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
     const previous = useWindowManager.getState().focusedWindowId;
-    render(<WebViewHost />);
+    renderStudio();
 
     expect(screen.getByRole("tab", { name: /Terminal/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
@@ -133,28 +136,23 @@ describe("Web Studio", () => {
   });
 
   it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     act(() => { fireEvent.click(screen.getByRole("radio", { name: "Canvas" })); });
     expect(useDesktopMode.getState().mode).toBe("canvas");
     expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("matrix.studio.shell.v1") ?? "{}").state).toMatchObject({ active: false, lastNonStudioView: "canvas" });
+    expect(JSON.parse(localStorage.getItem("matrix-os-desktop-mode") ?? "{}").state.mode).toBe("canvas");
   });
 
-  it("the launcher lists Studio only when available, and launching it never opens a window", () => {
-    expect(launch.buildWebDesktopLauncherApps([], "desktop", false).some((a) => a.path === "__studio__")).toBe(false);
-    launch.setWebStudioAvailable(true);
-    expect(useWebStudioShell.getState().available).toBe(true);
-    const apps = launch.buildWebDesktopLauncherApps([], "desktop", useWebStudioShell.getState().available);
-    expect(apps.slice(0, 2).map((a) => a.name)).toEqual(["Web Canvas", "Studio"]);
+  it("does not offer or enter Studio through the app launcher", () => {
+    render(<WebViewHost />);
+    expect(launch.buildWebDesktopLauncherApps([{ name: "Studio", path: "__studio__" }], "desktop").some((app) => app.path === "__studio__")).toBe(false);
     expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
-    expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
-    expect(useWebStudioShell.getState().active).toBe(true);
+    expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toBeNull();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
   });
 
   it("Settings opens the real Settings overlay", () => {
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByText("settings open")).toBeInTheDocument();
   });
@@ -164,8 +162,7 @@ describe("Web Studio", () => {
   it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {
     const { useCommandStore } = await import("../../shell/src/stores/commands");
     useWindowManager.setState({ windows: [{ id: "setup", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }], focusedWindowId: "setup" });
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__plugins__")).toBe(true));
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows).toHaveLength(2);
@@ -176,8 +173,7 @@ describe("Web Studio", () => {
 
   it("built-ins join the palette and open their surface; Settings opens the overlay, not a tab", async () => {
     const { useCommandStore } = await import("../../shell/src/stores/commands");
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
@@ -189,8 +185,7 @@ describe("Web Studio", () => {
   it("Chat's provider-settings event opens Settings, and installed apps join the command palette", async () => {
     const { OPEN_PROVIDER_SETTINGS_EVENT } = await import("../../shell/src/lib/canonical-provider-setup");
     const { useCommandStore } = await import("../../shell/src/stores/commands");
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     act(() => { window.dispatchEvent(new Event(OPEN_PROVIDER_SETTINGS_EVENT)); });
     expect(screen.getByText("settings open")).toBeInTheDocument();
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
@@ -201,10 +196,10 @@ describe("Web Studio", () => {
   it("refuses an unregistered view id without activating Studio", async () => {
     const { useDesktopMode } = await import("../../shell/src/stores/desktop-mode");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
+    useWebStudioView.getState().setScope(null);
     const modeBefore = useDesktopMode.getState().mode;
     act(() => { useWebStudioShell.getState().setView("acme-view" as never); });
-    expect(useWebStudioShell.getState()).toMatchObject({ active: false, lastNonStudioView: "desktop" });
+    expect(useWebStudioView.getState().active).toBe(false);
     expect(useDesktopMode.getState().mode).toBe(modeBefore);
     expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
     warn.mockRestore();
@@ -214,8 +209,7 @@ describe("Web Studio", () => {
   it("the Web shortcut sheet leaves out browser-reserved keys", () => {
     HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     fireEvent.keyDown(window, { key: "?" });
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).getByText("Command palette")).toBeInTheDocument();
@@ -227,24 +221,21 @@ describe("Web Studio", () => {
   // Fault: with every window minimized Studio showed tabs but no tab body.
   it("with every window minimized, Studio shows and restores the first tab", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 1 }], focusedWindowId: null });
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
     expect(useWindowManager.getState().windows[0]!.minimized).toBe(false);
   });
 
   // Fault: chat titles and session names in the sidebar were recorded by session replay.
   it("the sidebar is excluded from session replay", () => {
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     expect(screen.getByRole("listbox", { name: "Computers" }).closest(".ph-no-capture")).not.toBeNull();
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
   it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
     useWindowManager.setState({ windows: [{ id: "c1", title: "Chat", path: "__chat__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "c1" });
-    useWebStudioShell.setState({ active: true });
-    render(<WebViewHost />);
+    renderStudio();
     fireEvent.click(screen.getByRole("button", { name: "nav mcp" }));
     expect(screen.getByText("section:integrations")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "nav files" }));
@@ -254,6 +245,6 @@ describe("Web Studio", () => {
   it("a corrupt stored value falls back to defaults", async () => {
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
     await useWebStudioShell.persist.rehydrate();
-    expect(useWebStudioShell.getState().active).toBe(false);
+    expect(useWebStudioView.getState().active).toBe(false);
   });
 });

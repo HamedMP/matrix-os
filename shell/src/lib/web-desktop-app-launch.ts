@@ -1,4 +1,3 @@
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useWindowManager, type AppEntry } from "@/hooks/useWindowManager";
 import { useDesktopMode, type DesktopMode } from "@/stores/desktop-mode";
 import { getGatewayUrl, gatewayAssetUrl } from "@/lib/gateway";
@@ -33,7 +32,7 @@ export type WebDesktopBuiltInLaunch =
   | { kind: "os-view"; mode: DesktopMode }
   | { kind: "app"; name: string; path: string };
 
-/** Desktop, Canvas or Studio launcher destinations (never opened as windows). */
+/** OS view paths and the retired Studio alias are reserved for the shell. */
 export function isOsViewDestinationPath(path: string): boolean {
   return isContractOsViewDestinationPath(path) || path === STUDIO_DESTINATION_PATH;
 }
@@ -54,11 +53,6 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
   }
   if (path === OS_VIEW_DESTINATION_PATHS.desktop) {
     return { kind: "os-view", mode: "desktop" };
-  }
-  if (path === STUDIO_DESTINATION_PATH) {
-    // Studio is not an OsViewMode: switch it on in its own store and keep Desktop's mode unchanged.
-    useWebStudioShell.getState().setView("studio");
-    return { kind: "os-view", mode: useDesktopMode.getState().mode };
   }
   return null;
 }
@@ -96,29 +90,22 @@ export function buildWebDesktopIconApps(apps: readonly AppEntry[]): AppEntry[] {
     ...notesPaths,
     ...whiteboardPaths,
   ]);
-  return [...firstClass.map(app => ({ ...app, iconUrl: webShellIconUrlForApp(app) })), ...apps.filter((app) => !firstClassPaths.has(app.path))];
+  return [...firstClass.map(app => ({ ...app, iconUrl: webShellIconUrlForApp(app) })), ...apps.filter((app) => !firstClassPaths.has(app.path) && app.path !== STUDIO_DESTINATION_PATH)];
 }
 
-/** Launcher path for Studio, the third OS view (spec 2781 R14). Never opened as a window. */
+/** Retired app path. Studio is a Workspace view selected through its picker or shortcut. */
 export const STUDIO_DESTINATION_PATH = "__studio__";
-
-/** Set by the Studio view host once studio_v2 + studio_v2_shell resolve; subscribed through the store. */
-export function setWebStudioAvailable(available: boolean): void {
-  useWebStudioShell.getState().setAvailable(available);
-}
 
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
-  studioAvailable = false,
 ): AppEntry[] {
   const destinations: AppEntry[] = OS_VIEW_MODES.filter((mode) => mode !== currentMode).map((mode) => ({
     name: `Web ${OS_VIEW_LABELS[mode]}`,
     path: OS_VIEW_DESTINATION_PATHS[mode],
     iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
   }));
-  const studio: AppEntry[] = studioAvailable ? [{ name: "Studio", path: STUDIO_DESTINATION_PATH, iconUrl: iconUrlForSlug("terminal") }] : [];
-  return [...destinations, ...studio, ...buildWebDesktopIconApps(apps)];
+  return [...destinations, ...buildWebDesktopIconApps(apps)];
 }
 
 
