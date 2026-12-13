@@ -666,3 +666,6 @@
 .matrix-ap-subscription .matrix-ap-help { overflow-wrap: anywhere; }
 .matrix-ap-subscription-actions { margin-top: auto; padding-top: 12px; }
 @media (max-width: 520px) { .matrix-ap-subscription-list { grid-template-columns: 1fr; } }
+
+/* Agents & providers: the computer it manages, switchable (Hamed 2026-12-13). */
+.matrix-ap-computer-switch { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; font: var(--studio-text-small, 12px/16px sans-serif); color: var(--studio-text-muted, var(--text-secondary)); }

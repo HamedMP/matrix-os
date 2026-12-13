@@ -11,20 +11,24 @@ const RuntimeInfo = z.object({ runtime: z.object({ machineId: z.string().min(1).
 // Settings caches snapshots across provider remounts in this renderer.
 let generation = 0;
 
-export function DesktopComputerBindingProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+/**
+ * Binds the selected computer for its children. `computerId` pins a scope to one computer instead of the Studio
+ * selection (Agents & providers manages the connected computer whatever the sidebar shows).
+ */
+export function DesktopComputerBindingProvider({ enabled, computerId: pinned, children }: { enabled: boolean; computerId?: string; children: ReactNode }) {
   const [store] = useState(() => createComputerBindingStore({ status: "unbound", computerId: "", reason: "signed_out" }));
   useEffect(() => {
     if (!enabled) return;
     let active: AbortController | undefined;
     const disconnect = () => {
       active?.abort();
-      store.set({ status: "unbound", computerId: useStudioTarget.getState().selection, reason: "offline" });
+      store.set({ status: "unbound", computerId: pinned ?? useStudioTarget.getState().selection, reason: "offline" });
     };
     async function connect() {
       active?.abort();
       const { api, status, runtimeSlot, userId, authGeneration } = useConnection.getState();
       const selection = useStudioTarget.getState().selection;
-      const computerId = selection === "all" ? `computer:${runtimeSlot}` : selection;
+      const computerId = pinned ?? (selection === "all" ? `computer:${runtimeSlot}` : selection);
       if (status !== "signed-in" || !api || !userId) {
         store.set({ status: "unbound", computerId, reason: "signed_out" });
         return;
@@ -62,7 +66,7 @@ export function DesktopComputerBindingProvider({ enabled, children }: { enabled:
       }
     }
     const reconnect = () => { void connect(); };
-    const stopTarget = useStudioTarget.subscribe((next, prev) => { if (next.selection !== prev.selection) reconnect(); });
+    const stopTarget = pinned ? () => undefined : useStudioTarget.subscribe((next, prev) => { if (next.selection !== prev.selection) reconnect(); });
     const stopConnection = useConnection.subscribe((next, prev) => {
       if (next.status !== prev.status || next.api !== prev.api || next.userId !== prev.userId || next.authGeneration !== prev.authGeneration
         || next.runtimeSlot !== prev.runtimeSlot || next.platformHost !== prev.platformHost || next.handle !== prev.handle) reconnect();
@@ -77,6 +81,6 @@ export function DesktopComputerBindingProvider({ enabled, children }: { enabled:
       window.removeEventListener("offline", disconnect);
       window.removeEventListener("online", reconnect);
     };
-  }, [store, enabled]);
+  }, [store, enabled, pinned]);
   return <ComputerBindingContext.Provider value={enabled ? store : null}>{children}</ComputerBindingContext.Provider>;
 }

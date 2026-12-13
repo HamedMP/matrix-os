@@ -192,31 +192,27 @@ describe("desktop shared agents and providers adapter", () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
-  it("keeps the hosted provider transport unmounted for an unpaired This Mac or another selected computer", () => {
+  // Hamed 2026-12-13: the page showed "Connect the selected computer to manage its providers." whenever the sidebar
+  // selected This computer or another computer. It manages the connected computer whatever the sidebar selects.
+  it("manages the connected computer whatever the sidebar selects, with a computer switcher", () => {
     useStudioTarget.getState().setSelection("local");
     render(<AgentsProvidersAdapter studioRoutes />);
-    expect(screen.getByText(/Connect This (Mac|computer) to manage its providers\./)).toBeTruthy();
-    expect(mocks.controller).not.toHaveBeenCalled();
-    expect(useConnection.getState().api?.forRuntime).not.toHaveBeenCalled();
-
-    act(() => useStudioTarget.getState().setSelection("computer:vm-2"));
+    expect(screen.queryByText(/to manage its providers/)).toBeNull();
     expect(screen.getByTestId("shared-agents-providers-view")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Change computer|Loading computers|Computer list unavailable/ })).toBeTruthy();
     const calls = mocks.controller.mock.calls.length;
     act(() => useStudioTarget.getState().setSelection("computer:other"));
-    expect(screen.queryByTestId("shared-agents-providers-view")).toBeNull();
-    expect(mocks.controller).toHaveBeenCalledTimes(calls);
+    expect(screen.getByTestId("shared-agents-providers-view")).toBeTruthy();
+    expect(mocks.view.mock.calls.at(-1)?.[0]).toBeTruthy();
+    expect(mocks.controller.mock.calls.length).toBeGreaterThanOrEqual(calls);
   });
 
-  // #14d (QA Laptop, fid-harness trace): a workflow reply that lands while the Studio selection still names the
-  // pre-switch computer fails the identity check and is dropped; when the selection catches up nothing rebuilt the
-  // client, so capabilities were never read again and gated actions (Turn on) stayed hidden. The selection is a real
-  // dependency now: a change gives the view a new workflow client, which re-reads capabilities.
-  it("gives the view a new workflow client when the Studio selection changes, so it re-reads capabilities", () => {
-    useStudioTarget.getState().setSelection("all");
+  // #14d: switching the connected computer gives the view a new workflow client, which re-reads capabilities.
+  it("gives the view a new workflow client when the connected computer changes, so it re-reads capabilities", () => {
     render(<AgentsProvidersAdapter studioRoutes />);
     const first = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
     expect(first).toBeTruthy();
-    act(() => useStudioTarget.getState().setSelection("computer:vm-2"));
+    act(() => useConnection.setState({ runtimeSlot: "vm-3" }));
     const second = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
     expect(second).toBeTruthy();
     expect(second).not.toBe(first);

@@ -17,9 +17,10 @@ import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useStudioTarget } from "../studio/studio-actions";
-import { localComputerLabel } from "@matrix-os/ui/studio";
 import { Button } from "../../design/primitives";
 import { useUi } from "../../stores/ui";
+import RuntimeComputerMenu from "../runtime/RuntimeComputerMenu";
+import { DesktopComputerBindingProvider } from "./DesktopComputerBindingProvider";
 import { CreditDiagnosticDisclosure } from "./CreditDiagnosticDisclosure";
 import { createDesktopProviderWorkflowClient, createDesktopMatrixAnthropicClient, loadDesktopAiCreditHistory, openDesktopProviderWorkflowAuthorization } from "./provider-workflow-transport";
 import { createDesktopChatgptPlanClient } from "./local-chatgpt-plan-client";
@@ -109,7 +110,7 @@ function ConnectedAgentsProvidersAdapter({
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
-  /** The Studio selection (#14d): a dependency, so a change rebuilds the scoped clients and re-reads capabilities. */
+  /** The computer this page manages (#14d): a dependency, so a change rebuilds the scoped clients and re-reads capabilities. */
   selection: string;
   automaticCreditRefreshEnabled: boolean;
 }) {
@@ -149,9 +150,8 @@ function ConnectedAgentsProvidersAdapter({
     () => checkoutLifetime.current !== null
       && !binding?.signal.aborted
       && desktopProviderIdentityKey(useConnection.getState()) === identityKey
-      && (!studioRoutes || usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot)),
-    // `selection` (#14d): a reply dropped while the selection still named the pre-switch computer is re-read once the
-    // selection catches up, because the clients built on this check are rebuilt.
+      && (!studioRoutes || usesConnectedComputer(selection, runtimeSlot)),
+    // `selection` (#14d) is the computer this page manages; a change rebuilds the clients built on this check.
     [binding, identityKey, studioRoutes, runtimeSlot, selection],
   );
   useEffect(() => {
@@ -292,7 +292,25 @@ function ConnectedAgentsProvidersAdapter({
   );
 }
 
-export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false, studioRoutes, studioAccounts }: { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean; studioAccounts?: React.ReactNode }) {
+type AdapterProps = { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean; studioAccounts?: React.ReactNode };
+
+/**
+ * Hamed 2026-12-13: Agents & providers opens on your connected computer whatever the sidebar selects, with a computer
+ * switcher at the top, instead of asking to connect the selected one. This computer and SSH computers have no
+ * provider runtime yet, so they are switch targets only once they do.
+ */
+export default function AgentsProvidersAdapter(props: AdapterProps) {
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const appBinding = useContext(ComputerBindingContext);
+  if (!props.studioRoutes) return <AgentsProvidersForComputer {...props} />;
+  const page = <>
+    <div className="matrix-ap-computer-switch"><span>Computer</span><RuntimeComputerMenu collapsed={false} /></div>
+    <AgentsProvidersForComputer {...props} />
+  </>;
+  return appBinding ? <DesktopComputerBindingProvider enabled computerId={`computer:${runtimeSlot}`}>{page}</DesktopComputerBindingProvider> : page;
+}
+
+function AgentsProvidersForComputer({ automaticCreditRefreshEnabled = false, studioRoutes, studioAccounts }: AdapterProps) {
   const status = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const userId = useConnection((state) => state.userId);
@@ -300,7 +318,8 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
   const api = useConnection((state) => state.api);
-  const selection = useStudioTarget((state) => state.selection);
+  const studioSelection = useStudioTarget((state) => state.selection);
+  const selection = studioRoutes ? `computer:${runtimeSlot}` : studioSelection;
   const source = useContext(ComputerBindingContext);
   const bindingState = useComputerBinding();
   const boundClient = useComputerClient("provider-settings-v3", createBoundProviderSettingsTransport);
@@ -316,16 +335,13 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
   if (status !== "signed-in" || api === null) {
     return <ProviderSettingsUnavailable signedOut={status === "signed-out"} />;
   }
-  if (studioRoutes && !usesConnectedComputer(selection, runtimeSlot)) {
-    return <div className="matrix-ap-empty-state" role="status">
-      <span>{selection === "local" ? `Connect ${localComputerLabel(navigator.platform)} to manage its providers.` : "Connect the selected computer to manage its providers."}</span>
-      <Button variant="subtle" onClick={() => useUi.getState().requestSettingsSection("runtime")}>Open Computers</Button>
-    </div>;
-  }
   const binding = studioRoutes && source && bindingState.status === "bound" ? bindingState.binding : undefined;
   if (studioRoutes && source && (!binding || !boundClient || binding.target.ownerId !== userId
     || binding.kind !== "hosted" || binding.target.runtimeSlot !== runtimeSlot)) {
-    return <p role="status">{bindingState.status === "connecting" ? "Checking the selected computer…" : "Reconnect the selected computer to manage providers."}</p>;
+    return <div className="matrix-ap-empty-state" role="status">
+      <span>{bindingState.status === "connecting" ? "Checking your computer…" : "Your computer isn't reachable right now."}</span>
+      {bindingState.status === "connecting" ? null : <Button variant="subtle" onClick={() => useUi.getState().requestSettingsSection("runtime")}>Open Computers</Button>}
+    </div>;
   }
 
   return (
