@@ -1460,6 +1460,21 @@ describe("registerIpcHandlers", () => {
     expect(harness.ctx.toggleWindowMaximize).toHaveBeenCalledOnce();
   });
 
+  // Hamed 2026-12-13: a collapsed Studio sidebar keeps only the close light. Faults caught: an unvalidated mode
+  // reaching the window, and the drawn close light not closing the window.
+  it("switches the macOS traffic lights and closes the window for Studio's compact chrome", async () => {
+    const harness = makeHarness();
+    const setTrafficLights = vi.fn();
+    const closeWindow = vi.fn();
+    Object.assign(harness.ctx, { setTrafficLights, closeWindow });
+
+    await expect(harness.invoke("window:set-traffic-lights", { mode: "close-only" })).resolves.toEqual({ ok: true });
+    await expect(harness.invoke("window:set-traffic-lights", { mode: "hidden" } as never)).rejects.toThrow();
+    await expect(harness.invoke("window:close")).resolves.toEqual({ ok: true });
+    expect(setTrafficLights.mock.calls).toEqual([["close-only"]]);
+    expect(closeWindow).toHaveBeenCalledOnce();
+  });
+
   it("applies validated Windows control colors to the native overlay", async () => {
     const harness = makeHarness();
     const colors = { color: "#fafafa", symbolColor: "#242323" };

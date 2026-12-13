@@ -19,8 +19,9 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
   studioTabPanel, useStudioPaneFocus,
-  herdrTabTerminalIds,
+  herdrTabTerminalIds, IconButton, WindowCloseButton,
 } from "@matrix-os/ui/studio";
+import { PanelLeft } from "lucide-react";
 import { invoke } from "../../lib/operator";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
@@ -287,6 +288,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.
   const pageActive = tabs.some((t) => t.id === activeTabId && isStudioPageTab(t));
+  // Hamed 2026-12-13 (Figma collapsed shell): on macOS a collapsed sidebar drops the title row and keeps only the
+  // close light; the toggle leads the tab strip. Pages and Settings keep the title row (they show no tab strip).
+  // Compact only once the window has hidden its native lights (an older main process keeps them and the title row).
+  const wantCompactChrome = desktopTrafficLights() === "native" && layout.sidebarCollapsed && !pageActive && !settingsActive;
+  const [nativeLightsHidden, setNativeLightsHidden] = useState(false);
+  const compactChrome = wantCompactChrome && nativeLightsHidden;
+  useEffect(() => {
+    if (desktopTrafficLights() !== "native") return undefined;
+    const warn = (error: unknown) => console.warn("[studio] traffic lights:", error instanceof Error ? error.name : "UnknownError");
+    let current = true;
+    invoke("window:set-traffic-lights", { mode: wantCompactChrome ? "close-only" : "all" })
+      .then(() => { if (current) setNativeLightsHidden(wantCompactChrome); })
+      .catch((error: unknown) => { warn(error); if (current) setNativeLightsHidden(false); });
+    return () => {
+      current = false;
+      if (wantCompactChrome) invoke("window:set-traffic-lights", { mode: "all" }).catch(warn);
+    };
+  }, [wantCompactChrome]);
   // "Back to app" (3g.1, 4.3): the tab that was showing before Settings or a page, else the last other tab, else close it.
   const lastAppTab = useRef<string | null>(null);
   useEffect(() => { if (storedActiveId && !settingsActive && !pageActive) lastAppTab.current = storedActiveId; }, [storedActiveId, settingsActive, pageActive]);
@@ -786,6 +805,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
       {/* Settings is a full view too (Figma 93.x, as on Web): its breadcrumb header replaces the strip. */}
       {pageActive || settingsActive ? null : <TabBar
+        leading={compactChrome ? <IconButton icon={PanelLeft} label="Show sidebar" onClick={() => setLayout({ sidebarCollapsed: false })} /> : undefined}
         tabs={mainTerminal ? tabViews.slice(0, -1) : tabViews}
         activeId={mainTerminal ? null : activeTabId}
         onActivate={activateStudioTab}
@@ -899,6 +919,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
+        windowControls={compactChrome ? <WindowCloseButton onClose={() => {
+          invoke("window:close", {}).catch((error: unknown) => console.warn("[studio] close window:", error instanceof Error ? error.name : "UnknownError"));
+        }} /> : undefined}
         titlebar={(
           <Titlebar
             trafficLights={desktopTrafficLights()}

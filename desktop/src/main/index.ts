@@ -983,6 +983,13 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        setTrafficLights: (mode) => {
+          if (process.platform !== "darwin" || !mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.setWindowButtonVisibility(mode === "all");
+        },
+        closeWindow: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+        },
         setWindowAppearance: (appearance) => applyWindowAppearance(appearance, { nativeTheme, windows: () => BrowserWindow.getAllWindows() }),
         setTitlebarOverlay: (colors) => {
           if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return;

@@ -436,6 +436,9 @@ export const INVOKE_CHANNELS = {
     response: ZoomFactorResultSchema,
   },
   "window:toggle-maximize": { request: Empty, response: Ok },
+  /** macOS: "close-only" hides the native traffic lights while Studio draws its own close light (compact chrome). */
+  "window:set-traffic-lights": { request: z.strictObject({ mode: z.enum(["all", "close-only"]) }), response: Ok },
+  "window:close": { request: Empty, response: Ok },
   /** The main renderer is signed in with its app, Chat and task listeners attached. */
   "window:native-actions-ready": { request: Empty, response: Ok },
   "window:set-titlebar-overlay": {

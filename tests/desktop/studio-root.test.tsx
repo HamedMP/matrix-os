@@ -79,6 +79,7 @@ function sidebarScopes() {
 }
 
 beforeEach(() => {
+  localStorage.removeItem("matrix.studio.open-tabs.v1"); // Studio restores saved tabs at startup; each test starts clean.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };

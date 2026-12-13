@@ -64,6 +64,7 @@ export * from "./shell/use-sidebar-then-by.js";
 export * from "./shell/StatusBar.js";
 export * from "./shell/StudioDialog.js";
 export * from "./shell/TabBar.js";
+export * from "./shell/WindowCloseButton.js";
 export * from "./shell/Titlebar.js";
 export * from "./shell/ToastCard.js";
 export * from "./shell/FleetStatus.js";

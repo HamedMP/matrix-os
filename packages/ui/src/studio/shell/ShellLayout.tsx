@@ -18,6 +18,8 @@ export interface ShellLayoutProps {
   sidebarCollapsed: boolean;
   /** Committed once on pointer up, so prefs write once per drag. */
   onSidebarWidthChange?: (width: number) => void;
+  /** macOS window controls drawn by Studio; given, a collapsed sidebar drops the title row (see `compact`). */
+  windowControls?: ReactNode;
 }
 
 /**
@@ -25,8 +27,10 @@ export interface ShellLayoutProps {
  * radius 10 with the tab strip, optional right panel, status bar 24. Transient UI overlays; nothing
  * here shifts the tab content.
  */
-export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, rightPanel, statusBar, banner, sidebarWidth, sidebarCollapsed, onSidebarWidthChange }: ShellLayoutProps) {
+export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, rightPanel, statusBar, banner, sidebarWidth, sidebarCollapsed, onSidebarWidthChange, windowControls }: ShellLayoutProps) {
   const [dragWidth, setDragWidth] = useState<number | null>(null);
+  // Collapsed with window controls (macOS): no title row, the controls sit at the top of the rail (Figma).
+  const compact = Boolean(sidebarCollapsed && windowControls);
   const start = useRef<{ x: number; width: number } | null>(null);
   // A non-finite width ("NaNpx") would invalidate the whole grid-template-columns and collapse the sidebar.
   const width = dragWidth ?? (Number.isFinite(sidebarWidth) ? clampSidebarWidth(sidebarWidth) : STUDIO_SIDEBAR_WIDTH.default);
@@ -50,9 +54,12 @@ export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, righ
   };
 
   return (
-    <div className="st-root st-shell" data-sidebar={sidebarCollapsed ? "collapsed" : "open"} style={{ ["--st-sidebar-w" as string]: `${width}px` }}>
-      <div className="st-shell-title">{titlebar}</div>
-      <div className="st-shell-rail">{rail}</div>
+    <div className="st-root st-shell" data-sidebar={sidebarCollapsed ? "collapsed" : "open"} data-chrome={compact ? "compact" : undefined} style={{ ["--st-sidebar-w" as string]: `${width}px` }}>
+      {compact ? null : <div className="st-shell-title">{titlebar}</div>}
+      <div className="st-shell-rail">
+        {compact ? <div className="st-shell-window-controls">{windowControls}</div> : null}
+        {rail}
+      </div>
       <div className="st-shell-sidebar">
         {sidebar}
         {sidebarCollapsed ? null : (

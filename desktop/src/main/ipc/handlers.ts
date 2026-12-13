@@ -49,6 +49,8 @@ export interface HandlerContext {
   /** Brings the main window forward, opening Settings there when asked. */
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
+  setTrafficLights?: (mode: InvokeRequest<"window:set-traffic-lights">["mode"]) => void;
+  closeWindow?: () => void;
   /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
   /** Returns whether the translucent sidebar material is on (false off macOS). */
   setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => boolean;
@@ -385,6 +387,14 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   });
   handle("window:toggle-maximize", () => {
     ctx.toggleWindowMaximize();
+    return { ok: true };
+  });
+  handle("window:set-traffic-lights", ({ mode }) => {
+    ctx.setTrafficLights?.(mode);
+    return { ok: true };
+  });
+  handle("window:close", () => {
+    ctx.closeWindow?.();
     return { ok: true };
   });
   handle("window:set-titlebar-overlay", (colors) => {

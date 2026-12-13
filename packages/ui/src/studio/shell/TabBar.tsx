@@ -111,10 +111,12 @@ export interface TabBarProps {
   newMenu?: readonly MenuSection[];
   onMove?: (id: string, toIndex: number) => void;
   trailing?: ReactNode;
+  /** Before the tabs: the sidebar toggle while the title row is hidden (compact window chrome). */
+  leading?: ReactNode;
 }
 
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
-export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing }: TabBarProps) {
+export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing, leading }: TabBarProps) {
   const dragging = useRef<string | null>(null);
   const active = tabs.findIndex((tab) => tab.id === activeId);
   const tabStop = Math.max(0, active);
@@ -132,6 +134,7 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, on
   };
   return (
     <div className="st-tabbar" data-studio-nav="">
+      {leading}
       <div className="st-tabbar-scroll" role="tablist" aria-label="Open tabs" onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => (
           <Tab
