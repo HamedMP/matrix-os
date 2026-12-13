@@ -221,7 +221,8 @@ export function createTerminalEventHub(options: {
   let ticking: Promise<void> | null = null;
   let stopped = false;
   let adoptedGeneration = 0;
-  let adoptedRevision = 0;
+  let adoptedReadStarted = 0;
+  let adoptedReadCompleted = 0;
   let adoptedRows: HostedHerdrRow[] = [];
   let readingAdopted = false;
 
@@ -229,13 +230,14 @@ export function createTerminalEventHub(options: {
     if (!options.listAdopted || readingAdopted || ![...subscribers].some((subscriber) => subscriber.includeAdoptedHerdr)) return;
     readingAdopted = true;
     const generation = adoptedGeneration;
+    const read = ++adoptedReadStarted;
     void options.listAdopted().then((rows) => rows, (error: unknown) => {
       console.warn("[gateway] adopted terminal event read failed", error instanceof Error ? error.name : "unknown_error");
       return [];
     }).then(async (rows) => {
       if (stopped || generation !== adoptedGeneration) return;
       adoptedRows = rows;
-      adoptedRevision++;
+      adoptedReadCompleted = read;
       await ticking;
       if (!stopped && generation === adoptedGeneration) await tick(false);
     }).catch((error: unknown) => {
@@ -251,6 +253,16 @@ export function createTerminalEventHub(options: {
       console.warn("[gateway] terminal event send failed", error instanceof Error ? error.name : "unknown_error");
       return false;
     }
+  }
+
+  function invalidate(subscriber: SubscriberState): boolean {
+    if (subscriber.missed) return true;
+    subscriber.missed = true;
+    if (subscriber.includeAdoptedHerdr && options.listAdopted) {
+      // A completion from an already-started read cannot restore this view.
+      subscriber.adoptedSnapshotAt = adoptedReadStarted + 1;
+    }
+    return deliver(subscriber, { type: "missed", seq: ++seq });
   }
 
   function evict(subscriber: SubscriberState) {
@@ -327,7 +339,7 @@ export function createTerminalEventHub(options: {
     if (options.seen && refreshAttention()) frames.push(attentionFrame());
     const dead: SubscriberState[] = [];
     for (const subscriber of subscribers) {
-      const scopedSnapshotReady = subscriber.adoptedSnapshotAt !== null && adoptedRevision >= subscriber.adoptedSnapshotAt;
+      const scopedSnapshotReady = subscriber.adoptedSnapshotAt !== null && adoptedReadCompleted >= subscriber.adoptedSnapshotAt;
       const waitingForScope = subscriber.adoptedSnapshotAt !== null && !scopedSnapshotReady;
       const visible = (ref: TerminalRef) => (subscriber.visible?.(ref) ?? true)
         && (!waitingForScope || !isHostedAdoptedHerdrWorkspaceId(ref.workspaceId));
@@ -335,12 +347,14 @@ export function createTerminalEventHub(options: {
       const backedUp = (subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES;
       if (backedUp) {
         if (!subscriber.missed && (visibleFrames.length > 0 || scopedSnapshotReady)) {
-          subscriber.missed = true;
-          if (subscriber.includeAdoptedHerdr) subscriber.adoptedSnapshotAt = adoptedRevision + 1;
-          if (!deliver(subscriber, { type: "missed", seq: ++seq })) dead.push(subscriber);
+          if (!invalidate(subscriber)) dead.push(subscriber);
+        } else if (subscriber.missed && scopedSnapshotReady && visibleFrames.length > 0) {
+          // A further dropped change can make the post-gap snapshot stale too.
+          subscriber.adoptedSnapshotAt = adoptedReadStarted + 1;
         }
         continue;
       }
+      if (subscriber.missed && waitingForScope) continue;
       if (subscriber.needsSnapshot || subscriber.missed || scopedSnapshotReady) {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
@@ -365,10 +379,7 @@ export function createTerminalEventHub(options: {
     ticking ??= tickNow(includeRefresh).catch((error: unknown) => {
       console.warn("[gateway] terminal event poll failed", error instanceof Error ? error.name : "unknown_error");
       for (const subscriber of subscribers) {
-        if (!subscriber.includeAdoptedHerdr || subscriber.missed) continue;
-        subscriber.missed = true;
-        subscriber.adoptedSnapshotAt = adoptedRevision + 1;
-        if (!deliver(subscriber, { type: "missed", seq: ++seq })) evict(subscriber);
+        if (subscriber.includeAdoptedHerdr && !invalidate(subscriber)) evict(subscriber);
       }
     }).finally(() => { ticking = null; });
     return ticking;
@@ -380,7 +391,7 @@ export function createTerminalEventHub(options: {
       if (subscribers.size >= MAX_SUBSCRIBERS) throw new Error("Terminal event capacity reached");
       const state: SubscriberState = {
         ...subscriber, lastTouched: now(), needsSnapshot: true, missed: false,
-        adoptedSnapshotAt: subscriber.includeAdoptedHerdr && options.listAdopted ? adoptedRevision + 1 : null,
+        adoptedSnapshotAt: subscriber.includeAdoptedHerdr && options.listAdopted ? adoptedReadStarted + 1 : null,
         visible: (ref) => (!isHostedAdoptedHerdrWorkspaceId(ref.workspaceId) || subscriber.includeAdoptedHerdr === true)
           && (subscriber.visible?.(ref) ?? true),
       };
@@ -402,8 +413,7 @@ export function createTerminalEventHub(options: {
               if (subscriber.needsSnapshot || subscriber.missed) continue;
               // A backed-up subscriber gets a fresh snapshot (and attention) once it drains.
               if ((subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES) {
-                subscriber.missed = true;
-                if (subscriber.includeAdoptedHerdr) subscriber.adoptedSnapshotAt = adoptedRevision + 1;
+                if (!invalidate(subscriber)) dead.push(subscriber);
               } else if (!deliver(subscriber, visibleTo(subscriber, frame))) dead.push(subscriber);
             }
             dead.forEach(evict);
