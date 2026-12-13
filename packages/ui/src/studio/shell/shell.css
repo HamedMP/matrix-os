@@ -248,9 +248,10 @@
 .st-tab-close:hover { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
 .st-tab-badge { width: 6px; height: 6px; border-radius: var(--studio-radius-full); flex: none; background: var(--studio-status-idle); }
 .st-tab-badge[data-badge="dirty"] { background: var(--studio-text-muted); }
-.st-tab-badge[data-badge="working"] { background: var(--studio-status-working); }
-.st-tab-badge[data-badge="needs-you"] { background: var(--studio-status-needs-you); }
-.st-tab-badge[data-badge="done"] { background: var(--studio-status-done); }
+/* Working, Needs you and Done draw the Status mark (spinner or dot) in a slot as wide as the old dot plus air. */
+.st-tab-badge:is([data-badge="working"], [data-badge="needs-you"], [data-badge="done"]) { width: 10px; height: 10px; background: none; display: inline-flex; }
+.st-tab-badge .st-status { width: 10px; height: 10px; }
+.st-tab-badge .st-status svg { width: 10px; height: 10px; }
 .st-tab[data-pulse="true"] { animation: st-pulse 600ms var(--studio-motion-easing) 70ms 1; }
 @keyframes st-pulse { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-brand-accent) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .st-tab[data-pulse="true"] { animation: none; } }

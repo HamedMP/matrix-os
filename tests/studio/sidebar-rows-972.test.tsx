@@ -125,7 +125,8 @@ describe("item rows (Figma 97.2)", () => {
     expect(status(/^idle/)).toBe("idle");
     expect(status(/^done/)).toBe("done");
     expect(status(/^review/)).toBe("idle");
-    expect(row(/^working/).querySelector(".st-row-status .st-status-dot")).not.toBeNull();
+    // Hamed 2026-12-13: Working is the Status spinner in rows too (a static blue dot read as unread).
+    expect(row(/^working/).querySelector('.st-row-status [data-status="working"] svg:not(.st-status-dot)')).not.toBeNull();
     // The accessible name still says what the mark shows.
     expect(row(/^failed/)).toHaveAccessibleName(/Failed/);
     expect(row(/^working/)).toHaveAccessibleName(/Working, 5m/);

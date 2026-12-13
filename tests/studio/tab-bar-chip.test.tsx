@@ -79,6 +79,6 @@ describe("compact Studio tabs", () => {
     const tab = screen.getByRole("tab", { name: /fix-ci/ });
     expect(tab.firstElementChild).toHaveAttribute("data-herdr-agent", "claude");
     expect(tab.lastElementChild).toHaveClass("st-tab-badge");
-    expect(tab.lastElementChild).toHaveAttribute("aria-label", "Working");
+    expect(tab.lastElementChild!.querySelector('[role="img"][aria-label="Working"]')).not.toBeNull();
   });
 });

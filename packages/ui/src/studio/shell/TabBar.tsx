@@ -1,4 +1,5 @@
 import { useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Status } from "../primitives/Status.js";
 import { Plus, Share2, X, type LucideIcon } from "lucide-react";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
@@ -88,7 +89,10 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
       >
         {kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
-        <span className="st-tab-badge" data-badge={badge} role={badgeLabel ? "img" : undefined} aria-label={badgeLabel} aria-hidden={!badgeLabel || undefined} />
+        {badge === "working" || badge === "needs-you" || badge === "done"
+          // Figma Status 3030:9: Working spins, the others are dots; every state names itself on hover.
+          ? <span className="st-tab-badge" data-badge={badge}><Status status={badge} dot /></span>
+          : <span className="st-tab-badge" data-badge={badge} role={badgeLabel ? "img" : undefined} aria-label={badgeLabel} title={badgeLabel} aria-hidden={!badgeLabel || undefined} />}
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />

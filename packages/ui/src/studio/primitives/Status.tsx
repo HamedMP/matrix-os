@@ -7,7 +7,7 @@ export interface StatusProps {
   label?: string;
   /** Older than 60 s: render hollow/dimmed (liveness rule). */
   stale?: boolean;
-  /** A static dot for compact lists. */
+  /** A dot for compact lists. Working still spins (Hamed 2026-12-13: a static blue dot read as unread). */
   dot?: boolean;
   /** Draw the static mark as a ring so its shape also conveys the state. */
   ring?: boolean;
@@ -20,8 +20,9 @@ export interface StatusProps {
 export function Status({ status, label, stale, dot, ring }: StatusProps) {
   const Icon = STUDIO_STATUS_ICONS.working;
   return (
-    <span className="st-status" data-status={status} data-stale={stale ? "true" : undefined} role="img" aria-label={label ?? statusLabel(status)}>
-      {status === "working" && !dot ? <Icon aria-hidden strokeWidth={2} /> : (
+    <span className="st-status" data-status={status} data-stale={stale ? "true" : undefined} role="img" aria-label={label ?? statusLabel(status)}
+      title={label ?? statusLabel(status)}>
+      {status === "working" ? <Icon aria-hidden strokeWidth={2} /> : (
         <svg className="st-status-dot" viewBox="0 0 14 14" aria-hidden>
           {status === "offline" || ring
             ? <circle cx="7" cy="7" r="3.25" fill="none" stroke="currentColor" strokeWidth="1.5" />

@@ -306,7 +306,7 @@ describe("one list: zones, groups and shelves", () => {
     }
     render(<OlderSidebar />);
     const live = screen.getByRole("treeitem", { name: "Build, Working" });
-    expect(live.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
+    expect(live.querySelector('.st-row-status [data-status="working"] svg:not(.st-status-dot)')).not.toBeNull();
     expect(screen.queryByRole("treeitem", { name: "Old build, Idle" })).toBeNull();
     const older = screen.getByRole("treeitem", { name: "Older · 1" });
     expect(older).toHaveAttribute("aria-expanded", "false");
