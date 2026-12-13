@@ -53,6 +53,7 @@ function runLayerGate(parentFiles: number, childFiles: number, corrupt?: "head" 
       if (text.includes("github.event.pull_request.number")) return "7";
       if (text.includes("github.base_ref")) return "main";
       if (text.includes("github.token")) return "fixture-no-authority";
+      if (text.includes("vars.ENG756_PR_SIZE_EXCEPTIONS")) return "";
       if (text.includes("steps.layer-base.outputs.base_sha")) return readFileSync(output, "utf8").match(/^base_sha=(.+)$/m)?.[1] ?? "";
       return text;
     };
