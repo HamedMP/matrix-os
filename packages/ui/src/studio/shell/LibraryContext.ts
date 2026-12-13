@@ -1,3 +1,4 @@
+import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { createContext, useContext, type ReactNode } from "react";
 import type { StudioSidebarV1Model, StudioSidebarV1Scope, StudioSidebarV1ScopeRow } from "../model/sidebar-v1.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
@@ -37,6 +38,7 @@ export interface LibraryProps {
   collapsed?: boolean;
   browser?: boolean;
   inventory?: () => SidebarRow[];
+  tabRef?: (id: string) => StudioTabRef | null | undefined;
   sessionKey?: (id: string) => string | undefined;
 }
 export interface LibraryState extends LibraryProps {

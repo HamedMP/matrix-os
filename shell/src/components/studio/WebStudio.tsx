@@ -845,7 +845,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           });
         }}
         disabled={pageActive || settingsTakeover || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed}
-        sessionKey={id=>id===activeId?selectedSidebarKey??undefined:undefined}
+        tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
+        sessionKey={id => {
+          if (id === activeId && selectedSidebarKey) return selectedSidebarKey;
+          const win = windows.find(item => item.id === id);
+          if (win?.path === "__chat__" && chat?.sessionId) return sidebarChatKey(chat.sessionId);
+          if (win?.path !== "__terminal__" || win.sharedTerminalScopeId || win.terminalPersistence === "ephemeral") return;
+          const terminal = focusedTerminalPanes[id]?.terminalRef ?? openedTerminal;
+          return terminal ? sidebarTerminalKey(COMPUTER_ID, terminal) : undefined;
+        }}
         create={{Computers:()=>open("Computers","__computers__"),Projects:folderBrowser.openDefault,Spaces:spacesReady?()=>openInlineSpace():undefined}}
         inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
         rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>

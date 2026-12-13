@@ -949,6 +949,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           });
         }}
         disabled={pageActive || settingsActive || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed} sessionKey={sessionKey}
+        tabRef={id => panelTabs.find(tab => tab.id === id)?.studioRef}
         create={{Computers:openComputersPage,Projects:openFolderBrowser,Spaces:newSpace}}
         inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
         rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>

@@ -126,11 +126,12 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
   const sessionKey=vertical?lib.sessionKey?.(id):undefined;
   const session=sessionKey && [...lib.model.rows,...lib.model.terminalRows].find(row=>row.key===sessionKey || (row.type==="session" && row.terminalKey===sessionKey));
   const sections:MenuSection[]=[{id:"tab",items:[
+    ...(lib.preview===id ? [{id:"keep",label:"Keep open",onSelect:lib.keep}] : []),
     {id:"pin",label:pinned?"Unpin":"Pin",icon:Pin,onSelect:()=>lib.pin(id)},
     {id:"prev",label:vertical?"Move up":"Move left",disabled:!canMove(number-1),onSelect:()=>lib.move(id,number-1)},
     {id:"next",label:vertical?"Move down":"Move right",disabled:!canMove(number+1),onSelect:()=>lib.move(id,number+1)},
   ]},...(session ? lib.rowMenu?.(session)??[]:tab ? lib.menuFor?.(tab,lib.owner(id))??[]:[]),
-  {id:"close",items:[{id:"close",label:"Close",icon:X,onSelect:onClose}]}];
+  {id:"close",items:[{id:"close",label:"Close",icon:X,shortcut:lib.keys[vertical?"left":"top"].replace("Meta","Mod")+"+W",onSelect:onClose}]}];
   return <ContextMenu label={title} sections={sections}>{content}</ContextMenu>;
 }
 

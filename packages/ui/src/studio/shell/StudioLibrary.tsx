@@ -1,3 +1,7 @@
+import { scopePageToken, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH } from "./scope-page-open.js";
+import { studioScopeToken } from "../model/scope-pages.js";
+import { studioProjectPageId } from "../project-page/project-page-host.js";
+import { folderPageTarget } from "../folder-page/folder-page-surface.js";
 import { StudioFolderBrowserDialog } from "../folder-browser/StudioFolderBrowserDialog.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageSquare, Plus, SquareTerminal } from "lucide-react";
@@ -49,7 +53,34 @@ export function StudioLibrary(props: LibraryProps) {
   };
   const rows = Object.values(scopes).flat();
   const scopeKey = studioSidebarV1ScopeKey(props.selection);
-  const owner = (id: string) => rows.find((r) => studioSidebarV1ScopeKey(r.scope) === owners[id]);
+  // Native restore and Web window reuse can supply an existing tab without a sidebar click.
+  // Resolve its live reference before falling back to the place that opened the session.
+  const placeById = new Map<string, ScopeRow>();
+  for (const tab of tabs) {
+    if (sessionTab(tab)) continue;
+    const ref = props.tabRef?.(tab.id);
+    if (!ref || ref.kind === "shared") continue;
+    const space = scopePageToken(ref, STUDIO_SPACE_PAGE_PATH, "space");
+    const computer = scopePageToken(ref, STUDIO_COMPUTER_PAGE_PATH, "computer");
+    const project = ref.kind === "project" ? ref.projectId : studioProjectPageId(ref);
+    const folder = folderPageTarget(ref);
+    const row = space
+      ? scopes.Spaces.find((item) => studioScopeToken(item.scope.id) === space)
+      : computer
+        ? scopes.Computers.find((item) => studioScopeToken(item.scope.id) === computer)
+        : scopes.Projects.find(
+            (item) =>
+              item.scope.kind === "project" &&
+              item.scope.computerId === ref.computerId &&
+              (project ? item.scope.id === project : folder && item.path === folder.path),
+          );
+    if (row) placeById.set(tab.id, row);
+  }
+  const owner = (id: string) => placeById.get(id) ?? rows.find((r) => studioSidebarV1ScopeKey(r.scope) === owners[id]);
+  const placeKey = (id: string) => {
+    const place = placeById.get(id);
+    return place ? studioSidebarV1ScopeKey(place.scope) : owners[id];
+  };
   const sorted = arrange(
     tabs.map((t) => t.id),
     order,
@@ -75,7 +106,8 @@ export function StudioLibrary(props: LibraryProps) {
       .slice(0, trail.at + 1)
       .reverse()
       .find((id) => list.some((t) => t.id === id)) ?? null;
-  const activeTop = top.find((t) => t.id === activeId)?.id ?? top.find((t) => owners[t.id] === scopeKey)?.id ?? mostRecent(top);
+  const activeTop =
+    top.find((t) => t.id === activeId)?.id ?? top.find((t) => placeKey(t.id) === scopeKey)?.id ?? mostRecent(top);
   const activeLeft = left.find((t) => t.id === activeId)?.id ?? mostRecent(left);
   const previous = useRef(activeId);
   const visibleKey = JSON.stringify(tabs.map((t) => t.id));
@@ -106,7 +138,7 @@ export function StudioLibrary(props: LibraryProps) {
       }
     } else if (sessionTab(current) && !owners[activeId]) {
       setOwners((o) => ({ ...o, [activeId]: scopeKey }));
-    } else if (owner(activeId) && owners[activeId] !== scopeKey) props.onSelect(owner(activeId)!.scope);
+    } else if (owner(activeId) && placeKey(activeId) !== scopeKey) props.onSelect(owner(activeId)!.scope);
   }, [activeId, props.disabled]);
   function show(next: LibraryPage | null, number = false) {
     pending.current = null;
@@ -148,13 +180,16 @@ export function StudioLibrary(props: LibraryProps) {
   function choose(row: ScopeRow) {
     show(null);
     const scope = row.scope;
-    props.onSelect(scope);
-    if (scope.kind === "all" || !props.canOpen(scope) || row.unavailable) return;
-    const id = top.find((t) => owners[t.id] === studioSidebarV1ScopeKey(scope))?.id;
+    if (scope.kind === "all" || !props.canOpen(scope) || row.unavailable) {
+      props.onSelect(scope);
+      return;
+    }
+    const id = top.find((t) => placeKey(t.id) === studioSidebarV1ScopeKey(scope))?.id;
     if (id) {
       activate(id);
       return;
     }
+    props.onSelect(scope);
     pending.current = { row, existing: top.map((t) => t.id), expires: Date.now() + 2000 };
     props.openScope(scope);
   }

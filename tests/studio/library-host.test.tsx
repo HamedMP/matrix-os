@@ -156,3 +156,73 @@ it("shows a recoverable Spaces error instead of reporting an empty collection", 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(retry).toHaveBeenCalledOnce();
 });
+
+it("restores the place on tab selection and keeps matching project folders on different computers distinct", () => {
+  const select = vi.fn(),
+    open = vi.fn();
+  const props = { tabs: [tabs[0]!], activeId: "p", onActivate: vi.fn(), onClose: vi.fn() };
+  const projects = ["local", "build"].map((id) => ({
+    scope: { kind: "project" as const, id: "repo", computerId: id },
+    key: id,
+    label: "Studio",
+    path: "src/studio",
+  }));
+  render(
+    <StudioLibrary
+      {...props}
+      model={{ sections: [{ id: "projects", rows: projects }], label: "All", count: 0, rows: [], terminalRows: [] }}
+      selection={STUDIO_SIDEBAR_ALL}
+      onSelect={select}
+      openScope={open}
+      canOpen={() => true}
+      onOpen={vi.fn()}
+      onNew={vi.fn()}
+      onNewChat={vi.fn()}
+      tabRef={() => ({ kind: "project", computerId: "build", projectId: "repo" })}
+    >
+      <TabBar {...props} />
+    </StudioLibrary>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Studio" }));
+  expect(select).toHaveBeenCalledWith(projects[1]!.scope);
+  fireEvent.keyDown(window, { code: "KeyP", altKey: true });
+  fireEvent.keyDown(window, { code: "Digit2" });
+  expect(open).not.toHaveBeenCalled();
+  expect(props.onActivate).toHaveBeenCalledWith("p");
+});
+
+it("can keep a preview explicitly without visiting its contents", async () => {
+  const props = { tabs: [tabs[0]!], activeId: "p", onActivate: vi.fn(), onClose: vi.fn() };
+  const tree = (added: boolean) => (
+    <StudioLibrary
+      {...props}
+      tabs={added ? props.tabs : []}
+      activeId={added ? "p" : null}
+      model={{
+        sections: [{ id: "projects", rows: [{ scope: { kind: "project", id: "one" }, key: "one", label: "Studio" }] }],
+        label: "All",
+        count: 0,
+        rows: [],
+        terminalRows: [],
+      }}
+      selection={STUDIO_SIDEBAR_ALL}
+      onSelect={vi.fn()}
+      openScope={vi.fn()}
+      canOpen={() => true}
+      onOpen={vi.fn()}
+      onNew={vi.fn()}
+      onNewChat={vi.fn()}
+    >
+      <TabBar {...props} />
+    </StudioLibrary>
+  );
+  const { rerender } = render(tree(false));
+  fireEvent.keyDown(window, { code: "KeyP", altKey: true });
+  fireEvent.keyDown(window, { code: "Digit1" });
+  rerender(tree(true));
+  const tab = screen.getByRole("tab", { name: "Studio" });
+  expect(tab.closest("[data-preview]")).toBeTruthy();
+  fireEvent.contextMenu(tab);
+  fireEvent.click(await screen.findByText("Keep open"));
+  expect(tab.closest("[data-preview]")).toBeNull();
+});
