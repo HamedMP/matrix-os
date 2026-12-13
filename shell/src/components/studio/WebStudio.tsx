@@ -1,6 +1,7 @@
 "use client";
 
 import { LibraryShell } from "../../../../packages/ui/src/studio/library/shell";
+import { useWebStudioComputerLabel } from "./use-web-studio-computer";
 import { LibraryRail } from "../../../../packages/ui/src/studio/library/shell/Rail";
 
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
@@ -113,7 +114,6 @@ const openWebExternal = (url: string) => { window.open(url, "_blank", "noopener,
 const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
 const AGENTS_FLAG = "studio_v2_agents";
-const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -164,6 +164,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const spaceOwnerId = startup.cacheScope?.userId;
   const { spacesController, spacesSnapshot, spaceAuthorityKey } = useWebStudioSpaces(spaceOwnerId, startup.sessionId);
   const bindingRequired = useWebTerminalBindingRequired();
+  const computerLabel = useWebStudioComputerLabel(terminalBinding, bindingRequired);
   const terminals = useWebStudioTerminals(terminalBinding, bindingRequired);
   const eventTabs = useWebTerminalEvents(terminalBinding, bindingRequired);
   const closeTerminal = useWebTerminalClose(terminalBinding);
@@ -172,10 +173,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     const folders = withEventFolders(terminals.sessions, eventTabs);
     return terminalBinding ? folders : mergeTerminalAgentStatus(folders, eventTabs);
   }, [terminals.sessions, eventTabs, terminalBinding]);
-  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
+  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: computerLabel, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects, computerLabel]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
-  const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
+  const showCurrentComputer = Boolean(terminalBinding || !bindingRequired);
+  const computers = useMemo(() => [...(showCurrentComputer ? [computer] : []), ...nodeComputers], [computer, nodeComputers, showCurrentComputer]);
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
   const agentsOn = shellFlagLookup(AGENTS_FLAG);
@@ -192,7 +194,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const masterChatOn = useWebStudioV2Chat() === true;
   const connectors = useStudioConnectors(masterChatOn ? webStudioConnectorsSource() : null, startup.cacheScope?.userId ?? null);
   const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: webWs5ChatClient(), enabled: masterChatOn,
-    computer: { id: COMPUTER_ID, label: COMPUTER_LABEL },
+    computer: { id: COMPUTER_ID, label: computerLabel },
     projectLabel: (projectId) => terminals.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
     openChat: (chatId) => studioHost.host.openTab({ kind: "chat", computerId: COMPUTER_ID, chatId }),
     sees: { computers: computers.length, projects: terminals.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) }, connectors });
@@ -213,7 +215,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const sidebarSplits = useWebSidebarSplits();
   const sidebarHerdr = useWebSidebarHerdr(terminalBinding, bindingRequired);
   const { sidebarComputers, hostedProjection, projectedById } = useMemo(() => {
-    const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
+    const current = sidebarComputerSource({ id: COMPUTER_ID, label: computerLabel, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       terminalBinding ? undefined : (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
     const listed = new Map(terminals.sessions.map((session) => [session.name, session]));
     const named = current.terminals.map((terminal) => {
@@ -233,11 +235,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return {
       hostedProjection, projectedById,
       sidebarComputers: [
-        { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: hostedProjection?.terminals ?? listedTerminals, splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+        ...(showCurrentComputer ? [
+          { ...current, deviceName: computerLabel, machineId: COMPUTER_ID, terminals: hostedProjection?.terminals ?? listedTerminals, splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+        ] : []),
         ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
       ],
     };
-  }, [connected, terminals.projects, terminals.sessions, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers, terminalBinding]);
+  }, [connected, terminals.projects, terminals.sessions, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers, terminalBinding, computerLabel, showCurrentComputer]);
   // The synchronous row registry builds its menu from the same inventory as the sidebar.
   useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
     (name) => (hostedProjection ? hostedProjection.presenceOf(name) : gatewayTerminalPresence(name, eventTabs, Date.now()))?.agent ?? null,
@@ -337,7 +341,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       if (workspaceId && terminal.herdrSpace) workspaceNames.set(workspaceId, terminal.herdrSpace);
     }
     return {
-      computer: { name: COMPUTER_LABEL, kind: "matrix", connection: paneConnection },
+      computer: { name: computerLabel, kind: "matrix", connection: paneConnection },
       titleOf: webTerminalTitleOf(byName, liveByName, importedById, projectedById),
       workspaceNameOf: (workspaceId) => workspaceNames.get(workspaceId) ?? null,
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
@@ -364,7 +368,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       shareControl: shareRuntimeId ? (sessionId) => {
         const session = byName.get(sessionId);
         return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
-          version={session.incarnation} runtimeId={shareRuntimeId} name={session.title ?? "Terminal"} computerName={COMPUTER_LABEL} /> : null;
+          version={session.incarnation} runtimeId={shareRuntimeId} name={session.title ?? "Terminal"} computerName={computerLabel} /> : null;
       } : undefined,
       themeOf: studioTerminalsEnabled ? (sessionId) => {
         const session = sessionId ? byName.get(sessionId) : undefined;
@@ -391,8 +395,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, studioTerminalsEnabled, shareRuntimeId, savePaneTheme, openSettings]);
-  const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, studioTerminalsEnabled, shareRuntimeId, savePaneTheme, openSettings, computerLabel]);
+  const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection, computerLabel]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
     const window = windows.find(({ id }) => id === tab.id);
@@ -489,7 +493,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => registerGrowthStudioSurfaces(createGatewayGrowthClient({ baseUrl: getGatewayUrl() })), [growthScope]);
   // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
   const health = fleetHealth([
-    { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection, kind: "matrix" as const },
+    { id: COMPUTER_ID, label: computerLabel, connection: chip.connection, kind: "matrix" as const },
     ...nodeComputers.map((node) => ({ id: node.id, label: node.label, connection: node.connection, kind: node.kind })),
   ], true);
 
@@ -670,7 +674,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     place: InlineCreatePlace; initialMode: InlineCreateModeId; spaceMode?: InlineCreateMode;
     spaceAuthority?: string; restoreFocus?: () => void;
   } | null>(null);
-  const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, computerLabel), [computerLabel]);
   const focusedComputer = activeRef && "computerId" in activeRef ? activeRef.computerId : undefined;
   const folderBrowser = useWebStudioFolderBrowser({
     account: accountInventory, sidebar: sidebarComputers, documentAlias: COMPUTER_ID, documentBinding: terminalBinding,
@@ -681,7 +685,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   });
   // Figma 99.1 folder page (fid-team): this computer's folder metadata, WS-9's Files tab, live terminals and actions.
   const folderHost = useMemo(() => createWebFolderPageHost({
-    thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
+    thisComputerId: COMPUTER_ID, thisComputerName: computerLabel, open,
     openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
     openChat: chat ? openChatRow : undefined,
     browseFolders: folderBrowser.browseFolders,
@@ -705,10 +709,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const createActionsForSpace = useMemo(() => spacesReady && spaceAuthorityKey ? createStudioSpacePageInlineActions({
     controller: spacesController, authorityKey: spaceAuthorityKey,
     folderAction: (folder, isScopeCurrent) => createWebSpaceFolderAction(folder, {
-      binding: terminalBinding, ownerId: spaceOwnerId, computerId: COMPUTER_ID, computerLabel: COMPUTER_LABEL,
+      binding: terminalBinding, ownerId: spaceOwnerId, computerId: COMPUTER_ID, computerLabel: computerLabel,
     }, isScopeCurrent),
     onCreated: openCreatedSpace,
-  }) : undefined, [spacesController, spacesReady, spaceAuthorityKey, terminalBinding, spaceOwnerId, openCreatedSpace]);
+  }) : undefined, [spacesController, spacesReady, spaceAuthorityKey, terminalBinding, spaceOwnerId, openCreatedSpace, computerLabel]);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
@@ -836,7 +840,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       : { run: startHere, shortcut: "Alt+Shift+T" },
     newChat: { run: newChat, shortcut: "Alt+Shift+N" },
     splitRight: activePaletteTerminal ? { run: () => splitStudioFocusedPane(activePaletteTerminal), shortcut: studioShortcut("terminal.split-right") } : undefined,
-    switchComputer: { run: () => window.location.assign("/runtime"), context: COMPUTER_LABEL },
+    switchComputer: { run: () => window.location.assign("/runtime"), context: computerLabel },
     settings: { run: () => openSettings() },
   });
   const paletteInventory = useMemo(() => studioPaletteInventory(placedSources, COMPUTER_ID, {
@@ -854,7 +858,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     && win.terminalPersistence !== "ephemeral" && (!openedTerminal || !paletteInventory.searchItems.some(({ id }) => id === `terminal:${COMPUTER_ID}:${openedTerminal}`)));
   const paletteWindow = openWithoutRef ? [{
     id: `window:${openWithoutRef.id}`, label: openWithoutRef.title, icon: STUDIO_KIND_ICONS.terminal,
-    context: COMPUTER_LABEL, run: () => activate(openWithoutRef.id),
+    context: computerLabel, run: () => activate(openWithoutRef.id),
   }] : [];
   const computerPage = scopePageToken(activeRef, STUDIO_COMPUTER_PAGE_PATH, "computer");
   const fileSearchComputerId = selectedComputer === COMPUTER_ID ? panelComputerId : selectedComputer ?? panelScope?.computerId;
@@ -907,8 +911,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         } : null}
         actions={paletteActions}
         places={palettePlaces}
-        computerLabel={COMPUTER_LABEL}
-        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
+        computerLabel={computerLabel}
+        fallback={{ terminalContext: computerLabel, runInTerminal: newTerminal, askMatrix: newChat }}
         />}
         onSearchStudio={() => { if (!folderBrowserOpen) setPaletteOpen(true); }}
         isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
@@ -976,7 +980,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={startHere} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={computerLabel} onNewChat={newChat} onNewTerminal={startHere} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />
@@ -984,7 +988,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat}
                     active={win.id === activeId && !(settingsTakeover && (win.path === STUDIO_SPACE_PAGE_PATH || webOwnerSpaceWindowRef(win.path, COMPUTER_ID)))}
-                    warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} projectComputers={folderBrowser.host.computers} />
+                    warm={warmTerminals.has(win.id)} computerLabel={computerLabel} projectComputers={folderBrowser.host.computers} />
                 </div>
               ))}
             </div>
