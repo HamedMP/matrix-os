@@ -1,4 +1,5 @@
 import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/terminal-launch";
+import { TerminalTabSchema } from "@matrix-os/contracts";
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
@@ -12,6 +13,7 @@ export interface ShellSessionSummary {
   name: string;
   workspaceId: string;
   tabId: string;
+  incarnation?: string;
   revision: number;
   workspaceRevision: number;
   projectId?: string;
@@ -56,7 +58,8 @@ interface ShellSessionsState {
   error: AppErrorCategory | null;
   loadSequence: number;
   authoritativeRevision: number;
-  load(api: ApiClient): Promise<ShellSessionSummary[] | null>;
+  catalogAuthority?: string;
+  load(api: ApiClient, catalogAuthority?: string): Promise<ShellSessionSummary[] | null>;
   create(api: ApiClient, options?: ShellSessionCreateOptions): Promise<ShellSessionSummary | null>;
   adoptCreatedSession(name: string): void;
   deleteSession(api: ApiClient, name: string): Promise<boolean>;
@@ -122,6 +125,8 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
     cwd: record.cwd,
     subtitle: record.name,
   };
+  const incarnation = TerminalTabSchema.shape.incarnation.safeParse(record.incarnation);
+  if (incarnation.success && incarnation.data) shell.incarnation = incarnation.data;
   const uiState = record.uiState && typeof record.uiState === "object"
     ? record.uiState as Record<string, unknown>
     : null;
@@ -298,7 +303,7 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
   loadSequence: 0,
   authoritativeRevision: 0,
 
-  load: async (api) => {
+  load: async (api, catalogAuthority) => {
     const generation = captureRuntimeGeneration();
     const sequence = get().loadSequence + 1;
     set({ loading: true, error: null, loadSequence: sequence });
@@ -307,6 +312,7 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
       if (!isCurrentRuntimeGeneration(generation) || sequence !== get().loadSequence) return null;
       set((state) => ({
         sessions,
+        catalogAuthority,
         loading: false,
         error: null,
         authoritativeRevision: state.authoritativeRevision + 1,
