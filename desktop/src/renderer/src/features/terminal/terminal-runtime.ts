@@ -2,7 +2,7 @@
 // Single live attachment app-wide (lesson L4); buffers cached LRU for instant
 // task switching (FR-022, SC-006).
 import { AttachManager, type SocketControl } from "./attach-manager";
-import { ShellSocket, type ShellSocketEvents } from "../../lib/shell-socket";
+import { ShellSocket, type ShellSocketEvents, type ShellSocketOptions } from "../../lib/shell-socket";
 import { useConnection } from "../../stores/connection";
 
 let manager: AttachManager | null = null;
@@ -64,8 +64,19 @@ const paneScreens = new Map<string, string>();
  * every visible pane streams live. The window bounds how many exist (one per
  * pane, at most 16 per tab) and disposes each with its pane.
  */
-export function createPaneAttachManager(): AttachManager {
-  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach });
+export type ExactPaneAttachment = Pick<ShellSocketOptions, "baseUrl" | "runtimeSlot"> & {
+  expectedIncarnation: string;
+  current(): boolean;
+};
+
+export function createPaneAttachManager(exact?: ExactPaneAttachment): AttachManager {
+  return new AttachManager({
+    createSocket: exact ? (sessionName, events) => new ShellSocket({
+      baseUrl: exact.baseUrl, runtimeSlot: exact.runtimeSlot, expectedIncarnation: exact.expectedIncarnation,
+      isCurrent: exact.current, sessionName, events,
+    }) : createSocket,
+    sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach,
+  });
 }
 
 
