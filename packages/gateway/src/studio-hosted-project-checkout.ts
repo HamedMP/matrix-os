@@ -40,12 +40,14 @@ function createHostedStudioProjectCheckoutReader(options: HostedCheckoutReaderOp
       const observation = await observeHostedCheckoutMetadata(folder.home, folder.directory, signal);
       if (!observation) return unavailable;
 
-      const latest = await manager.getProject(current.project.slug, ownerScope);
-      if (!latest.ok || latest.project.id !== projectId || latest.project.folderRuntimeSlot !== current.project.folderRuntimeSlot) return changed;
-      const freshFolder = await folderFor(latest.project);
+      const freshFolder = await folderFor(current.project);
       if (freshFolder?.directory !== folder.directory || freshFolder.home !== folder.home) return changed;
       const fresh = await observeHostedCheckoutMetadata(freshFolder.home, freshFolder.directory, signal);
       if (fresh?.identity !== observation.identity || fresh.markerIdentity !== observation.markerIdentity) return changed;
+      // Archiving keeps the checkout on disk. Check the registry again after the final metadata read.
+      const latest = await manager.getProject(current.project.slug, ownerScope);
+      if (!latest.ok || latest.project.id !== projectId || latest.project.localPath !== current.project.localPath
+        || latest.project.folderRuntimeSlot !== current.project.folderRuntimeSlot) return changed;
       signal.throwIfAborted();
 
       const computerId = `computer:${runtimeSlot}`;
