@@ -1,0 +1,25 @@
+.st-computer-mark[data-color="violet"] { --st-computer-accent: var(--studio-computer-violet); --st-computer-tint: var(--studio-computer-tint-violet); }
+.st-computer-mark[data-color="brown"] { --st-computer-accent: var(--studio-computer-brown); --st-computer-tint: var(--studio-computer-tint-brown); }
+.st-computer-mark[data-color="pink"] { --st-computer-accent: var(--studio-computer-pink); --st-computer-tint: var(--studio-computer-tint-pink); }
+.st-computer-mark[data-color="yellow"] { --st-computer-accent: var(--studio-computer-yellow); --st-computer-tint: var(--studio-computer-tint-yellow); }
+.st-computer-mark[data-color="cyan"] { --st-computer-accent: var(--studio-computer-cyan); --st-computer-tint: var(--studio-computer-tint-cyan); }
+.st-computer-mark[data-color="lime"] { --st-computer-accent: var(--studio-computer-lime); --st-computer-tint: var(--studio-computer-tint-lime); }
+.st-computer-mark[data-color="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
+.st-computer-mark[data-color="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
+
+.st-computer-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  line-height: normal;
+  border-radius: 4px;
+  color: var(--st-computer-accent, var(--studio-text-muted));
+  background: var(--st-computer-tint, var(--studio-surface-sunken));
+  border: 1px solid var(--st-computer-accent, var(--studio-border-default));
+}
+
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 11px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
