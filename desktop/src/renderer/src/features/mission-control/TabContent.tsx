@@ -108,6 +108,8 @@ export function TabPane({
     case "terminal":
       return tab.sharedScopeId
         ? <DesktopSharedTerminal scopeId={tab.sharedScopeId} />
+        : tab.studioTerminalBirth
+        ? <p role="status">Open Studio to view this terminal.</p>
         : tab.sessionName
         ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} />
         : null;
