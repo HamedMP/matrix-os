@@ -1,4 +1,4 @@
-import type { TreeChat, TreeComputer, TreeSession, TabView } from "@matrix-os/ui/studio";
+import { isStudioSpacePageRef, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 
@@ -20,7 +20,10 @@ function sessionKind(path: string): TreeSession["kind"] {
 
 /** Web windows are Studio tabs (R26): open ↔ tab, minimized ↔ background tab, same order. */
 export function webTabViews(windows: readonly AppWindow[], computer: TabView["computer"]): TabView[] {
-  return windows.map((win) => ({ id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer }));
+  return windows.map((win) => ({
+    id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer,
+    blockTitleReplay: isStudioSpacePageRef(webBuiltinTabRef(win)),
+  }));
 }
 
 export interface WebComputerInput { id: string; label: string; connected: boolean; windows: readonly AppWindow[] }

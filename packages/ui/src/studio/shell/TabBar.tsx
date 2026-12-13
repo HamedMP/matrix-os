@@ -15,6 +15,8 @@ export interface TabView {
   title: string;
   kind: StudioTabKind;
   badge?: TabBadge;
+  /** Keep an owner-provided tab title and its accessible metadata out of replay. */
+  blockTitleReplay?: boolean;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** One accent pulse (first working terminal of first run). */
   pulse?: boolean;
@@ -39,7 +41,7 @@ export interface TabProps extends TabView {
 }
 
 /** Figma Tab `3031:481`: 28 px pill, kind icon, label, machine chip, badge, close. */
-export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", computer, pulse, blockTitleReplay, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const Icon = KIND_ICON[kind];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
@@ -47,7 +49,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
   };
   return (
     <div
-      className="st-tab"
+      className={blockTitleReplay ? "st-tab ph-no-capture" : "st-tab"}
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       draggable
