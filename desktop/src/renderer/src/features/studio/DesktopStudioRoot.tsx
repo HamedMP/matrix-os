@@ -5,7 +5,7 @@ import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindi
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, IconButton, isMacPlatform,
   isTypingTarget, Menu, Rail, resolveTabSurface, ShellLayout, ShortcutSheet, SidebarInlineCreate, StatusBar,
-  StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
+  StudioFolderBrowserDialog, StudioProjectPageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -27,6 +27,7 @@ import { desktopStudioMaterial, useDesktopFlagLookup, useDesktopStudioGate } fro
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { createComputerTab } from "../terminal-window/computer-terminals";
 import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } from "./studio-terminal-launch";
+import { useDesktopLocalProjectIngress } from "./use-desktop-local-project-ingress";
 import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
 
@@ -136,12 +137,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
   const localLabel = isMacPlatform() ? "This Mac" : "This computer";
+  const projectIngress = useDesktopLocalProjectIngress(localLabel, status === "signed-in", selection);
   const computers = useMemo<readonly TreeComputer[]>(() => native.state.status === "ready" ? [{
-    id: "local", label: localLabel, kind: "local", connection: "connected", projects: [],
-  }, computer] : [computer], [computer, localLabel, native.state.status]);
+    id: "local", label: localLabel, kind: "local", connection: "connected",
+    projects: projectIngress.projects.map(({ projectId, name }) => ({ id: projectId, name, sessions: [] })),
+  }, computer] : [computer], [computer, localLabel, native.state.status, projectIngress.projects]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
+  const tabViews = desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel, projectIngress.titleForTab);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
@@ -199,6 +202,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
 
   const openRow = (row: SidebarRow) => {
+    if (row.type === "project" && row.computerId === "local") {
+      projectIngress.openKnownProject(row.project.id);
+      return;
+    }
     const open = useTabs.getState().openTab;
     if (row.type === "session") open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
     else if (row.type === "project" && row.project.id !== "__loose__") open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
@@ -217,6 +224,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <Menu label={`New in ${row.label}`} trigger={<IconButton icon={Plus} label={`New in ${row.label}`} />}
         sections={[{ id: "create", items: [
           { id: "new-terminal", label: "New terminal", icon: Terminal, onSelect: () => startTerminal(row.id) },
+          ...(row.id === "local" && projectIngress.openFolder ? [{ id: "open-local-folder", label: "Choose a folder…",
+            onSelect: projectIngress.openFolder }] : []),
           ...(row.id === computerId && status === "signed-in" ? [{ id: "new-folder", label: "New folder",
             onSelect: () => setFolderCreate(bindDesktopStudioFolderCreate(row.id)) }] : []),
         ] }]} />
@@ -284,7 +293,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             actions={<>
               <Button tone="studio" variant="primary" size="md" onClick={newChat} data-studio-empty-new-chat><Plus aria-hidden />New chat</Button>
               <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
-              <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
+              <Button tone="studio" variant="ghost" size="md" onClick={projectIngress.openFolder ?? (() => useUi.getState().setCreateProjectOpen(true))}>Add project</Button>
             </>}
           />
         ) : visibleTabs.map((tab) => {
@@ -295,7 +304,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const bound = tab.studioRef?.kind !== "terminal" || tab.studioRef.computerId === computerId;
           const authority = nativeComputer ?? (bound ? hostedAuthority : null);
           const computerName = nativeComputer === "local" ? localLabel : nativeComputer?.slice(4) ?? data.label;
-          let panel = <TabPane tab={tab} active={active && !(overlayOpen && isNativeEmbedTab(tab))} visible={active} />;
+          let panel = <TabPane tab={tab} active={active && !((overlayOpen || projectIngress.isOpen) && isNativeEmbedTab(tab))} visible={active} />;
           if (tab.studioRef && surfaceFor(tab)?.page) {
             panel = <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active}
               onBack={active ? () => backFromPage(tab.id) : undefined} />;
@@ -353,6 +362,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             computerActions={renderComputerActions}
+            onAddProject={projectIngress.openFolder}
             computerInlineCreate={(row) => folderCreate?.computerId === row.id && folderCreate.current()
               ? <SidebarInlineCreate place={folderCreate.place} modes={[folderCreate.mode]} initialMode="folder" computerLabel={row.label}
                 onClose={() => setFolderCreate(null)} /> : null}
@@ -362,10 +372,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         main={main}
         statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
+      <StudioFolderBrowserDialog controller={projectIngress.controller} host={projectIngress.browserHost} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );
-  return <DesktopComputerBindingProvider enabled selection={selection}>{surface}</DesktopComputerBindingProvider>;
+  return <DesktopComputerBindingProvider enabled selection={selection}>
+    <StudioProjectPageContext.Provider value={projectIngress.projectHost}>{surface}</StudioProjectPageContext.Provider>
+  </DesktopComputerBindingProvider>;
 }
 
 export { activateStudioTabByNumber };
