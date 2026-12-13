@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -251,5 +251,50 @@ describe("main hosted folder picker reads", () => {
     expect(heads).toBe(2);
     expect(response.status).toBe(409);
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("discards a ready checkout when its Project is archived during the final HEAD read", async () => {
+    const { app, homePath, open, checkout } = await fixture();
+    const folder = join(homePath, "sample");
+    await mkdir(folder);
+    initializeGit(folder, "qa-topic");
+    const { projectId, projectSlug } = await (await open("sample")).json();
+    const ready = await checkout(projectId);
+    expect(ready.status).toBe(200);
+    const { checkoutId } = (await ready.json()).project.checkouts[0];
+
+    function lifecycle(type: "archive" | "restore") {
+      return app.request(`/api/projects/${projectSlug}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type }),
+      });
+    }
+
+    const readFile = PinnedDirectory.prototype.readFile;
+    let heads = 0;
+    let archived: Response | undefined;
+    const spy = vi.spyOn(PinnedDirectory.prototype, "readFile").mockImplementation(async function (
+      this: PinnedDirectory, ...args: Parameters<PinnedDirectory["readFile"]>
+    ) {
+      const bytes = await readFile.call(this, ...args);
+      if (args[0] === "HEAD" && ++heads === 2) archived = await lifecycle("archive");
+      return bytes;
+    });
+    onTestFinished(() => spy.mockRestore());
+
+    const response = await checkout(projectId);
+    expect(heads).toBe(2);
+    expect(archived?.status).toBe(200);
+    expect(await archived?.json()).toMatchObject({ ok: true, action: "archive", project: { archivedAt: expect.any(String) } });
+    await access(join(folder, ".git", "HEAD"));
+    expect((await checkout(projectId)).status).toBe(404);
+    expect(response.status).toBe(409);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+
+    expect((await lifecycle("restore")).status).toBe(200);
+    const restored = await checkout(projectId);
+    expect(restored.status).toBe(200);
+    expect((await restored.json()).project.checkouts[0].checkoutId).toBe(checkoutId);
   });
 });
