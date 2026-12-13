@@ -17,7 +17,7 @@ const fixture = (name: string) => gunzipSync(readFileSync(new URL(`../fixtures/c
 const delta = (name: string): Delta => JSON.parse(readFileSync(new URL(`../fixtures/codex-${name}/reviewed-delta.json`, import.meta.url), "utf8"));
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
-const bytes = { "0169": fixture("0169"), "0170": fixture("0170"), "0171": fixture("0171"), "0172": fixture("0172"), "0174": fixture("0174") };
+const bytes = { "0169": fixture("0169"), "0170": fixture("0170"), "0171": fixture("0171"), "0172": fixture("0172"), "0174": fixture("0174"), "0175": fixture("0175") };
 const schemas = Object.fromEntries(Object.entries(bytes).map(([key, value]) => [key, JSON.parse(value.toString())])) as Record<keyof typeof bytes, Schema>;
 
 // Consumed digests that changed after 0.169.0. 0.169.x and 0.170.0 are retained
@@ -70,11 +70,11 @@ const changedConsumed = (schema: Schema, previous: Schema) => Object.fromEntries
     return digest === codexProtocolMethodDigest(previous, type, method) ? [] : [[method, digest]];
   }));
 
-describe("published Codex 0.169.1 through 0.174.0 qualification", () => {
+describe("published Codex 0.169.1 through 0.175.0 qualification", () => {
   it("records exact paired versions with the unchanged exec JSONL source", () => {
-    expect(execContract.latestVerifiedVersion).toBe("0.174.0");
-    expect(appServerContract.latestVerifiedVersion).toBe("0.174.0");
-    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0"] as const) {
+    expect(execContract.latestVerifiedVersion).toBe("0.175.0");
+    expect(appServerContract.latestVerifiedVersion).toBe("0.175.0");
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0"] as const) {
       expect(execContract.verifiedVersions[version]).toEqual(execContract.verifiedVersions["0.169.0"]);
     }
     expect(hash(execBytes)).toBe("dafa872d7e86a099e56e28a329dcb9c03db90ed768c3b88cca8c91d46dc1d0e5");
@@ -83,6 +83,8 @@ describe("published Codex 0.169.1 through 0.174.0 qualification", () => {
     expect(appServerContract.verifiedVersions["0.171.0"]).toEqual({ schemaSha256: hash(bytes["0171"]) });
     expect(appServerContract.verifiedVersions["0.172.0"]).toEqual({ schemaSha256: hash(bytes["0172"]) });
     expect(appServerContract.verifiedVersions["0.174.0"]).toEqual({ schemaSha256: hash(bytes["0174"]) });
+    expect(appServerContract.verifiedVersions["0.175.0"]).toEqual({ schemaSha256: hash(bytes["0175"]) });
+    expect(hash(bytes["0175"])).toBe("3f105360d6d139abb2abfce00cd818937f7dee6ecedbfe7a88723b45eeafc8c4");
     expect(hash(bytes["0174"])).toBe("8280dc2b906d1891a84f8b2f697a71562996e467f5147fed86ec7f810115a0ad");
     expect(hash(bytes["0172"])).toBe("b0ba23a68f1985e614f2036c630f1b86307951f6348607bea3ce48f94b724ee6");
     expect(hash(bytes["0170"])).toBe("e3f3b0a75918871280e808a186b33f583ec4a9eb1a1038c2bd13d2ae1c5dc8db");
@@ -99,8 +101,12 @@ describe("published Codex 0.169.1 through 0.174.0 qualification", () => {
       version: "0.171.0", appServerSchemaBytes: bytes["0171"] })).not.toThrow();
     expect(() => verifyCodexProviderContracts({ ...input, ...historical("0.172.0", {}),
       version: "0.172.0", appServerSchemaBytes: bytes["0172"] })).not.toThrow();
-    expect(() => verifyCodexProviderContracts({ ...input, execContract, appServerContract,
+    expect(() => verifyCodexProviderContracts({ ...input,
+      execContract: { ...execContract, latestVerifiedVersion: "0.174.0" },
+      appServerContract: { ...appServerContract, latestVerifiedVersion: "0.174.0" },
       version: "0.174.0", appServerSchemaBytes: bytes["0174"] })).not.toThrow();
+    expect(() => verifyCodexProviderContracts({ ...input, execContract, appServerContract,
+      version: "0.175.0", appServerSchemaBytes: bytes["0175"] })).not.toThrow();
   });
 
   it("accounts for the complete 0.170.0 delta: display metadata, biometric context and a description", () => {
@@ -215,27 +221,44 @@ describe("published Codex 0.169.1 through 0.174.0 qualification", () => {
     }
   });
 
+  it("accounts for the full 0.175.0 schema delta and preserves consumed approval payloads", () => {
+    const [current, previous] = [schemas["0175"], schemas["0174"]];
+    expect(normalize(current, previous, delta("0175"))).toEqual(previous);
+    expect(changedConsumed(current, previous)).toEqual({});
+    expect(methods(current, "ServerNotification").filter(method => !methods(previous, "ServerNotification").includes(method)))
+      .toEqual(["thread/sample/textDelta"]);
+    expect(current.definitions.DynamicToolCallParams).toEqual(previous.definitions.DynamicToolCallParams);
+    expect(current.definitions.DynamicToolCallResponse).toEqual(previous.definitions.DynamicToolCallResponse);
+    for (const method of ["ThreadStartParams", "ThreadResumeParams", "TurnStartParams"]) {
+      expect(current.definitions.v2[method].properties.approvalsReviewer)
+        .toEqual(previous.definitions.v2[method].properties.approvalsReviewer);
+    }
+    expect(current.definitions.v2.ApprovalsReviewer.enum).toEqual(previous.definitions.v2.ApprovalsReviewer.enum);
+    expect(current.definitions.v2.ApprovalsReviewer.description).toContain("Eligible OpenAI sessions default to `auto_review`");
+  });
+
   it("rejects unknown versions, altered vendor bytes and changed consumed approval semantics", () => {
     expect(codexContractStatus("codex-cli 0.171.0", execContract)).toEqual({ status: "verified", version: "0.171.0" });
     expect(codexContractStatus("codex-cli 0.170.1", execContract)).toEqual({ status: "unverified_older", version: "0.170.1" });
     expect(codexContractStatus("codex-cli 0.171.1", execContract)).toEqual({ status: "unverified_older", version: "0.171.1" });
     expect(codexContractStatus("codex-cli 0.173.0", execContract)).toEqual({ status: "unverified_older", version: "0.173.0" });
-    expect(codexContractStatus("codex-cli 0.174.1", execContract)).toEqual({ status: "unverified_newer", version: "0.174.1" });
-    const input = { version: "0.174.0", execContract, appServerContract, execSchemaBytes: execBytes,
-      appServerSchemaBytes: bytes["0174"], runtimeTarget: "linux-x64" };
-    for (const version of ["0.170.1", "0.171.1", "0.173.0", "0.174.1"]) {
+    expect(codexContractStatus("codex-cli 0.174.1", execContract)).toEqual({ status: "unverified_older", version: "0.174.1" });
+    expect(codexContractStatus("codex-cli 0.175.1", execContract)).toEqual({ status: "unverified_newer", version: "0.175.1" });
+    const input = { version: "0.175.0", execContract, appServerContract, execSchemaBytes: execBytes,
+      appServerSchemaBytes: bytes["0175"], runtimeTarget: "linux-x64" };
+    for (const version of ["0.170.1", "0.171.1", "0.173.0", "0.174.1", "0.175.1"]) {
       expect(() => verifyCodexProviderContracts({ ...input, version })).toThrow(`Codex ${version} is not verified`);
     }
-    expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: Buffer.concat([bytes["0174"], Buffer.from("\n")]) }))
+    expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: Buffer.concat([bytes["0175"], Buffer.from("\n")]) }))
       .toThrow("Codex app-server schema digest changed");
     for (const method of ["item/permissions/requestApproval", "mcpServer/elicitation/request"]) {
-      const altered = structuredClone(schemas["0174"]);
+      const altered = structuredClone(schemas["0175"]);
       altered.definitions.ServerRequest.oneOf.find((variant: Variant) => variant.properties.method.enum.includes(method))
         .description = "unreviewed authority change";
       const alteredBytes = Buffer.from(JSON.stringify(altered));
       expect(() => verifyCodexProviderContracts({ ...input, appServerSchemaBytes: alteredBytes,
         appServerContract: { ...appServerContract, verifiedVersions: { ...appServerContract.verifiedVersions,
-          "0.174.0": { schemaSha256: hash(alteredBytes) } } } })).toThrow("Codex app-server payload schema changed");
+          "0.175.0": { schemaSha256: hash(alteredBytes) } } } })).toThrow("Codex app-server payload schema changed");
     }
   });
 });

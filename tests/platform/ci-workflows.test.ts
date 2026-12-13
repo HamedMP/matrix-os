@@ -560,13 +560,14 @@ describe('CI workflows', () => {
       'utf8',
     );
     const releaseCommand = readFileSync(join(root, '.claude/commands/release.md'), 'utf8');
-    const shipCommand = readFileSync(join(root, '.claude/commands/ship.md'), 'utf8');
     const workflowSources = readdirSync(workflowsDirectory)
       .filter((fileName) => fileName.endsWith('.yml') || fileName.endsWith('.yaml'))
       .map((fileName) => readFileSync(join(workflowsDirectory, fileName), 'utf8'));
 
     expect(existsSync(join(workflowsDirectory, 'docker.yml'))).toBe(false);
     expect(existsSync(join(workflowsDirectory, 'host-bundle-release.yml'))).toBe(true);
+    // The legacy /ship command pushed straight to main and clashes with Claude Code's built-in /ship.
+    expect(existsSync(join(root, '.claude/commands/ship.md'))).toBe(false);
     expect(workflowReadme).toContain('Matrix OS does not publish customer runtime Docker images');
     expect(workflowReadme).toContain('Docker remains supported for local development and CI validation only');
     expect(workflowReadme).not.toContain('| `docker.yml`');
@@ -593,7 +594,6 @@ describe('CI workflows', () => {
     expect(deployStatusCommand).toContain('host-bundle-release.yml');
     expect(deployStatusCommand).toContain('platform-cloud-run.yml');
     expect(releaseCommand).toContain('host-bundle-release.yml');
-    expect(shipCommand).toContain('host-bundle-release.yml');
 
     for (const activeSource of [
       contributorGuide,
@@ -602,7 +602,6 @@ describe('CI workflows', () => {
       platformCompose,
       deployStatusCommand,
       releaseCommand,
-      shipCommand,
     ]) {
       expect(activeSource).not.toContain('ghcr.io/hamedmp/matrix-os');
       expect(activeSource).not.toContain('docker.yml');

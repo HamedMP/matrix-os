@@ -85,7 +85,7 @@ describe("kernel working directory", () => {
     expect(withoutTools.allowedTools).not.toContain("mcp__matrix-os-ipc__add_app_to_desktop");
     expect(withTools.allowedTools).toContain("mcp__matrix-os-ipc__list_placeable_apps");
     expect(withTools.allowedTools).toContain("mcp__matrix-os-ipc__add_app_to_desktop");
-    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", osViewTools, undefined, undefined, undefined);
+    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", osViewTools, undefined, undefined, undefined, undefined);
   });
 
   it("registers owner audio transcription only from an injected managed dependency", async () => {
@@ -98,6 +98,7 @@ describe("kernel working directory", () => {
       "/home/matrix/home",
       undefined,
       ownerAudioTranscriber,
+      undefined,
       undefined,
       undefined,
     );
@@ -114,7 +115,7 @@ describe("kernel working directory", () => {
     expect(withoutTools.allowedTools).not.toContain("mcp__matrix-os-ipc__terminal_run");
     expect(withTools.allowedTools).toContain("mcp__matrix-os-ipc__terminal_run");
     expect(withTools.allowedTools).toContain("mcp__matrix-os-ipc__terminal_wait");
-    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", undefined, undefined, terminalTools, undefined);
+    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", undefined, undefined, terminalTools, undefined, undefined);
   });
 
   // Fault detected: document tools are offered without the service, or accept/reject skip the owner.
@@ -133,7 +134,7 @@ describe("kernel working directory", () => {
     ]));
     expect(withTools.hooks.PreToolUse.map((entry) => entry.matcher)).toContain(gate);
     expect(vi.mocked(createDocumentApprovalHook)).toHaveBeenLastCalledWith(requestApproval);
-    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", undefined, undefined, undefined, documentTools);
+    expect(vi.mocked(createIpcServer)).toHaveBeenLastCalledWith(db, "/home/matrix/home", undefined, undefined, undefined, documentTools, undefined);
 
     await kernelOptions({ db, homePath: "/home/matrix/home", documentTools });
     const fallback = vi.mocked(createDocumentApprovalHook).mock.lastCall![0];

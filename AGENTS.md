@@ -471,8 +471,7 @@ four PRs became unrecoverable-closed, requiring reland PRs). Preserve these merg
 
 - **Merge stacks through GitHub's atomic stack operation:**
   `gh stack merge <stack-number> --yes --squash`. Verify the stack targets `main`,
-  its bottom-to-top membership and exact head SHAs, and current-head Greptile
-  `5/5` (or a carried-over `5/5`, see below), the risk-tiered approval below, zero unresolved review blockers, ready for review (not a draft), and passing CI for every
+  its bottom-to-top membership and exact head SHAs, the approval below, zero unresolved review blockers (Greptile findings included), ready for review (not a draft), and passing CI for every
   included PR. Native stack merge lands the included layers into the stack base
   together; child PR bases correctly remain their preceding layer.
 - **Use `gh pr merge` only for a standalone PR targeting `main`.** Verify
@@ -495,22 +494,21 @@ four PRs became unrecoverable-closed, requiring reland PRs). Preserve these merg
 - **All changes ship via PR from a manual `git worktree`** -- no direct commits to `main`, no exceptions. Create the worktree with `git worktree add -b <kebab-branch> ../<dir-name> origin/main` and do all work there. Applies to code AND docs.
 - **Every PR links a verified Linear ticket** before creation, merge, or auto-merge. See **Linear Ticket Check** above.
 - **Keep native PR stacks bounded** -- plan for about 5-6 PRs per stack; 10 is the hard maximum, including setup, docs, and rollout layers. Count before planning or adding layers. Consolidate closely related work within per-PR size limits or use sequential follow-on stacks after the previous stack merges. See `docs/dev/stacked-prs.md`.
-- **No PR merge until Greptile reports 5/5** on the current head, or on an earlier head that `node scripts/review/review-carryover.mjs check <pr>` accepts (exit 0) -- every finding must be fixed in the diff or explicitly deferred in the PR body with a linked follow-up issue. A review carries over only when the head is exactly the reviewed change replayed onto its new base: base merges, stack restacks, retargets after a parent lands, and message-only amends keep it; new PR work, conflict resolutions, moved edits, base edits next to the PR's lines, and retargets that pull parent commits into the PR need a fresh review (exit 1). Exit 3 means the check could not decide (GitHub, git, or tool failure): fix it and rerun instead of requesting a review. The Review Receipt workflow records each reviewed commit's base when Greptile reviews, so carry-over works across force-pushed restacks; `check` recomputes everything from git and fails closed on anything it cannot resolve. See `docs/dev/review-pipeline.md`.
-- **Merge approval is risk-tiered.** A trusted `5/5` (current head or accepted by the carry-over check) with Greptile's own `APPROVED` review on that same reviewed commit (Low/Medium risk) satisfies the required approval; restacks keep it without a fresh review. A `5/5` without Greptile's approval is High/Critical risk: report "needs human approval" and wait for a repository writer to approve. Agents never self-approve, never use admin bypass to skip approval, and never treat a merge request as approval of a High/Critical PR. Risk definitions and settings: `docs/dev/review-pipeline.md#risk-tiered-merge-approval`.
-- **Request Greptile explicitly for each published head with `@greptileai please review`.** Automatic creation reviews may be disabled, and pushes do not guarantee a new review. Check for an existing review in flight first; request once when no review names the new head and the carry-over check does not accept the earlier review, including initial PR creation. After a push an older score stays stale until the new head is reviewed.
+- **Greptile is an advisory, best-effort reviewer, not a gate.** Neither its confidence score nor a missing review (for example when Greptile is out of credits) blocks merge or ready-for-review. Treat each Greptile finding like any other review comment: fix it in the diff or defer it in the PR body with a linked follow-up issue. Unresolved findings are review blockers. See `docs/dev/review-pipeline.md`.
+- **Every merge needs a human approval.** `main`'s "require approval" ruleset only checks for one approving review and also accepts a Greptile approval, so agents enforce this themselves: merge only with an `APPROVED` review from a repository writer (a person, not the Greptile app or another bot) on the current head (`gh pr view <n> --json reviews`). A Greptile approval never counts. Without a human approval, report "needs human approval" and wait. Agents never self-approve, never use admin bypass to skip approval, and never treat a merge request as approval. Details: `docs/dev/review-pipeline.md#merge-approval`.
+- **Request Greptile explicitly for each published head with `@greptileai please review`.** Automatic creation reviews may be disabled, and pushes do not guarantee a new review. Check for an existing review in flight first; request once when no review names the new head, including initial PR creation. After a push, older findings and approval describe a superseded commit until the new head is reviewed.
 - **Read `Last reviewed commit` from the summary body, not the timestamp.** Greptile edits that comment in place, so `created_at` stays at the first review while `updated_at` moves, and neither says which commit was read. Compare the reviewed SHA to the PR's `headRefOid` and act on this table:
 
   | Reviewed SHA | What it means | Do this |
   | --- | --- | --- |
-  | Names the current head | Answered, current | Use the score |
-  | Names an older head | **Answered**, about a superseded commit | Run `node scripts/review/review-carryover.mjs check <pr>`; if it exits 1, **request once for the new head, now** |
+  | Names the current head | Answered, current | Address its findings |
+  | Names an older head | **Answered**, about a superseded commit | **Request once for the new head, now** |
   | No review names the head, under 15 min | Probably still working | Wait |
-  | No review names the head, over 15 min | Probably lost | Request once more |
-  | Still nothing after that | Outage | Say so in the PR and escalate; do not keep asking |
+  | No review names the head, over 15 min | Lost or unavailable | Continue without it: note "no Greptile review" in the PR |
 
   Row 2 is the one that traps people: a stale answer is a **completed** answer, not a review still in flight, and the two call for opposite actions. A readiness check has to separate *not yet* from *done, about something else* -- they look identical to any check that only asks whether the answer matches what you expected.
 
-  The 15-minute line is a heuristic, not proof: a slow review and a dropped one look the same from outside, so retrying may start a second review for the same head. That is deliberate. A duplicate costs one redundant review that overwrites the same summary comment; never retrying can block a PR permanently. Prefer the recoverable failure. Observed turnaround is about three minutes.
+  The 15-minute line is a heuristic, not proof: a slow review and a dropped one look the same from outside. Waiting longer can block a PR permanently, for example when Greptile is out of credits, so move on; the required human approval covers it. Observed turnaround is about three minutes.
 - **Mandatory Code Patterns** and **PR Size Limits** above are hard rules too, as is the react-doctor audit in the Pre-PR Checklist.
 
 ### Shell App Data Contract (default apps under `home/apps/**`)
@@ -589,8 +587,8 @@ matrix shell connect --project main --tab <tab-id-or-unique-name>
 ### Stack review monitor
 
 - For existing GitHub native stacks, use the `monitor-stack-reviews` skill (`.agents/skills/monitor-stack-reviews/`): `/monitor-stack-reviews <pr-or-range-or-branch>` in Claude Code.
-- That command owns the review gate for stack fixes: the Greptile `5/5` gate from Hard Rules, no unresolved human/Codex review blockers, the PR marked ready for review only after that review state, then CI monitoring.
-- Treat missing `gh stack`/`gh` auth, running outside the intended manual worktree, and stale Greptile reviews that fail that gate as blockers. Do not fall back to ad-hoc branch surgery or manual label churn.
+- That command owns the review loop for stack fixes: Greptile reviews of each new head, no unresolved human/Codex/Greptile review blockers, the PR marked ready for review only after that review state, then CI monitoring.
+- Treat missing `gh stack`/`gh` auth, running outside the intended manual worktree, and missing approval as blockers. Do not fall back to ad-hoc branch surgery or manual label churn.
 
 ### Unblock tickets
 

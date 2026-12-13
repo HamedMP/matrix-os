@@ -1,9 +1,8 @@
 <!--
 Sync Impact Report
-- Version change: 2.5.0 → 2.6.0
+- Version change: 2.6.0 → 3.0.0
 - Modified principles:
-  - VI. App Ecosystem: self-built apps need one owner approval per risky power.
-  - VIII. Defense in Depth: the same rule under app sandboxing.
+  - X. Worktree, PR, and Review: Greptile's 5/5 score is no longer a merge gate; Greptile stays an advisory reviewer and every merge needs a human approval.
 - Added sections: none.
 - Removed sections: none.
 - Templates reviewed: no change needed.
@@ -184,16 +183,16 @@ The OS is complex and self-modifying. TDD is mandatory to prevent regressions as
 - **Effectiveness**: Follow `docs/dev/testing-effectiveness.md`. Tests must exercise production behavior and detect a named fault. Regression tests must fail with the original fault and pass with the fix; fixture/setup failures do not establish regression protection. Coverage and test counts alone do not establish a working user journey.
 - **Boundary fidelity**: Keep the producer/consumer, database, runtime, or surface boundary responsible for a failure real. Required integration/E2E lanes must fail on missing prerequisites, empty collection, or skipped required assertions. Remove tests only with evidence of no production protection or equivalent retained coverage.
 
-### X. Worktree, PR, and Greptile 5/5 (NON-NEGOTIABLE)
+### X. Worktree, PR, and Review (NON-NEGOTIABLE)
 
 Every change to Matrix OS — code, docs, specs, configuration — ships via pull request from a **manual git worktree**. Direct commits to `main` are prohibited.
 
 - **Manual worktree, always**: start with `git worktree add -b <kebab-branch> ../<dir-name> origin/main`. Do all work in the worktree. This is distinct from the banned Agent-tool `isolation: "worktree"` parameter, which discards uncommitted changes; manual worktrees are persistent and safe.
 - **PR required**: open via `gh pr create` with a Conventional Commit title and the mandatory invariants section (source of truth, lock/transaction scope, acceptable orphan states, auth source of truth, deferred scope).
-- **Greptile 5/5 before merge**: every finding must be fixed in the diff or explicitly deferred in the PR body with a linked follow-up issue. No exceptions, including docs-only PRs. The only acceptable bypass is when CI is itself broken in a way that prevents Greptile from running — in which case flag it to the human owner and do not merge.
+- **Review before merge**: every review finding, Greptile's included, is fixed in the diff or explicitly deferred in the PR body with a linked follow-up issue. Greptile is advisory and best-effort: neither its score nor a missing review blocks merge. Every merge needs a human approval from a repository writer; a Greptile approval does not count. Agents never self-approve.
 - **Constitution re-read every session**: re-read this file at the start of every session and after compaction. The CLAUDE.md / AGENTS.md files point here as the source of truth; do not rely on memory.
 
-This principle exists because PR review discipline plus an automated quality floor (Greptile) is the only scalable way to keep ~317-PR-review-comment defect classes from re-entering the codebase as the team scales. It also makes the same workflow available to every external developer using Matrix OS once we expose it.
+This principle exists because PR review discipline plus an automated reviewer (Greptile) is the only scalable way to keep ~317-PR-review-comment defect classes from re-entering the codebase as the team scales. It also makes the same workflow available to every external developer using Matrix OS once we expose it.
 
 ### Other Workflow Rules
 
@@ -207,10 +206,11 @@ This principle exists because PR review discipline plus an automated quality flo
 
 This constitution supersedes all other development practices for Matrix OS. Amendments require updating this file with rationale. If a principle conflicts with implementation reality (e.g., SDK limitation), document the deviation in SDK-VERIFICATION.md and propose the simplest workaround.
 
-**Version**: 2.6.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-02
+**Version**: 3.0.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-10
 
 ### Amendment Log
 
+- **3.0.0** (2026-12-10): Redefined Principle X — Worktree, PR, and Review. Removed the Greptile 5/5 merge gate. Greptile stays an advisory reviewer whose findings must be fixed or deferred, and every merge needs a human approval (a Greptile approval does not count).
 - **2.6.0** (2026-12-02): Self-built apps keep full access but need one owner approval per app for each risky power (Principles VI and VIII). The App OS API lets apps use shell capabilities such as terminal control, so the owner confirms each such power once and can revoke it. Ordinary declared powers stay automatic. Spec: `specs/2732-app-os-api/spec.md`.
 
 - **2.5.0** (2026-11-05): Added explicit owner-retained delegated access for creator-hosted live apps. Personal app data remains in the owner's PostgreSQL database and never becomes organization-owned or platform-owned. Any current organization member, including a guest, may share an app they own with the organization; every current member receives full app functionality through existing organization membership, with no per-app roles, grants, invitations, acceptance flow, or second permission system. Sharing never delegates owner credentials, connected providers, AI spending authority, export rights, or deletion rights.
