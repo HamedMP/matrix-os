@@ -4,9 +4,9 @@
 // collapsing/going to the parent, Enter not opening, the cap message missing at 10,001 rows.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildSessionTree, SidebarTree, type TreeComputer } from "@matrix-os/ui/studio";
+import { buildSessionTree, SidebarTree, StudioSidebar, type TreeComputer } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
@@ -16,6 +16,28 @@ afterEach(cleanup);
 const computer = (n: number): TreeComputer => ({
   id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected",
   projects: [{ id: "p", name: "matrix-os", meta: "main", sessions: Array.from({ length: n }, (_, i) => ({ id: `s${i}`, title: `session ${i}`, kind: "terminal" as const, status: "idle" as const })) }],
+});
+
+describe("StudioSidebar Projects entry", () => {
+  it.each([
+    { inventory: "with computers", computers: [computer(0)] },
+    { inventory: "before computers arrive", computers: [] },
+  ])("exposes exactly one Open folder action $inventory when the host can open it", ({ computers }) => {
+    const onAddProject = vi.fn();
+    const props = { computers, rows: [], selection: "all", onSelect: vi.fn(), signedIn: true,
+      search: "", onSearch: vi.fn(), split: 0.35, onOpen: vi.fn(), onToggle: vi.fn() };
+    const view = render(<StudioSidebar {...props} />);
+    expect(screen.queryByRole("region", { name: "Projects", exact: true })).not.toBeInTheDocument();
+
+    view.rerender(<StudioSidebar {...props} onAddProject={onAddProject} />);
+    const projects = within(screen.getByRole("region", { name: "Projects", exact: true }));
+    expect(projects.getByRole("heading", { name: "Projects", exact: true, level: 2 })).toBeVisible();
+    const open = projects.getByRole("button", { name: "Open folder…", exact: true });
+    expect(open).toBeEnabled();
+    fireEvent.click(open);
+    expect(onAddProject).toHaveBeenCalledExactlyOnceWith();
+    expect(props.onOpen).not.toHaveBeenCalled();
+  });
 });
 
 describe("SidebarTree", () => {
