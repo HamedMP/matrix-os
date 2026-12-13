@@ -47,25 +47,33 @@ export function createExplicitWebComputerScope(ownerId: string, session: Setting
       assertCurrent(signal);
       if (!selected?.machineId || selected.gatewayUrl !== gatewayUrl) return null;
       const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
+      async function verifiedBearer(requestSignal: AbortSignal) {
+        const ownerBearer = await bearerFor(requestSignal);
+        let latest: Awaited<ReturnType<typeof resolveHostedSettingsComputer>>;
+        try {
+          latest = await resolveHostedSettingsComputer(gatewayUrl, requestSignal, ownerBearer);
+        } catch (error: unknown) {
+          if (!requestSignal.aborted) {
+            retired.abort();
+            console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");
+          }
+          throw connectionChanged();
+        }
+        assertCurrent(requestSignal);
+        if (latest?.gatewayUrl !== gatewayUrl || latest.machineId !== target.machineId || latest.runtimeSlot !== target.runtimeSlot) {
+          retired.abort();
+          throw connectionChanged();
+        }
+        return ownerBearer;
+      }
       return {
         kind: "hosted", computerId: `computer:${target.runtimeSlot}`, generation: nextGeneration(), target, signal,
+        async verifyTarget(callerSignal = signal) {
+          await verifiedBearer(AbortSignal.any([signal, callerSignal]));
+        },
         request: createBindingRequest({ target, signal, transport: async (path, init) => {
-          const ownerBearer = await bearerFor(init.signal);
-          let latest: Awaited<ReturnType<typeof resolveHostedSettingsComputer>>;
-          try {
-            latest = await resolveHostedSettingsComputer(gatewayUrl, init.signal, ownerBearer);
-          } catch (error: unknown) {
-            if (!init.signal.aborted) {
-              retired.abort();
-              console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");
-            }
-            throw connectionChanged();
-          }
+          const ownerBearer = await verifiedBearer(init.signal);
           assertCurrent(init.signal);
-          if (latest?.gatewayUrl !== gatewayUrl || latest.machineId !== target.machineId) {
-            retired.abort();
-            throw connectionChanged();
-          }
           const headers = new Headers(init.headers);
           headers.set("Authorization", "Bearer " + ownerBearer);
           // Explicit proxy responses may set the global route cookie. Omit cookies even on same-origin requests.
