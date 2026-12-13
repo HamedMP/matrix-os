@@ -32,11 +32,14 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onNew?: () => void;
   computerActions?: (computer: TreeComputer) => ReactNode;
   computerInlineCreate?: (computer: TreeComputer) => ReactNode;
+  /** Opens the host's folder picker. */
+  onAddProject?: () => void;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
 
-function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac">) {
+function NoComputers({ search, onSearch, onAddComputer, onUseThisMac, projects }:
+  Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac"> & { projects: ReactNode }) {
   return (
     <div className="st-sidebar">
       <SidebarSearch value={search} onChange={onSearch} />
@@ -53,6 +56,7 @@ function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<Stu
           </>
         )}
       />
+      {projects}
     </div>
   );
 }
@@ -150,11 +154,21 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * Bottom: the tree for the selection. Variants: all, one computer (no All row), many (top scrolls),
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
-export function StudioSidebar(props: StudioSidebarProps) {
+export function StudioSidebar({ onAddProject, ...props }: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
+  const projects = onAddProject ? (
+    <section aria-label="Projects">
+      <SectionHeader
+        label="Projects"
+        labelTag="h2"
+        actions={<IconButton icon={Plus} label="Open folder…" onClick={() => onAddProject()} />}
+      />
+      <p className="st-sidebar-projects-help">Open a folder to make it a project.</p>
+    </section>
+  ) : null;
+  if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} projects={projects} />;
   const selected = computers.find((c) => c.id === selection);
   return (
     <div className="st-sidebar" ref={container}>
@@ -166,6 +180,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
       </div>
+      {projects}
       <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
       <div className="st-sidebar-bottom">
         <SectionHeader
