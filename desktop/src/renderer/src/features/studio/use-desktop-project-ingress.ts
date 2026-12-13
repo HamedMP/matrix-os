@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
-import { FolderOpen } from "lucide-react";
+import { useCallback, useMemo } from "react";
 import {
-  registerStudioCommand, studioProjectPageRef, useStudioFolderBrowser,
+  studioProjectPageRef,
   type StudioFolderBrowserHost, type StudioProjectPageHost,
 } from "@matrix-os/ui/studio";
 import { useTabs } from "../../stores/tabs";
-import { useUi } from "../../stores/ui";
 import { activateStudioTab } from "./studio-actions";
 import { useDesktopHostedProjectBrowser, type AcceptHostedProject } from "./use-desktop-hosted-project-browser";
 import { rememberDesktopProjectCheckout, useDesktopProjectOccurrences } from "./desktop-project-occurrences";
 
-export function useDesktopProjectIngress(label: string, available: boolean) {
-  const controller = useStudioFolderBrowser();
+export function useDesktopProjectIngress(label: string) {
   const receipts = useDesktopProjectOccurrences();
   const accept = useCallback<AcceptHostedProject>(({ title, checkout, authorityKey, authorityCurrent }) => {
     if (!authorityCurrent()) return false;
@@ -25,19 +22,6 @@ export function useDesktopProjectIngress(label: string, available: boolean) {
   }, []);
 
   const hosted = useDesktopHostedProjectBrowser(accept);
-  const { open } = controller;
-  const openFolder = useCallback(() => open(), [open]);
-  const isOpen = controller.request !== null;
-  useLayoutEffect(() => {
-    if (!isOpen) return;
-    useUi.getState().acquireRendererOverlay();
-    return () => useUi.getState().releaseRendererOverlay();
-  }, [isOpen]);
-  useEffect(() => {
-    if (available) return registerStudioCommand({ id: "studio.open-folder", title: "Open folder…", group: "Projects",
-      icon: FolderOpen, keywords: ["folder", "project"], run: openFolder });
-  }, [available, openFolder]);
-
   const browserHost = useMemo<StudioFolderBrowserHost>(() => ({
     computers: hosted ? [{ computerId: hosted.computerId, name: label, availability: "ready" }] : [],
     bindingFor: (id) => hosted?.computerId === id && hosted.current() ? hosted.browser : null,
@@ -54,6 +38,6 @@ export function useDesktopProjectIngress(label: string, available: boolean) {
     cloneBindingFor: () => null,
   }), [hosted, label, receiptFor]);
 
-  return { controller, browserHost, projectHost, isOpen, openFolder: available ? openFolder : undefined,
+  return { browserHost, projectHost,
     titleForTab: (id: string) => receiptFor(id)?.title };
 }
