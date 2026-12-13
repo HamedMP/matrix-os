@@ -256,12 +256,13 @@ export function createTerminalEventHub(options: {
   }
 
   function invalidate(subscriber: SubscriberState): boolean {
-    if (subscriber.missed) return true;
-    subscriber.missed = true;
     if (subscriber.includeAdoptedHerdr && options.listAdopted) {
-      // A completion from an already-started read cannot restore this view.
+      // Each invalidation fences every already-started read, even while the
+      // subscriber is still recovering from a previous gap.
       subscriber.adoptedSnapshotAt = adoptedReadStarted + 1;
     }
+    if (subscriber.missed) return true;
+    subscriber.missed = true;
     return deliver(subscriber, { type: "missed", seq: ++seq });
   }
 
@@ -346,12 +347,7 @@ export function createTerminalEventHub(options: {
       const visibleFrames = frames.filter((frame) => frame.type !== "event" || visible(frame.event.ref));
       const backedUp = (subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES;
       if (backedUp) {
-        if (!subscriber.missed && (visibleFrames.length > 0 || scopedSnapshotReady)) {
-          if (!invalidate(subscriber)) dead.push(subscriber);
-        } else if (subscriber.missed && scopedSnapshotReady && visibleFrames.length > 0) {
-          // A further dropped change can make the post-gap snapshot stale too.
-          subscriber.adoptedSnapshotAt = adoptedReadStarted + 1;
-        }
+        if ((visibleFrames.length > 0 || scopedSnapshotReady) && !invalidate(subscriber)) dead.push(subscriber);
         continue;
       }
       if (subscriber.missed && waitingForScope) continue;
