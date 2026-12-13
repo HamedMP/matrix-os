@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -10,6 +10,7 @@ import { useWebEditor } from "@/components/editor/web-editor-store";
 import { getGatewayUrl } from "@/lib/gateway";
 import { resetWindowManagerLayoutPersistenceForTests, useWindowManager } from "@/hooks/useWindowManager";
 import type { ChatState } from "@/hooks/useChatState";
+import { useCanonicalChatState } from "@/hooks/useCanonicalChatState";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 
@@ -34,10 +35,18 @@ vi.mock("@/lib/posthog-client", async (importOriginal) => ({
 vi.mock("@/components/UserButton", () => ({ UserButton: () => null }));
 vi.mock("@/components/RuntimeIdentityBanner", () => ({ RuntimeIdentityBanner: () => null }));
 vi.mock("@/components/Settings", () => ({ Settings: () => null }));
-vi.mock("@/components/ChatApp", () => ({ ChatApp: () => null }));
+vi.mock("@/components/ChatApp", () => ({
+  ChatApp: ({ onOpenSharedChat, onOpenSharedProject }: { onOpenSharedChat?: (id: string) => void; onOpenSharedProject?: (id: string) => void }) => (
+    <>
+      <button type="button" onClick={() => onOpenSharedChat?.(sharedScopeId)}>Open shared Chat</button>
+      <button type="button" onClick={() => onOpenSharedProject?.(sharedScopeId)}>Open shared Project</button>
+    </>
+  ),
+}));
 vi.mock("@/components/onboarding/GettingStartedPopover", () => ({ GettingStartedPopover: () => null }));
 vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
 
+const sharedScopeId = "10000000-0000-4000-8000-000000000001";
 const slot = "owned-aabbccdd";
 const explicitPath = `/vm/alice/~runtime/${slot}`;
 const runtime = { handle: "alice", runtimeSlot: slot, machineId: "laptop-machine" };
@@ -57,12 +66,18 @@ let fileCalls: { path: string; method: string; body: BodyInit | null | undefined
 function Host({ chat, launchAppPath }: { chat?: ChatState; launchAppPath: string }) {
   const userId = clerk.user.id;
   const sessionId = clerk.session.id;
+  const [documentGatewayUrl] = useState(getGatewayUrl);
   useWebEditorAuthority({ userId, sessionId, nativeCollaborationActorId: null, localAuthBypass: false });
-  return <WebViewHost computerOwnerId={userId} computerGatewayUrl={getGatewayUrl()} sessionId={sessionId} chat={chat} launchAppPath={launchAppPath} />;
+  return <WebViewHost computerOwnerId={userId} computerGatewayUrl={documentGatewayUrl} sessionId={sessionId} chat={chat} launchAppPath={launchAppPath} />;
 }
 
 function start(launchAppPath: string, chat?: ChatState) {
   return render(<QueryClientProvider client={query}><Host launchAppPath={launchAppPath} chat={chat} /></QueryClientProvider>);
+}
+
+function CanonicalChatHost() {
+  const chat = useCanonicalChatState({ navigationScope: "alice-user/owned-aabbccdd", navigationGeneration: clerk.session.id });
+  return <Host chat={chat} launchAppPath="__chat__" />;
 }
 
 function enterStudio() {
@@ -170,4 +185,32 @@ describe("Area 1 Web Studio runtime and Editor", () => {
     expect(studio.getByText("Nothing open on Build laptop").closest(".ph-no-capture")).not.toBeNull();
     expect(studio.queryByText(/Nothing open on Main/i)).toBeNull();
   });
+
+  it.each([["Chat", "chat"], ["Project", "project"]] as const)("clears the old computer when Studio opens a shared %s in the same document", async (label, route) => {
+    useWindowManager.getState().openWindow("Chat", "__chat__", 60);
+    const id = useWindowManager.getState().focusedWindowId!;
+    render(<QueryClientProvider client={query}><CanonicalChatHost /></QueryClientProvider>);
+    const root = await enterStudio();
+    const studio = within(root);
+    const tab = studio.getByRole("tab", { name: /Chat/ });
+    expect(await within(tab).findByText("Build laptop")).toBeTruthy();
+    expect(studio.getByRole("option", { name: /^Build laptop,/ })).toBeTruthy();
+
+    fireEvent.click(studio.getByRole("button", { name: `Open shared ${label}` }));
+
+    expect(window.location.pathname).toBe(`/shared/${route}/${sharedScopeId}`);
+    expect(screen.getByTestId("web-studio")).toBe(root);
+    expect(studio.getByRole("tab", { name: /Chat/ }).id).toBe(`st-tab-${id}`);
+    expect(studio.queryByRole("option", { name: /^Build laptop,/ })).toBeNull();
+    expect(studio.queryByText("Build laptop")).toBeNull();
+    expect(studio.queryByLabelText("Computers: Build laptop offline")).toBeNull();
+    expect(studio.getByLabelText("Computers: No computers")).toBeTruthy();
+
+    act(() => {
+      window.history.replaceState(null, "", `/vm/alice?runtime=${slot}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await within(tab).findByText("Build laptop")).toBeTruthy();
+  });
+
 });
