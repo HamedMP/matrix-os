@@ -3,7 +3,7 @@ import { createMailStore } from "../../../../home/apps/mail/src/model/store";
 import { noMailCache } from "../../../../home/apps/mail/src/model/cache";
 import { threadKey } from "../../../../home/apps/mail/src/model/ids";
 import { MAX_OPEN_DRAFTS } from "../../../../home/apps/mail/src/model/store-drafts";
-import type { Draft } from "../../../../home/apps/_shared/office-accounts/types/mail";
+import { ProviderError, type Draft } from "../../../../home/apps/_shared/office-accounts/types/mail";
 import { GMAIL, GMAIL_FOLDERS, message, summary, thread } from "./fixtures";
 import { FakeProvider, deferred } from "./fake-provider";
 
@@ -102,11 +102,42 @@ describe("autosave", () => {
     const id = store.compose()!;
     store.editDraft(id, { subject: "oops" });
     await vi.advanceTimersByTimeAsync(AUTOSAVE);
-    await store.discardDraft(id);
+    const discarding = store.discardDraft(id);
     slow.resolve({ ...gmail.calls.saveDraft[0], id: "srv-2" });
+    await discarding;
     await vi.advanceTimersByTimeAsync(0);
     expect(gmail.calls.deleteDraft).toEqual(["srv-2"]);
     expect(store.getSnapshot().drafts[id]).toBeUndefined();
+  });
+
+  it("keeps the open draft when the provider rejects a stale discard", async () => {
+    const { store, gmail } = await setup();
+    const id = store.compose()!;
+    store.editDraft(id, { subject: "Local edits" });
+    await store.saveDraft(id);
+    const deleting = vi.spyOn(gmail, "deleteDraft").mockRejectedValue(new ProviderError("conflict"));
+    await store.discardDraft(id);
+
+    expect(deleting).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().activeDraftId).toBe(id);
+    expect(store.getSnapshot().drafts[id]).toMatchObject({ draft: { subject: "Local edits" }, error: { code: "conflict" } });
+  });
+
+  it("keeps the local text when deleting a newly acknowledged draft fails", async () => {
+    const { store, gmail } = await setup();
+    const firstSave = deferred<Draft>();
+    gmail.onSaveDraft = () => firstSave.promise;
+    const deleting = vi.spyOn(gmail, "deleteDraft").mockRejectedValue(new ProviderError("conflict"));
+    const id = store.compose()!;
+    store.editDraft(id, { subject: "Keep my first draft" });
+    const saving = store.saveDraft(id);
+    const discarding = store.discardDraft(id);
+    firstSave.resolve({ ...gmail.calls.saveDraft[0], id: "srv-2", providerMessageId: "v1" });
+    await Promise.all([saving, discarding]);
+    expect(deleting).toHaveBeenCalledWith("srv-2", "v1");
+    expect(store.getSnapshot().drafts[id]).toMatchObject({
+      draft: { subject: "Keep my first draft", id: "srv-2" }, error: { code: "conflict" },
+    });
   });
 
   it("does not save a draft the provider would reject", async () => {

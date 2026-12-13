@@ -76,8 +76,9 @@ describe("partially saved drafts", () => {
     const id = store.compose()!;
     store.editDraft(id, { subject: "x" });
     await vi.advanceTimersByTimeAsync(AUTOSAVE);
-    await store.discardDraft(id);
+    const discarding = store.discardDraft(id);
     slow.reject(new DraftPartiallySavedError("failed", { ...provider.calls.saveDraft[0], id: "srv-partial" }));
+    await discarding;
     await vi.advanceTimersByTimeAsync(0);
     expect(provider.calls.deleteDraft).toEqual(["srv-partial"]);
   });

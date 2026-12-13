@@ -18,6 +18,7 @@ export const MAIL_LOCAL_ERROR_MESSAGES = Object.freeze({
   unknown_folder: "That folder is not available.",
   nothing_selected: "Select a conversation first.",
   too_many_drafts: "Close a draft before starting another.",
+  discard_busy: "Wait for a draft deletion to finish, then try again.",
   draft_invalid: "Check the recipients, subject and size of this draft.",
   thread_unavailable: "That conversation is not available.",
   no_account: "Connect a mail account first.",
