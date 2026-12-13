@@ -209,12 +209,14 @@ export function isDefinitiveCanonicalChatRejection(error: unknown): boolean {
     && error.status < 500;
 }
 
+type CanonicalShellChatClientWithNavigation = CanonicalShellChatClient & Required<Pick<CanonicalShellChatClient, "navigation">>;
+
 export function createCanonicalShellChatClient(options: {
   gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
   followUpSuggestions?: boolean;
-}): CanonicalShellChatClient {
+}): CanonicalShellChatClientWithNavigation {
   const fetchFn = options.fetchFn ?? fetch;
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
     // Routine origin endpoints reject Chat projection flags; preserve their exact URL and body.
@@ -228,7 +230,7 @@ export function createCanonicalShellChatClient(options: {
     }).then(response => jsonResponse(response, path));
   };
   const createId = options.createId ?? (() => randomUUID().replaceAll("-", ""));
-  const client: CanonicalShellChatClient = {
+  const client: CanonicalShellChatClientWithNavigation = {
     browserPermissions: createBrowserPermissionClient((path, method, body) => request(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
       const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);

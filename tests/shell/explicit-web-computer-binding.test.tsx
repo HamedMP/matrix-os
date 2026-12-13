@@ -119,6 +119,19 @@ it.each(["catalog", "detail"] as const)("discards the decoded canonical %s after
   expect(chatCalls()).toHaveLength(3);
 });
 
+it("retires the reader when the gateway sees replacement between probe and dispatch", async () => {
+  const f = fixture();
+  await waitFor(() => expect(f.displayed()).toMatchObject({ status: "bound" }));
+  const binding = await f.factory()!("primary", new AbortController().signal);
+  const reader = createBoundCanonicalShellChatReader(binding!);
+  f.setChatRead(async () => {
+    f.setMainIdentity({ ...main, machineId: "replacement-before-dispatch" });
+    return Response.json({ error: "Connection changed" }, { status: 409 });
+  });
+  await expect(reader.navigation()).rejects.toThrow();
+  expect(reader.signal.aborted).toBe(true);
+});
+
 it("admits Open through the bound reader and refreshes it after the origin closes", async () => {
   const f = fixture();
   await waitFor(() => expect(f.displayed()).toMatchObject({ status: "bound" }));
