@@ -47,6 +47,9 @@ export function openNativeTabFromOsViewPath(path: string): boolean {
 }
 
 export function nativeTabOsViewPath(tab: Tab, installedApps: readonly MatrixApp[]): string | null {
+  // The legacy document stores a terminal address alone. An exact Studio viewer
+  // has to be opened again from its verified row after a cold start.
+  if (tab.studioTerminalBirth) return null;
   for (const adapter of tabPathAdapters) {
     const path = adapter.pathFor(tab);
     if (path) return path;
