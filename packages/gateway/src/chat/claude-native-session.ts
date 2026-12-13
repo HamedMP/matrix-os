@@ -22,6 +22,8 @@ export type ClaudeNativeSessionTurnOptions = Parameters<typeof runCanonicalCli>[
   requireProtectedSession?: boolean;
   onProtectedSession?: (sessionId: string) => void;
   creationPolicy?: import("./routine-creation-latch.js").RoutineCreationLatch;
+  /** A per-account profile's Claude instance and generation; absent for the shared login. */
+  profile?: Readonly<{ instanceId: string; generation: number }>;
 };
 type ScheduledHandler = (request: NativeScheduledPhaseRequest) => Promise<void>;
 type NativeSessionSource = Pick<CanonicalProviderRunInput,
@@ -100,12 +102,14 @@ const privateNativeChat = (input: NativeSessionSource) => input.owner.type === "
   && input.interactionMode === "default" && !input.sharedScopeId && !input.context?.agent;
 
 /** Owns a physical native child separately from each canonical Run. It never schedules a prompt. */
-type ReuseTurn = Pick<ClaudeNativeSessionTurnOptions, "input" | "sourceFingerprint" | "schedulingAllowed" | "legacySourceFingerprints">;
-/** One reuse rule for `runTurn` and `retainedVersion`: same source (or a protected legacy source) and same session. */
-function reuseOf(session: { fingerprint: string; hasProtectedSession(id: string | undefined): boolean } | undefined, turn: ReuseTurn) {
+type ReuseTurn = Pick<ClaudeNativeSessionTurnOptions, "input" | "sourceFingerprint" | "schedulingAllowed" | "legacySourceFingerprints" | "profile">;
+/** A child's Claude identity: its owner/Chat slot plus the profile instance and generation it was started with. */
+const profileKeyOf = (profile: ClaudeNativeSessionTurnOptions["profile"]) => JSON.stringify(profile ? [profile.instanceId, profile.generation] : null);
+/** One reuse rule for `runTurn` and `retainedVersion`: same profile identity, same source (or a protected legacy source) and same session. */
+function reuseOf(session: { fingerprint: string; profileKey: string; hasProtectedSession(id: string | undefined): boolean } | undefined, turn: ReuseTurn) {
   const resume = nativeRecord(turn.input.resumeState)?.sessionId;
   const protectedResume = typeof resume === "string" && session?.hasProtectedSession(resume) === true;
-  const sourceMatches = !!session && (session.fingerprint === turn.sourceFingerprint
+  const sourceMatches = !!session && session.profileKey === profileKeyOf(turn.profile) && (session.fingerprint === turn.sourceFingerprint
     || (protectedResume && turn.schedulingAllowed === true && turn.legacySourceFingerprints?.includes(session.fingerprint) === true));
   return { resume, protectedResume, sourceMatches };
 }
@@ -130,6 +134,8 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     readonly child: CanonicalCliProcess;
     readonly key: string;
     readonly fingerprint: string;
+    /** Protected recovery restores only shared-login children. */
+    readonly profileKey: string;
     readonly control: NativeSessionControl;
     readonly closed: Promise<void>;
     phase?: Phase;
@@ -158,6 +164,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     constructor(initial: ClaudeNativeSessionTurnOptions | ClaudeNativeIdleRestoreOptions) {
       this.key = sessionKey(initial.input); this.ownerKey = ownerKeyOf(initial.input.owner);
       this.fingerprint = initial.sourceFingerprint; this.lastInput = initial.input;
+      this.profileKey = profileKeyOf("launchProtected" in initial ? undefined : initial.profile);
       this.jobs = "launchProtected" in initial
         ? createClaudeNativeJobs(initial.jobs, initial.evidence)
         : createClaudeNativeJobs();

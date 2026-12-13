@@ -53,6 +53,8 @@ export interface RunAccountView {
 export interface ChatRunAccountProof {
   /** `nativeAccountHarness` also observes that harness's native login (identity only, bounded). */
   read(options?: { nativeAccountHarness?: "codex" }): Promise<RunAccountView>;
+  /** Admission proof for one instance, for a source that proves accounts per instance (per-account Claude profiles). */
+  proveInstance?(instance: { driverKind: string; id: string }): Promise<string | null>;
 }
 
 /** Pure projection of one Settings snapshot (a V3 projection: its account ids are V3 account ids). */
@@ -111,6 +113,7 @@ export async function proveRunAccount(proof: ChatRunAccountProof | undefined,
   if (!proof || !poolHarnessForDriver(instance.driverKind)) return null;
   if (instance.driverKind === "matrix_pi") return runAccountView(null).accountFor(instance);
   try {
+    if (proof.proveInstance) return await proof.proveInstance(instance);
     return (await proof.read(instance.driverKind === "codex" ? { nativeAccountHarness: "codex" } : undefined)).accountFor(instance);
   } catch (error: unknown) {
     console.warn("[chat/run-account] Account proof unavailable; recording the run as unverified:",
