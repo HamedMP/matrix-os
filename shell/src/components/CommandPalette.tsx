@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { studioCommands, useRegistry, visibleEntries } from "@matrix-os/ui/studio";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioView } from "@/stores/studio/studio-shell";
 import { useShellFlagLookup, useShellStudioFlags } from "@/components/studio/use-shell-studio-flags";
 import { useCommandStore, type Command } from "@/stores/commands";
 import {
@@ -189,7 +189,7 @@ export function CommandPalette({
 
 function StudioPaletteCommands({ onSelect }: { onSelect: () => void }) {
   const isMobile = useMobileViewport();
-  const studio = useWebStudioShell((s) => s.active);
+  const studio = useWebStudioView((s) => s.active);
   const flags = useShellStudioFlags();
   const isFlagOn = useShellFlagLookup();
   const registeredCommands = useRegistry(studioCommands);

@@ -10,7 +10,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useCommandStore } from "@/stores/commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioView } from "@/stores/studio/studio-shell";
 
 export const NewRabbitOwnerSessionContext = createContext<(() => boolean) | null>(null);
 
@@ -39,7 +39,7 @@ export function useWebNewRabbitLauncher(chat: ChatState | null | undefined, enab
       const { getWindow, focusedWindowId } = useWindowManager.getState();
       if (!focusedWindowId || getWindow(focusedWindowId)?.path !== "__chat__") { unavailable(); return; }
       usePendingCreation.setState({ pending: { windowId: focusedWindowId, client, authorityKey, isCurrent } });
-      if (useDesktopMode.getState().mode === "canvas" && !useWebStudioShell.getState().active) {
+      if (useDesktopMode.getState().mode === "canvas" && !useWebStudioView.getState().active) {
         requestAnimationFrame(() => {
           const current = useWindowManager.getState();
           const target = current.getWindow(focusedWindowId);
