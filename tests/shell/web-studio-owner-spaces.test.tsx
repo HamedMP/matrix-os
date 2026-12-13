@@ -9,7 +9,8 @@ import { sql } from "kysely";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerStudioSpacePage, studioScopeToken } from "@matrix-os/ui/studio";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
-import { useWindowManager } from "../../shell/src/hooks/useWindowManager";
+import { useCanonicalChatState } from "../../shell/src/hooks/useCanonicalChatState";
+import { resetWindowManagerLayoutPersistenceForTests, useWindowManager } from "../../shell/src/hooks/useWindowManager";
 import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import { WebViewHost } from "../../shell/src/components/studio/WebViewHost";
@@ -32,7 +33,8 @@ vi.mock("@/components/terminal/TerminalApp", () => ({ TerminalApp: () => null })
 vi.mock("@/components/file-browser/FileBrowser", () => ({ FileBrowser: () => null }));
 vi.mock("@/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () => null }));
 vi.mock("@/components/system-activity/ActivityMonitorApp", () => ({ ActivityMonitorApp: () => null }));
-vi.mock("@/components/studio/WebChatSurface", () => ({ WebChatSurface: () => null }));
+vi.mock("@/components/ChatApp", () => ({ ChatApp: () => <div data-testid="ambient-chat" /> }));
+vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true }) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 vi.mock("@/components/studio/use-shell-studio-flags", async (original) => ({
   ...await original<typeof import("@/components/studio/use-shell-studio-flags")>(),
@@ -79,6 +81,7 @@ async function createSpaceChatGateway(token: string) {
 }
 
 beforeEach(() => {
+  resetWindowManagerLayoutPersistenceForTests();
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
   vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -90,6 +93,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetWindowManagerLayoutPersistenceForTests();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   clerk.user = null;
@@ -97,10 +101,14 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted Open", "ordinary admitted Open", "refused Open", "retired Open", "retired Space token"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
+it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired membership", "admitted Open", "ordinary admitted Open", "real bound transcript", "real retired Chat admission", "refused Open", "retired Open", "retired Space token"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
   const { db } = await createTestPlatformDb({ serializeTransactions: true });
   const unregister = registerStudioSpacePage();
   const admission = Promise.withResolvers<boolean>();
+  const heldMembership = Promise.withResolvers<void>();
+  const detailWaiting = Promise.withResolvers<number>();
+  const releaseDetail = Promise.withResolvers<void>();
+  let activeMachineId = machineId;
   let chatGateway: ReturnType<typeof createSpaceChatGateway> | undefined;
   try {
     vi.stubEnv("MATRIX_MACHINE_ID", machineId);
@@ -113,6 +121,10 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
     if (scenario === "retired Space token") await seedStudioSpace(db, owner, otherSpaceId, "Another Space");
     await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer: { ...computer, runtimeSlot: "primary" }, chatId: unrelatedChatId }, true);
     const token = await studioSpacesFixtureToken(owner, "review");
+    if (scenario !== "ordinary document") {
+      chatGateway = createSpaceChatGateway(token);
+      await chatGateway;
+    }
     const app = createStudioSpacesFixtureApp(db);
     clerk.user = { id: owner };
     clerk.session = { id: "space-session", getToken: async () => token };
@@ -124,13 +136,27 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
     const retryMembers = Promise.withResolvers<void>();
     vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/api/system/info")) return Response.json({ runtime: {
-        handle: "space-test", runtimeSlot: "review", machineId: scenario === "ordinary document" ? null : machineId,
+        handle: "space-test", runtimeSlot: "review", machineId: scenario === "ordinary document" ? null : activeMachineId,
       } });
       const url = new URL(path, window.location.origin);
+      if (url.pathname === `${gatewayPrefix}/api/chats/events`) return new Response(null, { status: 503 });
       if (url.pathname === `${gatewayPrefix}/api/chat-navigation` || url.pathname.startsWith(`${gatewayPrefix}/api/chats/`)) {
+        if (url.pathname.endsWith("/api/chat-navigation") && !new Headers(init?.headers).has(CHAT_EXPECTED_TARGET_HEADER)) {
+          return Response.json({ version: 1, items: [], truncated: false });
+        }
         chatReads.push({ path: url.pathname, target: parseChatExpectedTargetHeader(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER) ?? undefined), credentials: init?.credentials });
         const { gateway } = await (chatGateway ??= createSpaceChatGateway(token));
-        return gateway.request(url.pathname.slice(gatewayPrefix.length) + url.search, init);
+        const response = await gateway.request(url.pathname.slice(gatewayPrefix.length) + url.search, { headers: new Headers(init?.headers) });
+        if (scenario === "real retired Chat admission" && url.pathname === `${gatewayPrefix}/api/chats/${releaseChatId}`) {
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          return new Response(new ReadableStream({ async pull(stream) {
+            detailWaiting.resolve(response.status);
+            await releaseDetail.promise;
+            stream.enqueue(bytes);
+            stream.close();
+          } }), { status: response.status, headers: response.headers });
+        }
+        return new Response(await response.text(), { status: response.status, headers: response.headers });
       }
       if (path.startsWith("/api/v1/studio.spaces.")) {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
@@ -144,7 +170,9 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
         }
         const headers = new Headers(init?.headers);
         headers.set("Host", "app.matrix-os.com");
-        return app.request(`${STUDIO_SPACES_FIXTURE_ORIGIN}${path}`, { ...init, headers });
+        const response = await app.request(`${STUDIO_SPACES_FIXTURE_ORIGIN}${path}`, { ...init, headers });
+        if (path.endsWith(".members") && scenario === "retired membership") await heldMembership.promise;
+        return response;
       }
       return Response.json([]);
     }));
@@ -161,11 +189,16 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
       ],
     } as unknown as ChatState;
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={queries}><WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={chat} /></QueryClientProvider>);
+    function CanonicalHost() {
+      const liveChat = useCanonicalChatState({ navigationScope: "fixture-bound-space", navigationGeneration: "space-session" });
+      return <WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={liveChat} />;
+    }
+    render(<QueryClientProvider client={queries}>{scenario === "real bound transcript" || scenario === "real retired Chat admission" ? <CanonicalHost /> :
+      <WebViewHost computerOwnerId={owner} sessionId="space-session" computerGatewayUrl={getGatewayUrl()} chat={chat} />}</QueryClientProvider>);
     expect(screen.getByTestId("web-studio")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name }));
     expect(useWindowManager.getState().windows).toHaveLength(0);
-    if (scenario === "refused" || scenario === "ordinary document" || scenario === "confirmed empty") {
+    if (scenario === "refused" || scenario === "ordinary document" || scenario === "confirmed empty" || scenario === "retired membership") {
       expect(screen.getByRole("button", { name: `Pin ${name}` })).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: `Open ${name} in tab` }));
       try {
@@ -187,6 +220,14 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
           expect(await page.findByRole("button", { name: "Open Release summary" })).toBeVisible();
           expect(itemsHeading).toHaveFocus();
           expect(calls.filter(({ path }) => path.endsWith(".members"))).toHaveLength(2);
+        } else if (scenario === "retired membership") {
+          await waitFor(() => expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(true));
+          expect(await page.findByText("Loading space items")).toBeVisible();
+          activeMachineId = "replacement-machine";
+          vi.stubEnv("MATRIX_MACHINE_ID", activeMachineId);
+          heldMembership.resolve();
+          expect(await page.findByText("Space items unavailable")).toBeVisible();
+          expect(page.queryByRole("button", { name: "Open Release summary" })).toBeNull();
         } else if (scenario === "ordinary document") {
           expect(await page.findByText("Space items unavailable")).toBeVisible();
           expect(page.queryByText("Nothing live in this space.")).toBeNull();
@@ -230,6 +271,32 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
       return;
     }
     fireEvent.click(await screen.findByRole("button", { name: "Open Release summary" }));
+    if (scenario === "real retired Chat admission") {
+      await expect(detailWaiting.promise).resolves.toBe(200);
+      expect(useWindowManager.getState().getFocusedWindow()?.path).toBe("__space__");
+      activeMachineId = "replacement-machine";
+      vi.stubEnv("MATRIX_MACHINE_ID", activeMachineId);
+      releaseDetail.resolve();
+      const heading = await screen.findByRole("heading", { level: 1, name });
+      const page = within(heading.parentElement!);
+      expect(await page.findByText("Space items unavailable")).toBeVisible();
+      expect(useWindowManager.getState().getFocusedWindow()?.path).toBe("__space__");
+      expect(screen.queryByRole("region", { name: "Chat transcript" })).toBeNull();
+      expect(screen.queryByTestId("ambient-chat")).toBeNull();
+      return;
+    }
+    if (scenario === "real bound transcript") {
+      const transcript = within(await screen.findByRole("region", { name: "Chat transcript" }));
+      expect(transcript.getByRole("heading", { name: "Release summary" })).toBeVisible();
+      expect(screen.queryByTestId("ambient-chat")).toBeNull();
+      expect(useWindowManager.getState().getFocusedWindow()?.path).toBe("__chat__");
+      const expectedRead = { path: `${gatewayPrefix}/api/chats/${releaseChatId}`, target: { status: "present", target: expectedChatTarget }, credentials: "omit" };
+      const detailReads = () => chatReads.filter(({ path }) => path.endsWith(`/api/chats/${releaseChatId}`));
+      expect(detailReads()).toEqual([expectedRead]);
+      fireEvent.click(transcript.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(detailReads()).toEqual([expectedRead, expectedRead]));
+      return;
+    }
     expect(switchConversation).not.toHaveBeenCalled();
     await waitFor(() => expect(openBoundConversation).toHaveBeenCalledExactlyOnceWith(expect.anything(), releaseChatId, { signal: expect.any(AbortSignal) }));
     expect(chatReads).toContainEqual({ path: `${gatewayPrefix}/api/chat-navigation`, target: { status: "present", target: expectedChatTarget }, credentials: "omit" });
@@ -262,6 +329,8 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "admitted O
     expect(switchConversation).not.toHaveBeenCalled();
   } finally {
     admission.resolve(false);
+    heldMembership.resolve();
+    releaseDetail.resolve();
     cleanup();
     unregister();
     if (chatGateway) await (await chatGateway).destroy();
