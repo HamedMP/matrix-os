@@ -45,7 +45,7 @@ const computerId = `computer:${target.runtimeSlot}`;
 const requestSession = desktopRequestSessionKey({ runtimeSlot: target.runtimeSlot, authGeneration });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "classic title", "view round trip", "retired while away", "closed while away"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
+it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "held hosted menu", "classic title", "view round trip", "retired while away", "closed while away"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
   const previous = useConnection.getState();
   const previousStudio = useStudioShell.getState();
   const previousNativeMode = useNativeDesktopMode.getState();
@@ -56,6 +56,8 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
   const unbind = bindDesktopStudioHost();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const pendingCatalog = Promise.withResolvers<void>();
+  const pendingHostProof = Promise.withResolvers<void>();
+  const localLists = vi.fn();
   try {
     const path = "verified-repo";
     await mkdir(join(homePath, path));
@@ -92,7 +94,10 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
     const api = createApiClient({ baseUrl: origin, getRuntimeSlot: () => target.runtimeSlot,
       async fetchFn(url, init) {
         const parsed = new URL(url);
-        if (parsed.pathname === "/api/system/info") return Response.json({ runtime: { ...target, machineId } });
+        if (parsed.pathname === "/api/system/info") {
+          if (scenario === "held hosted menu") await pendingHostProof.promise;
+          return Response.json({ runtime: { ...target, machineId } });
+        }
         if (parsed.pathname === "/api/workspace/projects") return Response.json({ projects: [] });
         if (parsed.pathname === "/api/terminal/workspaces") return Response.json({ workspaces: [] });
         const request = new Headers(init?.headers);
@@ -110,7 +115,17 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
     HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
     HTMLDialogElement.prototype.close ??= function () { this.open = false; };
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    vi.mocked(invoke).mockImplementation(async (channel) => (channel === "local-terminal:watch" ? { status: "ready", terminals: [] } : { value: null }) as never);
+    vi.mocked(invoke).mockImplementation(async (channel, body) => {
+      if (scenario === "held hosted menu") {
+        if (channel === "studio:device-id") return { deviceId: "fixture-local-installation" } as never;
+        if (channel === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
+        if (channel === "studio:list-folders") {
+          localLists(body);
+          return { status: "ok", computerId: "local", path: "", entries: [], truncated: false } as never;
+        }
+      }
+      return (channel === "local-terminal:watch" ? { status: "ready", terminals: [] } : { value: null }) as never;
+    });
     useTabs.setState({ tabs: [], activeTabId: null });
     useDesktopStudioGate.setState({ shell: true });
     useConnection.setState({ status: "signed-in", userId: target.ownerId, handle: "fixture", platformHost: origin,
@@ -131,7 +146,10 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
       const palette = within(await screen.findByRole("dialog", { name: /command palette/i }));
       fireEvent.change(palette.getByRole("combobox"), { target: { value: "Open folder" } });
       fireEvent.click(await palette.findByRole("option", { name: /Open folder/ }));
-    } else if (scenario === "New menu") {
+    } else if (scenario === "New menu" || scenario === "held hosted menu") {
+      if (scenario === "held hosted menu") {
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-list", {}));
+      }
       const trigger = screen.getByRole("button", { name: "New in Main computer", exact: true });
       fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder…" }));
@@ -141,6 +159,13 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
     }
     const browser = within(await screen.findByRole("dialog", { name: "Open folder" }));
     expect(screen.getAllByRole("dialog", { name: "Open folder" })).toHaveLength(1);
+    if (scenario === "held hosted menu") {
+      expect(localLists).not.toHaveBeenCalled();
+      expect(browser.getByRole("button", { name: "Browse folders" })).toBeDisabled();
+      await act(async () => pendingHostProof.resolve());
+      fireEvent.click(await browser.findByRole("button", { name: "Browse Main computer" }));
+      expect(localLists).not.toHaveBeenCalled();
+    }
     fireEvent.click(await browser.findByRole("option", { name: path, exact: true }));
     fireEvent.click(browser.getByRole("button", { name: "Open as project" }));
     await waitFor(() => expect(catalogReads).toBeGreaterThan(0));
@@ -206,6 +231,7 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "c
     expect(invoke).not.toHaveBeenCalledWith(expect.stringMatching(/folder:pick|select-directory/), expect.anything());
   } finally {
     pendingCatalog.resolve();
+    pendingHostProof.resolve();
     cleanup();
     queryClient.clear();
     useUi.getState().setPaletteOpen(false);
