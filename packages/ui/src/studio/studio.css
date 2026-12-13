@@ -22,8 +22,9 @@
 /* Status glyph `3030:9` */
 .st-status { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; }
 .st-status svg { width: 12px; height: 12px; }
+.st-status svg.st-status-dot { width: 14px; height: 14px; }
 .st-status[data-status="working"] { color: var(--studio-status-working); }
-.st-status[data-status="working"] svg { animation: st-spin var(--studio-motion-spinner) linear infinite; }
+.st-status[data-status="working"] svg:not(.st-status-dot) { animation: st-spin var(--studio-motion-spinner) linear infinite; }
 .st-status[data-status="needs-you"] { color: var(--studio-status-needs-you); }
 .st-status[data-status="done"] { color: var(--studio-status-done); }
 .st-status[data-status="failed"] { color: var(--studio-status-failed); }
