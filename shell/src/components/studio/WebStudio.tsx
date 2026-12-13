@@ -5,7 +5,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
-  StudioScopePageContext, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
+  StudioScopePageContext, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow, type StudioScopeItemRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useWebSchedulesComputer } from "@/components/schedules/schedules-studio";
@@ -135,15 +135,19 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
   const openSidebarRow = (row: SidebarRow) => {
-    if (ownerSpaces.sidebar?.selectedId && (row.type === "chat" || row.type === "session") && !ownerSpaces.canOpenRow(row)) return;
-    openRow(row);
+    const spaceId = ownerSpaces.sidebar?.selectedId;
+    if (!spaceId) openRow(row);
+    else if (row.type === "chat" || row.type === "session") openSpaceRow(row, spaceId);
+  };
+  const openSpaceRow = (row: StudioScopeItemRow, spaceId: string) => {
+    if (ownerSpaces.canOpenRow(row, spaceId)) openRow(row);
   };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   const newTerminal = () => open("Terminal", "__terminal__");
 
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
-    <StudioScopePageContext.Provider value={{ spaces: ownerSpaces.sidebar?.spaces ?? [], status: ownerSpaces.status, onOpen: openRow, canOpenRow: ownerSpaces.canOpenRow }}>
+    <StudioScopePageContext.Provider value={{ spaces: ownerSpaces.sidebar?.spaces ?? [], status: ownerSpaces.status, onOpen: openSpaceRow, canOpenRow: ownerSpaces.canOpenRow, retryMembers: ownerSpaces.retryMembers }}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
