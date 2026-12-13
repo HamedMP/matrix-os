@@ -157,7 +157,7 @@ export function WebStudio({ chat, ownerSpaceSession, onOpenCommandPalette, onVie
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <StudioScopePageContext.Provider value={{ spaces: ownerSpaces.sidebar?.spaces ?? [], status: ownerSpaces.status, onOpen: openSpaceRow, canOpenRow: ownerSpaces.canOpenRow, retryMembers: ownerSpaces.retryMembers }}>
     <WebProjectCheckoutContext.Provider value={projectPicker.occurrences}>
-    <WebHostedProjectComputersContext.Provider value={projectPicker.host.computers}>
+    <WebHostedProjectComputersContext.Provider value={projectPicker.computers}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
