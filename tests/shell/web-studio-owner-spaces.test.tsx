@@ -51,6 +51,7 @@ const computer = { kind: "runtime", runtimeSlot: "review" };
 const releaseChatId = "chat_release";
 const unrelatedChatId = "chat_unrelated";
 const machineId = "machine-review";
+const computerLabel = "Preview Computer";
 const gatewayPrefix = "/vm/space-test/~runtime/review";
 const expectedChatTarget = { ownerId: owner, machineId, runtimeSlot: "review" };
 
@@ -141,6 +142,11 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
         handle: "space-test", runtimeSlot: "review", machineId: scenario === "ordinary document" ? null : activeMachineId,
       } });
       const url = new URL(path, window.location.origin);
+      if (url.pathname === "/api/auth/computers") return Response.json({
+        items: [{ handle: "space-test", runtimeSlot: "review", kind: "preview", label: computerLabel,
+          gatewayPath: "/vm/space-test?runtime=review", availability: "available", capabilities: [] }],
+        hasMore: false, limit: 20, selectedSlot: "review",
+      });
       if (url.pathname === `${gatewayPrefix}/api/chats/events`) return new Response(null, { status: 503 });
       if (url.pathname === `${gatewayPrefix}/api/chat-navigation` || url.pathname.startsWith(`${gatewayPrefix}/api/chats/`)) {
         if (url.pathname.endsWith("/api/chat-navigation") && !new Headers(init?.headers).has(CHAT_EXPECTED_TARGET_HEADER)) {
@@ -280,7 +286,7 @@ it.each(["ready", "refused", "ordinary document", "confirmed empty", "retired me
     expect(useWindowManager.getState().windows[0]?.studioBuiltinRef).toEqual({ kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${id}`) } });
     expect(await screen.findByRole("heading", { level: 1, name })).toBeVisible();
     const tab = screen.getByRole("tab", { name: new RegExp(name) });
-    const blockedTab = screen.getByTitle(`${name} · Main`);
+    const blockedTab = await screen.findByTitle(`${name} · ${computerLabel}`);
     expect(tab.closest(".ph-no-capture")).toBe(blockedTab);
     expect(screen.getByRole("button", { name: `Close ${name}` }).closest(".ph-no-capture")).toBe(blockedTab);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "does not match" } });
