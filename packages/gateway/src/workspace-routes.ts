@@ -1,6 +1,7 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
 import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
 import { registerProjectFolderOpenRoute } from "./project-folder-open-routes.js";
+import { registerHostedStudioProjectCheckoutRoute } from "./studio-hosted-project-checkout.js";
 import { processRuntimeIdentity } from "./chat/expected-target.js";
 import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
@@ -389,6 +390,12 @@ export function createWorkspaceRoutes(options: {
   registerProjectFolderOpenRoute(app, {
     runtimeOwnerId: options.folderRuntimeOwnerId,
     openFolder: projectManager.ensureFolderProject,
+    getOwnerScope, principalError,
+  });
+  registerHostedStudioProjectCheckoutRoute(app, {
+    runtimeOwnerId: options.folderRuntimeOwnerId,
+    homePath: options.homePath,
+    manager: projectManager,
     getOwnerScope, principalError,
   });
   registerProjectMetadataRoutes(app, {
