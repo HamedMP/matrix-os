@@ -73,7 +73,7 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
     const ownerKey = owner;
     const current = () => !lifetime.signal.aborted && binding.current();
     const { platformHost, runtimeSlot } = useConnection.getState();
-    const stop = wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot, herdr: { owner, current } });
+    let stopStream: (() => void) | null = null;
     let pending = false;
     async function refresh() {
       if (pending || !current()) return;
@@ -85,8 +85,15 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
         const catalog = parseCatalog(response, ownerKey);
         last.current = catalog;
         setInventory(catalog);
+        stopStream ??= wireTerminalAgentEvents({ baseUrl: platformHost, runtimeSlot, herdr: { owner: ownerKey, current } });
       } catch (error: unknown) {
-        if (current()) console.warn("[studio-herdr] Owner inventory unavailable", error instanceof Error ? error.name : "UnknownError");
+        if (current()) {
+          last.current = null;
+          setInventory(null);
+          stopStream?.();
+          stopStream = null;
+          console.warn("[studio-herdr] Owner inventory unavailable", error instanceof Error ? error.name : "UnknownError");
+        }
       } finally { pending = false; }
     }
     void refresh();
@@ -94,7 +101,7 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
     window.addEventListener("focus", refresh);
     return () => {
       lifetime.abort();
-      stop();
+      stopStream?.();
       last.current = null;
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
@@ -139,7 +146,7 @@ export function useDesktopHostedHerdr(owner: string | null, computerId: string) 
         const ref = inventory?.members.get(name);
         if (!owner || !computer.success || !row || !ref) return;
         openExactStudioTerminal({
-          title: row.title, computerId: computer.data, ref: { workspaceId: ref.workspace.id, tabId: ref.tab.id },
+          title: "Herdr terminal", computerId: computer.data, ref: { workspaceId: ref.workspace.id, tabId: ref.tab.id },
           birth: { source: "hosted-herdr", authority: owner, incarnation: row.incarnation }, verify,
         });
       },

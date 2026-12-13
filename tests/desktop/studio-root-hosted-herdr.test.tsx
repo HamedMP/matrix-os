@@ -10,7 +10,9 @@ import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@ma
 import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
 import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
 import { registerStudioBuiltins } from "@matrix-os/ui/studio";
-import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
+import DesktopViewHost from "@desktop/renderer/src/features/studio/DesktopViewHost";
+import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
+import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import type { ActiveAttachment, AttachManager } from "@desktop/renderer/src/features/terminal/attach-manager";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
@@ -72,7 +74,8 @@ const generation = 9;
 const requestSession = desktopRequestSessionKey({ runtimeSlot, authGeneration: generation });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it("opens the exact original adopted Codex pane and refuses it after birth replacement", async () => {
+it.each(["failed inventory", "classic chrome"] as const)(
+  "keeps the original adopted Codex pane guarded through %s", async (scenario) => {
   await hostedHerdrFixture(async ({ root, create, calls, input, changeBirth }) => {
     const socketPath = join(root, "matrix", "terminal-runtime.sock");
     const server = new TerminalRuntimeSocketServer({
@@ -91,6 +94,7 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
     const sockets: MountedSocket[] = [];
     const peers = new Map<number, WSEvents>();
     let holdAdoptedSnapshot = true;
+    let failInventory = false;
     const upgradeWebSocket = ((createEvents: (c: Context) => WSEvents) => (c: Context) => {
       peers.set(Number(c.req.header("x-test-socket")), createEvents(c));
       return c.text("upgrade");
@@ -158,6 +162,8 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
 
     const previousConnection = useConnection.getState();
     const previousSessions = useShellSessions.getState();
+    const previousStudio = useStudioShell.getState();
+    const previousMode = useNativeDesktopMode.getState();
     const unbind = bindDesktopStudioHost();
     try {
       const headers = { "content-type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: expectedTarget };
@@ -179,6 +185,7 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
           reads.push({ url: parsed, binding });
           if (parsed.pathname === "/api/system/info") return Promise.resolve(Response.json({ runtime: { machineId: target.machineId, runtimeSlot } }));
           if (parsed.pathname.startsWith("/api/terminal/")) {
+            if (parsed.searchParams.has("scopes") && failInventory) return Promise.resolve(Response.json({}, { status: 503 }));
             if (parsed.searchParams.has("scopes") && binding !== requestSession) return Promise.resolve(Response.json({}, { status: 401 }));
             return Promise.resolve(app.request(parsed.pathname + parsed.search, init));
           }
@@ -192,10 +199,12 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
       useShellSessions.setState({ sessions: [], loading: false, creating: false, error: null });
       useTabs.setState({ tabs: [], activeTabId: null });
       useDesktopStudioGate.setState({ shell: true });
+      useStudioShell.setState({ hydrated: true, active: true });
+      useNativeDesktopMode.setState({ hydrated: true, mode: "desktop" });
       useConnection.setState({ status: "signed-in", userId: authority.ownerId, handle: "fixture", platformHost: origin,
         authGeneration: generation, runtimeSlot, api });
       registerStudioBuiltins();
-      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      render(<DesktopViewHost overlayOpen={false} />);
 
       await waitFor(() => expect(reads.find(({ url }) => url.pathname === "/api/terminal/workspaces"
         && url.searchParams.get("scopes") === "herdr")).toMatchObject({ binding: requestSession }));
@@ -241,12 +250,49 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
       expect(sockets.filter(({ url }) => url.pathname === "/ws/terminal/tab").map(({ url }) => url.searchParams.get("expectedIncarnation")))
         .toEqual([incarnation, incarnation]);
 
+      const adoptedTabId = useTabs.getState().activeTabId;
+      const losingSocket = sockets.filter(({ url }) => url.pathname === "/ws/terminal/tab").at(-1)!;
+      if (scenario === "failed inventory") {
+        const inputButton = screen.getByRole("button", { name: "Send terminal input" });
+        failInventory = true;
+        const before = reads.filter(({ url }) => url.searchParams.get("scopes") === "herdr").length;
+        fireEvent.focus(window);
+        await waitFor(() => expect(reads.filter(({ url }) => url.searchParams.get("scopes") === "herdr").length).toBeGreaterThan(before));
+        await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull());
+        expect(losingSocket.readyState).toBe(3);
+        expect(screen.queryByText("original pane replay")).toBeNull();
+        fireEvent.click(inputButton);
+        expect(input).toEqual(["pwd\n"]);
+        expect(screen.getByRole("tab", { name: /^Herdr terminal/ })).toBeVisible();
+
+        failInventory = false;
+        fireEvent.focus(window);
+        await screen.findByRole("treeitem", { name: /^Review changes/ });
+        expect(await screen.findByText("original pane replay")).toBeVisible();
+        const newStream = sockets.filter(({ url }) => url.pathname === "/ws/terminal/events").at(-1)!;
+        expect(newStream).not.toBe(eventSocket);
+        expect(eventSocket.readyState).toBe(3);
+      } else {
+        fireEvent.click(screen.getByRole("radio", { name: "Desktop" }));
+        await waitFor(() => expect(screen.queryByTestId("studio-root")).toBeNull());
+        expect(screen.getByText("Open Studio to view this terminal.")).toBeVisible();
+        expect(document.querySelector('[title*="Review changes"]')).toBeNull();
+        expect(screen.queryByRole("button", { name: /Review changes/ })).toBeNull();
+        expect(useTabs.getState().tabs.find(({ id }) => id === adoptedTabId)?.title).toBe("Herdr terminal");
+        fireEvent.keyDown(window, { ctrlKey: true, metaKey: true, code: "Digit3" });
+        await screen.findByRole("treeitem", { name: /^Review changes/ });
+        expect(await screen.findByText("original pane replay")).toBeVisible();
+      }
+      expect(screen.queryByRole("button", { name: /^Split (right|down) pane/ })).toBeNull();
+
       changeBirth();
       await hub.tick();
       await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^Review changes/ })).toBeNull());
       expect(screen.queryByText("original pane replay")).toBeNull();
       expect(calls.filter(({ method }) => method === "terminal.attach" || method === "terminal.run"))
-        .toEqual([{ method: "terminal.attach", terminal: pane.address }, { method: "terminal.attach", terminal: pane.address }]);
+        .toEqual(Array.from({ length: 3 }, () => ({ method: "terminal.attach", terminal: pane.address })));
+      expect(screen.getByRole("tab", { name: /^Herdr terminal/ })).toBeVisible();
+      expect(screen.queryByText("Review changes")).toBeNull();
     } finally {
       cleanup();
       sockets.forEach((socket) => socket.close());
@@ -257,6 +303,9 @@ it("opens the exact original adopted Codex pane and refuses it after birth repla
       useShellSessions.setState(previousSessions);
       useTabs.setState({ tabs: [], activeTabId: null });
       useDesktopStudioGate.setState({ shell: null });
+      useStudioShell.getState().flush();
+      useStudioShell.setState(previousStudio);
+      useNativeDesktopMode.setState(previousMode);
       vi.unstubAllGlobals();
     }
   });
