@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { StudioComputerPage } from "../../packages/ui/src/studio/shell/StudioComputerPage";
+import { StudioSpacePage } from "../../packages/ui/src/studio/shell/StudioSpacePage";
+import { buildComputerPageModel, buildSpacePageModel } from "../../packages/ui/src/studio/model/scope-pages";
 import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -10,6 +13,8 @@ import {
 } from "../../packages/ui/src/studio/model/sidebar-v1";
 import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar";
 import { StudioLibrary } from "../../packages/ui/src/studio/shell/StudioLibrary";
+import { dispatchLibraryCommand } from "../../packages/ui/src/studio/shell/LibraryContext";
+import { act } from "@testing-library/react";
 import { TabBar } from "../../packages/ui/src/studio/shell/TabBar";
 
 afterEach(cleanup);
@@ -21,7 +26,7 @@ const computer = {
   projects: ["Studio", "Docs", "Mobile", "Website"].map((name) => ({ id: name.toLowerCase(), name })),
   terminals: [{ id: "dev", title: "Dev server", status: "working" }],
 } as const;
-function Host({ retry = vi.fn(), open = vi.fn(), rename = vi.fn(), canOpen = true }) {
+function Host({ children = null as React.ReactNode, retry = vi.fn(), open = vi.fn(), rename = vi.fn(), canOpen = true }) {
   const [selection, select] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
   const [search, setSearch] = useState("");
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, selection);
@@ -56,6 +61,7 @@ function Host({ retry = vi.fn(), open = vi.fn(), rename = vi.fn(), canOpen = tru
         v1={scope}
       />
       <TabBar tabs={[]} activeId={null} onActivate={vi.fn()} onClose={vi.fn()} />
+      {children}
     </StudioLibrary>
   );
 }
@@ -90,12 +96,9 @@ it("opens a project without a folder as a real preview and lets the user correct
   const projects = within(screen.getByRole("region", { name: "Projects" }));
   fireEvent.click(projects.getByText("Studio"));
   fireEvent.click(projects.getByText("Docs"));
-  expect(
-    screen
-      .getAllByRole("tab")
-      .filter((tab) => tab.closest('[aria-label="Open tabs"]'))
-      .map((el) => el.textContent),
-  ).toEqual(["Docs"]);
+  const tabs = within(screen.getByRole("tablist", { name: "Open tabs" }));
+  expect(tabs.getAllByRole("tab")).toHaveLength(1);
+  expect(tabs.getByRole("tab", { name: "Docs" })).toBeTruthy();
   const heading = within(screen.getByRole("heading", { name: "Docs" }));
   fireEvent.click(heading.getByText("Docs"));
   const input = screen.getByRole("textbox", { name: "Project name" });
@@ -113,4 +116,49 @@ it("opens a project without a folder as a real preview and lets the user correct
   expect(screen.getByRole("tab", { name: "Docs", selected: true })).toBeTruthy();
   fireEvent.keyDown(window, { metaKey: true, code: "KeyW" });
   expect(screen.queryByRole("tab", { name: "Docs" })).toBeNull();
+});
+
+it("keeps project work inside its place, and closes the preview before the underlying native tab", () => {
+  render(<Host canOpen={false} />);
+  fireEvent.click(within(screen.getByRole("region", { name: "Projects" })).getByText("Docs"));
+  const heading = screen.getByRole("heading", { name: "Docs" });
+  expect(heading.querySelector("button")?.title).toBe("Rename project");
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  expect(screen.queryByRole("heading", { name: "Location" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Docs", selected: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(screen.getByRole("heading", { name: "Location" })).toBeTruthy();
+  act(() => {
+    expect(dispatchLibraryCommand("tabs.close", null)).toBe(true);
+  });
+  expect(screen.queryByRole("tab", { name: "Docs" })).toBeNull();
+});
+
+it("opens a project from the computer Projects tab even without a checkout", () => {
+  const model = buildComputerPageModel(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, "local");
+  const open = vi.fn();
+  render(
+    <Host open={open}>
+      <StudioComputerPage model={model} onOpen={vi.fn()} />
+    </Host>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Projects" }));
+  expect(screen.queryByText("Ports")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open project Docs" }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: "project", id: "docs", computerId: "local" }));
+});
+it("switches between a Space's sessions and settings without opening a new place", () => {
+  const source = { ...computer, terminals: [{ ...computer.terminals[0], projectId: "docs" }] };
+  const model = buildSpacePageModel(DEFAULT_SIDEBAR_CONFIG, { computers: [source], now: 0 }, "proj:docs");
+  render(
+    <Host>
+      <StudioSpacePage model={model} onOpen={vi.fn()} />
+    </Host>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(screen.getByText("Pinned")).toBeTruthy();
+  expect(screen.queryByText("Dev server")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  expect(screen.queryByText("Pinned")).toBeNull();
+  expect(screen.getByText("Dev server")).toBeTruthy();
 });

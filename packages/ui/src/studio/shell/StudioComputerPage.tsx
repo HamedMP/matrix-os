@@ -1,4 +1,7 @@
-import { KeyRound, Plug, Plus, Terminal } from "lucide-react";
+import {useState} from "react";
+import {useLibrary} from "./LibraryContext.js";
+import {PlaceNavigation, PlaceStat as Stat} from "./LibraryPlace.js";
+import { KeyRound, Plug, MessageSquare, SquareTerminal, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import { ComputerIdentityMarkButton } from "../computers/ComputerIdentityMarkButton.js";
 import { STUDIO_COMPUTER_ICONS, type StudioComputerIconKind } from "../icon-map.js";
@@ -42,17 +45,10 @@ function connectionWord(connection: MachineConnection, lastSeen: string | undefi
   }
 }
 
-function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  return (
-    <div className="st-scope-stat">
-      <span className="st-scope-stat-label">{label}</span>
-      <span className="st-scope-stat-value">{value}</span>
-      {detail ? <span className="st-scope-stat-detail">{detail}</span> : null}
-    </div>
-  );
-}
-
 export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFolder, onNewTerminal, ...actions }: StudioComputerPageProps) {
+  const lib = useLibrary();
+  const [section, setSection] = useState("Overview");
+  const overview = !lib || section === "Overview";
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -72,36 +68,44 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFo
       : <> · space {space.label}</>;
   };
   return (
-    <div className="st-scope-page" data-dim={model.offline ? "true" : undefined}>
+    <div className="st-scope-page" data-place={lib ? "" : undefined} data-dim={model.offline ? "true" : undefined}>
       <ScopeCrumbs trail={["Home", "Computers", model.label]} />
       <ScopeHeader
         lead={<ComputerIdentityMarkButton computerId={model.id} name={model.label} />}
         title={model.label}
         subline={[status, KIND_LABEL[model.kind], model.meta, model.stale ? "data is stale" : ""].filter(Boolean).join(" · ")}
-        actions={onNewTerminal && !model.offline ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : undefined}
+        actions={onNewTerminal && !model.offline ? <>
+          {lib?.selection.kind === "computer" && lib.selection.id === model.id &&
+            <Button tone="studio" variant="outline" size="sm" onClick={lib.onNewChat}><MessageSquare aria-hidden />New chat</Button>}
+          <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><SquareTerminal aria-hidden strokeWidth={1.75} />New terminal</Button></> : undefined}
       />
-      <section className="st-scope-stats" aria-label="Health">
+      {lib && <PlaceNavigation name={model.label} selected={section} onChange={setSection} sections={["Overview","Work","Projects","Spaces"]}/>}
+      {overview && <section className="st-scope-stats" aria-label="Health">
         <Stat label="Connection" value={status.split(" · ")[0]!} {...(model.lastSeen ? { detail: `seen ${model.lastSeen} ago` } : {})} />
         <Stat label="Terminals" value={String(model.facts.terminals)} detail={model.facts.working > 0 ? `${model.facts.working} working` : undefined} />
         <Stat label="Agents" value={String(model.facts.agents)} />
         <Stat label="Needs you" value={String(model.facts.needsYou)} />
-      </section>
-      <div className="st-scope-grid">
+      </section>}
+      <div className={overview ? "st-scope-grid" : "st-scope-main"}>
         <div className="st-scope-main">
-          <ScopeCard title={`On ${model.label}`} count={model.rows.filter((row) => row.type === "session" || row.type === "chat").length}>
+          {(overview || section === "Work") && <ScopeCard title={`On ${model.label}`} count={model.rows.filter((row) => row.type === "session" || row.type === "chat").length}>
             {model.rows.length === 0 ? (
               <EmptyState icon={Terminal} title={`Nothing running on ${model.label}`} description="Terminals and agents on this computer show here." />
             ) : (
               <ScopePageRows label={`On ${model.label}`} rows={model.rows} attention={model.attention} extra={spaceLink} {...actions} />
             )}
-          </ScopeCard>
-          <ScopeCard title="Projects checked out here" count={model.projects.length}>
+          </ScopeCard>}
+          {(overview || section === "Projects") && <ScopeCard title="Projects checked out here" count={model.projects.length}>
             {model.projects.length === 0 ? <p className="st-scope-quiet">No projects on {model.label} yet.</p> : (
               <ul className="st-scope-facts ph-no-capture">
                 {model.projects.map((project) => {
                   const folder = project.folder;
                   const detail = [folder === null ? "" : sidebarFolderLabel(folder), project.branch, ...project.checkouts.map((checkout) => `worktree ${checkout}`)].filter(Boolean).join(" · ");
-                  const open = folder !== null && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder({ computerId: model.id, path: folder })}>Open project</Button> : null;
+                  const target = lib?.scopes.Projects.find(({scope}) =>
+                    scope.kind === "project" && scope.computerId === model.id && scope.id === project.id);
+                  const openPlace = target && lib ? () => lib.choose(target)
+                    : folder !== null && onOpenFolder ? () => onOpenFolder({ computerId: model.id, path: folder }) : undefined;
+                  const open = openPlace ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={openPlace}>Open project</Button> : null;
                   const share = folder && onShareFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Share project ${project.name}`} onClick={() => onShareFolder({ computerId: model.id, path: folder })}>Share…</Button> : null;
                   return (
                     <ScopeFact key={project.id} icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name} detail={detail}
@@ -110,8 +114,8 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFo
                 })}
               </ul>
             )}
-          </ScopeCard>
-          <ScopeCard title="Spaces with items here" count={model.spaces.length}>
+          </ScopeCard>}
+          {(overview || section === "Spaces") && <ScopeCard title="Spaces with items here" count={model.spaces.length}>
             {model.spaces.length === 0 ? <p className="st-scope-quiet">No space holds anything on {model.label}.</p> : (
               <ul className="st-scope-facts ph-no-capture">
                 {model.spaces.map((space) => {
@@ -131,9 +135,9 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFo
                 })}
               </ul>
             )}
-          </ScopeCard>
+          </ScopeCard>}
         </div>
-        <aside className="st-scope-aside">
+        {overview && <aside className="st-scope-aside">
           <ScopeCard title="Ports">
             <ul className="st-scope-facts">
               <ScopeFact icon={<Plug strokeWidth={1.75} />} label={model.ports === null ? "Not reported yet" : model.ports === 0 ? "No open ports" : plural(model.ports, "open port")}
@@ -145,7 +149,7 @@ export function StudioComputerPage({ model, onOpenSpace, onOpenFolder, onShareFo
               <ScopeFact icon={<AccessIcon strokeWidth={1.75} />} label={access.label} detail={access.detail} />
             </ul>
           </ScopeCard>
-        </aside>
+        </aside>}
       </div>
     </div>
   );

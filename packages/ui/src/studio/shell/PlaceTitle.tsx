@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import { Input } from "../../Input.js";
 
 export type RenamePlace = (next: string) => Promise<unknown>;
@@ -96,6 +97,7 @@ export function PlaceTitle({ title, kind, rename, className }: Props) {
           onClick={() => setDraft(title)}
         >
           {title}
+          <Pencil aria-hidden />
         </button>
       ) : (
         title

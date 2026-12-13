@@ -1,7 +1,10 @@
 import { StudioFolderBrowserDialog } from "../folder-browser/StudioFolderBrowserDialog.js";
 import { useLayoutEffect, useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Status } from "../primitives/Status.js";
-import { Pin, Plus, Share2, X, type LucideIcon } from "lucide-react";
+import { PlaceMark } from "./LibraryPlace.js";
+import { formatShortcut } from "../primitives/primitive-model.js";
+import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
+import { GitBranch, Pin, Plus, Share2, X, type LucideIcon } from "lucide-react";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -63,6 +66,16 @@ const BADGE_LABEL: Record<Exclude<TabBadge, "none">, string> = {
 export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, number, vertical, computer, tabStop = active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const lib = useLibrary();
   const pinned = lib?.pinned.includes(id);
+  const place = !vertical ? lib?.owner(id) : undefined;
+  const sessionKey = vertical ? lib?.sessionKey?.(id) : undefined;
+  const session = lib && sessionKey ? [...lib.model.rows,...lib.model.terminalRows].find(row=>row.key===sessionKey || (row.type==="session" && row.terminalKey===sessionKey)) : undefined;
+  const git = session?.type==="session" ? session.session.git : session?.type==="chat" ? session.chat.git : undefined;
+  const branch = git?.branch;
+  const Machine = STUDIO_COMPUTER_ICONS[computer.kind];
+  const axis = vertical ? "left" : "top";
+  const keys = lib?.keys[axis];
+  const shortcut = keys && number !== undefined && number < 9 ? formatShortcut(keys+"+"+(number+1)) : undefined;
+  const hint = lib?.hint === axis && shortcut;
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (active) root.current?.scrollIntoView?.({block:"nearest",inline:"nearest"}); }, [active,number]);
   const Icon = icon ?? KIND_ICON[kind];
@@ -102,19 +115,21 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
         tabIndex={tabStop ? 0 : -1}
         className="st-tab-main"
         aria-description={scope || undefined}
+        title={lib ? [title, branch, shortcut].filter(Boolean).join(" · ") : undefined}
         onClick={onActivate}
         onKeyDown={onKeyDown}
       >
-        {number !== undefined && number<9 && lib?.hint===(vertical?"left":"top") ? <kbd aria-hidden>{number+1}</kbd>
-          : pinned ? <Pin aria-hidden/> : kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
-        <span className="st-tab-label">{title}</span>
-        {vertical ? <small aria-hidden className="st-session-machine" title={computer.name}>{computer.name}</small> : null}
+        {pinned ? <Pin aria-hidden/> : place ? <PlaceMark row={place}/> : (kind === "terminal" || (kind==="chat" && agent)) && !icon
+          ? <HerdrAgentMark agent={agent} size={vertical ? 17 : 14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
+        <span className="st-tab-label">{title}{branch && <small aria-hidden className="st-session-branch"><GitBranch/>{branch}</small>}</span>
+        {vertical && <small aria-hidden className="st-session-machine" title={computer.name}><Machine/>{computer.name}</small>}
+        {hint && <kbd className="st-library-number" aria-hidden>{number!+1}</kbd>}
         {badge === "working" || badge === "needs-you" || badge === "done"
           // Figma Status 3030:9: Working spins, the others are dots; every state names itself on hover.
           ? <span className="st-tab-badge" data-badge={badge}><Status status={badge} dot /></span>
           : <span className="st-tab-badge" data-badge={badge} role={badgeLabel ? "img" : undefined} aria-label={badgeLabel} title={badgeLabel} aria-hidden={!badgeLabel || undefined} />}
       </button>
-      <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
+      <button type="button" className="st-tab-close" title={keys ? "Close "+title+(active ? " · "+formatShortcut(keys+"+W") : "") : undefined} aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />
       </button>
     </div>
@@ -122,9 +137,8 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
   if (!lib || number===undefined) return content;
   const group=vertical?lib.left:lib.top;
   const canMove=(to:number)=>group[to] && lib.pinned.includes(group[to]!.id)===pinned;
-  const place=lib.owner(id);
-  const sessionKey=vertical?lib.sessionKey?.(id):undefined;
-  const session=sessionKey && [...lib.model.rows,...lib.model.terminalRows].find(row=>row.key===sessionKey || (row.type==="session" && row.terminalKey===sessionKey));
+
+
   const sections:MenuSection[]=[{id:"tab",items:[
     ...(lib.preview===id ? [{id:"keep",label:"Keep open",onSelect:lib.keep}] : []),
     {id:"pin",label:pinned?"Unpin":"Pin",icon:Pin,onSelect:()=>lib.pin(id)},
@@ -175,7 +189,7 @@ export function TabBar(props: TabBarProps) {
     }
   };
   return (
-    <><div className="st-tabbar" data-studio-nav="" data-session-strip={vertical || undefined}>
+    <><div className="st-tabbar" data-library={lib ? "" : undefined} data-studio-nav="" data-session-strip={vertical || undefined}>
       {leading}
       {lib?.collapsed && !vertical && lib.left.length>0 && <Menu label="Session tabs" sections={[{id:"sessions",items:lib.left.map((item)=>({
         id:item.id,label:item.title,checked:item.id===lib.activeId,onSelect:()=>lib.onActivate(item.id),

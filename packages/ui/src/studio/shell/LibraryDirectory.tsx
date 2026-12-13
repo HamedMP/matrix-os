@@ -1,3 +1,5 @@
+import { PlaceMark, PlaceNavigation, PlaceStat } from "./LibraryPlace.js";
+import { ScopeCard } from "./ScopePageChrome.js";
 import { PlaceTitle } from "./PlaceTitle.js";
 import { Button } from "../../Button.js";
 import { useLayoutEffect, useState } from "react";
@@ -123,13 +125,14 @@ export function LibraryDirectory() {
   return <Page key={lib.page} lib={lib} />;
 }
 function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1ScopeRow }) {
+  const [section, setSection] = useState("Overview");
   const scope = row.scope;
   if (scope.kind !== "project") return null;
   const machine = lib.scopes.Computers.find((c) => c.scope.id === scope.computerId);
   const sessions = results(lib, true);
   return (
-    <section className="st-library-page st-library-project ph-no-capture" aria-label="Project overview">
-      <header>
+    <section className="st-scope-page st-library-project ph-no-capture" data-place="" aria-label="Project overview">
+      <header className="st-scope-header">
         <span className="st-project-page-icon" aria-hidden>
           {Array.from(row.label)[0]?.toLowerCase()}
         </span>
@@ -145,18 +148,40 @@ function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1
           New terminal
         </Button>
       </header>
-      <div className="st-library-results">
-        <h3>Sessions · {sessions.length}</h3>
-        {!sessions.length && <p>No sessions in this project yet.</p>}
-        {sessions.map((e) => (
-          <button key={e.id} type="button" className="st-row" onClick={e.run}>
-            {e.kind === "Chats" ? <MessageSquare aria-hidden /> : <SquareTerminal aria-hidden />}
-            <span className="st-library-title">{e.title}</span>
-            <small>{e.status}</small>
-          </button>
-        ))}
-        <h3>Location</h3>
-        <p>{machine?.label} · No folder reported</p>
+      <PlaceNavigation name={row.label} sections={["Overview", "Work"]} selected={section} onChange={setSection} />
+      {section === "Overview" && (
+        <div className="st-scope-stats">
+          {["Agents", "Terminals", "Chats"].map((kind) => (
+            <PlaceStat key={kind} value={sessions.filter((s) => s.kind === kind).length} label={kind} />
+          ))}
+          <PlaceStat
+            label="Needs attention"
+            value={sessions.filter((s) => s.status === "Needs you" || s.status === "Failed").length}
+          />
+        </div>
+      )}
+      <div className={section === "Overview" ? "st-scope-grid" : "st-scope-main"}>
+        <ScopeCard title={section === "Overview" ? "Recent work" : "Sessions"} count={sessions.length}>
+          {!sessions.length && <p className="st-scope-quiet">No sessions in this project yet.</p>}
+          {sessions.map((e) => (
+            <button key={e.id} type="button" className="st-row" onClick={e.run}>
+              {e.kind === "Chats" ? <MessageSquare aria-hidden /> : <SquareTerminal aria-hidden />}
+              <span className="st-library-title">{e.title}</span>
+              <small>{e.status}</small>
+            </button>
+          ))}
+        </ScopeCard>
+        {section === "Overview" && (
+          <ScopeCard title="Location">
+            {machine && (
+              <button className="st-row" type="button" onClick={() => lib.choose(machine)}>
+                <PlaceMark row={machine} />
+                {machine.label}
+              </button>
+            )}
+            <p className="st-scope-quiet">No folder reported</p>
+          </ScopeCard>
+        )}
       </div>
     </section>
   );
@@ -291,7 +316,9 @@ function Page({ lib }: { lib: LibraryState }) {
                   disabled={e.row?.type === "session" && e.row.inert}
                   onClick={e.run}
                 >
-                  {e.row?.type === "session" && e.row.session.agent ? (
+                  {e.scope ? (
+                    <PlaceMark row={e.scope} />
+                  ) : e.row?.type === "session" && e.row.session.agent ? (
                     <HerdrAgentMark agent={e.row.session.agent} size={16} />
                   ) : (
                     <Icon />

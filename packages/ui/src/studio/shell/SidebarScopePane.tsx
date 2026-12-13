@@ -1,3 +1,4 @@
+import {PlaceMark} from "./LibraryPlace.js";
 import { useLibrary } from "./LibraryContext.js";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Layers, ArrowUpRight, Bookmark, ChevronDown, Folder, Palette, Plus, Terminal } from "lucide-react";
@@ -187,7 +188,7 @@ export function SidebarScopePane({ query = "", clearQuery, model, selection, onS
               if (query) clearQuery?.();
               library.choose(row);
             }}>
-            {library && scope.kind==="all"? <Layers aria-hidden/>: library && scope.kind==="project"?<span className="st-library-monogram" aria-hidden>{Array.from(row.label)[0]}</span>: library && scope.kind==="space"?<Layers className="st-library-space st-space-square" data-color={row.color} aria-hidden/>:custom ? <ComputerMark identity={custom} />
+            {library && scope.kind==="all"? <Layers aria-hidden/>: library && !custom ? <PlaceMark row={row}/> : custom ? <ComputerMark identity={custom} />
               : Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
             <span className="st-v1-scope-name">{library && scope.kind==="all"?"All computers":row.label}</span>

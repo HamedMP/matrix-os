@@ -43,6 +43,7 @@ export function useLibraryKeys(lib: LibraryState, setHint: Dispatch<SetStateActi
     else if (id === "tabs.close") {
       // Let the host close an in-flight focus change or a split terminal pane.
       if (
+        !lib.project &&
         !lib.page &&
         !lib.folder?.controller.request &&
         (activeId !== lib.activeId || (!lib.top.length && lib.keys.top === "Meta"))

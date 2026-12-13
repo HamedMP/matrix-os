@@ -1,5 +1,7 @@
+import {useLibrary} from "./LibraryContext.js";
+import {PlaceNavigation} from "./LibraryPlace.js";
 import type { ReactNode } from "react";
-import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
+import { Bookmark, GitBranch, Layers, MessageSquare, Monitor, Plus, SquareTerminal, SquarePlus, Terminal } from "lucide-react";
 import { useRef, useState, type MouseEvent } from "react";
 import { Button } from "../../Button.js";
 import { scopePlural as plural, type SpacePageModel, type SpaceIntakeRule } from "../model/scope-pages.js";
@@ -61,6 +63,9 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
 }
 
 export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerdrSpace, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+  const lib = useLibrary();
+  const [section, setSection] = useState("Overview");
+  const overview = !lib || section === "Overview";
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
@@ -82,11 +87,12 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
     if (!action) return;
     trigger.current = event.currentTarget;
     escape.current = false;
+    if (section === "Settings") setSection("Work");
     setEditor({ kind, action });
   };
   const hasActions = createActions?.space || createActions?.folder || onNewTerminal || saveHerdrSpace;
   return (
-    <div className="st-scope-page">
+    <div className="st-scope-page" data-place={lib ? "" : undefined}>
       <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
       <ScopeHeader
         lead={<span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
@@ -97,11 +103,13 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
           {saveHerdrSpace}
           {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event)}>New space</Button> : null}
           {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("folder", event)}>New folder</Button> : null}
-          {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
+          {lib?.selection.kind==="space" && lib.selection.id===model.id && <Button tone="studio" variant="outline" size="sm" onClick={lib.onNewChat}><MessageSquare aria-hidden/>New chat</Button>}
+          {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><SquareTerminal aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
         </> : undefined}
       />
-      <div className="st-scope-grid">
-        <div className="st-scope-main">
+      {lib && <PlaceNavigation name={model.label} selected={section} onChange={setSection} sections={["Overview","Work","Settings"]}/>}
+      <div className={overview ? "st-scope-grid" : "st-scope-main"}>
+        {(overview || section === "Work") && <div className="st-scope-main">
           <ScopeCard title="Items" count={model.facts.items} aside="Then by: status">
             {activeEditor ? (
               <div onKeyDownCapture={(event) => { if (event.key === "Escape") escape.current = true; }}>
@@ -119,8 +127,8 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
               <ScopePageRows label={`Items in ${model.label}`} rows={model.rows} attention={model.attention} {...actions} />
             )}
           </ScopeCard>
-        </div>
-        <aside className="st-scope-aside">
+        </div>}
+        {(overview || section === "Settings") && <aside className="st-scope-aside">
           <ScopeCard title="Linked project">
             {project ? (
               <ul className="st-scope-facts">
@@ -150,7 +158,7 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
               </>}
             </ul>
           </ScopeCard>
-        </aside>
+        </aside>}
       </div>
     </div>
   );

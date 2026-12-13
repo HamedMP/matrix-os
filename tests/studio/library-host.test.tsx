@@ -226,3 +226,13 @@ it("can keep a preview explicitly without visiting its contents", async () => {
   fireEvent.click(await screen.findByText("Keep open"));
   expect(tab.closest("[data-preview]")).toBeNull();
 });
+
+it("teaches which close shortcut applies to the active session without changing the tab name", () => {
+  fixture();
+  const close = screen.getByRole("button", { name: "Close Tests" });
+  expect(close.title).toMatch(/⌥W|Alt\+W/);
+  fireEvent.keyDown(window, { code: "AltLeft", key: "Alt", altKey: true });
+  expect(screen.getByRole("tab", { name: "Tests" }).textContent).toContain("1");
+  fireEvent.keyUp(window, { code: "AltLeft", key: "Alt" });
+  expect(screen.getByRole("tab", { name: "Tests" }).textContent).not.toContain("1");
+});
