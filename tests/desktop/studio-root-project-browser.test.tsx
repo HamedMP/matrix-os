@@ -204,7 +204,16 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
       expect(localProjectWrites).not.toHaveBeenCalled();
       fireEvent.click(browser.getByRole("button", { name: "Browse Main computer" }));
     }
-    fireEvent.click(await browser.findByRole("option", { name: path, exact: true }));
+    const hostedFolder = await browser.findByRole("option", { name: path, exact: true });
+    if (scenario === "held Local switch") {
+      await act(async () => pendingLocalProof.resolve());
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-list", {}));
+      expect(hostedFolder).toBeVisible();
+      expect(hostedFolderCalls().map(({ url }) => url.pathname)).toEqual(["/api/files/list"]);
+      expect(localLists).not.toHaveBeenCalled();
+      expect(localProjectWrites).not.toHaveBeenCalled();
+    }
+    fireEvent.click(hostedFolder);
     fireEvent.click(browser.getByRole("button", { name: "Open as project" }));
     if (useLocalPort) {
       await waitFor(() => expect(hostedFolderCalls().map(({ url }) => url.pathname)).toEqual([

@@ -24,8 +24,8 @@ export function useDesktopProjectPicker({ computerId, label, localLabel, selecti
   const openFolder = useCallback(() => {
     open(selection === "local" || selection === computerId ? { computerId: selection } : {});
   }, [computerId, open, selection]);
-  const openLocalFolder = useCallback(() => open({ computerId: "local" }), [open]);
-  const openHostedFolder = useCallback(() => open({ computerId }), [computerId, open]);
+  const openLocalFolder = useCallback(() => open({ requiredComputerId: "local" }), [open]);
+  const openHostedFolder = useCallback(() => open({ requiredComputerId: computerId }), [computerId, open]);
 
   useLayoutEffect(() => { close(false); }, [close, selection]);
   useLayoutEffect(() => {
