@@ -75,9 +75,9 @@ export function registerLocalTerminalIpc(
       try { return { status: "ready", terminals: await host.list() }; }
       catch (error: unknown) { logFailure("local-terminal:list", error); return unavailable(); }
     },
-    "local-terminal:create": async ({ cols, rows, agent, folder, machine }) => {
+    "local-terminal:create": async ({ cols, rows, agent, folder, checkoutPath, machine }) => {
       try {
-        const id = await host.create({ cols, rows }, { ...(agent ? { agent } : {}), ...(folder ? { folder } : {}), ...(machine ? { machine } : {}) });
+        const id = await host.create({ cols, rows }, { ...(agent ? { agent } : {}), ...(folder ? { folder } : {}), ...(checkoutPath ? { checkoutPath } : {}), ...(machine ? { machine } : {}) });
         return id ? { status: "ready", id } : { status: "rate-limited" };
       } catch (error: unknown) {
         logFailure("local-terminal:create", error);

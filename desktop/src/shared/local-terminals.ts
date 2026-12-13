@@ -203,9 +203,12 @@ export const LOCAL_TERMINAL_INVOKE = {
       ...Size,
       agent: LocalTerminalAgentSchema.optional(),
       folder: LocalTerminalFolderSchema.optional(),
+      // Project catalogs and linked Spaces store the canonical absolute path.
+      checkoutPath: StudioNativeTerminalLaunchSchema.shape.cwd.optional(),
       // A shell on a machine this core added, instead of this device.
       machine: LocalMachineNameSchema.optional(),
-    }).refine((request) => !request.machine || (!request.agent && !request.folder)),
+    }).refine((request) => !request.machine || (!request.agent && !request.folder && !request.checkoutPath))
+      .refine((request) => !request.checkoutPath || (!request.folder && !request.agent)),
     response: z.discriminatedUnion("status", [
       z.strictObject({ status: z.literal("ready"), id: LocalTerminalAddressSchema }),
       // "rate-limited": too many terminals were started in a short time. `reason`: why a

@@ -186,6 +186,18 @@ describe("local terminal IPC", () => {
     expect(await invoke("local-terminal:machine-add", { target: "vps" })).toEqual({ ok: false, reason: "unavailable" });
   });
 
+  it("passes the Library checkout to a local shell and rejects mixed destinations", async () => {
+    const { host, invoke } = setup();
+    const req = { cols: 80, rows: 24, checkoutPath: "/Users/dev/code/app" };
+    host.create.mockResolvedValueOnce("t4");
+    await invoke("local-terminal:create",req);
+    expect(host.create).toHaveBeenCalledWith({cols:80,rows:24}, {checkoutPath:req.checkoutPath});
+    for (const conflict of [{machine:"vps"},{folder:"other"},{checkoutPath:"../other"}]) {
+      await expect(invoke("local-terminal:create",{...req,...conflict})).rejects.toThrow("invalid request");
+    }
+    expect(host.create).toHaveBeenCalledTimes(1);
+  });
+
   it("lists, dials and forgets machines, starts a shell on one, and opens an ssh login terminal", async () => {
     const { host, invoke } = setup();
     expect(await invoke("local-terminal:machines", {})).toEqual({ status: "ready", machines: [expect.objectContaining({ name: "vps" })] });

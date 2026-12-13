@@ -550,6 +550,19 @@ describe("local terminal host against a scripted core", () => {
     expect(runs[0]!.params.labels).toEqual({ "matrix.title": "home", "matrix.title.source": "folder" });
   });
 
+  it("starts in the canonical Library checkout and refuses a checkout outside this home", async () => {
+    const runs: Call[] = [];
+    const { host, root } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    const path = join(root, "projects", "site");
+    mkdirSync(path, { recursive: true });
+    await host.create({ cols: 100, rows: 30 }, { checkoutPath: path });
+    expect(runs[0]!.params.cwd).toBe(realpathSync(path));
+    await expect(host.create({ cols: 100, rows: 30 }, { checkoutPath: join(root, "..") })).rejects.toThrow("not a folder in your home");
+    expect(runs).toHaveLength(1);
+  });
+
   it("names a plain shell started in a folder after that folder", async () => {
     const runs: Call[] = [];
     const { host, root } = start((core, call) => {

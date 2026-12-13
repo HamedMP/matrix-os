@@ -3,7 +3,7 @@
 // outlive the app, so terminals survive a restart. Its state, config and
 // sockets live in app-private directories; the user's own herdr is untouched.
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { z } from "zod/v4";
 import { terminalNameForFolder } from "@matrix-os/contracts";
 import {
@@ -368,11 +368,11 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
   });
 
   /** A real folder under home, resolved through symlinks; anything else is refused. */
-  async function folderUnderHome(folder: string): Promise<string> {
+  async function folderUnderHome(folder: string, checkout = false): Promise<string> {
     const home = await realpath(options.home);
     let resolved: string;
     try {
-      resolved = await realpath(join(home, folder));
+      resolved = await realpath(checkout ? folder : join(home, folder));
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") throw new LocalTerminalFolderError();
       throw error;
@@ -401,21 +401,23 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
      */
     async create(
       size: { cols: number; rows: number },
-      launch: { agent?: LocalTerminalAgent; folder?: string; machine?: string } = {},
+      launch: { agent?: LocalTerminalAgent; folder?: string; checkoutPath?: string; machine?: string } = {},
     ): Promise<string | null> {
       if (launch.machine) {
         // That machine's own shell, in its home (spec 2706 layer 7). Its address is `machine/t7`.
         const id = await sessions.run({ on: launch.machine, size, no_parent: true, no_notify: true, wait: false });
         return id && !id.includes("/") ? `${launch.machine}/${id}` : id;
       }
-      const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
-      const repoKey = launch.folder ? await nativeTerminalLaunchRepo(cwd) : undefined;
+      const requested = launch.checkoutPath ?? launch.folder;
+      const cwd = requested ? await folderUnderHome(requested, !!launch.checkoutPath) : options.home;
+      const displayFolder = launch.checkoutPath ? relative(await realpath(options.home), cwd) : launch.folder;
+      const repoKey = requested ? await nativeTerminalLaunchRepo(cwd) : undefined;
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
       const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
       const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
       // A plain shell is named after the folder it starts in (relative to home), numbered past the names this
       // core's terminals already show; an agent keeps its own label.
-      const title = terminalNameForFolder(launch.folder ?? "", events.facts().filter((fact) => !fact.finished).map((fact) => fact.title));
+      const title = terminalNameForFolder(displayFolder ?? "", events.facts().filter((fact) => !fact.finished).map((fact) => fact.title));
       return sessions.run({
         argv: command
           ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
