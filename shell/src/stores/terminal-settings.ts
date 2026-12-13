@@ -83,7 +83,7 @@ export const useTerminalSettings = create<TerminalSettings>()(
       fontFamily: "MesloLGS NF",
       ligatures: true,
       cursorStyle: "block",
-      smoothScroll: true,
+      smoothScroll: false,
       cursorBlink: true,
       setAppThemeId: (appThemeId) => set({ appThemeId }),
       setThemeId: (themeId) => set({ themeId }),

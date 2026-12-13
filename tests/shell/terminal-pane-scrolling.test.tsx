@@ -373,7 +373,7 @@ const terminalSettingsState = vi.hoisted(() => ({
   fontFamily: "JetBrains Mono",
   ligatures: true,
   cursorStyle: "block",
-  smoothScroll: true,
+  smoothScroll: false,
   cursorBlink: true,
 }));
 
@@ -1303,10 +1303,10 @@ describe("TerminalPane scrolling", () => {
     const terminal = createdTerminals[0];
     expect(terminal.options).toEqual(expect.objectContaining({
       scrollback: 10_000,
-      scrollSensitivity: 1,
+      scrollSensitivity: 3,
       fastScrollSensitivity: 5,
       scrollOnUserInput: true,
-      smoothScrollDuration: 125,
+      smoothScrollDuration: 0,
     }));
 
     await waitFor(() => expect(terminal.viewport).not.toBeNull());
@@ -1424,7 +1424,7 @@ describe("TerminalPane scrolling", () => {
     expect(createdTerminals).toHaveLength(0);
     expect(cached.terminal.options).toEqual(expect.objectContaining({
       scrollback: 10_000,
-      scrollSensitivity: 1,
+      scrollSensitivity: 3,
       fastScrollSensitivity: 5,
       scrollOnUserInput: true,
     }));

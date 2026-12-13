@@ -21,6 +21,7 @@ describe("terminal xterm runtime", () => {
     expect(isAppleCommandPlatform("Win32")).toBe(false);
   });
 
+  // Herdr parity (Hamed 2026-12-13): 3 lines per wheel step, no glide unless the owner turns smoothing on.
   it("applies the terminal's bounded scroll behavior", () => {
     const term = { options: {} };
 
@@ -28,9 +29,9 @@ describe("terminal xterm runtime", () => {
 
     expect(term.options).toEqual({
       scrollback: 10_000,
-      scrollSensitivity: 1,
+      scrollSensitivity: 3,
       fastScrollSensitivity: 5,
-      smoothScrollDuration: 125,
+      smoothScrollDuration: 0,
       scrollOnUserInput: true,
       rightClickSelectsWord: false,
     });

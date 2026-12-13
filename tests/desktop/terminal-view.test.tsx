@@ -320,10 +320,11 @@ describe("TerminalView session switching", () => {
     cursor: { style: "underline" as const, blink: false }, scrollback: 20_000, optionAsMeta: true,
   };
 
-  it("starts with the shared Web wheel sensitivity and smoothing defaults", () => {
+  // Hamed 2026-12-13: scrolling felt slower than Herdr, which moves 3 lines per wheel step with no glide.
+  it("scrolls like Herdr: 3 lines per wheel step and no smoothing delay", () => {
     render(<TerminalView sessionName="local:alpha" active />);
     expect(createdTerminals.at(-1)?.initialOptions).toMatchObject({
-      scrollSensitivity: 1, fastScrollSensitivity: 5, scrollOnUserInput: true, smoothScrollDuration: 125,
+      scrollSensitivity: 3, fastScrollSensitivity: 5, scrollOnUserInput: true, smoothScrollDuration: 0,
     });
   });
 
