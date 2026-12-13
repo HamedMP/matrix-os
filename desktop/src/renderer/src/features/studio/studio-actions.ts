@@ -12,7 +12,7 @@ import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminal
 import { desktopTabScope } from "./desktop-tab-views";
 import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioCloseRequest } from "./close-focused-terminal";
-import { activeStudioMainTerminal, copyMainTerminalLayout, showStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
+import { activeStudioMainTerminal, copyMainTerminalLayout, copyStudioPaneGroup, showStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 
 const MAX_HIDDEN = 50;
 let pendingRowSelection = 0;
@@ -295,6 +295,12 @@ export function ensureMasterChatTabFirst(master: { chatId: string; title: string
   });
 }
 
+/** The session name a terminal row opens on this runtime; null for another Matrix computer's terminal. */
+export function studioTerminalSessionName(computerId: string, terminalId: string, currentComputerId: string): string | null {
+  if (computerId === "local" || computerId.startsWith("ssh:")) return localSessionName(terminalId);
+  return computerId === currentComputerId ? terminalId : null;
+}
+
 export function openStudioRow(row: SidebarRow, currentComputerId: string, reusePane = false): void {
   const open = useTabs.getState().openTab;
   if (row.type === "session") {
@@ -344,6 +350,7 @@ function openStudioRowTerminal(sessionName: string, title: string, reusePane: bo
   const tabId = useTabs.getState().activeTabId;
   if (!tabId) return;
   if (main) copyMainTerminalLayout(main, tabId, sessionName);
+  copyStudioPaneGroup(tabId, sessionName);
   activateStudioTab(tabId);
   if (reusePane) useStudioTabsView.getState().requestPaneFocus();
 }

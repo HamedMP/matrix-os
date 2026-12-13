@@ -128,6 +128,7 @@ export { localMidnightIso, useInboxHistory } from "./shell/inbox-history.js";
 export * from "./shell/inline-create.js";
 export * from "./shell/sidebar-computer-rename.js";
 export * from "./model/computer-names.js";
+export * from "./model/herdr-tab-panes.js";
 export * from "./shell/SidebarInlineCreate.js";
 export * from "./shell/inline-create-modes.js";
 export * from "./shell/studio-space-inline-create.js";

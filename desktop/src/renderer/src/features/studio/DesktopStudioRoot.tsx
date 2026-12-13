@@ -19,6 +19,7 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
   studioTabPanel, useStudioPaneFocus,
+  herdrTabTerminalIds,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
@@ -76,8 +77,8 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext, StudioHostedTerminalFactsContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
-import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, studioTerminalSessionName, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activeStudioMainTerminal, seedStudioPaneGroup, useStudioMainTerminal } from "./studio-main-terminal";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
@@ -551,9 +552,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (row.type === "computer") { selectSidebarScope({ kind: "computer", id: row.computer.id }); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
+    // Herdr parity: opening one pane of an adopted Herdr tab brings the whole tab, focused on that pane.
+    if (row.type === "session" && !row.inert) {
+      const names = herdrTabTerminalIds(placedSources, row.computerId, row.session.id)
+        .map((id) => studioTerminalSessionName(row.computerId, id, computerId));
+      if (names.every((name): name is string => name !== null)) seedStudioPaneGroup(names);
+    }
     if (mode === "main") selectStudioRow(row, computerId);
     else openStudioRow(row, computerId, mode === "reuse");
-  }, [selectSidebarScope, attention, computerId]);
+  }, [selectSidebarScope, attention, computerId, placedSources]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   const focusedSession = useStudioPaneTrees((state) => {
     if (activeTabEntry?.kind !== "terminal" || activeTabEntry.sharedScopeId) return undefined;

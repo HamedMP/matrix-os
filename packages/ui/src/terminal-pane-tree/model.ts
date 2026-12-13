@@ -243,3 +243,22 @@ export function resizeFocusedPane(tab: PaneTab, direction: PaneDirection): PaneT
   if (!split) return tab;
   return resizeSplit(tab, split.id, split.ratio + (direction === "left" || direction === "up" ? -RESIZE_STEP : RESIZE_STEP));
 }
+
+/**
+ * Lays terminals out the way Herdr's binary splits do: halves side by side, then stacked, alternating, so a
+ * Herdr tab's panes open together in one tab (Hamed 2026-12-13). Null for no terminals; capped at the pane limit.
+ */
+export function balancedPaneTab(terminals: readonly string[], id: () => string, focusTerminal?: string): PaneTab | null {
+  const items = terminals.slice(0, MAX_PANES_PER_TAB);
+  if (items.length === 0) return null;
+  const build = (part: readonly string[], axis: PaneSplit["axis"]): PaneNode => {
+    if (part.length === 1) return { type: "leaf", id: id(), terminal: part[0]! };
+    const half = Math.floor(part.length / 2);
+    const next = axis === "row" ? "column" : "row";
+    return { type: "split", id: id(), axis, ratio: 0.5, first: build(part.slice(0, half), next), second: build(part.slice(half), next) };
+  };
+  const root = build(items, "row");
+  const all = leaves(root);
+  const focus = all.find((leaf) => leaf.terminal === focusTerminal) ?? all[0]!;
+  return { id: id(), root, focus: focus.id, zoom: null };
+}
