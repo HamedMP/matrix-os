@@ -32,6 +32,7 @@ import { registerRabbitsDesktopStudio } from "./rabbits/rabbits-registrations"; 
 import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
+import { registerOfficeResearchStudio } from "./office/research-registrations"; // WS-10 Research (38.7)
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
@@ -91,6 +92,7 @@ setMissionClientResolver((computerId) => {
 }, (onChange) => useConnection.subscribe(onChange));
 // WS-9 browser-run routes for every view; Take control opens the native Browser on the run (use-browser-runs-binding).
 bindBrowserRunNavigation(desktopBrowserRunNavigation);
+registerOfficeResearchStudio(host); // WS-10 Research (38.7)
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 // ws16 growth: DesktopStudioRoot registers it with the platform client for the signed-in owner and selected computer.
 registerTerminalSettings(registerSettingsPage, { // WS-1
