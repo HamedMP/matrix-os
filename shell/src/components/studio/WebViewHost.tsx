@@ -2,6 +2,7 @@
 
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
+import type { WebStudioSpaceSession } from "./use-web-studio-owner-spaces";
 import { ManagedWebStudioBinding } from "@/components/settings/sections/WebComputerBindingProvider";
 import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
@@ -42,9 +43,10 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: C
   }, [flags.shell, active, setView]);
 
   if (flags.shell === true && active) {
-    const studio = (
+    const renderStudio = (ownerSpaceSession?: WebStudioSpaceSession) => (
       <WebStudio
         chat={props.chat}
+        ownerSpaceSession={ownerSpaceSession}
         onOpenCommandPalette={props.onOpenCommandPalette}
         onViewChange={setView}
         launchAppPath={props.launchAppPath}
@@ -54,8 +56,8 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: C
       />
     );
     return computerOwnerId && props.sessionId && computerGatewayUrl
-      ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{studio}</ManagedWebStudioBinding>
-      : studio;
+      ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{(session) => renderStudio({ ownerId: computerOwnerId, session })}</ManagedWebStudioBinding>
+      : renderStudio();
   }
   return <Desktop {...props} />;
 }
