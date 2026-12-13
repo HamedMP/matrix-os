@@ -33,7 +33,7 @@ export interface LibraryProps {
   newMenu?: readonly MenuSection[];
   create?: Partial<Record<(typeof directories)[number], () => void>>;
   rowMenu?: (row: SidebarRow) => readonly MenuSection[];
-  menuFor?: (tab: TabView, scope?: StudioSidebarV1ScopeRow) => readonly MenuSection[];
+  scopeMenu?: (scope: StudioSidebarV1ScopeRow) => readonly MenuSection[] | null;
   disabled?: boolean;
   collapsed?: boolean;
   browser?: boolean;

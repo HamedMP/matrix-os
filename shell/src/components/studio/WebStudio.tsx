@@ -672,8 +672,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
   // Right-click a space: Colour and Rename… (Hamed 2026-12-13).
+  const resolveSpaceProjectRepo = useMemo(() => createWebSpaceProjectRepoResolver(terminalBinding, spaceOwnerId), [terminalBinding, spaceOwnerId]);
   const spaceRowMenu = useMemo(() => studioSpaceRowMenu({ controller: spaceAuthorityKey ? spacesController : undefined,
-    openScope: (scope) => scopeOpener.open(scope), onError: attentionNotify.error }), [spaceAuthorityKey, spacesController, scopeOpener, attentionNotify.error]);
+    computers: ownerSpaces.computers, resolveProjectRepo: resolveSpaceProjectRepo,
+    openScope: (scope) => scopeOpener.open(scope), onError: attentionNotify.error }), [spaceAuthorityKey, spacesController, scopeOpener, ownerSpaces.computers, resolveSpaceProjectRepo]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
@@ -681,7 +683,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openStudioSpacePage({ spaceId: `user:${space.id}`, computerId: COMPUTER_ID, title: space.name });
   }, []);
   const spacesReady = !!spaceAuthorityKey && spacesSnapshot.status === "ready";
-  const resolveSpaceProjectRepo = useMemo(() => createWebSpaceProjectRepoResolver(terminalBinding, spaceOwnerId), [terminalBinding, spaceOwnerId]);
   const createActionsForSpace = useMemo(() => spacesReady && spaceAuthorityKey ? createStudioSpacePageInlineActions({
     controller: spacesController, authorityKey: spaceAuthorityKey,
     folderAction: (folder, isScopeCurrent) => createWebSpaceFolderAction(folder, {
@@ -856,7 +857,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         }}
         create={{Computers:()=>open("Computers","__computers__"),Projects:folderBrowser.openDefault,Spaces:spacesReady?()=>openInlineSpace():undefined}}
         inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
-        rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>
+        rowMenu={spaceActions.sections} scopeMenu={spaceRowMenu}>
       <ShellLayout
         computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}

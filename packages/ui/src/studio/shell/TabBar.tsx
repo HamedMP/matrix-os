@@ -122,7 +122,7 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
   if (!lib || number===undefined) return content;
   const group=vertical?lib.left:lib.top;
   const canMove=(to:number)=>group[to] && lib.pinned.includes(group[to]!.id)===pinned;
-  const tab=group[number];
+  const place=lib.owner(id);
   const sessionKey=vertical?lib.sessionKey?.(id):undefined;
   const session=sessionKey && [...lib.model.rows,...lib.model.terminalRows].find(row=>row.key===sessionKey || (row.type==="session" && row.terminalKey===sessionKey));
   const sections:MenuSection[]=[{id:"tab",items:[
@@ -130,7 +130,7 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
     {id:"pin",label:pinned?"Unpin":"Pin",icon:Pin,onSelect:()=>lib.pin(id)},
     {id:"prev",label:vertical?"Move up":"Move left",disabled:!canMove(number-1),onSelect:()=>lib.move(id,number-1)},
     {id:"next",label:vertical?"Move down":"Move right",disabled:!canMove(number+1),onSelect:()=>lib.move(id,number+1)},
-  ]},...(session ? lib.rowMenu?.(session)??[]:tab ? lib.menuFor?.(tab,lib.owner(id))??[]:[]),
+  ]},...(session ? lib.rowMenu?.(session)??[]:place ? lib.scopeMenu?.(place)??[]:[]),
   {id:"close",items:[{id:"close",label:"Close",icon:X,shortcut:lib.keys[vertical?"left":"top"].replace("Meta","Mod")+"+W",onSelect:onClose}]}];
   return <ContextMenu label={title} sections={sections}>{content}</ContextMenu>;
 }

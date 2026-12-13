@@ -738,7 +738,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   // Right-click a space: Colour and Rename… (Hamed 2026-12-13).
   const spaceRowMenu = useMemo(() => studioSpaceRowMenu({ controller: spacesAuthorityKey ? spacesController : undefined,
-    openScope, onError: (message) => toast.error(message) }), [spacesAuthorityKey, spacesController, openScope]);
+    computers: ownerSpaces.computers, openScope, onError: (message) => toast.error(message) }), [spacesAuthorityKey, spacesController, ownerSpaces.computers, openScope]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
@@ -952,7 +952,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         tabRef={id => panelTabs.find(tab => tab.id === id)?.studioRef}
         create={{Computers:openComputersPage,Projects:openFolderBrowser,Spaces:newSpace}}
         inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
-        rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>
+        rowMenu={spaceActions.sections} scopeMenu={spaceRowMenu}>
       <ShellLayout
         computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}

@@ -1,3 +1,4 @@
+import { linkSpaceProject } from "./space-project-link.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Bookmark, GitBranch, Monitor, Palette, Pencil, Trash2 } from "lucide-react";
 import { isMatrixClientError } from "@matrix-os/client";
@@ -74,15 +75,7 @@ export function StudioSpaceSettingsControls({ space, controller, sources, resolv
     activeLink.current = lifetime;
     try {
       await run(async () => {
-        lifetime.signal.throwIfAborted();
-        const authority = controller.captureAuthority();
-        const proof = await resolveProjectRepo?.(folder, lifetime.signal);
-        const current = () => !lifetime.signal.aborted && controller.captureAuthority() === authority
-          && controller.getSnapshot().spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)
-          && (proof?.isCurrent() ?? true);
-        if (!current()) return;
-        const linkedProject = StudioSpaceLinkedProjectSchema.parse({ folder, ...(proof?.repoKey ? { repoKey: proof.repoKey } : {}) });
-        await controller.update({ id: space.id, baseRevision: space.revision, linkedProject }, { signal: lifetime.signal, canDispatch: current });
+        await linkSpaceProject(controller,space,folder,lifetime.signal,resolveProjectRepo);
       });
     } finally { activeLink.current = null; }
   };

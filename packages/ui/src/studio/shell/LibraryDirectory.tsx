@@ -238,7 +238,7 @@ function Page({ lib }: { lib: LibraryState }) {
                         ? MessageSquare
                         : SquareTerminal;
               const n = ++index;
-              const menu = e.row ? lib.rowMenu?.(e.row) : null;
+              const menu = e.row ? lib.rowMenu?.(e.row) : e.scope ? lib.scopeMenu?.(e.scope) : null;
               const row = (
                 <button
                   type="button"
