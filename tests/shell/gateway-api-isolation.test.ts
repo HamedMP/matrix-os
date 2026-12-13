@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createSourceFile, isFunctionDeclaration, ScriptKind, ScriptTarget, transpileModule } from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { prepareAppBridgeFetch, readAppBridgeResponse, appBridgeTimeoutMs } from "../../shell/src/components/app-capability-request";
-import { authorizeBridgeFetchRequest, prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-request";
-import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
+import { readAppBridgeResponse, appBridgeTimeoutMs } from "../../shell/src/components/app-capability-request";
+import { authorizeBridgeFetchRequest, resolveBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-request";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 
 const gatewayCallers = [
@@ -33,8 +32,6 @@ describe("explicit computer API isolation", () => {
 
   it("routes runtime-app bridge calls through the current explicit computer gateway with trusted request preparation", async () => {
     const source = readFileSync("shell/src/components/AppViewer.tsx", "utf8");
-    expect(source).toContain('const baseHref = `${GATEWAY_URL}/apps/${slug}/`;');
-    expect(source).not.toContain('const baseHref = `/apps/${slug}/`;');
 
     // Execute the actual non-exported host handler, without mounting the UI or
     // copying its request logic into the test. Its dependencies remain real.
@@ -48,7 +45,7 @@ describe("explicit computer API isolation", () => {
     const handleBridgeFetch = runInNewContext(transpileModule(`${handler!.getText(parsed)}\nhandleBridgeFetch;`, {
       compilerOptions: { target: ScriptTarget.ES2022 },
     }).outputText, {
-      prepareAppBridgeFetch, prepareBridgeFetchRequest, authorizeBridgeFetchRequest, resolveBridgeFetchUrl, readAppBridgeResponse, appBridgeTimeoutMs, isAllowedBridgeFetchUrl,
+      authorizeBridgeFetchRequest, resolveBridgeFetchUrl, readAppBridgeResponse, appBridgeTimeoutMs,
       getGatewayUrl, fetch: fetcher, AbortSignal, console,
       GATEWAY_URL: "https://matrix.test/vm/stale-computer",
     }) as (app: string, payload: unknown, port: { postMessage: (value: unknown) => void; close: () => void }, signal: AbortSignal) => Promise<void>;

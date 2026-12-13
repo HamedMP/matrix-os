@@ -72,7 +72,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     workspaceSessionRuntimeBridge: service("workspace bridge"), terminalLiveOwnership: service("terminal"),
     herdrViewers: { drain: vi.fn(() => { calls.push("herdr viewers.drain"); }) }, herdrSessions: service("herdr sessions"),
     privateNetwork: { close: vi.fn(() => { calls.push("private network.close"); }) },
-    homeUtilityRoutes: { close: vi.fn(() => { calls.push("home utility routes.close"); }) },
+    homeUtilityRoutes: { close: vi.fn(async () => { calls.push("home utility routes.close"); }) },
     agentRuntimeServices: { controller: service("controller") }, aiProviderService: service("providers"),
     fundedAdmission: service("funded admission"), fundedCredentialProvider: service("funded credentials"), jevRuntime: null,
     codingAgentTurnLifecycle: service("turns"), codexEventBridge: null, codingAgentThreadStream: null,
