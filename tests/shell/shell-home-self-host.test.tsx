@@ -14,6 +14,15 @@ const clerk = vi.hoisted(() => ({
   useUser: vi.fn(() => ({ user: null })),
 }));
 
+const useClerk = vi.hoisted(() => vi.fn(() => {
+  const auth = clerk.useAuth.mock.results.at(-1)?.value as
+    { userId: string | null; sessionId: string | null } | undefined;
+  return {
+    user: auth?.userId ? { id: auth.userId } : null,
+    session: auth?.sessionId ? { id: auth.sessionId } : null,
+  };
+}));
+
 const canonical = vi.hoisted(() => ({ useCanonicalChatState: vi.fn((_options?: { navigationScope?: string }) => ({ newChat: vi.fn() })) }));
 
 const commands = vi.hoisted(() => ({
@@ -21,7 +30,7 @@ const commands = vi.hoisted(() => ({
   unregister: vi.fn(),
 }));
 
-vi.mock("@clerk/nextjs", () => ({ useAuth: clerk.useAuth, useUser: clerk.useUser }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: clerk.useAuth, useClerk, useUser: clerk.useUser }));
 vi.mock("@/hooks/useMobileViewport", () => ({ useMobileViewport: () => false }));
 vi.mock("@/hooks/useTheme", () => ({ useTheme: vi.fn() }));
 vi.mock("@/hooks/useDesktopConfig", () => ({ useDesktopConfig: vi.fn() }));
@@ -53,6 +62,7 @@ describe("ShellHome self-host mode", () => {
   beforeEach(() => {
     process.env.MATRIX_SELF_HOSTED = "1";
     clerk.useAuth.mockClear();
+    useClerk.mockClear();
     clerk.useUser.mockClear();
     canonical.useCanonicalChatState.mockClear();
     commands.register.mockClear();
@@ -69,6 +79,7 @@ describe("ShellHome self-host mode", () => {
     expect(() => render(<ShellHome />)).not.toThrow();
     expect(screen.getByTestId("desktop")).toBeTruthy();
     expect(clerk.useAuth).not.toHaveBeenCalled();
+    expect(useClerk).not.toHaveBeenCalled();
   });
 
   it("keeps collaboration routing in the standalone shell", () => {
