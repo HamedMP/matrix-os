@@ -71,6 +71,9 @@ export function useWebChatInspector({
   onClose,
 }: WebChatInspectorProps) {
   const [layout, setLayout] = useState(() => readLayout(layoutKey, terminalSessionIds));
+  // Read by async close paths (terminal stop) so they see the tabs as they are when the close settles.
+  const latestTabs = useRef(layout.tabs);
+  useEffect(() => { latestTabs.current = layout.tabs; }, [layout.tabs]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [registryReady, setRegistryReady] = useState(false);
   const [registryVersion, setRegistryVersion] = useState(0);
@@ -207,7 +210,9 @@ export function useWebChatInspector({
   const overlay = rootWidth > 0 && rootWidth - railWidth < 600;
   const maxWidth = Math.max(240, Math.min(820, rootWidth - railWidth - 360));
   const width = Math.min(layout.width, maxWidth);
-  const removeTab = (id: string) =>
+  const removeTab = (id: string) => {
+    // Closing the panel's last tab hides the panel; it reopens on the New tab picker.
+    const last = latestTabs.current.every((tab) => tab.id === id);
     setLayout((current) => {
       const tabs = current.tabs.filter((tab) => tab.id !== id);
       return {
@@ -216,6 +221,8 @@ export function useWebChatInspector({
         selected: current.selected === id ? (tabs.at(-1)?.id ?? NEW.id) : current.selected,
       };
     });
+    if (last) onClose();
+  };
   const createTerminal = () => {
     if (lock.current) return;
     if (projectLoading || projectError) { setError(true); return; }

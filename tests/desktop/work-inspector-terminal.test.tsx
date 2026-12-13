@@ -285,6 +285,19 @@ describe("Work Files and Terminal inspector", () => {
     fireEvent.click(screen.getByRole("button", { name: /Side chat/ }));
     expect(screen.getByRole("tab", { name: "Side chat" }).getAttribute("aria-selected")).toBe("true");
   });
+
+  // UX polish (Hamed 2026-12-13): × on the panel's last tab hides the panel instead of leaving a
+  // lone New tab behind; other closes keep it open.
+  it("hides the inspector when its last tab is closed, and keeps it open while other tabs remain", () => {
+    const onClose = vi.fn();
+    render(<WorkFilesInspector detail={detail("chat_close_last")} projects={[]} active onClose={onClose}/>);
+    fireEvent.click(screen.getByRole("button", { name: "Add inspector tab" }));
+    fireEvent.click(screen.getByRole("button", { name: /Side chat/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close Side chat tab" }));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close Files tab" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
   it("keeps a saved terminal tab while a cached summary is being refreshed", async () => {
     useConnection.setState({ userId: "user_test" });
     useCodingAgentWorkspace.setState({ summary: summary([]), summaryRevision: 1 });

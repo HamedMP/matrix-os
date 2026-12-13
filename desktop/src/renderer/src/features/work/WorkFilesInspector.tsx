@@ -346,9 +346,14 @@ function WorkInspectorContent({
     }
   };
 
+  // Read by async close paths (terminal stop) so they see the tabs as they are when the close settles.
+  const latestTabs = useRef(tabs);
+  useEffect(() => { latestTabs.current = tabs; }, [tabs]);
   const removeTab = (id: string) => {
     const index = tabs.findIndex((tab) => tab.id === id);
     if (index < 0) return;
+    // Closing the panel's last tab hides the panel; it reopens on the New tab picker.
+    const last = latestTabs.current.every((tab) => tab.id === id);
     const prior = tabs.filter((tab) => tab.id !== id);
     const fallback = prior[Math.min(Math.max(index - 1, 0), prior.length - 1)]?.id ?? NEW_TAB.id;
     setTabs((current) => {
@@ -357,6 +362,7 @@ function WorkInspectorContent({
       return next.length ? next : [NEW_TAB];
     });
     setSelectedId((current) => current === id ? fallback : current);
+    if (last) onClose?.();
   };
 
   const stopTerminalTab = async (id: string) => {
