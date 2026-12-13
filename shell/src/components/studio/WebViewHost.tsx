@@ -1,6 +1,7 @@
 "use client";
 
 import type { ComponentProps } from "react";
+import type { SettingsSession } from "@/components/settings/sections/chat-defaults-session";
 import { useEffect } from "react";
 import { ManagedWebStudioBinding } from "@/components/settings/sections/WebComputerBindingProvider";
 import { Desktop } from "@/components/Desktop";
@@ -42,9 +43,10 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: C
   }, [flags.shell, active, setView]);
 
   if (flags.shell === true && active) {
-    const studio = (
+    const renderStudio = (ownerSession?: SettingsSession) => (
       <WebStudio
         chat={props.chat}
+        ownerSession={ownerSession}
         onOpenCommandPalette={props.onOpenCommandPalette}
         onViewChange={setView}
         launchAppPath={props.launchAppPath}
@@ -54,8 +56,8 @@ export function WebViewHost({ computerOwnerId, computerGatewayUrl, ...props }: C
       />
     );
     return computerOwnerId && props.sessionId && computerGatewayUrl
-      ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{studio}</ManagedWebStudioBinding>
-      : studio;
+      ? <ManagedWebStudioBinding ownerId={computerOwnerId} sessionId={props.sessionId} gatewayUrl={computerGatewayUrl}>{renderStudio}</ManagedWebStudioBinding>
+      : renderStudio();
   }
   return <Desktop {...props} />;
 }

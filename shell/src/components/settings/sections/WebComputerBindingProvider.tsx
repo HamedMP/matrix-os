@@ -25,10 +25,10 @@ export function useWebHostedComputerBindingFactory() {
 
 /** Clerk is mounted only for managed documents with a real current session. */
 export function ManagedWebStudioBinding({ ownerId, sessionId, gatewayUrl, children }: {
-  ownerId: string; sessionId: string; gatewayUrl: string; children: ReactNode;
+  ownerId: string; sessionId: string; gatewayUrl: string; children: ReactNode | ((session: SettingsSession) => ReactNode);
 }) {
   const session = useHostedSettingsSession({ userId: ownerId, sessionId });
-  return <WebComputerBindingProvider gatewayUrl={gatewayUrl} ownerId={ownerId} session={session}>{children}</WebComputerBindingProvider>;
+  return <WebComputerBindingProvider gatewayUrl={gatewayUrl} ownerId={ownerId} session={session}>{typeof children === "function" ? children(session) : children}</WebComputerBindingProvider>;
 }
 
 export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, children, enabled = true }: {

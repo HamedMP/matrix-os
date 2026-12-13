@@ -5,8 +5,9 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
+  isStudioInboxRef, StudioInboxContext, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
 } from "@matrix-os/ui/studio";
+import type { SettingsSession } from "@/components/settings/sections/chat-defaults-session";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useWebSchedulesComputer } from "@/components/schedules/schedules-studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -19,6 +20,7 @@ import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studi
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
+import { useWebStudioAttention } from "./use-web-studio-attention";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -27,12 +29,14 @@ const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
+  ownerSession?: SettingsSession;
   onOpenCommandPalette?: () => void;
   onViewChange: (mode: ClientViewMode) => void;
 }
 
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
-export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
+export function WebStudio({ chat, ownerSession, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
+  const attention = useWebStudioAttention(ownerSession);
   const shellFlagLookup = useShellFlagLookup();
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
@@ -135,6 +139,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
+    <StudioInboxContext.Provider value={attention ? { attention } : null}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -151,6 +156,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            attention={attention} archiveSelected={activeWindow ? isStudioInboxRef(webBuiltinTabRef(activeWindow)) : false}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
@@ -193,6 +199,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
+    </StudioInboxContext.Provider>
     </WebProjectAgentContextNavigation.Provider>
   );
 }
