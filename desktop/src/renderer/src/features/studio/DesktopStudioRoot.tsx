@@ -142,8 +142,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, computer] : [computer], [computer, localLabel, native.state.status]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const projectIngress = useDesktopProjectIngress(data.label, visibleTabs, status === "signed-in");
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
+  const projectIngress = useDesktopProjectIngress(data.label, status === "signed-in");
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel, projectIngress.titleForTab), [visibleTabs, data.label, data.kind, connection, localLabel, projectIngress.titleForTab]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
