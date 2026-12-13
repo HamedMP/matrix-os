@@ -1,4 +1,5 @@
 import { Terminal } from "@xterm/xterm";
+import { TERMINAL_CLEAR_SCROLLBACK } from "./terminal-clear";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { createPortal } from "react-dom";
 import { TerminalControls, captureTerminalFileDrag, terminalDropFiles, terminalDropMimeType, MAX_TERMINAL_DROP_FILES, createTerminalNativeHistory, createTerminalGridPresentation, measureTerminalGridDimensions } from "@matrix-os/ui";
@@ -986,6 +987,11 @@ export default function TerminalView({
   const clipboardError = clipboardFeedback?.message ?? null;
   // A find request opens the bar on the terminal that is on screen.
   const findOpen = active && findRequest > 0 && findOpenFor !== findRequest;
+  useEffect(() => {
+    const clear = (event: Event) => { if ((event as CustomEvent<string>).detail === sessionName) termRef.current?.clear(); };
+    window.addEventListener(TERMINAL_CLEAR_SCROLLBACK, clear);
+    return () => window.removeEventListener(TERMINAL_CLEAR_SCROLLBACK, clear);
+  }, [sessionName]);
 
   return (
     <div

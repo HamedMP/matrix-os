@@ -26,6 +26,8 @@ import { createComputerTab } from "../terminal-window/computer-terminals";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
+import { clearTerminalScrollback } from "../terminal/terminal-clear";
+import { useLocalPaneThemes } from "../../stores/studio/local-pane-themes";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
   studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
@@ -36,6 +38,9 @@ const MAX_FOLDER_LENGTH = 256;
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 
 type Notice = "split-limit" | "split-failed" | null;
+
+/** Studio's pane menu keys: ⌘K is the palette in Studio, so Clear scrollback shows no key. */
+const STUDIO_PANE_MENU_KEYS = { splitRight: "Mod+D", splitDown: "Mod+Shift+D", clear: null, close: "Mod+W" } as const;
 
 const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   "split-limit": `This tab has ${MAX_PANES_PER_TAB} panes, the most it can hold. Close one to split again.`,
@@ -216,6 +221,9 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
 
   const describe = useContext(StudioPaneDescribeContext);
   const host = useContext(StudioPaneActionsContext);
+  const localThemes = useLocalPaneThemes((state) => state.overrides);
+  // Pane menu › Rename pane (Figma 19.5) opens the same inline title editor as the header.
+  const [paneRenameRequest, setPaneRenameRequest] = useState(0);
   const all = leaves(tree.root);
   const splitTab = tree.root.type === "split";
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
@@ -285,7 +293,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         <div className="flex shrink-0 items-center gap-1">
           {pane?.status && (pane.agent || pane.status !== "idle") ? <StudioPaneStatus status={pane.status} statusStale={pane.stale} statusExplain={pane.explain} /> : null}
           <StudioPaneChildren>{pane?.children}</StudioPaneChildren>
-          {leaf.terminal === sessionName && host?.rename ? <StudioPaneTitle title={title} onRename={host.rename} renameRequest={host.renameRequest} editableOnly /> : null}
+          {leaf.terminal === sessionName && host?.rename ? <StudioPaneTitle title={title} onRename={host.rename} renameRequest={(host.renameRequest ?? 0) + paneRenameRequest} editableOnly /> : null}
           {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
           {pane?.onOpenFolder ? <IconButton icon={Folder} label="Open folder view" onClick={pane.onOpenFolder} /> : null}
           <IconButton icon={Search} label={`Find in ${title}`} onClick={() => { focusLeaf(leaf.id); findInPane(leaf.terminal); }} />
@@ -301,19 +309,27 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     const session = terminalThemes ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
     const incarnation = session?.incarnation;
     const revision = session?.revision;
-    const overrideId = session?.themeOverrideId ?? null;
+    const hostedTheme = Boolean(incarnation && revision !== undefined);
+    // This computer, SSH and Herdr panes have no server revision: their override stays on this computer.
+    const overrideId = session?.themeOverrideId ?? (terminalThemes && !hostedTheme ? localThemes[leaf.terminal] ?? null : null);
     const controlSlot = host || splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null;
     return (
       <ContextMenu label="Pane" sections={terminalPaneMenuSections({
         splitRight: () => onPaneButton(leaf.id, "split-right"),
         splitDown: () => onPaneButton(leaf.id, "split-down"),
         close: host?.endPane || splitTab ? () => onPaneButton(leaf.id, "close") : undefined,
-        theme: incarnation && revision !== undefined ? {
+        rename: leaf.terminal === sessionName && host?.rename ? () => setPaneRenameRequest((count) => count + 1) : undefined,
+        clearScrollback: () => clearTerminalScrollback(leaf.terminal),
+        theme: terminalThemes ? {
           defaultName, choices: studioPaneThemeChoices, overrideId,
-          onSelect: (id) => { if (id !== overrideId) void savePaneTheme(leaf.terminal, incarnation, revision, id); },
-          onEdit: () => openSettings("appearance"),
+          onSelect: (id) => {
+            if (id === overrideId) return;
+            if (hostedTheme && incarnation && revision !== undefined) void savePaneTheme(leaf.terminal, incarnation, revision, id);
+            else useLocalPaneThemes.getState().set(leaf.terminal, id);
+          },
+          onEdit: () => openSettings("terminal"),
         } : undefined,
-      }).map((section) => host?.endPane ? {
+      }, STUDIO_PANE_MENU_KEYS).map((section) => host?.endPane ? {
         ...section,
         items: section.items.map((item) => item.id === "close" ? { ...item, label: "Close terminal", shortcut: "Mod+Alt+W" } : item),
       } : section)}>

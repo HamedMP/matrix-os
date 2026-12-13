@@ -84,8 +84,14 @@ const PAGES: SettingsPage[] = [
   { id: "chat-import", group: "workspace", order: 0, label: "Import chats", icon: icon(Upload), load: async () => (await import("./sections/ChatImportSection")).default },
   { id: "runtime", group: "workspace", order: 1, label: "Computers", icon: icon(Server), load: async () => (await import("./sections/RuntimeSection")).default },
   { id: "cron", group: "workspace", order: 2, label: "Schedules", icon: icon(Clock), load: async () => (await import("./sections/CronSection")).default },
+  // Figma 19.1: Terminal sits with the workspace pages; its theme gallery, looks, fonts and cursor (Hamed 2026-12-13).
   {
-    id: "installed-apps", group: "workspace", order: 3, label: "Installed apps", icon: icon(AppWindow), flag: INSTALLED_APPS_FLAG,
+    id: "terminal", group: "workspace", order: 3, label: "Terminal", icon: icon(SquareTerminal), flag: "studio_v2_terminals",
+    keywords: ["theme", "font", "cursor", "palette", "colors", "import", "ghostty", "iterm", "scrollback"],
+    load: async () => (await import("./sections/TerminalSettingsSection")).default,
+  },
+  {
+    id: "installed-apps", group: "workspace", order: 4, label: "Installed apps", icon: icon(AppWindow), flag: INSTALLED_APPS_FLAG,
     load: async () => (await import("./sections/InstalledAppsSection")).default,
   },
   // t14m 3g.13: the shared Studio Appearance page; the classic section serves the flags-off Settings.

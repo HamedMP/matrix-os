@@ -45,6 +45,7 @@ import { TabPane } from "@desktop/renderer/src/features/mission-control/TabConte
 import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext, StudioPaneDescribeContext } from "@desktop/renderer/src/features/studio/studio-pane-context";
 import { useShellSessions, type ShellSessionSummary } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useLocalPaneThemes } from "@desktop/renderer/src/stores/studio/local-pane-themes";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
@@ -912,7 +913,7 @@ describe("Studio terminal panes", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     fireEvent.contextMenu(terminals()[0]!);
     const menu = await screen.findByRole("menu", { name: "Pane" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down", "Clear scrollback"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
   });
@@ -940,6 +941,27 @@ describe("Studio terminal panes", () => {
     expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/terminal/workspaces/${WS}/tabs/${right.tabId}/ui-state`,
       { themeOverrideId: null, baseRevision: 3, expectedIncarnation: right.incarnation });
     await waitFor(() => expect(useShellSessions.getState().sessions[0]?.revision).toBe(4));
+  });
+
+  // Hamed 2026-12-13 (Figma 19.5): This computer, SSH and Herdr panes have no server revision, so their pane menu
+  // had no Theme. The override is kept on this computer; Edit themes opens Settings › Terminal.
+  it("offers the pane Theme for a pane without a server revision and keeps the choice on this computer", async () => {
+    flags.terminalLooks = true;
+    useShellSessions.setState({ sessions: [] });
+    useLocalPaneThemes.setState({ overrides: {} });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    const pane = terminals()[0]!;
+    fireEvent.contextMenu(pane);
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Theme" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Paper" }));
+    await waitFor(() => expect(pane).toHaveAttribute("data-pane-background", "#F4EFE4"));
+    expect(useLocalPaneThemes.getState().overrides[ORIGIN]).toBe("paper");
+    expect(api.patch).not.toHaveBeenCalled();
+    fireEvent.contextMenu(pane);
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Theme" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Use default/ }));
+    await waitFor(() => expect(pane).not.toHaveAttribute("data-pane-background"));
+    expect(useLocalPaneThemes.getState().overrides).toEqual({});
   });
 
   it("keeps the mounted Electron pane's chosen Paper look through a revision conflict", async () => {
