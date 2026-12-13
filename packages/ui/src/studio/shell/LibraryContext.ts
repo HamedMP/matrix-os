@@ -14,6 +14,8 @@ export const views = ["All sessions", "Agents", "Terminals", "Chats"] as const;
 export type LibraryPage = (typeof directories)[number] | (typeof views)[number];
 export interface LibraryProps {
   children: ReactNode;
+  account?: string | null;
+  projectRename?(row: StudioSidebarV1ScopeRow): import("./PlaceTitle.js").RenamePlace | undefined;
   folder?: { controller: StudioFolderBrowserController; host: StudioFolderBrowserHost };
   spacesState?: StudioSpacesSnapshot["status"];
   retrySpaces?: () => void;
@@ -42,6 +44,7 @@ export interface LibraryProps {
   sessionKey?: (id: string) => string | undefined;
 }
 export interface LibraryState extends LibraryProps {
+  project?: StudioSidebarV1ScopeRow;
   top: TabView[];
   left: TabView[];
   activeTop: string | null;

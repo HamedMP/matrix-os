@@ -17,6 +17,7 @@ import type { InlineCreateMode, InlineCreatePlace } from "./inline-create.js";
 
 export interface StudioSpacePageProps extends ScopeRowsActions {
   model: SpacePageModel | null;
+  renameSpace?: import("./PlaceTitle.js").RenamePlace;
   settingsControls?: ReactNode;
   saveHerdrSpace?: ReactNode;
   /** Opens the linked project's folder page; without it the project shows no Open (no dead button). */
@@ -59,7 +60,7 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
   return share || open ? <>{share}{open}</> : undefined;
 }
 
-export function StudioSpacePage({ model, settingsControls, saveHerdrSpace, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerdrSpace, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
@@ -90,6 +91,7 @@ export function StudioSpacePage({ model, settingsControls, saveHerdrSpace, onOpe
       <ScopeHeader
         lead={<span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
         title={model.label}
+        renameSpace={renameSpace}
         subline={spaceSubline(model)}
         actions={hasActions ? <>
           {saveHerdrSpace}

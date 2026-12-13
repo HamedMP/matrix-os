@@ -1,3 +1,4 @@
+import { PlaceTitle, type RenamePlace } from "../shell/PlaceTitle.js";
 import type { ReactNode } from "react";
 import { ArrowRight, Bot, ExternalLink, Folder, FolderOpen, MessageSquare, Plus, Sparkles, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
@@ -31,6 +32,7 @@ export interface FolderPageTab {
 }
 
 export interface FolderPageProps {
+  projectTitle?: {name:string;rename?:RenamePlace};
   computerName: string;
   /** Home-relative folder ("" = home), e.g. "code/kiki-tools". */
   path: string;
@@ -176,7 +178,7 @@ export function FolderPage(props: FolderPageProps) {
       <header className="st-folder-head">
         <span className="st-folder-tile" aria-hidden><Folder /></span>
         <div className="st-folder-titles">
-          <h1 className="st-folder-title">{name}</h1>
+          <PlaceTitle className="st-folder-title" kind="Project" title={props.projectTitle?.name ?? name} rename={props.projectTitle?.rename} />
           <p className="st-folder-sub">{subtitle(props)}</p>
         </div>
         <FolderActions {...props} empty={empty} />

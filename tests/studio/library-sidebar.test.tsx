@@ -10,7 +10,7 @@ import {
 } from "../../packages/ui/src/studio/model/sidebar-v1";
 import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar";
 import { StudioLibrary } from "../../packages/ui/src/studio/shell/StudioLibrary";
-import { LibraryDirectory } from "../../packages/ui/src/studio/shell/LibraryDirectory";
+import { TabBar } from "../../packages/ui/src/studio/shell/TabBar";
 
 afterEach(cleanup);
 const computer = {
@@ -21,7 +21,7 @@ const computer = {
   projects: ["Studio", "Docs", "Mobile", "Website"].map((name) => ({ id: name.toLowerCase(), name })),
   terminals: [{ id: "dev", title: "Dev server", status: "working" }],
 } as const;
-function Host({ retry = vi.fn(), open = vi.fn(), canOpen = true }) {
+function Host({ retry = vi.fn(), open = vi.fn(), rename = vi.fn(), canOpen = true }) {
   const [selection, select] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
   const [search, setSearch] = useState("");
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, selection);
@@ -29,6 +29,7 @@ function Host({ retry = vi.fn(), open = vi.fn(), canOpen = true }) {
   return (
     <StudioLibrary
       {...scope}
+      projectRename={() => rename}
       spacesState="unavailable"
       retrySpaces={retry}
       tabs={[]}
@@ -54,7 +55,7 @@ function Host({ retry = vi.fn(), open = vi.fn(), canOpen = true }) {
         split={0.5}
         v1={scope}
       />
-      <LibraryDirectory />
+      <TabBar tabs={[]} activeId={null} onActivate={vi.fn()} onClose={vi.fn()} />
     </StudioLibrary>
   );
 }
@@ -81,4 +82,35 @@ it("keeps the Spaces retry and active computer activity visible without opening 
   expect(screen.getByRole("button", { name: "All computers" }).textContent).toContain("1 running");
   fireEvent.click(spaces.getByRole("button", { name: "Spaces" }));
   expect(spaces.queryByText(/unavailable/i)).toBeNull();
+});
+
+it("opens a project without a folder as a real preview and lets the user correct a failed rename", async () => {
+  const rename = vi.fn().mockRejectedValueOnce(new Error("secret response")).mockResolvedValueOnce(undefined);
+  render(<Host canOpen={false} rename={rename} />);
+  const projects = within(screen.getByRole("region", { name: "Projects" }));
+  fireEvent.click(projects.getByText("Studio"));
+  fireEvent.click(projects.getByText("Docs"));
+  expect(
+    screen
+      .getAllByRole("tab")
+      .filter((tab) => tab.closest('[aria-label="Open tabs"]'))
+      .map((el) => el.textContent),
+  ).toEqual(["Docs"]);
+  const heading = within(screen.getByRole("heading", { name: "Docs" }));
+  fireEvent.click(heading.getByText("Docs"));
+  const input = screen.getByRole("textbox", { name: "Project name" });
+  fireEvent.change(input, { target: { value: "  Handbook  " } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("secret response")).toBeNull();
+  expect(rename).toHaveBeenCalledWith("Handbook");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("Docs", { selector: "h1 button" });
+  expect(rename).toHaveBeenCalledTimes(2);
+  fireEvent.click(projects.getByText("Studio"));
+  expect(screen.getByRole("tab", { name: "Docs" })).toBeTruthy();
+  fireEvent.keyDown(window, { metaKey: true, code: "Digit1" });
+  expect(screen.getByRole("tab", { name: "Docs", selected: true })).toBeTruthy();
+  fireEvent.keyDown(window, { metaKey: true, code: "KeyW" });
+  expect(screen.queryByRole("tab", { name: "Docs" })).toBeNull();
 });

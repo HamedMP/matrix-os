@@ -382,3 +382,32 @@ describe("scope page surfaces and openers", () => {
     expect(screen.getByRole("region", { name: "Open this computer in Studio" })).toBeInTheDocument();
   });
 });
+
+it("lets an owner edit the Space heading, cancel, and commit once at the displayed revision", async () => {
+  const saved: StudioSpace = {
+    id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 2, name: "Release day",
+    placement: { kind: "all" }, source: {kind:"created"}, linkedProject: null, color: null, pinned: false, updatedAt: new Date(NOW).toISOString(),
+  };
+  const update = vi.fn(async () => ({...saved,name:"Launch",revision:3}));
+  const controller = createStudioSpacesController();
+  controller.bind("owner", { list:async()=>({spaces:[saved]}), update } as unknown as StudioSpacesSdk);
+  await controller.refresh();
+  const sources = {...SOURCES,ownerSpaces:{spaces:[saved],computers:{}}};
+  render(<StudioScopePageContext.Provider value={{sources, ownerSpacesController:controller,onOpen:vi.fn()}}>
+    <StudioSpacePageSurface active tabRef={{kind:"builtin",computerId:"local",path:STUDIO_SPACE_PAGE_PATH,
+      params:{space:studioScopeToken("user:"+saved.id)}}}/>
+  </StudioScopePageContext.Provider>);
+  const heading=within(screen.getByRole("heading",{name:"Release day"}));
+  fireEvent.click(heading.getByText("Release day"));
+  const input=screen.getByRole("textbox",{name:"Space name"});
+  fireEvent.change(input,{target:{value:"Discard"}});
+  fireEvent.keyDown(input,{key:"Escape"});
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Release day"}));
+  const next=screen.getByRole("textbox",{name:"Space name"});
+  fireEvent.change(next,{target:{value:" Launch "}});
+  fireEvent.keyDown(next,{key:"Enter"});
+  fireEvent.blur(next);
+  await waitFor(()=>expect(update).toHaveBeenCalledTimes(1));
+  expect(update).toHaveBeenCalledWith({id:saved.id,name:"Launch",baseRevision:2},expect.anything());
+});

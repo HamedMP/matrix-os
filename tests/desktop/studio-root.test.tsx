@@ -1659,7 +1659,7 @@ describe("Electron Studio root", () => {
       act(() => useStudioShell.getState().setView("desktop"));
       expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
       act(() => useStudioShell.getState().setView("studio"));
-      expect(sidebarScopes().getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+      expect(sidebarScopes().getByRole("button", { name: "All computers", exact: true })).toHaveAttribute("aria-pressed", "true");
       await act(async () => { runStudioShortcut("tabs.new"); });
       expect(invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.objectContaining({ machine: "ci" }));
       expect(hosted).toHaveBeenCalledTimes(1);

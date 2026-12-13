@@ -1,3 +1,4 @@
+import { PlaceTitle, type RenamePlace } from "./PlaceTitle.js";
 import { Fragment, type ReactNode } from "react";
 
 /** The scope pages' shared chrome (Figma 97.3, 97.5): breadcrumbs, the header, and titled cards. */
@@ -17,12 +18,12 @@ export function ScopeCrumbs({ trail }: { trail: readonly string[] }) {
   );
 }
 
-export function ScopeHeader({ lead, title, subline, actions }: { lead: ReactNode; title: string; subline: string; actions?: ReactNode }) {
+export function ScopeHeader({ lead, title, subline, actions, renameSpace }: { renameSpace?: RenamePlace; lead: ReactNode; title: string; subline: string; actions?: ReactNode }) {
   return (
     <header className="st-scope-header">
       <span className="st-scope-lead">{lead}</span>
       <div className="st-scope-heading">
-        <h1 className="st-scope-title">{title}</h1>
+        <PlaceTitle className="st-scope-title" title={title} kind="Space" rename={renameSpace}/>
         <p className="st-scope-subline">{subline}</p>
       </div>
       {actions ? <div className="st-scope-header-actions">{actions}</div> : null}

@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { StudioSpaceUpdateInputSchema } from "@matrix-os/contracts/studio";
 import type { StudioSpace, StudioSpaceMapHerdrInput } from "@matrix-os/contracts/studio";
 import { SectionLoading } from "../../studio-section/SectionStates.js";
 import { Layers, Monitor } from "lucide-react";
@@ -83,6 +84,19 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
   const persisted = model && sources?.ownerSpaces?.spaces.find(({ id }) => model.id === `user:${id}`);
+  const controller = host.ownerSpacesController;
+  const authority = controller?.captureAuthority();
+  const renameSpace = active && persisted && controller && authority ? async (name: string) => {
+    const input = StudioSpaceUpdateInputSchema.parse({id:persisted.id,baseRevision:persisted.revision,name});
+    const canDispatch = () => controller.captureAuthority() === authority && controller.getSnapshot().status === "ready"
+      && controller.getSnapshot().spaces.some(space => space.id === persisted.id && space.revision === persisted.revision);
+    try {
+      await controller.update(input,{canDispatch});
+    } catch (error) {
+      if(controller.captureAuthority() === authority) await controller.refresh();
+      throw error;
+    }
+  } : undefined;
   const settingsControls = persisted && sources && host.ownerSpacesController
     ? <StudioSpaceSettingsControls key={persisted.id} space={persisted} controller={host.ownerSpacesController}
       sources={sources} active={active} resolveProjectRepo={host.resolveSpaceProjectRepo} /> : undefined;
@@ -94,7 +108,7 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
     }} /> : undefined;
   return (
     <>
-      <StudioSpacePage key={model?.id ?? token} model={model} settingsControls={settingsControls} saveHerdrSpace={saveHerdrSpace} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
+      <StudioSpacePage key={model?.id ?? token} model={model} renameSpace={renameSpace} settingsControls={settingsControls} saveHerdrSpace={saveHerdrSpace} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(openFolder ? { onOpenFolder: openFolder } : {})}
         {...(shareFolder ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />

@@ -1,3 +1,4 @@
+import { useLibraryProjects } from "./use-library-projects.js";
 import { scopePageToken, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH } from "./scope-page-open.js";
 import { studioScopeToken } from "../model/scope-pages.js";
 import { studioProjectPageId } from "../project-page/project-page-host.js";
@@ -31,7 +32,8 @@ function track(trail: Trail, id: string): Trail {
   return { ids, at: ids.length - 1 };
 }
 
-export function StudioLibrary(props: LibraryProps) {
+export function StudioLibrary(host: LibraryProps) {
+  const { props, places, project } = useLibraryProjects(host);
   const { tabs, activeId, model } = props;
   const keys = useLibraryBindings();
   const [order, setOrder] = useState<string[]>([]);
@@ -55,7 +57,7 @@ export function StudioLibrary(props: LibraryProps) {
   const scopeKey = studioSidebarV1ScopeKey(props.selection);
   // Native restore and Web window reuse can supply an existing tab without a sidebar click.
   // Resolve its live reference before falling back to the place that opened the session.
-  const placeById = new Map<string, ScopeRow>();
+  const placeById = new Map(places);
   for (const tab of tabs) {
     if (sessionTab(tab)) continue;
     const ref = props.tabRef?.(tab.id);
@@ -86,7 +88,12 @@ export function StudioLibrary(props: LibraryProps) {
     order,
     pinned,
   ).map((id) => byId.get(id)!);
-  const top = sorted.filter((tab) => !sessionTab(tab));
+  const top = sorted
+    .filter((tab) => !sessionTab(tab))
+    .map((tab) => {
+      const place = placeById.get(tab.id);
+      return place ? { ...tab, title: place.label } : tab;
+    });
   const left = sorted.filter((tab) => {
     if (!sessionTab(tab)) return false;
     if (props.selection.kind === "all" || tab.id === activeId) return true;
@@ -118,7 +125,10 @@ export function StudioLibrary(props: LibraryProps) {
     if (preview && !byId.has(preview)) setPreview(null);
   }, [visibleKey]);
   useLayoutEffect(() => {
-    if (activeId == null || props.disabled) return;
+    if (activeId == null || props.disabled) {
+      previous.current = null;
+      return;
+    }
     setTrail((t) => track(t, activeId));
     if (activeId === previous.current) return;
     previous.current = activeId;
@@ -155,7 +165,7 @@ export function StudioLibrary(props: LibraryProps) {
     const interact = (event: Event) => {
       if (
         event.target instanceof Element &&
-        event.target.closest(".st-tab-panels") &&
+        event.target.closest(".st-tab-panels, .st-library-project") &&
         !(
           event instanceof KeyboardEvent &&
           (event.metaKey || event.ctrlKey || event.altKey || ["Meta", "Control", "Alt", "Shift"].includes(event.key))
@@ -203,6 +213,7 @@ export function StudioLibrary(props: LibraryProps) {
   }
   const lib: LibraryState = {
     ...props,
+    project,
     keys,
     top,
     left,

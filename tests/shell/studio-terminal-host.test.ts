@@ -2,7 +2,7 @@
 // changing method, path, body or losing its timeout signal; a failed request throwing into a menu handler.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  deleteStudioTerminalTab, readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, studioTerminalTabRequest,
+  renameStudioProject, readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, studioTerminalTabRequest,
 } from "../../shell/src/lib/studio-terminal-host";
 
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
@@ -36,8 +36,8 @@ describe("studio terminal host adapter (web)", () => {
 
   it("deletes with DELETE and reports the gateway's answer", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(new Response(null, { status: 404 }));
-    await expect(deleteStudioTerminalTab("tws_a", "tt_1")).resolves.toBe(true);
-    await expect(deleteStudioTerminalTab("tws_a", "tt_1")).resolves.toBe(false);
+    await expect(studioTerminalTabRequest("tws_a:tt_1", "", "DELETE")).resolves.toBe(true);
+    await expect(studioTerminalTabRequest("tws_a:tt_1", "", "DELETE")).resolves.toBe(false);
     const [url, init] = call(fetchMock);
     expect(url).toBe("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1");
     expect(init.method).toBe("DELETE");
@@ -63,4 +63,14 @@ describe("studio terminal host adapter (web)", () => {
     await expect(studioTerminalTabRequest("tws_a:tt_1", "/interrupt", "POST")).resolves.toBe(false);
     expect(warn).toHaveBeenCalledWith("[studio] terminal request failed:", "TypeError");
   });
+});
+
+it("renames the selected project through its bound computer and rejects a replaced project", async () => {
+  const project = {id:"proj_docs",slug:"docs"};
+  const request = vi.fn().mockResolvedValueOnce(Response.json({project:{...project,name:"Handbook"}}))
+    .mockResolvedValueOnce(Response.json({project:{...project,id:"proj_other",name:"Handbook"}}));
+  const binding = {request,signal:new AbortController().signal} as unknown as import("@matrix-os/ui/computers").ComputerBinding;
+  await renameStudioProject(project,"Handbook",binding);
+  expect(request).toHaveBeenCalledWith("/api/projects/docs",{method:"PATCH",body:{name:"Handbook"},timeoutMs:10000});
+  await expect(renameStudioProject(project,"Handbook",binding)).rejects.toThrow();
 });

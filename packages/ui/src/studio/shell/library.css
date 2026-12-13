@@ -85,7 +85,7 @@
   padding: 5px 0;
 }
 .st-library-start button,
-.st-library-page button:not(.st-row),
+.st-library-page button:not(.st-row, .st-place-title, .st-btn),
 .st-library-page-tab,
 .st-library-settings button {
   display: inline-flex;
@@ -480,3 +480,28 @@
 .st-library-folder ~ .st-tab-panels {
   display: none;
 }
+
+.st-library-project h1 { margin: 0; min-width: 0; font: var(--studio-text-title); }
+.st-studio-root .st-place-title, button.st-place-title {
+  display: block;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: text;
+  border: 0;
+  margin: 0 -5px;
+  padding: 2px 5px;
+  border-radius: var(--studio-radius-sm);
+  max-width: calc(100% + 10px);
+  background: transparent;
+}
+.st-place-title:hover, .st-studio-root .st-place-title:hover { background: var(--studio-sidebar-hover); }
+.st-place-title:focus-visible { outline: 1px solid var(--studio-focus-color); }
+.st-place-editor { min-width: 0; width: min(32ch, 100%); }
+.st-place-editor .st-input { width: 100%; font: var(--studio-text-body-medium); }
+.st-library-project > header { border-bottom: 1px solid var(--studio-border-default); padding-bottom: 14px; }
+.st-library-project ~ .st-tab-panels { display:none; }

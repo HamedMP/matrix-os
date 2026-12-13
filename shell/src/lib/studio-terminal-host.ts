@@ -131,3 +131,16 @@ async function studioTerminalTabResponse(terminalRef: string, suffix: "" | "/int
     return undefined;
   }
 }
+
+/** Edit the display name, never the project slug or filesystem path. */
+export async function renameStudioProject(project: {slug: string; id?: string}, name: string, binding?: ComputerBinding | null) {
+  const path = "/api/projects/" + encodeURIComponent(project.slug);
+  const response = binding
+    ? await binding.request(path, {method: "PATCH", body: {name}, timeoutMs: API_TIMEOUT_MS})
+    : await fetch(getGatewayUrl()+path, {method: "PATCH", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name}), signal: AbortSignal.timeout(API_TIMEOUT_MS)});
+  if (!response.ok) throw new Error("Project update failed");
+  const result = (await response.json())?.project;
+  binding?.signal.throwIfAborted();
+  if (result?.slug !== project.slug || result.id !== project.id || result.name !== name) throw new Error("Project changed");
+}

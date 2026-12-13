@@ -7,6 +7,18 @@ import { useDesktopSurfaces } from "../../../stores/desktop-surfaces";
 import { useFilesNavigation } from "../../../stores/files-navigation";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../../stores/tabs";
 
+/** Studio and the work rail share the same identity checks and cache updates. */
+export async function patchProjectMetadata(project:Project, patch:{name?:string;description?:string;pinned?:boolean}, current:()=>boolean) {
+  const api=useConnection.getState().api;
+  if(!api || !current())throw new DOMException("Project changed","AbortError");
+  const response = await api.patch<{ project: unknown }>(`/api/projects/${encodeURIComponent(project.slug)}`, patch);
+  if (!current()) throw new DOMException("Project changed","AbortError");
+  const updated = parseProject(response.project);
+  if (!updated || updated.slug !== project.slug || updated.id !== project.id) throw new Error("Invalid project response");
+  useBoard.getState().applyProjectMetadata(updated);
+  useTabs.setState(state => ({ tabs: state.tabs.map(tab => tab.kind === "project" && tab.projectSlug === updated.slug ? { ...tab, title: updated.name } : tab) }));
+}
+
 export function useProjectActions(project: Project) {
   const api = useConnection(state => state.api);
   const runtimeSlot = useConnection(state => state.runtimeSlot);
@@ -27,15 +39,10 @@ export function useProjectActions(project: Project) {
     if (!api || busy.current) return false;
     const requestGeneration = generation.current;
     const runtimeGeneration = captureRuntimeGeneration();
-    const current = () => generation.current === requestGeneration && isCurrentRuntimeGeneration(runtimeGeneration);
+    const current = () => generation.current === requestGeneration && isCurrentRuntimeGeneration(runtimeGeneration) && api === useConnection.getState().api;
     busy.current = true; setPending(true); setError(null);
     try {
-      const response = await api.patch<{ project: unknown }>(`/api/projects/${encodeURIComponent(project.slug)}`, patch);
-      if (!current()) return false;
-      const updated = parseProject(response.project);
-      if (!updated || updated.slug !== project.slug || updated.id !== project.id) throw new Error("Invalid project response");
-      useBoard.getState().applyProjectMetadata(updated);
-      useTabs.setState(state => ({ tabs: state.tabs.map(tab => tab.kind === "project" && tab.projectSlug === updated.slug ? { ...tab, title: updated.name } : tab) }));
+      await patchProjectMetadata(project,patch,current);
       return true;
     } catch (err: unknown) {
       console.warn("[project-actions] Update failed:", err instanceof Error ? err.name : "UnknownError");

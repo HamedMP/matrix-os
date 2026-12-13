@@ -1,3 +1,4 @@
+import { useLibrary } from "../shell/LibraryContext.js";
 import { createContext, useContext, useEffect, useState, type ComponentType } from "react";
 import { Folder } from "lucide-react";
 import { isHomeRelativeFolderPath, STUDIO_V2_FOLDER_SHARE_FLAG, type StudioTabRef } from "@matrix-os/contracts/studio";
@@ -100,6 +101,9 @@ function FolderWorkList({ live, onOpen }: { live: readonly FolderLiveItem[]; onO
 }
 
 function FolderPageView({ host, computerId, path, active }: { host: StudioFolderPageHost; computerId: string; path: string; active: boolean }) {
+  const library = useLibrary();
+  const projects = library?.scopes.Projects.filter(row => row.scope.kind === "project" && row.scope.computerId === computerId && row.path === path);
+  const project = projects?.length === 1 ? projects[0] : undefined;
   const itemCount = host.useFolderItemCount(computerId, path);
   const live = host.useFolderLive(computerId, path);
   const [info, setInfo] = useState<FolderPageInfo | null>(null);
@@ -133,6 +137,7 @@ function FolderPageView({ host, computerId, path, active }: { host: StudioFolder
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
   return (
     <FolderPage
+      projectTitle={project ? {name:project.label,rename:active ? library?.projectRename?.(project) : undefined} : undefined}
       computerName={host.computerName(computerId)}
       path={path}
       itemCount={itemCount}

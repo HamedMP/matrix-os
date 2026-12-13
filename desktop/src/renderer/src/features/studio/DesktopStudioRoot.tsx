@@ -43,6 +43,8 @@ import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { desktopStudioConnectorsSource } from "./desktop-studio-connectors";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
+import { patchProjectMetadata } from "../work/work-rail/use-project-actions";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
@@ -932,7 +934,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   return (
     <div className="st-studio-root" data-testid="studio-root">
-      <StudioLibrary model={sidebarV1} selection={sidebarScope} onSelect={selectSidebarScope}
+      <StudioLibrary account={growthUser} projectRename={({scope}) => {
+          if (!api || scope.kind !== "project" || scope.computerId !== computerId) return;
+          const project = data.projects.find(p => p.slug === scope.id && !p.archivedAt);
+          if (!project) return;
+          const generation = captureRuntimeGeneration();
+          return name => patchProjectMetadata(project, {name}, () => isCurrentRuntimeGeneration(generation)
+            && useConnection.getState().api === api
+            && useBoard.getState().projects.some(p => p.slug === project.slug && p.id === project.id && !p.archivedAt));
+        }} model={sidebarV1} selection={sidebarScope} onSelect={selectSidebarScope}
         tabs={tabViews} activeId={activeTabId} onActivate={activateStudioTab} onClose={closeStudioTab}
         reorder={ids=>useTabs.setState(state=>{
           const ordered=ids.flatMap(id=>state.tabs.filter(t=>t.id===id));

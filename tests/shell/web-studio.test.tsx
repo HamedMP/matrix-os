@@ -526,7 +526,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
 
     const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
-    const all = upper.getByRole("button", { name: "All" });
+    const all = upper.getByRole("button", { name: "All computers" });
     expect(upper.queryByRole("button", { name: "api", exact: true })).toBeNull();
     fireEvent.click(upper.getByRole("button", { name: "Expand Main computer" }));
     expect(upper.queryByRole("button", { name: "api", exact: true })).toBeNull();
@@ -574,7 +574,7 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const scope = within(screen.getByRole("region", { name: "Sidebar scopes" }));
-    const all = scope.getByRole("button", { name: "All" });
+    const all = scope.getByRole("button", { name: "All computers" });
     fireEvent.click(scope.getByRole("button", { name: /^Main computer$/ }));
     expect(all).toHaveAttribute("aria-pressed", "false");
     expect(upperTerminalTab("api")).toBeVisible();
@@ -1211,7 +1211,7 @@ describe("Web Studio", () => {
             workspaceTab: { workspaceId, tabId, tabName: terminal.savedTabName } },
         };
       }) }) }));
-      expect(within(screen.getByRole("region", { name: "Sidebar scopes" })).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(screen.getByRole("region", { name: "Sidebar scopes" })).getByRole("button", { name: "All computers" })).toHaveAttribute("aria-pressed", "true");
       const sidebar = browseSessionTree();
       expect(sidebar.querySelector("[data-shelf-header]")).toBeNull();
       const names = within(sidebar).getAllByRole("treeitem").map((row) => row.getAttribute("aria-label") ?? "");

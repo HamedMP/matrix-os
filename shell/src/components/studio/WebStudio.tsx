@@ -637,7 +637,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     ready: terminals.loaded,
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
-  const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
+  const newChat = () => {
+    const scope = sidebarV1.selection;
+    const project = scope.kind === "project" && scope.computerId === COMPUTER_ID
+      ? terminals.projects.find(p => p.slug === scope.id && !p.archivedAt) : undefined;
+    if (project) void chat?.newChat(project.id ?? project.slug);
+    else void chat?.newChat();
+    open("Chat", "__chat__");
+  };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
   // A project row's "+" › New terminal opens in that project's own workspace (L5.1).
@@ -834,7 +841,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
-      <StudioLibrary browser model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
+      <StudioLibrary browser account={spaceOwnerId} projectRename={({scope}) =>
+          scope.kind === "project" && scope.computerId === COMPUTER_ID ? terminals.renameProject?.(scope.id) : undefined}
+        model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
         tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
         onNew={()=>{if(sidebarV1.selection.kind==="project")newTerminalInProject({id:sidebarV1.selection.id,name:sidebarV1.model.label});else newTerminal();}}
         onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}

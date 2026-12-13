@@ -11,7 +11,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
-import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
+import { renameStudioProject, readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions, type WebTerminalSession } from "./web-studio-terminals";
 import { useWebProjectDiscovery } from "./use-web-project-discovery";
 
@@ -53,6 +53,15 @@ export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null,
   return {
     ...themes,
     projects: enabled ? projects.data ?? [] : [],
+    renameProject: (slug: string) => {
+      const project = enabled && projects.data?.find(p => p.slug === slug && !p.archivedAt);
+      if (!project) return;
+      return async (name: string) => {
+        await renameStudioProject(project, name, binding);
+        const result = await projects.refetch();
+        if (result.isError) throw new Error("Project list unavailable");
+      };
+    },
     failed: enabled && sessions.isError,
     /** The first list answer (or failure) has arrived: until then a missing terminal or scope is "not loaded yet". */
     loaded: enabled && sessions.isFetched,

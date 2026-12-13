@@ -1,3 +1,5 @@
+import { PlaceTitle } from "./PlaceTitle.js";
+import { Button } from "../../Button.js";
 import { useLayoutEffect, useState } from "react";
 import { ChevronDown, Folder, Layers, ListFilter, MessageSquare, Monitor, Plus, SquareTerminal } from "lucide-react";
 import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
@@ -57,7 +59,7 @@ function results(lib: LibraryState, local: boolean) {
         : r.session.agent || r.session.kind === "agent"
           ? "Agents"
           : "Terminals";
-    if (lib.page !== views[0] && lib.page !== kind) continue;
+    if (lib.page && lib.page !== views[0] && lib.page !== kind) continue;
     const computer =
       r.type === "session" ? lib.scopes.Computers.find((c) => c.scope.id === r.computerId)?.label : r.computerChip;
     const project =
@@ -115,9 +117,51 @@ function Pick({
 }
 export function LibraryDirectory() {
   const lib = useLibrary();
-  if (!lib?.page) return null;
+  if (!lib) return null;
+  if (!lib.page && lib.project) return <ProjectOverview key={lib.project.key} lib={lib} row={lib.project} />;
+  if (!lib.page) return null;
   return <Page key={lib.page} lib={lib} />;
 }
+function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1ScopeRow }) {
+  const scope = row.scope;
+  if (scope.kind !== "project") return null;
+  const machine = lib.scopes.Computers.find((c) => c.scope.id === scope.computerId);
+  const sessions = results(lib, true);
+  return (
+    <section className="st-library-page st-library-project ph-no-capture" aria-label="Project overview">
+      <header>
+        <span className="st-project-page-icon" aria-hidden>
+          {Array.from(row.label)[0]?.toLowerCase()}
+        </span>
+        <PlaceTitle title={row.label} kind="Project" rename={lib.projectRename?.(row)} />
+        <small>{machine?.label}</small>
+        <span className="st-tabbar-spacer" />
+        <Button tone="studio" variant="outline" size="sm" onClick={lib.onNewChat}>
+          <MessageSquare aria-hidden />
+          New chat
+        </Button>
+        <Button tone="studio" variant="primary" size="sm" onClick={lib.onNew}>
+          <SquareTerminal aria-hidden />
+          New terminal
+        </Button>
+      </header>
+      <div className="st-library-results">
+        <h3>Sessions · {sessions.length}</h3>
+        {!sessions.length && <p>No sessions in this project yet.</p>}
+        {sessions.map((e) => (
+          <button key={e.id} type="button" className="st-row" onClick={e.run}>
+            {e.kind === "Chats" ? <MessageSquare aria-hidden /> : <SquareTerminal aria-hidden />}
+            <span className="st-library-title">{e.title}</span>
+            <small>{e.status}</small>
+          </button>
+        ))}
+        <h3>Location</h3>
+        <p>{machine?.label} · No folder reported</p>
+      </div>
+    </section>
+  );
+}
+
 function Page({ lib }: { lib: LibraryState }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("All");
