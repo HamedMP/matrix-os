@@ -299,7 +299,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
           />
   );
   const showTabs=library && !search && !inlineCreate;
-  const allCount=library?.model.sections.flatMap(section=>section.rows).find(row=>row.scope.kind==="all")?.count;
+  const allCount=library?.model.inventory?.().filter(row=>row.type==="chat"||row.type==="session").length ?? library?.model.sections.flatMap(section=>section.rows).find(row=>row.scope.kind==="all")?.count;
   const paneSplit=preview ?? (showTabs && !browsing && split===STUDIO_PANE_SPLIT.default ? 0.69 : split);
   return (
     <div className="st-sidebar st-sidebar-v1 ph-no-capture" data-library={library ? "" : undefined} onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>

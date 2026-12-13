@@ -1,3 +1,4 @@
+import { studioChatFacts } from "@matrix-os/ui/studio";
 import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, StudioComputerIdSchema, StudioProjectIdSchema, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
@@ -123,6 +124,7 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure (WS-5).
       const failureReason = c.canonicalRecord ? chatRowFailureReason(c.canonicalRecord) : undefined;
       return {
+        ...(c.canonicalRecord ? studioChatFacts(c.canonicalRecord) : {}),
         id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
         ...(lastReplyAt !== undefined ? { lastReplyAt } : {}), ...(failureReason ? { failureReason } : {}),
         ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),

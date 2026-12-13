@@ -12,7 +12,14 @@ export interface SidebarCurrentAction {
   state: "working" | "blocked";
 }
 
-export interface TreeSession {
+export interface SessionDetails {
+  updatedAt?: string | null;
+  agent?: string | null;
+  accountLabel?: string;
+  activeMs?: number;
+  totalTokens?: number;
+}
+export interface TreeSession extends SessionDetails {
   incarnation?: string;
   id: string;
   title: string;
@@ -57,7 +64,7 @@ export interface TreeComputer {
   projects: readonly TreeProject[];
 }
 
-export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null; git?: SidebarGitProvenance | null }
+export interface TreeChat extends SessionDetails { computerId?: string; projectId?: string | null; id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null; git?: SidebarGitProvenance | null }
 
 /** Where a space comes from (sidebar option A): a user space, an adopted Herdr space or a repo-bound project. */
 export type SidebarSpaceColor = NonNullable<StudioSpace["color"]>;

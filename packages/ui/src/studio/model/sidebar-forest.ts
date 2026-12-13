@@ -394,7 +394,7 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
     ...(extra.lines && extra.lines.length > 0 ? { lines: extra.lines } : {}),
   };
   const session = (from: ForestTerminal, kind: TreeSession["kind"] = from.kind ?? "terminal"): TreeSession => ({
-    id: from.id, title: from.title, kind, status: from.status,
+    id: from.id, title: from.title, kind, status: from.status, ...(from.updatedAt ? { updatedAt: from.updatedAt } : {}),
     ...(from.incarnation ? { incarnation: from.incarnation } : {}), ...(from.meta ? { meta: from.meta } : {}), ...(from.ref ? { ref: from.ref } : {}),
     ...(from.agent ? { agent: from.agent } : {}), ...(from.process ? { process: from.process } : {}),
     ...(from.agentSessionTitle ? { agentSessionTitle: from.agentSessionTitle } : {}),

@@ -1,14 +1,14 @@
+import { LibrarySessionsPage, SessionMark, sessionDetails } from "./LibrarySessionsPage.js";
 import { LibrarySpaceNotice } from "./LibrarySpaceNotice.js";
 import { PlaceMark, PlaceNavigation, PlaceStat } from "./LibraryPlace.js";
 import { ScopeCard } from "./ScopePageChrome.js";
 import { PlaceTitle } from "./PlaceTitle.js";
 import { Button } from "../../Button.js";
 import { useLayoutEffect, useState } from "react";
-import { ChevronDown, Folder, Layers, ListFilter, MessageSquare, Monitor, Plus, SquareTerminal } from "lucide-react";
-import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
+import { ChevronDown, ListFilter, MessageSquare, Plus, SquareTerminal } from "lucide-react";
+
 import { SidebarSearch } from "../primitives/SidebarSearch.js";
-import { statusLabel } from "../primitives/primitive-model.js";
-import { Status } from "../primitives/Status.js";
+
 import { directories, useLibrary, views, type LibraryState } from "./LibraryContext.js";
 import { Menu, ContextMenu } from "./Menu.js";
 import type { SidebarRow } from "../model/session-tree.js";
@@ -22,6 +22,8 @@ type Entry = {
   status?: string;
   computer?: string;
   scope?: StudioSidebarV1ScopeRow;
+  driver?: string | null;
+  harness?: string;
   row?: Extract<SidebarRow, { type: "chat" | "session" }>;
   run: () => void;
 };
@@ -46,39 +48,13 @@ function results(lib: LibraryState, local: boolean) {
     }
     return output;
   }
-  const list = local
-    ? [...lib.model.rows, ...lib.model.terminalRows]
-    : (lib.inventory?.() ?? [...lib.model.rows, ...lib.model.terminalRows]);
-  const used = new Set<string>();
+  const list = lib.model.inventory?.(local ? lib.selection : undefined) ?? [...lib.model.rows, ...lib.model.terminalRows];
   for (const r of list) {
     if (r.type !== "session" && r.type !== "chat") continue;
-    const item = r.type === "session" ? r.session : r.chat;
-    const key = r.type === "session" ? (r.terminalKey ?? r.key) : r.key;
-    if (used.has(key)) continue;
-    used.add(key);
-    const kind =
-      r.type === "chat" || r.session.kind === "chat"
-        ? "Chats"
-        : r.session.agent || r.session.kind === "agent"
-          ? "Agents"
-          : "Terminals";
-    if (lib.page && lib.page !== views[0] && lib.page !== kind) continue;
-    const computer =
-      r.type === "session" ? lib.scopes.Computers.find((c) => c.scope.id === r.computerId)?.label : r.computerChip;
-    const project =
-      r.type === "session"
-        ? lib.scopes.Projects.find(
-            (p) => p.scope.kind === "project" && p.scope.id === r.projectId && p.scope.computerId === r.computerId,
-          )?.label
-        : null;
+    const entry = sessionDetails(lib, r);
     output.push({
-      id: key,
-      title: item.title || item.id,
-      detail: [project, computer, item.meta].filter(Boolean).join(" · "),
-      kind,
-      status: statusLabel(item.status),
-      computer,
-      row: r,
+      ...entry,
+      id: r.key,
       run: () => {
         lib.show(null);
         lib.onOpen(r);
@@ -123,6 +99,7 @@ export function LibraryDirectory() {
   if (!lib) return null;
   if (!lib.page && lib.project) return <ProjectOverview key={lib.project.key} lib={lib} row={lib.project} />;
   if (!lib.page) return null;
+  if (views.some((view) => view === lib.page)) return <LibrarySessionsPage lib={lib} />;
   return <Page key={lib.page} lib={lib} />;
 }
 function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1ScopeRow }) {
@@ -166,7 +143,7 @@ function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1
           {!sessions.length && <p className="st-scope-quiet">No sessions in this project yet.</p>}
           {sessions.map((e) => (
             <button key={e.id} type="button" className="st-row" onClick={e.run}>
-              {e.kind === "Chats" ? <MessageSquare aria-hidden /> : <SquareTerminal aria-hidden />}
+              <SessionMark driver={e.driver} label={e.harness ?? "Terminal"} size={17} />
               <span className="st-library-title">{e.title}</span>
               <small>{e.status}</small>
             </button>
@@ -190,25 +167,12 @@ function ProjectOverview({ lib, row }: { lib: LibraryState; row: StudioSidebarV1
 
 function Page({ lib }: { lib: LibraryState }) {
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("All");
-  const [by, setBy] = useState("None");
   const [sort, setSort] = useState("Default");
-  const [local, setLocal] = useState(false);
   const directory = directories.find((d) => d === lib.page);
-  const all = results(lib, local);
-  const entries = all.filter(
-    (e) =>
-      (status === "All" || e.status === status) &&
-      [e.title, e.detail, e.kind, e.status].join(" ").toLowerCase().includes(query.toLowerCase().trim()),
+  const ordered = results(lib, false).filter((e) =>
+    [e.title, e.detail].join(" ").toLowerCase().includes(query.toLowerCase().trim()),
   );
-  if (sort === "Name") entries.sort((a, b) => a.title.localeCompare(b.title));
-  const groups = new Map<string, Entry[]>();
-  for (const e of entries) {
-    const label = (by === "Status" ? e.status : by === "Computer" ? e.computer : by === "Type" ? e.kind : "") ?? "Other";
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label)!.push(e);
-  }
-  const ordered = [...groups.values()].flat();
+  if (sort === "Name") ordered.sort((a, b) => a.title.localeCompare(b.title));
   useLayoutEffect(() => {
     lib.jump.current = ordered.slice(0, 9).map((e) => e.run);
     return () => {
@@ -221,7 +185,7 @@ function Page({ lib }: { lib: LibraryState }) {
     <section className="st-library-page ph-no-capture" aria-label={lib.page ?? ""}>
       <header>
         <h2>{lib.page}</h2>
-        <small>{entries.length}</small>
+        <small>{ordered.length}</small>
         <span className="st-tabbar-spacer" />
         {create && (
           <button
@@ -245,94 +209,50 @@ function Page({ lib }: { lib: LibraryState }) {
       </header>
       <div className="st-library-tools">
         <SidebarSearch value={query} onChange={setQuery} placeholder={"Find " + lib.page?.toLowerCase() + "…"} shortcut="" />
-        {!directory && (
-          <>
-            {lib.selection.kind !== "all" && (
-              <button type="button" title={"Limit to " + lib.model.label} onClick={() => setLocal(!local)}>
-                {local ? "In " + lib.model.label : "Everywhere"}
-                <ChevronDown />
-              </button>
-            )}
-            <Pick
-              label="Status"
-              value={status}
-              values={["All", ...new Set(all.flatMap((e) => (e.status ? [e.status] : [])))]}
-              select={setStatus}
-            />
-            <Pick label="Group" value={by} values={["None", "Status", "Computer", "Type"]} select={setBy} />
-          </>
-        )}
         <Pick label="Sort" value={sort} values={["Default", "Name"]} select={setSort} />
       </div>
       <div className="st-library-results">
-        {directory === "Spaces" && <LibrarySpaceNotice lib={lib}/>}
-        {directory === "Spaces" && lib.spacesState && lib.spacesState !== "ready" ? (
-          lib.spacesState !== "unavailable" && <p role="status">{lib.spacesState === "loading" ? "Loading Spaces…" : "Sign in to sync Spaces."}</p>
-        ) : (
-          ordered.length === 0 && (
-            <p>
-              {query || status !== "All"
-                ? "No matches. Try another search or filter."
-                : "No " + lib.page?.toLowerCase() + " yet."}
-            </p>
-          )
-        )}
-        {[...groups].map(([title, items]) => (
-          <div key={title}>
-            {title && (
-              <h3>
-                {title} · {items.length}
-              </h3>
+        {directory === "Spaces" && <LibrarySpaceNotice lib={lib} />}
+        {directory === "Spaces" && lib.spacesState && lib.spacesState !== "ready"
+          ? lib.spacesState !== "unavailable" && (
+              <p role="status">{lib.spacesState === "loading" ? "Loading Spaces…" : "Sign in to sync Spaces."}</p>
+            )
+          : ordered.length === 0 && (
+              <p>
+                {query || status !== "All"
+                  ? "No matches. Try another search or filter."
+                  : "No " + lib.page?.toLowerCase() + " yet."}
+              </p>
             )}
-            {items.map((e) => {
-              const Icon =
-                e.kind === "Computers"
-                  ? Monitor
-                  : e.kind === "Projects"
-                    ? Folder
-                    : e.kind === "Spaces"
-                      ? Layers
-                      : e.kind === "Chats"
-                        ? MessageSquare
-                        : SquareTerminal;
-              const n = ++index;
-              const menu = e.row ? lib.rowMenu?.(e.row) : e.scope ? lib.scopeMenu?.(e.scope) : null;
-              const row = (
-                <button
-                  type="button"
-                  className="st-row"
-                  key={e.id}
-                  disabled={e.row?.type === "session" && e.row.inert}
-                  onClick={e.run}
-                >
-                  {e.scope ? (
-                    <PlaceMark row={e.scope} />
-                  ) : e.row?.type === "session" && e.row.session.agent ? (
-                    <HerdrAgentMark agent={e.row.session.agent} size={16} />
-                  ) : (
-                    <Icon />
-                  )}
-                  <span className="st-library-title">
-                    {e.title}
-                    {e.detail && <small>{e.detail}</small>}
-                  </span>
-                  {!directory && <small>{e.kind}</small>}
-                  {e.status && <small>{e.status}</small>}
-                  {e.row && <Status dot status={e.row.type === "session" ? e.row.session.status : e.row.chat.status} />}
-                  {e.scope?.count !== undefined && <small>{e.scope.count}</small>}
-                  {lib.quick && n <= 9 && <kbd>{n}</kbd>}
-                </button>
-              );
-              return menu?.length ? (
-                <ContextMenu label={e.title} sections={menu} key={e.id}>
-                  {row}
-                </ContextMenu>
-              ) : (
-                row
-              );
-            })}
-          </div>
-        ))}
+        {ordered.map((e) => {
+          if (!e.scope) return null;
+          const n = ++index;
+          const menu = e.row ? lib.rowMenu?.(e.row) : e.scope ? lib.scopeMenu?.(e.scope) : null;
+          const row = (
+            <button
+              type="button"
+              className="st-row"
+              key={e.id}
+              disabled={e.row?.type === "session" && e.row.inert}
+              onClick={e.run}
+            >
+              <PlaceMark row={e.scope} />
+              <span className="st-library-title">
+                {e.title}
+                {e.detail && <small>{e.detail}</small>}
+              </span>
+              {e.scope?.count !== undefined && <small>{e.scope.count}</small>}
+              {lib.quick && n <= 9 && <kbd>{n}</kbd>}
+            </button>
+          );
+          return menu?.length ? (
+            <ContextMenu label={e.title} sections={menu} key={e.id}>
+              {row}
+            </ContextMenu>
+          ) : (
+            row
+          );
+        })}
       </div>
     </section>
   );

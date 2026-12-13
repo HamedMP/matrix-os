@@ -153,3 +153,5 @@ export * from "./shell/pane-theme-drafts.js";
 export * from "./shell/PaneEndConfirm.js";
 export * from "./folder-browser/folder-browser-host.js";
 export { StudioFolderBrowserDialog } from "./folder-browser/StudioFolderBrowserDialog.js";
+
+export { studioChatFacts } from "./model/studio-chat-facts.js";

@@ -85,7 +85,7 @@
   padding: 5px 0;
 }
 .st-library-start button,
-.st-library-page button:not(.st-row, .st-place-title, .st-btn),
+.st-library-page button:not(.st-row, .st-place-title, .st-btn, .st-session-line, .st-session-group),
 .st-library-page-tab,
 .st-library-settings button {
   display: inline-flex;

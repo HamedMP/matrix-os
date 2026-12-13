@@ -5,7 +5,7 @@ import type { SidebarRow, SidebarScope } from "./session-tree.js";
 import { SIDEBAR_ROW_CAP } from "./session-tree.js";
 import { sidebarPinnedScopes, type SidebarModelConfig, type SidebarPinnedScope } from "./sidebar-config.js";
 import type { ForestItem, ForestTerminal } from "./sidebar-forest.js";
-import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, pushList, rankItems, type Ctx, type Item } from "./sidebar-items.js";
+import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, pushItem, pushList, rankItems, type Ctx, type Item } from "./sidebar-items.js";
 import { terminalDisplayLabel, terminalDisplayName } from "./terminal-display-name.js";
 import { sidebarItems, sidebarSpaceId, type SidebarComputerSource, type SidebarModelState, type SidebarSources } from "./sidebar-model.js";
 import { spaceColor } from "./sidebar-lens.js";
@@ -83,6 +83,8 @@ export interface StudioSidebarV1Model {
   /** Scoped terminal navigation still includes shells even though the lower pane displays agents. */
   terminalRows: SidebarRow[];
   /** Library browse mode also exposes plain shells, once per session. */
+  /** Inventory includes sessions behind folded groups and the recent chat cutoff. */
+  inventory?: (scope?: StudioSidebarV1Scope) => SidebarRow[];
   browseSessions?: () => { rows: SidebarRow[]; count: number };
   label: string;
   count: number;
@@ -408,6 +410,20 @@ export function buildStudioSidebarV1(
   const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
   const candidateUnsorted = selection.kind === "space" && selection.computerId ? unsortedByComputer.get(selection.computerId) : undefined;
   const unsorted = candidateUnsorted?.scope.id === selection.id ? candidateUnsorted : undefined;
+  const inventory = (scope: StudioSidebarV1Scope = STUDIO_SIDEBAR_ALL) => {
+    const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
+    const full = { ...ctx, collapsed: {}, filter: "" };
+    const candidate = scope.kind === "space" && scope.computerId ? unsortedByComputer.get(scope.computerId) : undefined;
+    const scoped = scopedItems(full, nodes, scope, computers, {
+      agentsOnly: true, includeShells: true, unsorted: candidate?.scope.id === scope.id ? candidate : undefined,
+    });
+    for (const item of scoped) if (!pushItem(full,b,item,0,{ chips:true })) break;
+    for (const item of chats) {
+      if (item.kind !== "chat" || !includesChat(scope,item.chat) || isHiddenFromSidebar(full,item)) continue;
+      if(!b.push({type:"chat",depth:0,key:item.key,chat:item.chat,pinned:false})) break;
+    }
+    return b.rows;
+  };
   const projectSessions = (includeShells: boolean) => {
     const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, { agentsOnly: true, includeShells, unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
     const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
@@ -428,7 +444,7 @@ export function buildStudioSidebarV1(
       { id: "computers", rows: [all, ...unplaced, ...computerRows] },
       { id: "projects", rows: projectRows },
     ],
-    ...projectSessions(false), terminalRows: terminals.rows, label,
+    inventory, ...projectSessions(false), terminalRows: terminals.rows, label,
     browseSessions: () => projectSessions(true),
   };
 }
