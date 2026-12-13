@@ -59,7 +59,8 @@ describe("shared Studio Open folder", () => {
       bindingFor: () => ({ ...local, existingProjects: [known], recentFolders: [known] }) });
     const shortcuts = await modal().findByRole("group", { name: "Recent and existing projects" });
     expect(modal().getAllByRole("option", { name: /repo/ })).toHaveLength(1);
-    const repo = within(shortcuts).getByRole("option", { name: /repo/ });
+    const repo = within(shortcuts).getByRole("option", { name: "repo", exact: true });
+    expect(repo).toHaveAccessibleDescription("~/repo, Existing project, Branch release");
     expect(repo).toHaveTextContent("Existing project");
     expect(repo).toHaveTextContent("release");
     fireEvent.click(repo);
@@ -117,7 +118,9 @@ describe("shared Studio Open folder", () => {
     fireEvent.click(modal().getByRole("button", { name: /ci/ }));
     fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
 
-    const branch = await modal().findByText("ci-release");
+    const repo = await modal().findByRole("option", { name: "repo", exact: true });
+    expect(repo).toHaveAccessibleDescription("Git repository, Branch ci-release");
+    const branch = within(repo).getByText("ci-release");
     expect(branch).toBeVisible();
     for (const element of [branch, pathField(), modal().getByText("On ci"), modal().getByText("repo")]) {
       expect(element.closest(".ph-no-capture")).toBeInTheDocument();
