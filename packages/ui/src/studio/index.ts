@@ -37,6 +37,7 @@ export * from "./shell/rail-preferences.js";
 export * from "./shell/rail-sdk-source.js";
 export * from "./shell/ui-config.js";
 export * from "./shell/studio-spaces.js";
+export * from "./shell/use-space-terminal-link.js";
 export type { StudioSpaceProjectRepoResolver } from "./shell/StudioSpaceSettingsControls.js";
 export * from "./shell/use-studio-space-memberships.js";
 export * from "./shell/sidebar-space-actions.js";

@@ -90,7 +90,9 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
     if (section === "Settings") setSection("Work");
     setEditor({ kind, action });
   };
-  const hasActions = createActions?.space || createActions?.folder || onNewTerminal || saveHerdrSpace;
+  const focused = lib?.selection.kind === "space" && lib.selection.id === model.id;
+  const startTerminal = focused && (!model.linkedProject || onNewTerminal) ? lib.onNew : onNewTerminal;
+  const hasActions = focused || createActions?.space || createActions?.folder || startTerminal || saveHerdrSpace;
   return (
     <div className="st-scope-page" data-place={lib ? "" : undefined}>
       <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
@@ -103,8 +105,8 @@ export function StudioSpacePage({ model, renameSpace, settingsControls, saveHerd
           {saveHerdrSpace}
           {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event)}>New space</Button> : null}
           {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("folder", event)}>New folder</Button> : null}
-          {lib?.selection.kind==="space" && lib.selection.id===model.id && <Button tone="studio" variant="outline" size="sm" onClick={lib.onNewChat}><MessageSquare aria-hidden/>New chat</Button>}
-          {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><SquareTerminal aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
+          {focused && <Button tone="studio" variant="outline" size="sm" onClick={lib.onNewChat}><MessageSquare aria-hidden/>New chat</Button>}
+          {startTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={startTerminal}><SquareTerminal aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
         </> : undefined}
       />
       {lib && <PlaceNavigation name={model.label} selected={section} onChange={setSection} sections={["Overview","Work","Settings"]}/>}

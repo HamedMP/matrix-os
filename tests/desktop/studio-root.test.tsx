@@ -13,8 +13,10 @@ import { browseFolderComputer, browseThisComputer, chooseCurrentLocalFolder } fr
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
-const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({default: () => null}));
+const hostProbe = vi.hoisted(() => ({ realPanes: false, inbox: [] as unknown[], scope: [] as unknown[] }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
+  const { StudioTerminalPanes } = await import("@desktop/renderer/src/features/studio/StudioTerminalPanes");
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
@@ -28,6 +30,9 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
+    if (hostProbe.realPanes && "sessionName" in tab && typeof tab.sessionName === "string" && "id" in tab && typeof tab.id === "string") {
+      return <StudioTerminalPanes active={active} tabId={tab.id} sessionName={tab.sessionName}/>;
+    }
     // A full-page surface (4.3) draws Back to app from the host's context.
     const back = useStudioPageBack();
     if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
@@ -81,6 +86,7 @@ function sidebarScopes() {
 }
 
 beforeEach(() => {
+  hostProbe.realPanes = false;
   localStorage.removeItem("matrix.studio.open-tabs.v1"); // Studio restores saved tabs at startup; each test starts clean.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
@@ -884,6 +890,7 @@ describe("Electron Studio root", () => {
   // Item 15 follow-up: every tab carried the Matrix computer's chip, so a This Mac terminal said "Main computer"
   // in its tab and pane header.
   it("a This Mac terminal names This Mac in its tab and pane header", async () => {
+    hostProbe.realPanes = true;
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     useConnection.setState({ handle: "hamed" });
     try {
@@ -891,8 +898,8 @@ describe("Electron Studio root", () => {
       useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       // jsdom's platform is not a Mac, so the local computer is "This computer".
-      expect(screen.getByRole("tab", { name: /zsh/ })).toHaveAccessibleName(/This computer/);
-      expect(screen.getByRole("tab", { name: /api/ })).toHaveAccessibleName(/Main computer/);
+      expect(screen.getByRole("tab", { name: /zsh/ })).toHaveAccessibleDescription(/This computer/);
+      expect(screen.getByRole("tab", { name: /api/ })).toHaveAccessibleDescription(/Main computer/);
       act(() => { runStudioShortcut("app.switch-1"); });
       expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This computer");
     } finally {
@@ -903,17 +910,21 @@ describe("Electron Studio root", () => {
   // Integration row 11 (Figma 3b.1): a Studio terminal showed the legacy floating "Pane controls" bar, with no
   // title, directory, computer or close.
   it("a terminal tab gets the Studio pane header with its directory and one close", async () => {
+    hostProbe.realPanes = true;
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "fix-ci", cwd: "~/matrix-os", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "main:t1" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const header = screen.getByRole("group", { name: "fix-ci pane" });
     expect(header).toHaveTextContent("~/matrix-os");
-    fireEvent.click(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("button", { name: "Close pane" }));
+    // The left tab close hides a session. The pane close ends its process.
+    expect(within(header).getByRole("button", {name: "Close pane fix-ci"})).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Close fix-ci" }));
     expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal")).toHaveLength(0);
   });
 
   it("a local terminal identifies this computer in its pane header", async () => {
+    hostProbe.realPanes = true;
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const previous = useConnection.getState().handle;
     useConnection.setState({ handle: "studio-dev" });
@@ -1273,10 +1284,10 @@ describe("Electron Studio root", () => {
     let n = 0;
     const create = vi.fn(async () => ({ name: `tws_0123:t${++n}`, subtitle: `shell ${n}`, workspaceId: "tws_0123", tabId: `t${n}`, revision: 1, workspaceRevision: 1, cwd: "~" }));
     useShellSessions.setState({ create: create as never });
-    useConnection.setState({ api: {} as never });
+    useConnection.setState({ api: { get: vi.fn(async () => ({})), forRuntime: () => ({ get: vi.fn(async () => ({})) }) } as never });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^New terminal$/ })); });
       await act(async () => { runStudioShortcut("tabs.new"); });
       expect(create).toHaveBeenCalledTimes(2);
       // Integration lead (gen 81): the tab title showed the workspace id "tws_…", not the session name.
@@ -1298,7 +1309,7 @@ describe("Electron Studio root", () => {
       const realCreate = useShellSessions.getState().create;
       const vpsCreate = vi.fn(async () => ({ name: "tws_0123:t1", subtitle: "shell 1", workspaceId: "tws_0123", tabId: "t1", revision: 1, workspaceRevision: 1, cwd: "~" }));
       useShellSessions.setState({ create: vpsCreate as never });
-      useConnection.setState({ api: {} as never });
+      useConnection.setState({ api: { get: vi.fn(async () => ({})), forRuntime: () => ({ get: vi.fn(async () => ({})) }) } as never });
       vi.mocked(invoke).mockImplementation(async (channel: string) => (channel === "local-terminal:create" ? localResult : { value: null }) as never);
       const restore = () => {
         useShellSessions.setState({ create: realCreate });
@@ -1536,10 +1547,10 @@ describe("Electron Studio root", () => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const realCreate = useShellSessions.getState().create;
     useShellSessions.setState({ create: vi.fn(async () => null) as never });
-    useConnection.setState({ api: {} as never });
+    useConnection.setState({ api: { get: vi.fn(async () => ({})), forRuntime: () => ({ get: vi.fn(async () => ({})) }) } as never });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^New terminal$/ })); });
       expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals"]);
     } finally {
       useShellSessions.setState({ create: realCreate });
@@ -1685,7 +1696,7 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState({ create: oldCreate }); vi.mocked(invoke).mockImplementation(restoreInvoke); }
   });
 
-  it("keeps V1 Space selection, explicit scope tab, and the owner pin independent", async () => {
+  it("opens a Space preview immediately and keeps the owner pin independent", async () => {
     const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
     const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
@@ -1712,7 +1723,9 @@ describe("Electron Studio root", () => {
       const row = await scopes.findByRole("button", { name, exact: true });
       fireEvent.click(row);
       expect(row).toHaveAttribute("aria-pressed", "true");
-      expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__space__")).toBe(false);
+      expect(useTabs.getState().tabs.find(tab => tab.id === useTabs.getState().activeTabId)?.studioRef)
+        .toMatchObject({ path: "__space__", params: { space: studioScopeToken(`user:${id}`) } });
+      expect(await screen.findByRole("button", {name:"New terminal",exact:true})).toBeVisible();
       const pin = scopes.getByRole("button", { name: `Pin ${name}`, exact: true });
       pin.focus();
       expect(pin).toHaveFocus();
@@ -2020,7 +2033,7 @@ describe("Electron Studio root", () => {
       return { ok: false };
     });
     try {
-      useConnection.setState({ userId: "user_attention", api: { post, get: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) } as never });
+      useConnection.setState({ userId: "user_attention", api: { post, forRuntime: () => ({ post, get: vi.fn(async () => ({})) }), get: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) } as never });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       browseSessionTree();
       const archive = await screen.findByRole("treeitem", { name: "Archive, 4" });
@@ -2191,7 +2204,7 @@ describe("Electron Studio root", () => {
       },
     }] });
     useConnection.setState({ status: "signed-in", runtimeSlot: "owned-7", api: { get, forRuntime: () => ({ get }) } as never });
-    useTerminalAgentEvents.setState({ ...events, runtimeSlot: "owned-7" });
+    useTerminalAgentEvents.setState({ ...events, connected: true, runtimeSlot: "owned-7" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
       browseSessionTree();

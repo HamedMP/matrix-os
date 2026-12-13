@@ -26,7 +26,7 @@ import {
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMembershipRead,
+  useSidebarPrFacts, useSidebarSpaceActions, useSpaceTerminalLink, useStudioSpaceMembershipRead,
 } from "@matrix-os/ui/studio";
 import { StudioComputerIdSchema, isHomeRelativeFolderPath, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -71,7 +71,7 @@ import { createWebFolderPageHost } from "./web-folder-page-host";
 import { useWebStudioFolderBrowser } from "./use-web-studio-folder-browser";
 import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webHostedProjectWindowPath, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openWebTerminalInFolder, openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
 import { useWebSidebarV1 } from "./use-web-sidebar-v1";
 import { WebBrainComputerContext, webBrainComputerSelection } from "../brain/web-brain-computer-context";
@@ -258,6 +258,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return { spaces: spacesSnapshot.spaces, computers };
   }, [spacesSnapshot.spaces, terminalBinding]);
   const spaceItems = useMemo(() => sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), [baseSidebarSources, ownerSpaces.computers]);
+  const linkTerminal = useSpaceTerminalLink(spacesController, spaceItems, attentionNotify.error);
   const spaceRead = useStudioSpaceMembershipRead(spacesController, spacesSnapshot, spaceItems);
   const spaceMemberships = spaceRead.memberships;
   const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceRead, attentionNotify.error);
@@ -763,15 +764,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       newTerminalInProject({id:scope.id, name:sidebarV1.model.label});
       return;
     }
-    if (scope.kind === "space") {
-      const folder = ownerSpaces.spaces.find(item => "user:" + item.id === scope.id)?.linkedProject?.folder;
-      if (folder) {
-        if (folder.computer.kind === "runtime" && folder.computer.runtimeSlot === terminalBinding?.target.runtimeSlot &&
-            isHomeRelativeFolderPath(folder.path) && folderHost.openTerminal) {
-          void folderHost.openTerminal(COMPUTER_ID, folder.path);
-        } else toast.error("Open the linked computer to start a terminal.");
+    if (scope.kind === "space" && scope.id.startsWith("user:")) {
+      if (!terminalBinding || terminalBinding.signal.aborted || (launch.folder && !isHomeRelativeFolderPath(launch.folder))) {
+        toast.error("Open the linked computer to start a terminal.");
         return;
       }
+      void openWebTerminalInFolder(launch.folder ?? "", "", linkTerminal(scope.id, COMPUTER_ID)).then(opened => {
+        if (!opened) toast.error("Couldn’t start a terminal in this Space.");
+      });
+      return;
     }
     newTerminal();
   };

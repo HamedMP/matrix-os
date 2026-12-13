@@ -40,7 +40,7 @@ export interface StudioFolderPageHost {
   useFolderLive(computerId: string, path: string): readonly FolderLiveItem[];
   openLive(id: string): void;
   /** Omitted while the host has no way to start a terminal in a given folder (the button hides). */
-  openTerminal?(computerId: string, path: string): void;
+  openTerminal?(computerId: string, path: string, onCreated?: (address: string) => void): void;
   openNew?(computerId: string, path: string): void;
   showInFiles?(computerId: string, path: string): void;
   browseFolders?(computerId: string, path: string): void;

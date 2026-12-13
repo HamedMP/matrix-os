@@ -103,9 +103,9 @@ export async function openWebTerminalInProject(project: { slug: string; id?: str
  * Slice 1d inline create › Terminal: starts a terminal in `folder` (home-relative) and shows it in the Studio Terminal
  * tab. False when it could not start (the row shows the error).
  */
-export async function openWebTerminalInFolder(folder: string, name: string): Promise<boolean> {
+export async function openWebTerminalInFolder(folder: string, name: string, onCreated?: (address: string) => void): Promise<boolean> {
   const ref = await createFolderTerminal({ folder, name });
-  if (ref) openWebTerminalRef(ref);
+  if (ref) { openWebTerminalRef(ref); onCreated?.(ref); }
   return ref !== null;
 }
 

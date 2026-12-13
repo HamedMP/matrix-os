@@ -12,7 +12,7 @@ import {
   activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
-  useSidebarCollapsed, useStudioSpaceMembershipRead, useSidebarSpaceActions, createStudioSpaceInlineMode, sidebarChatKey,
+  useSidebarCollapsed, useSpaceTerminalLink, useStudioSpaceMembershipRead, useSidebarSpaceActions, createStudioSpaceInlineMode, sidebarChatKey,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
@@ -478,6 +478,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }), [spacesSnapshot.spaces, spacesAuthorityKey, computerId, data.runtimeSlot, deviceId, sshMachines]);
   const spaceItems = useMemo(() => bindNativeSpaceLaunch(sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), localFactsById),
     [baseSidebarSources, ownerSpaces.computers, localFactsById]);
+  const linkTerminal = useSpaceTerminalLink(spacesController, spaceItems, attentionNotify.error);
   const spaceRead = useStudioSpaceMembershipRead(spacesController, spacesSnapshot, spaceItems);
   const memberships = spaceRead.memberships;
   const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceRead, attentionNotify.error);
@@ -521,12 +522,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
   // The row menu's "Choose another account" reads the same live presence as the tabs and pane headers.
   useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
-  const displayNameOf = useCallback((name: string, sharedScope?: string) => {
+  const displayNameOf = useCallback((name: string, sharedScope?: string, pendingTitle?: string) => {
     if (name.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
       const address = name.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+      if (!localFactsById.has(address) && pendingTitle) return pendingTitle;
       return nativeTerminalDisplayName(address, localFactsById.get(address));
     }
     const session = data.namedSessions.find((candidate) => candidate.name === name);
+    if (!session && !hosted?.terminals.some(row => row.id === name) && pendingTitle) return pendingTitle;
     return (!sharedScope ? hosted?.titleOf(name) : null)
       ?? terminalDisplayName({ tabName: session?.title, cwd: session?.cwd, paneId: name });
   }, [localFactsById, data.namedSessions, hosted]);
@@ -535,7 +538,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
     () => masterChatTabViews(desktopTabViews(panelTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
       if (tab.sharedScopeId) return null;
-      const title = tab.sessionName ? displayNameOf(tab.sessionName) : null;
+      const title = tab.sessionName ? displayNameOf(tab.sessionName, tab.sharedScopeId, tab.title) : null;
       const presence = presenceOf(tab.sessionName);
       return title || presence ? { title, agent: presence?.agent ?? null, badge: presenceBadge(presence?.status) } : null;
     }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
@@ -862,14 +865,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       });
       return;
     }
+    const created = sidebarScope.kind === "space" ? linkTerminal(sidebarScope.id, launch.computerId) : undefined;
     if (launch.folder !== undefined) {
-      if (launch.computerId === STUDIO_LOCAL_COMPUTER_ID) void openNewStudioTerminal(launch.computerId, launch.folder);
+      if (launch.computerId === STUDIO_LOCAL_COMPUTER_ID) void openNewStudioTerminal(launch.computerId, launch.folder, created);
       else if (launch.computerId === computerId && safeHomeRelativeFolder(launch.folder) !== null && folderHost.openTerminal)
-        void folderHost.openTerminal(computerId, launch.folder);
+        void folderHost.openTerminal(computerId, launch.folder, created);
       else toast.error("Open the linked computer to start a terminal.");
       return;
     }
-    void openNewStudioTerminal(launch.computerId);
+    void openNewStudioTerminal(launch.computerId, undefined, created);
   }
   const newMenu = useNewMenuSections({
     newSpace:newSpace ? {run:newSpace} : undefined,
@@ -945,7 +949,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const projected = tab.sharedScopeId ? undefined : hosted?.terminals.find(({ id }) => id === terminal);
                     const cwd = projected ? projected.currentFolder ?? projected.cwd : terminalFolderNow(session);
                     return {
-                      title: displayNameOf(terminal, tab.sharedScopeId),
+                      title: displayNameOf(terminal, tab.sharedScopeId, terminal === tab.sessionName ? tab.title : undefined),
                       cwd: native?.currentFolder?.cwd ?? cwd ?? undefined,
                       computer: view?.computer,
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName),
@@ -956,7 +960,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
                   }}
-                  title={displayNameOf(tab.sessionName, tab.sharedScopeId)}
+                  title={displayNameOf(tab.sessionName, tab.sharedScopeId, tab.title)}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
                   findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}
                   onRename={isLocalSessionName(tab.sessionName) ? undefined : (name) => renameCurrentComputerTerminal(tab.sessionName!, name)}

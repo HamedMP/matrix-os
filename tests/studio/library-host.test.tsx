@@ -251,3 +251,16 @@ it("opens a place picker from the top plus and previews the selected computer", 
   expect(open).toHaveBeenCalledWith({kind:"computer",id:"local"});
   expect(screen.queryByPlaceholderText("Find computers…")).toBeNull();
 });
+
+it("reserves Option navigation in a focused terminal but keeps Option text input in the composer", () => {
+  const {close, activate} = fixture();
+  const {getByLabelText} = render(<><textarea aria-label="Shell" className="xterm-helper-textarea"/><textarea aria-label="Draft"/></>);
+  const key = {altKey:true,code:"KeyW",key:"∑"};
+  expect(fireEvent.keyDown(getByLabelText("Draft"),key)).toBe(true);
+  expect(close).not.toHaveBeenCalled();
+  const shell=getByLabelText("Shell");
+  expect(fireEvent.keyDown(shell,key)).toBe(false);
+  expect(close).toHaveBeenCalledWith("s");
+  fireEvent.keyDown(shell,{altKey:true,code:"Digit2"});
+  expect(activate).toHaveBeenCalledWith("c");
+});

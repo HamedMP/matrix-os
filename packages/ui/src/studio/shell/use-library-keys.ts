@@ -73,7 +73,10 @@ export function useLibraryKeys(lib: LibraryState, setHint: Dispatch<SetStateActi
       setHint(undefined);
       return;
     }
-    const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches("input,textarea,select"));
+    // xterm uses a hidden textarea. Reserve Library shortcuts there while
+    // leaving Option characters and composition alone in actual text editors.
+    const typing = e.target instanceof HTMLElement && !e.target.matches(".xterm-helper-textarea") &&
+      (e.target.isContentEditable || e.target.matches("input,textarea,select"));
     const raw = modifier(e);
     const mod =
       lib.browser && !isMacPlatform()

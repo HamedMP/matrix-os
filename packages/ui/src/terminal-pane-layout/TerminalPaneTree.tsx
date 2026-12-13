@@ -168,7 +168,7 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
   leaf: PaneLeaf; info: PaneInfo; zoomed: boolean; props: TerminalPaneTreeProps; setDrag(next: DragState): void;
 }) {
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1 border-b px-1 text-[11px]"
+    <div role="group" aria-label={`${info.title} pane`} className="flex h-7 shrink-0 items-center gap-1 border-b px-1 text-[11px]"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
       {/* The title is the drag handle; Escape or a drop outside any pane ends a drag with no change. */}
       <button type="button" draggable aria-label={`Move ${info.title}`} title="Drag onto another pane to split there"

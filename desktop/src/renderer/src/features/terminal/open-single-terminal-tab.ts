@@ -19,6 +19,7 @@ export interface OpenTerminalOptions {
    * tabs while the terminal started): the tab then opens behind the one they chose instead of taking over.
    */
   background?: () => boolean;
+  onCreated?: (address: string) => void;
 }
 
 /** One store update either way: a background open never makes the late terminal active, even briefly. */
@@ -45,6 +46,7 @@ export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): 
   }
   if (!isCurrentRuntimeGeneration(generation)) return false;
   // The tab shows the session's display name; `name` is the workspace-scoped id (tws_…:tab).
+  if (created) options.onCreated?.(created.name);
   if (created) openTerminalTab({ kind: "terminal", title: created.subtitle ?? "Terminal", sessionName: created.name }, options);
   else openTerminalTab({ kind: "terminals", title: "Terminal" }, options);
   return true;
@@ -65,6 +67,7 @@ export async function openLocalTerminalTab(machine?: string, options: OpenTermin
   try {
     const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}), ...(agent ? { agent } : {}), ...(options.checkoutPath ? {checkoutPath: options.checkoutPath} : {}) });
     if (result.status === "ready") {
+      options.onCreated?.(result.id);
       openTerminalTab({ kind: "terminal", title: machine ?? (agent ? LOCAL_AGENT_TITLES[agent] : "Terminal"), sessionName: localSessionName(result.id) }, options);
       return true;
     }

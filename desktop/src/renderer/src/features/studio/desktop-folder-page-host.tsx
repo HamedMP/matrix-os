@@ -187,9 +187,9 @@ export function createDesktopFolderPageHost(options: {
     useFolderItemCount: useDesktopFolderItemCount,
     useFolderLive: useDesktopFolderLive,
     openLive: openTerminalTab,
-    openTerminal: async (computerId, path) => {
+    openTerminal: async (computerId, path, onCreated) => {
       const sessionName = await createStudioTerminalInFolder(computerId, path);
-      if (sessionName) openTerminalTab(sessionName);
+      if (sessionName) { openTerminalTab(sessionName); onCreated?.(sessionName); }
       else toast.error("Couldn't start a terminal in this folder. Try again.");
     },
     openNew: options.openNew,

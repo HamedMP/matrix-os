@@ -164,7 +164,7 @@ export function resolveNewTerminalTarget(chosen: string, activeTab: Pick<Tab, "k
  * sidebar selection decides. A Matrix computer falls back to the Terminals tab and its retry when no session can
  * be created; This computer and SSH machines retry on the same machine.
  */
-export async function openNewStudioTerminal(computerId?: string, checkoutPath?: string): Promise<void> {
+export async function openNewStudioTerminal(computerId?: string, checkoutPath?: string, onCreated?: (address: string) => void): Promise<void> {
   const { tabs, activeTabId } = useTabs.getState();
   const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
   const { selection, currentComputerId } = useStudioTarget.getState();
@@ -183,8 +183,8 @@ export async function openNewStudioTerminal(computerId?: string, checkoutPath?: 
   const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId
     || activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId) !== main);
   if (target.kind === "local") {
-    if (!(await openLocalTerminalTab(target.machine, { background, checkoutPath }))) return;
-  } else if (!(await openSingleTerminalTab({ background }))) {
+    if (!(await openLocalTerminalTab(target.machine, { background, checkoutPath, onCreated }))) return;
+  } else if (!(await openSingleTerminalTab({ background, onCreated }))) {
     return;
   }
   if (movedOn) return;
