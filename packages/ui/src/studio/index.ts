@@ -39,3 +39,6 @@ export * from "./shell/StudioSidebar.js";
 export * from "./gallery/fixtures.js";
 export * from "./shell/ViewSwitcher.js";
 export * from "./shell/ShortcutSheet.js";
+export * from "./folder-browser/folder-browser-host.js";
+export { StudioFolderBrowserDialog } from "./folder-browser/StudioFolderBrowserDialog.js";
+export * from "./project-page/project-page-host.js";
