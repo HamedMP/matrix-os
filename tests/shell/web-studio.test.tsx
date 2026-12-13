@@ -198,13 +198,13 @@ describe("Web Studio", () => {
 
 
   // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
-  it("refuses an unregistered view id and falls back to Studio", async () => {
+  it("refuses an unregistered view id without activating Studio", async () => {
     const { useDesktopMode } = await import("../../shell/src/stores/desktop-mode");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     useWebStudioShell.setState({ active: false, lastNonStudioView: "desktop" });
     const modeBefore = useDesktopMode.getState().mode;
     act(() => { useWebStudioShell.getState().setView("acme-view" as never); });
-    expect(useWebStudioShell.getState()).toMatchObject({ active: true, lastNonStudioView: "desktop" });
+    expect(useWebStudioShell.getState()).toMatchObject({ active: false, lastNonStudioView: "desktop" });
     expect(useDesktopMode.getState().mode).toBe(modeBefore);
     expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
     warn.mockRestore();
