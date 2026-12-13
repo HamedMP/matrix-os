@@ -95,6 +95,9 @@ describe("AppViewer legacy file apps", () => {
     const { container } = render(<AppViewer path="apps/notes" />);
     await waitFor(() => expect(frame(container).getAttribute("srcdoc")).toBeTruthy());
     const page = new DOMParser().parseFromString(frame(container).getAttribute("srcdoc")!, "text/html");
+    const appUrl = `${window.location.origin}/apps/notes/`;
+    expect(requests.filter(url => new URL(url, window.location.origin).pathname.startsWith("/apps/"))).toEqual([appUrl]);
+    expect(page.querySelector("base")?.getAttribute("href")).toBe(appUrl);
     expect([...page.querySelectorAll("script[src], link[rel=stylesheet]")].map(node => node.getAttribute("crossorigin"))).toEqual(["use-credentials", "use-credentials"]);
   });
 
