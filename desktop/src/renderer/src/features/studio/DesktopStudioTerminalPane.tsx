@@ -4,6 +4,9 @@ import { SquareTerminal } from "lucide-react";
 import { closePane, focusPane, leaves, movePane, resizeFocusedPane, resizeSplit, singlePaneTab, splitPane, toggleZoom, type PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { createPaneAttachManager, type ExactPaneAttachment } from "../terminal/terminal-runtime";
+import { useConnection } from "../../stores/connection";
+import type { StudioTerminalBirth } from "../../stores/tabs";
+import { bindExactStudioTerminal } from "./desktop-exact-terminal";
 import type { AttachManager } from "../terminal/attach-manager";
 import TerminalView from "../terminal/TerminalView";
 import { TerminalPaneTree } from "../terminal-window/TerminalPaneTree";
@@ -40,13 +43,23 @@ function EmbeddedTerminal({ sessionName, snapshotKey, active, focused, exact, on
     controlsHost={null} attachManager={manager} onPaneAction={onPaneAction} /> : null;
 }
 
-export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, exact, describe, close, createBeside }: {
+export function DesktopStudioTerminalPane({ tabId, sessionName, authority, native, title, computerName, active, exactBirth, computerId, describe, close, createBeside }: {
   tabId: string; sessionName: string; authority: string; native: boolean; title: string; computerName: string; active: boolean;
-  exact?: ExactPaneAttachment;
+  exactBirth?: StudioTerminalBirth; computerId?: string;
   describe(sessionName: string): StudioPaneTerminal | undefined;
   close(): void;
   createBeside(sessionName: string): Promise<string | null>;
 }) {
+  const exactAuthority = exactBirth?.authority;
+  const incarnation = exactBirth?.incarnation;
+  const exactApi = useConnection((state) => exactAuthority ? state.api : null);
+  const exact = useMemo(() => exactApi && computerId && exactAuthority && incarnation
+    ? bindExactStudioTerminal(computerId, sessionName, { authority: exactAuthority, incarnation }) : null,
+  [computerId, exactApi, exactAuthority, incarnation, sessionName]);
+  function describePane(name: string) {
+    if (name === sessionName && exactBirth && !exact?.current()) return undefined;
+    return describe(name);
+  }
   const solo = useMemo(() => singlePaneTab(sessionName, newPaneId), [sessionName]);
   const layoutKey = JSON.stringify([authority, tabId]);
   const saved = usePaneTabs((state) => state.tabs[layoutKey]);
@@ -59,7 +72,7 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const split = async (id: string, source: string, side: "right" | "down") => {
-    if (inFlight.current || !describe(source)?.live || !splitPane(latest(), id, side, "pending", newPaneId)) return;
+    if (inFlight.current || !describePane(source)?.live || !splitPane(latest(), id, side, "pending", newPaneId)) return;
     inFlight.current = true;
     try {
       const created = await createBeside(source);
@@ -90,13 +103,15 @@ export function DesktopStudioTerminalPane({ tabId, sessionName, authority, nativ
 
   return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={leaves(tab.root).length}>
     <TerminalPaneTree embedded tab={tab} paneInfo={(leaf) => {
-      const pane = describe(leaf.terminal) ?? { title: leaf.terminal === sessionName ? title : leaf.terminal, computerName, cwd: undefined };
+      const pane = describePane(leaf.terminal) ?? { title: leaf.terminal === sessionName ? title : leaf.terminal, computerName, cwd: undefined };
       return { title: pane.title, detail: [pane.computerName, pane.cwd].filter(Boolean).join(" · "), icon: <SquareTerminal size={13} aria-hidden /> };
     }}
       renderPane={(leaf, focused) => {
-        const terminal = describe(leaf.terminal);
-        const exactLeaf = leaf.terminal === sessionName ? exact : undefined;
-        if (exactLeaf && !exactLeaf.current()) return <p role="status">Terminal unavailable on this computer</p>;
+        const terminal = describePane(leaf.terminal);
+        const exactLeaf = leaf.terminal === sessionName ? exact ?? undefined : undefined;
+        if (leaf.terminal === sessionName && exactBirth && !exactLeaf?.current()) {
+          return <p role="status">Terminal unavailable on this computer</p>;
+        }
         const live = active && terminal?.live === true;
         const snapshotKey = native ? leaf.terminal : JSON.stringify(exactLeaf
           ? [authority, leaf.terminal, exactLeaf.expectedIncarnation] : [authority, leaf.terminal]);
