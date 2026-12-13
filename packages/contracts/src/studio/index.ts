@@ -7,3 +7,5 @@ export * from "#studio/prefs";
 
 export * from "#studio/spaces";
 export * from "#studio/attention";
+export * from "#studio/folder-listing";
+export * from "#studio/project-checkouts";
