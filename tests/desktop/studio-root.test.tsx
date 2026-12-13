@@ -992,6 +992,20 @@ describe("Electron Studio root", () => {
     expect(active?.chatView ?? "draft").toBe("draft");
   });
 
+  // Hamed 2026-12-13: ⌘N showed a different chat from the Chat view. It must open the same canonical Chat
+  // view as the sidebar's New chat (one Chat tab, its Share header and inspector), not a separate tab.
+  it("⌘N opens the same Chat view as New chat instead of a separate chat tab", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: "New chat" }));
+    const chatView = useTabs.getState().activeTabId;
+    act(() => { runStudioShortcut("tabs.new-context"); });
+    act(() => { runStudioShortcut("tabs.new-context"); });
+    const { tabs, activeTabId } = useTabs.getState();
+    expect(activeTabId).toBe(chatView);
+    expect(tabs.filter((tab) => tab.kind === "chat" || (tab.kind === "work" && tab.workRoute === "chat"))).toHaveLength(1);
+    expect(tabs.find((tab) => tab.id === activeTabId)).toMatchObject({ kind: "work", workRoute: "chat", chatView: "draft" });
+  });
+
   // Visual QA P1 (item 2): after ⌘W (or ⌘T, ⌘1) focus fell to <body>, so typing went nowhere. Studio moves
   // focus into the active pane when nothing else holds it.
   it("moves focus into the newly active pane after ⌘W, without stealing focus held elsewhere", () => {

@@ -226,9 +226,11 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "tabs.new-context") {
     // ⌘N in Studio is a new chat draft from any tab or none (Figma 3b.13 "⌘N chat"); Desktop's handler needs
-    // a desktop surface record, which Studio-opened tabs do not have.
-    const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
-    activateStudioTab(created);
+    // a desktop surface record, which Studio-opened tabs do not have. It opens the same canonical Chat view as
+    // the sidebar's New chat, never a separate chat tab (Hamed 2026-12-13).
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", chatView: "draft", closable: false });
+    const created = useTabs.getState().activeTabId;
+    if (created) activateStudioTab(created);
     return true;
   }
   if (id === "tabs.new") {
