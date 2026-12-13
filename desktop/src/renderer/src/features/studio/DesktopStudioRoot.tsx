@@ -29,6 +29,7 @@ import { createComputerTab } from "../terminal-window/computer-terminals";
 import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } from "./studio-terminal-launch";
 import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
+import { bindExactStudioTerminal, desktopHostedAuthority } from "./desktop-exact-terminal";
 import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 
 const REFRESH_MS = 30_000;
@@ -86,9 +87,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTabId = useTabs((s) => s.activeTabId);
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
-  const hostedAuthority = useConnection(({ status, api, userId, platformHost, runtimeSlot, authGeneration }) =>
-    status === "signed-in" && api && userId && platformHost && runtimeSlot
-      ? JSON.stringify([userId, platformHost, runtimeSlot, authGeneration]) : null);
+  const hostedAuthority = useConnection(desktopHostedAuthority);
+  const hostedApi = useConnection((state) => state.api);
   const data = useCurrentComputerData(hostedAuthority);
   const native = useLocalTerminals();
   const mount = useRef<object | null>(null);
@@ -146,6 +146,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const allRows = useMemo(() => buildSessionTree({ computers, selection: "all" }), [computers]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
+  const exactAttachments = useMemo(() => new Map(visibleTabs.flatMap((tab) => {
+    if (!hostedApi || !hostedAuthority || !tab.sessionName || !tab.studioTerminalBirth || tab.studioRef?.kind !== "terminal") return [];
+    return [[tab.id, bindExactStudioTerminal(tab.studioRef.computerId, tab.sessionName, tab.studioTerminalBirth)] as const];
+  })), [hostedApi, hostedAuthority, visibleTabs]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
@@ -213,7 +217,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (id) activateStudioTab(id);
   };
   const ownerSpaces = useDesktopStudioSpaces({ authority: hostedAuthority, computerId, catalogAuthority: data.catalogAuthority,
-    sessions: data.namedSessions, rows: allRows, openRow });
+    sessions: data.namedSessions, rows: allRows });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -299,6 +303,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const name = tab.kind === "terminal" && !tab.sharedScopeId ? tab.sessionName : undefined;
           const nativeComputer = name ? studioNativeComputerId(name) : null;
           const recognized = name && (nativeComputer || isValidShellSessionName(name));
+          const exact = exactAttachments.get(tab.id);
           const bound = tab.studioRef?.kind !== "terminal" || tab.studioRef.computerId === computerId;
           const authority = nativeComputer ?? (bound ? hostedAuthority : null);
           const computerName = nativeComputer === "local" ? localLabel : nativeComputer?.slice(4) ?? data.label;
@@ -307,9 +312,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             panel = <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active}
               onBack={active ? () => backFromPage(tab.id) : undefined} />;
           } else if (name && recognized) {
-            panel = authority ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
+            panel = authority && (!tab.studioTerminalBirth || exact) ? <DesktopStudioTerminalPane key={authority} tabId={tab.id} sessionName={name}
               authority={authority} native={Boolean(nativeComputer)} title={tab.title} computerName={computerName} active={active}
-              describe={describeTerminal} close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
+              exact={exact ?? undefined}
+              describe={exact ? (leaf) => leaf === name && !exact.current() ? undefined : describeTerminal(leaf) : describeTerminal}
+              close={() => closeStudioTab(tab.id)} createBeside={createBeside} />
               : <p role="status">Terminal unavailable on this computer.</p>;
           }
           return <div key={tab.id} className="st-tab-panel" role={pageActive ? undefined : "tabpanel"}
@@ -356,7 +363,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onSearch={setSearch}
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow}
+            onOpen={(row) => { if (!ownerSpaces.openSidebarMember(row)) openRow(row); }}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             ownerSpaces={ownerSpaces.sidebar}
