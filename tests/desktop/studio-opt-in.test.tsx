@@ -229,7 +229,7 @@ it("retires an explicit visit on owner change while the real Studio binding read
   const binding = Promise.withResolvers<Response>();
   const requested = vi.fn();
   const baseUrl = "https://studio-owner.fixture.invalid";
-  const api = createApiClient({ baseUrl, fetchFn: async (url) => {
+  const api = createApiClient({ baseUrl, getRuntimeSlot: () => "primary", fetchFn: async (url) => {
     const path = new URL(url).pathname;
     if (path === "/api/system/info") { requested(); return binding.promise; }
     return Response.json({ projects: [], workspaces: [], apps: [], items: [] });
