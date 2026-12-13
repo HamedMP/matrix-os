@@ -1,4 +1,6 @@
-import { sql } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { sql, type CompiledQuery } from 'kysely';
+import { AttentionItemRefSchema, attentionItemKey } from '@matrix-os/contracts/studio';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eraseOwnerPlatformData } from '../../packages/platform/src/account-deletion/cleanup-data.js';
 import { exportOwnerPlatformData } from '../../packages/platform/src/account-deletion/export.js';
@@ -19,6 +21,7 @@ const terminal = { kind: 'terminal', computerId: 'local', workspaceId: `tws_${'1
   tabId: `tt_${'2'.repeat(32)}`, incarnation: `ti_${'3'.repeat(32)}` };
 const native = { kind: 'native-terminal', computerId: 'ssh:work', address: 'work/t18b' };
 const agent = { kind: 'agent', computerId: 'local', nodeId: 'agent-exact' };
+const secondChat = { ...chat, chatId: 'another-chat' };
 let db: PlatformDB;
 
 beforeEach(async () => {
@@ -27,8 +30,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.unstubAllEnvs(); await destroyTestPlatformDb(db); });
 
-async function token(owner: string) {
-  return (await issueSyncJwt({ secret: JWT_SECRET, clerkUserId: owner, handle: 'attention-test',
+async function token(owner: string, handle = 'attention-test') {
+  return (await issueSyncJwt({ secret: JWT_SECRET, clerkUserId: owner, handle,
     gatewayUrl: `${origin}/vm/attention-test`, runtimeSlot: 'primary' })).token;
 }
 
@@ -53,7 +56,7 @@ describe('main owner Attention ingress', () => {
   it('archives four mixed items, counts a duplicate scope once, and settles separately', async () => {
     const call = platform();
     const headers = { authorization: `Bearer ${await token(alice)}` };
-    for (const item of [chat, terminal, native, agent]) {
+    for (const item of [chat, terminal, secondChat, agent]) {
       const result = await call('set', { item, action: { type: 'archive' }, scopes: ['computer:local', 'computer:local'] }, headers);
       expect(result.status).toBe(200);
     }
@@ -71,6 +74,97 @@ describe('main owner Attention ingress', () => {
     expect(await (await call('get', { items: [replacement] }, headers)).json()).toEqual({ ok: true, result: { states: [] } });
     const bobHeaders = { authorization: `Bearer ${await token(bob)}` };
     expect(await (await call('counts', {}, bobHeaders)).json()).toMatchObject({ result: { archivedTotal: 0 } });
+  });
+
+  it('withholds legacy native state from matching addresses on another device or after birth and SSH enrollment replacement', async () => {
+    const call = platform();
+    const first = { authorization: `Bearer ${await token(alice, 'attention-device-one')}` };
+    const second = { authorization: `Bearer ${await token(alice, 'attention-device-two')}` };
+    const local = { ...native, computerId: 'local', address: 't18b' };
+    const settledLocal = { ...local, address: 't19b' };
+    const archivedTime = new Date();
+    const itemKey = (item: unknown) => attentionItemKey(AttentionItemRefSchema.parse(item));
+    // Older persisted rows have address-only keys. They remain portable in account export.
+    await db.executor.insertInto('studio_attention_items').values([
+      { owner: alice, item_key: itemKey(local), item: JSON.stringify(local),
+        archived_at: archivedTime, scopes: ['computer:local'], revision: 1, updated_at: archivedTime },
+      { owner: alice, item_key: itemKey(settledLocal), item: JSON.stringify(settledLocal),
+        settled_at: archivedTime, settle_reason: 'visit', scopes: ['computer:local'], revision: 1, updated_at: archivedTime },
+      { owner: alice, item_key: itemKey(native), item: JSON.stringify(native),
+        snoozed_at: archivedTime, snooze_until_reply: true, scopes: ['computer:ssh:work'], revision: 1, updated_at: archivedTime },
+    ].map((row) => ({ snoozed_at: null, snoozed_until: null, snooze_until_reply: false,
+      settled_at: null, settle_reason: null, archived_at: null, ...row }))).execute();
+    const eventId = randomUUID();
+    await db.executor.insertInto('studio_attention_events').values({
+      id: eventId, owner: alice, item_key: itemKey(local), before: null, after_revision: 1, created_at: archivedTime,
+    }).execute();
+
+    for (const headers of [first, second]) {
+      const byAddress = await call('get', { items: [local, settledLocal, native] }, headers);
+      expect(byAddress.status).toBe(200);
+      expect(await byAddress.json()).toEqual({ ok: true, result: { states: [] } });
+      for (const shelf of ['archived', 'settled', 'snoozed']) {
+        expect(await (await call('list', { shelf }, headers)).json()).toEqual({ ok: true, result: { states: [], nextCursor: null } });
+      }
+      expect(await (await call('counts', {}, headers)).json()).toEqual({
+        ok: true, result: { archived: {}, archivedTotal: 0, snoozedTotal: 0 },
+      });
+    }
+    for (const [item, action] of [
+      [local, { type: 'archive' }],
+      [settledLocal, { type: 'settle', reason: 'visit' }],
+      [native, { type: 'snooze', until: 'until-reply' }],
+    ]) {
+      expect((await call('set', { item, action }, second)).status).toBe(400);
+    }
+    expect((await call('undo', { eventId }, second)).status).toBe(404);
+
+    const device = 'edb09ae8-c6db-4fc6-9aa4-c34072de398b';
+    const otherDevice = '8d6448d3-e8d6-4b9e-8e88-148104ff45bd';
+    const unverified = [
+      { ...local, deviceId: device, createdAtMs: 42 },
+      { ...local, deviceId: otherDevice, createdAtMs: 42 },
+      { ...local, deviceId: device, createdAtMs: 43 },
+      { ...native, deviceId: device, createdAtMs: 42, enrollmentId: 'replacement-ssh' },
+    ];
+    for (const item of unverified) {
+      expect((await call('set', { item, action: { type: 'settle', reason: 'visit' } }, first)).status).toBe(400);
+      expect((await call('get', { items: [item] }, first)).status).toBe(400);
+    }
+    expect(await exportOwnerPlatformData(db, alice)).toMatchObject({
+      studioAttention: {
+        items: expect.arrayContaining([
+          expect.objectContaining({ item: local, revision: 1 }),
+          expect.objectContaining({ item: settledLocal, revision: 1 }),
+          expect.objectContaining({ item: native, revision: 1 }),
+        ]),
+        events: [expect.objectContaining({ id: eventId })],
+      },
+    });
+  });
+
+  it('keeps scoped counts and owner totals consistent across an interleaved committed write', async () => {
+    const repository = createStudioAttentionRepository(db.kysely);
+    const item = AttentionItemRefSchema.parse(chat);
+    await repository.set(alice, { item, action: { type: 'archive' }, scopes: ['computer:local'] });
+    const executor = db.kysely.getExecutor();
+    const execute = executor.executeQuery.bind(executor);
+    let interleaved = false;
+    const intercept = vi.spyOn(executor, 'executeQuery').mockImplementation(async <R>(query: CompiledQuery<R>) => {
+      const result = await execute(query);
+      // The first actual counts statement has returned and released its connection.
+      // Commit a write before the repository receives the result and could issue another read.
+      if (!interleaved && /count\(DISTINCT item_key\)/i.test(query.sql)) {
+        interleaved = true;
+        await repository.set(alice, { item, action: { type: 'unarchive' } });
+      }
+      return result;
+    });
+    try {
+      expect(await repository.counts(alice)).toEqual({ archived: { 'computer:local': 1 }, archivedTotal: 1, snoozedTotal: 0 });
+      expect(interleaved).toBe(true);
+      expect(await repository.counts(alice)).toEqual({ archived: {}, archivedTotal: 0, snoozedTotal: 0 });
+    } finally { intercept.mockRestore(); }
   });
 
   it('requires an owner origin for cookie writes and keeps undo owner and revision fenced', async () => {
