@@ -20,7 +20,8 @@ const sources = {
   computers: [{
     id: "ssh:ci", label: "ci", kind: "ssh", connection: "connected", projects: [{ id: "matrix-os", name: "matrix-os" }],
     spaces: [{ id: "factory", name: "factory", color: "green" }],
-    terminals: [{ id: "ci/t1", title: "orchestrator-codex", agent: "codex", status: "working", updatedAt: "2026-12-13T10:00:00Z" }],
+    terminals: [{ id: "ci/t1", title: "orchestrator-codex", agent: "codex", status: "working", updatedAt: "2026-12-13T10:00:00Z",
+      currentFolder: "projects/matrix-os", herdrSession: "s1", herdrSpaceId: "sp1", herdrSpace: "studio" }],
   }],
 } as never;
 
@@ -39,6 +40,13 @@ describe("⌘K places and marks", () => {
     renderPalette();
     const row = screen.getByRole("option", { name: /orchestrator-codex/ });
     expect(row.querySelector("[data-agent-mark]")).not.toBeNull();
+  });
+
+  // Hamed 2026-12-13: ⌘K shows where a running agent is: its space, folder and computer.
+  it("shows a running agent's space, folder and computer", () => {
+    renderPalette();
+    const row = screen.getByRole("option", { name: /orchestrator-codex/ });
+    expect(row).toHaveTextContent("studio · ~/projects/matrix-os · ci");
   });
 
   it("finds computers, spaces and projects with their sidebar marks, and selects the one chosen", () => {

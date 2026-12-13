@@ -4,6 +4,7 @@ import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { Columns2, Monitor, Settings } from "lucide-react";
 import type { SidebarComputerSource, SidebarSources, SidebarTerminalSource } from "../model/sidebar-model.js";
 import type { StudioPaletteItem } from "./StudioPalette.js";
+import { sidebarV1TerminalSpace } from "../model/sidebar-v1-tabs.js";
 
 const RECENT_LIMIT = 3;
 
@@ -19,6 +20,22 @@ function itemContext(computer: SidebarComputerSource | undefined, projectId: str
   return [project, computer?.label].filter(Boolean).join(" · ") || undefined;
 }
 
+/** "~/projects/x" for a home-relative folder; absolute and "~" paths as they are. */
+function folderLabel(folder: string | null | undefined): string | undefined {
+  if (!folder) return undefined;
+  return folder.startsWith("/") || folder.startsWith("~") ? folder : `~/${folder}`;
+}
+
+/** Hamed 2026-12-13: where a running agent is: its space, its folder (else project), its computer. */
+function terminalContext(sources: SidebarSources, computer: SidebarComputerSource, terminal: SidebarTerminalSource): string | undefined {
+  const ownerSpace = (terminal.spaceIds ?? (terminal.spaceId ? [terminal.spaceId] : []))
+    .map((id) => sources.ownerSpaces?.spaces.find((space) => space.id === id)?.name).find(Boolean);
+  const space = ownerSpace ?? sidebarV1TerminalSpace(computer.id, terminal)?.label;
+  const folder = folderLabel(terminal.currentFolder ?? terminal.cwd);
+  const project = computer.projects.find(({ id }) => id === terminal.projectId)?.name;
+  return [space, folder ?? project, computer.label].filter(Boolean).join(" · ") || undefined;
+}
+
 /** Use the sidebar's inventory, including sessions whose tab is closed or whose group is collapsed. */
 export function studioPaletteInventory(sources: SidebarSources, defaultComputerId: string, navigation: PaletteNavigation) {
   const records: Array<{ item: StudioPaletteItem; updatedAt?: string | null }> = [];
@@ -32,7 +49,7 @@ export function studioPaletteInventory(sources: SidebarSources, defaultComputerI
         icon: STUDIO_KIND_ICONS.terminal,
         // The agent's own logo, as the sidebar row shows it (Hamed 2026-12-13).
         ...(terminal.agent ? { mark: createElement("span", { "data-agent-mark": terminal.agent }, createElement(HerdrAgentMark, { agent: terminal.agent, size: 16, decorative: true })) } : {}),
-        context: itemContext(computer, terminal.projectId),
+        context: terminalContext(sources, computer, terminal),
         run: ({ split }) => navigation.openTerminal(computer.id, terminal, split),
       } });
     }
