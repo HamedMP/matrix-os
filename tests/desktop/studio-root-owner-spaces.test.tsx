@@ -157,7 +157,11 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
   vi.stubGlobal("Uint8Array", new TextEncoder().encode("").constructor);
   vi.stubGlobal("crypto", webcrypto);
   vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
-  const { db } = await createTestPlatformDb({ serializeTransactions: true });
+  const { db } = await createTestPlatformDb({ freshSchema: true, serializeTransactions: true });
+  const pendingPlatform = new Set<Promise<Response>>();
+  let servingFixture = true;
+  let pendingMembers = Promise.withResolvers<void>();
+  const pendingCatalog = Promise.withResolvers<void>();
   try {
     const app = createStudioSpacesFixtureApp(db);
     const token = await studioSpacesFixtureToken("user_main_fixture", slot);
@@ -168,16 +172,20 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
     await seedStudioSpace(db, "user_other_fixture", "c0201ba3-7ac7-498f-b116-fcb378dd1e6e", "Other owner's Space");
     let replacement = false;
     let memberReadHeld = true;
-    let pendingMembers = Promise.withResolvers<void>();
     let catalogReadHeld = false;
-    const pendingCatalog = Promise.withResolvers<void>();
     const currentBirth = `ti_${"6".repeat(32)}`;
     const requests = connect(async ({ url, body, session, method }) => {
       if (url.pathname === "/api/v1/studio.spaces.members" && memberReadHeld) await pendingMembers.promise;
-      if (url.pathname.startsWith("/api/v1/studio.spaces.")) return session !== sessionKey
-        ? Response.json({ error: "Session changed" }, { status: 401 })
-        : app.request(STUDIO_SPACES_FIXTURE_ORIGIN + url.pathname + url.search, { method, body: JSON.stringify(body),
+      if (url.pathname.startsWith("/api/v1/studio.spaces.")) {
+        if (!servingFixture) return new Response(null, { status: 503 });
+        if (session !== sessionKey) return Response.json({ error: "Session changed" }, { status: 401 });
+        const response = app.request(STUDIO_SPACES_FIXTURE_ORIGIN + url.pathname + url.search, { method, body: JSON.stringify(body),
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json", host: "app.matrix-os.com" } });
+        const pending = Promise.resolve(response);
+        pendingPlatform.add(pending);
+        try { return await pending; }
+        finally { pendingPlatform.delete(pending); }
+      }
       if (url.pathname === "/api/terminal/workspaces") {
         const listed = replacement ? { ...terminal, incarnation: currentBirth } : terminal;
         if (catalogReadHeld) await pendingCatalog.promise;
@@ -332,7 +340,11 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
       expect(ws()).toHaveLength(socketCount);
     }
   } finally {
+    servingFixture = false;
     cleanup();
+    pendingMembers.resolve();
+    pendingCatalog.resolve();
+    await Promise.allSettled([...pendingPlatform]);
     await destroyTestPlatformDb(db);
     vi.unstubAllEnvs();
   }
