@@ -72,6 +72,8 @@ import { discoverLocalChats } from "./files/local-chat-discovery";
 import {registerAiUsageIpc} from "./ipc/ai-usage";
 import {createUsageSyncService} from "./usage-sync/service";
 import { registerLocalChatImportIpc } from "./ipc/local-chat-import";
+import { registerStudioDeviceIdentityIpc } from "./ipc/studio-device-identity";
+import { registerLocalStudioProjectIpc } from "./project-checkouts/register";
 import { registerIpcHandlers } from "./ipc/handlers";
 import { registerChatElectronPreview } from "./chat-electron-preview/register";
 import { createChatElectronPreviewTransport } from "./chat-electron-preview/transport";
@@ -806,6 +808,11 @@ if (!gotLock) {
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
+      registerStudioDeviceIdentityIpc(ipcMain, store, authorizeSender);
+      registerLocalStudioProjectIpc(ipcMain, {
+        directory: userData, home: homedir(), authorize: authorizeSender, profileId: () => store.getStudioDeviceId(),
+        protectedPaths: [userData, localRuntime.runtimeDir],
+      });
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
         transport: chatDeviceTransport,
