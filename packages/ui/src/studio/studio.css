@@ -172,7 +172,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--studio-radius-md);
   border: 1px solid transparent; cursor: pointer; white-space: nowrap; background: transparent; color: var(--studio-text-primary);
   font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking);
-  transition: background-color var(--studio-motion-status) linear, transform var(--studio-motion-status) var(--studio-motion-easing);
+  transition: background-color var(--studio-motion-status) ease, transform var(--studio-motion-status) var(--studio-motion-easing);
 }
 /* Press feedback (emil-ui-polish): 0.97, never lower; reduced motion zeroes the duration. */
 .st-btn:active:not(:disabled) { transform: scale(0.97); }
@@ -252,7 +252,7 @@
 /* Switch `3030:199` */
 .st-switch {
   position: relative; width: 28px; height: 16px; border-radius: var(--studio-radius-full); border: 0; padding: 2px; cursor: pointer;
-  background: var(--studio-border-strong); flex: none; transition: background-color var(--studio-motion-status) linear;
+  background: var(--studio-border-strong); flex: none; transition: background-color var(--studio-motion-status) ease;
 }
 .st-switch[aria-checked="true"] { background: var(--studio-action-primary); }
 .st-switch::after {

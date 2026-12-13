@@ -12,6 +12,13 @@
   grid-template-areas: "title title title" "rail side main" "status status status";
 }
 .st-shell[data-sidebar="collapsed"] .st-shell-sidebar { visibility: hidden; }
+/* Opening the sidebar (emil-animate): the grid snaps, since animating its width would reflow every terminal each
+   frame; only the sidebar's contents ease in from 12px left (transform + opacity). Closing is instant. */
+.st-shell-sidebar > * { transition: opacity 200ms var(--studio-motion-easing), transform 260ms var(--studio-motion-easing); }
+.st-shell[data-sidebar="collapsed"] .st-shell-sidebar > * { opacity: 0; transform: translateX(-12px); transition-duration: 0ms; }
+@media (prefers-reduced-motion: reduce) {
+  .st-shell-sidebar > *, .st-shell[data-sidebar="collapsed"] .st-shell-sidebar > * { transform: none; }
+}
 /* Compact (macOS, sidebar collapsed; Figma collapsed shell): no title row. The rail runs to the top with Studio's own
    close light, and the main card starts at the top with the sidebar toggle leading its tab strip. */
 .st-shell[data-chrome="compact"] {
@@ -120,7 +127,8 @@
   --text-primary: var(--studio-text-primary); --text-secondary: var(--studio-text-muted);
   --bg-hover: var(--studio-sidebar-hover); --border-default: var(--studio-border-default);
   z-index: var(--studio-z-menu, 1000); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default);
-  box-shadow: var(--studio-shadow-float); color: var(--studio-text-primary); outline: none; animation: st-fade var(--studio-motion-toast-in) linear;
+  box-shadow: var(--studio-shadow-float); color: var(--studio-text-primary); outline: none; animation: st-pop 150ms var(--studio-motion-easing);
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, top left);
 }
 /* 21.6 Popover `3115:65315`: 340 wide, 9px inset, 49px rows */
 .st-view-menu > [role="listbox"] { width: 340px; padding: 9px; }
@@ -354,7 +362,9 @@
 .st-menu {
   min-width: 232px; padding: 4px; border-radius: 10px; background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default);
   box-shadow: var(--studio-shadow-float); display: flex; flex-direction: column; gap: 2px; z-index: var(--studio-z-menu, 1000); outline: none;
-  animation: st-fade var(--studio-motion-toast-in) linear;
+  /* Menus grow from their trigger (Radix sets the origin), 150ms strong ease-out; never from scale(0). */
+  animation: st-pop 150ms var(--studio-motion-easing);
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-context-menu-content-transform-origin, var(--radix-popover-content-transform-origin, top left)));
 }
 .st-menu-label { padding: 6px 8px 4px; font: var(--studio-text-caption-medium); color: var(--studio-text-faint); }
 .st-menu-item {
@@ -369,12 +379,18 @@
 .st-menu-item-shortcut { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-menu-separator { height: 1px; margin: 2px 0; background: var(--studio-border-default); }
 @keyframes st-fade { from { opacity: 0; } }
+@keyframes st-pop { from { opacity: 0; transform: scale(0.97); } }
+@keyframes st-toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) {
+  @keyframes st-pop { from { opacity: 0; } }
+  @keyframes st-toast-in { from { opacity: 0; } }
+}
 
 /* Toast `3032:319` */
 .st-toast {
   width: 340px; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--studio-radius-xl);
   background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); box-shadow: var(--studio-shadow-float);
-  animation: st-fade var(--studio-motion-toast-in) linear;
+  animation: st-toast-in 220ms var(--studio-motion-easing);
 }
 .st-toast-head { display: flex; gap: 10px; align-items: flex-start; }
 .st-toast-lead { width: 16px; height: 18px; display: flex; align-items: center; justify-content: center; flex: none; }
