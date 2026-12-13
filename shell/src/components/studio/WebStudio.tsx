@@ -83,6 +83,7 @@ import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-ter
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, STUDIO_SIDEBAR_ALL, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
@@ -858,7 +859,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebar={(
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
-          {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
+          {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
+            // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
+            : mainAreaRail === "files" ? <FilesSidebarSlot />
+            : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={sidebarTreeComputers} rows={rows} selection={selectedComputer ?? "all"}
             onSelect={(id) => sidebarV1.onSelect(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
             v1={sidebarV1}

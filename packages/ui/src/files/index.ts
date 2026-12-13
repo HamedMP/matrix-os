@@ -1,4 +1,5 @@
 export * from "./FilesExplorer";
+export * from "./files-sidebar-slot";
 export * from "./FilesPreviewPane";
 export * from "./files-provider";
 export * from "./file-presentation";

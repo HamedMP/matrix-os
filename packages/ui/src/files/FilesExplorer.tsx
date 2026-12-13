@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ChevronDown,
   ChevronRight,
   Clock,
   Cloud,
@@ -27,6 +28,8 @@ import {
 } from "lucide-react";
 import { FilesTrashView } from "./FilesTrash";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useFilesSidebarSlot } from "./files-sidebar-slot";
 import { useMinuteClock } from "../chat/use-minute-clock";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, formatRelativeDay, joinFilePath, parentFilePath } from "./file-presentation";
@@ -456,6 +459,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   const [reloadKey, setReloadKey] = useState(0);
   const [previewOpen, setPreviewOpen] = useState(variant === "window");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // In Studio the Files rail's sidebar pane hosts the places (one sidebar); elsewhere Files keeps its own.
+  const sidebarSlot = useFilesSidebarSlot();
+  const hostedSidebar = variant === "window" && sidebarSlot !== null;
   const computer = computers.find((candidate) => candidate.id === location.computerId) ?? firstComputer;
   const listing = useFilesListing(computer?.id ?? "", computer?.status === "offline" ? null : computer?.provider ?? null, location.path, reloadKey);
   const offlineCached = computer?.status === "offline" ? listingForOffline(computer.id, location.path) : null;
@@ -650,7 +656,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       ) : null}
       {variant === "window" ? (
         <>
-          <IconButton icon={PanelLeft} label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} aria-pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} />
+          {hostedSidebar ? null : <IconButton icon={PanelLeft} label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} aria-pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} />}
           <IconButton icon={PanelRight} label={previewOpen ? "Hide preview" : "Show preview"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)} />
           <DesktopDropdownMenu items={folderMenuItems} label="Folder actions" zIndex={1000}>
             <IconButton icon={MoreHorizontal} label="More folder actions" />
@@ -694,7 +700,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       ) : null}
       {variant === "window" ? pathRow : null}
       <div className="flex min-h-0 min-w-0 flex-1">
-      {variant === "window" && sidebarOpen ? (
+      {variant === "window" && sidebarOpen && !hostedSidebar ? (
         <nav aria-label="Files sidebar" data-files-sidebar="" className="w-[200px] shrink-0 overflow-y-auto border-r p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-sidebar, transparent)" }}>
           <SidebarSection title="Favorites">
             <button type="button" data-files-side-row="" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
@@ -739,6 +745,48 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
             </button>
           ) : null}
         </nav>
+      ) : null}
+      {hostedSidebar && sidebarSlot ? createPortal(
+        <nav aria-label="Files sidebar" data-files-sidebar="" data-files-hosted="" className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+          <DesktopDropdownMenu label="Choose computer" zIndex={1000} items={computers.map((candidate) => ({
+            kind: "radio" as const, id: candidate.id, label: candidate.name, checked: candidate.id === computer.id,
+            onSelect: () => go({ computerId: candidate.id, path: "" }),
+          }))}>
+            <button type="button" aria-label={`Computer: ${computer.name}`} data-files-computer-switch="" className={`${sidebarRow} mb-2 h-8`}>
+              <ComputerGlyph computer={computer} />
+              <span className="flex-1 truncate font-medium">{computer.name}</span>
+              <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: STATUS_DOT[computer.status] }} />
+              <ChevronDown size={14} aria-hidden="true" className="opacity-60" />
+            </button>
+          </DesktopDropdownMenu>
+          <SidebarSection title="Favorites">
+            <button type="button" data-files-side-row="" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
+              <Home size={14} aria-hidden="true" />Home
+            </button>
+          </SidebarSection>
+          {computer.provider?.recents ? (
+            <SidebarSection title="Recent">
+              <button type="button" data-files-side-row="" className={sidebarRow} data-active={collection?.kind === "recents" || undefined} onClick={() => setCollection({ kind: "recents" })}>
+                <Clock size={14} aria-hidden="true" />Recent files
+              </button>
+            </SidebarSection>
+          ) : null}
+          {computer.provider?.tags ? (
+            <SidebarSection title="Tags">
+              {FILE_TAGS.map((tag) => (
+                <button key={tag} type="button" data-files-side-row="" className={sidebarRow} data-active={(collection?.kind === "tag" && collection.tag === tag) || undefined} onClick={() => setCollection({ kind: "tag", tag })}>
+                  <span aria-hidden="true" className="inline-block size-2 rounded-full" style={{ background: TAG_COLORS[tag] }} />{TAG_LABELS[tag]}
+                </button>
+              ))}
+            </SidebarSection>
+          ) : null}
+          {computer.provider?.trash ? (
+            <button type="button" data-files-side-row="" className={sidebarRow} data-active={collection?.kind === "trash" || undefined} onClick={() => setCollection({ kind: "trash" })}>
+              <Trash2 size={14} aria-hidden="true" />Trash
+            </button>
+          ) : null}
+        </nav>,
+        sidebarSlot,
       ) : null}
       <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
         {variant === "panel" && rootPath === undefined ? pathRow : null}

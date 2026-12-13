@@ -27,6 +27,8 @@
 }
 .st-shell[data-chrome="compact"] .st-shell-rail { display: flex; flex-direction: column; }
 .st-shell[data-chrome="compact"] .st-shell-rail > .st-rail { flex: 1; min-height: 0; height: auto; }
+/* The Files page's places, portaled in by FilesExplorer (one sidebar on the Files page). */
+.st-files-sidebar-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding-top: 4px; }
 .st-shell-window-controls {
   /* The native close light's spot (trafficLightPosition 14, 13), so it does not move when the others hide. */
   flex: none; height: var(--studio-size-titlebar); display: flex; align-items: flex-start; padding: 13px 0 0 14px;

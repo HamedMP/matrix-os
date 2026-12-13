@@ -22,6 +22,7 @@ import {
   herdrTabTerminalIds, IconButton, WindowCloseButton,
 } from "@matrix-os/ui/studio";
 import { PanelLeft } from "lucide-react";
+import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
 import { invoke } from "../../lib/operator";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
@@ -946,7 +947,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} customize={railCustomize} />}
-        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
+        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
+          // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
+          : mainAreaRail === "files" ? <FilesSidebarSlot />
+          : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={sidebarTreeComputers}
             onNewChat={newChat}
