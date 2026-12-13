@@ -1,3 +1,4 @@
+import { migrateStudioSpaces, STUDIO_SPACES_SCHEMA_REVISION } from '../studio-spaces/migration.js';
 import { migratePreviewPairPublisher } from "../preview-pair/migration.js";
 import { GOOGLE_TRACKING_REVISION } from '../billing/google-tracking-revision.js';
 import { migrateGooglePurchases } from '../billing/google-tracking-migration.js';
@@ -19,6 +20,9 @@ import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
+  await runPlatformMigration(db, migrateStudioSpaces, {
+    scope: 'studio-spaces', revision: STUDIO_SPACES_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
   await runPlatformMigration(db, migratePlatformSchema, {
     revision: PLATFORM_SCHEMA_REVISION, deadlockAttempts: 12,
   });
