@@ -56,22 +56,33 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it("selects a real owner Space, pins the loaded revision, and opens its exact member and masked tab", async () => {
+it.each(["ready", "refused", "ordinary document", "confirmed empty"] as const)("shows the exact owner Space member state for %s", async (scenario) => {
   const { db } = await createTestPlatformDb({ serializeTransactions: true });
   const unregister = registerStudioSpacePage();
   try {
     await seedStudioSpace(db, owner, id, name);
-    await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer, chatId: "release" }, true);
+    if (scenario !== "confirmed empty") {
+      await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer, chatId: "release" }, true);
+    }
+    if (scenario === "ordinary document") window.history.replaceState(null, "", "/");
     await seedStudioSpaceMembership(db, owner, id, { kind: "chat", computer: { ...computer, runtimeSlot: "primary" }, chatId: "unrelated" }, true);
     const token = await studioSpacesFixtureToken(owner, "review");
     const app = createStudioSpacesFixtureApp(db);
     clerk.user = { id: owner };
     clerk.session = { id: "space-session", getToken: async () => token };
     const calls: { path: string; body: unknown }[] = [];
+    let releaseMembers!: () => void;
+    const heldMembers = new Promise<void>((resolve) => { releaseMembers = resolve; });
+    let refused = false;
     vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "space-test", runtimeSlot: "review", machineId: "machine-review" } });
       if (path.startsWith("/api/v1/studio.spaces.")) {
         calls.push({ path, body: JSON.parse(String(init?.body)) });
+        if (path === "/api/v1/studio.spaces.members" && scenario === "refused" && !refused) {
+          refused = true;
+          await heldMembers;
+          return Response.json({ ok: false, error: { code: "forbidden" } }, { status: 403 });
+        }
         const headers = new Headers(init?.headers);
         headers.set("Host", "app.matrix-os.com");
         return app.request(`${STUDIO_SPACES_FIXTURE_ORIGIN}${path}`, { ...init, headers });
@@ -91,6 +102,34 @@ it("selects a real owner Space, pins the loaded revision, and opens its exact me
     expect(screen.getByTestId("web-studio")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name }));
     expect(useWindowManager.getState().windows).toHaveLength(0);
+    if (scenario !== "ready") {
+      expect(screen.getByRole("button", { name: `Pin ${name}` })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: `Open ${name} in tab` }));
+      try {
+        const heading = await screen.findByRole("heading", { level: 1, name });
+        expect(heading).toBeVisible();
+        const page = within(heading.parentElement!);
+        if (scenario === "refused") {
+          expect(await page.findByText("Loading space items")).toBeVisible();
+          expect(page.queryByText("Nothing live in this space.")).toBeNull();
+          releaseMembers();
+          expect(await page.findByText("Space items unavailable")).toBeVisible();
+          fireEvent.click(page.getByRole("button", { name: "Retry space items" }));
+          expect(await page.findByRole("button", { name: "Open Release summary" })).toBeVisible();
+          expect(calls.filter(({ path }) => path.endsWith(".members"))).toHaveLength(2);
+        } else if (scenario === "ordinary document") {
+          expect(await page.findByText("Space items unavailable")).toBeVisible();
+          expect(page.queryByText("Nothing live in this space.")).toBeNull();
+          expect(page.queryByRole("button", { name: "Retry space items" })).toBeNull();
+          expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(false);
+        } else {
+          expect(await page.findByText("Nothing live in this space.")).toBeVisible();
+          expect(calls.some(({ path }) => path.endsWith(".members"))).toBe(true);
+        }
+        expect(switchConversation).not.toHaveBeenCalled();
+      } finally { releaseMembers(); }
+      return;
+    }
     await waitFor(() => expect(screen.getByRole("treeitem", { name: /Release summary/ })).toBeVisible());
     expect(screen.queryByRole("treeitem", { name: /Unrelated chat/ })).toBeNull();
     expect(calls).toContainEqual({ path: "/api/v1/studio.spaces.members", body: { items: [
