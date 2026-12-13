@@ -47,7 +47,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
   };
   return (
     <div
-      className="st-tab"
+      className={kind === "project" ? "st-tab ph-no-capture" : "st-tab"}
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       draggable

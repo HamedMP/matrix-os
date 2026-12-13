@@ -6,7 +6,7 @@ import { ComputerBindingContext, createBindingRequest, createComputerBindingStor
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { useHostedSettingsSession, type SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
-import { createExplicitWebComputerScope, type WebHostedComputerBindingFactory } from "./explicit-web-computer-binding";
+import { createExplicitWebComputerScope, type WebHostedComputerBindingFactory, type WebHostedComputerInventory } from "./explicit-web-computer-binding";
 
 export type { WebHostedComputerBindingFactory } from "./explicit-web-computer-binding";
 
@@ -15,6 +15,12 @@ let generation = 0;
 const nextWebBindingGeneration = () => ++generation;
 
 class DispatchBlocked extends Error {}
+
+const WebHostedComputerInventoryContext = createContext<WebHostedComputerInventory | null>(null);
+
+export function useWebHostedComputerInventory() {
+  return useContext(WebHostedComputerInventoryContext);
+}
 
 const WebHostedComputerBindingFactoryContext = createContext<WebHostedComputerBindingFactory | null>(null);
 
@@ -122,6 +128,8 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
     };
   }, [store, ownerId, session, gatewayUrl, enabled]);
   return <ComputerBindingContext.Provider value={enabled ? store : null}>
-    <WebHostedComputerBindingFactoryContext.Provider value={explicitScope?.bind ?? null}>{children}</WebHostedComputerBindingFactoryContext.Provider>
+    <WebHostedComputerBindingFactoryContext.Provider value={explicitScope?.bind ?? null}>
+      <WebHostedComputerInventoryContext.Provider value={explicitScope?.inventory ?? null}>{children}</WebHostedComputerInventoryContext.Provider>
+    </WebHostedComputerBindingFactoryContext.Provider>
   </ComputerBindingContext.Provider>;
 }

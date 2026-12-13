@@ -5,7 +5,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
+  StudioFolderBrowserDialog, StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { useWebSchedulesComputer } from "@/components/schedules/schedules-studio";
@@ -20,7 +20,9 @@ import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
-import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+import { useWebStudioProjectPicker } from "./use-web-studio-project-picker";
+import { WebHostedProjectComputersContext, WebProjectCheckoutContext } from "./web-project-checkout-occurrences";
+import { webBuiltinTabRef, webChats, webCurrentComputer, webHostedProjectWindowPath, webTabViews } from "./web-studio-model";
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
@@ -59,6 +61,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const activeWindow = windows.find((win) => win.id === activeId);
   const activeSurface = activeWindow && resolveTabSurface(webBuiltinTabRef(activeWindow), surfaces);
   const pageActive = activeSurface?.page === true;
+  const projectPicker = useWebStudioProjectPicker(settingsOpen || pageActive);
   const lastAppWindow = useRef<string | null>(null);
   useEffect(() => {
     if (activeId && !pageActive) lastAppWindow.current = activeId;
@@ -91,7 +94,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
       if (ref.kind === "builtin") {
-        useWindowManager.getState().openWindow(options?.title ?? ref.path.replaceAll("_", ""), ref.path, 0, { studioBuiltinRef: ref });
+        useWindowManager.getState().openWindow(options?.title ?? ref.path.replaceAll("_", ""), webHostedProjectWindowPath(ref) ?? ref.path, 0, { studioBuiltinRef: ref });
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
@@ -135,6 +138,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
+    <WebProjectCheckoutContext.Provider value={projectPicker.occurrences}>
+    <WebHostedProjectComputersContext.Provider value={projectPicker.host.computers}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -151,6 +156,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            onAddProject={projectPicker.onAddProject}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
@@ -191,8 +197,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenGithubDisconnectTerminal={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
+      <StudioFolderBrowserDialog controller={projectPicker.controller} host={projectPicker.host} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
+    </WebHostedProjectComputersContext.Provider>
+    </WebProjectCheckoutContext.Provider>
     </WebProjectAgentContextNavigation.Provider>
   );
 }
