@@ -92,7 +92,11 @@ export function createHostedHerdrAdoption(options: {
     if (closed) throw new TerminalRuntimeError("unavailable");
   }
 
-  async function inventory<T>(selected: readonly string[], project: (session: string, coreId: string, panes: Pane[]) => T[]) {
+  async function inventory<T>(
+    selected: readonly string[],
+    project: (session: string, coreId: string, panes: Pane[]) => T[],
+    preparePublication?: () => Promise<(row: T) => boolean>,
+  ) {
     if (closed) return [];
     if (pendingInventories >= 4) throw new TerminalRuntimeError("capacity");
     pendingInventories++;
@@ -115,11 +119,14 @@ export function createHostedHerdrAdoption(options: {
         }
       }));
       try {
+        // Keep each exact connection through the registry queue, then verify its
+        // endpoint again before the eligible rows can leave the runtime.
+        const eligible = await preparePublication?.();
         const final = await Promise.all(completed.map(async (result) => {
           if (!result || closed) return [];
           try {
             await result.physical.verifyEndpoint();
-            return result.rows;
+            return eligible ? result.rows.filter(eligible) : result.rows;
           } catch (error: unknown) {
             console.warn("[terminal-runtime] adopted Herdr source retired", error instanceof Error ? error.name : "unknown_error");
             return [];
@@ -183,7 +190,7 @@ export function createHostedHerdrAdoption(options: {
       if (closed) return [];
       const entries = (await registry.read()).filter((entry) => authorityMatches(entry, authority));
       const selected = [...new Set(entries.map(({ session }) => session))];
-      const rows = await inventory(selected, (session, coreId, panes) => {
+      return inventory(selected, (session, coreId, panes) => {
         const byAddress = new Map(panes.map((pane) => [pane.address, pane]));
         return entries.filter((entry) => entry.session === session && entry.coreId === coreId).flatMap((entry) => {
           const pane = byAddress.get(entry.address);
@@ -191,10 +198,11 @@ export function createHostedHerdrAdoption(options: {
             || pane.labels["herdr.space"] !== entry.spaceId || pane.labels["herdr.tab"] !== entry.tabId) return [];
           return [toRow(entry, pane)];
         });
+      }, async () => {
+        const current = await registry.readAfterUpdates();
+        return (row) => current.some((entry) =>
+          authorityMatches(entry, authority) && entry.incarnation === row.incarnation && sameRef(entry.ref, row.ref));
       });
-      const current = await registry.readAfterUpdates();
-      return closed ? [] : rows.filter((row) => current.some((entry) =>
-        authorityMatches(entry, authority) && entry.incarnation === row.incarnation && sameRef(entry.ref, row.ref)));
     },
 
     async attach(
