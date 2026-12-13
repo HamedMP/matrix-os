@@ -39,6 +39,7 @@ export interface StudioSidebarV1ScopeRow {
   color?: SpaceColor;
   path?: string;
   count?: number;
+  running?: number;
   pinned?: boolean;
   unavailable?: boolean;
   children?: StudioSidebarV1ScopeRow[];
@@ -213,13 +214,20 @@ function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Sco
   });
 }
 
-function scopeCounts(items: readonly Item[], unsortedByComputer: ReadonlyMap<string, UnsortedSpace>): ReadonlyMap<string, number> {
+function scopeCounts(items: readonly Item[], unsortedByComputer: ReadonlyMap<string, UnsortedSpace>) {
   const counts = new Map<string, number>();
+  const running = new Map<string, number>();
   const add = (scope: StudioSidebarV1Scope) => {
     const key = studioSidebarV1ScopeKey(scope);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   };
-  const makeScopes = (computerId?: string, projectId?: string | null) => {
+  const makeScopes = (status: StudioStatusKind, computerId?: string, projectId?: string | null) => {
+    if (status === "working") {
+      for (const scope of [STUDIO_SIDEBAR_ALL, ...(computerId ? [{kind:"computer" as const,id:computerId}] : [])]) {
+        const key = studioSidebarV1ScopeKey(scope);
+        running.set(key, (running.get(key) ?? 0) + 1);
+      }
+    }
     add(STUDIO_SIDEBAR_ALL);
     if (!computerId) return;
     add({ kind: "computer", id: computerId });
@@ -227,7 +235,7 @@ function scopeCounts(items: readonly Item[], unsortedByComputer: ReadonlyMap<str
   };
   visit(items, (node) => {
     if (node.kind === "split") return;
-    makeScopes(node.computerId, node.anchor?.projectId);
+    makeScopes(node.status, node.computerId, node.anchor?.projectId);
     for (const id of spaceMemberships(node)) add({ kind: "space", id: `user:${id}` });
     const native = nativeHerdrSpace(node);
     if (native) add({ kind: "space", id: native.id });
@@ -238,12 +246,12 @@ function scopeCounts(items: readonly Item[], unsortedByComputer: ReadonlyMap<str
     if (item.kind !== "chat") continue;
     const chat = item.chat;
     const computerId = chatComputerId(chat);
-    makeScopes(computerId, chat.projectId);
+    makeScopes(item.status, computerId, chat.projectId);
     for (const id of chatSpaceMemberships(chat)) add({ kind: "space", id: `user:${id}` });
     const unsorted = computerId && unsortedByComputer.get(computerId);
     if (unsorted && chatInUnsorted(unsorted, chat)) add(unsorted.scope);
   }
-  return counts;
+  return { counts, running };
 }
 
 export function buildStudioSidebarV1(
@@ -387,11 +395,12 @@ export function buildStudioSidebarV1(
     const scope = row.scope.kind === "space" && row.scope.id.startsWith("user:") ? { kind: "space" as const, id: row.scope.id } : row.scope;
     pinnedRows.push(occurrence({ scope, label: row.label, color: row.color, computer: row.computer }, "pinned"));
   }
-  const counts = scopeCounts(scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers), unsortedByComputer);
+  const {counts, running} = scopeCounts(scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers), unsortedByComputer);
   for (const row of [...scopes, ...pinnedRows, ...ownerRows]) {
     const key = studioSidebarV1ScopeKey(row.scope);
     row.pinned = pinnedKeys.has(key);
     row.count = counts.get(key) ?? 0;
+    if (row.scope.kind === "computer" || row.scope.kind === "all") row.running = running.get(key) ?? 0;
   }
   const selectedKey = studioSidebarV1ScopeKey(selection);
   const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;

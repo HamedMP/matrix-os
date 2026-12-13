@@ -24,6 +24,8 @@ export interface StudioSidebarV1Props {
 }
 
 type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope" | "canOpenScope"> & {
+  query?: string;
+  clearQuery?: () => void;
   onAddComputer?: () => void;
   onAddProject?: () => void;
   onOpenTerminalInTab?: SidebarTreeProps["onOpenTerminalInTab"];
@@ -35,7 +37,7 @@ type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope
 
 const SECTION_LABEL = { spaces:"Spaces", pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
-export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions, rowMenu }: ScopePaneProps) {
+export function SidebarScopePane({ query = "", clearQuery, model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions, rowMenu }: ScopePaneProps) {
   const library=useLibrary();
   const identities = useComputerIdentityState();
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
@@ -66,14 +68,29 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
       return expansion[key] ? [key, ...tab.rows.map((pane) => tabKeyFor(key, pane.key))] : [key];
     }),
   ] : [])]);
-  const activeSections: {id:keyof typeof SECTION_LABEL;rows:StudioSidebarV1ScopeRow[];collapsed?:boolean}[] = model.sections.filter(section=>section.id!=="pinned"||section.rows.length>0).map(section=>{
-    if(!library)return section;
-    if(section.id==="computers")return {...section,rows:section.rows.filter(r=>r.scope.kind!=="space")};
-    if(section.id==="projects")return {...section,rows:section.rows.filter((r,i)=>i<2||r.pinned||studioSidebarV1ScopeKey(r.scope)===selectedKey)};
-    return section;
+  const term = query.trim().toLowerCase();
+  const matches = (row: StudioSidebarV1ScopeRow) => [row.label, row.path, row.computer?.meta]
+    .some(text => text?.toLowerCase().includes(term));
+  const activeSections: {id:keyof typeof SECTION_LABEL;rows:StudioSidebarV1ScopeRow[];collapsed?:boolean}[] =
+    model.sections.filter(section => section.id !== "pinned" || section.rows.length > 0).map(section => {
+      if (!library) return section;
+      const rows = section.rows.filter((row, i) => {
+        if (section.id === "computers" && row.scope.kind === "space") return false;
+        if (term) return matches(row);
+        return section.id !== "projects" || i < 2 || row.pinned || studioSidebarV1ScopeKey(row.scope) === selectedKey;
+      });
+      return {...section, rows};
+    });
+  if (library) activeSections.push({
+    id:"spaces",
+    rows:library.scopes.Spaces.filter((row,i) => term ? matches(row) :
+      i < 3 || row.pinned || studioSidebarV1ScopeKey(row.scope) === selectedKey || (library.hint==="space" && i < 9))
+      .map(row=>({...row,key:"library:"+row.key})),
   });
-  if(library)activeSections.push({id:"spaces",rows:library.scopes.Spaces.filter((row,i)=>i<3 || row.pinned || studioSidebarV1ScopeKey(row.scope)===selectedKey || library.hint==="space").map(row=>({...row,key:"library:"+row.key}))});
-  const available = activeSections.flatMap((section) => (expansion[section.id] ?? !section.collapsed) ? visible(section.rows) : []);
+  const sections = term ? activeSections.filter(section => section.rows.length) : activeSections;
+  const sectionOpen = (section: typeof activeSections[number]) =>
+    term ? expansion["search:"+section.id] ?? true : expansion[section.id] ?? !section.collapsed;
+  const available = sections.flatMap(section => sectionOpen(section) ? visible(section.rows) : []);
   const tabKey = focusKey && available.includes(focusKey) ? focusKey : available[0];
 
   const keyDown = (event: KeyboardEvent<HTMLButtonElement>, key: string, expandable: boolean, expanded: boolean, parent: string | null) => {
@@ -161,12 +178,16 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />
           </button> : <span className="st-v1-disclosure" />}
           <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={row.key} data-scope-identity={identity}
-            aria-label={row.unavailable ? `${row.label}, computer unavailable` : row.label} title={row.path || row.label}
+            aria-label={library && scope.kind==="all" ? "All computers" : row.unavailable ? `${row.label}, computer unavailable` : row.label} title={row.path || row.label}
             aria-description={row.status ? statusLabel(row.status) : undefined}
             data-dim={row.unavailable ? "true" : undefined} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row.key, expandable, expanded, parent)}
-            onClick={() => library ? library.choose(row) : onSelect(scope)}>
-            {library && scope.kind==="all"? <Layers aria-hidden/>: library && scope.kind==="project"?<span className="st-library-monogram" aria-hidden>{Array.from(row.label)[0]}</span>: library && scope.kind==="space"?<Layers className="st-library-space" data-color={row.color} aria-hidden/>:custom ? <ComputerMark identity={custom} />
+            onClick={() => {
+              if (!library) return onSelect(scope);
+              if (query) clearQuery?.();
+              library.choose(row);
+            }}>
+            {library && scope.kind==="all"? <Layers aria-hidden/>: library && scope.kind==="project"?<span className="st-library-monogram" aria-hidden>{Array.from(row.label)[0]}</span>: library && scope.kind==="space"?<Layers className="st-library-space st-space-square" data-color={row.color} aria-hidden/>:custom ? <ComputerMark identity={custom} />
               : Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
             <span className="st-v1-scope-name">{library && scope.kind==="all"?"All computers":row.label}</span>
@@ -178,7 +199,12 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             {library && !parent && ((scope.kind==="computer" && library.hint==="computer") || (scope.kind==="space" && library.hint==="space")) ?
               <kbd>{(scope.kind==="computer"?library.scopes.Computers:library.scopes.Spaces).slice(0,9).findIndex(entry=>entry.scope.id===scope.id)+1||null}</kbd>
               : library?.page && identity===selectedKey && scope.kind!=="all"?<small className="st-library-owner">Tabs</small>
-              : library && row.computer ? <span className="st-row-meta">{row.computer.connection!=="connected"?row.computer.connection:row.computer.meta || (row.computer.kind==="local"?"Local":row.computer.kind==="ssh"?"SSH":"Cloud")}</span>
+              : library && (scope.kind === "all" || row.computer) ? <span className="st-row-meta">
+                  {scope.kind === "all" ? (row.running ?? 0) + " running"
+                    : row.computer?.connection !== "connected" ? row.computer?.connection
+                    : row.running ? row.running + " running"
+                    : row.computer.kind === "local" ? "Local" : row.computer.kind === "ssh" ? "SSH" : row.computer.meta || "Cloud"}
+                </span>
               : row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
           </button>
           {scope.kind !== "all" ? (
@@ -206,15 +232,15 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
 
   return (
     <div className="st-v1-scopes" role="region" aria-label="Sidebar scopes" ref={region} tabIndex={-1}>
-      {activeSections.map((section) => {
-        const expanded = expansion[section.id] ?? !section.collapsed;
+      {sections.map((section) => {
+        const expanded = sectionOpen(section);
         const projects = section.id === "projects";
         const directory=section.id==="pinned"?null:SECTION_LABEL[section.id];
         const rows = expanded && section.rows.length > 0 ? <ul>{section.rows.map((row) => renderRow(row, null))}</ul> : null;
         return (
           <section key={section.id} data-current={directory && library?.page===directory || undefined} className="st-v1-section" data-section={section.id} aria-label={SECTION_LABEL[section.id]}>
             <div className="st-v1-section-header">
-              <button type="button" aria-expanded={expanded} onClick={() => toggle(section.id, !expanded)}>
+              <button type="button" aria-expanded={expanded} onClick={() => toggle(term ? "search:"+section.id : section.id, !expanded)}>
                 <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{SECTION_LABEL[section.id]}{library && section.id==="computers" && <small aria-hidden>{library.scopes.Computers.length}</small>}
               </button>
               {library && directory ? <>
@@ -231,6 +257,15 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
                 </>
               )}
             </div>
+            {section.id === "spaces" && expanded && library && !term && (
+              library.spacesState === "unavailable" ? (
+                <div className="st-library-notice">
+                  <span role="status">Spaces unavailable</span>
+                  {library.retrySpaces && <Button tone="studio" variant="ghost" size="sm" onClick={library.retrySpaces}>Retry</Button>}
+                </div>
+              ) : library.spacesState === "loading" && !rows ? <span className="st-library-notice" role="status">Loading Spaces…</span>
+                : !rows && library.create?.Spaces ? <button type="button" className="st-row" onClick={library.create.Spaces}><Plus aria-hidden/>Create your first Space</button> : null
+            )}
             {projects && expanded ? (
               <div className="st-v1-projects-list" data-library={library ? "" : undefined}>
                 {rows ?? <EmptyState

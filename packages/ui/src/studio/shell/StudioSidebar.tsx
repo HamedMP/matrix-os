@@ -309,7 +309,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       </div>:inbox ? <InboxRow {...inbox} /> : null}
       <div className="st-v1-panes" ref={container}>
         <div className="st-sidebar-top" style={showTabs && !browsing && split===STUDIO_PANE_SPLIT.default && preview===null ? {maxHeight:"69%"} : {flexBasis:`${Math.round(paneSplit * 100)}%`}}>
-          <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject} rowMenu={scopeRowMenu}
+          <SidebarScopePane {...v1} query={library ? search : ""} clearQuery={() => onSearch("")} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject} rowMenu={scopeRowMenu}
             onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen} wrapRow={tree.wrapRow}
             rowActions={({ scope, label }) => {
               if (scope.kind === "all" || scope.kind === "space") return null;
