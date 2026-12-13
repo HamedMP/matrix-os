@@ -68,10 +68,10 @@ function BrowserSession({ host, request, close }: {
   const [manualSelection, setManualSelection] = useState<StudioComputerId | null>(null);
   const [choice, setChoice] = useState<FolderChoice | null>(null);
   const captured = useRef(false);
-  const selected = manualSelection ?? (choiceFor(host, initial.computerId ?? null)?.computerId
-    ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
+  const selected = manualSelection ?? initial.computerId
+    ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null;
   const only = host.computers.length === 1 ? host.computers[0] : undefined;
-  const automatic = !choice && !manualSelection && only
+  const automatic = !choice && !manualSelection && only && (!initial.computerId || initial.computerId === only.computerId)
     ? choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined) : null;
   const choose = useCallback((target: FolderSelection) => {
     if (captured.current || request.signal.aborted || target.source.signal.aborted) return;
