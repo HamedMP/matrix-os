@@ -44,7 +44,12 @@ function watchAuthorityAndTabs() {
 
 /** A verified physical target change retires receipts even if its old tuple returns later. */
 export function retireHostedProjectReceipts(currentAuthorityKey: string | null) {
-  prune((receipt) => receipt.authorityKey !== currentAuthorityKey);
+  prune((receipt) => receipt.occurrence.checkout.computerId !== "local" && receipt.authorityKey !== currentAuthorityKey);
+}
+
+/** A different installation retires its Local occurrences, even if its old key returns later. */
+export function retireLocalProjectReceipts(currentAuthorityKey: string) {
+  prune((receipt) => receipt.occurrence.checkout.computerId === "local" && receipt.authorityKey !== currentAuthorityKey);
 }
 
 export function rememberDesktopProjectCheckout(id: string, title: string, checkout: StudioCheckoutRef,
