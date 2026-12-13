@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShellLayout } from "../../packages/ui/src/studio/shell/ShellLayout";
 import { SIDEBAR_CLOSE_MS } from "../../packages/ui/src/studio/shell/use-sidebar-close-slide";
 
-// Hamed 2026-12-13: closing the sidebar felt harsh (the main area jumped left). Now the main area slides from where
-// it was (transform only) while the sidebar fades under it. Faults caught: no slide on close, a slide on open (which
+// Hamed 2026-12-13: closing the sidebar felt harsh (the main area jumped left). Now only the main area's left edge
+// moves from where it was (a clip; the right side stays) while the sidebar fades under it. Faults caught: no slide on close, a slide on open (which
 // would show a gap), the closing state never clearing, and the slide starting from the wrong place.
 let left = 340;
 const animate = vi.fn(() => ({ cancel: vi.fn() }));
@@ -28,7 +28,7 @@ describe("closing the sidebar", () => {
     left = 40;
     rerender(shell(true));
     expect(animate).toHaveBeenCalledTimes(1);
-    expect(animate.mock.calls[0][0]).toEqual([{ transform: "translate(300px, 0px)" }, { transform: "translate(0px, 0px)" }]);
+    expect(animate.mock.calls[0][0]).toEqual([{ clipPath: "inset(0px 0px 0px 300px round 12px)" }, { clipPath: "inset(0px 0px 0px 0px round 12px)" }]);
     const root = container.querySelector(".st-shell")!;
     expect(root.hasAttribute("data-sidebar-closing")).toBe(true);
     act(() => { vi.advanceTimersByTime(SIDEBAR_CLOSE_MS); });
