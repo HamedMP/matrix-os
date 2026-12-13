@@ -5,7 +5,7 @@ import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindi
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, IconButton, isMacPlatform,
   isTypingTarget, Menu, Rail, resolveTabSurface, ShellLayout, ShortcutSheet, SidebarInlineCreate, StatusBar,
-  StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
+  StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -29,15 +29,17 @@ import { createComputerTab } from "../terminal-window/computer-terminals";
 import { captureStudioRuntime, launchStudioTerminal, studioNativeComputerId } from "./studio-terminal-launch";
 import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
+import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 
 const REFRESH_MS = 30_000;
 
-function useCurrentComputerData() {
+function useCurrentComputerData(hostedAuthority: string | null) {
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const handle = useConnection((s) => s.handle);
   const computers = useRuntimeComputers((s) => s.computers);
   const shells = useShellSessions((s) => s.sessions);
+  const catalogAuthority = useShellSessions((s) => s.catalogAuthority);
   // Live agent facts arrive in their own store; merge them as the Terminals page does, so an agent that
   // starts working or needs help shows in the sidebar at once.
   const agentTabs = useTerminalAgentEvents((s) => s.tabs);
@@ -46,7 +48,9 @@ function useCurrentComputerData() {
   useEffect(() => {
     if (!api) return;
     const refresh = () => {
-      void useShellSessions.getState().load(api);
+      const binding = hostedAuthority ? captureStudioRuntime(`computer:${runtimeSlot}`) : null;
+      if (hostedAuthority && !binding?.current()) return;
+      void useShellSessions.getState().load(binding?.client ?? api, binding ? hostedAuthority ?? undefined : undefined);
       void useBoard.getState().loadProjects(api);
     };
     refresh();
@@ -56,12 +60,12 @@ function useCurrentComputerData() {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [api]);
+  }, [api, hostedAuthority, runtimeSlot]);
   const label = computers.find((c) => c.runtimeSlot === runtimeSlot)?.label ?? (handle ? "Main computer" : "This computer");
   const kind = computers.find((c) => c.runtimeSlot === runtimeSlot)?.kind === "owned" ? "owned" as const : "matrix" as const;
   // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
   const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
-  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
+  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, catalogAuthority, projects, connected: Boolean(api) };
 }
 
 export interface DesktopStudioRootProps {
@@ -85,7 +89,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const hostedAuthority = useConnection(({ status, api, userId, platformHost, runtimeSlot, authGeneration }) =>
     status === "signed-in" && api && userId && platformHost && runtimeSlot
       ? JSON.stringify([userId, platformHost, runtimeSlot, authGeneration]) : null);
-  const data = useCurrentComputerData();
+  const data = useCurrentComputerData(hostedAuthority);
   const native = useLocalTerminals();
   const mount = useRef<object | null>(null);
   const [selection, setSelection] = useState<"all" | string>("all");
@@ -140,6 +144,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     id: "local", label: localLabel, kind: "local", connection: "connected", projects: [],
   }, computer] : [computer], [computer, localLabel, native.state.status]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
+  const allRows = useMemo(() => buildSessionTree({ computers, selection: "all" }), [computers]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel), [visibleTabs, data.label, data.kind, connection, localLabel]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
@@ -207,6 +212,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     const id = useTabs.getState().activeTabId;
     if (id) activateStudioTab(id);
   };
+  const ownerSpaces = useDesktopStudioSpaces({ authority: hostedAuthority, computerId, catalogAuthority: data.catalogAuthority,
+    sessions: data.namedSessions, rows: allRows, openRow });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -352,6 +359,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
+            ownerSpaces={ownerSpaces.sidebar}
             computerActions={renderComputerActions}
             computerInlineCreate={(row) => folderCreate?.computerId === row.id && folderCreate.current()
               ? <SidebarInlineCreate place={folderCreate.place} modes={[folderCreate.mode]} initialMode="folder" computerLabel={row.label}
@@ -365,7 +373,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );
-  return <DesktopComputerBindingProvider enabled selection={selection}>{surface}</DesktopComputerBindingProvider>;
+  return <DesktopComputerBindingProvider enabled selection={selection}>
+    <StudioScopePageContext.Provider value={ownerSpaces.page}>{surface}</StudioScopePageContext.Provider>
+  </DesktopComputerBindingProvider>;
 }
 
 export { activateStudioTabByNumber };
