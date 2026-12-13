@@ -3,6 +3,8 @@
  * services throw `StoreError(code, cause)` and one mapper per app turns it into
  * a status. Misconfiguration is `unavailable`, never `not_found`.
  */
+import type { StoreOrgApprovalBlock } from "./org.js";
+
 export const STORE_ERROR_CODES = [
   "invalid_request",
   "not_found",
@@ -11,6 +13,8 @@ export const STORE_ERROR_CODES = [
   "too_large",
   "unavailable",
   "approval_required",
+  /** The owner's organization has not approved this release: only an org admin can. Distinct from `approval_required`, which the owner can answer themself. */
+  "org_approval_required",
   "incompatible",
   "paused",
   "forbidden",
@@ -25,6 +29,7 @@ const STATUS: Record<StoreErrorCode, 400 | 403 | 404 | 409 | 413 | 423 | 429 | 5
   conflict: 409,
   incompatible: 409,
   approval_required: 423,
+  org_approval_required: 423,
   too_large: 413,
   busy: 429,
   paused: 503,
@@ -39,9 +44,18 @@ export function isStoreErrorCode(value: unknown): value is StoreErrorCode {
   return typeof value === "string" && (STORE_ERROR_CODES as readonly string[]).includes(value);
 }
 
+/**
+ * What a refusal may tell the client besides its code. Each field is typed, belongs to named codes
+ * and is validated again by the mapper that sends it; nothing else of an error leaves the server.
+ */
+export interface StoreErrorDetail {
+  /** With `approval_required` / `org_approval_required` from the org gate: what the member can ask for. */
+  block?: StoreOrgApprovalBlock;
+}
+
 export class StoreError extends Error {
   override readonly name = "StoreError";
-  constructor(readonly code: StoreErrorCode, readonly internalCause?: unknown) {
+  constructor(readonly code: StoreErrorCode, readonly internalCause?: unknown, readonly detail?: StoreErrorDetail) {
     super(code);
   }
 }
@@ -56,6 +70,7 @@ export const STORE_ERROR_COPY: Record<StoreErrorCode | "unknown", string> = {
   too_large: "That's too large.",
   unavailable: "The Matrix Store is unavailable right now.",
   approval_required: "This needs approval first.",
+  org_approval_required: "This needs your organization's approval first.",
   incompatible: "This app needs a newer Matrix.",
   paused: "The Matrix Store is paused right now. Your installed apps still work.",
   unknown: "Something went wrong. Try again.",

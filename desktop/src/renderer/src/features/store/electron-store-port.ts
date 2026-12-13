@@ -1,20 +1,25 @@
 import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreDraftPatch, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { useCreateAppRequest } from "../../stores/create-app-request";
+import { useTabs } from "../../stores/tabs";
+import { useUi } from "../../stores/ui";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
 import { invoke } from "../../lib/operator";
 import { useIntegrations } from "../integrations/integrations-store";
-import { isStoreErrorCode } from "@matrix-os/contracts/store";
-import { StoreRequestError, type StorePort } from "@matrix-os/ui/store";
+import { isStoreErrorCode, storeOrgApprovalBlock } from "@matrix-os/contracts/store";
+import { STORE_CLIENT_HEADERS, StoreRequestError, storeDraftCreateBody, type StorePort } from "@matrix-os/ui/store";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { appIconUrl } from "../apps/app-icons";
 
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Every write here is a Store request (`/api/store/*`): bounded, and it names the answer shape this client reads. */
+const STORE_WRITE = { timeoutMs: REQUEST_TIMEOUT_MS, headers: { ...STORE_CLIENT_HEADERS } };
 
 function toStoreError(error: unknown): never {
   if (error instanceof AppError) {
-    if (isStoreErrorCode(error.detail)) throw new StoreRequestError(error.detail);
+    // The org refusal's block (which org, listing and release) comes from the body, validated.
+    if (isStoreErrorCode(error.detail)) throw new StoreRequestError(error.detail, storeOrgApprovalBlock(error.detail, error.payload?.block));
     if (error.category === "offline" || error.category === "timeout") throw new StoreRequestError("offline");
     if (error.category === "notFound") throw new StoreRequestError("not_found");
     throw new StoreRequestError(error.category === "misconfigured" ? "unavailable" : "unknown");
@@ -35,11 +40,12 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
   // Bound on first request, so merely rendering the launcher never touches the runtime client.
   const get = async (path: string, signal: AbortSignal) => {
     runtime ??= api.forRuntime(runtimeSlot);
-    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    // Store requests say which answer shape this client reads; the integration API has no such header.
+    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS, ...(path.startsWith("/api/store/") ? { headers: { ...STORE_CLIENT_HEADERS } } : {}) }).catch(toStoreError);
   };
   const post = async (path: string, body: unknown) => {
     runtime ??= api.forRuntime(runtimeSlot);
-    return runtime.post<unknown>(path, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    return runtime.post<unknown>(path, body, STORE_WRITE).catch(toStoreError);
   };
   return {
     installPlan: (listingId, signal) => {
@@ -49,20 +55,21 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
     installed: signal => get("/api/store/installed", signal),
     publishApps: signal => get("/api/store/publish/apps", signal),
-    draftCreate: appSlug => post("/api/store/drafts", { type: "create", appSlug }),
+    draftCreate: (appSlug, options) => post("/api/store/drafts", storeDraftCreateBody(appSlug, options)),
     draftGet: (id, signal) => get(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
     draftPatch: async (id, patch: StoreDraftPatch) => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.patch<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, patch, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.patch<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, patch, STORE_WRITE).catch(toStoreError);
     },
     draftAction: async (id, action) => {
       if (action === "discard") {
         runtime ??= api.forRuntime(runtimeSlot);
-        return runtime.delete<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, { type: "discard" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+        return runtime.delete<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, { type: "discard" }, STORE_WRITE).catch(toStoreError);
       }
       return post(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, { type: action === "scrub" ? "start" : action.replace("-", "_") });
     },
     publisherListings: signal => get("/api/store/publisher/listings", signal),
+    listingAnalytics: (listingId, signal) => get(`/api/store/publisher/listings/${encodeURIComponent(listingId)}/analytics`, signal),
     updates: signal => get("/api/store/updates", signal),
     orgs: signal => get("/api/store/orgs", signal),
     orgStore: (orgId, signal) => get(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
@@ -70,13 +77,13 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     updateApp: (slug, allowNewAccess, version, newAccess) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess, ...(version ? { version } : {}), ...(newAccess ? { newAccess } : {}) }),
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, STORE_WRITE).catch(toStoreError);
     },
     restore: (slug, undo) => post(`/api/store/installed/${encodeURIComponent(slug)}/restore`, { type: "restore", ...undo }),
     reviews: (id, cursor, signal) => get(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
     setRating: async (id, body: StoreRatingSet) => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.put<unknown>(`/api/store/listings/${encodeURIComponent(id)}/rating`, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.put<unknown>(`/api/store/listings/${encodeURIComponent(id)}/rating`, body, STORE_WRITE).catch(toStoreError);
     },
     installJob: (jobId, signal) => get(`/api/store/installs/${encodeURIComponent(jobId)}`, signal),
     connect: (service, signal) => connectElectron(api, service, signal),
@@ -93,6 +100,11 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     connections: signal => get("/api/integrations", signal),
     iconUrl: (icon: StoreIcon) => icon.type === "system" ? appIconUrl(platformHost, icon.slug, runtimeSlot) ?? "" : "",
     openApp,
+    // R-ER-4: the Store and Settings → System both act on the connected computer.
+    updateSystem: () => {
+      useUi.getState().requestSettingsSection("system");
+      useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    },
   };
 }
 

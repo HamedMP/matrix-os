@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { StoreInstallSourceSchema } from "./analytics.js";
 import { StoreCursorSchema } from "./catalog.js";
 
 export const StoreRatingSetSchema = z.discriminatedUnion("type", [
@@ -15,7 +16,12 @@ export const StoreReviewPageSchema = z.strictObject({
 });
 export type StoreReviewPage = z.infer<typeof StoreReviewPageSchema>;
 
+/**
+ * A computer's install report. `source` is where the install started (StoreInstallSourceSchema).
+ * A report with no source, or with one this platform does not know (a computer on another
+ * release), is still an install: it is counted as `other`, never refused.
+ */
 export const StoreInstallRecordSchema = z.strictObject({
   listingId: z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,95}$/),
-  source: z.enum(["search", "category", "made_for_you", "link", "org", "other"]),
+  source: StoreInstallSourceSchema.catch("other"),
 });

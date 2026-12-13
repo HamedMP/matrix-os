@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { link, rmdir, unlink, type FileHandle } from "node:fs/promises";
+import { link, lstat, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { PinnedDirectory, pinDirectory, GalleryError, isFsError } from "./pinned-directory.js";
 export { GalleryError, isFsError, pinDirectory, readLimited } from "./pinned-directory.js";
 
@@ -92,4 +92,48 @@ export async function createPrivateStage(home: PinnedDirectory): Promise<Private
     }
     throw new GalleryError(503, "Private staging requires recovery");
   } catch (error) { await root.close(); throw error; }
+}
+
+/** A staging slot nothing wrote to for this long was left by a gateway that stopped mid-copy. */
+export const STAGE_ABANDONED_MS = 10 * 60_000;
+const STAGE_FILE = /^file-[0-9]{1,3}$/;
+
+/**
+ * Clears the staging slots a stopped gateway left, so four interrupted copies do not refuse every
+ * later install. Only what the gallery writes there is removed: regular files named file-<n> in a
+ * real slot folder, and then the folder if it is empty. Anything else keeps its slot for recovery.
+ * Symlinks are neither followed nor removed. At most STAGING_SLOTS folders of at most 512 entries.
+ * Callers hold withOwnerFileMutation(home), so no copy of this process is writing a slot.
+ */
+export async function sweepAbandonedStages(home: PinnedDirectory, now = Date.now()): Promise<number> {
+  const absent = (error: unknown) => ["ENOENT", "ENOTDIR", "ELOOP"].some(code => isFsError(error, code));
+  const directories: PinnedDirectory[] = [];
+  let removed = 0;
+  try {
+    directories.push(await home.child("data"));
+    const root = await directories[0]!.child("app-gallery-staging");
+    directories.push(root);
+    if (!await root.isPrivate()) return 0;
+    for (let index = 0; index < STAGING_SLOTS; index++) {
+      const slot = `slot-${index}`;
+      let directory: PinnedDirectory;
+      try { directory = await root.child(slot); }
+      catch (error) { if (absent(error)) continue; throw error; }
+      try {
+        const info = await lstat(`${root.path}/${slot}`);
+        if (!info.isDirectory() || now - info.mtimeMs < STAGE_ABANDONED_MS) continue;
+        let seen = 0;
+        for await (const entry of await directory.entries()) {
+          if (++seen > 512) break;
+          if (entry.isFile() && STAGE_FILE.test(entry.name)) await unlink(`${directory.path}/${entry.name}`);
+        }
+      } finally { await directory.close(); }
+      try { await rmdir(`${root.path}/${slot}`); removed += 1; }
+      catch (error) { if (!isFsError(error, "ENOTEMPTY") && !isFsError(error, "ENOENT")) throw error; }
+    }
+    return removed;
+  } catch (error) {
+    if (absent(error)) return removed;
+    throw error;
+  } finally { for (const directory of directories.reverse()) await directory.close(); }
 }

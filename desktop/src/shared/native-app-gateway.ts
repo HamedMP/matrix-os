@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { isAllowedAppGalleryBridgeRequest, isAppGalleryIdentity, isAppGalleryInventoryIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
+import { isAllowedAppGalleryBridgeRequest, isAppGalleryIdentity, isAppGalleryStarterIdentity, isVerifiedAppGalleryInventoryIdentity, type AppBridgeProvenance } from "@matrix-os/contracts/app-gallery-bridge-policy";
 import { parseGalleryInventory } from "@matrix-os/contracts/app-gallery-inventory";
 import { nativeBrowserProduct } from "./browser-products";
 
@@ -53,12 +53,22 @@ export const NativeAppGatewayRequestSchema = z.strictObject({
 });
 export type NativeAppGatewayRequest = z.infer<typeof NativeAppGatewayRequestSchema>;
 
-export function isAllowedNativeAppGatewayRequest(appIdentity: string, routeSlug: string, request: NativeAppGatewayRequest): boolean {
+/**
+ * The starter whose provenance the gateway must confirm before this request is allowed, or null
+ * when the request needs none (it is then decided by isAllowedNativeAppGatewayRequest alone).
+ */
+export function nativeAppGatewayStarterIdentity(appIdentity: string, routeSlug: string, request: NativeAppGatewayRequest): string | null {
+  return request.url === "/api/integrations" && (request.init?.method ?? "GET") === "GET" && isAppGalleryStarterIdentity(appIdentity, routeSlug)
+    ? appIdentity : null;
+}
+
+export function isAllowedNativeAppGatewayRequest(appIdentity: string, routeSlug: string, request: NativeAppGatewayRequest, provenance: AppBridgeProvenance = {}): boolean {
   const method = request.init?.method ?? "GET";
   if (nativeBrowserProduct(appIdentity, routeSlug)) return request.url === "/api/apps/browser-lab/session" && method === "POST" || isBrowserSetup(request.url, method);
   if (isNativeAppActivityIdentity(appIdentity, routeSlug)) return isActivityRead(request.url, method);
   if (isAppGalleryIdentity(appIdentity, routeSlug)) return isAllowedAppGalleryBridgeRequest(request.url, method);
-  return isAppGalleryInventoryIdentity(appIdentity, routeSlug) && request.url === "/api/integrations" && method === "GET";
+  // A starter's slug is not proof of the starter: the gateway must have vouched for the folder.
+  return isVerifiedAppGalleryInventoryIdentity(appIdentity, routeSlug, provenance) && request.url === "/api/integrations" && method === "GET";
 }
 export function nativeAppGatewayTimeout(request: NativeAppGatewayRequest): number {
   if (request.url === "/api/apps/browser-lab/session" || isBrowserSetup(request.url, request.init?.method ?? "GET")) return NATIVE_APP_GATEWAY_TIMEOUT_MS;

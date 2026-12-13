@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft, type StorePublisherListing } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
 import { SubmittedTimeline } from "./SubmittedTimeline.js";
 import { YourListings } from "./YourListings.js";
+import { StoreListingAnalyticsView } from "./StoreListingAnalytics.js";
 import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
@@ -36,6 +37,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
                     <strong>{app.name}</strong>
                     <span className="mxst-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
                     {app.blockedReason === "needs_server" ? <span className="mxst-inline-error">This app needs a server and can't be published yet.</span> : null}
+                    {app.blockedReason === "reserved_name" ? <span className="mxst-inline-error">Matrix already has an app with this name. Rename this app's folder to publish it.</span> : null}
                   </span>
                   <Button variant="secondary" size="sm" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</Button>
                 </li>
@@ -56,27 +58,67 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
   );
 }
 
+/**
+ * Who a listing can be published to. The platform accepts Public only: an org-only or link-only
+ * listing has no way yet for anyone but its publisher to install it, so those are shown and
+ * cannot be chosen.
+ */
+const VISIBILITY_OPTIONS: { id: StorePublishDraft["visibility"]; label: string; detail: string; available: boolean }[] = [
+  { id: "public", label: "Public", detail: "Anyone can find it in the Matrix Store.", available: true },
+  { id: "org", label: "Your org only", detail: "Only people in your org can see and install it.", available: false },
+  { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link.", available: false },
+];
+const canPublishAs = (visibility: StorePublishDraft["visibility"]) => VISIBILITY_OPTIONS.some(option => option.id === visibility && option.available);
+
 function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: boolean; onSave(visibility: StorePublishDraft["visibility"], autoUpdate: boolean): void }) {
-  const [visibility, setVisibility] = useState(draft.visibility);
-  const [autoUpdate, setAutoUpdate] = useState(draft.autoUpdate);
-  const options: { id: StorePublishDraft["visibility"]; label: string; detail: string }[] = [
-    { id: "public", label: "Public", detail: "Anyone can find it in the Matrix Store." },
-    { id: "org", label: "Your org only", detail: "Only people in your org can see and install it." },
-    { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link." },
-  ];
+  // A draft saved with a choice that is not available opens on Public.
+  const [visibility, setVisibility] = useState<StorePublishDraft["visibility"]>(canPublishAs(draft.visibility) ? draft.visibility : "public");
   return (
     <section aria-labelledby="mxst-visibility" className="mxst-form">
       <h3 id="mxst-visibility" className="mxst-section-title">Who can get it</h3>
       <div role="radiogroup" aria-labelledby="mxst-visibility" className="mxst-radio-list">
-        {options.map(option => (
-          <label key={option.id} className="mxst-radio"><input type="radio" name="visibility" checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxst-muted">{option.detail}</span></label>
+        {VISIBILITY_OPTIONS.map(option => (
+          <label key={option.id} className="mxst-radio" data-disabled={option.available ? undefined : "true"}>
+            <input type="radio" name="visibility" disabled={!option.available} checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxst-muted">{option.detail}</span>
+            {option.available ? null : <> <span className="mxst-badge">Coming soon</span></>}
+          </label>
         ))}
       </div>
-      <label className="mxst-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
+      {/* Nothing delivers an update automatically yet, so the choice is shown, off, and saved off. */}
+      <label className="mxst-inline-check" data-disabled="true"><input type="checkbox" checked={false} disabled readOnly aria-describedby="mxst-auto-update-note" /> Send updates automatically</label>
+      <p id="mxst-auto-update-note" className="mxst-muted">Not available yet. People who install your app choose when to update it.</p>
       <p className="mxst-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
-      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</Button></div>
+      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, false)}>Continue</Button></div>
     </section>
   );
+}
+
+/**
+ * The check keeps running if this view closes; while it is open, progress is polled. A failed poll
+ * shows why and tries again with a growing delay, so the view never stalls on "running".
+ */
+function useDraftCheckPolling(client: StoreClient, draft: StorePublishDraft | null, onDraft: (next: StorePublishDraft) => void, onNotice: (notice: string | null) => void) {
+  const [pollFailures, setPollFailures] = useState(0);
+  useEffect(() => {
+    if (draft?.scrub.status !== "running") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      client.draftGet(draft.id, controller.signal).then(
+        next => { if (controller.signal.aborted) return; setPollFailures(0); onNotice(null); onDraft(next); },
+        (error: unknown) => { if (controller.signal.aborted) return; onNotice(`${storeErrorCopy(codeOf(error))} Trying again…`); setPollFailures(n => n + 1); },
+      );
+    }, pollFailures === 0 ? 500 : Math.min(15_000, 1000 * 2 ** Math.min(pollFailures, 4)));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, draft, pollFailures, onDraft, onNotice]);
+}
+
+/** Where the stepper stands: a submitted draft shows Submitted; a finished check lands on Review. */
+function currentStep(draft: StorePublishDraft, step: Step | null): Step {
+  if (draft.submission) return "submitted";
+  if (step === "submitted") return draft.step;
+  if (step) return step;
+  if (draft.scrub.status === "running") return "privacy";
+  return draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step;
 }
 
 /** The Publishing tab (79.12-79.17). Desktop surfaces only (spec 2786 Q6 parity exception for drafting). */
@@ -85,24 +127,13 @@ export function Publishing({ client }: { client: StoreClient }) {
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pollFailures, setPollFailures] = useState(0);
+  const [analyticsFor, setAnalyticsFor] = useState<StorePublisherListing | null>(null);
   // Bumped when the owner leaves a draft: replies to actions started before that are dropped, so a
   // slow save or submit never reopens a draft the owner closed.
   const session = useRef(0);
 
-  // The check keeps running if this view closes; while it is open, progress is polled. A failed poll
-  // shows why and tries again with a growing delay, so the view never stalls on "running".
-  useEffect(() => {
-    if (draft?.scrub.status !== "running") return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      client.draftGet(draft.id, controller.signal).then(
-        next => { if (controller.signal.aborted) return; setPollFailures(0); setNotice(null); setDraft(next); if (next.scrub.status === "done") setStep("review"); },
-        (error: unknown) => { if (controller.signal.aborted) return; setNotice(`${storeErrorCopy(codeOf(error))} Trying again…`); setPollFailures(n => n + 1); },
-      );
-    }, pollFailures === 0 ? 500 : Math.min(15_000, 1000 * 2 ** Math.min(pollFailures, 4)));
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, draft, pollFailures]);
+  const onPolled = useCallback((next: StorePublishDraft) => { setDraft(next); if (next.scrub.status === "done") setStep("review"); }, []);
+  useDraftCheckPolling(client, draft, onPolled, setNotice);
 
   const run = async (action: () => Promise<StorePublishDraft>, nextStep?: Step) => {
     const started = session.current;
@@ -132,16 +163,22 @@ export function Publishing({ client }: { client: StoreClient }) {
   };
   const patch = (body: DraftPatchBody, nextStep?: Step) => draft && run(() => client.draftPatch(draft.id, { ...body, baseRevision: draft.revision } as StoreDraftPatch), nextStep);
 
+  if (!draft && analyticsFor) {
+    return (
+      <ListingAnalyticsRoute client={client} listing={analyticsFor} onBack={() => setAnalyticsFor(null)}
+        onNewVersion={() => { const slug = analyticsFor.slug; setAnalyticsFor(null); void run(() => client.draftCreate(slug, { newVersion: true })).then(() => setStep(null)); }} />
+    );
+  }
   if (!draft) {
     return (
       <>
-        <YourListings client={client} />
+        <YourListings client={client} onAnalytics={setAnalyticsFor} />
         <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
         {notice ? <p className="mxst-inline-error" role="alert">{notice}</p> : null}
       </>
     );
   }
-  const current: Step = draft.submission ? "submitted" : step === "submitted" ? draft.step : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
+  const current = currentStep(draft, step);
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxst-publishing" aria-labelledby="mxst-publishing-title">
@@ -214,7 +251,12 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep, onSave
           onDecide={(finding, decision) => patch({ type: "decide", findingId: finding.id, decision })}
           onSeen={group => patch({ type: "seen", group })}
           onLeaveOut={file => patch({ type: "leave_out", file })}
-          onCheckAgain={() => run(async () => { await client.draftAction(draft.id, "refresh"); return client.draftAction(draft.id, "scrub"); }, "privacy")}
+          onCheckAgain={() => run(async () => {
+            const refreshed = await client.draftAction(draft.id, "refresh");
+            // The refresh advanced the revision and cleared the changed files' checks: keep it even if the check cannot start.
+            onSaved(refreshed);
+            return client.draftAction(refreshed.id, "scrub");
+          }, "privacy")}
           onContinue={() => setStep("visibility")} />
       );
     case "visibility":
@@ -233,6 +275,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep, onSave
 function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; busy: boolean; onSubmit(): void }) {
   const removed = draft.findings.filter(f => f.state === "removed").length;
   const kept = draft.findings.filter(f => f.state === "kept").length;
+  const publishable = canPublishAs(draft.visibility);
   return (
     <section aria-labelledby="mxst-ready" className="mxst-form">
       <h3 id="mxst-ready" className="mxst-section-title">Ready to submit</h3>
@@ -242,7 +285,13 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
         <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
       </ul>
       <p className="mxst-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
-      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</Button></div>
+      {publishable ? null : <p className="mxst-inline-error" role="alert">Sharing with your org only or by link is coming soon. Choose Public in Visibility to submit.</p>}
+      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok || !publishable} onClick={onSubmit}>Submit for review</Button></div>
     </section>
   );
+}
+
+function ListingAnalyticsRoute({ client, listing, onBack, onNewVersion }: { client: StoreClient; listing: StorePublisherListing; onBack(): void; onNewVersion(): void }) {
+  const [analytics, retry] = useStoreLoad(`listing-analytics:${listing.listingId}`, signal => client.listingAnalytics(listing.listingId, signal));
+  return <StoreListingAnalyticsView listing={listing} analytics={analytics} onBack={onBack} onNewVersion={onNewVersion} onRetry={retry} />;
 }

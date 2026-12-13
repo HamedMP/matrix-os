@@ -5,6 +5,7 @@ import {
   STORE_CATALOG_PAGE_MAX,
   StoreError,
   matchStoreListing,
+  storeFilterMatchFields,
   storeSearchTerms,
   type StoreListing,
   type StoreSearchPage,
@@ -49,17 +50,28 @@ function tsquery(terms: readonly string[], mode: 'all' | 'any'): string {
   return terms.map(term => term.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).map(term => `${term}:*`).join(mode === 'all' ? ' & ' : ' | ');
 }
 
+/**
+ * Text search, or a filter-only search when the query has no terms (R-BR-7: the Works with and
+ * Category chips): every public listing inside the filters, most installed first. No terms and no
+ * filter is invalid_request.
+ */
 export async function searchPublicCatalog(db: PlatformDB, query: StoreSearchQuery, key: Buffer, now: () => Date = () => new Date()): Promise<StoreSearchPage> {
-  const mode = query.match ?? 'all';
   const terms = storeSearchTerms(query.q);
+  const filterMatched = storeFilterMatchFields(query);
+  const filterOnly = terms.length === 0;
+  if (filterOnly && filterMatched.length === 0) throw new StoreError('invalid_request');
+  // With no terms there is nothing for "any" to loosen.
+  const mode = filterOnly ? 'all' : query.match ?? 'all';
   const expression = tsquery(terms, mode);
-  if (!expression) throw new StoreError('invalid_request');
-  const page = query.cursor ? decodeSearchCursor(key, query.cursor, `${mode}:${query.q}`) : 0;
-  let q = publicListingsQuery(db).where(sql<boolean>`l.search @@ to_tsquery('simple', ${expression})`);
+  // A cursor belongs to one search: its text, or for a filter-only search its filters.
+  const cursorScope = filterOnly ? `filter:${query.category ?? ''}:${(query.worksWith ?? []).toSorted().join(',')}` : `${mode}:${query.q}`;
+  const page = query.cursor ? decodeSearchCursor(key, query.cursor, cursorScope) : 0;
+  let q = publicListingsQuery(db);
+  if (!filterOnly) q = q.where(sql<boolean>`l.search @@ to_tsquery('simple', ${expression})`);
   if (query.category) q = q.where('l.category', '=', query.category);
   for (const service of query.worksWith ?? []) q = q.where(sql<boolean>`l.works_with @> ${JSON.stringify([{ id: service }])}::jsonb`);
+  if (!filterOnly) q = q.orderBy(sql`ts_rank(l.search, to_tsquery('simple', ${expression}))`, 'desc');
   const rows = await q
-    .orderBy(sql`ts_rank(l.search, to_tsquery('simple', ${expression}))`, 'desc')
     .orderBy('l.install_count', 'desc')
     .orderBy('l.id', 'asc')
     .offset(page * STORE_CATALOG_PAGE_MAX)
@@ -68,8 +80,8 @@ export async function searchPublicCatalog(db: PlatformDB, query: StoreSearchQuer
   const listings = rows.slice(0, STORE_CATALOG_PAGE_MAX).map(listingFromRow).filter((l): l is StoreListing => l !== null);
   const more = rows.length > STORE_CATALOG_PAGE_MAX && page + 1 < STORE_CATALOG_MAX_PAGES;
   return {
-    items: listings.map(listing => ({ listing: { ...listing, installed: false }, matched: matchStoreListing(listing, terms, 'any')?.matched ?? [] })),
-    nextCursor: more ? encodeSearchCursor(key, page + 1, `${mode}:${query.q}`) : null,
+    items: listings.map(listing => ({ listing: { ...listing, installed: false }, matched: filterOnly ? filterMatched : matchStoreListing(listing, terms, 'any')?.matched ?? [] })),
+    nextCursor: more ? encodeSearchCursor(key, page + 1, cursorScope) : null,
     asOf: now().toISOString(),
     stale: false,
     match: mode,

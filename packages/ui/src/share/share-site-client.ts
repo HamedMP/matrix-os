@@ -1,4 +1,4 @@
-import type { SitePublishing, SiteRecord, SiteSlugAvailability } from "@matrix-os/contracts";
+import type { SitePublishFiles, SitePublishing, SiteRecord, SiteSlugAvailability } from "@matrix-os/contracts";
 
 /**
  * The part of the shell `SiteClient` (shell/src/lib/site-client.ts) the Share
@@ -11,6 +11,8 @@ export interface ShareSiteClient {
   update(app: string, metadata: { title: string; description: string; slug: string | null; accessMode?: SiteRecord["accessMode"]; baseRevision?: number }, signal: AbortSignal): Promise<SiteRecord>;
   unpublish(app: string, revision: number, signal: AbortSignal): Promise<SiteRecord>;
   getConfig(app: string, signal: AbortSignal): Promise<SitePublishing>;
+  /** How many verified Store release files a publish shares; null when the app is built at publish time. */
+  publishFiles?(app: string, signal: AbortSignal): Promise<SitePublishFiles>;
   slugAvailability(app: string, slug: string, signal: AbortSignal): Promise<SiteSlugAvailability>;
 }
 

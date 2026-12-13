@@ -169,7 +169,7 @@ import { createBotContinuationAdmitter } from "./bots/continuations.js";
 import { initializePlatformIntegrations } from "./startup/platform-integrations.js";
 import { createRuntimeDataImportRoutes } from "./startup/data-imports.js";
 import { createRuntimeDesktopPairingRoutes } from "./desktop-pairing/routes.js";
-import { getVersion } from "./system-info.js";
+import { resolveRunningVersion } from "./system-info.js";
 import { createTaskManager } from "./task-manager.js";
 import { createTerminalLiveOwnership } from "./terminal-live-ownership.js";
 import { createWatcher, type Watcher } from "./watcher.js";
@@ -303,7 +303,7 @@ export async function createGateway(config: GatewayConfig) {
     env: process.env,
     getPrincipal: (c) => requireRequestPrincipal(c),
   });
-  const runningVersion = getVersion(
+  const runningVersion = await resolveRunningVersion(
     config.runningVersion ? { version: config.runningVersion } : undefined,
   );
   let syncReportSent = false;
@@ -1334,9 +1334,10 @@ export async function createGateway(config: GatewayConfig) {
     getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),
   });
 
-  registerHomeUtilityRoutes({
+  const homeUtilityRoutes = registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService, cronRuns,
-    channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
+    channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing, appRegistry, runningVersion,
+    storeFeatureGate: publicApiGate,
   });
 
   registerSystemOperatorRoutes({
@@ -1724,6 +1725,9 @@ export async function createGateway(config: GatewayConfig) {
       await githubDeveloperSetup.close();
       await studioV2.close();
       privateNetwork.close();
+      await homeUtilityRoutes.close().catch((error: unknown) => {
+        logBestEffortFailure("Matrix Store shutdown failed", error);
+      });
       await jevInboxRuntime?.close();
       chatDriveContext.close();
       matrixMcpCapabilities.close();

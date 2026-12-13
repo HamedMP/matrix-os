@@ -73,6 +73,13 @@ describe("Store app detail laid out as Figma 79.4", () => {
     expect(within(within(aside).getByRole("region", { name: "Version history" })).queryByText(/20\d\d/)).toBeNull();
   });
 
+  // Codex r8 (r6 P2 partial): Current names when the live release came out, from the release itself.
+  it("dates the current version from its live release", () => {
+    renderDetail({ listing: { ...listing, releasedAt: "2026-12-03T10:00:00.000Z" } });
+    const versions = screen.getByRole("region", { name: "Version history" });
+    expect(within(versions).getByText("Released Dec 3, 2026")).toBeTruthy();
+  });
+
   it("an app that uses no integrations has no Works with section and still lists its own tables", () => {
     renderDetail({ listing: { ...listing, worksWith: [] } });
     expect(screen.queryByRole("heading", { name: /^Works with/ })).toBeNull();

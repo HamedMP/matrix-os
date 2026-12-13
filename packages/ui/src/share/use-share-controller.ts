@@ -29,12 +29,14 @@ interface ShareView {
   pendingSwitch: ShareModeRequest | null;
   /** Friendly path rejected by the platform's atomic alias claim. */
   slugConflict: string | null;
+  /** Verified Store release files a publish shares; null when unknown or the app is built at publish time. */
+  publishFileCount: number | null;
 }
 
 const initialView = (): ShareView => ({
   site: null, loading: true, loadFailed: false, operation: null, error: null,
   invitations: [], emailRevision: 0, emailActive: false, emailAvailable: false, invitationsNextCursor: null, invitationsPaged: false, inviteOutcome: null,
-  pendingSwitch: null, slugConflict: null,
+  pendingSwitch: null, slugConflict: null, publishFileCount: null,
 });
 
 /**
@@ -89,8 +91,13 @@ export function useShareController({ appSlug, appName, client, emailInvites, all
     const version = mutationVersion.current;
     void (async () => {
       try {
-        const [initialSite, emailAvailable] = await Promise.all([
+        const [initialSite, publishFileCount, emailAvailable] = await Promise.all([
           client.get(appSlug, signal),
+          // The count only informs the owner; the gateway limits the publish to the same list.
+          client.publishFiles ? client.publishFiles(appSlug, signal).then((files) => files.verifiedFileCount, (error: unknown) => {
+            console.warn("[share] publish file count unavailable", error instanceof Error ? error.name : "UnknownError");
+            return null;
+          }) : Promise.resolve(null),
           emailInvites?.kind === "live" ? emailInvites.available(appSlug, signal).catch((error: unknown) => {
             console.warn("[share] invitation readiness unavailable", error instanceof Error ? error.name : "UnknownError");
             return false;
@@ -111,7 +118,7 @@ export function useShareController({ appSlug, appName, client, emailInvites, all
             continue;
           }
           setCurrentView((previous) => ({
-            ...previous, site, loading: false, loadFailed: false, emailActive, emailAvailable,
+            ...previous, site, loading: false, loadFailed: false, emailActive, emailAvailable, publishFileCount,
             invitations: page?.invitations ?? [], emailRevision: page?.siteRevision ?? site?.revision ?? 0,
             invitationsNextCursor: page?.nextCursor ?? null, invitationsPaged: false,
           }));

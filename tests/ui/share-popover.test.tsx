@@ -313,6 +313,29 @@ describe("Public tab", () => {
     expect(await screen.findByText("Taken.")).toBeTruthy();
     expect(publishButton()).toHaveProperty("disabled", true);
   });
+
+  // Fault: publishing a Store app without telling the owner which files leave the computer.
+  it("tells the owner how many Store release files Publish shares before they publish", async () => {
+    const api = client({ publishFiles: vi.fn(async () => ({ verifiedFileCount: 12 })) });
+    await openPublic(api);
+    expect(await screen.findByText("Publishing shares the 12 files from this app’s Store release. Files you added later stay on your computer.")).toBeTruthy();
+    expect(api.publishFiles).toHaveBeenCalledWith("sales-crm", expect.any(AbortSignal));
+  });
+
+  it("says one file in the singular, and nothing for an app that is built when published or when the count is unavailable", async () => {
+    const one = client({ publishFiles: vi.fn(async () => ({ verifiedFileCount: 1 })) });
+    await openPublic(one);
+    expect(await screen.findByText(/^Publishing shares the 1 file from this app’s Store release\./)).toBeTruthy();
+    cleanup();
+    await openPublic(client({ publishFiles: vi.fn(async () => ({ verifiedFileCount: null })) }));
+    expect(publishButton()).toBeTruthy();
+    expect(screen.queryByText(/Publishing shares/)).toBeNull();
+    cleanup();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await openPublic(client({ publishFiles: vi.fn().mockRejectedValue(new Error("offline")) }));
+    expect(publishButton()).toHaveProperty("disabled", false);
+    expect(screen.queryByText(/Publishing shares/)).toBeNull();
+  });
 });
 
 describe("review fixes: owner controls and stale state", () => {

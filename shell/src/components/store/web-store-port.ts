@@ -1,7 +1,8 @@
 import type { StoreCatalogQuery, StoreConnectFailure, StoreDraftPatch, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
-import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
+import { STORE_CLIENT_HEADERS, storeDraftCreateBody, storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
+import { requestSettings } from "@/lib/settings-requests";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -13,7 +14,8 @@ async function requestJson(base: string, path: string, signal: AbortSignal, init
     response = await fetch(`${base}${path}`, {
       cache: "no-store",
       ...init,
-      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+      // Store requests say which answer shape this client reads; the integration API has no such header.
+      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(path.startsWith("/api/store/") ? STORE_CLIENT_HEADERS : {}) },
       signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     });
   } catch (error) {
@@ -37,6 +39,16 @@ function query(params: StoreCatalogQuery | Record<string, string | undefined>): 
 export interface WebStorePortOptions {
   /** Another computer's gateway (Web Mobile's selected home computer), as an http(s) URL; default: this page's gateway. */
   baseUrl?: string;
+  /**
+   * R-ER-4: the host's system update for this port's computer. Web Desktop and Web Canvas pass
+   * `openWebSystemUpdate`; a host with no such entry point (Web Mobile) leaves it out.
+   */
+  updateSystem?: () => void;
+}
+
+/** Web Desktop / Web Canvas: Settings → System of this page's computer, where its update is installed. */
+export function openWebSystemUpdate(): void {
+  if (!requestSettings("system")) console.warn("[store] system update unavailable: no shell owns Settings");
 }
 
 /** Web Desktop / Web Canvas / Web Mobile transport for the Store, on the current (or the given) computer's gateway. */
@@ -51,13 +63,14 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     buildWithMatrix,
     installed: signal => getJson("/api/store/installed", signal),
     publishApps: signal => getJson("/api/store/publish/apps", signal),
-    draftCreate: appSlug => getJson("/api/store/drafts", new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "create", appSlug }) }),
+    draftCreate: (appSlug, options) => getJson("/api/store/drafts", new AbortController().signal, { method: "POST", body: JSON.stringify(storeDraftCreateBody(appSlug, options)) }),
     draftGet: (id, signal) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
     draftPatch: (id, patch: StoreDraftPatch) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "PATCH", body: JSON.stringify(patch) }),
     draftAction: (id, action) => action === "discard"
       ? getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "discard" }) })
       : getJson(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: action === "scrub" ? "start" : action.replace("-", "_") }) }),
     publisherListings: signal => getJson("/api/store/publisher/listings", signal),
+    listingAnalytics: (listingId, signal) => getJson(`/api/store/publisher/listings/${encodeURIComponent(listingId)}/analytics`, signal),
     updates: signal => getJson("/api/store/updates", signal),
     orgs: signal => getJson("/api/store/orgs", signal),
     orgStore: (orgId, signal) => getJson(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
@@ -79,6 +92,7 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
       return base ? `${base}${path}` : gatewayAssetUrl(path) ?? "";
     },
     openApp,
+    ...(options.updateSystem ? { updateSystem: options.updateSystem } : {}),
   };
 }
 

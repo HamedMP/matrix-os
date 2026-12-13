@@ -3,11 +3,9 @@ import { z } from "zod/v4";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { computeDistributionStatus, sandboxCapabilities, type DistributionStatus } from "../app-runtime/distribution-policy.js";
-import { installRecordPath, STORE_COMMUNITY_TRUST } from "./community-installer.js";
+import { installRecordPath, MAX_INSTALL_RECORD_BYTES, STORE_COMMUNITY_TRUST } from "./community-installer.js";
 
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
-/** An install record lists up to 2000 file hashes; anything larger is not one of ours. */
-const MAX_INSTALL_RECORD_BYTES = 2 * 1024 * 1024;
 const StoreRefSchema = z.object({ listingId: z.string().min(1).max(96), versionId: z.string().min(1).max(120) });
 const ManifestProvenanceSchema = z.object({ slug: z.string(), installed_from: z.object({ store: StoreRefSchema }) });
 

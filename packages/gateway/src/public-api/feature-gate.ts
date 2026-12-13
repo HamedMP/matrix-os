@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { appOsFailure } from "@matrix-os/contracts/app-os";
 import {
-  StudioV2FlagValuesSchema, parseMatrixFlagsEnv, resolveStudioV2Flags,
+  StudioV2FlagValuesSchema, isKilledByEnv, parseMatrixFlagsEnv, resolveStudioV2Flags, studioV2FlagChain,
   type StudioV2Flag, type StudioV2FlagSnapshot, type StudioV2FlagValues,
 } from "@matrix-os/contracts/public-api";
 
@@ -58,7 +58,10 @@ export function createGatewayHostFeatureGate(env: FeatureGateOptions["env"], fet
   });
 }
 
-export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { apiPublicKey(): Promise<string | null | undefined> } {
+export function createFeatureGate(options: FeatureGateOptions): FeatureGate & {
+  apiPublicKey(): Promise<string | null | undefined>;
+  decision(flag: StudioV2Flag): Promise<"on" | "off" | "unknown">;
+} {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const devOverride = parseMatrixFlagsEnv(options.env.MATRIX_FLAGS);
@@ -130,6 +133,17 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { 
     },
     async isEnabled(flag) {
       return (await snapshot()).flags[flag];
+    },
+    async decision(flag) {
+      await refreshIfStale();
+      let missing = false;
+      for (const ancestor of studioV2FlagChain(flag)) {
+        const value = devOverride[ancestor] ?? lastGood?.values[ancestor];
+        if (value === false || isKilledByEnv(ancestor, options.env)) return "off";
+        if (value === undefined) missing = true;
+      }
+      if (!missing) return "on";
+      return options.platformInternalUrl ? "unknown" : "off";
     },
     require(flag) {
       return async (context, next) => {

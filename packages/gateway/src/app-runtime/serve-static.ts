@@ -1,5 +1,5 @@
-import { createReadStream } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import type { Context } from "hono";
 import { join, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -91,12 +91,12 @@ async function resolveEntry(baseDir: string, baseReal: string, path: string) {
   return { status: "found" as const, fullPath, fileStat };
 }
 
-function serveFile(
+async function serveFile(
   fullPath: string,
   requestPath: string,
   fileStat: Awaited<ReturnType<typeof lstat>>,
   c: Context,
-): Response {
+): Promise<Response> {
   if (fileStat.size > MAX_STATIC_ASSET_BYTES) {
     return c.text("Payload too large", 413);
   }
@@ -125,7 +125,19 @@ function serveFile(
     headers["Cache-Control"] = "public, max-age=86400, immutable";
   }
 
-  const stream = Readable.toWeb(createReadStream(fullPath)) as ReadableStream<Uint8Array>;
+  // The file is open before this returns: what is streamed is the file that was at this path
+  // now, whatever is renamed into its place while the response is on its way (a Store update
+  // moves a whole app folder). A caller that drops the response cancels its body, which closes it.
+  let handle: FileHandle;
+  try {
+    handle = await open(fullPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return c.text("Not found", 404);
+    throw err;
+  }
+  // Read from the open file: with `fd` the path is only the stream's name.
+  const stream = Readable.toWeb(createReadStream(fullPath, { fd: handle })) as ReadableStream<Uint8Array>;
   return new Response(stream, { status: 200, headers });
 }
 

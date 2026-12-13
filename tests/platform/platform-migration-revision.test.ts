@@ -53,3 +53,9 @@ it('binds the Academy migration to its independent revision', async () => {
   expect(ACADEMY_SCHEMA_REVISION.generation).toBeGreaterThanOrEqual(1);
   expect(ACADEMY_SCHEMA_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
 });
+
+it('binds the Store migration to its independent revision', async () => {
+  const { MATRIX_STORE_SCHEMA_REVISION } = await import('../../packages/platform/src/store/migration-revision.js');
+  const source = await readFile('packages/platform/src/store/migration.ts');
+  expect(MATRIX_STORE_SCHEMA_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
+});

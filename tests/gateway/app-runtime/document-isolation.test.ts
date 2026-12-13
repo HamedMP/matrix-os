@@ -66,6 +66,19 @@ function expectIsolated(response: Response) {
   expect(sandbox).toEqual(["sandbox allow-scripts allow-forms allow-popups allow-downloads"]);
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 }
+/**
+ * Owner-file markup: served inert (a scriptless sandbox, the stricter policy) outside the shell's
+ * app frame, and any document-capable type still gets the owner sandbox. Never without a sandbox.
+ */
+function expectInertOwnerMarkup(response: Response) {
+  const csp = response.headers.get("content-security-policy") ?? "";
+  const sandbox = csp.split(/[,;]/).map((part) => part.trim()).filter((part) => part.startsWith("sandbox"));
+  expect(sandbox).toContain("sandbox");
+  expect(sandbox.filter((part) => part !== "sandbox" && part !== "sandbox allow-scripts allow-forms allow-popups allow-downloads")).toEqual([]);
+  expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+  expect(response.headers.get("content-type")).toMatch(/^(?:text\/plain|image\/svg\+xml)/);
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+}
 function expectNeverCached(response: Response) {
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(response.headers.get("cdn-cache-control")).toBe("no-store");
@@ -116,7 +129,7 @@ beforeEach(async () => {
   });
   registerFileRoutes(app, { homePath: home });
   registerIconRoutes(app, home);
-  registerHomeUtilityRoutes({ app, homePath: home } as never);
+  await registerHomeUtilityRoutes({ app, homePath: home } as never);
   manager = registerAppRuntimeRoutes(app, {
     homePath: home, appSessionMasterSecret: TOKEN, devAppAuthBypass: false, publicHost: "gateway.test", onAppError: () => {},
   });
@@ -302,18 +315,28 @@ describe("owner files", () => {
   it.each([
     "/files/apps/notes/index.html", "/files/apps/notes/icon.svg", "/files/apps/notes/index%2Ehtml",
     "/api/files/blob?path=apps/notes/index.html", "/api/files/media?path=apps/notes/icon.svg",
-  ])("always isolates %s", async (path) => {
-    expectIsolated(await get(path, owner));
-    expectIsolated(await get(path, { ...owner, ...nativeSession() }));
+  ])("never runs %s on the owner's origin", async (path) => {
+    expectInertOwnerMarkup(await get(path, owner));
+    expectInertOwnerMarkup(await get(path, { ...owner, ...nativeSession() }));
+  });
+
+  // Outcome: no request to an owner-file route gets a page the browser runs, whatever asked.
+  // Fault (ENG-764 Codex r8 P1-1): a frame load of /files/<page>.html was answered as text/html,
+  // and `Sec-Fetch-Dest` does not say that the shell's app frame was the one asking.
+  it("never runs an owner page for a frame load either", async () => {
+    for (const dest of ["iframe", "frame", "document", "embed", "object", "empty"]) {
+      expectInertOwnerMarkup(await get("/files/apps/notes/index.html", { ...owner, "sec-fetch-dest": dest }));
+    }
+    expectInertOwnerMarkup(await get("/api/files/blob?path=apps/notes/index.html", { ...owner, "sec-fetch-dest": "iframe" }));
   });
 
   it("isolates icons served without a login and range responses", async () => {
     await write("system/icons/custom.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
     expectIsolated(await get("/icons/custom.svg"));
-    expectIsolated(await get("/files/system/icons/custom.svg"));
+    expectInertOwnerMarkup(await get("/files/system/icons/custom.svg"));
     const range = await get("/api/files/media?path=apps/notes/index.html", { ...owner, range: "bytes=0-3" });
     expect(range.status).toBe(206);
-    expectIsolated(range);
+    expectInertOwnerMarkup(range);
   });
 
   it("answers document requests in full, so the sandbox joins the document's own policy", async () => {
@@ -324,7 +347,7 @@ describe("owner files", () => {
       for (const dest of DOCUMENT_DESTINATIONS) {
         const response = await get(path, { ...validator, ...(dest ? { "sec-fetch-dest": dest } : {}) });
         expect(response.status, `${path} ${dest}`).toBe(200);
-        expectIsolated(response);
+        if (path.startsWith("/files/")) expectInertOwnerMarkup(response); else expectIsolated(response);
         // Content under its own cache policy keeps it.
         expect(response.headers.get("cache-control")).toContain("public");
         if (path.startsWith("/modules/")) expect(response.headers.get("content-security-policy")).toContain("default-src *");
@@ -333,7 +356,7 @@ describe("owner files", () => {
       for (const dest of ["image", "empty"]) {
         const response = await get(path, { ...validator, "sec-fetch-dest": dest });
         expect(response.status, `${path} ${dest}`).toBe(200);
-        expectIsolated(response);
+        if (path.startsWith("/files/")) expectInertOwnerMarkup(response); else expectIsolated(response);
       }
     }
     await write("system/icons/plain.png", "png");

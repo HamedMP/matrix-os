@@ -1,8 +1,11 @@
+import type { StorePublisherListing } from "@matrix-os/contracts/store";
 import type { StoreClient } from "./store-port.js";
+import { Button } from "../Button.js";
 import { useStoreLoad } from "./use-store-data.js";
 import { listingStateLine } from "./listing-state.js";
 
-export function YourListings({ client }: { client: StoreClient }) {
+/** `onAnalytics`: a live listing opens its analytics (Figma 79.19). */
+export function YourListings({ client, onAnalytics }: { client: StoreClient; onAnalytics?(listing: StorePublisherListing): void }) {
   const [state] = useStoreLoad("publisher-listings", signal => client.publisherListings(signal));
   if (state.status !== "ready" || state.value === null || state.value.length === 0) return null;
   const listings = state.value;
@@ -17,6 +20,7 @@ export function YourListings({ client }: { client: StoreClient }) {
             <li key={listing.listingId} className="mxst-row" data-tone={line.tone}>
               <span className="mxst-row__text"><strong>{listing.name}</strong><span className="mxst-meta">{line.detail}</span></span>
               <span className="mxst-state-pill" data-tone={line.tone}>{line.label}</span>
+              {onAnalytics && listing.status === "live" ? <Button variant="ghost" size="sm" aria-label={`Analytics for ${listing.name}`} onClick={() => onAnalytics(listing)}>Analytics</Button> : null}
             </li>
           );
         })}
