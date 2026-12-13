@@ -10,7 +10,7 @@ import { ComputersPopover, ComputerTab, FIXTURE_COMPUTERS } from "@matrix-os/ui/
 
 afterEach(cleanup);
 
-function Harness(props: { onRefresh: () => void; onOpenComputer: (id: string) => void; onReconnect: (id: string) => void }) {
+function Harness(props: { onRefresh: () => void; onOpenComputer: (id: string) => void; onReconnect: (id: string) => void; onShowAll?: () => void; onManage?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <ComputersPopover
@@ -27,6 +27,21 @@ function Harness(props: { onRefresh: () => void; onOpenComputer: (id: string) =>
 }
 
 describe("Computers popover", () => {
+  // Hamed 2026-12-13: the status bar's computers menu needs a way to all computers and to manage them.
+  it("links to all computers and to managing them, closing the popover", () => {
+    const onShowAll = vi.fn();
+    const onManage = vi.fn();
+    render(<Harness onRefresh={vi.fn()} onOpenComputer={vi.fn()} onReconnect={vi.fn()} onShowAll={onShowAll} onManage={onManage} />);
+    fireEvent.click(screen.getByRole("button", { name: "4 computers" }));
+    fireEvent.click(screen.getByRole("button", { name: "All computers" }));
+    expect(onShowAll).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Computers · 2")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "4 computers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Manage computers" }));
+    expect(onManage).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Computers · 2")).toBeNull();
+  });
+
   it("refreshes on open, keeps rows, reconnects and opens a computer tab", () => {
     const onRefresh = vi.fn();
     const onOpenComputer = vi.fn();

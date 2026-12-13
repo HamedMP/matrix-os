@@ -932,6 +932,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onOpenComputer={(id) => openComputer(id, computers.find((c) => c.id === id)?.label)}
             onReconnect={(id) => desktopComputersStore.reconnect(id)}
             onAddComputer={openComputersPage}
+            onShowAll={() => selectSidebarScope(STUDIO_SIDEBAR_ALL)}
+            onManage={openComputersPage}
           />
         )} />} onOpenPalette={() => setPaletteOpen(true)} />}
       />
