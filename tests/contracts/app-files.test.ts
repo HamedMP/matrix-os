@@ -437,7 +437,7 @@ describe("window.MatrixOS declaration for default apps", () => {
     return declaration.slice(start, declaration.indexOf("\n}\n", start));
   }
   function declaredMembers(name: string): string[] {
-    return [...interfaceBody(name).matchAll(/^ {2}(\w+)[(<:?]/gm)].map((match) => match[1]!).sort();
+    return [...interfaceBody(name).matchAll(/^ {2}(?:readonly )?(\w+)[(<:?]/gm)].map((match) => match[1]!).sort();
   }
   /** Keys of an object literal in the injected script, found by their indentation. */
   function scriptKeys(opening: string, indent: number): string[] {

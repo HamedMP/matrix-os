@@ -127,6 +127,16 @@ export interface OpenRequest {
  * 10 MiB; larger content fails with `too_large`.
  */
 export interface MatrixOSFiles {
+  /** File history on hosts that expose version access to apps. */
+  readonly versions?: {
+    /** Lists up to 100 revisions. A home without version history returns `no_history`. */
+    list(path: string, options?: { limit?: number }): Promise<
+      | { status: "ok"; path: string; versions: Array<{ commit: string; message: string; date: string; author: string }> }
+      | { status: "no_history"; path: string }
+    >;
+    /** Reads the file at a 7–40 character hexadecimal commit ID. */
+    read(path: string, commit: string): Promise<BridgeFileContent>;
+  };
   /** Lists a directory. `""` is the home root. `limit` is 1 to 500 (default 500). */
   list(dir: string, options?: { limit?: number }): Promise<BridgeFileListing>;
   /** Describes a regular file without reading it. */
