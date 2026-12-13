@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import { TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import { readPreviewTerminalOwner } from "../auth.js";
-import type { RequestPrincipal } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
 import type { TerminalEventHub, TerminalEventSubscription } from "./events.js";
 
@@ -42,9 +42,12 @@ export function registerTerminalEventWebSocket(options: {
         // Herdr terminals (spec 2701) are the owner's personal shells: a viewer
         // admitted only through preview delegation never sees them.
         let ownerItself = false;
+        let includeAdoptedHerdr = false;
         try {
           const principal = options.getPrincipal(c);
           ownerItself = terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) === "allowed";
+          includeAdoptedHerdr = ownerItself && !previewOwnerOf(c) && isInteractiveOwnerPrincipal(c, principal)
+            && c.req.query("scopes") === "herdr" && c.req.query("sidebar") === "herdr";
           access = ownerItself ? "allowed" : terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds, previewOwnerOf(c));
         } catch (error: unknown) {
           console.warn("[gateway] terminal events principal unavailable", error instanceof Error ? error.name : "unknown_error");
@@ -63,6 +66,7 @@ export function registerTerminalEventWebSocket(options: {
               const raw = ws.raw as { bufferedAmount?: unknown } | undefined;
               return typeof raw?.bufferedAmount === "number" ? raw.bufferedAmount : 0;
             },
+            ...(includeAdoptedHerdr ? { includeAdoptedHerdr } : {}),
             ...(ownerItself ? {} : { visible: (ref) => !isHerdrTerminalRef(ref) }),
           });
         } catch (error: unknown) {

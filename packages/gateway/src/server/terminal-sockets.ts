@@ -7,12 +7,14 @@ import { registerTerminalWebSocketRoutes } from "./terminal-ws-routes.js";
 
 type TerminalTabSocketOptions = Parameters<typeof registerTerminalWebSocketRoutes>[0];
 
-export function registerTerminalSockets(options: Omit<TerminalTabSocketOptions, "terminalInputActivity"> & {
+export function registerTerminalSockets(options: Omit<TerminalTabSocketOptions, "terminalInputActivity" | "hostedHerdr"> & {
   terminalAgents: TerminalAgentServices;
   herdrSessions: HerdrAdapter | null;
 }) {
   const { app, upgradeWebSocket, getPrincipal, terminalRuntimeOwnerIds, terminalLiveOwnership, terminalAgents } = options;
-  registerTerminalWebSocketRoutes({ ...options, terminalInputActivity: terminalAgents.inputActivity });
+  registerTerminalWebSocketRoutes({
+    ...options, terminalInputActivity: terminalAgents.inputActivity, hostedHerdr: terminalAgents.hostedHerdr,
+  });
   registerTerminalEventWebSocket({ app, upgradeWebSocket, hub: terminalAgents.events, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds });
   return registerHerdrSessionRoutes({
     app, upgradeWebSocket, adapter: options.herdrSessions, getPrincipal, terminalOwnerIds: terminalRuntimeOwnerIds,

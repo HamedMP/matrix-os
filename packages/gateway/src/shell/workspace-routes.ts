@@ -1,3 +1,4 @@
+import { adoptedHerdrWorkspaces, isHostedHerdrOwner, registerHostedHerdrAdoptionRoutes, type HostedHerdrGateway } from "../herdr/hosted-adoption.js";
 import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
 import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
@@ -202,6 +203,7 @@ export function createTerminalWorkspaceRoutes(options: {
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
+  hostedHerdr?: HostedHerdrGateway;
   chatTerminals?: {
     prepare(principal: RequestPrincipal, chatId: string): Promise<{ runId?: string; cwd?: string }>;
     bind(principal: RequestPrincipal, input: {
@@ -246,9 +248,22 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
-    catch (error) { return runtimeFailure(c, error); }
+    try {
+      const workspaces = await options.runtime.listWorkspaces();
+      const hosted = options.hostedHerdr;
+      if (!hosted || c.req.query("scopes") !== "herdr" || options.getPreviewTerminalOwner?.(c)
+        || !isHostedHerdrOwner(c, options.getPrincipal(c), hosted)) return c.json({ workspaces });
+      try {
+        const adopted = await hosted.runtime.listAdoptedHerdr(hosted.authority);
+        return c.json({ workspaces: [...workspaces, ...adoptedHerdrWorkspaces(adopted)] });
+      } catch (error: unknown) {
+        // A pre-adoption runtime rejects the new private request before dispatch.
+        if (error instanceof TerminalRuntimeError && error.code === "invalid_request") return c.json({ workspaces });
+        throw error;
+      }
+    } catch (error) { return runtimeFailure(c, error); }
   });
+  if (options.hostedHerdr) registerHostedHerdrAdoptionRoutes(app, options.hostedHerdr, options.getPrincipal);
 
   app.post("/workspaces/ensure", mutationLimit, async (c) => {
     try {
