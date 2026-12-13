@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import { Layers } from "lucide-react";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
@@ -36,6 +36,7 @@ export function openStudioSpacePage({ spaceId, title }: { spaceId: string; title
 
 function StudioSpacePage({ tabRef }: TabSurfaceProps) {
   const host = useContext(StudioScopePageContext);
+  const itemsHeading = useRef<HTMLHeadingElement>(null);
   const token = scopePageToken(tabRef, STUDIO_SPACE_PAGE_PATH, "space");
   if (host?.status === "loading") return <p className="st-owner-space-page" role="status">Loading space</p>;
   if (!host || host.status !== "ready") return <p className="st-owner-space-page" role="status">Space unavailable</p>;
@@ -44,11 +45,14 @@ function StudioSpacePage({ tabRef }: TabSurfaceProps) {
   return (
     <section className="st-owner-space-page ph-no-capture">
       <h1>{space.label}</h1>
-      <h2>Items</h2>
+      <h2 ref={itemsHeading} tabIndex={-1}>Items</h2>
       {space.membersStatus === "pending" ? <p role="status">Loading space items</p> :
         space.membersStatus === "unavailable" ? <>
           <p role="status">Space items unavailable</p>
-          {host.retryMembers ? <Button tone="studio" variant="outline" size="sm" onClick={host.retryMembers}>Retry space items</Button> : null}
+          {host.retryMembers ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => {
+            if (document.activeElement === event.currentTarget) itemsHeading.current?.focus();
+            host.retryMembers?.();
+          }}>Retry space items</Button> : null}
         </> :
         space.rows.length === 0 ? <p>Nothing live in this space.</p> : (
         <ul className="st-owner-space-list" aria-label={`Items in ${space.label}`}>
