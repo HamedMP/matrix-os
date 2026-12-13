@@ -18,7 +18,8 @@ import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
-import { webBuiltinTabRef } from "./web-studio-model";
+import { WebHostedProjectScope } from "./WebHostedProjectSurface";
+import { webBuiltinTabRef, webHostedProjectWindowRef } from "./web-studio-model";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 
 function RegisteredSurface({ win, active, onPageBack }: { win: AppWindow; active: boolean; onPageBack?: () => void }) {
@@ -30,7 +31,10 @@ function RegisteredSurface({ win, active, onPageBack }: { win: AppWindow; active
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
   }
   const Surface = surface.component;
-  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? onPageBack : undefined} /></PaneErrorBoundary>;
+  const content = <Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? onPageBack : undefined} />;
+  return <PaneErrorBoundary name={`tab:${surface.id}`}>
+    {webHostedProjectWindowRef(win.path) ? <WebHostedProjectScope tabId={win.id} tabRef={ref}>{content}</WebHostedProjectScope> : content}
+  </PaneErrorBoundary>;
 }
 
 /**
@@ -65,6 +69,6 @@ export function WebTabSurface({ win, chat, active, onPageBack }: { win: AppWindo
   if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} windowId={win.id} /> : null;
   // Remote browser surfaces (Browser, Cloud desktop) render through AppViewer's RemoteBrowserView.
   if (remoteBrowserSurfaceForPath(win.path)) return <AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />;
-  if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} onPageBack={onPageBack} />;
+  if (isStudioBuiltinPath(win.path) || webHostedProjectWindowRef(win.path)) return <RegisteredSurface win={win} active={active} onPageBack={onPageBack} />;
   return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
 }
