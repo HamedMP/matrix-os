@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
@@ -521,6 +521,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     openChat: openStudioChatTab,
     chatProject: (id) => chatRecords.find((record) => record.chat.id === id)?.projectId,
   }), [placedSources, computerId, scope.computerId, chatRecords]);
+  // ⌘K Go to: computers, spaces and projects with the sidebar's marks (Hamed 2026-12-13).
+  const palettePlaces = useMemo(() => studioPalettePlaces(sidebarV1, selectSidebarScope), [sidebarV1, selectSidebarScope]);
   const restoredPaletteItems = useMemo(() => desktopRestoredPaletteItems(visibleTabs, placedSources, computerId,
     paletteInventory.searchItems, activateStudioTab), [visibleTabs, placedSources, computerId, paletteInventory.searchItems]);
   // P1: a tab on another Matrix computer B reads B's projects through B's client; folders are keyed per computer, so
@@ -945,6 +947,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         searchItems={[...paletteInventory.searchItems, ...restoredPaletteItems]}
         files={paletteFiles}
         actions={paletteActions}
+        places={palettePlaces}
         computerLabel={data.label}
         fallback={{
           terminalContext: data.label,

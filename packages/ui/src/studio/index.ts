@@ -50,6 +50,7 @@ export * from "./shell/ShellBannerOutlet.js";
 export * from "./shell/studio-mode.js";
 export * from "./shell/StudioPalette.js";
 export * from "./shell/palette-inventory.js";
+export * from "./shell/palette-places.js";
 export * from "./shell/RailPane.js";
 export * from "./shell/RightPanelHost.js";
 export * from "./shell/SectionHeader.js";

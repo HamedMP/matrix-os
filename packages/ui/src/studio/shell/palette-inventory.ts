@@ -1,4 +1,6 @@
+import { createElement } from "react";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { Columns2, Monitor, Settings } from "lucide-react";
 import type { SidebarComputerSource, SidebarSources, SidebarTerminalSource } from "../model/sidebar-model.js";
 import type { StudioPaletteItem } from "./StudioPalette.js";
@@ -28,6 +30,8 @@ export function studioPaletteInventory(sources: SidebarSources, defaultComputerI
         id: `terminal:${computer.id}:${terminal.id}`,
         label: terminal.title,
         icon: STUDIO_KIND_ICONS.terminal,
+        // The agent's own logo, as the sidebar row shows it (Hamed 2026-12-13).
+        ...(terminal.agent ? { mark: createElement("span", { "data-agent-mark": terminal.agent }, createElement(HerdrAgentMark, { agent: terminal.agent, size: 16, decorative: true })) } : {}),
         context: itemContext(computer, terminal.projectId),
         run: ({ split }) => navigation.openTerminal(computer.id, terminal, split),
       } });

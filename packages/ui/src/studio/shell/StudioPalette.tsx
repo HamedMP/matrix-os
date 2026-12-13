@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { File, MessageSquare, Search, Terminal, type LucideIcon } from "lucide-react";
 import type { FilesComputer } from "../../files/files-provider.js";
@@ -28,6 +28,8 @@ export interface StudioPaletteItem {
   id: string;
   label: string;
   icon?: LucideIcon;
+  /** A leading mark drawn instead of the icon: an agent logo, a computer tile or a space colour (Hamed 2026-12-13). */
+  mark?: ReactNode;
   /** Project and computer context ("matrix-os · Main computer"). */
   context?: string;
   shortcut?: string;
@@ -51,6 +53,8 @@ export interface StudioPaletteProps {
   searchItems?: readonly StudioPaletteItem[];
   files?: { computer: FilesComputer; scopeKey?: string | number; openFile(computerId: string, path: string): void } | null;
   actions: readonly StudioPaletteItem[];
+  /** Computers, spaces and projects to jump to; listed under Go to when the query matches. */
+  places?: readonly StudioPaletteItem[];
   /** Footer, right: the computer the palette acts on. */
   computerLabel: string;
   fallback?: StudioPaletteFallback;
@@ -72,7 +76,7 @@ function rank(items: readonly StudioPaletteItem[], query: string): StudioPalette
  * chats, then Actions. Enter opens the highlighted row and ⌘↵ opens a terminal result in a split. Both hosts
  * render this palette while Studio is shown. Desktop and Canvas keep their own palette.
  */
-export function StudioPalette({ open, onOpenChange, recent, searchItems = recent, files, actions, computerLabel, fallback }: StudioPaletteProps) {
+export function StudioPalette({ open, onOpenChange, recent, searchItems = recent, files, actions, places = [], computerLabel, fallback }: StudioPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>();
   const listId = useId();
@@ -88,6 +92,8 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
     const sessions = text ? rank(searchItems, text).slice(0, 20) : [...recent];
     const matchedActions = rank(actions, text);
     const result: Group[] = [];
+    const matchedPlaces = text ? rank(places, text).slice(0, 8) : [];
+    if (matchedPlaces.length) result.push({ label: "Go to", items: matchedPlaces });
     if (sessions.length) result.push({ label: text ? "Terminals & chats" : "Recent", items: sessions });
     if (files && fileSearch.hits.length) {
       result.push({ label: "Files", items: fileSearch.hits.map((hit) => ({
@@ -108,7 +114,7 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
       ] });
     }
     return result;
-  }, [recent, searchItems, files, fileSearch.hits, fileSearch.pending, actions, text, fallback]);
+  }, [recent, searchItems, files, fileSearch.hits, fileSearch.pending, actions, places, text, fallback]);
 
   const flat = groups.flatMap((group) => group.items);
   const noMatches = groups.length === 1 && groups[0]!.label === null;
@@ -182,6 +188,7 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
                     key={entry.id}
                     id={`${listId}-${entry.id}`}
                     icon={entry.icon}
+                    mark={entry.mark}
                     label={entry.label}
                     context={entry.context}
                     shortcut={entry.shortcut}
