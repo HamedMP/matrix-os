@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { bindDesktopShellCatalog } from "../features/studio/desktop-exact-terminal";
 import type { ApiClient } from "./api";
 import type { ShellSessionSummary } from "../stores/shell-sessions";
 import { useShellSessions } from "../stores/shell-sessions";
@@ -16,7 +17,8 @@ export async function syncShellSessions(
   api: ApiClient,
   acceptSnapshot: AcceptSnapshot = () => true,
 ): Promise<ShellSessionSummary[] | null> {
-  const sessions = await useShellSessions.getState().load(api);
+  const catalog = bindDesktopShellCatalog(api);
+  const sessions = await useShellSessions.getState().load(catalog.api, catalog.authority);
   if (sessions === null || !acceptSnapshot()) return null;
   reconcileShellSessionSnapshot(sessions);
   return sessions;
