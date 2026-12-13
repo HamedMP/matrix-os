@@ -13,6 +13,8 @@ import { TerminalCommandStateRefSchema } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema } from './terminal-command-state.js';
 import { TerminalEndedTabArchiveRequestSchema } from "./terminal-ended-tab-archive.js";
 import { TerminalScreenCaptureRequestSchema } from "./screen-capture.js";
+import { HostedHerdrAdmitSchema, HostedHerdrAuthoritySchema, HostedHerdrIdentitySchema } from "./hosted-herdr-registry.js";
+
 
 const RequestIdSchema = z.string().regex(/^req_[0-9a-f]{32}$/);
 const RequestBase = { version: z.literal(1), requestId: RequestIdSchema };
@@ -32,6 +34,13 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("PrepareNativeTab"), input: NativeTabAdmissionSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("CompleteNativeTab"), input: NativeTabCompletionSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({}).strict() }).strict(),
+  z.strictObject({ ...RequestBase, operation: z.literal("DiscoverAdoptableHerdr"), input: HostedHerdrAuthoritySchema }),
+  z.strictObject({ ...RequestBase, operation: z.literal("ListAdoptedHerdr"), input: HostedHerdrAuthoritySchema }),
+  z.strictObject({ ...RequestBase, operation: z.literal("AdoptHerdrPane"),
+    input: z.strictObject({ authority: HostedHerdrAuthoritySchema, pane: HostedHerdrAdmitSchema }) }),
+  z.strictObject({ ...RequestBase, operation: z.literal("ReleaseHerdrPane"),
+    input: HostedHerdrIdentitySchema.extend({ authority: HostedHerdrAuthoritySchema }) }),
+
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
   z.object({
     ...RequestBase,
@@ -138,6 +147,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
     input: TerminalRefSchema.extend({
       viewerId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/),
       expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
+      adoptedHerdr: z.strictObject({ authority: HostedHerdrAuthoritySchema, observe: z.boolean() }).optional(),
       fromSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
       mode: z.enum(["hard", "soft"]),
       size: z.object({ cols: z.number().int().min(20).max(500), rows: z.number().int().min(5).max(200) }).strict(),
