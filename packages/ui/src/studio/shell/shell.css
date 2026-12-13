@@ -63,6 +63,11 @@
 /* Sidebar */
 .st-sidebar { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 0 8px 0 8px; gap: 4px; background: var(--studio-surface-chrome); }
 .st-sidebar-top { flex: none; overflow: auto; }
+.st-owner-space-list { list-style: none; margin: 0; padding: 0; }
+.st-owner-space-row { display: flex; align-items: center; }
+.st-owner-space-row > .st-row { flex: 1; min-width: 0; text-align: start; }
+.st-owner-space-row > .st-row[aria-pressed="true"] { background: var(--studio-sidebar-selected); }
+.st-owner-space-page { padding: 24px; }
 .st-sidebar-bottom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Section header `3031:101` */

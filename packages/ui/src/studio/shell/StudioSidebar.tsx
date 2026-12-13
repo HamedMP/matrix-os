@@ -11,6 +11,7 @@ import { ComputerRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
+import { SidebarScopePane, type StudioSidebarOwnerSpacesProps } from "./SidebarScopePane.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
 export const TOP_PANE_MAX_ROWS = 6;
@@ -32,6 +33,7 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onNew?: () => void;
   computerActions?: (computer: TreeComputer) => ReactNode;
   computerInlineCreate?: (computer: TreeComputer) => ReactNode;
+  ownerSpaces?: StudioSidebarOwnerSpacesProps;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
@@ -151,17 +153,28 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, computerActions, computerInlineCreate, ownerSpaces, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
+  if (computers.length === 0 && !ownerSpaces?.spaces.length) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   const selected = computers.find((c) => c.id === selection);
+  const selectedSpace = ownerSpaces?.spaces.find(({ id }) => id === ownerSpaces.selectedId);
+  const query = search.trim().toLowerCase();
+  const scopedRows = selectedSpace?.rows.filter((row) => {
+    const item = row.type === "chat" ? row.chat : row.session;
+    return item.title.toLowerCase().includes(query);
+  });
+  const selectComputer = (id: string) => {
+    ownerSpaces?.onSelectSpace(null);
+    onSelect(id);
+  };
   return (
     <div className="st-sidebar" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
         <SectionHeader label="Computers" count={computers.length} actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
-        <ComputersList computers={computers} selection={selection} onSelect={onSelect} computerActions={computerActions} computerInlineCreate={computerInlineCreate} />
+        <ComputersList computers={computers} selection={selection} onSelect={selectComputer} computerActions={computerActions} computerInlineCreate={computerInlineCreate} />
+        {ownerSpaces ? <SidebarScopePane {...ownerSpaces} /> : null}
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
@@ -169,15 +182,15 @@ export function StudioSidebar(props: StudioSidebarProps) {
       <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
       <div className="st-sidebar-bottom">
         <SectionHeader
-          label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
-          note={selection === "all" ? "grouped by computer" : undefined}
+          label={selectedSpace?.label ?? (selection === "all" ? "All computers" : (selected?.label ?? "Computer"))}
+          note={!selectedSpace && selection === "all" ? "grouped by computer" : undefined}
           actions={<>
             <IconButton icon={ListFilter} label="Filter" />
             {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
           </>}
         />
         {notice}
-        <SidebarTree rows={rows} {...tree} />
+        <SidebarTree rows={scopedRows ?? rows} {...tree} />
       </div>
     </div>
   );
