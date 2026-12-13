@@ -1,4 +1,5 @@
 import { createStudioSpacesOwnerRoutes } from './studio-spaces/owner-routes.js';
+import { createStudioAttentionOwnerRoutes } from './studio-attention/owner-routes.js';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
@@ -550,6 +551,9 @@ export function createApp(deps: {
     getGatewayUrlForHandle,
   }));
   app.route('/', createStudioSpacesOwnerRoutes({
+    db, clerkAuth, platformJwtSecret, env: appEnv, applyNoStoreHeaders, logRouteError: logPlatformRouteError,
+  }));
+  app.route('/', createStudioAttentionOwnerRoutes({
     db, clerkAuth, platformJwtSecret, env: appEnv, applyNoStoreHeaders, logRouteError: logPlatformRouteError,
   }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);

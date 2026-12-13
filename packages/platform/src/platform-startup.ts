@@ -1,3 +1,4 @@
+import { startStudioAttentionSweep } from './studio-attention/retention.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -1467,11 +1468,13 @@ async function startPlatformServerWithCleanup(
   configureEdgeRequestDeadlines(server);
   if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); }
 
+  const attentionSweep = backgroundWorkersEnabled ? startStudioAttentionSweep(db) : undefined;
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[platform] Received ${signal}, shutting down`);
+    const attentionDrained = attentionSweep?.stop();
     accountDeletion?.stop();
     customerVpsReconciliationWorker?.stop();
     previewPairRuntime?.stop();
@@ -1502,6 +1505,7 @@ async function startPlatformServerWithCleanup(
           exitCode = 1;
           console.error('[platform] Metal runtime shutdown failed:', metalErr instanceof Error ? metalErr.name : 'unknown');
         });
+        await attentionDrained;
         await accountDeletion?.drain();
         accountDeletion?.close();
         await atsBackgroundWorker?.shutdown();
