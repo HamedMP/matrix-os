@@ -1,0 +1,22 @@
+import { z } from "zod/v4";
+import {
+  STUDIO_LOCAL_COMPUTER_ID, StudioCheckoutRefSchema, StudioProjectCatalogSchema, StudioProjectCheckoutErrorCodeSchema,
+  StudioProjectHomeSchema, StudioProjectIdSchema, StudioProjectSchema, StudioResolveProjectCheckoutInputSchema, StudioResolvedProjectCheckoutSchema,
+} from "@matrix-os/contracts/studio";
+
+function operation<Request extends z.ZodType, Result extends z.ZodType>(request: Request, result: Result) {
+  return {
+    request,
+    response: z.discriminatedUnion("status", [
+      z.strictObject({ status: z.literal("ok"), result }),
+      z.strictObject({ status: z.literal("error"), code: StudioProjectCheckoutErrorCodeSchema }),
+    ]),
+  };
+}
+
+export const STUDIO_PROJECT_CHECKOUT_INVOKE = {
+  "studio:project-checkout-list": operation(z.strictObject({}), StudioProjectCatalogSchema),
+  "studio:project-checkout-read": operation(z.strictObject({ projectId: StudioProjectIdSchema }), StudioProjectSchema),
+  "studio:project-checkout-resolve": operation(StudioResolveProjectCheckoutInputSchema, StudioResolvedProjectCheckoutSchema),
+  "studio:project-checkout-opened": operation(StudioCheckoutRefSchema.extend({ computerId: z.literal(STUDIO_LOCAL_COMPUTER_ID) }), StudioProjectHomeSchema),
+} as const;
