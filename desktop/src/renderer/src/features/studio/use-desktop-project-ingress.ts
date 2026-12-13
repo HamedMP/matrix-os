@@ -1,65 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { FolderOpen } from "lucide-react";
-import type { StudioCheckoutRef } from "@matrix-os/contracts/studio";
 import {
   registerStudioCommand, studioProjectPageRef, useStudioFolderBrowser,
-  type StudioFolderBrowserHost, type StudioProjectCheckoutOccurrence, type StudioProjectPageHost,
+  type StudioFolderBrowserHost, type StudioProjectPageHost,
 } from "@matrix-os/ui/studio";
 import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
 import { activateStudioTab } from "./studio-actions";
-import { useDesktopHostedProjectBrowser } from "./use-desktop-hosted-project-browser";
+import { useDesktopHostedProjectBrowser, type AcceptHostedProject } from "./use-desktop-hosted-project-browser";
+import { rememberDesktopProjectCheckout, useDesktopProjectOccurrences } from "./desktop-project-occurrences";
 
-interface ProjectOccurrence {
-  occurrence: StudioProjectCheckoutOccurrence;
-  lifetime: AbortController;
-}
-const MAX_OPEN_CHECKOUT_RECEIPTS = 24;
-
-export function useDesktopProjectIngress(label: string, tabs: readonly { id: string }[], available: boolean) {
+export function useDesktopProjectIngress(label: string, available: boolean) {
   const controller = useStudioFolderBrowser();
-  const live = useRef(new Map<string, ProjectOccurrence>());
-  const [receipts, setReceipts] = useState<ReadonlyMap<string, ProjectOccurrence>>(() => new Map());
-
-  const accept = useCallback(({ title, checkout, authority }: {
-    title: string; checkout: StudioCheckoutRef; authority: AbortSignal;
-  }) => {
-    if (authority.aborted) return false;
+  const receipts = useDesktopProjectOccurrences();
+  const accept = useCallback<AcceptHostedProject>(({ title, checkout, authorityKey, authorityCurrent }) => {
+    if (!authorityCurrent()) return false;
     const ref = studioProjectPageRef(checkout.projectId, checkout.computerId);
     if (!ref) return false;
-    const id = useTabs.getState().openTab({ kind: "studio", title, studioRef: ref });
-    const receipts = live.current;
-    receipts.get(id)?.lifetime.abort();
-    receipts.delete(id);
-    if (receipts.size >= MAX_OPEN_CHECKOUT_RECEIPTS) {
-      const oldest = receipts.keys().next().value!;
-      receipts.get(oldest)?.lifetime.abort();
-      receipts.delete(oldest);
-    }
-    const lifetime = new AbortController();
-    receipts.set(id, { lifetime, occurrence: { checkout, signal: AbortSignal.any([authority, lifetime.signal]) } });
-    setReceipts(new Map(receipts));
+    // Classic Desktop and Canvas also render this shared tab title.
+    const id = useTabs.getState().openTab({ kind: "studio", title: "Project", studioRef: ref });
+    rememberDesktopProjectCheckout(id, title, checkout, authorityKey, authorityCurrent);
     activateStudioTab(id);
     return true;
   }, []);
-
-  useLayoutEffect(() => {
-    const receipts = live.current;
-    return () => {
-      for (const receipt of receipts.values()) receipt.lifetime.abort();
-      receipts.clear();
-    };
-  }, []);
-  useLayoutEffect(() => {
-    let changed = false;
-    for (const [id, receipt] of live.current) {
-      if (tabs.some((tab) => tab.id === id)) continue;
-      receipt.lifetime.abort();
-      live.current.delete(id);
-      changed = true;
-    }
-    if (changed) setReceipts(new Map(live.current));
-  }, [tabs]);
 
   const hosted = useDesktopHostedProjectBrowser(accept);
   const { open } = controller;
@@ -79,12 +42,18 @@ export function useDesktopProjectIngress(label: string, tabs: readonly { id: str
     computers: hosted ? [{ computerId: hosted.computerId, name: label, availability: "ready" }] : [],
     bindingFor: (id) => hosted?.computerId === id && hosted.current() ? hosted.browser : null,
   }), [hosted, label]);
+  const receiptFor = useCallback((id: string) => {
+    const receipt = receipts.get(id);
+    return hosted && receipt?.authorityKey === hosted.catalog.key && receipt.authorityCurrent() && !receipt.lifetime.signal.aborted
+      ? receipt : null;
+  }, [hosted, receipts]);
   const projectHost = useMemo<StudioProjectPageHost>(() => ({
     catalog: hosted?.catalog ?? null,
     computerFor: (id) => hosted?.computerId === id && hosted.current() ? { name: label } : null,
-    checkoutForTab: (id) => receipts.get(id)?.occurrence ?? null,
+    checkoutForTab: (id) => receiptFor(id)?.occurrence ?? null,
     cloneBindingFor: () => null,
-  }), [hosted, label, receipts]);
+  }), [hosted, label, receiptFor]);
 
-  return { controller, browserHost, projectHost, isOpen, openFolder: available ? openFolder : undefined };
+  return { controller, browserHost, projectHost, isOpen, openFolder: available ? openFolder : undefined,
+    titleForTab: (id: string) => receiptFor(id)?.title };
 }

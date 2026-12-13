@@ -155,15 +155,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const allRows = useMemo(() => buildSessionTree({ computers, selection: "all" }), [computers]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const projectIngress = useDesktopProjectIngress(data.label, visibleTabs, status === "signed-in");
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel).map((view, index) => {
+  const projectIngress = useDesktopProjectIngress(data.label, status === "signed-in");
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localLabel, projectIngress.titleForTab).map((view, index) => {
     const tab = visibleTabs[index];
     const row = tab?.sessionName ? herdr.rows.get(tab.sessionName) : undefined;
     if (tab?.studioTerminalBirth?.source !== "hosted-herdr") return view;
     return row && tab.studioTerminalBirth.incarnation === row.incarnation
       ? { ...view, title: row.title, foregroundAgent: row.foregroundAgent, blockTitleReplay: true }
       : { ...view, blockTitleReplay: true };
-  }), [visibleTabs, data.label, data.kind, connection, herdr.rows, localLabel]);
+  }), [visibleTabs, data.label, data.kind, connection, herdr.rows, localLabel, projectIngress.titleForTab]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
