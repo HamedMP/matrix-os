@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerStudioBuiltins, registerStudioSpacePage } from "@matrix-os/ui/studio";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "@desktop/shared/request-session";
+import CommandPalette from "@desktop/renderer/src/features/palette/CommandPalette";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
@@ -15,6 +16,7 @@ import { syncShellSessions } from "@desktop/renderer/src/lib/shell-session-sync"
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { useUi } from "@desktop/renderer/src/stores/ui";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent: vi.fn(() => () => undefined) }));
@@ -71,10 +73,12 @@ const hiddenTerminal = { ...terminal, tabId: `tt_${"4".repeat(32)}` };
 let previousConnection: ReturnType<typeof useConnection.getState>;
 let previousSessions: ReturnType<typeof useShellSessions.getState>;
 let unbind: () => void;
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 
 beforeEach(() => {
   sockets.length = 0;
   terminals.length = 0;
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   vi.stubGlobal("WebSocket", FixtureSocket);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -82,6 +86,7 @@ beforeEach(() => {
   previousSessions = useShellSessions.getState();
   useShellSessions.setState({ sessions: [], loading: false, creating: false, error: null, catalogAuthority: undefined });
   useTabs.setState({ tabs: [], activeTabId: null });
+  useUi.getState().setPaletteOpen(false);
   useDesktopStudioGate.setState({ shell: true });
   vi.mocked(invoke).mockImplementation(async (channel) => {
     if (channel === "local-terminal:watch") return { status: "ready", terminals: [] } as never;
@@ -99,6 +104,8 @@ afterEach(() => {
   useDesktopStudioGate.setState({ shell: null });
   useConnection.setState(previousConnection);
   useShellSessions.setState(previousSessions);
+  if (originalScrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScrollIntoView);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   vi.unstubAllGlobals();
 });
 
@@ -179,7 +186,7 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
       }
       return undefined;
     });
-    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    render(<><DesktopStudioRoot onViewChange={vi.fn()} /><CommandPalette /></>);
 
     const row = await screen.findByRole("button", { name, exact: true });
     expect(screen.queryByRole("button", { name: "Other owner's Space", exact: true })).toBeNull();
@@ -258,6 +265,17 @@ it.each(["sidebar", "page"] as const)("preserves exact owner membership through 
     expect(terminals).toEqual([activeXterm]);
     expect(ws()).toHaveLength(1);
     expect(ws()[0]!.closed).toBe(false);
+    const revision = useShellSessions.getState().authoritativeRevision;
+    fireEvent.click(screen.getByRole("button", { name: "Open command palette" }));
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await waitFor(() => expect(useShellSessions.getState().authoritativeRevision).toBeGreaterThan(revision));
+    expect(terminals).toEqual([activeXterm]);
+    expect(activeXterm.element?.isConnected).toBe(true);
+    expect(requests.filter(({ url }) => url.pathname === "/api/terminal/workspaces").at(-1)).toMatchObject({ session: sessionKey });
+    expect(ws()).toHaveLength(1);
+    expect(ws()[0]!.closed).toBe(false);
+    expect(screen.queryByText("Terminal unavailable on this computer")).toBeNull();
+    fireEvent.click(within(palette).getByRole("button", { name: "Close command palette" }));
     act(() => { useTabs.getState().closeTab(first.id); });
     fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
     expect(pageButton()).toBeVisible();
