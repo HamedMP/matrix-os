@@ -1,3 +1,4 @@
+import type { ApiClient } from "../../lib/api";
 import type { TerminalRef } from "@matrix-os/contracts";
 import type { StudioComputerId } from "@matrix-os/contracts/studio";
 import { useConnection } from "../../stores/connection";
@@ -36,4 +37,12 @@ export function bindExactStudioTerminal(computerId: string, name: string, birth:
   if (!binding || !connection.runtimeSlot || !connection.platformHost || desktopHostedAuthority(connection) !== birth.authority) return null;
   const current = () => binding.current() && exactCatalogEntry(birth.authority, name, birth.incarnation);
   return { baseUrl: connection.platformHost, runtimeSlot: connection.runtimeSlot, expectedIncarnation: birth.incarnation, current };
+}
+
+/** The background catalog must use the same owner stamp as the visible Studio read. */
+export function bindDesktopShellCatalog(api: ApiClient) {
+  const connection = useConnection.getState();
+  const authority = connection.api === api ? desktopHostedAuthority(connection) : null;
+  const binding = authority ? captureStudioRuntime(`computer:${connection.runtimeSlot}`) : null;
+  return binding?.current() ? { api: binding.client, authority: authority ?? undefined } : { api };
 }
