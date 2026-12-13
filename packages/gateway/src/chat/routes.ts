@@ -2,7 +2,7 @@ import { acceptsBotSlackReviewPolicy, CanonicalDeleteArchivedChatRequestSchema, 
 import { ownerHttpInputProvenance } from "./owner-http-input.js";
 import { ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
-import { studioOwnerTargetError } from "./expected-target.js";
+import { boundChatReadRefusal, studioOwnerTargetError } from "./expected-target.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
 import { CanonicalChatNavigationQuerySchema, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
@@ -480,7 +480,10 @@ export function createCanonicalChatRoutes(options: {
       if (!parsed.success || Object.keys(context.req.query()).some(key => (context.req.queries(key)?.length ?? 0) > 1)) {
         return validationError(context);
       }
-      const owner = ownerFromPrincipal(options.getPrincipal(context));
+      const principal = options.getPrincipal(context);
+      const refusal = boundChatReadRefusal(context, principal, options.runtimeOwnerId);
+      if (refusal) return refusal;
+      const owner = ownerFromPrincipal(principal);
       if (!options.service.navigation) throw new Error("Navigation is unavailable");
       const result = await options.service.navigation(owner, parsed.data);
       const snapshot = CanonicalChatNavigationResponseSchema.safeParse(result);
@@ -498,8 +501,11 @@ export function createCanonicalChatRoutes(options: {
       if (!parsed.success || Object.keys(context.req.query()).some(key => (context.req.queries(key)?.length ?? 0) > 1)) {
         return validationError(context);
       }
+      const principal = options.getPrincipal(context);
+      const refusal = boundChatReadRefusal(context, principal, options.runtimeOwnerId);
+      if (refusal) return refusal;
       if (!options.service.navigationPage) throw new Error("Navigation is unavailable");
-      const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data);
+      const result = await options.service.navigationPage(ownerFromPrincipal(principal), parsed.data);
       return context.json(CanonicalChatNavigationPageResponseSchema.parse(result));
     } catch (error: unknown) {
       return handleError(context, error);
@@ -678,6 +684,8 @@ export function createCanonicalChatRoutes(options: {
       });
       if (!parsed.success) return validationError(context);
       const principal = options.getPrincipal(context);
+      const refusal = boundChatReadRefusal(context, principal, options.runtimeOwnerId);
+      if (refusal) return refusal;
       const result = await options.service.getDetail(
         ownerFromPrincipal(principal),
         chatId,
