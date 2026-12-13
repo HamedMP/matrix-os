@@ -46,3 +46,7 @@ export * from "./shell/studio-spaces.js";
 export * from "./folder-browser/folder-browser-host.js";
 export { StudioFolderBrowserDialog } from "./folder-browser/StudioFolderBrowserDialog.js";
 export * from "./project-page/project-page-host.js";
+export * from "./shell/studio-attention.js";
+export { StudioInboxContext, isStudioInboxRef, openStudioInbox } from "./shell/studio-inbox-navigation.js";
+export type { StudioInboxHost } from "./shell/studio-inbox-navigation.js";
+export { registerStudioInboxSurface } from "./registry/studio-inbox-registration.js";
