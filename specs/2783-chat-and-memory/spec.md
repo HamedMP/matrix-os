@@ -281,12 +281,17 @@ The expand steps use `ADD COLUMN IF NOT EXISTS` and nullable or defaulted column
 | Share-link guest | no | no | no | no | no | no | no |
 | Harness via Core MCP | — | — | — | — | `memory_recall` (scope-filtered: private items never reach shared chats or rabbits) | `memory_remember` (grounded, subject to pause, chat switch and suppression) | — |
 
+| Route | Authorization | Public |
+|---|---|---|
+| `GET /api/chats/:chatId/runs/:runId/approvals/:approvalId/diff` | Interactive owner of the selected runtime, with Studio Chat enabled and the exact still-pending file approval in an active personal Chat. Shared Chat, delegated tokens and app callers are excluded. | No |
+
 **Validation:**
 - IDs use the existing `CanonicalChatIdSchema`, `CanonicalChatMessageIdSchema`, and the `^umem_` regex for memory ids. Path params, cursors, limits and `q` are validated at the route.
 - `throughMessageId` must belong to the chat, be committed, and not be rewound.
 - `TerminalRef` is validated by WS-1's schema and authorised by WS-1's terminal ACL.
 - git paths come only from the resolved execution root (`resolveWithinHome`); no user input reaches a git argument except validated commit ids from `chat_turn_checkpoints`.
 - `memory_remember` content is bounded (4,096 bytes) and stored as text; it is never rendered as HTML.
+- The approval preview uses the active provider's exact file target and the persisted run's execution-root fingerprint. The caller supplies only the Chat, Run and approval IDs. The gateway revalidates the root and pending approval before returning a private, uncached diff. The existing Source control reader bounds Git execution time and output. A missing target, unmodified file, expired approval or unsupported root leaves the dock's approval controls available without a preview.
 
 **Error policy:**
 - Typed errors pass through one mapper and become `CanonicalChatSafeError`: `chat_not_found` 404, `conflict` 409 with the current revision, `rewind_unavailable` 409, `fork_too_large` 413, `rate_limited` 429, `service_unavailable` 503.

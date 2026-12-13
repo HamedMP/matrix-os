@@ -33,6 +33,8 @@ Ship Matrix as the best place to run a swarm of agents across all your computers
 
 All design decisions are in `design-decisions-log.md`. The quality bar every PR must meet is in `quality-bar.md`.
 
+The December 11 V1 sidebar, terminal, chat, computer, space and project journey follows the [approved prototype and implementation slices](v1-sidebar-implementation.md).
+
 ## Workstreams
 
 Each workstream owns its files, has its own flag and its own spec, and ships as native stacks of at most 6 layers. The Spec column is the real folder. Canonical interface names are in `interfaces.md`, path ownership in `ownership.md`, the per-layer schedule in `waves.md`, and the decisions waiting on Hamed in `open-questions.md`.

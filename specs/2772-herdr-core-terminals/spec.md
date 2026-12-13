@@ -50,7 +50,7 @@ Frame ids below are frames, not their "Note /" cards (checked against the file o
 | 25.1 Terminal + menu · Antigravity (3127:74396) | E1 (+ menu on herdr; agent list is ENG-731) |
 | 3f.3 Reconnecting (3046:9545) | E7 (reconnecting state and copy) |
 | 3f.4 Computer offline (3046:9966) | E7 (offline state and copy) |
-| 6.2 Engine update · migration notice (3068:22372) | M1–M5 |
+| 6.2 Engine update · migration notice (3068:22372) | M1–M5. In Settings → Terminal, Details expands the current computer’s migration counts inline. The frame gallery shows the per-terminal report. |
 | 6.3 After the move · scrollback marker (3069:22514) | M3, M4 |
 | 6.4 Computers · direct link vs relay (3069:22906) | D1–D5 |
 | 3g.8 Settings · Computers (3049:12637) | D4 (WS-1 fills the Link column slot; the table is WS-3/WS-15) |
@@ -469,6 +469,7 @@ The interface types live in the WS-1 contract files above; a change to them is a
   - If the disk is full, the snapshot is skipped and the tab waits.
   - Shutdown during a pass: the in-flight tab finishes its current step or is left with two terminals (never zero); the next pass reconciles.
 - **Appearance races** resolve through revisions, with a 409 to the losing write. Offline edits queue (at most 20) and replay against the latest revision.
+- **Per-pane look save interrupted.** The workspace revision and incarnation-keyed palette sidecar are separate durable writes for downgrade compatibility. If the runtime stops between them, the workspace can reopen at the newer revision with its previous palette. The unacknowledged edit can be retried against the refreshed revision. The terminal, its history and the pane incarnation survive either file write.
 - **Import.**
   - A bad file is skipped with a reason.
   - Each theme commits on its own, with a `wx` exclusive create, under the per-owner mutex.
