@@ -1,48 +1,58 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect } from "react";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { useFirstRun } from "../first-run/first-run-store";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
-import { useClientViewMode, useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
+import { enterDesktopStudio, studioViewOwner, useClientViewMode, useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
+import { useConnection } from "../../stores/connection";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
 import { useDesktopStudioGate } from "./use-desktop-studio-flags";
 import { wireDesktopOpenFolderLinks } from "./desktop-folder-open";
 
-const openStudio = () => useStudioShell.getState().setView("studio");
-
 /**
  * Chooses Desktop/Canvas or Studio (R14). Studio shows only while studio_v2 AND studio_v2_shell are
- * on; turning a flag off mid-session falls back to Desktop and keeps the prefs for re-enable.
+ * on and the owner explicitly opens it. Turning a flag off ends that visit.
  */
 export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean }) {
   // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
   const studioAvailable = useDesktopStudioGate((s) => s.shell === true);
-  const currentView = useClientViewMode(studioAvailable);
+  const owner = useConnection(studioViewOwner);
+  const canOpenStudio = studioAvailable && owner !== null;
+  const currentView = useClientViewMode(canOpenStudio);
+  const openStudio = useCallback(() => enterDesktopStudio(owner), [owner]);
   const setView = useStudioShell((s) => s.setView);
   useStudioRootAttributes(studioAvailable);
+  useLayoutEffect(() => {
+    const leave = () => {
+      if (useStudioShell.getState().active) useStudioShell.setState({ active: false });
+    };
+    const stopFlags = useDesktopStudioGate.subscribe(({ shell }) => { if (shell !== true) leave(); });
+    const stopOwner = useConnection.subscribe((next, previous) => {
+      if (studioViewOwner(next) !== studioViewOwner(previous)) leave();
+    });
+    return () => { stopFlags(); stopOwner(); leave(); };
+  }, []);
   useEffect(() => {
     if (studioAvailable && !useFirstRun.getState().hydrated) void useFirstRun.getState().load();
   }, [studioAvailable]);
   // The Desktop view menu renders in NavigationHeader, outside this tree.
-  usePublishStudioViewMenu(studioAvailable ? openStudio : null);
+  usePublishStudioViewMenu(canOpenStudio ? openStudio : null);
   useEffect(() => studioAvailable ? wireDesktopOpenFolderLinks() : undefined, [studioAvailable]);
 
   useStudioShellPreferences();
 
   useEffect(() => {
-    if (!studioAvailable || currentView === "studio") return;
+    if (!canOpenStudio || currentView === "studio") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.metaKey && event.code === "Digit3") {
-        event.preventDefault();
-        setView("studio");
-      }
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
+      if (event.ctrlKey && event.metaKey && event.code === "Digit3" && openStudio()) event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [studioAvailable, currentView, setView]);
+  }, [canOpenStudio, currentView, openStudio]);
 
   if (currentView === "studio") return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
   return (
-    <StudioViewMenuContext.Provider value={studioAvailable ? openStudio : null}>
+    <StudioViewMenuContext.Provider value={canOpenStudio ? openStudio : null}>
       <NativeDesktopShell overlayOpen={overlayOpen} />
     </StudioViewMenuContext.Provider>
   );

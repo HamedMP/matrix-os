@@ -79,16 +79,14 @@ describe("FirstRunGate", () => {
     expect(stored.firstRun).toMatchObject({ completed: true, choice: "ssh" });
   });
 
-  // P1 (bugs/visual-electron-signin-lands-in-desktop.md): approval flips the app to signed-in and unmounts this
-  // gate before SignInLater's onSignedIn runs, so Studio was never chosen and sign-in landed in the legacy
-  // Desktop. Studio is chosen when the user starts signing in from first run.
-  it("starting sign-in from signed-out Studio already chooses Studio for after sign-in", async () => {
+  it("starts account approval without opting in to signed-in Studio", async () => {
     await loadGate("all");
     fireEvent.click(screen.getByRole("button", { name: /Use this (Mac|computer)/ }));
     const { useStudioShell } = await import("@desktop/renderer/src/stores/studio/studio-shell");
     useStudioShell.setState({ active: false });
     fireEvent.click(screen.getByText("signed-out studio"));
-    expect(useStudioShell.getState().active).toBe(true);
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
+    expect(useStudioShell.getState().active).toBe(false);
   });
 
   it("Get a Matrix computer asks for an account; Not now returns to Welcome", async () => {

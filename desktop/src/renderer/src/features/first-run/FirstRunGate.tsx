@@ -10,7 +10,7 @@ import { SignedOutStudio } from "./SignedOutStudio";
 import { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 import { Welcome } from "./Welcome";
 import { SignInLater } from "./SignInLater";
-import { useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
+import { useStudioShellPreferences } from "../../stores/studio/studio-shell";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useConnection } from "../../stores/connection";
 import { createFirstRunFeatureFlagSource } from "./first-run-feature-flags";
@@ -43,12 +43,8 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
   // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
   useStudioRootAttributes(studio, undefined, useDesktopStudioMaterial());
 
-  // Approval flips the app to signed-in and unmounts this gate before SignInLater can call onSignedIn, so
-  // Studio is chosen when sign-in starts; the signed-in shell's prefs load keeps that choice.
-  const startSignIn = (intent: "sign-in" | "sign-up") => {
-    useStudioShell.getState().setView("studio");
-    setView(intent);
-  };
+  const startSignIn = (intent: "sign-in" | "sign-up") => setView(intent);
+  const finishSignIn = () => setView("auto");
 
   if ((!classic && flags.firstRun === null && !approving) || (studio && !hydrated)) return <MatrixBootScreen label="Starting Matrix" />;
   if (!studio) return <SignIn />;
@@ -59,9 +55,9 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
     }} />
   ) : null;
   // Sign in later (Figma 3a.7/3a.8) is a dialog over the current screen, so signed-out Studio and its open
-  // terminals stay mounted. After approval the app renders the signed-in shell; open it in Studio.
+  // terminals stay mounted during approval.
   const signIn = view === "sign-in" || view === "sign-up"
-    ? <SignInLater intent={view} onCancel={() => setView("auto")} onSignedIn={() => useStudioShell.getState().setView("studio")} />
+    ? <SignInLater intent={view} onCancel={finishSignIn} onSignedIn={finishSignIn} />
     : null;
   if (!firstRun.completed) {
     return (
