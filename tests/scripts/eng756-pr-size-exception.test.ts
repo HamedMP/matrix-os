@@ -8,7 +8,7 @@ import { afterAll, test } from "vitest";
 
 const source = fileURLToPath(new URL("../../scripts/ci/pr-size-base.mjs", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "eng756-size-fixture-"));
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
 git("init", "-q");
 git("config", "user.name", "CI fixture");
 git("config", "user.email", "ci@example.test");
@@ -48,8 +48,23 @@ globalThis.Date = class extends RealDate {
 };
 `);
 
+type FixtureResponse = Record<string, unknown>;
+interface FixtureOptions {
+  grant?: FixtureResponse;
+  events?: FixtureResponse;
+  pull?: FixtureResponse;
+  finalPull?: FixtureResponse;
+  env?: Record<string, string>;
+  comment?: FixtureResponse;
+  approvedPins?: FixtureResponse;
+  extra?: FixtureResponse[];
+  finalEvents?: FixtureResponse[];
+  noPolicy?: boolean;
+  duplicate?: boolean;
+}
+
 function run({ grant = {}, events = {}, pull = {}, finalPull, env = {}, comment = {}, approvedPins = {}, extra = [],
-  finalEvents = [], noPolicy = false, duplicate = false } = {}) {
+  finalEvents = [], noPolicy = false, duplicate = false }: FixtureOptions = {}) {
   const output = join(root, "outputs");
   writeFileSync(output, "");
   rmSync(join(root, "timeline-read"), { force: true });
@@ -150,7 +165,7 @@ for (const [name, options] of [
   ["malformed policy", { env: { ENG756_PR_SIZE_EXCEPTIONS: "not JSON" } }],
   ["stale workflow parent", { env: { REVIEW_BASE_SHA: head } }],
   ["stale workflow head", { env: { PR_HEAD_SHA: base } }],
-]) {
+] satisfies [string, FixtureOptions][]) {
   test(`the exception refuses ${name}`, () => {
     assert.doesNotMatch(run(options).output, /^size_exception=true$/m);
   });
