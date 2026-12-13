@@ -1536,3 +1536,4 @@ export * from "#owned-machine";
 
 export * from "#bot-creation-draft";
 export * from "#bot-creation-wire";
+export { defaultFilesExclusions } from "#files-root-policy";

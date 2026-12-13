@@ -24,6 +24,16 @@ export type StudioBuiltinPath = string;
 const PARAM_KEY = /^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
 const PARAM_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const PARAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_HOME_RELATIVE_FOLDER = 1_024;
+
+/** A canonical path within the selected computer's home. An empty path denotes that home. */
+export function isHomeRelativeFolderPath(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  if (value === "") return true;
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what this refuses.
+  if (value.length > MAX_HOME_RELATIVE_FOLDER || value.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(value)) return false;
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
 
 /** Bounded built-in params (≤ 8 keys; values a safe slug or a UUID), e.g. `{ organizationId }` for `__team__`. */
 export const StudioBuiltinParamsSchema = z.record(z.string().regex(PARAM_KEY), z.string().max(80).refine((v) => PARAM_SLUG.test(v) || PARAM_UUID.test(v), "Invalid param value"))

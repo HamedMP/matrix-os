@@ -21,6 +21,7 @@ import {
 import { OwnerPersonalityError } from "../bots/owner-personality.js";
 import { writeOwnerSoulAtomic } from "../bots/owner-personality-write.js";
 import { listDirectory } from "../files-tree.js";
+import { registerStudioFolderListingRoute } from "../files/studio-folder-listing-route.js";
 import { getMissingFileFallback } from "../file-fallbacks.js";
 import { fileStat, fileMkdir, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
 import { createFileBlobRoutes } from "../file-blob-routes.js";
@@ -171,6 +172,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     return c.json(result);
   });
 
+  registerStudioFolderListingRoute(app, homePath);
   app.get("/api/files/list", async (c) => {
     const pathParam = c.req.query("path") ?? "";
     const result = await listDirectory(homePath, pathParam);
