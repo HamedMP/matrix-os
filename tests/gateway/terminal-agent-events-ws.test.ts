@@ -1,11 +1,12 @@
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono, type Context } from "hono";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import type { UpgradeWebSocket } from "hono/ws";
+import type { UpgradeWebSocket, WSContext, WSEvents } from "hono/ws";
+import type { HostedHerdrRow } from "@matrix-os/terminal-runtime";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
@@ -190,4 +191,76 @@ describe("terminal events socket", () => {
     expect(h.marks).toEqual([]);
     expect(h.ws.closed[0]?.[0]).toBe(1003);
   });
+});
+
+describe("opted-in adopted terminal event recovery", () => {
+  it.each(["normal delivery", "seen attention delivery"])(
+    "invalidates once and discards a pre-gap read when backlog is found by %s",
+    async (delivery) => {
+      const row: HostedHerdrRow = {
+        ref: { workspaceId: "tws_48455244524144500123456789abcdef", tabId: "tt_cccccccccccccccccccccccccccccccc" },
+        incarnation: "ti_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", admittedAt: "2026-11-11T10:00:00.000Z",
+        session: "work", address: "t1j0", space: { id: "sp_work", name: null }, tab: { id: "tb_work", name: null },
+        foreground: { name: "codex", agent: "codex" }, agentSessionTitle: "Old Review changes",
+      };
+      const preGap = Promise.withResolvers<HostedHerdrRow[]>();
+      const postGap = Promise.withResolvers<HostedHerdrRow[]>();
+      const listAdopted = vi.fn(async () => [] as HostedHerdrRow[])
+        .mockResolvedValueOnce([row]).mockReturnValueOnce(preGap.promise).mockReturnValueOnce(postGap.promise);
+      const ordinary = workspace(matrixWorkspace, matrixTab, "exited");
+      const hub = createTerminalEventHub({
+        runtime: { listWorkspaces: async () => [ordinary] as never },
+        status: { get: async () => undefined, list: async () => new Map() },
+        listAdopted, seen: memorySeen(), autoStart: false,
+      });
+      const app = new Hono();
+      let events: WSEvents | undefined;
+      registerTerminalEventWebSocket({
+        app, hub, terminalOwnerIds: [OWNER], getPrincipal: () => ({ source: "jwt", userId: OWNER }),
+        upgradeWebSocket: ((factory: (c: Context) => WSEvents) => (c: Context) => {
+          events = factory(c);
+          return c.text("upgrade");
+        }) as UpgradeWebSocket,
+      });
+
+      const frames: Array<{ type: string; tabs?: unknown[] }> = [];
+      const raw = { bufferedAmount: 0 };
+      const peer = { raw, send: (data: string) => frames.push(JSON.parse(data)), close: vi.fn() } as unknown as WSContext;
+      try {
+        await app.request("/ws/terminal/events?scopes=herdr&sidebar=herdr");
+        events!.onOpen?.(new Event("open"), peer);
+        await expect.poll(() => JSON.stringify(frames)).toContain(row.incarnation);
+        await hub.tick();
+        expect(listAdopted).toHaveBeenCalledTimes(2);
+        raw.bufferedAmount = 2 * 1024 * 1024;
+        if (delivery === "seen attention delivery") {
+          events!.onMessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "seen", ref: seenRef }) }), peer);
+        } else {
+          ordinary.tabs[0]!.name = "Finished shell";
+          await hub.tick();
+        }
+        expect(frames.filter((frame) => frame.type === "missed")).toHaveLength(1);
+        const firstGap = frames.length;
+        raw.bufferedAmount = 0;
+        // The adopted pane has since been removed. The read already in flight
+        // still returns its old birth, and a fresh read is explicitly pending.
+        preGap.resolve([row]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await hub.tick();
+        expect(listAdopted).toHaveBeenCalledTimes(3);
+        expect(frames.slice(firstGap).filter((frame) => frame.type === "snapshot")).toEqual([]);
+        expect(JSON.stringify(frames.slice(firstGap))).not.toContain(row.incarnation);
+
+        postGap.resolve([]);
+        await expect.poll(() => frames.slice(firstGap).filter((frame) => frame.type === "snapshot")).toHaveLength(1);
+        expect(frames.filter((frame) => frame.type === "missed")).toHaveLength(1);
+        expect(JSON.stringify(frames.slice(firstGap))).not.toContain(row.incarnation);
+      } finally {
+        preGap.resolve([]);
+        postGap.resolve([]);
+        events?.onClose?.(new CloseEvent("close"), peer);
+        hub.shutdown();
+      }
+    },
+  );
 });
