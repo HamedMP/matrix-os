@@ -38,7 +38,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const layout = useWebStudioShell((s) => s.layout);
   const setLayout = useWebStudioShell((s) => s.setLayout);
   const [selection, setSelection] = useState<"all" | string>("all");
-  useWebSchedulesComputer(selection);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -49,6 +48,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     ? [webCurrentComputer({ id: computerId, label: computerLabel, connected: connection === "connected", windows })]
     : [], [computerId, computerLabel, connection, windows]);
   const currentSelection = selection === computerId ? selection : "all";
+  useWebSchedulesComputer(currentSelection);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: currentSelection, collapsed, filter: search, chats }), [computers, currentSelection, collapsed, search, chats]);
   const tabs = useMemo(() => webTabViews(windows, { name: computerLabel, kind: "matrix", connection }), [windows, computerLabel, connection]);

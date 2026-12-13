@@ -6,14 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { createActions, railItems, resolveTabSurface, studioCommands, type StudioHost } from "@matrix-os/ui/studio";
-import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "../../../packages/ui/src/computers/computer-binding.js";
+import { ComputerBindingContext, createBindingRequest, createComputerBindingStore, type ComputerBindingSource } from "../../../packages/ui/src/computers/computer-binding.js";
 import { bindWebSchedulesComputer, registerSchedulesWebStudio } from "../../../shell/src/components/schedules/schedules-studio.js";
 import { bindDesktopSchedulesComputer, registerSchedulesDesktopStudio } from "../../../desktop/src/renderer/src/features/schedules/schedules-studio.js";
 
 const slots = vi.hoisted(() => ({ value: "owned-laptop" }));
 const explicit = vi.hoisted(() => ({ factory: null as null | ((slot: string, signal: AbortSignal) => Promise<unknown>) }));
 vi.mock("@/hooks/useWindowManager", () => ({ useWindowManager: { getState: () => ({ closeWindow: vi.fn() }) } }));
-vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => slots.value === "primary" ? "https://example.test" : `https://example.test/vm/owner/~runtime/${slots.value}` }));
+const documentGatewayUrl = () => slots.value === "primary" ? "https://example.test" : `https://example.test/vm/owner/~runtime/${slots.value}`;
+vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => documentGatewayUrl() }));
 vi.mock("@/components/settings/sections/WebComputerBindingProvider", () => ({ useWebHostedComputerBindingFactory: () => explicit.factory }));
 vi.mock("../../../desktop/src/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ closeTab: vi.fn() }) } }));
 vi.mock("../../../desktop/src/renderer/src/stores/connection", () => ({ useConnection: { getState: () => ({ runtimeSlot: slots.value, api: null }) } }));
@@ -39,13 +40,21 @@ function boundComputer(slot: string, generation: number, transport: Parameters<t
   const lifetime = new AbortController();
   const target = { ownerId: "owner", machineId: `machine-${slot}`, runtimeSlot: slot };
   return { lifetime, binding: { kind: "hosted" as const, computerId: `computer:${slot}`, target, generation,
+    documentGatewayUrl: documentGatewayUrl(), gatewayUrl: `https://example.test/vm/owner/~runtime/${slot}`,
+    requestWhen: vi.fn(),
     signal: lifetime.signal, request: createBindingRequest({ target, signal: lifetime.signal, transport }) } };
 }
 
 let unregister: (() => void) | undefined;
 afterEach(() => { cleanup(); unregister?.(); unregister = undefined; slots.value = "owned-laptop"; explicit.factory = null; vi.restoreAllMocks(); });
 
-describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedulesDesktopStudio]] as const)("%s engineer Schedules", (_name, register) => {
+function registerWeb(host: StudioHost, document: ComputerBindingSource) {
+  const unbind = bindWebSchedulesComputer("all", document);
+  const unregister = registerSchedulesWebStudio(host);
+  return () => { unregister(); unbind(); };
+}
+
+describe.each([["Web", registerWeb], ["Electron", registerSchedulesDesktopStudio]] as const)("%s engineer Schedules", (_name, register) => {
   it("routes rail, palette, routine detail and run Chat to the selected authenticated slot", async () => {
     let active = true;
     const request = vi.fn<Parameters<typeof createBindingRequest>[0]["transport"]>(async (path, init) => {
@@ -64,7 +73,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "bound", binding });
     const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
-    unregister = register(host);
+    unregister = register(host, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
     const rail = railItems.get("schedules")!;
     expect(rail.flag).toBe("studio_v2_schedules");
@@ -93,8 +102,12 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     expect(host.openTab).toHaveBeenLastCalledWith({ kind: "chat", computerId: binding.computerId, chatId: "chat_laptop" }, { title: routine.proposal.name });
     expect(request).toHaveBeenCalledWith(`/api/bot-routines/${ROUTINE_ID}?originVersion=1`, expect.objectContaining({ method: "GET" }));
 
-    const main = boundComputer("primary", 2, vi.fn());
-    act(() => { lifetime.abort(); store.set({ status: "bound", binding: main.binding }); });
+    act(() => {
+      lifetime.abort();
+      slots.value = "primary";
+      const main = boundComputer("primary", 2, vi.fn());
+      store.set({ status: "bound", binding: main.binding });
+    });
     expect(screen.queryByRole("row", { name: /^Laptop release audit/ })).not.toBeInTheDocument();
     expect(screen.getByText(/select this schedule’s computer/i)).toBeInTheDocument();
   });
@@ -108,7 +121,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "unbound", computerId: binding.computerId, reason: "signed_out" });
     const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
-    unregister = register(host);
+    unregister = register(host, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
     const Surface = resolveTabSurface(ref)!.component;
     const back = vi.fn();
@@ -133,7 +146,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     const replacement = boundComputer("owned-laptop", 2, async (path) => path === "/api/cron/for-computer" ? json([])
       : json({ items: [{ ...routine, proposal: { ...routine.proposal, name: "Current account schedule" } }], pending: [], nextCursor: null }));
     const store = createComputerBindingStore({ status: "bound", binding: old.binding });
-    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() });
+    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() }, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: old.binding.computerId, path: "__schedules__" };
     const Surface = resolveTabSurface(ref)!.component;
     render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
@@ -160,7 +173,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "bound", binding });
     const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
-    unregister = register(host);
+    unregister = register(host, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
     const Surface = resolveTabSurface(ref)!.component;
     render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
@@ -198,7 +211,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     });
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "bound", binding });
-    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() });
+    unregister = register({ openTab: vi.fn(), openSettings: vi.fn() }, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
     const Surface = resolveTabSurface(ref)!.component;
     render(<ComputerBindingContext.Provider value={store}><Surface tabId="schedule-tab" tabRef={ref} active /></ComputerBindingContext.Provider>);
@@ -236,7 +249,7 @@ describe.each([["Web", registerSchedulesWebStudio], ["Electron", registerSchedul
     const { binding, lifetime } = boundComputer("owned-laptop", 1, request);
     const store = createComputerBindingStore({ status: "bound", binding });
     const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
-    unregister = register(host);
+    unregister = register(host, store);
     const ref: StudioTabRef = { kind: "builtin", computerId: binding.computerId, path: "__schedules__" };
     const Surface = resolveTabSurface(ref)!.component;
     const pane = (onBack: () => void) => <ComputerBindingContext.Provider value={store}>
@@ -284,7 +297,8 @@ it("routes Web rail and palette to the selected non-document binding and keeps C
     signal.addEventListener("abort", () => remote.lifetime.abort(), { once: true });
     return remote.binding;
   });
-  const unselect = bindWebSchedulesComputer(remote.binding.computerId);
+  const store = createComputerBindingStore({ status: "bound", binding: document.binding });
+  const unselect = bindWebSchedulesComputer(remote.binding.computerId, store);
   const host: StudioHost = { openTab: vi.fn(), openSettings: vi.fn() };
   unregister = registerSchedulesWebStudio(host);
   try {
@@ -294,7 +308,6 @@ it("routes Web rail and palette to the selected non-document binding and keeps C
     expect(host.openTab).toHaveBeenNthCalledWith(1, ref, { title: "Schedules" });
     expect(host.openTab).toHaveBeenNthCalledWith(2, ref, { title: "Schedules" });
     const Surface = resolveTabSurface(ref)!.component;
-    const store = createComputerBindingStore({ status: "bound", binding: document.binding });
     render(<ComputerBindingContext.Provider value={store}><Surface tabId="remote" tabRef={ref} active /></ComputerBindingContext.Provider>);
     expect(explicit.factory).toHaveBeenCalledWith("owned-laptop", expect.any(AbortSignal));
     const row = await screen.findByRole("row", { name: routine.proposal.name });

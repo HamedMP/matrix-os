@@ -14,10 +14,10 @@ export const SCHEDULES_FLAG = "studio_v2_schedules";
 export const SCHEDULES_PATH = "__schedules__";
 
 export interface SchedulesStudioOptions {
-  selectedComputerId: () => string;
+  selectedComputerId: () => string | null;
   closeTab: (tabId: string) => void;
   /** Web's persisted path predates the in-memory Studio tab reference. */
-  restoredComputerId?: () => string;
+  restoredComputerId?: () => string | undefined;
   useBinding?: (computerId: string, active: boolean) => ComputerBindingState;
   supportsRunChat?: (binding: ComputerBinding) => boolean;
 }
@@ -79,7 +79,9 @@ function BoundSchedules({ binding, host, onBack, supportsRunChat }: {
 export function registerSchedulesStudio(host: StudioHost, options: SchedulesStudioOptions): () => void {
   const useBinding = options.useBinding ?? useComputerBinding;
   const open = () => {
-    const ref: StudioTabRef = { kind: "builtin", computerId: options.selectedComputerId(), path: SCHEDULES_PATH };
+    const computerId = options.selectedComputerId();
+    if (!computerId) return;
+    const ref: StudioTabRef = { kind: "builtin", computerId, path: SCHEDULES_PATH };
     host.openTab(ref, { title: "Schedules" });
   };
 
