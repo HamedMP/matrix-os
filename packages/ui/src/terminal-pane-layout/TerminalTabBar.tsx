@@ -15,6 +15,8 @@ export interface ActiveSpaceChip {
   machine: string;
   color: string;
   icon?: string;
+  /** Opens this space (its page, or the sidebar selection); without it the chip is a label (Hamed 2026-12-13). */
+  onOpen?: () => void;
 }
 
 export interface TerminalTabBarShortcutHints {
@@ -48,15 +50,22 @@ export function SpaceChip({ space, shortcutHints }: { space: ActiveSpaceChip | n
   const badge = space
     ? { background: space.icon ? "transparent" : space.color, ...(space.icon ? { fontSize: 12 } : {}) }
     : { background: "transparent", color: secondaryText.color };
-  return (
-    <span role="status" aria-label={text.aria} title={text.title}
-      className="mb-1 flex h-6 max-w-[180px] shrink-0 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-[12px] font-medium" style={frame}>
-      <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold text-white" style={badge}>
-        {text.badge}
-      </span>
-      <span className="min-w-0 truncate">{text.label}</span>
+  const content = <>
+    <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold text-white" style={badge}>
+      {text.badge}
     </span>
-  );
+    <span className="min-w-0 truncate">{text.label}</span>
+  </>;
+  const chipClass = "mb-1 flex h-6 max-w-[180px] shrink-0 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-[12px] font-medium";
+  if (space?.onOpen) {
+    return (
+      <button type="button" aria-label={`Open space ${space.label}`} title={`Open ${space.label}`} onClick={space.onOpen}
+        className={`${chipClass} cursor-pointer transition-[filter] duration-150 ease-out hover:brightness-95 focus-visible:outline focus-visible:outline-1`} style={frame}>
+        {content}
+      </button>
+    );
+  }
+  return <span role="status" aria-label={text.aria} title={text.title} className={chipClass} style={frame}>{content}</span>;
 }
 
 export interface TerminalTabBarProps {

@@ -1,4 +1,4 @@
-import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, sidebarV1TerminalSpace, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
@@ -682,6 +682,22 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (project) openNativeProject({ projectId: project.projectId, title: project.name });
     else { scopeOpener.open(scope); showActiveTab(); }
   }, [scopeOpener, nativeProjectFor, openNativeProject]);
+  // Hamed 2026-12-13: the space chip above a terminal opens that space: its page when it has one, else the
+  // sidebar selection, which shows the space's tabs and agents.
+  const spaceScopeFor = (sessionName: string): { kind: "space"; id: string } | null => {
+    if (!isLocalSessionName(sessionName)) return null;
+    const address = sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+    for (const computer of placedSources.computers) {
+      const terminal = computer.terminals.find(({ id }) => id === address);
+      const space = terminal ? sidebarV1TerminalSpace(computer.id, terminal) : null;
+      if (space) return { kind: "space", id: space.id };
+    }
+    return null;
+  };
+  const openSpaceChip = (scope: { kind: "space"; id: string }) => {
+    if (scopeOpener.canOpen(scope)) openScope(scope);
+    else selectSidebarScope(scope);
+  };
   // Right-click a space: Colour and Rename… (Hamed 2026-12-13).
   const spaceRowMenu = useMemo(() => studioSpaceRowMenu({ controller: spacesAuthorityKey ? spacesController : undefined,
     openScope, onError: (message) => toast.error(message) }), [spacesAuthorityKey, spacesController, openScope]);
@@ -812,7 +828,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       title: displayNameOf(terminal, tab.sharedScopeId),
                       cwd: native?.currentFolder?.cwd ?? cwd ?? undefined,
                       computer: view?.computer,
-                      space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
+                      space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName),
+                        ...(spaceScopeFor(terminal) ? { onOpen: () => openSpaceChip(spaceScopeFor(terminal)!) } : {}) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
                       nativeEnd: native ? { createdAtMs: native.createdAtMs, foreground: native.foreground ?? undefined } : undefined,
