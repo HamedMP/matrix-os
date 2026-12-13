@@ -40,8 +40,15 @@ export function machineConnectionLabel(connection: MachineConnection): string {
   return CONNECTION_LABEL[connection];
 }
 
-const MAC_SYMBOLS: Record<string, string> = { Meta: "⌘", Mod: "⌘", Ctrl: "⌃", Control: "⌃", Alt: "⌥", Option: "⌥", Shift: "⇧", Enter: "↵", Escape: "Esc", Backspace: "⌫" };
-const OTHER_SYMBOLS: Record<string, string> = { Meta: "Ctrl", Mod: "Ctrl", Ctrl: "Ctrl", Control: "Ctrl", Alt: "Alt", Option: "Alt", Shift: "Shift", Enter: "Enter", Escape: "Esc", Backspace: "Backspace" };
+// Electron accelerator names (Cmd, CmdOrCtrl, Command, Opt) read the same as the Mod form.
+const MAC_SYMBOLS: Record<string, string> = {
+  Meta: "⌘", Mod: "⌘", Cmd: "⌘", Command: "⌘", CmdOrCtrl: "⌘", CommandOrControl: "⌘",
+  Ctrl: "⌃", Control: "⌃", Alt: "⌥", Option: "⌥", Opt: "⌥", Shift: "⇧", Enter: "↵", Escape: "Esc", Backspace: "⌫",
+};
+const OTHER_SYMBOLS: Record<string, string> = {
+  Meta: "Ctrl", Mod: "Ctrl", Cmd: "Ctrl", Command: "Ctrl", CmdOrCtrl: "Ctrl", CommandOrControl: "Ctrl",
+  Ctrl: "Ctrl", Control: "Ctrl", Alt: "Alt", Option: "Alt", Opt: "Alt", Shift: "Shift", Enter: "Enter", Escape: "Esc", Backspace: "Backspace",
+};
 
 export function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return true;
