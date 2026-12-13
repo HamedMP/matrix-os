@@ -3,6 +3,8 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createDefaultOsViewDocument } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useNativeChatStartup } from "@desktop/renderer/src/features/desktop-shell/use-native-chat-startup";
+import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useNativeOsViewPersistence } from "@desktop/renderer/src/features/desktop-shell/use-native-os-view-persistence";
 import { resetNativeOsViewStateClientForTests } from "@desktop/renderer/src/lib/os-view-state-client";
 import { useDesktopSurfaces } from "@desktop/renderer/src/stores/desktop-surfaces";
@@ -113,6 +115,60 @@ describe("Electron OS-view persistence hook", () => {
     expect(api.patch.mock.calls[1][1].patch.desktop.windows).toEqual([
       { path: "__chat__", x: 40, y: 60, width: 900, height: 640 },
     ]);
+  });
+
+  it("cold-restores an ordinary terminal but omits an exact Studio viewer after its address was reused", async () => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const sessionName = `${workspaceId}:${tabId}`;
+    const ordinaryName = `${workspaceId}:tt_${"4".repeat(32)}`;
+    const originalBirth = `ti_${"3".repeat(32)}`;
+    const replacementBirth = `ti_${"5".repeat(32)}`;
+    const tabs = [
+      { id: "ordinary", kind: "terminal" as const, sessionName: ordinaryName, title: "Ordinary", closable: true },
+      { id: "exact", kind: "terminal" as const, sessionName, title: "Space member", closable: true,
+        studioTerminalBirth: { authority: "old-owner-runtime", incarnation: originalBirth } },
+    ];
+    const surfaces = Object.fromEntries(tabs.map(({ id }) => [id, {
+      tabId: id, mode: "window" as const, restoreMode: "window" as const,
+      bounds: { x: 30, y: 40, width: 900, height: 640 }, zIndex: 2,
+    }]));
+    useTabs.setState({ tabs, activeTabId: "exact" });
+    useDesktopSurfaces.setState({ surfaces });
+    let saved = loadedState;
+    const api = {
+      get: vi.fn(async (path: string) => path === "/api/settings/desktop" ? {} : saved),
+      post: vi.fn(async () => saved),
+      patch: vi.fn(async (_path, { patch }) => {
+        saved = { ...saved, revision: 2, document: { ...saved.document, ...patch,
+          desktop: { ...saved.document.desktop, ...patch.desktop } } };
+        return saved;
+      }),
+    };
+    const save = renderHook(() => useNativeOsViewPersistence({
+      api: api as never, tabs, surfaces, installedApps: [], mode: "desktop",
+      viewport: { width: 1200, height: 800 }, defaultIconLayout: [],
+    }));
+    await waitFor(() => expect(save.result.current.durableState).toEqual(loadedState));
+    act(() => save.result.current.schedulePersist());
+    await waitFor(() => expect(saved.revision).toBe(2));
+    save.unmount();
+
+    const previousInventory = useShellSessions.getState();
+    try {
+      useTabs.setState(useTabs.getInitialState(), true);
+      useShellSessions.setState({ sessions: [{ name: sessionName, workspaceId, tabId, incarnation: replacementBirth,
+        status: "active", revision: 1, workspaceRevision: 1, cwd: "" }] });
+      const requests = vi.spyOn(useTabs.getState(), "requestTerminalSession");
+      const open = () => { useTabs.getState().openTab({ kind: "terminals", title: "Terminal" }); };
+      renderHook(() => useNativeChatStartup({
+        entryKey: "cold-entry", loadSettled: true, surfacesRestored: true, modeHydrated: true, catalogSettled: true,
+        durableState: saved, installedApps: [], destinations: [{ path: "__terminal__", open }],
+        navigationChangedRef: { current: false }, restoringRef: { current: false }, openChat: vi.fn(),
+      }));
+      expect(requests.mock.calls).toEqual([[ordinaryName]]);
+      expect(saved.document.apps.map(({ path }) => path)).toEqual([`__terminal__:${ordinaryName}`]);
+    } finally { useShellSessions.setState(previousInventory); }
   });
 
   it("imports exact legacy fields once and hydrates icons from PostgreSQL", async () => {

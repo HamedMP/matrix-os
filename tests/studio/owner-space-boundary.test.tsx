@@ -57,7 +57,7 @@ it("opens the exact registered owner Space and its rows without an Inbox provide
     expect(screen.getByRole("heading", { level: 1, name: space.label })).toBeVisible();
     expect(screen.getByRole("list", { name: `Items in ${space.label}` }).closest(".ph-no-capture")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open Release summary" }));
-    expect(onOpen).toHaveBeenCalledWith(member);
+    expect(onOpen).toHaveBeenCalledWith(member, scopeId);
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
     rerender(<studio.StudioScopePageContext.Provider value={{ spaces: [{ ...space, rows: [] }], status: "ready", onOpen }}><Surface tabId="space-tab" tabRef={ref} active /></studio.StudioScopePageContext.Provider>);
     expect(screen.getByRole("heading", { level: 1, name: space.label })).toBeVisible();
@@ -83,7 +83,7 @@ it("runs only the host's optional row action and preserves exact Open", () => {
     expect(onAction).toHaveBeenCalledWith(member);
     expect(onOpen).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open Release summary" }));
-    expect(onOpen).toHaveBeenCalledWith(member);
+    expect(onOpen).toHaveBeenCalledWith(member, scopeId);
     rerender(<studio.StudioScopePageContext.Provider value={{ spaces: [space], status: "ready", onOpen, canOpenRow: () => false }}>
       <Surface tabId="space-tab" tabRef={ref} active />
     </studio.StudioScopePageContext.Provider>);
