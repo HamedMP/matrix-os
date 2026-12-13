@@ -162,6 +162,41 @@ it("keeps repeat registration and location on explicitly bound Main while the We
   expect(window.location.search).toBe("?runtime=owned-aabbccdd");
 });
 
+it("reads the physical checkout and its branch through the selected Main binding", async () => {
+  const { bindMain, replaceCheckout } = await fixture();
+  const binding = await bindMain();
+  expect(binding?.target).toEqual(mainTarget);
+  if (!binding) throw new Error("Main fixture binding unavailable");
+  const readOptions = { expectedTarget: true };
+
+  async function accept(branch: string) {
+    const folders = await binding!.request("/api/files/list?view=folders&computerId=computer%3Aprimary&path=", readOptions);
+    expect(folders.status).toBe(200);
+    expect(await folders.json()).toMatchObject({ status: "ok", computerId: "computer:primary", path: "", entries: [
+      { name: chosenPath, isDir: true, isGitRepo: true, branch },
+    ] });
+    const opened = await binding!.request("/api/projects/folder-open", { method: "POST", body: { path: chosenPath } });
+    expect(opened.status).toBe(200);
+    const receipt = await opened.json();
+    const catalog = await binding!.request(`/api/projects/${receipt.projectId}/studio-checkout`, readOptions);
+    expect(catalog.status).toBe(200);
+    const { project } = await catalog.json();
+    expect(project.checkouts).toEqual([expect.objectContaining({
+      path: chosenPath, computerId: "computer:primary", projectId: receipt.projectId,
+      checkoutId: expect.stringMatching(/^checkout_/), git: expect.objectContaining({ branch }),
+    })]);
+    return { projectId: receipt.projectId, checkoutId: project.checkouts[0].checkoutId };
+  }
+
+  const first = await accept("release-first");
+  expect(await accept("release-first")).toEqual(first);
+  await replaceCheckout();
+  const next = await accept("release-second");
+  expect(next.projectId).toBe(first.projectId);
+  expect(next.checkoutId).not.toBe(first.checkoutId);
+  expect(window.location.search).toBe("?runtime=owned-aabbccdd");
+});
+
 it("opens the exact Main checkout, reuses its Project window and shows the reselected physical checkout", async () => {
   const { forwarded, replaceCheckout, useWindowManager } = await fixture();
   expect(screen.getByTestId("web-studio")).toBeVisible();
