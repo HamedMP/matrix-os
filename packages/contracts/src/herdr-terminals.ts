@@ -15,7 +15,9 @@ import { z } from "zod/v4";
 export const HERDR_TERMINAL_WORKSPACE_ID = "tws_00000000000000000000006865726472";
 
 /** Herdr’s pinned base-30 terminal counter, without a machine qualifier. */
-export const HerdrSessionIdSchema = z.string().regex(/^t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}$/);
+const HerdrSessionId = "t[1-9][0-9bcdfghjkmnpqrstvwxyz]{0,6}";
+export const HerdrSessionIdSchema = z.string().regex(new RegExp(`^${HerdrSessionId}$`));
+export const HerdrNativeTerminalAddressSchema = z.string().regex(new RegExp(`^(?:[a-z0-9][a-z0-9._-]{0,31}/)?${HerdrSessionId}$`));
 
 export const HerdrAvailabilitySchema = z.enum(["not-installed", "unsupported", "unavailable", "ready"]);
 export type HerdrAvailability = z.infer<typeof HerdrAvailabilitySchema>;
