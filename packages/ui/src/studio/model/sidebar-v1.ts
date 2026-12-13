@@ -7,6 +7,7 @@ export interface StudioSidebarOwnerSpace {
   id: string;
   label: string;
   pinned: boolean;
+  membersStatus?: "pending" | "ready" | "unavailable";
   rows: readonly StudioScopeItemRow[];
 }
 
