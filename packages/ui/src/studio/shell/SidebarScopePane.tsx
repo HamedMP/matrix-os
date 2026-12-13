@@ -1,11 +1,14 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus, Terminal } from "lucide-react";
+import { ArrowUpRight, Bookmark, ChevronDown, Folder, Palette, Plus, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 import {
   studioSidebarV1ScopeKey, type StudioSidebarV1Model, type StudioSidebarV1Scope, type StudioSidebarV1ScopeRow,
 } from "../model/sidebar-v1.js";
 import { IconButton } from "../primitives/IconButton.js";
+import { ComputerMark } from "../primitives/ComputerMark.js";
+import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
+import { ContextMenu, type MenuEntry, type MenuSection } from "./Menu.js";
 import { Status } from "../primitives/Status.js";
 import { statusLabel } from "../primitives/primitive-model.js";
 import type { StudioSidebarV1Tab } from "../model/sidebar-v1-tabs.js";
@@ -25,11 +28,14 @@ type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope
   onOpenTerminalInTab?: SidebarTreeProps["onOpenTerminalInTab"];
   wrapRow?: SidebarTreeProps["wrapRow"];
   rowActions?: (row: StudioSidebarV1ScopeRow) => ReactNode;
+  /** Host items for a row's right-click menu, after the built-in Customize, Open in tab and Pin. */
+  rowMenu?: (row: StudioSidebarV1ScopeRow) => readonly MenuSection[] | null;
 };
 
 const SECTION_LABEL = { pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
-export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions }: ScopePaneProps) {
+export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions, rowMenu }: ScopePaneProps) {
+  const identities = useComputerIdentityState();
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const region = useRef<HTMLDivElement>(null);
@@ -113,6 +119,22 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     );
   };
 
+  /** The right-click menu: Customize (computers), Open in tab, Pin, then the host's items. */
+  const scopeMenu = (row: StudioSidebarV1ScopeRow): MenuSection[] => {
+    const { scope } = row;
+    if (scope.kind === "all") return [];
+    const items: MenuEntry[] = [];
+    if (scope.kind === "computer" && computerIdentityStore.editable(scope.id)) {
+      items.push({ id: "customize", label: "Change icon, colour and name…", icon: Palette, onSelect: () => computerIdentityStore.open(scope.id, row.label) });
+    }
+    if (onOpenScope && !(scope.kind === "space" && /^(workspace|unsorted):/.test(scope.id)) && (canOpenScope?.(scope) ?? true)) {
+      items.push({ id: "open-tab", label: "Open in tab", icon: ArrowUpRight, onSelect: () => onOpenScope(scope) });
+    }
+    if (onPinScope) items.push({ id: "pin", label: row.pinned ? "Unpin" : "Pin", icon: Bookmark, onSelect: () => onPinScope(scope, !row.pinned) });
+    const sections: MenuSection[] = items.length ? [{ id: "scope", items }] : [];
+    return [...sections, ...(rowMenu?.(row) ?? [])];
+  };
+
   const renderRow = (row: StudioSidebarV1ScopeRow, parent: string | null): ReactNode => {
     const scope = row.scope;
     const identity = studioSidebarV1ScopeKey(scope);
@@ -120,8 +142,10 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     const expandable = Boolean(row.children?.length || row.tabs?.length);
     const expanded = expandable && isExpanded(row);
     const Computer = row.computer && STUDIO_COMPUTER_ICONS[row.computer.kind];
-    return (
-      <li key={row.key}>
+    // Hamed 2026-12-13: a computer the owner customized shows its own icon and colour; others keep the kind mark.
+    const custom = scope.kind === "computer" ? computerIdentityStore.stored([scope.id], identities.entries).get(scope.id) : undefined;
+    const menu = scopeMenu(row);
+    const wrap = (
         <div className="st-v1-scope-wrap" data-selected={selected}>
           {expandable ? <button type="button" className="st-v1-disclosure" tabIndex={-1}
             aria-label={`${expanded ? "Collapse" : "Expand"} ${row.label}`} aria-expanded={expanded}
@@ -134,7 +158,8 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             data-dim={row.unavailable ? "true" : undefined} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row.key, expandable, expanded, parent)}
             onClick={() => onSelect(scope)}>
-            {Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
+            {custom ? <ComputerMark identity={custom} />
+              : Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
             <span className="st-v1-scope-name">{row.label}</span>
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
@@ -158,6 +183,10 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             </div>
           ) : null}
         </div>
+    );
+    return (
+      <li key={row.key}>
+        {menu.length ? <ContextMenu label={row.label} sections={menu}>{wrap}</ContextMenu> : wrap}
         {expanded ? <ul>{row.children?.map((child) => renderRow(child, row.key))}{row.tabs?.map((tab) => renderTab(tab, row.key))}</ul> : null}
       </li>
     );

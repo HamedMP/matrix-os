@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
@@ -669,6 +669,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (project) openNativeProject({ projectId: project.projectId, title: project.name });
     else { scopeOpener.open(scope); showActiveTab(); }
   }, [scopeOpener, nativeProjectFor, openNativeProject]);
+  // Right-click a space: Colour and Rename… (Hamed 2026-12-13).
+  const spaceRowMenu = useMemo(() => studioSpaceRowMenu({ controller: spacesAuthorityKey ? spacesController : undefined,
+    openScope, onError: (message) => toast.error(message) }), [spacesAuthorityKey, spacesController, openScope]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
@@ -905,6 +908,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
             onAddProject={openFolderBrowser}
+            scopeRowMenu={spaceRowMenu}
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}

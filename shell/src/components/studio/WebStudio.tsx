@@ -13,7 +13,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -667,6 +667,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
+  // Right-click a space: Colour and Rename… (Hamed 2026-12-13).
+  const spaceRowMenu = useMemo(() => studioSpaceRowMenu({ controller: spaceAuthorityKey ? spacesController : undefined,
+    openScope: (scope) => scopeOpener.open(scope), onError: attentionNotify.error }), [spaceAuthorityKey, spacesController, scopeOpener, attentionNotify.error]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
@@ -882,6 +885,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             spaceActions={spaceActions}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
             onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
+            scopeRowMenu={spaceRowMenu}
           />}
           </div>
         )}

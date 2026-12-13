@@ -16,6 +16,8 @@ import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarInlineCreateSpec, type Sid
 import { EmptyState } from "./EmptyState.js";
 import { GroupBySwitcher, type GroupBySwitcherProps } from "./GroupBySwitcher.js";
 import { SidebarScopePane, type StudioSidebarV1Props } from "./SidebarScopePane.js";
+import type { StudioSidebarV1ScopeRow } from "../model/sidebar-v1.js";
+import type { MenuSection } from "./Menu.js";
 import type { SidebarGroupBy, SidebarThenBy } from "../model/sidebar-config.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
@@ -38,6 +40,8 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   split: number;
   onSplitChange?: (split: number) => void;
   onAddComputer?: () => void;
+  /** Host actions for a scope row's right-click menu (a space's colour); built-in items come first. */
+  scopeRowMenu?: (row: StudioSidebarV1ScopeRow) => readonly MenuSection[] | null;
   onUseThisMac?: () => void;
   onSignIn?: () => void;
   onNew?: () => void;
@@ -264,7 +268,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
     v1, onAddProject, computers, signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
     groupBy: _groupBy, onGroupByChange: _onGroupByChange, groupByOptions: _groupByOptions,
     thenBy: _thenBy, onThenByChange: _onThenByChange, onSignIn, onUseThisMac: _onUseThisMac,
-    search, onSearch, split, onSplitChange, onAddComputer, onNew, onNewChat, notice, inlineCreate, inbox, ...tree
+    search, onSearch, split, onSplitChange, onAddComputer, onNew, onNewChat, notice, inlineCreate, inbox, scopeRowMenu, ...tree
   } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -282,7 +286,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       {inbox ? <InboxRow {...inbox} /> : null}
       <div className="st-v1-panes" ref={container}>
         <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
-          <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject}
+          <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject} rowMenu={scopeRowMenu}
             onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen} wrapRow={tree.wrapRow}
             rowActions={({ scope, label }) => {
               if (scope.kind === "all" || scope.kind === "space") return null;
