@@ -14,14 +14,7 @@ import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { ChatFilePanel } from "./ChatFilePanel";
 import { WebChatFileTree } from "./WebChatFileTree";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { useWebChatInspector, type WebChatInspectorProps } from "./useWebChatInspector";
 import { toGatewayProjectFileResource } from "./web-projects";
 import { NEW } from "./web-chat-inspector-state";
@@ -325,18 +318,6 @@ function InspectorContent({
               >
                 <header className="chat-inspector-terminal-header">
                   <span aria-label="Terminal working directory">{session?.cwd || "~"}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-auto"
-                    disabled={pending}
-                    onClick={() => {
-                      void createTerminal();
-                    }}
-                  >
-                    <Plus size={14} className="size-3.5" aria-hidden />
-                    New terminal
-                  </Button>
                 </header>
                 {session?.attachable ? (
                   <TerminalPane
@@ -356,52 +337,15 @@ function InspectorContent({
               </div>
             );
           })}
+        {/* Hamed 2026-12-13: the Studio end card, inside the panel whose terminal it ends (origin aware). */}
+        {closeTarget ? <PaneEndConfirm key={closeTarget.id} title={closeTarget.label} program={null} description="Its terminal session stops."
+          onKeep={() => setCloseTarget(null)} onEnd={async () => (await stopTerminal()) === true} /> : null}
         {error && !closeTarget ? (
           <p role="alert" className="p-3 text-xs text-destructive">
             The terminal could not be updated. Try again.
           </p>
         ) : null}
       </aside>
-      <Dialog
-        open={Boolean(closeTarget)}
-        onOpenChange={(open) => {
-          if (!open && !pending) setCloseTarget(null);
-        }}
-      >
-        <DialogContent
-          role="alertdialog"
-          aria-label="Stop this terminal?"
-          showCloseButton={false}
-          className="sm:max-w-[400px]"
-          style={{ zIndex: SHELL_Z_INDEX.appDialog }}
-          overlayStyle={{ zIndex: SHELL_Z_INDEX.appDialog }}
-        >
-          <DialogHeader>
-            <DialogTitle>Stop this terminal?</DialogTitle>
-            <DialogDescription>Closing this tab stops its terminal session.</DialogDescription>
-          </DialogHeader>
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              The terminal could not be stopped. Try again.
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="ghost" disabled={pending} onClick={() => setCloseTarget(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={pending}
-              onClick={() => {
-                void stopTerminal();
-              }}
-            >
-              Stop terminal
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

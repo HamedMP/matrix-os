@@ -121,12 +121,12 @@ it("asks before stopping an active terminal and keeps it running when canceled",
   expect(await screen.findByText("Connected terminal")).toBeTruthy();
   expect(terminalProps).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat_one" }));
   fireEvent.click(screen.getByRole("button", { name: "Close Terminal tab" }));
-  expect(screen.getByRole("alertdialog", { name: "Stop this terminal?" }).getAttribute("data-slot")).toBe("dialog-content");
+  expect(screen.getByRole("alertdialog", { name: "End Terminal?" }).closest("aside")).not.toBeNull();
   expect(request.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
   expect(screen.getByText("Connected terminal")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close Terminal tab" }));
-  fireEvent.click(screen.getByRole("button", { name: "Stop terminal" }));
+  fireEvent.click(screen.getByRole("button", { name: "End" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(
     `http://localhost:4000/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`,
     expect.objectContaining({ method: "DELETE" }),

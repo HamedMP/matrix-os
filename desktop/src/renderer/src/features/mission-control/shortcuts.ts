@@ -1,4 +1,5 @@
 import { runStudioShortcut } from "../studio/studio-actions";
+import { closeFocusedInspectorTab } from "../work/inspector-close";
 import { useEffect } from "react";
 import { isMainShortcutAction, type MainShortcutActionId, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { requestChatSearchShortcut } from "@matrix-os/ui";
@@ -118,6 +119,8 @@ export function handleNewTopLevelTabShortcut(
 export function handleCloseTopLevelTabShortcut(
   event: Pick<KeyboardEvent, "preventDefault">,
 ): void {
+  // ⌘W with focus in a chat's side panel closes the panel's tab, not the chat (Hamed 2026-12-13).
+  if (closeFocusedInspectorTab()) { event.preventDefault(); return; }
   handleCloseSelectedAppShortcut(event);
 }
 

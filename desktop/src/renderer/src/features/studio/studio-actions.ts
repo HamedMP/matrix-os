@@ -1,4 +1,5 @@
 import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
+import { closeFocusedInspectorTab } from "../work/inspector-close";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
@@ -257,6 +258,8 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     if (active) activateStudioTab(active);
     return true;
   }
+  // ⌘W with focus in a chat's side panel closes the panel's tab, not the chat (Hamed 2026-12-13).
+  if (id === "tabs.close" && closeFocusedInspectorTab()) return true;
   if (id === "tabs.close" || id === "terminal.end" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, active);

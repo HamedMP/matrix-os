@@ -298,6 +298,23 @@ describe("Work Files and Terminal inspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Files tab" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
+  // Hamed 2026-12-13: ⌘W with focus in the chat's side panel closed the whole chat. It closes the panel's tab.
+  it("closes the side panel's tab on ⌘W while it holds focus, and leaves it alone otherwise", async () => {
+    const { closeFocusedInspectorTab } = await import("@desktop/renderer/src/features/work/inspector-close");
+    const onClose = vi.fn();
+    render(<WorkFilesInspector detail={detail("chat_focus_close")} projects={[]} active onClose={onClose}/>);
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    expect(closeFocusedInspectorTab()).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => screen.getByRole("tab", { name: "Files" }).focus());
+    let handled = false;
+    act(() => { handled = closeFocusedInspectorTab(); });
+    expect(handled).toBe(true);
+    expect(onClose).toHaveBeenCalledOnce();
+    outside.remove();
+  });
   it("keeps a saved terminal tab while a cached summary is being refreshed", async () => {
     useConnection.setState({ userId: "user_test" });
     useCodingAgentWorkspace.setState({ summary: summary([]), summaryRevision: 1 });
@@ -665,9 +682,13 @@ describe("Work Files and Terminal inspector", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close terminal_first tab" }));
 
-    expect(screen.getByText("Stop this terminal?")).toBeTruthy();
+    // Hamed 2026-12-13: the Studio end card, shown inside the chat's side panel it belongs to, not a centred modal.
+    const card = screen.getByRole("alertdialog", { name: "End terminal_first?" });
+    expect(card.closest("[data-work-files-inspector]")).not.toBeNull();
+    expect(card.textContent).toContain("Its terminal session stops.");
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(useConnection.getState().api?.delete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Stop terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "End" }));
 
     await waitFor(() => expect(useConnection.getState().api?.delete).toHaveBeenCalledWith(
       `/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${refKey("terminal_first").split(":")[1]}`,
@@ -683,8 +704,8 @@ describe("Work Files and Terminal inspector", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Add inspector tab" }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal terminal_first" }));
     fireEvent.click(screen.getByRole("button", { name: "Close terminal_first tab" }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop terminal" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
     fireEvent.pointerDown(screen.getByRole("button", { name: "Add inspector tab" }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole("menuitem", { name: "Side chat" }));
     expect(screen.getByRole("tab", { name: "Side chat" })).toBeTruthy();
@@ -702,15 +723,15 @@ describe("Work Files and Terminal inspector", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: "Add inspector tab" }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal terminal_first" }));
     fireEvent.click(screen.getByRole("button", { name: "Close terminal_first tab" }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop terminal" }));
-    await screen.findByText("The terminal could not be closed. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "End" }));
+    await screen.findByText("It could not be ended. Try again.");
     expect(screen.getByRole("tab", { name: "terminal_first", hidden: true })).toBeTruthy();
-    const retry = screen.getByRole("button", { name: "Stop terminal" });
+    const retry = screen.getByRole("button", { name: "End" });
     await waitFor(() => expect(retry.hasAttribute("disabled")).toBe(false));
     fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByRole("tab", { name: "terminal_first" })).toBeNull());
     expect(stop).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("Stop this terminal?")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("asks before stopping a restored terminal while session discovery is pending", () => {
@@ -725,9 +746,9 @@ describe("Work Files and Terminal inspector", () => {
 
     fireEvent.click(screen.getByRole("button", { name: `Close ${refKey("terminal_first")} tab` }));
 
-    expect(screen.getByText("Stop this terminal?")).toBeTruthy();
+    expect(screen.getByRole("alertdialog", { name: `End ${refKey("terminal_first")}?` })).toBeTruthy();
     expect(useConnection.getState().api?.delete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
     expect(screen.getByRole("tab", { name: refKey("terminal_first") })).toBeTruthy();
     expect(useConnection.getState().api?.delete).not.toHaveBeenCalled();
   });
@@ -739,12 +760,15 @@ describe("Work Files and Terminal inspector", () => {
     expect(useConnection.getState().api!.post).not.toHaveBeenCalled();
   });
 
-  it("provides a terminal header and creates another session without closing the existing one", async () => {
+  // Hamed 2026-12-13: New terminal comes from the + tab only; the terminal header just names its folder.
+  it("provides a terminal header and creates another session from the + tab without closing the existing one", async () => {
     render(<WorkFilesInspector detail={detail("chat_header", "live")} projects={[]} initialTerminal={{ chatId: "chat_header", session: { ...terminal("live"), id: refKey("live") } }} />);
     fireEvent.click(await screen.findByRole("tab", { name: "live" }));
     expect(screen.getByLabelText("Terminal working directory").textContent).toBe("~");
     expect(terminalViewMock.props.at(-1)).toMatchObject({ controlsHost: null });
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Add inspector tab" }), { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByRole("menuitem", { name: "New terminal" }));
     await waitFor(() => expect(useConnection.getState().api!.post).toHaveBeenCalled());
     expect(screen.queryByRole("dialog", { name: "Stop this terminal?" })).toBeNull();
   });

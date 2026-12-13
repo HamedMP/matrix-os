@@ -272,7 +272,7 @@ export function useWebChatInspector({
   };
   const stopTerminal = () => {
     const target = closeTarget;
-    if (!target || lock.current) return;
+    if (!target || lock.current) return Promise.resolve(false);
     lock.current = true;
     setPending(true);
     setError(false);
@@ -284,12 +284,14 @@ export function useWebChatInspector({
         setSessions((current) => current.filter((item) => `terminal:${item.ref}` !== target.id));
         removeTab(target.id);
         setCloseTarget(null);
+        return true;
       })
       .catch((cause: unknown) => {
         if (!lifetime.current!.signal.aborted) {
           console.warn("[chat-inspector] Terminal stop failed:", cause instanceof Error ? cause.name : "UnknownError");
           setError(true);
         }
+        return false;
       })
       .finally(() => {
         lock.current = false;

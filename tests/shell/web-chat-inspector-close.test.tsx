@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WebChatInspectorProps } from "../../shell/src/components/chat/useWebChatInspector";
 import { WebChatInspector } from "../../shell/src/components/chat/WebChatInspector";
 
-vi.mock("../../shell/src/components/terminal/TerminalPane", () => ({ TerminalPane: () => <div>Connected terminal</div> }));
+const terminalProps = vi.hoisted(() => vi.fn());
+vi.mock("../../shell/src/components/terminal/TerminalPane", () => ({ TerminalPane: (props: unknown) => { terminalProps(props); return <div>Connected terminal</div>; } }));
 vi.mock("../../shell/src/hooks/useTheme", () => ({ useTheme: () => ({}) }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
@@ -44,4 +45,36 @@ it("hides the inspector when the New tab picker is its last tab", () => {
   expect(onClose).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Close New tab tab" }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+// Hamed 2026-12-13: the Studio end card, inside the side panel whose terminal it ends.
+it("asks before stopping an active terminal and keeps it running when canceled", async () => {
+  const workspaceId = `tws_${"a".repeat(32)}`;
+  const tabId = `tt_${"b".repeat(32)}`;
+  const request = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") return new Response("{}", { status: 200 });
+    if (_url.endsWith("/api/terminal/workspaces")) return Response.json({ workspaces: [{ id: workspaceId, tabs: [{ id: tabId }] }] });
+    return new Response(JSON.stringify({ entries: [] }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", request);
+  render(<WebChatInspector chatId="chat_one" gatewayUrl="http://localhost:4000" layoutKey={null} rootWidth={1200} railWidth={260}
+    filePath={null} onFilePathChange={vi.fn()} terminalSessionIds={[`${workspaceId}:${tabId}`]}
+    sideChatClient={{ getSideChat: vi.fn(), createSideChat: vi.fn(), askSideChat: vi.fn() }} onSendToMain={vi.fn()} onClose={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+  expect(await screen.findByText("Connected terminal")).toBeTruthy();
+  expect(terminalProps).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat_one" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close Terminal tab" }));
+  expect(screen.getByRole("alertdialog", { name: "End Terminal?" }).closest("aside")).not.toBeNull();
+  expect(request.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByText("Connected terminal")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close Terminal tab" }));
+  fireEvent.click(screen.getByRole("button", { name: "End" }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(
+    `http://localhost:4000/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`,
+    expect.objectContaining({ method: "DELETE" }),
+  ));
+  await waitFor(() => expect(screen.getByRole("tabpanel", { name: "Files" })).toBeTruthy());
+  expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+  expect(screen.queryByText("Connected terminal")).toBeNull();
 });

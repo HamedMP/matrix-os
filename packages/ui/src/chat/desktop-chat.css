@@ -132,3 +132,7 @@
 .chat-inspector-root-search input { padding: 6px 10px!important; font-family: inherit!important; background: var(--chat-bg)!important; color: var(--chat-fg)!important; border-color: var(--chat-input)!important; }
 .chat-message-file-link:hover { background: var(--chat-fill)!important; }
 @media (hover: none) { .chat-inspector-root-heading .desktop-chat-icon { opacity: 1; } }
+
+/* Hamed 2026-12-13: show which side holds focus, like Herdr's focused pane, so ⌘W closes what you expect. */
+[data-work-files-inspector]:focus-within { box-shadow: inset 2px 0 0 var(--studio-focus-color, var(--accent)); }
+.chat-inspector [data-work-files-inspector]:focus-within, aside[aria-label="Chat inspector"]:focus-within { box-shadow: inset 2px 0 0 var(--studio-focus-color, var(--accent)); }

@@ -20,7 +20,8 @@ import SidebarBrowser from "../browser/SidebarBrowser";
 import { resolveWorkFilesScope, type WorkFilesScope } from "./work-files-scope";
 import { projectWorkTerminalSessions } from "./work-terminal-scope";
 import { parseTerminalRefKey, runtimeTerminalTabs } from "../../lib/terminal-workspaces";
-import { Dialog } from "../../design/primitives";
+import { PaneEndConfirm } from "@matrix-os/ui/studio";
+import { INSPECTOR_CLOSE_SELECTED } from "./inspector-close";
 import { chatInspectorLayoutKey, useChatInspectorLayout } from "../../stores/files-navigation";
 import { Button, SideChatPanel, ChatInspectorTabs, ChatInspectorNewTab, type InspectorTool, InspectorToolIcon } from "@matrix-os/ui";
 import { useScopedCanonicalChatClient } from "../chat/CanonicalChatClientContext";
@@ -197,7 +198,6 @@ function WorkInspectorContent({
   );
   const [closedSessionIds, setClosedSessionIds] = useState<string[]>([]);
   const [terminalCreateStatus, setTerminalCreateStatus] = useState<"idle" | "creating" | "error">("idle");
-  const [terminalCloseError, setTerminalCloseError] = useState(false);
   const [terminalCloseTarget, setTerminalCloseTarget] = useState<string | null>(null);
   const [closingSessionIds, setClosingSessionIds] = useState<string[]>([]);
   const sessionCandidates = [
@@ -365,14 +365,14 @@ function WorkInspectorContent({
     if (last) onClose?.();
   };
 
-  const stopTerminalTab = async (id: string) => {
+  /** True once the tab is gone (stopped, or nothing left to stop); false when the stop failed or can't run now. */
+  const stopTerminalTab = async (id: string): Promise<boolean> => {
     const tab = tabs.find((candidate) => candidate.id === id);
-    if (!tab || tab.kind !== "terminal") return;
+    if (!tab || tab.kind !== "terminal") return false;
     const session = sessions.find((candidate) => candidate.id === tab.sessionId);
-    if (!session) { removeTab(id); return; }
-    if (hasFreshSummary && !session.attachable) { removeTab(id); setTerminalCloseTarget(null); return; }
-    if (!api || closingSessionIds.includes(tab.sessionId)) return;
-    setTerminalCloseError(false);
+    if (!session) { removeTab(id); setTerminalCloseTarget(null); return true; }
+    if (hasFreshSummary && !session.attachable) { removeTab(id); setTerminalCloseTarget(null); return true; }
+    if (!api || closingSessionIds.includes(tab.sessionId)) return false;
     setClosingSessionIds((current) => [...current, tab.sessionId]);
     try {
       const terminalRef = parseTerminalRefKey(session.id);
@@ -385,9 +385,10 @@ function WorkInspectorContent({
       void refreshSummary().catch((error: unknown) => {
         console.warn("[work] terminal refresh after close failed:", error instanceof Error ? error.name : "UnknownError");
       });
+      return true;
     } catch (error: unknown) {
       console.warn("[work] terminal close failed:", error instanceof Error ? error.name : "UnknownError");
-      setTerminalCloseError(true);
+      return false;
     } finally {
       setClosingSessionIds((current) => current.filter((sessionId) => sessionId !== tab.sessionId));
     }
@@ -401,6 +402,18 @@ function WorkInspectorContent({
     setTerminalCloseTarget(id);
   };
 
+  const closeTargetTab = tabs.find((tab) => tab.id === terminalCloseTarget && tab.kind === "terminal");
+  // ⌘W with focus in this panel closes its selected tab (inspector-close.ts), not the chat.
+  const closeSelectedOnRequest = useEffectEvent((event: Event) => {
+    if (!asideRef.current?.contains(document.activeElement)) return;
+    event.preventDefault();
+    closeTab(selected.id);
+  });
+  useEffect(() => {
+    const listener = (event: Event) => closeSelectedOnRequest(event);
+    window.addEventListener(INSPECTOR_CLOSE_SELECTED, listener);
+    return () => window.removeEventListener(INSPECTOR_CLOSE_SELECTED, listener);
+  }, []);
   const splitRef = useRef<HTMLDivElement>(null);
   const [fileTreeHeight, setFileTreeHeight] = useState(() => useInspectorFileViews.getState().views.find((entry) => entry.key === viewKey)?.view.treeHeight ?? 300);
   useEffect(() => { useInspectorFileViews.getState().update(viewKey, { treeHeight: fileTreeHeight }); }, [viewKey, fileTreeHeight]);
@@ -505,9 +518,13 @@ function WorkInspectorContent({
         ref={asideRef}
         aria-label="Chat inspector"
         data-work-files-inspector=""
-        className={`flex min-h-0 flex-col overflow-hidden border-l ${className}`}
+        className={`relative flex min-h-0 flex-col overflow-hidden border-l ${className}`}
         style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
       >
+        {/* Hamed 2026-12-13: the Studio end card, inside the panel whose terminal it ends (origin aware). */}
+        {closeTargetTab ? <PaneEndConfirm key={closeTargetTab.id} title={closeTargetTab.label} program={null}
+          description="Its terminal session stops."
+          onKeep={() => setTerminalCloseTarget(null)} onEnd={() => stopTerminalTab(closeTargetTab.id)} /> : null}
         <ChatInspectorTabs tabs={tabs.map(tab => ({ ...tab, closing: tab.kind === "terminal" && closingSessionIds.includes(tab.sessionId) }))}
           selectedId={selected.id} onSelect={setSelectedId} onClose={closeTab} onAdd={openPicker}
           addControl={          <DropdownMenu.Root open={menuOpen} onOpenChange={next => {
@@ -572,11 +589,6 @@ function WorkInspectorContent({
         {terminalCreateStatus === "error" ? (
           <p role="alert" className="shrink-0 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
             The terminal could not be created. Try again.
-          </p>
-        ) : null}
-        {terminalCloseError ? (
-          <p role="alert" className="shrink-0 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
-            The terminal could not be closed. Try again.
           </p>
         ) : null}
         <div
@@ -657,8 +669,6 @@ function WorkInspectorContent({
                   <TerminalTab
                     sessionId={tab.sessionId}
                     sessions={sessions}
-                    onNewTerminal={() => { void createTerminal(); }}
-                    creating={terminalCreateStatus === "creating"}
                     chatId={resolvedChatId ?? ""}
                     active={active && selected.id === tab.id}
                   />
@@ -668,26 +678,16 @@ function WorkInspectorContent({
           </div>
         </div>
       </aside>
-      <Dialog open={terminalCloseTarget !== null} onClose={() => setTerminalCloseTarget(null)} width={400} title="Stop this terminal?">
-        <div className="desktop-chat-design space-y-4 p-4 text-sm" style={{ color: "var(--text-primary)" }}>
-          <p>Closing this tab stops its terminal session.</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setTerminalCloseTarget(null)}>Cancel</Button>
-            <Button variant="destructive" size="sm"
-              onClick={() => { if (terminalCloseTarget) void stopTerminalTab(terminalCloseTarget); }}>Stop terminal</Button>
-          </div>
-        </div>
-      </Dialog>
     </Tooltip.Provider>
   );
 }
 
-function TerminalTab({ sessionId, sessions, chatId, active, onNewTerminal, creating }: { sessionId: string; sessions: readonly TerminalSessionSummary[]; chatId: string; active: boolean; onNewTerminal(): void; creating: boolean }) {
+function TerminalTab({ sessionId, sessions, chatId, active }: { sessionId: string; sessions: readonly TerminalSessionSummary[]; chatId: string; active: boolean }) {
   const summary = useCodingAgentWorkspace(state => state.summary);
   const directory = summary ? runtimeTerminalTabs(summary).find(tab => tab.refKey === sessionId)?.cwd : undefined;
   const session = sessions.find((candidate) => candidate.id === sessionId && candidate.attachable);
   if (!session) return <p className="p-4 text-sm" style={{ color: "var(--text-tertiary)" }}>This terminal is unavailable.</p>;
-  return <><header className="desktop-chat-design chat-inspector-terminal-header"><span aria-label="Terminal working directory" title={directory || "Home directory"}>{directory || "~"}</span><Button variant="ghost" size="sm" onClick={onNewTerminal} disabled={creating}><Plus size={14} aria-hidden/>New terminal</Button></header>
+  return <><header className="desktop-chat-design chat-inspector-terminal-header"><span aria-label="Terminal working directory" title={directory || "Home directory"}>{directory || "~"}</span></header>
     <TerminalView sessionName={session.id} chatId={chatId} active={active} controlsHost={null} /></>;
 }
 
