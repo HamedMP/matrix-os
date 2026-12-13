@@ -156,7 +156,8 @@ function BrowserSession({ host, request, close }: {
             </button>
           </li>;
         })}
-      </ul> : <p role="status">No computers are available to browse.</p>}
+      </ul> : <p role="status">{host.inventoryStatus === "loading" ? "Checking which computers are available…"
+        : host.inventoryStatus === "unavailable" ? "Couldn’t load computers." : "No computers are available to browse."}</p>}
     </div>
     <div className="st-folder-browser-footer">
       <Button type="button" tone="studio" variant="outline" size="sm" onClick={() => close()}>Cancel</Button>
