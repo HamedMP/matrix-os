@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
-import { FolderOpen } from "lucide-react";
+import { useCallback, useMemo } from "react";
 import { StudioProjectIdSchema } from "@matrix-os/contracts/studio";
 import {
-  registerStudioCommand, studioProjectPageRef, useStudioFolderBrowser,
+  studioProjectPageRef,
   type StudioFolderBrowserHost, type StudioProjectPageHost,
 } from "@matrix-os/ui/studio";
 import { useTabs } from "../../stores/tabs";
-import { useUi } from "../../stores/ui";
 import { activateStudioTab } from "./studio-actions";
 import { rememberDesktopProjectCheckout, useDesktopProjectOccurrences } from "./desktop-project-occurrences";
 import { useDesktopLocalProjectBrowser } from "./use-desktop-local-project-browser";
 
-export function useDesktopLocalProjectIngress(label: string, available: boolean, selection: string) {
-  const controller = useStudioFolderBrowser();
+export function useDesktopLocalProjectIngress(label: string) {
   const receipts = useDesktopProjectOccurrences();
   const accept = useCallback<Parameters<typeof useDesktopLocalProjectBrowser>[0]>(({ title, checkout, authorityKey, authorityCurrent }) => {
     if (!authorityCurrent()) return null;
@@ -50,20 +47,6 @@ export function useDesktopLocalProjectIngress(label: string, available: boolean,
     };
   }, []);
   const { bound, projects, catalog } = useDesktopLocalProjectBrowser(accept);
-  const { open, close } = controller;
-  const isOpen = controller.request !== null;
-  const openFolder = useCallback(() => open({ computerId: "local" }), [open]);
-  useLayoutEffect(() => { close(false); }, [close, selection]);
-  useLayoutEffect(() => {
-    if (!isOpen) return;
-    useUi.getState().acquireRendererOverlay();
-    return () => useUi.getState().releaseRendererOverlay();
-  }, [isOpen]);
-  useEffect(() => {
-    if (available) return registerStudioCommand({ id: "studio.open-folder", title: "Open folder…", group: "Projects",
-      icon: FolderOpen, keywords: ["folder", "project"], run: openFolder });
-  }, [available, openFolder]);
-
   const browserHost = useMemo<StudioFolderBrowserHost>(() => ({
     computers: bound ? [{ computerId: "local", name: label, availability: "ready" }] : [],
     bindingFor: (id) => id === "local" && bound?.current() ? bound.browser : null,
@@ -88,6 +71,5 @@ export function useDesktopLocalProjectIngress(label: string, available: boolean,
     if (ref) activateStudioTab(useTabs.getState().openTab({ kind: "studio", title: "Project", studioRef: ref }));
   };
 
-  return { controller, browserHost, projectHost, isOpen, projects, openKnownProject,
-    openFolder: available ? openFolder : undefined, titleForTab: (id: string) => receiptFor(id)?.title };
+  return { browserHost, projectHost, projects, openKnownProject, titleForTab: (id: string) => receiptFor(id)?.title };
 }
