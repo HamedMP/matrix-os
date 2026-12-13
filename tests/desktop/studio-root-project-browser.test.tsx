@@ -45,7 +45,7 @@ const computerId = `computer:${target.runtimeSlot}`;
 const requestSession = desktopRequestSessionKey({ runtimeSlot: target.runtimeSlot, authGeneration });
 const expectedTarget = encodeChatExpectedTargetHeader(target);
 
-it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "held hosted menu", "classic title", "view round trip", "retired while away", "closed while away"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
+it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "held hosted menu", "held Local menu", "held Local switch", "classic title", "view round trip", "retired while away", "closed while away"] as const)("opens a verified hosted Project through Studio with %s", async (scenario) => {
   const previous = useConnection.getState();
   const previousStudio = useStudioShell.getState();
   const previousNativeMode = useNativeDesktopMode.getState();
@@ -57,6 +57,9 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const pendingCatalog = Promise.withResolvers<void>();
   const pendingHostProof = Promise.withResolvers<void>();
+  const pendingLocalProof = Promise.withResolvers<void>();
+  const holdLocal = scenario === "held Local menu" || scenario === "held Local switch";
+  const useLocalPort = scenario === "held hosted menu" || holdLocal;
   const localLists = vi.fn();
   try {
     const path = "verified-repo";
@@ -116,8 +119,11 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
     HTMLDialogElement.prototype.close ??= function () { this.open = false; };
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.mocked(invoke).mockImplementation(async (channel, body) => {
-      if (scenario === "held hosted menu") {
-        if (channel === "studio:device-id") return { deviceId: "fixture-local-installation" } as never;
+      if (useLocalPort) {
+        if (channel === "studio:device-id") {
+          if (holdLocal) await pendingLocalProof.promise;
+          return { deviceId: "fixture-local-installation" } as never;
+        }
         if (channel === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
         if (channel === "studio:list-folders") {
           localLists(body);
@@ -146,6 +152,10 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
       const palette = within(await screen.findByRole("dialog", { name: /command palette/i }));
       fireEvent.change(palette.getByRole("combobox"), { target: { value: "Open folder" } });
       fireEvent.click(await palette.findByRole("option", { name: /Open folder/ }));
+    } else if (holdLocal) {
+      const trigger = await screen.findByRole("button", { name: /New in This (computer|Mac)/ });
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder…" }));
     } else if (scenario === "New menu" || scenario === "held hosted menu") {
       if (scenario === "held hosted menu") {
         await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-list", {}));
@@ -166,8 +176,34 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
       fireEvent.click(await browser.findByRole("button", { name: "Browse Main computer" }));
       expect(localLists).not.toHaveBeenCalled();
     }
+    const hostedFolderCalls = () => operations.filter(({ url }) =>
+      url.pathname === "/api/projects/folder-open" || url.searchParams.get("view") === "folders");
+    if (holdLocal) {
+      const hostedComputer = await browser.findByRole("button", { name: /Main computer/ });
+      expect(hostedComputer).toBeEnabled();
+      expect(browser.getByRole("button", { name: "Browse folders" })).toBeDisabled();
+      expect(hostedFolderCalls()).toHaveLength(0);
+      if (scenario === "held Local menu") {
+        await act(async () => pendingLocalProof.resolve());
+        fireEvent.click(await browser.findByRole("button", { name: /^Browse This (computer|Mac)$/ }));
+        await waitFor(() => expect(localLists).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }));
+        expect(await browser.findByText("No folders here.")).toBeVisible();
+        expect(hostedFolderCalls()).toHaveLength(0);
+        return;
+      }
+      fireEvent.click(hostedComputer);
+      expect(hostedFolderCalls()).toHaveLength(0);
+      expect(localLists).not.toHaveBeenCalled();
+      fireEvent.click(browser.getByRole("button", { name: "Browse Main computer" }));
+    }
     fireEvent.click(await browser.findByRole("option", { name: path, exact: true }));
     fireEvent.click(browser.getByRole("button", { name: "Open as project" }));
+    if (useLocalPort) {
+      await waitFor(() => expect(hostedFolderCalls().map(({ url }) => url.pathname)).toEqual([
+        "/api/files/list", "/api/projects/folder-open",
+      ]));
+      expect(localLists).not.toHaveBeenCalled();
+    }
     await waitFor(() => expect(catalogReads).toBeGreaterThan(0));
     if (scenario === "same-slot replacement") {
       machineId = "replacement-machine";
@@ -232,6 +268,7 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
   } finally {
     pendingCatalog.resolve();
     pendingHostProof.resolve();
+    pendingLocalProof.resolve();
     cleanup();
     queryClient.clear();
     useUi.getState().setPaletteOpen(false);
