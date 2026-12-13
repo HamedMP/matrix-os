@@ -100,7 +100,8 @@ export async function openWebHostedProject(binding: ComputerBinding, path: strin
   if (!receipt || receipt.path !== path) throw new StudioProjectCheckoutError("wrong_target");
   const location = await binding.request(`/api/projects/${receipt.projectSlug}/files-location?${new URLSearchParams({ projectId: receipt.projectId })}`,
     { expectedTarget: true, signal: lifetime });
-  if (!location.ok || FolderLocation.safeParse(await boundedJson(location, lifetime)).data?.path !== path) throw new StudioProjectCheckoutError("wrong_target");
+  if (!location.ok) return { status: "error" as const, code: folderError(location.status) };
+  if (FolderLocation.safeParse(await boundedJson(location, lifetime)).data?.path !== path) throw new StudioProjectCheckoutError("wrong_target");
   const project = await readWebHostedProject(binding, receipt.projectId, lifetime, path);
   lifetime.throwIfAborted();
   return { status: "ok" as const, project };
