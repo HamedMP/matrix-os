@@ -52,6 +52,7 @@
     "./brain": "./src/brain/index.ts"
   },
   "imports": {
+    "#files-root-policy": "./src/files-root-policy.ts",
     "#computer-binding-target": "./src/computer-binding-target.ts",
     "#notifications": "./src/notifications.ts",
     "#messaging-origin": "./src/messaging-origin.ts",
