@@ -1,11 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import { markAuthContextReady, markDelegatedRunPrincipal, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
@@ -17,6 +20,7 @@ async function fixture(database = true) {
   onTestFinished(async () => { await rm(homePath, { recursive: true, force: true }); });
   const db = database ? new Kysely({ dialect: (await createTestPGlite()).dialect }) : null;
   if (db) onTestFinished(() => db.destroy());
+  vi.stubEnv("MATRIX_USER_ID", owner);
   vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
   vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
   onTestFinished(() => vi.unstubAllEnvs());
@@ -27,6 +31,7 @@ async function fixture(database = true) {
     if (c.req.header("x-test-delegated")) markDelegatedRunPrincipal(c);
     return next();
   }).route("/", routes);
+  registerFileRoutes(app, { homePath });
 
   function headers(expected: typeof target | null, flags?: Record<string, string>) {
     return { ...flags, ...(expected ? { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(expected) } : {}) };
@@ -41,6 +46,12 @@ async function fixture(database = true) {
       app.request(`/api/projects/${slug}/files-location${id ? `?projectId=${encodeURIComponent(id)}` : ""}`, {
         headers: headers(expected, flags),
       }),
+    listFolders: (query: Record<string, string> = {}, expected: typeof target | null = target, flags?: Record<string, string>) =>
+      app.request(`/api/files/list?${new URLSearchParams({ view: "folders", computerId: "computer:laptop", ...query })}`, {
+        headers: headers(expected, flags),
+      }),
+    checkout: (id: string, expected: typeof target | null = target, flags?: Record<string, string>) =>
+      app.request(`/api/projects/${id}/studio-checkout`, { headers: headers(expected, flags) }),
     async projects() {
       const response = await app.request("/api/workspace/projects");
       expect(response.status).toBe(200);
@@ -114,5 +125,131 @@ describe("main hosted explicit Project open", () => {
     expect(await projects()).toMatchObject([{ id: project.id, localPath: join(homePath, "work") }]);
     expect(await (await location(project.slug, null, null)).json()).toEqual({ path: "work" });
     expect((await open("work")).status).toBe(503);
+  });
+});
+
+function initializeGit(path: string, branch: string) {
+  execFileSync("git", ["init", "-qb", branch], { cwd: path, timeout: 5_000 });
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial", "--allow-empty"], {
+    cwd: path, timeout: 5_000,
+  });
+}
+
+describe("main hosted folder picker reads", () => {
+  it("lists only verified directories and proves Git branches without registering a Project", async () => {
+    const { app, homePath, listFolders, projects } = await fixture();
+    for (const name of ["repo", "plain", ".notes", ".ssh", "system"]) await mkdir(join(homePath, name));
+    const repo = join(homePath, "repo");
+    initializeGit(repo, "qa-topic");
+    execFileSync("git", ["worktree", "add", "-qb", "release/next", join(homePath, "linked")], { cwd: repo, timeout: 5_000 });
+    await writeFile(join(homePath, "document.txt"), "file content");
+    await symlink(repo, join(homePath, "alias"), "dir");
+
+    const response = await listFolders({ includeHidden: "true" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "ok", computerId: "computer:laptop", path: "", truncated: false, entries: [
+      { name: ".notes", isDir: true, isGitRepo: false },
+      { name: "linked", isDir: true, isGitRepo: true, branch: "release/next" },
+      { name: "plain", isDir: true, isGitRepo: false },
+      { name: "repo", isDir: true, isGitRepo: true, branch: "qa-topic" },
+    ] });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await projects()).toHaveLength(0);
+    const legacy = await app.request("/api/files/list?path=");
+    expect(legacy.status).toBe(200);
+    expect(await legacy.json()).not.toHaveProperty("computerId");
+  });
+
+  it("refuses the wrong computer and scopes bounded cursors to their directory and filter", async () => {
+    const { homePath, listFolders } = await fixture(false);
+    const parent = join(homePath, "browse");
+    await mkdir(parent);
+    for (let index = 0; index < 501; index += 1) await mkdir(join(parent, `folder-${String(index).padStart(3, "0")}`));
+
+    expect((await listFolders({ computerId: "computer:primary" })).status).toBe(409);
+    expect((await listFolders({}, { ...target, machineId: "replacement" })).status).toBe(409);
+    expect((await listFolders({}, { ...target, runtimeSlot: "primary" })).status).toBe(409);
+    expect((await listFolders({}, target, { "x-test-other-owner": "yes" })).status).toBe(403);
+    expect((await listFolders({}, target, { "x-test-delegated": "yes" })).status).toBe(403);
+    expect((await listFolders({}, null)).status).toBe(400);
+
+    const query = { path: "browse" };
+    const first = await (await listFolders(query)).json();
+    expect(first.entries).toHaveLength(500);
+    expect(first).toMatchObject({ status: "ok", truncated: true, nextCursor: expect.any(String) });
+    const cursor = { cursor: first.nextCursor };
+    for (const changed of [{ ...cursor, path: "" }, { ...query, ...cursor, includeHidden: "true" }]) {
+      expect(await (await listFolders(changed)).json()).toEqual({ status: "error", code: "invalid_cursor" });
+    }
+    expect(await (await listFolders({ ...query, ...cursor })).json()).toMatchObject({
+      status: "ok", truncated: false, entries: [{ name: "folder-500", isDir: true, isGitRepo: false }],
+    });
+  });
+
+  it("opens and reads one checkout on its registered runtime, with a new identity for a replacement at that path", async () => {
+    const { homePath, open, location, checkout } = await fixture();
+    const path = "work/sample";
+    const folder = join(homePath, path);
+    await mkdir(folder, { recursive: true });
+    initializeGit(folder, "qa-topic");
+    const { projectId, projectSlug } = await (await open(path)).json();
+    expect(await (await location(projectSlug, projectId)).json()).toEqual({ path });
+
+    const ready = await checkout(projectId);
+    expect(ready.status).toBe(200);
+    expect(ready.headers.get("cache-control")).toBe("no-store");
+    const { project } = await ready.json();
+    const { checkoutId } = project.checkouts[0];
+    const ref = { projectId, computerId: "computer:laptop", checkoutId };
+    expect(project).toMatchObject({
+      projectId, homeComputerId: null, homeState: "unset",
+      checkouts: [{ ...ref, path, runtimeProjectId: projectId, git: { branch: "qa-topic", status: "unavailable", ahead: null, behind: null } }],
+      targets: [{ computerId: "computer:laptop", state: { status: "ready", checkouts: [ref] } }],
+    });
+    expect(project.targets[0].state).not.toHaveProperty("cloneDestination");
+    expect((await checkout(projectId, null)).status).toBe(400);
+    expect((await checkout(projectId, { ...target, machineId: "replacement" })).status).toBe(409);
+    expect((await checkout(projectId, target, { "x-test-other-owner": "yes" })).status).toBe(403);
+    expect((await checkout(projectId, target, { "x-test-delegated": "yes" })).status).toBe(403);
+    expect((await checkout("proj_unknown")).status).toBe(404);
+    expect((await (await checkout(projectId)).json()).project.checkouts[0].checkoutId).toBe(checkoutId);
+
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", "primary");
+    expect((await checkout(projectId, { ...target, runtimeSlot: "primary" })).status).toBe(404);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
+    await rename(folder, join(homePath, "work", "previous"));
+    await mkdir(folder);
+    initializeGit(folder, "replacement");
+    expect(await (await open(path)).json()).toMatchObject({ projectId, projectSlug });
+    const replacement = (await (await checkout(projectId)).json()).project.checkouts[0];
+    expect(replacement.checkoutId).not.toBe(checkoutId);
+    expect(replacement.git.branch).toBe("replacement");
+  });
+
+  it("discards checkout metadata when the named directory changes during the final HEAD read", async () => {
+    const { homePath, open, checkout } = await fixture();
+    const folder = join(homePath, "sample");
+    await mkdir(folder);
+    initializeGit(folder, "qa-topic");
+    const { projectId } = await (await open("sample")).json();
+    expect((await checkout(projectId)).status).toBe(200);
+
+    const readFile = PinnedDirectory.prototype.readFile;
+    let heads = 0;
+    const spy = vi.spyOn(PinnedDirectory.prototype, "readFile").mockImplementation(async function (
+      this: PinnedDirectory, ...args: Parameters<PinnedDirectory["readFile"]>
+    ) {
+      const bytes = await readFile.call(this, ...args);
+      if (args[0] === "HEAD" && ++heads === 2) {
+        await rename(folder, join(homePath, "retired"));
+        await mkdir(folder);
+      }
+      return bytes;
+    });
+    onTestFinished(() => spy.mockRestore());
+    const response = await checkout(projectId);
+    expect(heads).toBe(2);
+    expect(response.status).toBe(409);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });
