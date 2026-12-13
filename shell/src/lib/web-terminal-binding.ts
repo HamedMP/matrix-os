@@ -1,5 +1,5 @@
 import { useContext } from "react";
-import { ComputerBindingContext, useComputerBinding, type ComputerBinding, type ComputerRequestInit } from "@matrix-os/ui/computers";
+import { ComputerBindingContext, useComputerBinding, type ComputerBinding, type ComputerBindingState, type ComputerRequestInit } from "@matrix-os/ui/computers";
 import { getGatewayUrl } from "./gateway";
 
 export interface HostedWebTerminalBinding extends ComputerBinding {
@@ -12,8 +12,7 @@ export interface HostedWebTerminalBinding extends ComputerBinding {
   requestWhen(path: string, init: ComputerRequestInit, canDispatch: () => boolean): Promise<Response | null>;
 }
 
-export function useWebTerminalBinding(): HostedWebTerminalBinding | null {
-  const state = useComputerBinding();
+export function getWebDocumentBinding(state: ComputerBindingState): HostedWebTerminalBinding | null {
   if (state.status !== "bound") return null;
   const binding = state.binding;
   const documentGatewayUrl = getGatewayUrl();
@@ -23,6 +22,10 @@ export function useWebTerminalBinding(): HostedWebTerminalBinding | null {
     || !("requestWhen" in binding) || typeof binding.requestWhen !== "function"
     || (documentGatewayUrl.includes("/~runtime/") && documentGatewayUrl !== binding.gatewayUrl)) return null;
   return binding as HostedWebTerminalBinding;
+}
+
+export function useWebTerminalBinding(): HostedWebTerminalBinding | null {
+  return getWebDocumentBinding(useComputerBinding());
 }
 
 export function useWebTerminalBindingRequired(): boolean {
