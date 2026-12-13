@@ -780,7 +780,7 @@ export class TerminalWorkspaceStore {
   }
 }
 
-async function writeTextAtomic(path: string, content: string): Promise<void> {
+export async function writeTextAtomic(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporaryPath = `${path}.${randomBytes(8).toString("hex")}.tmp`;
   const handle = await open(temporaryPath, "wx", 0o600);

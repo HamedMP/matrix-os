@@ -88,8 +88,9 @@ export interface HcConnection {
    * `history` is how many scrollback lines the core replays first (default 2,000).
    * `observe` attaches watch-only: the core never takes this viewer's typing or
    * size, so it cannot resize the program (herdr-core `terminal.attach` param).
+   * A birth-aware consumer can check the raw reply before registering its stream.
    */
-  attach(params: { terminal: string; cols: number; rows: number; history?: number; observe?: boolean }, handlers: HcStreamHandlers): Promise<HcStream>;
+  attach(params: { terminal: string; cols: number; rows: number; history?: number; observe?: boolean }, handlers: HcStreamHandlers, verifyTerminal?: (reply: unknown) => void): Promise<HcStream>;
   onDisconnect(listener: () => void): void;
   close(): void;
 }
@@ -161,7 +162,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
     const connection: HcConnection = {
       get version() { return version; },
       call: (method, params, callTimeout) => call(method, params, callTimeout),
-      async attach(params, handlers) {
+      async attach(params, handlers, verifyTerminal) {
         if (streams.size >= MAX_STREAMS) throw new Error("too many local terminal streams");
         // The channel's first frames (the history replay) can share a socket
         // read with the reply, so the stream is registered as the reply is
@@ -170,6 +171,7 @@ export function connectHc(options: { open(): HcSocket; timeoutMs?: number } & Hc
           const attached = AttachedSchema.parse(reply);
           // A channel that is still open here was reused: trust neither stream.
           if (streams.has(attached.channel)) throw new HcProtocolError();
+          verifyTerminal?.(reply);
           streams.set(attached.channel, handlers);
         });
         const { channel } = AttachedSchema.parse(result);

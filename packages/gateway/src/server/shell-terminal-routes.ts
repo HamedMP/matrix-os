@@ -173,6 +173,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   });
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
+    hostedHerdr: terminalAgentServices.hostedHerdr,
     managedLaunch: options.managedLaunch,
     homePath,
     getPrincipal: (c) => requireRequestPrincipal(c),

@@ -32,7 +32,7 @@ export function restrictHcConnection(connection: HcConnection, allowed: Readonly
   return {
     get version() { return connection.version; },
     call: (method, params, timeoutMs) => (allowed.has(method) ? connection.call(method, params, timeoutMs) : refuse()),
-    attach: (params, handlers) => (allowed.has("terminal.attach") ? connection.attach(params, handlers) : refuse()),
+    attach: (params, handlers, verifyTerminal) => (allowed.has("terminal.attach") ? connection.attach(params, handlers, verifyTerminal) : refuse()),
     onDisconnect: (listener) => connection.onDisconnect(listener),
     close: () => connection.close(),
   };
