@@ -19,10 +19,8 @@ import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { useWebStudioComputer } from "./use-web-studio-computer";
 import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
-
-const COMPUTER_ID = "computer:primary";
-const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -44,13 +42,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sheetOpen, setSheetOpen] = useState(false);
   useStudioRootAttributes(true);
 
-  const connected = chat?.connected ?? true;
-  const computer = useMemo(() => webCurrentComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, windows }), [connected, windows]);
-  const computers = useMemo(() => [computer], [computer]);
+  const { id: computerId, label: computerLabel, connection } = useWebStudioComputer(chat?.connected ?? true);
+  const computers = useMemo(() => computerId
+    ? [webCurrentComputer({ id: computerId, label: computerLabel, connected: connection === "connected", windows })]
+    : [], [computerId, computerLabel, connection, windows]);
+  const currentSelection = selection === computerId ? selection : "all";
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
-  const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
-  const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => buildSessionTree({ computers, selection: currentSelection, collapsed, filter: search, chats }), [computers, currentSelection, collapsed, search, chats]);
+  const tabs = useMemo(() => webTabViews(windows, { name: computerLabel, kind: "matrix", connection }), [windows, computerLabel, connection]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), shellFlagLookup);
@@ -65,7 +64,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
-  const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
+  const health = fleetHealth(computers, true);
 
   const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
   const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
@@ -148,27 +147,33 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
-            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
+            computers={computers} rows={rows} selection={currentSelection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
-            selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
+            selectedKey={activeId && computerId ? `s:${computerId}:${activeId}` : null}
           />
           </div>
         )}
         main={(
           <>
-            {pageActive ? null : <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />}
+            {pageActive ? null : (
+              <div className="ph-no-capture" style={{ display: "contents" }}>
+                <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+              </div>
+            )}
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <EmptyState
-                  icon={MessageSquare}
-                  title={`Nothing open on ${COMPUTER_LABEL}`}
-                  description="Start a chat or a terminal. Both keep running when you close the tab."
-                  actions={<>
-                    <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
-                    <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
-                  </>}
-                />
+                <div className="ph-no-capture" style={{ display: "contents" }}>
+                  <EmptyState
+                    icon={MessageSquare}
+                    title={computerId ? `Nothing open on ${computerLabel}` : "Nothing open"}
+                    description="Start a chat or a terminal. Both keep running when you close the tab."
+                    actions={<>
+                      <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
+                      <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
+                    </>}
+                  />
+                </div>
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role={pageActive ? undefined : "tabpanel"} aria-labelledby={pageActive ? undefined : `st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat} active={win.id === activeId} onPageBack={pageActive && win.id === activeId ? backFromPage : undefined} />
@@ -177,7 +182,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             </div>
           </>
         )}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<span className="ph-no-capture" style={{ display: "contents" }}><FleetStatus health={health} /></span>} onOpenPalette={onOpenCommandPalette} />}
       />
       <Settings
         open={settingsOpen}

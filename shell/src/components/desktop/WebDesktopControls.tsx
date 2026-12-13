@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { DropdownMenu as Menu } from "radix-ui";
-import { z } from "zod/v4";
-import { MatrixComputerListSchema, MatrixComputerRuntimeSlotSchema, matrixComputerAvailabilityLabel, type MatrixComputerList } from "@matrix-os/contracts";
+import { matrixComputerAvailabilityLabel, type MatrixComputerList } from "@matrix-os/contracts";
 import { DesktopActivityInbox, DesktopTopBarActions } from "@matrix-os/ui";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, RefreshCwIcon } from "@/lib/hugeicons";
 import { getGatewayUrl } from "@/lib/gateway";
+import { loadWebComputers } from "@/lib/web-computer-inventory";
 import { openTerminalSession } from "@/lib/terminal-session-open";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -47,21 +47,6 @@ function WebAgentInbox({ gateway }: { gateway: string }) {
   const retain = useTerminalAgentEvents((state) => state.retain);
   useEffect(() => retain(), [retain]);
   return <DesktopActivityInbox scope={gateway} load={loadActivity} terminalTabs={terminalTabs} onOpenTerminal={openTerminalSession} />;
-}
-
-const ComputerContextSchema = z.object({ runtime: z.object({ runtimeSlot: MatrixComputerRuntimeSlotSchema }).passthrough() }).passthrough();
-async function loadWebComputers(gateway: string, signal: AbortSignal) {
-  async function read(url: string): Promise<unknown> {
-    const response = await fetch(url, { signal: signal, headers: { Accept: "application/json" } });
-    if (!response.ok) throw new Error("Computer inventory unavailable");
-    return response.json();
-  }
-  const [list, context] = await Promise.all([read("/api/auth/computers?include=owned"), read(`${gateway}/api/system/info`)]);
-  const inventory = MatrixComputerListSchema.parse(list);
-  const slot = ComputerContextSchema.parse(context).runtime.runtimeSlot;
-  // Installed runtime identity wins over the account's stored primary selection.
-  // A bounded list may omit this verified installed slot; keep its valid choices.
-  return { inventory, slot };
 }
 
 const rowClass = "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[13px] outline-none data-[highlighted]:bg-foreground/5 data-[disabled]:opacity-50";
