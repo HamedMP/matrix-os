@@ -1,3 +1,5 @@
+import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
+import { isHostedHerdrOwner, type HostedHerdrGateway } from "../herdr/hosted-adoption.js";
 import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
@@ -25,6 +27,7 @@ interface TerminalWebSocketRouteOptions {
   workspaceSessionRuntimeBridge: ReturnType<typeof createSessionRuntimeBridge>;
   terminalRuntimeOwnerIds: readonly string[];
   chatRepository: ChatRepository | null;
+  hostedHerdr?: HostedHerdrGateway;
   terminalWorkspaceProjectAdmission: ReturnType<typeof createTerminalWorkspaceProjectAdmission>;
   /** Records human keystrokes so automated sends wait for an unfinished draft. */
   terminalInputActivity?: TerminalInputActivity;
@@ -83,6 +86,15 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       let principal: RequestPrincipal | null = null;
       let closed = false;
       let inputQueue: TerminalFrameQueue | null = null;
+      const retireStream = () => {
+        closed = true;
+        inputQueue?.close();
+        inputQueue = null;
+        if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
+        ownershipKey = null;
+        stream?.close();
+        stream = null;
+      };
 
       return {
         onOpen(_event, ws) {
@@ -123,7 +135,12 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               throw new Error("Exact terminal attachment requires the runtime owner");
             }
             const resourceOwnerId = terminalResourceOwnerId(principal, previewOwner);
-            const refAccess = await terminalRuntimeRefAccess(
+            const adopted = isHostedAdoptedHerdrWorkspaceId(refResult.data.workspaceId) ? options.hostedHerdr : undefined;
+            if (adopted && (!expectedIncarnation || previewOwner || chatResult.data || attachmentTokenResult.data
+              || !isHostedHerdrOwner(c, principal, adopted))) throw new Error("Hosted Herdr attachment denied");
+            const withWorkspace = <T>(run: () => Promise<T>) => adopted ? run() :
+              terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, refResult.data.workspaceId, "run", run);
+            const refAccess = adopted ? "allowed" : await terminalRuntimeRefAccess(
               principal,
               terminalRuntimeOwnerIds,
               terminalWorkspaceRuntime,
@@ -178,6 +195,11 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
                     ws.send(JSON.stringify({ type: "lease-revoked", terminalRef: refResult.data, epoch }));
                   } catch (error: unknown) {
                     logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
+                  } finally {
+                    if (adopted) {
+                      retireStream();
+                      ws.close(1012, "Terminal lease retired");
+                    }
                   }
                 },
               });
@@ -198,86 +220,84 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               sizeLease.attached();
               inputQueue?.resume(async (frame) => {
                 if (closed || !stream || !principal) return;
-                await terminalWorkspaceProjectAdmission.withWorkspace(
-                  resourceOwnerId,
-                  refResult.data.workspaceId,
-                  "run",
-                  async () => {
-                    if (closed || !stream || !attachmentMode || !ownershipKey) return;
-                    terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
-                    if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
-                    const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
-                      || frame.type === "detach"
-                      || (frame.type === "resize" && frame.mode === "soft")
-                      || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
-                    if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
-                      stream.send(frame);
-                      if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
-                    } else {
-                      ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
-                    }
-                  },
-                );
+                await withWorkspace(async () => {
+                  if (closed || !stream || !attachmentMode || !ownershipKey) return;
+                  terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
+                  if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
+                  const liveOwnershipAllowsFrame = frame.type === "scroll-query" || frame.type === "ping"
+                    || frame.type === "detach"
+                    || (frame.type === "resize" && frame.mode === "soft")
+                    || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
+                  if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
+                    stream.send(frame);
+                    if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(refResult.data);
+                  } else {
+                    ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
+                  }
+                });
               });
             };
             captureTerminalEvent("attach-request", { client: clientResult.data, mode });
-            stream = await terminalWorkspaceProjectAdmission.withWorkspace(
-              resourceOwnerId,
-              refResult.data.workspaceId,
-              "run",
-              async () => terminalWorkspaceRuntime.attach({
-                ref: refResult.data,
-                ...(expectedIncarnation ? { expectedIncarnation } : {}),
-                viewerId: `${clientResult.data}:${randomUUID()}`,
-                fromSeq,
-                mode,
-                size: { cols, rows },
-                onFrame: (frame) => {
-                  if (closed) return;
-                  try {
-                    if (expectedIncarnation && !birthAcknowledged) {
-                      if (frame.type === "canonical-size") return;
-                      if (frame.type !== "attached" || frame.incarnation !== expectedIncarnation
-                        || frame.terminalRef.workspaceId !== refResult.data.workspaceId
-                        || frame.terminalRef.tabId !== refResult.data.tabId) {
-                        closed = true;
-                        inputQueue?.close();
-                        try { ws.send(JSON.stringify({ type: "error", code: "attach_failed", message: "Shell attach failed" })); }
-                        finally { ws.close(); stream?.close(); }
-                        return;
-                      }
-                      claimOwnership();
-                      birthAcknowledged = true;
-                      resumeInput();
+            stream = await withWorkspace(async () => terminalWorkspaceRuntime.attach({
+              ref: refResult.data,
+              ...(expectedIncarnation ? { expectedIncarnation } : {}),
+              ...(adopted ? { adoptedHerdr: { authority: adopted.authority,
+                observe: leaseResult.data !== "exclusive" || attachmentMode !== "owner" } } : {}),
+              viewerId: `${clientResult.data}:${randomUUID()}`,
+              fromSeq,
+              mode,
+              size: { cols, rows },
+              onFrame: (frame) => {
+                if (closed) return;
+                try {
+                  if (expectedIncarnation && !birthAcknowledged) {
+                    if (frame.type === "canonical-size") return;
+                    if (frame.type !== "attached" || frame.incarnation !== expectedIncarnation
+                      || frame.terminalRef.workspaceId !== refResult.data.workspaceId
+                      || frame.terminalRef.tabId !== refResult.data.tabId) {
+                      closed = true;
+                      inputQueue?.close();
+                      try { ws.send(JSON.stringify({ type: "error", code: "attach_failed", message: "Shell attach failed" })); }
+                      finally { ws.close(); stream?.close(); }
+                      return;
                     }
-                    const capableFrame = terminalFrameForInputCapabilities(frame, binaryInputRequested, nativeScrollRequested);
-                    if (capableFrame.type === "attached" && ownershipKey) {
-                      const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
-                      const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
-                      ws.send(JSON.stringify({
-                        ...capableFrame,
-                        ownership: role,
-                        ...(leaseEpoch === null ? {} : { leaseEpoch }),
-                      }));
-                    } else {
-                      ws.send(JSON.stringify(capableFrame));
-                    }
+                    claimOwnership();
+                    birthAcknowledged = true;
+                    resumeInput();
                   }
-                  catch (error) { logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error); }
-                },
-                onClose: () => { if (!closed) ws.close(); },
-                onError: (error) => {
-                  captureTerminalEvent("runtime-error", { client: clientResult.data });
-                  logBestEffortFailure("Terminal tab runtime stream failed", error);
-                  if (!closed) {
-                    try { ws.send(JSON.stringify({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" })); }
-                    catch (sendError) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError); }
-                    ws.close();
+                  const capableFrame = terminalFrameForInputCapabilities(frame, binaryInputRequested, nativeScrollRequested);
+                  if (capableFrame.type === "attached" && ownershipKey) {
+                    const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
+                    const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
+                    ws.send(JSON.stringify({
+                      ...capableFrame,
+                      ownership: role,
+                      ...(leaseEpoch === null ? {} : { leaseEpoch }),
+                    }));
+                  } else {
+                    ws.send(JSON.stringify(capableFrame));
                   }
-                },
-              }),
-            );
-            if (closed) { stream.close(); stream = null; return; }
+                }
+                catch (error) { logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error); }
+              },
+              onClose: () => {
+                if (closed) return;
+                retireStream();
+                if (adopted) ws.close(1012, "Terminal connection retired");
+                else ws.close();
+              },
+              onError: (error) => {
+                captureTerminalEvent("runtime-error", { client: clientResult.data });
+                logBestEffortFailure("Terminal tab runtime stream failed", error);
+                if (!closed) {
+                  try { ws.send(JSON.stringify({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" })); }
+                  catch (sendError) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError); }
+                  retireStream();
+                  ws.close();
+                }
+              },
+            }));
+            if (closed) { stream?.close(); stream = null; return; }
             if (!expectedIncarnation || birthAcknowledged) resumeInput();
           })().catch((error: unknown) => {
             logBestEffortFailure("Terminal tab authorization failed", error);
@@ -308,13 +328,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
         },
         onClose() {
           if (stream) captureTerminalEvent("close", { client: clientResult.success ? clientResult.data : undefined });
-          closed = true;
-          inputQueue?.close();
-          inputQueue = null;
-          if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
-          ownershipKey = null;
-          stream?.close();
-          stream = null;
+          retireStream();
         },
       };
     }),

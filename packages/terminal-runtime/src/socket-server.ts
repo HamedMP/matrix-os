@@ -34,6 +34,9 @@ import {
   type TerminalRuntimeResponse,
 } from "./socket-protocol.js";
 import type { TerminalScreenCapture } from "./screen-capture.js";
+import type { HostedHerdrAdoption } from "./hosted-herdr-adoption.js";
+import type { HostedHerdrAuthority } from "./hosted-herdr-registry.js";
+import { attachHostedHerdr } from "./hosted-herdr-stream.js";
 
 export interface TerminalRuntimeControlApi {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
@@ -93,6 +96,7 @@ export interface TerminalRuntimeSocketServerOptions {
     list(): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
+  hostedHerdr?: { authority: HostedHerdrAuthority; adoption: HostedHerdrAdoption };
   maxConnections?: number;
   idleTimeoutMs?: number;
 }
@@ -138,6 +142,7 @@ export class TerminalRuntimeSocketServer {
     const server = this.server;
     if (!server) return;
     this.server = null;
+    this.options.hostedHerdr?.adoption.close();
     for (const socket of this.connections) {
       socket.end(encodeSocketResponseFrame({
         version: 1,
@@ -215,6 +220,13 @@ export class TerminalRuntimeSocketServer {
     socket.once("error", () => { inputQueue.close(); this.connections.delete(socket); });
   }
 
+  private ownedHerdr(authority: HostedHerdrAuthority) {
+    const configured = this.options.hostedHerdr;
+    if (!configured || configured.authority.ownerId !== authority.ownerId
+      || configured.authority.runtimeId !== authority.runtimeId) throw new TerminalRuntimeError("not_found");
+    return configured;
+  }
+
   private async handle(socket: Socket, raw: unknown): Promise<((raw: unknown) => Promise<void>) | null> {
     const parsed = TerminalRuntimeRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -225,7 +237,14 @@ export class TerminalRuntimeSocketServer {
       } satisfies TerminalRuntimeResponse));
       return null;
     }
-    if (parsed.data.operation === "Attach") return this.handleAttach(socket, parsed.data);
+    if (parsed.data.operation === "Attach") {
+      const { adoptedHerdr } = parsed.data.input;
+      if (adoptedHerdr) {
+        const { adoption, authority } = this.ownedHerdr(adoptedHerdr.authority);
+        return attachHostedHerdr(adoption, authority, socket, parsed.data.input);
+      }
+      return this.handleAttach(socket, parsed.data);
+    }
     try {
       const result = await this.dispatch(parsed.data);
       socket.end(encodeSocketResponseFrame({
@@ -426,6 +445,23 @@ export class TerminalRuntimeSocketServer {
         return this.options.runtime.completeNativeTab(request.input, request.input);
       }
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
+      case "DiscoverAdoptableHerdr": {
+        const { authority, adoption } = this.ownedHerdr(request.input);
+        return adoption.discover(authority);
+      }
+      case "ListAdoptedHerdr": {
+        const { authority, adoption } = this.ownedHerdr(request.input);
+        return adoption.list(authority);
+      }
+      case "AdoptHerdrPane": {
+        const { authority, adoption } = this.ownedHerdr(request.input.authority);
+        return adoption.adopt(authority, request.input.pane);
+      }
+      case "ReleaseHerdrPane": {
+        const { authority, adoption } = this.ownedHerdr(request.input.authority);
+        await adoption.release(authority, request.input.ref, request.input.incarnation);
+        return null;
+      }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
