@@ -112,3 +112,45 @@ it("opens the exact mixed Archive from the real owner count without resurrecting
     await destroyTestPlatformDb(db);
   }
 }, 30_000);
+
+it("restarts history at page one when the bound port is replaced for the same owner", async () => {
+  const original = new AbortController();
+  const replacement = new AbortController();
+  const held = Promise.withResolvers<void>();
+  const stateFor = (chatId: string) => ({
+    item: { kind: "chat", computerId, chatId }, snoozedAt: null, snoozedUntil: null, snooze: null,
+    settledAt: null, settleReason: null, archivedAt: "2026-12-13T10:00:00Z", updatedAt: "2026-12-13T10:00:00Z", revision: 1, scopes: [],
+  });
+  const counts = async () => ({ archivedTotal: 2, snoozedTotal: 0, archived: {} });
+  const retiredPort: studio.StudioAttentionSource["port"] = { counts, list: vi.fn(async (input) => {
+    if (input.cursor) { await held.promise; return { states: [stateFor("retired-continuation")], nextCursor: null }; }
+    return { states: [stateFor("original-archive")], nextCursor: "held_old_cursor" };
+  }) };
+  const currentPort: studio.StudioAttentionSource["port"] = { counts, list: vi.fn(async () => ({ states: [stateFor("current-archive")], nextCursor: null })) };
+  const ownerKey = "fixture/owner/unchanged";
+  const ref = { kind: "builtin", computerId: "local", path: "__inbox__" } as const;
+  const unregister = studio.registerStudioInboxSurface();
+  const Surface = studio.resolveTabSurface(ref)?.component;
+  if (!Surface) throw new Error("Missing Inbox surface");
+  const unbind = studio.studioHost.bind({ openTab: vi.fn(), openSettings: vi.fn() });
+  studio.openStudioInbox("archive");
+  function History({ source }: { source: studio.StudioAttentionSource }) {
+    const attention = studio.useStudioAttention(source);
+    if (!attention || !Surface) return null;
+    return <studio.StudioInboxContext.Provider value={{ attention, titleFor: (item) => item.kind === "chat" ? item.chatId : undefined }}>
+      <Surface tabId="fixture-inbox" active tabRef={ref} />
+    </studio.StudioInboxContext.Provider>;
+  }
+  try {
+    const { rerender } = render(<History source={{ ownerKey, signal: original.signal, port: retiredPort }} />);
+    expect(await screen.findByText("original-archive")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(retiredPort.list).toHaveBeenLastCalledWith({ shelf: "archived", limit: 50, cursor: "held_old_cursor" }, expect.anything());
+    rerender(<History source={{ ownerKey, signal: replacement.signal, port: currentPort }} />);
+    expect(screen.queryByText("original-archive")).toBeNull();
+    expect(currentPort.list).toHaveBeenCalledExactlyOnceWith({ shelf: "archived", limit: 50 }, expect.anything());
+    expect(await screen.findByText("current-archive")).toBeVisible();
+    await act(async () => held.resolve());
+    expect(screen.queryByText("retired-continuation")).toBeNull();
+  } finally { held.resolve(); original.abort(); replacement.abort(); cleanup(); unbind(); unregister?.(); }
+});
