@@ -61,6 +61,7 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
   const holdLocal = scenario === "held Local menu" || scenario === "held Local switch";
   const useLocalPort = scenario === "held hosted menu" || holdLocal;
   const localLists = vi.fn();
+  const localProjectWrites = vi.fn();
   try {
     const path = "verified-repo";
     await mkdir(join(homePath, path));
@@ -120,6 +121,9 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.mocked(invoke).mockImplementation(async (channel, body) => {
       if (useLocalPort) {
+        if (channel === "studio:project-checkout-resolve" || channel === "studio:project-checkout-opened") {
+          localProjectWrites(channel, body);
+        }
         if (channel === "studio:device-id") {
           if (holdLocal) await pendingLocalProof.promise;
           return { deviceId: "fixture-local-installation" } as never;
@@ -170,11 +174,14 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
     const browser = within(await screen.findByRole("dialog", { name: "Open folder" }));
     expect(screen.getAllByRole("dialog", { name: "Open folder" })).toHaveLength(1);
     if (scenario === "held hosted menu") {
+      expect(browser.getByRole("button", { name: /This (computer|Mac)/ })).toBeEnabled();
       expect(localLists).not.toHaveBeenCalled();
+      expect(localProjectWrites).not.toHaveBeenCalled();
       expect(browser.getByRole("button", { name: "Browse folders" })).toBeDisabled();
       await act(async () => pendingHostProof.resolve());
       fireEvent.click(await browser.findByRole("button", { name: "Browse Main computer" }));
       expect(localLists).not.toHaveBeenCalled();
+      expect(localProjectWrites).not.toHaveBeenCalled();
     }
     const hostedFolderCalls = () => operations.filter(({ url }) =>
       url.pathname === "/api/projects/folder-open" || url.searchParams.get("view") === "folders");
@@ -194,6 +201,7 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
       fireEvent.click(hostedComputer);
       expect(hostedFolderCalls()).toHaveLength(0);
       expect(localLists).not.toHaveBeenCalled();
+      expect(localProjectWrites).not.toHaveBeenCalled();
       fireEvent.click(browser.getByRole("button", { name: "Browse Main computer" }));
     }
     fireEvent.click(await browser.findByRole("option", { name: path, exact: true }));
@@ -203,6 +211,7 @@ it.each(["accepted checkout", "same-slot replacement", "palette", "New menu", "h
         "/api/files/list", "/api/projects/folder-open",
       ]));
       expect(localLists).not.toHaveBeenCalled();
+      expect(localProjectWrites).not.toHaveBeenCalled();
     }
     await waitFor(() => expect(catalogReads).toBeGreaterThan(0));
     if (scenario === "same-slot replacement") {
