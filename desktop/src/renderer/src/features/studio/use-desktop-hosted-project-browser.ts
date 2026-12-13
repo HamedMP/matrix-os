@@ -9,6 +9,7 @@ import {
 import type { StudioFolderBrowserBinding, StudioProjectPageCatalog } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
 import { useConnection } from "../../stores/connection";
+import { retireHostedProjectReceipts } from "./desktop-project-occurrences";
 import { captureStudioRuntime } from "./studio-terminal-launch";
 
 const Identity = z.object({ runtime: z.object({
@@ -36,11 +37,13 @@ function refusal(error: unknown) {
   return unavailable;
 }
 
-type AcceptProject = (input: { title: string; checkout: StudioCheckoutRef; authority: AbortSignal }) => boolean;
+export type AcceptHostedProject = (input: {
+  title: string; checkout: StudioCheckoutRef; authorityKey: string; authorityCurrent(): boolean;
+}) => boolean;
 
 function createHostedBrowser({ binding, machineId, ownerId, runtimeSlot, lifetime, onRetired, accept }: {
   binding: NonNullable<ReturnType<typeof captureStudioRuntime>>; machineId: string; ownerId: string; runtimeSlot: string;
-  lifetime: AbortController; onRetired(): void; accept: AcceptProject;
+  lifetime: AbortController; onRetired(): void; accept: AcceptHostedProject;
 }) {
   const computerId = studioComputerIdForSlot(runtimeSlot);
   const key = JSON.stringify([ownerId, machineId, runtimeSlot]);
@@ -51,6 +54,7 @@ function createHostedBrowser({ binding, machineId, ownerId, runtimeSlot, lifetim
   const retire = () => {
     if (!current()) return;
     lifetime.abort();
+    retireHostedProjectReceipts(null);
     onRetired();
   };
 
@@ -117,7 +121,8 @@ function createHostedBrowser({ binding, machineId, ownerId, runtimeSlot, lifetim
         if (!current() || observer.aborted || !checkout || checkout.path !== path || checkout.runtimeProjectId !== registered.projectId
           || !matchStudioProjectCheckout(computerId, checkout, project)) return changed;
         const { projectId, checkoutId } = checkout;
-        return accept({ title: project.name, checkout: { projectId, computerId, checkoutId }, authority: signal })
+        return accept({ title: project.name, checkout: { projectId, computerId, checkoutId }, authorityKey: key,
+          authorityCurrent: binding.current })
           ? { status: "opened" } : changed;
       } catch (error: unknown) {
         return observer.aborted || !current() ? changed : refusal(error);
@@ -127,7 +132,7 @@ function createHostedBrowser({ binding, machineId, ownerId, runtimeSlot, lifetim
   return { computerId, browser, catalog, current };
 }
 
-export function useDesktopHostedProjectBrowser(accept: AcceptProject) {
+export function useDesktopHostedProjectBrowser(accept: AcceptHostedProject) {
   const api = useConnection((state) => state.api);
   const account = useConnection((state) => state.userId);
   const slot = useConnection((state) => state.runtimeSlot);
@@ -148,8 +153,10 @@ export function useDesktopHostedProjectBrowser(accept: AcceptProject) {
       if (lifetime.signal.aborted || !binding.current()) return;
       const identity = Identity.parse(reply).runtime;
       if (identity.runtimeSlot !== source.slot) return;
-      select(createHostedBrowser({ binding, machineId: identity.machineId, ownerId: source.account, runtimeSlot: source.slot,
-        lifetime, onRetired: () => advance((value) => value + 1), accept }));
+      const hosted = createHostedBrowser({ binding, machineId: identity.machineId, ownerId: source.account, runtimeSlot: source.slot,
+        lifetime, onRetired: () => advance((value) => value + 1), accept });
+      retireHostedProjectReceipts(hosted.catalog.key);
+      select(hosted);
     }).catch((error: unknown) => {
       if (!lifetime.signal.aborted && binding.current()) {
         console.warn("[studio-folders] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");
