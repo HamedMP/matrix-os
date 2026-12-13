@@ -1,0 +1,90 @@
+"use client";
+
+import { Pin, X } from "lucide-react";
+import { useState, type DragEvent, type ReactNode } from "react";
+import { ContextMenu } from "../../shell/Menu.js";
+import { Icon } from "./shared";
+import { tabActions, type TabActions } from "./TabActions";
+import "./ui.css";
+
+export interface TabItem extends TabActions {
+  id: string;
+  title: string;
+  label?: string;
+  detail?: ReactNode;
+  tooltip?: string;
+  mark?: ReactNode;
+  accessory?: ReactNode;
+  selected?: boolean;
+  preview?: boolean;
+  onSelect: () => void;
+}
+
+interface TabStripProps {
+  items: readonly TabItem[];
+  orientation?: "horizontal" | "vertical";
+  label: string;
+  modifier: string;
+  hintKind: "place" | "session";
+  showHints?: boolean;
+  onMoveTab: (id: string, destination: string) => void;
+  trailing?: ReactNode;
+}
+
+export function TabStrip({ items, orientation = "horizontal", label, modifier, hintKind, showHints, onMoveTab, trailing }: TabStripProps) {
+  const vertical = orientation === "vertical";
+  const [dragged, setDragged] = useState<string>();
+  const [target, setTarget] = useState<string>();
+  const clear = () => { setDragged(undefined); setTarget(undefined); };
+  return (
+    <nav aria-label={label} className="st-lib-strip" data-axis={orientation} data-hint-kind={hintKind} data-hints={showHints || undefined}>
+      {items.map((item, index) => {
+        const forward = items.findIndex(tab => tab.id === dragged) < index;
+        const dropSide = item.id === target && (vertical ? (forward ? "bottom" : "top") : (forward ? "right" : "left"));
+        const shortcut = index < 9 ? ` · ${modifier}${index + 1}` : "";
+        const close = `Close ${item.title}`;
+        function drop(event: DragEvent) {
+          if (!dragged || dragged === item.id) return;
+          event.preventDefault();
+          onMoveTab(dragged, item.id);
+          clear();
+        }
+        return (
+          <ContextMenu key={item.id} label={item.title} sections={tabActions(item, vertical)}>
+            <div className="st-lib-tab" data-active={item.selected || undefined} data-preview={item.preview || undefined}
+              data-drop={dropSide || undefined} draggable
+              onDragStart={event => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", String(index));
+                setDragged(item.id);
+              }}
+              onDragOver={event => {
+                if (!dragged || dragged === item.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setTarget(item.id);
+              }}
+              onDragLeave={event => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setTarget(undefined);
+              }}
+              onDrop={drop} onDragEnd={clear}>
+              <button type="button" className="st-lib-tab-focus" onClick={item.onSelect}
+                title={(item.tooltip ?? item.label ?? item.title) + shortcut + (item.preview ? " · Preview · Click to keep" : "")}
+                aria-label={item.label ?? item.title} aria-current={item.selected ? "page" : undefined}
+                aria-description={item.preview ? "Preview. Click to keep this tab open." : undefined}>
+                {item.pinned && <Pin className="st-lib-pin" size={12} aria-label="Pinned" />}
+                {item.mark}
+                <span className="st-lib-cut st-lib-tab-name">{item.title}{item.detail}</span>
+                {item.accessory && <span className="st-lib-tab-accessory">{item.accessory}</span>}
+                {index < 9 && <kbd className="st-lib-tab-number" aria-hidden>{index + 1}</kbd>}
+              </button>
+              {item.selected && <kbd className="st-lib-close-hint" aria-hidden>{modifier}W</kbd>}
+              <Icon icon={X} label={close} title={close + (item.selected ? ` · ${modifier}W` : "")} action={item.onClose} />
+            </div>
+          </ContextMenu>
+        );
+      })}
+      {trailing}
+    </nav>
+  );
+}
