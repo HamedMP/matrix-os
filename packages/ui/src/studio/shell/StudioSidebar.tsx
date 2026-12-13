@@ -255,7 +255,7 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
 }
 
 function SidebarAgentsEmpty({ search, onNew, onNewChat }: Pick<StudioSidebarProps, "search" | "onNew" | "onNewChat">) {
-  if (search.trim()) return <p className="st-v1-empty">No matching agents or chats.</p>;
+  if (search.trim()) return <p className="st-v1-empty">No matching sessions.</p>;
   const start = onNewChat ?? onNew;
   return (
     <EmptyState align="start" icon={STUDIO_RAIL_ICONS.agents} title="No agents here yet"
@@ -285,8 +285,11 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       if (button) inlineTrigger.current = button;
     }
   };
+  const sessions = useMemo(() => library && (browsing || search)
+    ? v1.model.browseSessions?.() ?? v1.model
+    : v1.model, [library, browsing, search, v1.model]);
   const sessionTree=(
-          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" agentsPane statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
+          <SidebarTree rows={sessions.rows} {...tree} label="Sessions" agentsPane statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
             onInlineCreateClose={(result) => {
               tree.onInlineCreateClose?.(result);
               const trigger = inlineTrigger.current;
@@ -332,16 +335,16 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
           {showTabs ? <>
             {notice}
             {browsing && <div className="st-library-tree">
-              <SectionHeader section="agents" label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`}/>
+              <SectionHeader section="agents" label={`${library ? "Sessions" : "Agents"}${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${sessions.count}`}/>
               {sessionTree}
             </div>}
             <LibrarySessions browse={<IconButton icon={browsing?PanelTop:ListTree} label={browsing?"Show open tabs":"Browse sessions in sidebar"} onClick={()=>setBrowsing(!browsing)}/>}/>
           </> : <>
-          <SectionHeader section="agents" label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`}
+          <SectionHeader section="agents" label={`${library ? "Sessions" : "Agents"}${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${sessions.count}`}
             actions={library && !inlineCreate ? <IconButton icon={PanelTop} label="Show open tabs" onClick={()=>{onSearch("");setBrowsing(false);}}/>:onNewChat ? <IconButton className="st-agents-new-chat" icon={STUDIO_KIND_ICONS.chat} label="New chat" onClick={onNewChat} /> : undefined} />
           {notice}
           {sessionTree}
-          {v1.model.rows.length === 0 && !inlineCreate ? <SidebarAgentsEmpty search={search} onNew={onNew} onNewChat={onNewChat} /> : null}
+          {sessions.rows.length === 0 && !inlineCreate ? <SidebarAgentsEmpty search={search} onNew={onNew} onNewChat={onNewChat} /> : null}
           </>}
           {!signedIn && onSignIn ? (
             <EmptyState align="start" icon={Server} title="Add a Matrix computer"

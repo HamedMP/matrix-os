@@ -82,6 +82,8 @@ export interface StudioSidebarV1Model {
   rows: SidebarRow[];
   /** Scoped terminal navigation still includes shells even though the lower pane displays agents. */
   terminalRows: SidebarRow[];
+  /** Library browse mode also exposes plain shells, once per session. */
+  browseSessions?: () => { rows: SidebarRow[]; count: number };
   label: string;
   count: number;
 }
@@ -187,7 +189,7 @@ function agentPaneChat(item: Extract<Item, { kind: "chat" }>): Item {
 }
 
 function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>,
-  { agentsOnly = false, unsorted }: { agentsOnly?: boolean; unsorted?: UnsortedSpace } = {},
+  { agentsOnly = false, includeShells = false, unsorted }: { agentsOnly?: boolean; includeShells?: boolean; unsorted?: UnsortedSpace } = {},
 ): Item[] {
   const walk = (node: ForestItem): Item[] => {
     const computer = computers.get(node.computerId);
@@ -195,10 +197,10 @@ function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Sco
     const children = node.children.flatMap(walk);
     if (!computer || !(unsorted ? nodeInUnsorted(unsorted, node) : includesNode(scope, node))) return children;
     const agent = identifyAgent(node.terminal?.foregroundAgent);
-    if (agentsOnly && (node.kind === "split" || !agent)) return children;
+    if (agentsOnly && !includeShells && (node.kind === "split" || !agent)) return children;
     const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []),
     };
-    if (agentsOnly && node.terminal) {
+    if (agentsOnly && agent && node.terminal) {
       const { title, topic } = agentTitle(node.terminal);
       projected.title = title;
       projected.terminal = { ...node.terminal, title, agentSessionTitle: topic, agent };
@@ -406,17 +408,19 @@ export function buildStudioSidebarV1(
   const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
   const candidateUnsorted = selection.kind === "space" && selection.computerId ? unsortedByComputer.get(selection.computerId) : undefined;
   const unsorted = candidateUnsorted?.scope.id === selection.id ? candidateUnsorted : undefined;
-  const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, { agentsOnly: true, unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
-  const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
-  const displayedComputers = new Set<string>();
-  items.forEach((item) => itemComputers(item, displayedComputers));
-  pushList(ctx, b, items, 0, selectedKey, { chips: displayedComputers.size > 1 });
+  const projectSessions = (includeShells: boolean) => {
+    const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, { agentsOnly: true, includeShells, unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
+    const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
+    const displayedComputers = new Set<string>();
+    items.forEach((item) => itemComputers(item, displayedComputers));
+    pushList(ctx, b, items, 0, selectedKey, { chips: displayedComputers.size > 1 });
+    let count = items.filter((item) => item.kind === "chat").length;
+    visit(items, (node) => { if (node.kind !== "split") count += 1; });
+    return { rows: b.rows, count };
+  };
   const terminals = builder(state.cap ?? SIDEBAR_ROW_CAP);
   const terminalItems = scopedItems(ctx, nodes, selection, computers, { unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
   pushList(ctx, terminals, terminalItems, 0, selectedKey, { chips: false });
-  let count = items.filter((item) => item.kind === "chat").length;
-  visit(items, (node) => { if (node.kind !== "split") count += 1; });
-
   return {
     spaces: ownerRows,
     sections: [
@@ -424,6 +428,7 @@ export function buildStudioSidebarV1(
       { id: "computers", rows: [all, ...unplaced, ...computerRows] },
       { id: "projects", rows: projectRows },
     ],
-    rows: b.rows, terminalRows: terminals.rows, label, count,
+    ...projectSessions(false), terminalRows: terminals.rows, label,
+    browseSessions: () => projectSessions(true),
   };
 }

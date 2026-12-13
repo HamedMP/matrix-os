@@ -580,8 +580,8 @@ describe("Web Studio", () => {
     fireEvent.click(scope.getByRole("button", { name: /^Main computer$/ }));
     expect(all).toHaveAttribute("aria-pressed", "false");
     expect(upperTerminalTab("api")).toBeVisible();
-    expect(within(browseSessionTree()).queryByRole("treeitem", { name: /^api/ })).toBeNull();
-    expect(screen.getByText("Agents · Main computer · 0")).toBeVisible();
+    expect(within(browseSessionTree()).getByRole("treeitem", { name: /^api/ })).toBeVisible();
+    expect(screen.getByText("Sessions · Main computer · 2")).toBeVisible();
     expect(useWindowManager.getState().windows).toHaveLength(1);
     expect(document.querySelector(".st-tab[data-preview]")).toBeTruthy();
     fireEvent.click(scope.getByRole("button", { name: "Open Main computer in tab" }));
@@ -1269,7 +1269,7 @@ describe("Web Studio", () => {
       const names = within(sidebar).getAllByRole("treeitem").map((row) => row.getAttribute("aria-label") ?? "");
       expect(names.filter((label) => /^(Approval pending|Working build|Recent agent)/.test(label)).map((label) => label.split(",")[0]))
         .toEqual(["Approval pending", "Working build", "Recent agent"]);
-      expect(within(sidebar).queryByRole("treeitem", { name: /^Plain shell/ })).toBeNull();
+      expect(within(sidebar).getByRole("treeitem", { name: /^Plain shell/ })).toBeVisible();
       expect(upperTerminalTab("Plain shell")).toBeVisible();
       const older = within(sidebar).getByRole("treeitem", { name: /^Older · 1/ });
       expect(older).toHaveAttribute("aria-expanded", "false");

@@ -1643,7 +1643,9 @@ describe("Electron Studio root", () => {
       fireEvent.click(scopes.getByRole("button", { name: "Expand Release Ops" }));
       const agents = within(browseSessionTree());
       const review = agents.getByRole("treeitem", { name: /^Review agent/ });
-      expect(agents.getAllByRole("treeitem")).toEqual([review]);
+      expect(agents.getAllByRole("treeitem")).toHaveLength(4);
+      expect(agents.getByRole("treeitem", { name: /^Deploy shell/ })).toBeVisible();
+      expect(agents.queryByRole("treeitem", { name: /^Mac shell/ })).toBeNull();
       const shell = scopes.getByRole("button", { name: "Deploy shell", exact: true });
       expect(shell).toHaveAttribute("title", "ci/t7");
       fireEvent.click(shell);
@@ -2140,7 +2142,7 @@ describe("Electron Studio root", () => {
 
       act(() => useShellSessions.setState({ sessions: [{ ...session, incarnation: `ti_${"d".repeat(32)}` }, child] }));
       expect(screen.queryByText("Verified terminal")).toBeNull();
-      expect(screen.queryByRole("treeitem", { name: /^current/ })).toBeNull();
+      expect(screen.getByRole("treeitem", { name: /^current/ }).querySelector("[data-herdr-agent=codex]")).toBeNull();
       expect(currentShell()).toHaveAttribute("title", name);
       expect(mark(/^Check tests/, "claude")).toHaveAttribute("aria-level", terminal.getAttribute("aria-level"));
 
