@@ -135,6 +135,8 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
         <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5" style={{ borderColor: LINE }}>
           {ACCENT_SWATCHES.map((hex) => {
             const accent = hex === THEME_DEFAULT_ACCENT_SWATCH ? null : hex;
+            // The theme-default swatch shows the active theme's own accent, so it matches what buttons show.
+            const color = accent === null ? themes?.items.find((theme) => theme.id === active?.themeId)?.preview.accent ?? hex : hex;
             const selected = active?.accent === accent;
             return (
               <button
@@ -146,7 +148,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
                 disabled={disabled}
                 onClick={() => onApply({ accent: selected ? null : accent })}
                 className="h-6 w-6 rounded-full disabled:opacity-60"
-                style={{ background: hex, outline: selected ? `2px solid ${PRIMARY}` : undefined, outlineOffset: 2 }}
+                style={{ background: color, outline: selected ? `2px solid ${PRIMARY}` : undefined, outlineOffset: 2 }}
               />
             );
           })}

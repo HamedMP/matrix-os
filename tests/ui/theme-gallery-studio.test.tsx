@@ -51,14 +51,18 @@ describe("ThemeGallery (3g.13)", () => {
     expect(onApply.mock.calls).toEqual([[{ themeId: "paper" }], [{ mode: "dark" }], [{ accent: "#3b6fe0" }]]);
   });
 
-  it("renders the Figma swatches in order and uses the green swatch to restore the theme accent", () => {
+  // Hamed 2026-12-13: the theme-default swatch was always green while his theme's accent was violet, and
+  // there was no black. The default swatch shows the active theme's own accent; black is offered.
+  it("renders the swatches in order, the first in the active theme's own accent, and restores the theme accent", () => {
     const onApply = vi.fn();
     const { rerender } = render(<ThemeGallery themes={themes} active={active} onApply={onApply} />);
     const swatches = screen.getAllByRole("button", { name: /^Accent:/ });
     expect(swatches.map((button) => button.style.backgroundColor)).toEqual([
-      "rgb(47, 122, 79)", "rgb(59, 111, 224)", "rgb(138, 79, 216)", "rgb(217, 87, 59)",
-      "rgb(217, 154, 30)", "rgb(31, 154, 168)", "rgb(91, 91, 91)",
+      "rgb(37, 99, 235)", "rgb(59, 111, 224)", "rgb(138, 79, 216)", "rgb(217, 87, 59)",
+      "rgb(217, 154, 30)", "rgb(31, 154, 168)", "rgb(91, 91, 91)", "rgb(23, 23, 23)",
     ]);
+    fireEvent.click(screen.getByRole("button", { name: "Accent: black" }));
+    expect(onApply).toHaveBeenLastCalledWith({ accent: "#171717" });
     expect(swatches[0]?.getAttribute("aria-label")).toBe("Accent: theme default, applied");
     expect(swatches[0]?.getAttribute("aria-pressed")).toBe("true");
     expect(swatches[0]?.getAttribute("title")).toBe("Use theme accent");

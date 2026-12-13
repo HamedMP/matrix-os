@@ -15,7 +15,7 @@ export function themeGallerySections(list: ThemeList | null): ThemeGallerySectio
 
 export const ACCENT_NAMES: Readonly<Record<(typeof ACCENT_SWATCHES)[number], string>> = Object.freeze({
   [THEME_DEFAULT_ACCENT_SWATCH]: "theme default",
-  "#3b6fe0": "blue", "#8a4fd8": "purple", "#d9573b": "red", "#d99a1e": "amber", "#1f9aa8": "teal", "#5b5b5b": "grey",
+  "#3b6fe0": "blue", "#8a4fd8": "purple", "#d9573b": "red", "#d99a1e": "amber", "#1f9aa8": "teal", "#5b5b5b": "grey", "#171717": "black",
 });
 
 export const ACCENT_MIN_CONTRAST = 3;

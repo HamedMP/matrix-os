@@ -131,9 +131,9 @@ export type ThemeActive = z.infer<typeof ThemeActiveSchema>;
 
 /** The green 3g.13 swatch displays the theme default. Selecting it clears the override. */
 export const THEME_DEFAULT_ACCENT_SWATCH = "#2f7a4f";
-/** Accent swatches of 3g.13 (3050:12976), then "Custom…". */
+/** Accent swatches of 3g.13 (3050:12976), plus black (Hamed 2026-12-13), then "Custom…". */
 export const ACCENT_SWATCHES = [
-  THEME_DEFAULT_ACCENT_SWATCH, "#3b6fe0", "#8a4fd8", "#d9573b", "#d99a1e", "#1f9aa8", "#5b5b5b",
+  THEME_DEFAULT_ACCENT_SWATCH, "#3b6fe0", "#8a4fd8", "#d9573b", "#d99a1e", "#1f9aa8", "#5b5b5b", "#171717",
 ] as const;
 
 /**
