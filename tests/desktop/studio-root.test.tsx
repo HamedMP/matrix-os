@@ -121,12 +121,18 @@ describe("Electron Studio root", () => {
   it("the view host follows the shared Studio gate", async () => {
     const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
     const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
-    useStudioShell.setState({ active: true, hydrated: true });
-    useDesktopStudioGate.setState({ shell: true });
-    render(<DesktopViewHost overlayOpen={false} />);
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
-    act(() => { useDesktopStudioGate.setState({ shell: false }); });
-    expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    try {
+      useConnection.setState({ status: "signed-in", userId: "fixture-owner", api: null });
+      useDesktopStudioGate.setState({ shell: true });
+      const { unmount } = render(<DesktopViewHost overlayOpen={false} />);
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+      expect(await screen.findByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+      act(() => { useDesktopStudioGate.setState({ shell: false }); });
+      expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+      unmount();
+    } finally { useConnection.setState(previous); }
   });
 
   // Fault: the sidebar never marked the row for what is on screen (selectedKey was always null).
@@ -213,16 +219,16 @@ describe("Electron Studio root", () => {
 });
 
 describe("view switching", () => {
-  it("Studio persists to studioShell and never to desktopShell; leaving Studio restores the chosen view", async () => {
+  it("persists Studio layout with inactive Studio and retains the ordinary Canvas choice", async () => {
     vi.useFakeTimers();
     vi.mocked(invoke).mockClear();
-    useStudioShell.getState().setView("studio");
     useStudioShell.getState().setView("canvas");
-    useStudioShell.getState().setView("studio");
+    useStudioShell.getState().setLayout({ paneSplit: 0.65 });
     await vi.advanceTimersByTimeAsync(300);
     const keys = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "state:set").map(([, payload]) => (payload as { key: string; value: unknown }));
     expect(keys.filter((k) => k.key === "desktopShell").every((k) => (k.value as { mode: string }).mode !== "studio")).toBe(true);
-    expect(keys.filter((k) => k.key === "studioShell").at(-1)?.value).toMatchObject({ active: true, lastNonStudioView: "canvas" });
+    expect(keys.filter((k) => k.key === "studioShell").at(-1)?.value)
+      .toMatchObject({ active: false, lastNonStudioView: "canvas", layout: { paneSplit: 0.65 } });
     expect(useNativeDesktopMode.getState().mode).toBe("canvas");
   });
 });

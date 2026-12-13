@@ -4,6 +4,8 @@ import {
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
 } from "@matrix-os/contracts/studio";
 import { invoke } from "../../lib/operator";
+import { useDesktopStudioGate } from "../../features/studio/use-desktop-studio-flags";
+import { useConnection } from "../connection";
 import { useNativeDesktopMode } from "../native-desktop-mode";
 
 const PERSIST_DEBOUNCE_MS = 250;
@@ -14,7 +16,7 @@ interface StudioShellState {
   lastNonStudioView: StudioShellPrefsV1["lastNonStudioView"];
   layout: StudioLayoutPrefsV1;
   load(): Promise<void>;
-  /** Desktop ↔ Canvas ↔ Studio. Studio lives in `studioShell.active`, never in `desktopShell.mode`. */
+  /** Selects an ordinary view. Studio entry is an explicit action on this renderer. */
   setView(mode: ClientViewMode): void;
   setLayout(patch: Partial<StudioLayoutPrefsV1>): void;
   flush(): void;
@@ -22,8 +24,8 @@ interface StudioShellState {
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-function snapshot(state: Pick<StudioShellState, "active" | "lastNonStudioView" | "layout">): StudioShellPrefsV1 {
-  return { version: 1, active: state.active, lastNonStudioView: state.lastNonStudioView, layout: state.layout };
+function snapshot({ layout }: Pick<StudioShellState, "layout">): StudioShellPrefsV1 {
+  return { version: 1, active: false, lastNonStudioView: useNativeDesktopMode.getState().mode, layout };
 }
 
 function write(value: StudioShellPrefsV1): void {
@@ -34,7 +36,8 @@ function write(value: StudioShellPrefsV1): void {
 }
 
 export const useStudioShell = create<StudioShellState>()((set, get) => {
-  let revision = 0;
+  let layoutRevision = 0;
+  let latestLoad = 0;
   const schedule = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -44,41 +47,41 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
   };
   return {
     hydrated: false,
-    active: DEFAULT_STUDIO_SHELL_PREFS.active,
+    active: false,
     lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
     layout: DEFAULT_STUDIO_LAYOUT_PREFS,
 
     load: async () => {
-      const started = revision;
+      const request = ++latestLoad;
+      const started = layoutRevision;
       try {
         const result = await invoke("state:get", { key: "studioShell" });
         const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
-        if (revision !== started) { set({ hydrated: true }); return; }
+        if (request !== latestLoad) return;
+        if (layoutRevision !== started) { set({ hydrated: true }); return; }
         set(parsed.success
-          ? { hydrated: true, active: parsed.data.active, lastNonStudioView: parsed.data.lastNonStudioView, layout: parsed.data.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS }
+          ? { hydrated: true, lastNonStudioView: parsed.data.lastNonStudioView, layout: parsed.data.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS }
           : { hydrated: true });
       } catch (error: unknown) {
+        if (request !== latestLoad) return;
         console.warn("[studio] prefs load failed:", error instanceof Error ? error.name : "UnknownError");
         set({ hydrated: true });
       }
     },
 
     setView: (requested) => {
-      // Every launch passes the view gate: an unregistered or not-allowed id falls back to Studio.
       const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
-      if (refused) console.warn("[studio] view launch refused:", refused);
-      revision += 1;
-      if (mode === "studio") {
-        if (!get().active) set({ active: true });
-      } else {
-        set({ active: false, lastNonStudioView: mode });
-        useNativeDesktopMode.getState().setMode(mode);
+      if (refused) {
+        console.warn("[studio] view launch refused:", refused);
+        return;
       }
-      schedule();
+      if (mode === "studio") return;
+      useNativeDesktopMode.getState().setMode(mode);
+      set({ active: false, lastNonStudioView: mode });
     },
 
     setLayout: (patch) => {
-      revision += 1;
+      layoutRevision += 1;
       set((state) => ({ layout: { ...state.layout, ...patch } }));
       schedule();
     },
@@ -91,6 +94,17 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
     },
   };
 });
+
+export function studioViewOwner({ status, userId, platformHost, authGeneration }: ReturnType<typeof useConnection.getState>): string | null {
+  return status === "signed-in" && userId ? JSON.stringify([userId, platformHost, authGeneration]) : null;
+}
+
+/** Only the mounted View picker and keyboard command admit an explicit Studio visit. */
+export function enterDesktopStudio(owner: string | null): boolean {
+  if (!owner || studioViewOwner(useConnection.getState()) !== owner || useDesktopStudioGate.getState().shell !== true) return false;
+  useStudioShell.setState({ active: true });
+  return true;
+}
 
 /** The view the user sees: Studio when active, else Desktop's own Desktop/Canvas mode. */
 export function useClientViewMode(studioAvailable: boolean): ClientViewMode {
