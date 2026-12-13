@@ -4,8 +4,8 @@ import { Button } from "@matrix-os/ui";
 import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import {
   buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, IconButton, isMacPlatform,
-  isTypingTarget, Menu, Rail, resolveTabSurface, ShellLayout, ShortcutSheet, SidebarInlineCreate, StatusBar,
-  StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
+  isStudioInboxRef, isTypingTarget, Menu, Rail, resolveTabSurface, ShellLayout, ShortcutSheet, SidebarInlineCreate, StatusBar,
+  StudioInboxContext, StudioScopePageContext, StudioSidebar, TabBar, tabSurfaces, Titlebar, useRegistry, ViewSwitcher, useStudioRootAttributes, visibleEntries,
   type SidebarRow, type TreeComputer,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -31,6 +31,7 @@ import { bindDesktopStudioFolderCreate } from "./desktop-studio-folder-create";
 import { DesktopStudioTerminalPane, type StudioPaneTerminal } from "./DesktopStudioTerminalPane";
 import { desktopHostedAuthority } from "./desktop-exact-terminal";
 import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
+import { useDesktopStudioAttention } from "./use-desktop-studio-attention";
 
 const REFRESH_MS = 30_000;
 
@@ -150,7 +151,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const shellEnabled = useDesktopStudioGate((state) => state.shell) === true;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), isFlagOn);
   const surfaceFor = (tab?: Tab) => shellEnabled && tab?.kind === "studio" && tab.studioRef ? resolveTabSurface(tab.studioRef, surfaces) : null;
-  const activeSurface = surfaceFor(visibleTabs.find(({ id }) => id === activeTabId));
+  const activeTab = visibleTabs.find(({ id }) => id === activeTabId);
+  const activeSurface = surfaceFor(activeTab);
   const pageActive = activeSurface?.page === true;
   const previousApp = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -211,6 +213,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     const id = useTabs.getState().activeTabId;
     if (id) activateStudioTab(id);
   };
+  const attention = useDesktopStudioAttention(hostedAuthority, computerId);
   const ownerSpaces = useDesktopStudioSpaces({ authority: hostedAuthority, computerId, catalogAuthority: data.catalogAuthority,
     sessions: data.namedSessions, rows: allRows });
 
@@ -360,6 +363,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             ownerSpaces={ownerSpaces.sidebar}
+            attention={attention}
+            archiveSelected={isStudioInboxRef(activeTab?.studioRef)}
             computerActions={renderComputerActions}
             computerInlineCreate={(row) => folderCreate?.computerId === row.id && folderCreate.current()
               ? <SidebarInlineCreate place={folderCreate.place} modes={[folderCreate.mode]} initialMode="folder" computerLabel={row.label}
@@ -374,7 +379,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     </div>
   );
   return <DesktopComputerBindingProvider enabled selection={selection}>
-    <StudioScopePageContext.Provider value={ownerSpaces.page}>{surface}</StudioScopePageContext.Provider>
+    <StudioScopePageContext.Provider value={ownerSpaces.page}>
+      <StudioInboxContext.Provider value={attention ? { attention } : null}>{surface}</StudioInboxContext.Provider>
+    </StudioScopePageContext.Provider>
   </DesktopComputerBindingProvider>;
 }
 
