@@ -305,12 +305,13 @@ describe("Electron Shared with me navigation", () => {
       />,
     );
 
-    expect(await screen.findByLabelText("Message Chat")).toBeDisabled();
+    // An Editor whose scope advertises no AI requests can still Message team.
+    expect(await screen.findByLabelText("Message Chat")).toBeEnabled();
     expect(document.querySelector('[data-slot="canonical-chat-workspace"]')).toBeTruthy();
     expect(document.querySelector('[data-slot="native-shared-chat"]')).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open discussion" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Collaboration access" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask the agent" })).toBeNull();
   });
 
   it("opens an explicit shared scope even when the local canonical route probe is unavailable", async () => {
@@ -332,7 +333,7 @@ describe("Electron Shared with me navigation", () => {
       />,
     );
 
-    expect(await screen.findByLabelText("Message Chat")).toBeDisabled();
+    expect(await screen.findByLabelText("Message Chat")).toBeEnabled();
     expect(screen.queryByText("Legacy fallback")).toBeNull();
     expect(unavailableApi.get).not.toHaveBeenCalled();
   });
@@ -373,7 +374,7 @@ describe("Electron Shared with me navigation", () => {
       />,
     );
 
-    expect(await screen.findByLabelText("Message Chat")).toBeDisabled();
+    expect(await screen.findByLabelText("Message Chat")).toBeEnabled();
     expect(document.querySelector('[data-slot="native-shared-chat"]')).toBeTruthy();
   });
   it("puts the owner's project Chat controls in the same host toolbar as peer controls", async () => {

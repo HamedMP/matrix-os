@@ -205,6 +205,14 @@ export {
   type SharedChatMembershipProjection,
 } from "./collaboration/chat-projection.js";
 export { SharedChatControls } from "./collaboration/SharedChatControls.js";
+export {
+  sharedChatAgentReasonCopy,
+  sharedChatComposerModel,
+  sharedChatScopeForAccessRole,
+  type SharedChatAgentReason,
+  type SharedChatAiStatus,
+  type SharedChatComposerModel,
+} from "./collaboration/shared-chat-composer-model.js";
 export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.js";
 export { StudioTeamTerminal, type StudioTeamTerminalViewport } from "./collaboration/StudioTeamTerminal.js";
 export { connectStudioTeamTerminal, type StudioTeamTerminalTarget, type StudioTeamTerminalState } from "./collaboration/studio-team-terminal.js";

@@ -609,8 +609,9 @@ describe("Chat collaboration sharing", () => {
       actorId="user_editor" runtimeId="runtime_owner" />);
     expect(await screen.findByText("Nima")).toBeVisible();
     expect(screen.getByText("**Welcome**")).toBeVisible();
-    expect(await screen.findByLabelText("Message Chat")).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(screen.getByText("Asked the agent")).toBeVisible();
+    expect(await screen.findByLabelText("Message Chat")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Ask the agent" })).toBeNull();
     const requestsBeforeRefresh = api.get.mock.calls.length;
     await act(async () => { await refresh(); });
     expect(api.get.mock.calls.length).toBeGreaterThan(requestsBeforeRefresh);
@@ -927,10 +928,11 @@ describe("Chat collaboration sharing", () => {
       post: vi.fn(), delete: vi.fn(),
     };
     render(<ChatCollaboration view={{ kind: "chat", scopeId }} api={api} actorId="user_viewer" runtimeId="runtime_owner" />);
-    expect(await screen.findByLabelText("Message Chat")).toBeDisabled();
-    expect(screen.getByLabelText("Message Chat")).toHaveAttribute("placeholder", "Read-only access");
+    expect(await screen.findByText("You are a viewer. You can read this chat and the team discussion.")).toBeVisible();
+    expect(screen.queryByLabelText("Message Chat")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open discussion" }));
-    expect(await screen.findByLabelText("Add a discussion note")).toBeDisabled();
+    expect(await screen.findByText("You are a viewer. You can read this discussion.")).toBeVisible();
+    expect(screen.queryByLabelText("Add a discussion note")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -987,7 +989,7 @@ describe("Chat collaboration sharing", () => {
     act(() => connectionChange("reconnecting"));
 
     expect(screen.getByText("Reconnecting…")).toHaveAttribute("role", "status");
-    expect(screen.getByLabelText("Message Chat")).toBeDisabled();
+    expect(screen.getByLabelText("Message Chat")).toBeEnabled();
 
     act(() => connectionChange("connected"));
     expect(screen.queryByText("Reconnecting…")).toBeNull();

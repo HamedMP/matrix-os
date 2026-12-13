@@ -57,13 +57,14 @@ describe("Web Studio shared-item host", () => {
   });
 
   it("a tab under the provider re-authorizes for the verified organization and opens the kind's placeholder", async () => {
-    request.mockResolvedValue(SCOPE);
+    // A project has no Studio view yet; shared Chats mount WS-5's view (studio-shared-chat-view.test.tsx).
+    request.mockResolvedValue({ ...SCOPE, kind: "project", resourceId: "proj_1" });
     render(
       <OrganizationStateProvider value={{ status: "member", organizationId: "org_alpha" }}>
-        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={studioSharedRef(LOCATOR)!} active /></WebStudioSharedProvider>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={studioSharedRef({ ...LOCATOR, kind: "project" })!} active /></WebStudioSharedProvider>
       </OrganizationStateProvider>,
     );
-    expect(await screen.findByRole("region", { name: "Opening shared chats in Studio is coming" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Opening shared projects in Studio is coming" })).toBeInTheDocument();
     expect(request).toHaveBeenCalledWith(SCOPE_ID, "GET", `/api/collaboration/scopes/${SCOPE_ID}`, undefined, undefined, expect.any(AbortSignal));
   });
 
