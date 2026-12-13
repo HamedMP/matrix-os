@@ -1,5 +1,6 @@
 "use client";
 
+import { KeyboardIcon } from "lucide-react";
 import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
 import { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
 import {
@@ -123,6 +124,10 @@ const PAGES: SettingsPage[] = [
     id: "appearance", group: "interface", order: 0, label: "Appearance", icon: PaletteIcon, keywords: ["theme", "dark", "wallpaper"],
     // t14m 3g.13: the shared Studio Appearance page; the classic section serves the flags-off Settings.
     load: async () => (await import("./sections/StudioAppearanceSection")).StudioAppearanceSection,
+  },
+  {
+    id: "shortcuts", group: "interface", order: 2, label: "Shortcuts", icon: KeyboardIcon,
+    load: async () => (await import("@matrix-os/ui/studio")).LibrarySettings,
   },
   {
     id: "notifications", group: "interface", order: 1, label: "Notifications", icon: Bell,

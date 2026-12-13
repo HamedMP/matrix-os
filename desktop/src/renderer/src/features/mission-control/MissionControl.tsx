@@ -159,8 +159,7 @@ export default function MissionControl() {
         background: "var(--bg-app)",
       }}
     >
-      <NavigationHeader />
-      <DesktopViewHost overlayOpen={rendererOverlayOpen} />
+      <DesktopViewHost desktopHeader={<NavigationHeader />} overlayOpen={rendererOverlayOpen} />
       <Composer />
       <CommandPalette />
       <QuickOpen />

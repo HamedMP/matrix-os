@@ -1,3 +1,6 @@
+import { useLibrary, views } from "./LibraryContext.js";
+import { LibrarySessions } from "./StudioLibrary.js";
+import { LayoutList, ListTree, PanelTop } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Inbox, Laptop, ListFilter, Plus, Server, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
@@ -270,6 +273,8 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
     thenBy: _thenBy, onThenByChange: _onThenByChange, onSignIn, onUseThisMac: _onUseThisMac,
     search, onSearch, split, onSplitChange, onAddComputer, onNew, onNewChat, notice, inlineCreate, inbox, scopeRowMenu, ...tree
   } = props;
+  const library=useLibrary();
+  const [browsing,setBrowsing]=useState(false);
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const inlineTrigger = useRef<HTMLButtonElement | null>(null);
@@ -280,12 +285,30 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       if (button) inlineTrigger.current = button;
     }
   };
+  const sessionTree=(
+          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" agentsPane statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
+            onInlineCreateClose={(result) => {
+              tree.onInlineCreateClose?.(result);
+              const trigger = inlineTrigger.current;
+              inlineTrigger.current = null;
+              if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+            }}
+          />
+  );
+  const showTabs=library && !search && !inlineCreate;
+  const allCount=library?.model.sections.flatMap(section=>section.rows).find(row=>row.scope.kind==="all")?.count;
+  const paneSplit=preview ?? (showTabs && !browsing && split===STUDIO_PANE_SPLIT.default ? 0.69 : split);
   return (
-    <div className="st-sidebar st-sidebar-v1 ph-no-capture" onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
+    <div className="st-sidebar st-sidebar-v1 ph-no-capture" data-library={library ? "" : undefined} onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
-      {inbox ? <InboxRow {...inbox} /> : null}
+      {library?<div className="st-library-index">
+        <button type="button" data-studio-nav="" className="st-row st-library-all" aria-pressed={!!library.page && views.some(page=>page===library.page)} onClick={()=>{setBrowsing(false);library.show("All sessions");}}>
+          <LayoutList aria-hidden/>All sessions<span className="st-v1-scope-spacer"/><span className="st-row-meta" aria-hidden>{allCount}</span>
+        </button>
+        {inbox && <InboxRow {...inbox}/>}
+      </div>:inbox ? <InboxRow {...inbox} /> : null}
       <div className="st-v1-panes" ref={container}>
-        <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
+        <div className="st-sidebar-top" style={showTabs && !browsing && split===STUDIO_PANE_SPLIT.default && preview===null ? {maxHeight:"69%"} : {flexBasis:`${Math.round(paneSplit * 100)}%`}}>
           <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject} rowMenu={scopeRowMenu}
             onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen} wrapRow={tree.wrapRow}
             rowActions={({ scope, label }) => {
@@ -304,20 +327,22 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
             }}
           />
         </div>
-        <PaneDivider container={container} split={preview ?? split} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
+        <PaneDivider container={container} split={paneSplit} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
         <div className="st-sidebar-bottom">
+          {showTabs ? <>
+            {notice}
+            {browsing && <div className="st-library-tree">
+              <SectionHeader section="agents" label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`}/>
+              {sessionTree}
+            </div>}
+            <LibrarySessions browse={<IconButton icon={browsing?PanelTop:ListTree} label={browsing?"Show open tabs":"Browse sessions in sidebar"} onClick={()=>setBrowsing(!browsing)}/>}/>
+          </> : <>
           <SectionHeader section="agents" label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`}
-            actions={onNewChat ? <IconButton className="st-agents-new-chat" icon={STUDIO_KIND_ICONS.chat} label="New chat" onClick={onNewChat} /> : undefined} />
+            actions={library && !inlineCreate ? <IconButton icon={PanelTop} label="Show open tabs" onClick={()=>{onSearch("");setBrowsing(false);}}/>:onNewChat ? <IconButton className="st-agents-new-chat" icon={STUDIO_KIND_ICONS.chat} label="New chat" onClick={onNewChat} /> : undefined} />
           {notice}
-          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" agentsPane statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
-            onInlineCreateClose={(result) => {
-              tree.onInlineCreateClose?.(result);
-              const trigger = inlineTrigger.current;
-              inlineTrigger.current = null;
-              if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
-            }}
-          />
+          {sessionTree}
           {v1.model.rows.length === 0 && !inlineCreate ? <SidebarAgentsEmpty search={search} onNew={onNew} onNewChat={onNewChat} /> : null}
+          </>}
           {!signedIn && onSignIn ? (
             <EmptyState align="start" icon={Server} title="Add a Matrix computer"
               description="Sign in to run agents on a cloud computer that stays on when your computer sleeps."

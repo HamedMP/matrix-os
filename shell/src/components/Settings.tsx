@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
 import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 import { createPortal } from "react-dom";
-import { ArrowLeft } from "lucide-react";
+import { KeyboardIcon, ArrowLeft } from "lucide-react";
 import Image from "next/image";
 import {
   Bell,
@@ -85,6 +85,7 @@ const sections = [
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
+  { id: "shortcuts", label: "Shortcuts", icon: KeyboardIcon },
   { id: "views-plugins", label: "Views & plugins", icon: PuzzleIcon },
   { id: "connect-agent", label: "Connect your agent", icon: CableIcon },
   { id: "cli", label: "CLI", icon: MonitorIcon },
@@ -293,7 +294,7 @@ function SettingsFrame({
   // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
   const studioEnabled = useStudioFlag("studio_v2");
   const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) =>
-    section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
+    section.id !== "shortcuts" && section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
   const standardFrameSections: SettingsSection[] = showBillingSection
     ? flaggedSections
     : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");

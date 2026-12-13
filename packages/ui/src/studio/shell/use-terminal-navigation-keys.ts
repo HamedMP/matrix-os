@@ -9,7 +9,7 @@ import { isMacPlatform } from "../primitives/primitive-model.js";
  */
 export function useTerminalNavigationKeys(rows: readonly SidebarRow[], currentKey: string | null, onOpen: (row: SidebarRow) => void): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const step = terminalNavigationStep(event, isMacPlatform());
+    const step = terminalNavigationStep(event, isMacPlatform() && !event.shiftKey);
     if (!step) return;
     const row = adjacentTerminalRow(rows, currentKey, step);
     if (!row) return;

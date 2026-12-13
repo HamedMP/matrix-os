@@ -223,7 +223,7 @@ describe("StudioSidebar inline create placement", () => {
 
   it("renders under the computer row whose place it is, with the computer named in the hint", () => {
     renderSidebar("computer", { place: { computerId: "computer:build", parentFolder: "" } });
-    expect(order()).toEqual(["Live", "Main computer", "api", "build-server", "INLINE", "deploy"]);
+    expect(order()).toEqual(["Live", "Main computer", "api, Working", "build-server", "INLINE", "deploy, Working"]);
     expect(screen.getByText("↵ create on build-server · esc cancel")).toBeInTheDocument();
   });
 
@@ -249,7 +249,7 @@ describe("StudioSidebar inline create placement", () => {
     fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" });
     fireEvent.click(plus);
     await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "New folder" })); });
-    expect(order()).toEqual(["Live", "Main computer", "INLINE", "api", "build-server", "deploy"]);
+    expect(order()).toEqual(["Live", "Main computer", "INLINE", "api, Working", "build-server", "deploy, Working"]);
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Folder name" }), { key: "Escape" });
     expect(closed).toHaveBeenCalledWith(undefined);
     expect(screen.queryByRole("textbox", { name: "Folder name" })).toBeNull();

@@ -1,5 +1,6 @@
+import { useLibrary } from "./LibraryContext.js";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bookmark, ChevronDown, Folder, Palette, Plus, Terminal } from "lucide-react";
+import { Layers, ArrowUpRight, Bookmark, ChevronDown, Folder, Palette, Plus, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 import {
@@ -32,9 +33,10 @@ type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope
   rowMenu?: (row: StudioSidebarV1ScopeRow) => readonly MenuSection[] | null;
 };
 
-const SECTION_LABEL = { pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
+const SECTION_LABEL = { spaces:"Spaces", pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
 export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions, rowMenu }: ScopePaneProps) {
+  const library=useLibrary();
   const identities = useComputerIdentityState();
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -64,7 +66,13 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
       return expansion[key] ? [key, ...tab.rows.map((pane) => tabKeyFor(key, pane.key))] : [key];
     }),
   ] : [])]);
-  const activeSections = model.sections.filter((section) => section.id !== "pinned" || section.rows.length > 0);
+  const activeSections: {id:keyof typeof SECTION_LABEL;rows:StudioSidebarV1ScopeRow[];collapsed?:boolean}[] = model.sections.filter(section=>section.id!=="pinned"||section.rows.length>0).map(section=>{
+    if(!library)return section;
+    if(section.id==="computers")return {...section,rows:section.rows.filter(r=>r.scope.kind!=="space")};
+    if(section.id==="projects")return {...section,rows:section.rows.filter((r,i)=>i<2||r.pinned||studioSidebarV1ScopeKey(r.scope)===selectedKey)};
+    return section;
+  });
+  if(library)activeSections.push({id:"spaces",rows:library.scopes.Spaces.filter((row,i)=>i<3 || row.pinned || studioSidebarV1ScopeKey(row.scope)===selectedKey || library.hint==="space").map(row=>({...row,key:"library:"+row.key}))});
   const available = activeSections.flatMap((section) => (expansion[section.id] ?? !section.collapsed) ? visible(section.rows) : []);
   const tabKey = focusKey && available.includes(focusKey) ? focusKey : available[0];
 
@@ -128,7 +136,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
       items.push({ id: "customize", label: "Change icon, colour and name…", icon: Palette, onSelect: () => computerIdentityStore.open(scope.id, row.label) });
     }
     if (onOpenScope && !(scope.kind === "space" && /^(workspace|unsorted):/.test(scope.id)) && (canOpenScope?.(scope) ?? true)) {
-      items.push({ id: "open-tab", label: "Open in tab", icon: ArrowUpRight, onSelect: () => onOpenScope(scope) });
+      items.push({ id: "open-tab", label: "Open in tab", icon: ArrowUpRight, onSelect: () => {library?.keep();onOpenScope(scope);} });
     }
     if (onPinScope) items.push({ id: "pin", label: row.pinned ? "Unpin" : "Pin", icon: Bookmark, onSelect: () => onPinScope(scope, !row.pinned) });
     const sections: MenuSection[] = items.length ? [{ id: "scope", items }] : [];
@@ -138,7 +146,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
   const renderRow = (row: StudioSidebarV1ScopeRow, parent: string | null): ReactNode => {
     const scope = row.scope;
     const identity = studioSidebarV1ScopeKey(scope);
-    const selected = identity === selectedKey;
+    const selected = !library?.page && identity === selectedKey;
     const expandable = Boolean(row.children?.length || row.tabs?.length);
     const expanded = expandable && isExpanded(row);
     const Computer = row.computer && STUDIO_COMPUTER_ICONS[row.computer.kind];
@@ -157,22 +165,26 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             aria-description={row.status ? statusLabel(row.status) : undefined}
             data-dim={row.unavailable ? "true" : undefined} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row.key, expandable, expanded, parent)}
-            onClick={() => onSelect(scope)}>
-            {custom ? <ComputerMark identity={custom} />
+            onClick={() => library ? library.choose(row) : onSelect(scope)}>
+            {library && scope.kind==="all"? <Layers aria-hidden/>: library && scope.kind==="project"?<span className="st-library-monogram" aria-hidden>{Array.from(row.label)[0]}</span>: library && scope.kind==="space"?<Layers className="st-library-space" data-color={row.color} aria-hidden/>:custom ? <ComputerMark identity={custom} />
               : Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
-            <span className="st-v1-scope-name">{row.label}</span>
+            <span className="st-v1-scope-name">{library && scope.kind==="all"?"All computers":row.label}</span>
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
-            {row.unavailable || row.path || row.computer?.meta ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
+            {!library && (row.unavailable || row.path || row.computer?.meta) ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
             <span className="st-v1-scope-spacer" />
             {row.pinned ? <Bookmark className="st-v1-pin-mark" data-pin-mark="" aria-hidden fill="currentColor" /> : null}
             {row.status ? <Status status={row.status} dot /> : null}
-            {row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
+            {library && !parent && ((scope.kind==="computer" && library.hint==="computer") || (scope.kind==="space" && library.hint==="space")) ?
+              <kbd>{(scope.kind==="computer"?library.scopes.Computers:library.scopes.Spaces).slice(0,9).findIndex(entry=>entry.scope.id===scope.id)+1||null}</kbd>
+              : library?.page && identity===selectedKey && scope.kind!=="all"?<small className="st-library-owner">Tabs</small>
+              : library && row.computer ? <span className="st-row-meta">{row.computer.connection!=="connected"?row.computer.connection:row.computer.meta || (row.computer.kind==="local"?"Local":row.computer.kind==="ssh"?"SSH":"Cloud")}</span>
+              : row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
           </button>
           {scope.kind !== "all" ? (
             <div className="st-v1-scope-actions">
               {onOpenScope && !(scope.kind === "space" && /^(workspace|unsorted):/.test(scope.id)) && (canOpenScope?.(scope) ?? true)
-                ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
+                ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => {library?.keep();onOpenScope(scope);}} /> : null}
               {rowActions?.(row)}
               {onPinScope ? <button type="button" className="st-icon-btn" data-size="sm" aria-pressed={Boolean(row.pinned)}
                 aria-label={`${row.pinned ? "Unpin" : "Pin"} ${row.label}`}
@@ -197,14 +209,20 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
       {activeSections.map((section) => {
         const expanded = expansion[section.id] ?? !section.collapsed;
         const projects = section.id === "projects";
+        const directory=section.id==="pinned"?null:SECTION_LABEL[section.id];
         const rows = expanded && section.rows.length > 0 ? <ul>{section.rows.map((row) => renderRow(row, null))}</ul> : null;
         return (
-          <section key={section.id} className="st-v1-section" data-section={section.id} aria-label={SECTION_LABEL[section.id]}>
+          <section key={section.id} data-current={directory && library?.page===directory || undefined} className="st-v1-section" data-section={section.id} aria-label={SECTION_LABEL[section.id]}>
             <div className="st-v1-section-header">
               <button type="button" aria-expanded={expanded} onClick={() => toggle(section.id, !expanded)}>
-                <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{SECTION_LABEL[section.id]}
+                <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{SECTION_LABEL[section.id]}{library && section.id==="computers" && <small aria-hidden>{library.scopes.Computers.length}</small>}
               </button>
-              {projects ? (
+              {library && directory ? <>
+                <span className="st-v1-section-line"/>
+                {library.hint && library.keys[library.hint]===library.keys.directory && <kbd aria-hidden>{directory[0]}</kbd>}
+                <IconButton icon={ArrowUpRight} label={"View all "+directory} onClick={()=>library.show(directory)}/>
+                {library.create?.[directory] && <IconButton icon={Plus} label={projects?"Open folder…":section.id==="spaces"?"New Space":"Add a computer"} onClick={()=>library.create?.[directory]?.()}/>}
+              </>:projects ? (
                 <IconButton className="st-v1-projects-open" icon={Plus} label="Open folder…" disabled={!onAddProject} onClick={onAddProject} />
               ) : (
                 <>
@@ -214,7 +232,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
               )}
             </div>
             {projects && expanded ? (
-              <div className="st-v1-projects-list">
+              <div className="st-v1-projects-list" data-library={library ? "" : undefined}>
                 {rows ?? <EmptyState
                   title="Open a folder to make it a project"
                   description="Keep a folder’s tabs and agents together."

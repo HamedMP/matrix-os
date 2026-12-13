@@ -1,3 +1,4 @@
+import { LibrarySettings } from "@matrix-os/ui/studio";
 import { useEffect } from "react";
 import { ShortcutSettings } from "@matrix-os/ui/shortcuts";
 import { invoke } from "../../../lib/operator";
@@ -30,6 +31,7 @@ export default function ShortcutsSection() {
   return (
     <div className="desktop-shortcuts">
       <SettingsSectionHeader title="Shortcuts" />
+      <LibrarySettings />
       {snapshot === null ? (
         <Card>
           <p role="status" className="text-sm" style={{ color: "var(--text-secondary)" }}>

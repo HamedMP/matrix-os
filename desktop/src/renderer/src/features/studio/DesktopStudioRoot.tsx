@@ -6,10 +6,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioFolderBrowserDialog, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useComputerNumberKeys, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
-  useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
+  useSidebarCollapsed, useStudioSpaceMembershipRead, useSidebarSpaceActions, createStudioSpaceInlineMode, sidebarChatKey,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
@@ -472,7 +472,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }), [spacesSnapshot.spaces, spacesAuthorityKey, computerId, data.runtimeSlot, deviceId, sshMachines]);
   const spaceItems = useMemo(() => bindNativeSpaceLaunch(sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), localFactsById),
     [baseSidebarSources, ownerSpaces.computers, localFactsById]);
-  const memberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
+  const spaceRead = useStudioSpaceMembershipRead(spacesController, spacesSnapshot, spaceItems);
+  const memberships = spaceRead.memberships;
+  const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceRead, attentionNotify.error);
   const unnamedSidebarSources = useMemo(() => spacesAuthorityKey
     ? withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, memberships) : baseSidebarSources,
     [spacesAuthorityKey, baseSidebarSources, ownerSpaces, spaceItems, memberships]);
@@ -557,10 +559,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     openChat: openStudioChatTab,
     chatProject: (id) => chatRecords.find((record) => record.chat.id === id)?.projectId,
   }), [placedSources, computerId, scope.computerId, chatRecords]);
-  // ⌥1–9 select a computer in sidebar order, ⌥0 all computers (Hamed 2026-12-13).
-  const computerOrder = useMemo(() => sidebarV1.sections.find(({ id }) => id === "computers")?.rows
-    .flatMap(({ scope }) => scope.kind === "computer" ? [scope.id] : []) ?? [], [sidebarV1]);
-  useComputerNumberKeys(computerOrder, (id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id }));
   // ⌘K Go to: computers, spaces and projects with the sidebar's marks (Hamed 2026-12-13).
   const palettePlaces = useMemo(() => studioPalettePlaces(sidebarV1, selectSidebarScope), [sidebarV1, selectSidebarScope]);
   const restoredPaletteItems = useMemo(() => desktopRestoredPaletteItems(visibleTabs, placedSources, computerId,
@@ -641,7 +639,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
-  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId; spaceMode?: ReturnType<typeof createStudioSpaceInlineMode>; authority?: string } | null>(null);
   const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
   // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
   // Names are read through a ref so the host stays one object while the fleet refreshes (react-doctor; context churn).
@@ -784,7 +782,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
+  const newSpace = spacesAuthorityKey && spacesSnapshot.status==="ready" ? () => {
+    setLayout({ sidebarCollapsed:false });
+    setInlineCreate({place:{computerId,parentFolder:""},initialMode:"space",authority:spacesAuthorityKey,
+      spaceMode:createStudioSpaceInlineMode({controller:spacesController,onCreated:space=>{
+        const scope = {kind:"space",id:"user:"+space.id} as const;
+        selectSidebarScope(scope);
+        openScope(scope);
+      }})});
+  } : undefined;
   const newMenu = useNewMenuSections({
+    newSpace:newSpace ? {run:newSpace} : undefined,
     isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(computerId, "folder") },
     openFolder: { choose: { run: openFolderBrowser }, fromGitUrl: { run: () => openInline(computerId, "git-url") } },
@@ -813,17 +821,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onClose={closeStudioTab}
         onNew={newTerminal}
         newMenu={newMenu}
-        onMove={(id, to) => useTabs.setState((state) => {
-          // `to` indexes the visible strip; hidden Chat/Files tabs keep their place in the full list.
-          const target = visibleTabs[to];
-          const from = state.tabs.findIndex((t) => t.id === id);
-          if (from < 0 || !target || target.id === id) return state;
-          const next = [...state.tabs];
-          const [tab] = next.splice(from, 1);
-          const at = next.findIndex((t) => t.id === target.id);
-          next.splice(from <= state.tabs.findIndex((t) => t.id === target.id) ? at + 1 : at, 0, tab!);
-          return { tabs: next };
-        })}
       />}
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <StudioPageBackContext.Provider value={backFromPage}>
@@ -912,8 +909,49 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   );
 
   const agentEnabled = useDesktopMatrixAgentEnabled();
+  const sessionKey = (id:string) => {
+    if(id===activeTabId)return selectedSidebarKey??undefined;
+    const tab=panelTabs.find(t=>t.id===id);
+    if(!tab || tab.sharedScopeId)return;
+    return tab.chatId ? sidebarChatKey(tab.chatId) : sidebarKeyForTab(tab,computerId)??undefined;
+  };
+  const startHere = () => {
+    if(sidebarScope.kind==="project"){
+      const target=rowFolderFor(sidebarScope);
+      if(target && folderHost.openTerminal){void folderHost.openTerminal(target.computerId,target.path);return;}
+    }
+    if(sidebarScope.kind==="space"){
+      const linked=ownerSpaces.spaces.find(space=>"user:"+space.id===sidebarScope.id)?.linkedProject?.folder;
+      if(linked){
+        if(linked.computer.kind==="runtime" && linked.computer.runtimeSlot===data.runtimeSlot && safeHomeRelativeFolder(linked.path)!==null && folderHost.openTerminal)void folderHost.openTerminal(computerId,linked.path);
+        else toast.error("Open the linked computer to start a terminal.");
+        return;
+      }
+    }
+    newTerminal();
+  };
   return (
     <div className="st-studio-root" data-testid="studio-root">
+      <StudioLibrary model={sidebarV1} selection={sidebarScope} onSelect={selectSidebarScope}
+        tabs={tabViews} activeId={activeTabId} onActivate={activateStudioTab} onClose={closeStudioTab}
+        reorder={ids=>useTabs.setState(state=>{
+          const ordered=ids.flatMap(id=>state.tabs.filter(t=>t.id===id));
+          let index=0;
+          return {tabs:state.tabs.map(tab=>ids.includes(tab.id)?ordered[index++]!:tab)};
+        })}
+        onNew={startHere} onNewChat={newChat} newMenu={newMenu} onOpen={row=>openRow(row,"tab")}
+        openScope={openScope} canOpen={scope=>Boolean(nativeProjectFor(scope))||scopeOpener.canOpen(scope)}
+        folder={{controller:nativeProject.controller, host:nativeProject.browserHost}} spacesState={spacesSnapshot.status}
+        retrySpaces={() => {
+          void spacesController.refresh().catch((error: unknown) => {
+            console.warn("Spaces refresh failed", error instanceof Error ? error.name : "UnknownError");
+            attentionNotify.error("Couldn’t refresh Spaces. Try again.");
+          });
+        }}
+        disabled={pageActive || settingsActive || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed} sessionKey={sessionKey}
+        create={{Computers:openComputersPage,Projects:openFolderBrowser,Spaces:newSpace}}
+        inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
+        rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>
       <ShellLayout
         computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
@@ -980,7 +1018,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
               "open-folder-git-url": () => openInline(id, "git-url"),
             })}
             terminalChooserFor={rowTerminalChooser}
-            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            inlineCreate={inlineCreate && (!inlineCreate.spaceMode || inlineCreate.authority===spacesAuthorityKey) ? { ...inlineCreate, modes: inlineCreate.spaceMode ? [inlineCreate.spaceMode]:inlineModes } : null}
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
@@ -989,7 +1027,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
+            spaceActions={spaceActions}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
             onOpenScope={openScope} canOpenScope={(scope) => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
           />
         )}
@@ -1020,7 +1059,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )} />} onOpenPalette={() => setPaletteOpen(true)} />}
       />
-      <StudioFolderBrowserDialog controller={nativeProject.controller} host={nativeProject.browserHost} />
+      </StudioLibrary>
       <StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

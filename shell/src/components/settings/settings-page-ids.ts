@@ -9,7 +9,7 @@ const SECTION_TO_STUDIO: Readonly<Record<string, string>> = { computers: "runtim
 /** Web's Settings section ids; tests/shell/settings-panel.test.tsx keeps this equal to Settings.tsx's sections. */
 export const WEB_SETTINGS_SECTION_IDS = [
   "agents-providers", "integrations", "messaging", "channels", "skills", "ai-usage", "chat-import", "plugins",
-  "notifications", "appearance", "views-plugins", "connect-agent", "cli", "organization", "identity-personality",
+  "notifications", "appearance", "shortcuts", "views-plugins", "connect-agent", "cli", "organization", "identity-personality",
   "security", "billing", "computers", "cron", "system",
 ] as const;
 export type WebSettingsSectionId = (typeof WEB_SETTINGS_SECTION_IDS)[number];

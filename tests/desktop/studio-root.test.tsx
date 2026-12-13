@@ -3,6 +3,7 @@
 // switching views keeps them. Faults detected: Studio not sharing the tab workspace (state lost on
 // switch), "Nothing open" showing a spinner, ⌘W/⌘1 acting on Desktop windows instead of Studio tabs,
 // Studio written into desktopShell (breaks downgrade).
+import { browseSessionTree } from "../studio/browse-session-tree";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -111,7 +112,7 @@ describe("Electron Studio root", () => {
     useConnection.setState({ status: "signed-in", userId: "owner_chat_fixture", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 7, api });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
-      const tree = within(screen.getByRole("tree", { name: "Sessions" }));
+      const tree = within(browseSessionTree());
       const row = await tree.findByRole("treeitem", { name: /^Approve release/ });
       expect(row).toHaveAttribute("id", "st-row-chat:chat_smoke_exact");
       expect(row).toHaveAttribute("aria-selected", "false");
@@ -480,7 +481,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
-      const agents = within(screen.getByRole("tree", { name: "Sessions" }));
+      const agents = within(browseSessionTree());
       const second = await agents.findByRole("treeitem", { name: /^Second agent/ });
       fireEvent.click(second);
       expect(useTabs.getState().activeTabId).toBe(terminal);
@@ -541,8 +542,9 @@ describe("Electron Studio root", () => {
     try {
       const scopes = sidebarScopes();
       fireEvent.click(await scopes.findByRole("button", { name: "This computer", exact: true }));
+      browseSessionTree();
       await screen.findByRole("treeitem", { name: /^Second agent/ });
-      const next = () => fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: true });
+      const next = () => fireEvent.keyDown(window, { code: "BracketRight", key: "]", ctrlKey: true, shiftKey: true });
       next();
       const initialView = useStudioMainTerminal.getState().selection;
       expect(initialView?.rowKey).toBe("t:local:t72");
@@ -630,6 +632,7 @@ describe("Electron Studio root", () => {
         { type: "chat.event", event: { cursor: 2, chatId: id, revision: 1, eventType: "chat.created", createdAt } },
       ];
       incoming.enqueue(new TextEncoder().encode(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")));
+      browseSessionTree();
       const fresh = await screen.findByRole("treeitem", { name: new RegExp(title) });
       expect(fresh).toHaveAttribute("id", `st-row-chat:${id}`);
       expect(fresh).toHaveAttribute("aria-selected", "false");
@@ -658,6 +661,7 @@ describe("Electron Studio root", () => {
         expect(navigation).toHaveBeenCalledTimes(3);
         await act(async () => { releaseRead?.(); });
       }
+      browseSessionTree();
       const returned = await screen.findByRole("treeitem", { name: /^Published while in Desktop/ });
       expect(returned).toHaveAttribute("id", `st-row-chat:${nextId}`);
       expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
@@ -823,7 +827,7 @@ describe("Electron Studio root", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
-    expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
   });
 
   // t1jb parity (Figma 93.x, Web): Settings is a full view with its breadcrumb, not a tab beside Chat / Board /
@@ -860,7 +864,7 @@ describe("Electron Studio root", () => {
     act(() => { useUi.getState().requestSettingsSection("shortcuts"); });
     expect(settingsPane()).toHaveAttribute("data-section", "shortcuts");
     act(() => { runStudioShortcut("app.switch-1"); });
-    expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
@@ -926,13 +930,13 @@ describe("Electron Studio root", () => {
     const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
       expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
-      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -1093,10 +1097,10 @@ describe("Electron Studio root", () => {
     expect(onViewChange).toHaveBeenCalledWith("desktop");
   });
 
-  it("⌃⌘2 asks for Canvas and ⌘B collapses the sidebar", () => {
+  it("⇧⌃⌘2 asks for Canvas and ⌘B collapses the sidebar", () => {
     const onViewChange = vi.fn();
     render(<DesktopStudioRoot onViewChange={onViewChange} />);
-    fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true, metaKey: true });
+    fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true, metaKey: true, shiftKey: true });
     expect(onViewChange).toHaveBeenCalledWith("canvas");
     const before = useStudioShell.getState().layout.sidebarCollapsed;
     // ⌘B on macOS; Ctrl+Shift+B elsewhere, where bare Ctrl+B is the shell's (t14m, Herdr).
@@ -1216,9 +1220,11 @@ describe("Electron Studio root", () => {
     const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
     useStudioShell.setState({ active: true, hydrated: true });
     useDesktopStudioGate.setState({ shell: true });
-    render(<DesktopViewHost overlayOpen={false} />);
+    render(<DesktopViewHost overlayOpen={false} desktopHeader={<header>Desktop chrome</header>} />);
     expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
+    expect(screen.queryByText("Desktop chrome")).toBeNull();
     act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.getByText("Desktop chrome")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
   });
 
@@ -1545,6 +1551,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: name });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
+      browseSessionTree();
       expect(screen.getByRole("treeitem", { name: /api/ })).toHaveAttribute("aria-selected", "true");
     } finally {
       view.unmount();
@@ -1566,6 +1573,7 @@ describe("Electron Studio root", () => {
     });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
+      browseSessionTree();
       const row = await screen.findByRole("treeitem", { name: /^SSH agent/ });
       fireEvent.click(row);
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t7");
@@ -1603,7 +1611,7 @@ describe("Electron Studio root", () => {
       fireEvent.click(await scopes.findByRole("button", { name: "Expand ci" }));
       fireEvent.click(scopes.getByRole("button", { name: "Release Ops", exact: true }));
       fireEvent.click(scopes.getByRole("button", { name: "Expand Release Ops" }));
-      const agents = within(screen.getByRole("tree", { name: "Sessions" }));
+      const agents = within(browseSessionTree());
       const review = agents.getByRole("treeitem", { name: /^Review agent/ });
       expect(agents.getAllByRole("treeitem")).toEqual([review]);
       const shell = scopes.getByRole("button", { name: "Deploy shell", exact: true });
@@ -1612,9 +1620,9 @@ describe("Electron Studio root", () => {
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t7");
       fireEvent.click(review);
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t8");
-      fireEvent.keyDown(window, { code: "BracketLeft", key: "[", metaKey: true });
+      fireEvent.keyDown(window, { code: "BracketLeft", key: "[", ctrlKey: true, shiftKey: true });
       expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("local:ci/t7");
-      fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: true });
+      fireEvent.keyDown(window, { code: "BracketRight", key: "]", ctrlKey: true, shiftKey: true });
       expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("local:ci/t8");
       expect(useTabs.getState().tabs.filter((tab) => tab.sessionName === "local:ci/t7")).toHaveLength(1);
       expect(vi.mocked(invoke).mock.calls.slice(invocationStart).some(([channel]) => channel === "local-terminal:create")).toBe(false);
@@ -1995,6 +2003,7 @@ describe("Electron Studio root", () => {
     try {
       useConnection.setState({ userId: "user_attention", api: { post, get: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) } as never });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      browseSessionTree();
       const archive = await screen.findByRole("treeitem", { name: "Archive, 4" });
       fireEvent.click(archive);
       const inboxTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio");
@@ -2027,6 +2036,7 @@ describe("Electron Studio root", () => {
     useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
+      browseSessionTree();
       expect(screen.getByRole("treeitem", { name: /api.*Needs you/ })).toHaveAttribute("aria-selected", "false");
     } finally {
       view.unmount();
@@ -2070,6 +2080,7 @@ describe("Electron Studio root", () => {
     useTerminalAgentEvents.setState({ ...verified, runtimeSlot: "primary" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const mark = (pattern: RegExp, agent: string) => {
+      browseSessionTree();
       const row = screen.getByRole("treeitem", { name: pattern });
       expect(row.querySelector(`[data-herdr-agent=${agent}]`)).toBeInTheDocument();
       return row;
@@ -2164,6 +2175,7 @@ describe("Electron Studio root", () => {
     useTerminalAgentEvents.setState({ ...events, runtimeSlot: "owned-7" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
+      browseSessionTree();
       const row = await screen.findByRole("treeitem", { name: /^Review changes/ });
       expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?scopes=herdr");
       expect(screen.queryByText("Previous imported label")).toBeNull();

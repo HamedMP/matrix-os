@@ -25,7 +25,7 @@ export function useSidebarCloseSlide(main: RefObject<HTMLElement | null>, collap
     const dx = before.x - position.x;
     const dy = before.y - position.y;
     if (dx <= 0 && dy <= 0) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (document.documentElement.dataset.libraryInput==="keyboard" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     // Only the left (and top) edge moves: the area is already laid out at its new size, and a clip that starts at its
     // old edge opens to nothing, so the right side never moves (Hamed 2026-12-13).
     const clip = getComputedStyle(element).clipPath;

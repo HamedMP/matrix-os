@@ -4,6 +4,7 @@
 // Faults detected: Studio and Desktop both mounted (duplicate terminals), Studio persisted into
 // desktop-mode (older shells would drop it), built-in paths falling through to AppViewer, Studio
 // launcher entry visible with the flags off.
+import { browseSessionTree } from "../studio/browse-session-tree";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
@@ -159,7 +160,7 @@ async function pickView(title: string) {
 }
 
 const terminalSidebarRow = (ref: string) => {
-  const tree = screen.getByRole("tree", { name: "Sessions" });
+  const tree = browseSessionTree();
   const entries = within(tree).getAllByRole("treeitem").filter((row) => row.id.endsWith(`:${ref}`));
   expect(entries).toHaveLength(1);
   return entries[0]!;
@@ -251,6 +252,10 @@ describe("Web Studio", () => {
       }
       const dialog = await screen.findByRole("dialog", { name: "Open folder", exact: true });
       expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+      expect(dialog).toHaveAttribute("aria-modal", "false");
+      expect(dialog.closest(".st-shell-main")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", {name:"Close Open folder"}));
+      expect(dialog).not.toBeInTheDocument();
     } finally {
       view.unmount();
       lifetime.abort();
@@ -439,7 +444,7 @@ describe("Web Studio", () => {
     expect(state.focusedWindowId).toBe(state.windows[0]?.id);
   });
 
-  it("starts with Computers and Projects expanded and gives the upper pane 45 percent", () => {
+  it("starts with Computers and Projects expanded and gives the upper pane 69 percent", () => {
     const previousLayout = useWebStudioShell.getState().layout;
     try {
       useWebStudioShell.setState({ active: true, layout: useWebStudioShell.getInitialState().layout });
@@ -450,7 +455,12 @@ describe("Web Studio", () => {
       const projects = upper.getByRole("button", { name: "Projects", exact: true });
       expect(computers).toHaveAttribute("aria-expanded", "true");
       expect(projects).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toHaveAttribute("aria-valuenow", "45");
+      expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
+      expect(screen.getByRole("tablist", { name: "Session tabs" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Browse sessions in sidebar" }));
+      expect(screen.getByRole("tree", { name: "Sessions" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Show open tabs" }));
+      expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toHaveAttribute("aria-valuenow", "69");
       expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(false);
 
       fireEvent.click(projects);
@@ -479,21 +489,21 @@ describe("Web Studio", () => {
       pointer("pointerdown", 160);
       pointer("pointermove", 161);
       pointer("pointerup", 161);
-      expect(divider).toHaveAttribute("aria-valuenow", "45");
+      expect(divider).toHaveAttribute("aria-valuenow", "69");
       expect(localStorage.getItem(key)).toBe(before);
 
       pointer("pointerdown", 325);
       pointer("pointermove", 375);
-      expect(divider).toHaveAttribute("aria-valuenow", "55");
+      expect(divider).toHaveAttribute("aria-valuenow", "79");
       pointer("lostpointercapture", 375);
-      expect(divider).toHaveAttribute("aria-valuenow", "45");
+      expect(divider).toHaveAttribute("aria-valuenow", "69");
       expect(localStorage.getItem(key)).toBe(before);
 
       pointer("pointerdown", 325);
       pointer("pointermove", 375);
       pointer("pointerup", 375);
-      expect(divider).toHaveAttribute("aria-valuenow", "55");
-      expect(useWebStudioShell.getState().layout.paneSplit).toBeCloseTo(0.55);
+      expect(divider).toHaveAttribute("aria-valuenow", "79");
+      expect(useWebStudioShell.getState().layout.paneSplit).toBeCloseTo(0.79);
 
       fireEvent.keyDown(divider, { key: "Home" });
       expect(divider).toHaveAttribute("aria-valuenow", "20");
@@ -546,7 +556,7 @@ describe("Web Studio", () => {
       height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "terminal" });
     render(<Host />);
 
-    const row = () => within(screen.getByRole("tree", { name: "Sessions" })).getByRole("treeitem", { name: /^Release planning/ });
+    const row = () => within(browseSessionTree()).getByRole("treeitem", { name: /^Release planning/ });
     expect(row()).toHaveAttribute("id", `st-row-chat:${fixtureChat}`);
     expect(row()).toHaveAttribute("aria-selected", "false");
     fireEvent.click(row());
@@ -560,7 +570,7 @@ describe("Web Studio", () => {
     expect(row()).toHaveAttribute("aria-selected", "true");
   });
 
-  it("filters the lower V1 pane from the upper scope tree without creating a tab", () => {
+  it("filters the lower pane and reuses the preview when explicitly opening the same computer", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const scope = within(screen.getByRole("region", { name: "Sidebar scopes" }));
@@ -568,11 +578,13 @@ describe("Web Studio", () => {
     fireEvent.click(scope.getByRole("button", { name: /^Main computer$/ }));
     expect(all).toHaveAttribute("aria-pressed", "false");
     expect(upperTerminalTab("api")).toBeVisible();
-    expect(within(screen.getByRole("tree", { name: "Sessions" })).queryByRole("treeitem", { name: /^api/ })).toBeNull();
+    expect(within(browseSessionTree()).queryByRole("treeitem", { name: /^api/ })).toBeNull();
     expect(screen.getByText("Agents · Main computer · 0")).toBeVisible();
-    expect(useWindowManager.getState().windows).toHaveLength(0);
+    expect(useWindowManager.getState().windows).toHaveLength(1);
+    expect(document.querySelector(".st-tab[data-preview]")).toBeTruthy();
     fireEvent.click(scope.getByRole("button", { name: "Open Main computer in tab" }));
     expect(useWindowManager.getState().windows).toHaveLength(1);
+    expect(document.querySelector(".st-tab[data-preview]")).toBeNull();
     expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toBeVisible();
   });
 
@@ -806,7 +818,7 @@ describe("Web Studio", () => {
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
       fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
       fireEvent.click(appsTab());
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
@@ -864,13 +876,15 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       render(<WebViewHost />);
-      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
       expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      fireEvent.keyDown(window, { code: "KeyC", altKey: true });
+      expect(screen.queryByRole("heading", {name:"Computers"})).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("tree", { name: "Sessions" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
     } finally {
       cleanup();
       undoPane();
@@ -1038,7 +1052,7 @@ describe("Web Studio", () => {
   it("the sidebar is excluded from session replay", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    expect(screen.getByRole("tree", { name: "Sessions" }).closest(".ph-no-capture")).not.toBeNull();
+    expect(browseSessionTree().closest(".ph-no-capture")).not.toBeNull();
   });
 
   // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox tab, the tab
@@ -1094,7 +1108,7 @@ describe("Web Studio", () => {
       expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
       const scopeRows = screen.getByRole("list", { name: "Items in kiki" });
       expect(within(scopeRows).getByText("Idle", { exact: true })).toBeVisible();
-      expect(screen.getByRole("tree", { name: "Sessions" }).querySelector("[data-shelf-header]")).toBeNull();
+      expect(browseSessionTree().querySelector("[data-shelf-header]")).toBeNull();
       openWebTerminalRef.mockClear();
       fireEvent.click(within(screen.getByRole("list", { name: "Items in kiki" })).getByRole("button", { name: "Open" }));
       expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
@@ -1198,7 +1212,7 @@ describe("Web Studio", () => {
         };
       }) }) }));
       expect(within(screen.getByRole("region", { name: "Sidebar scopes" })).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
-      const sidebar = screen.getByRole("tree", { name: "Sessions" });
+      const sidebar = browseSessionTree();
       expect(sidebar.querySelector("[data-shelf-header]")).toBeNull();
       const names = within(sidebar).getAllByRole("treeitem").map((row) => row.getAttribute("aria-label") ?? "");
       expect(names.filter((label) => /^(Approval pending|Working build|Recent agent)/.test(label)).map((label) => label.split(",")[0]))
@@ -1868,7 +1882,7 @@ describe("Web Studio", () => {
     const computer = scope.getByRole("button", { name: "Main computer" });
     fireEvent.click(computer);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "web" } });
-    expect(within(screen.getByRole("tree", { name: "Sessions" })).queryByRole("treeitem", { name: /api/i })).toBeNull();
+    expect(within(browseSessionTree()).queryByRole("treeitem", { name: /api/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(computer).toHaveAttribute("aria-pressed", "true");
   });

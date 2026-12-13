@@ -76,6 +76,8 @@ type StudioSidebarV1Sources = SidebarSources & {
 
 export interface StudioSidebarV1Model {
   sections: StudioSidebarV1Section[];
+  /** Canonical owner rows include cross-computer and empty Spaces once. */
+  spaces?: StudioSidebarV1ScopeRow[];
   rows: SidebarRow[];
   /** Scoped terminal navigation still includes shells even though the lower pane displays agents. */
   terminalRows: SidebarRow[];
@@ -386,7 +388,7 @@ export function buildStudioSidebarV1(
     pinnedRows.push(occurrence({ scope, label: row.label, color: row.color, computer: row.computer }, "pinned"));
   }
   const counts = scopeCounts(scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers), unsortedByComputer);
-  for (const row of [...scopes, ...pinnedRows]) {
+  for (const row of [...scopes, ...pinnedRows, ...ownerRows]) {
     const key = studioSidebarV1ScopeKey(row.scope);
     row.pinned = pinnedKeys.has(key);
     row.count = counts.get(key) ?? 0;
@@ -407,6 +409,7 @@ export function buildStudioSidebarV1(
   visit(items, (node) => { if (node.kind !== "split") count += 1; });
 
   return {
+    spaces: ownerRows,
     sections: [
       { id: "pinned", rows: pinnedRows, collapsed: config.sections.find(({ kind }) => kind === "pinned")?.collapsed },
       { id: "computers", rows: [all, ...unplaced, ...computerRows] },

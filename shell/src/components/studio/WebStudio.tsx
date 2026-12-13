@@ -13,13 +13,13 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useComputerNumberKeys, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage, scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderBrowserDialog, StudioFolderPageContext, type StudioInboxHost,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
@@ -82,7 +82,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, STUDIO_SIDEBAR_ALL, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, STUDIO_SIDEBAR_ALL, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
@@ -291,10 +291,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   });
   const selectedComputer = sidebarV1.selectedComputer;
   const rows = sidebarV1.model.rows;
-  // ⌥1–9 select a computer in sidebar order, ⌥0 all computers (Hamed 2026-12-13).
-  const computerOrder = useMemo(() => sidebarV1.model.sections.find(({ id }) => id === "computers")?.rows
-    .flatMap(({ scope }) => scope.kind === "computer" ? [scope.id] : []) ?? [], [sidebarV1.model]);
-  useComputerNumberKeys(computerOrder, (id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id }));
   // ⌘K Go to: computers, spaces and projects with the sidebar's marks (Hamed 2026-12-13).
   const selectSidebarScope = sidebarV1.onSelect;
   const palettePlaces = useMemo(() => studioPalettePlaces(sidebarV1.model, selectSidebarScope), [sidebarV1.model, selectSidebarScope]);
@@ -837,6 +833,22 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
+      <StudioLibrary browser model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
+        tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
+        onNew={()=>{if(sidebarV1.selection.kind==="project")newTerminalInProject({id:sidebarV1.selection.id,name:sidebarV1.model.label});else newTerminal();}}
+        onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}
+        folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesState={spacesSnapshot.status}
+        retrySpaces={() => {
+          void spacesController.refresh().catch((error: unknown) => {
+            console.warn("Spaces refresh failed", error instanceof Error ? error.name : "UnknownError");
+            attentionNotify.error("Couldn’t refresh Spaces. Try again.");
+          });
+        }}
+        disabled={pageActive || settingsTakeover || !!railPane.pane || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed}
+        sessionKey={id=>id===activeId?selectedSidebarKey??undefined:undefined}
+        create={{Computers:()=>open("Computers","__computers__"),Projects:folderBrowser.openDefault,Spaces:spacesReady?()=>openInlineSpace():undefined}}
+        inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
+        rowMenu={spaceActions.sections} menuFor={(_,row)=>row?spaceRowMenu(row)??[]:[]}>
       <ShellLayout
         computerOrder={sidebarComputerOrder}
         banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
@@ -953,6 +965,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         ) : undefined}
         statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => { if (!folderBrowserOpen) setPaletteOpen(true); }} />}
       />
+      </StudioLibrary>
       <StudioPalette
         open={paletteOpen && !folderBrowserOpen}
         onOpenChange={setPaletteOpen}
@@ -968,7 +981,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         computerLabel={COMPUTER_LABEL}
         fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
       />
-      <StudioFolderBrowserDialog controller={folderBrowser.controller} host={folderBrowser.host} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -990,7 +1002,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup}
-        omitShortcuts={BROWSER_RESERVED_SHORTCUTS} hostShortcuts={agentsOn || masterChatOn ? [approvalShortcutHint()] : undefined} /> : null}
+        onOpenSettings={()=>{setSheetOpen(false);openSettings("shortcuts");}} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} hostShortcuts={agentsOn || masterChatOn ? [approvalShortcutHint()] : undefined} /> : null}
       {chatDeleteDialog}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}

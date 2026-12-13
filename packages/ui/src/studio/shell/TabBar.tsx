@@ -1,11 +1,14 @@
-import { useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { StudioFolderBrowserDialog } from "../folder-browser/StudioFolderBrowserDialog.js";
+import { useLayoutEffect, useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Status } from "../primitives/Status.js";
-import { Plus, Share2, X, type LucideIcon } from "lucide-react";
+import { Pin, Plus, Share2, X, type LucideIcon } from "lucide-react";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
-import { Menu, type MenuSection } from "./Menu.js";
+import { LibraryDirectory } from "./LibraryDirectory.js";
+import { useLibrary } from "./LibraryContext.js";
+import { ContextMenu, Menu, type MenuSection } from "./Menu.js";
 import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
@@ -42,6 +45,8 @@ const KIND_ICON = {
 
 export interface TabProps extends TabView {
   active: boolean;
+  number?: number;
+  vertical?: boolean;
   /** Keyboard entry when the main area owns selection. */
   tabStop?: boolean;
   onActivate: () => void;
@@ -55,15 +60,22 @@ const BADGE_LABEL: Record<Exclude<TabBadge, "none">, string> = {
   dirty: "Unsaved", working: "Working", "needs-you": "Needs you", done: "Done",
 };
 
-export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, tabStop = active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, number, vertical, computer, tabStop = active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+  const lib = useLibrary();
+  const pinned = lib?.pinned.includes(id);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (active) root.current?.scrollIntoView?.({block:"nearest",inline:"nearest"}); }, [active,number]);
   const Icon = icon ?? KIND_ICON[kind];
   const badgeLabel = badge === "none" ? undefined : BADGE_LABEL[badge];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     if (event.key === "Delete") { event.preventDefault(); onClose(); }
   };
-  return (
+  const content = (
     <div
+      ref={root}
+      data-preview={lib?.preview===id || undefined}
+      onDoubleClick={()=>{if (lib?.preview===id) lib.keep();}}
       className={kind === "project" ? "st-tab ph-no-capture" : "st-tab"}
       data-studio-nav=""
       data-selected={active ? "true" : undefined}
@@ -73,7 +85,13 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
       onContextMenu={onContextMenu}
       onDragStart={onDragStart}
-      onDragOver={(event) => event.preventDefault()}
+      onDragOver={(event) => {
+        event.preventDefault();
+        const el=event.currentTarget, rect=el.getBoundingClientRect();
+        el.dataset.drop=vertical?(event.clientY<rect.top+rect.height/2?"top":"bottom"):(event.clientX<rect.left+rect.width/2?"left":"right");
+      }}
+      onDragLeave={event=>{delete event.currentTarget.dataset.drop;}}
+      onDragEnd={()=>document.querySelectorAll(".st-tab[data-drop]").forEach(el=>el.removeAttribute("data-drop"))}
       onDrop={onDrop}
     >
       <button
@@ -87,8 +105,10 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
         onClick={onActivate}
         onKeyDown={onKeyDown}
       >
-        {kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
+        {number !== undefined && number<9 && lib?.hint===(vertical?"left":"top") ? <kbd aria-hidden>{number+1}</kbd>
+          : pinned ? <Pin aria-hidden/> : kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
+        {vertical ? <small aria-hidden className="st-session-machine" title={computer.name}>{computer.name}</small> : null}
         {badge === "working" || badge === "needs-you" || badge === "done"
           // Figma Status 3030:9: Working spins, the others are dots; every state names itself on hover.
           ? <span className="st-tab-badge" data-badge={badge}><Status status={badge} dot /></span>
@@ -99,9 +119,23 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
       </button>
     </div>
   );
+  if (!lib || number===undefined) return content;
+  const group=vertical?lib.left:lib.top;
+  const canMove=(to:number)=>group[to] && lib.pinned.includes(group[to]!.id)===pinned;
+  const tab=group[number];
+  const sessionKey=vertical?lib.sessionKey?.(id):undefined;
+  const session=sessionKey && [...lib.model.rows,...lib.model.terminalRows].find(row=>row.key===sessionKey || (row.type==="session" && row.terminalKey===sessionKey));
+  const sections:MenuSection[]=[{id:"tab",items:[
+    {id:"pin",label:pinned?"Unpin":"Pin",icon:Pin,onSelect:()=>lib.pin(id)},
+    {id:"prev",label:vertical?"Move up":"Move left",disabled:!canMove(number-1),onSelect:()=>lib.move(id,number-1)},
+    {id:"next",label:vertical?"Move down":"Move right",disabled:!canMove(number+1),onSelect:()=>lib.move(id,number+1)},
+  ]},...(session ? lib.rowMenu?.(session)??[]:tab ? lib.menuFor?.(tab,lib.owner(id))??[]:[]),
+  {id:"close",items:[{id:"close",label:"Close",icon:X,onSelect:onClose}]}];
+  return <ContextMenu label={title} sections={sections}>{content}</ContextMenu>;
 }
 
 export interface TabBarProps {
+  vertical?: boolean;
   tabs: readonly TabView[];
   activeId: string | null;
   onActivate: (id: string) => void;
@@ -116,16 +150,23 @@ export interface TabBarProps {
 }
 
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
-export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing, leading }: TabBarProps) {
+export function TabBar(props: TabBarProps) {
+  const lib = useLibrary();
+  const {vertical, onNew, newMenu, onMove, trailing, leading}=props;
+  const tabs=lib?(vertical?lib.left:lib.top):props.tabs;
+  const activeId=lib?(lib.page||lib.folder?.controller.request?null:lib.activeId):props.activeId;
+  const onActivate=lib?.onActivate??props.onActivate;
+  const onClose=lib?.onClose??props.onClose;
   const dragging = useRef<string | null>(null);
   const active = tabs.findIndex((tab) => tab.id === activeId);
   const tabStop = Math.max(0, active);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (tabs.length === 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return;
+    const forward=vertical?"ArrowDown":"ArrowRight";
+    if (!tabs.length || (event.key!==forward && event.key!==(vertical?"ArrowUp":"ArrowLeft"))) return;
     const focusedId = (event.target as HTMLElement).closest('[role="tab"]')?.id;
     const focused = tabs.findIndex((tab) => `st-tab-${tab.id}` === focusedId);
     const index = focused >= 0 ? focused : tabStop;
-    const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % Math.max(1, tabs.length)];
+    const next = tabs[(index + (event.key === forward ? 1 : tabs.length - 1)) % Math.max(1, tabs.length)];
     if (next) {
       event.preventDefault();
       onActivate(next.id);
@@ -133,27 +174,40 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, on
     }
   };
   return (
-    <div className="st-tabbar" data-studio-nav="">
+    <><div className="st-tabbar" data-studio-nav="" data-session-strip={vertical || undefined}>
       {leading}
-      <div className="st-tabbar-scroll" role="tablist" aria-label="Open tabs" onKeyDown={onKeyDown}>
+      {lib?.collapsed && !vertical && lib.left.length>0 && <Menu label="Session tabs" sections={[{id:"sessions",items:lib.left.map((item)=>({
+        id:item.id,label:item.title,checked:item.id===lib.activeId,onSelect:()=>lib.onActivate(item.id),
+      }))}]} trigger={<button type="button" className="st-library-page-tab">{lib.left.find(item=>item.id===lib.activeId)?.title??"Sessions"} · {lib.left.length}</button>}/>}
+      <div className="st-tabbar-scroll" role="tablist" aria-label={vertical?"Session tabs":"Open tabs"} aria-orientation={vertical?"vertical":"horizontal"} onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => (
           <Tab
             key={tab.id}
-            {...tab}
+            {...tab} number={index} vertical={vertical}
             active={tab.id === activeId}
             tabStop={index === tabStop}
             onActivate={() => onActivate(tab.id)}
             onClose={() => onClose(tab.id)}
-            onDragStart={(event) => { dragging.current = tab.id; event.dataTransfer.effectAllowed = "move"; }}
-            onDrop={() => { if (dragging.current && dragging.current !== tab.id) onMove?.(dragging.current, index); dragging.current = null; }}
+            onDragStart={(event) => { dragging.current = tab.id; if(event.dataTransfer)event.dataTransfer.effectAllowed = "move"; }}
+            onDrop={event => {
+              const edge=event.currentTarget.dataset.drop;
+              delete event.currentTarget.dataset.drop;
+              const from=tabs.findIndex(t=>t.id===dragging.current);
+              if (from>=0 && dragging.current && dragging.current!==tab.id){
+                if(lib)lib.move(dragging.current,!edge?index:index+Number(edge==="bottom"||edge==="right")-Number(from<index));
+                else onMove?.(dragging.current,index);
+              }
+              dragging.current=null;
+            }}
           />
         ))}
       </div>
+      {lib && !vertical && lib.folder?.controller.request ? <button type="button" aria-label="Close Open folder" className="st-library-page-tab" onClick={()=>lib.show(null)}>Open folder<X aria-hidden/></button> : lib && !vertical && lib.page ? <button className="st-library-page-tab" onClick={()=>lib.show(null)} title="Return to tabs">{lib.page}<X aria-hidden/></button>:null}
       {newMenu && newMenu.length > 0
         ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" data-testid="studio-new-menu" />} />
         : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />
       {trailing}
-    </div>
+    </div>{lib && !vertical ? lib.folder?.controller.request ? <StudioFolderBrowserDialog {...lib.folder} embedded/> : <LibraryDirectory/>:null}</>
   );
 }

@@ -5,7 +5,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { registerStudioCommand, ShortcutSheet, ShortcutsSettingsPage, studioCommands, STUDIO_CORE_SHORTCUTS } from "@matrix-os/ui/studio";
+import { registerStudioCommand, ShortcutSheet, ShortcutsSettingsPage, studioCommands } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
@@ -29,7 +29,7 @@ describe("shortcut views share one registry", () => {
     expect(inSheet).toEqual(inPage);
     expect(inPage).toContain("Capture to Brain");
     expect(inPage).not.toContain("No shortcut here");
-    expect(inPage.length).toBe(STUDIO_CORE_SHORTCUTS.length + 1);
+    expect(inPage).toEqual(expect.arrayContaining(["Switch place tab", "Switch session tab", "Go to computer", "Go to Space"]));
     expect(screen.getByRole("region", { name: "Brain" })).toBeInTheDocument();
   });
 
@@ -45,7 +45,7 @@ describe("shortcut views share one registry", () => {
     const sheet = render(<ShortcutSheet open onClose={() => undefined} isFlagOn={() => true} />);
     const row = [...sheet.baseElement.querySelectorAll(".st-shortcut-row")].find((el) => el.textContent?.startsWith("Switch to Desktop"))!;
     const keys = [...row.querySelectorAll(".st-kbd")].map((el) => el.textContent);
-    expect(keys).toHaveLength(3);
-    if (!/mac/i.test(navigator.platform)) expect(keys).toEqual(["Ctrl", "Super", "1"]);
+    expect(keys).toHaveLength(4);
+    if (!/mac/i.test(navigator.platform)) expect(keys).toEqual(["Ctrl", "Super", "Shift", "1"]);
   });
 });

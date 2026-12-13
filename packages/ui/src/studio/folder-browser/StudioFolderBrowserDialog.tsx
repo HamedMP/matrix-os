@@ -183,11 +183,16 @@ function BrowserSession({ host, request, close }: {
   </form>;
 }
 
-export function StudioFolderBrowserDialog({ controller, host }: {
+export function StudioFolderBrowserDialog({ controller, host, embedded }: {
+  embedded?: boolean;
   controller: StudioFolderBrowserController;
   host: StudioFolderBrowserHost;
 }) {
   const { request, close } = controller;
+  if (embedded) return request ? <section role="dialog" aria-modal="false" aria-label="Open folder" className="st-library-folder st-folder-browser ph-no-capture">
+    <h2 className="st-dialog-title st-folder-browser-title">Open folder</h2>
+    <BrowserSession key={request.id} host={host} request={request} close={close} />
+  </section> : null;
   return <Dialog open={request !== null} onClose={close} tone="studio" aria-label="Open folder" className="st-folder-browser ph-no-capture">
     <h2 className="st-dialog-title st-folder-browser-title">Open folder</h2>
     {request ? <BrowserSession key={request.id} host={host} request={request} close={close} /> : null}

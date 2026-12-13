@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { StudioLibrary, LibrarySessions } from "../../packages/ui/src/studio/shell/StudioLibrary";
+import { TabBar, type TabView } from "../../packages/ui/src/studio/shell/TabBar";
+import { STUDIO_SIDEBAR_ALL } from "../../packages/ui/src/studio/model/sidebar-v1";
+
+afterEach(cleanup);
+const computer = { name: "This computer", kind: "local", connection: "connected" } as const;
+const tabs: TabView[] = [
+  { id: "p", title: "Studio", kind: "project", computer },
+  { id: "s", title: "Tests", kind: "terminal", computer },
+  { id: "c", title: "Ideas", kind: "chat", computer },
+];
+function fixture() {
+  const activate = vi.fn(),
+    close = vi.fn(),
+    open = vi.fn(),
+    select = vi.fn();
+  const props = { tabs, activeId: "s", onActivate: activate, onClose: close };
+  render(
+    <StudioLibrary
+      {...props}
+      model={{
+        sections: [
+          { id: "computers", rows: [{ scope: { kind: "computer", id: "local" }, key: "local", label: "This computer" }] },
+        ],
+        label: "Everything",
+        count: 0,
+        rows: [],
+        terminalRows: [],
+      }}
+      selection={STUDIO_SIDEBAR_ALL}
+      onSelect={select}
+      openScope={open}
+      canOpen={() => true}
+      onOpen={vi.fn()}
+      onNew={vi.fn()}
+      onNewChat={vi.fn()}
+    >
+      <LibrarySessions />
+      <TabBar {...props} />
+    </StudioLibrary>,
+  );
+  return { activate, close, open, select };
+}
+it("separates session tabs, numbers each row independently and closes only the requested row", () => {
+  const { activate, close } = fixture();
+  expect(within(screen.getByRole("tablist", { name: "Open tabs" })).getAllByRole("tab")).toHaveLength(1);
+  fireEvent.keyDown(window, { key: "Alt", code: "AltLeft", altKey: true });
+  expect(within(screen.getByRole("tablist", { name: "Session tabs" })).getByText("2")).toBeTruthy();
+  fireEvent.keyDown(window, { code: "Digit2", altKey: true });
+  expect(activate).toHaveBeenCalledWith("c");
+  fireEvent.keyDown(window, { code: "KeyW", altKey: true });
+  expect(close).toHaveBeenCalledWith("s");
+  fireEvent.keyDown(window, { code: "Digit1", metaKey: true });
+  expect(activate).toHaveBeenCalledWith("p");
+});
+it("opens Computers, leaves the previous selection alone, then selects a visible result", () => {
+  const { select, open } = fixture();
+  fireEvent.keyDown(window, { code: "KeyC", altKey: true });
+  expect(screen.getByRole("heading", { name: "Computers" })).toBeTruthy();
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { code: "Digit1" });
+  expect(open).toHaveBeenCalledWith({ kind: "computer", id: "local" });
+});
+it("does not intercept option typing, composition or keys inside menus", () => {
+  const { activate } = fixture();
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  fireEvent.keyDown(input, { altKey: true, code: "Digit2" });
+  fireEvent.keyDown(window, { altKey: true, code: "Digit2", isComposing: true });
+  input.remove();
+  expect(activate).not.toHaveBeenCalled();
+});
+it("preserves a preview after using its contents and supports back and forward", () => {
+  function Host() {
+    const [ids, setIds] = React.useState<string[]>([]);
+    const [activeId, setActive] = React.useState<string | null>(null);
+    const props = {
+      tabs: ids.map((id) => ({ ...tabs[0]!, id, title: id })),
+      activeId,
+      onActivate: setActive,
+      onClose: (id: string) => setIds((all) => all.filter((t) => t !== id)),
+    };
+    return (
+      <StudioLibrary
+        {...props}
+        model={{
+          sections: [
+            {
+              id: "computers",
+              rows: ["Main", "Build", "Local"].map((id) => ({ scope: { kind: "computer" as const, id }, key: id, label: id })),
+            },
+          ],
+          label: "Everything",
+          count: 0,
+          rows: [],
+          terminalRows: [],
+        }}
+        selection={STUDIO_SIDEBAR_ALL}
+        onSelect={() => {}}
+        openScope={(s) => {
+          setIds((all) => [...all, s.id]);
+          setActive(s.id);
+        }}
+        canOpen={() => true}
+        onOpen={vi.fn()}
+        onNew={vi.fn()}
+        onNewChat={vi.fn()}
+      >
+        <TabBar {...props} />
+        <div className="st-tab-panels">
+          <button>Use page</button>
+        </div>
+      </StudioLibrary>
+    );
+  }
+  render(<Host />);
+  const choose = (index: number) => fireEvent.keyDown(window, { ctrlKey: true, metaKey: true, code: "Digit" + index });
+  choose(1);
+  choose(2);
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  fireEvent.pointerDown(screen.getByText("Use page"));
+  choose(3);
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  fireEvent.keyDown(window, { metaKey: true, code: "BracketLeft" });
+  expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Build");
+  fireEvent.keyDown(window, { metaKey: true, code: "BracketRight" });
+  expect(screen.getByRole("tab", { selected: true }).textContent).toContain("Local");
+});
+
+it("shows a recoverable Spaces error instead of reporting an empty collection", () => {
+  const retry = vi.fn();
+  const props = { tabs, activeId: "s", onActivate: vi.fn(), onClose: vi.fn() };
+  render(
+    <StudioLibrary
+      {...props}
+      model={{ sections: [], label: "Everything", count: 0, rows: [], terminalRows: [] }}
+      spacesState="unavailable"
+      retrySpaces={retry}
+      selection={STUDIO_SIDEBAR_ALL}
+      onSelect={vi.fn()}
+      openScope={vi.fn()}
+      canOpen={() => true}
+      onOpen={vi.fn()}
+      onNew={vi.fn()}
+      onNewChat={vi.fn()}
+    >
+      <TabBar {...props} />
+    </StudioLibrary>,
+  );
+  fireEvent.keyDown(window, { code: "KeyS", altKey: true });
+  expect(screen.queryByText("No spaces yet.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+});

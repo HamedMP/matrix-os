@@ -7,12 +7,12 @@ import { useComputerNumberKeys } from "../../packages/ui/src/studio/shell/use-co
 // types a symbol, ⌘/⌃ chords stolen, a missing computer selected, and keys reaching the terminal after a switch.
 afterEach(cleanup);
 
-describe("⌥ number keys for computers", () => {
-  it("selects the Nth computer, the last on ⌥9 and all on ⌥0", () => {
+describe("⌘⌃ number keys for computers", () => {
+  it("selects the Nth computer, the last on ⌘⌃9 and all on ⌥0", () => {
     const onSelect = vi.fn();
     renderHook(() => useComputerNumberKeys(["local", "ssh:ci", "computer:primary"], onSelect));
-    fireEvent.keyDown(window, { key: "™", code: "Digit2", altKey: true });
-    fireEvent.keyDown(window, { key: "ª", code: "Digit9", altKey: true });
+    fireEvent.keyDown(window, { key: "™", code: "Digit2", ctrlKey: true, metaKey:true });
+    fireEvent.keyDown(window, { key: "ª", code: "Digit9", ctrlKey: true, metaKey:true });
     fireEvent.keyDown(window, { key: "º", code: "Digit0", altKey: true });
     expect(onSelect.mock.calls).toEqual([["ssh:ci"], ["computer:primary"], ["all"]]);
   });
@@ -22,7 +22,8 @@ describe("⌥ number keys for computers", () => {
     renderHook(() => useComputerNumberKeys(["local"], onSelect));
     fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: true });
     fireEvent.keyDown(window, { key: "1", code: "Digit1", altKey: true, shiftKey: true });
-    const missing = new KeyboardEvent("keydown", { key: "£", code: "Digit3", altKey: true, cancelable: true });
+    fireEvent.keyDown(window, {code: "Digit1", altKey:true});
+    const missing = new KeyboardEvent("keydown", { key: "£", code: "Digit3", ctrlKey: true, metaKey:true, cancelable: true });
     window.dispatchEvent(missing);
     expect(onSelect).not.toHaveBeenCalled();
     expect(missing.defaultPrevented).toBe(false);

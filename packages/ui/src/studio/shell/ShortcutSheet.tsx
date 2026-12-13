@@ -1,3 +1,5 @@
+import { useLibraryBindings } from "./library-bindings.js";
+import { libraryEntries } from "./LibrarySettings.js";
 import { useState } from "react";
 import { X } from "lucide-react";
 import { Dialog } from "../../Dialog.js";
@@ -44,7 +46,9 @@ export function ShortcutSheet({ open, onClose, isFlagOn, onOpenSettings, omitSho
   const commands = visibleEntries(useRegistry(studioCommands), isFlagOn);
   const q = query.trim().toLowerCase();
   const host = hostShortcuts.filter((entry) => !q || entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q));
-  const groups = groupShortcuts(withHostShortcuts(shortcutEntries(commands, query, omitShortcuts), host));
+  const keys=useLibraryBindings();
+  const entries = libraryEntries(keys, query, !!omitShortcuts, shortcutEntries(commands, query, omitShortcuts));
+  const groups = groupShortcuts(withHostShortcuts(entries, host));
   return (
     <Dialog open={open} onClose={onClose} tone="studio" className="st-shortcut-sheet" aria-label="Keyboard shortcuts">
       <div className="st-shortcut-sheet-header">

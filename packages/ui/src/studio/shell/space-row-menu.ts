@@ -19,7 +19,7 @@ export function studioSpaceRowMenu(options: {
   return (row) => {
     const { controller } = options;
     if (row.scope.kind !== "space" || !controller) return null;
-    const id = row.scope.id;
+    const id = row.scope.id.replace(/^user:/, "");
     const snapshot = controller.getSnapshot();
     const space = snapshot.status === "ready" ? snapshot.spaces.find((entry) => entry.id === id) : undefined;
     if (!space) return null;
@@ -35,7 +35,7 @@ export function studioSpaceRowMenu(options: {
         { id: "space-color-default", label: "Default", checked: space.color === null, onSelect: () => setColor(null) },
         ...COLORS.map((color) => ({ id: `space-color-${color}`, label: colorName(color), checked: space.color === color, onSelect: () => setColor(color) })),
       ] },
-      ...(options.openScope ? [{ id: "space-rename", label: "Rename…", icon: Pencil, onSelect: () => options.openScope?.({ kind: "space", id }) }] : []),
+      ...(options.openScope ? [{ id: "space-rename", label: "Rename…", icon: Pencil, onSelect: () => options.openScope?.({ kind: "space", id: row.scope.id }) }] : []),
     ] }];
   };
 }

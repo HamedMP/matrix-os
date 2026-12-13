@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { dispatchLibraryCommand, agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
@@ -207,6 +207,10 @@ export function activateStudioTabByNumber(n: number): void {
  */
 export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (!useStudioTabsView.getState().mounted) return false;
+  if (id === "tabs.close" && closeFocusedInspectorTab()) return true;
+  const current = useTabs.getState().activeTabId;
+  const mainTab = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, current)?.tab;
+  if (dispatchLibraryCommand(id, mainTab?.id ?? current)) return true;
   if (id === "nav.palette") {
     const view = useStudioTabsView.getState();
     view.setPaletteOpen(!view.paletteOpen);
@@ -258,8 +262,6 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     if (active) activateStudioTab(active);
     return true;
   }
-  // ⌘W with focus in a chat's side panel closes the panel's tab, not the chat (Hamed 2026-12-13).
-  if (id === "tabs.close" && closeFocusedInspectorTab()) return true;
   if (id === "tabs.close" || id === "terminal.end" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, active);

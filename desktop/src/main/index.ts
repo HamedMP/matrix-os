@@ -4,7 +4,8 @@ import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack"
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
 import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeTheme, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { devDockIcon } from "./platform/dev-dock-icon";
 import { applyWindowAppearance } from "./platform/window-appearance";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
@@ -399,7 +400,7 @@ if (!gotLock) {
       // the dock shows Electron's default icon unless we set the brand icon.
       if (process.platform === "darwin" && !app.isPackaged && app.dock) {
         try {
-          app.dock.setIcon(join(app.getAppPath(), "build", "icon.png"));
+          app.dock.setIcon(await devDockIcon(nativeImage, join(app.getAppPath(), "build", "icon.icns")));
         } catch (err: unknown) {
           console.warn(
             "[main] could not set dev dock icon:",

@@ -1,3 +1,5 @@
+import { libraryEntries } from "./LibrarySettings.js";
+import { useLibraryBindings } from "./library-bindings.js";
 import { useState } from "react";
 import { useRegistry } from "../registry/create-registry.js";
 import { studioCommands, visibleEntries } from "../registry/registries.js";
@@ -13,7 +15,8 @@ import { SidebarSearch } from "../primitives/SidebarSearch.js";
 export function ShortcutsSettingsPage({ isFlagOn }: { isFlagOn: (flag: string) => boolean }) {
   const [query, setQuery] = useState("");
   const commands = visibleEntries(useRegistry(studioCommands), isFlagOn);
-  const groups = groupShortcuts(shortcutEntries(commands, query));
+  const keys = useLibraryBindings();
+  const groups = groupShortcuts(libraryEntries(keys, query, false, shortcutEntries(commands, query)));
   return (
     <div className="st-root st-settings-page">
       <h2 className="st-dialog-title">Shortcuts</h2>

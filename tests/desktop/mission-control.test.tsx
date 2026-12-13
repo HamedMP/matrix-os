@@ -52,6 +52,8 @@ vi.mock("../../desktop/src/renderer/src/features/studio/DesktopStudioRoot", () =
 
 describe("MissionControl", () => {
   beforeEach(() => {
+    // A gated Studio host subscribes to folder deep links even while Desktop is active.
+    vi.stubGlobal("operator", { invoke: vi.fn(async () => ({ link: null })), on: vi.fn(() => () => undefined) });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     clearDesktopApps();
     useTabs.setState(useTabs.getInitialState(), true);
@@ -123,6 +125,7 @@ describe("MissionControl", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    useStudioShell.getState().flush();
     vi.unstubAllGlobals();
     useConnection.setState({
       status: "loading",

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { ChevronLeft, PanelLeft } from "lucide-react";
+import { useLibrary } from "./LibraryContext.js";
+import { ChevronRight, ChevronLeft, PanelLeft } from "lucide-react";
 import { rabbitMarkSvg } from "@matrix-os/brand/marks";
 import { IconButton } from "../primitives/IconButton.js";
 
@@ -27,6 +28,7 @@ export function MatrixMark() {
 
 /** Figma Titlebar `3031:69` and signed-out Titlebar `3107:57202`. */
 export function Titlebar({ trafficLights = "none", signedIn, brand, agentSlot, actions, onToggleSidebar, sidebarCollapsed, onBack }: TitlebarProps) {
+  const library=useLibrary();
   return (
     <header className="st-titlebar" data-studio-nav="" data-traffic-lights={trafficLights}>
       {brand ?? <><MatrixMark /><span className="st-titlebar-title">Matrix</span></>}
@@ -34,6 +36,10 @@ export function Titlebar({ trafficLights = "none", signedIn, brand, agentSlot, a
       {signedIn ? agentSlot : <span className="st-titlebar-signed-out">Not signed in</span>}
       {actions}
       {onToggleSidebar ? <IconButton icon={PanelLeft} label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"} onClick={onToggleSidebar} active={!sidebarCollapsed} /> : null}
+      {!onBack && library && !library.disabled && <>
+        <IconButton icon={ChevronLeft} label="Go back" disabled={!library.backward&&!library.page} onClick={()=>library.history(-1)}/>
+        <IconButton icon={ChevronRight} label="Go forward" disabled={!library.forward} onClick={()=>library.history(1)}/>
+      </>}
       {onBack ? <IconButton icon={ChevronLeft} label="Back" onClick={onBack} /> : null}
     </header>
   );

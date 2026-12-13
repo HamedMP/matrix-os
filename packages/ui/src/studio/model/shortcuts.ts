@@ -127,7 +127,7 @@ export type StudioChordAction =
  * other key. Off macOS the shell-colliding chords take their Ctrl+Shift form, so bare Ctrl+K / Ctrl+B reach the shell.
  */
 export function studioChordAction(event: ChordEvent, mac = isMacPlatform()): StudioChordAction | null {
-  if (event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey) {
+  if (event.ctrlKey && event.metaKey && !event.altKey) {
     const view = /^Digit([1-3])$/.exec(event.code)?.[1];
     if (view) return { type: "view", view: (["desktop", "canvas", "studio"] as const)[Number(view) - 1]! };
   }

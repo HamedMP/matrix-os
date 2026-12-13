@@ -1,0 +1,437 @@
+/* Library uses the same tab control for both axes. Only the left edge of the shell animates. */
+.st-library-all {
+  margin: 1px 0 4px;
+  flex: none;
+}
+.st-library-all[aria-pressed="true"],
+.st-v1-section[data-current] > .st-v1-section-header {
+  background: var(--studio-sidebar-selected);
+  border-radius: var(--studio-radius-sm);
+}
+.st-library-sessions {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+  gap: 3px;
+}
+.st-library-sessions .st-v1-section-header {
+  flex: none;
+  gap: 5px;
+}
+.st-library-sessions .st-v1-section-header button:first-child {
+  min-width: 0;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-library-sessions small,
+.st-library-page small {
+  color: var(--studio-text-muted);
+  font: var(--studio-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.st-library-sessions .st-tabbar {
+  height: auto;
+  padding: 0;
+  min-height: 0;
+  -webkit-app-region: no-drag;
+}
+.st-library-sessions .st-tabbar-scroll {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  flex-direction: column;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.st-library-sessions .st-tabbar > .st-tabbar-spacer {
+  display: none;
+}
+.st-library-sessions .st-tab {
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  border-radius: var(--studio-radius-sm);
+}
+.st-library-sessions .st-tab-main {
+  flex: 1;
+  font: var(--studio-text-body);
+}
+.st-library-sessions .st-tab-label {
+  text-align: left;
+  flex: 1;
+}
+.st-session-machine {
+  max-width: 35%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font: var(--studio-text-caption);
+  padding: 1px 5px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-base);
+}
+.st-library-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  flex: none;
+  border-top: 1px solid var(--studio-border-default);
+  padding: 5px 0;
+}
+.st-library-start button,
+.st-library-page button:not(.st-row),
+.st-library-page-tab,
+.st-library-settings button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+  border: 0;
+  border-radius: var(--studio-radius-sm);
+  padding: 6px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.st-library-start button {
+  font: var(--studio-text-caption-medium);
+  justify-content: center;
+  flex: 1;
+  padding-inline: 3px;
+  gap: 4px;
+}
+.st-library-start svg,
+.st-library-page button svg,
+.st-library-page-tab svg,
+.st-library-settings button svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.st-library-start button:hover,
+.st-library-page button:hover,
+.st-library-settings button:hover,
+.st-library-page-tab {
+  background: var(--studio-sidebar-selected);
+  color: var(--studio-text-primary);
+}
+:is(.st-library-start, .st-tab, .st-v1-section, .st-library-page) kbd {
+  color: var(--studio-text-muted);
+  border: 1px solid var(--studio-border-default);
+  background: var(--studio-surface-raised);
+  border-radius: 4px;
+  padding: 0 3px;
+  font: var(--studio-text-caption-medium);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width:237px) {
+  .st-library-start button svg,
+  .st-session-machine {
+    display: none;
+  }
+}
+.st-tab[data-preview] .st-tab-label {
+  font-style: italic;
+}
+.st-tab[data-drop="left"] {
+  box-shadow: inset 2px 0 var(--studio-focus-color);
+}
+.st-tab[data-drop="right"] {
+  box-shadow: inset -2px 0 var(--studio-focus-color);
+}
+.st-tab[data-drop="top"] {
+  box-shadow: inset 0 2px var(--studio-focus-color);
+}
+.st-tab[data-drop="bottom"] {
+  box-shadow: inset 0 -2px var(--studio-focus-color);
+}
+.st-tab .st-tab-main {
+  padding: 0 3px;
+}
+.st-tab .st-tab-main:focus-visible,
+.st-library-page button:focus-visible,
+.st-library-start button:focus-visible,
+.st-library-settings button:focus-visible {
+  outline: 1px solid var(--studio-focus-color);
+  outline-offset: -1px;
+}
+.st-library-page {
+  min-height: 0;
+  flex: 1;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  color: var(--studio-text-primary);
+}
+.st-library-page ~ .st-tab-panels {
+  display: none;
+}
+.st-library-page header,
+.st-library-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.st-library-page h2 {
+  font: var(--studio-text-title);
+  margin: 0;
+}
+.st-library-page h3 {
+  font: var(--studio-text-small-medium);
+  color: var(--studio-text-muted);
+  padding: 6px 10px;
+  margin: 5px 0;
+  background: var(--studio-surface-chrome);
+  border-radius: var(--studio-radius-sm);
+}
+.st-library-page .st-sidebar-search {
+  min-width: 150px;
+  flex: 1;
+  margin: 0;
+}
+.st-library-switch {
+  background: var(--studio-surface-chrome);
+  border-radius: var(--studio-radius-md);
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.st-library-switch button {
+  flex: 1;
+  justify-content: center;
+}
+.st-library-page .st-library-switch button[aria-pressed="true"] {
+  background: var(--studio-surface-raised);
+  color: var(--studio-text-primary);
+  box-shadow: 0 1px 3px var(--studio-border-strong);
+}
+.st-library-results {
+  min-height: 0;
+  overflow: auto;
+}
+.st-library-results .st-row {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 7px 10px;
+  gap: 12px;
+  border-bottom: 1px solid var(--studio-border-default);
+}
+.st-library-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.st-library-title,
+.st-library-title small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.st-library-title small {
+  margin-top: 2px;
+}
+.st-library-tools .st-sidebar-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--studio-focus-color);
+}
+.st-library-settings {
+  padding: 12px;
+  color: var(--studio-text-primary);
+  font: var(--studio-text-body);
+}
+.st-library-settings > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+}
+.st-library-settings button {
+  background: var(--studio-surface-chrome);
+}
+.st-library-settings p {
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+.st-library-settings h3 {
+  margin: 0;
+  font: var(--studio-text-heading);
+}
+.st-library-page .st-tabbar-spacer {
+  -webkit-app-region: no-drag;
+}
+@keyframes st-library-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes st-library-out {
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+:root[data-library-input="pointer"] :is(.st-library-page, .st-tab-panel:not([hidden]), .st-v1-section > ul) {
+  animation: st-library-in 150ms var(--studio-motion-easing);
+}
+:root[data-library-input="pointer"] .st-menu[data-state="closed"] {
+  animation: st-library-out 125ms var(--studio-motion-easing);
+}
+:root[data-library-input="keyboard"] :is(.st-menu, .st-tab, .st-shell-sidebar > *) {
+  animation: none;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes st-library-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes st-library-out {
+    to {
+      opacity: 0;
+    }
+  }
+}
+
+.st-v1-projects-list[data-library] {
+  min-block-size: 0;
+}
+.st-v1-scopes .st-v1-section[data-section="projects"] .st-v1-section-header {
+  padding-inline: 8px 3px;
+  gap: 8px;
+}
+.st-library-page-tab {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-library-index {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 5px;
+}
+.st-library-index .st-library-all {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.st-library-index .st-sidebar-inbox.st-row {
+  width: auto;
+  margin: 0;
+  padding: 6px;
+}
+.st-library-index .st-sidebar-inbox .st-row-label {
+  display: none;
+}
+.st-sidebar[data-library] .st-v1-section {
+  padding: 4px 0 6px;
+  border-top: 1px solid var(--studio-border-default);
+}
+.st-sidebar[data-library] .st-v1-section-line {
+  background: none;
+}
+.st-sidebar[data-library] .st-v1-section-header {
+  height: 30px;
+  gap: 3px;
+  padding-inline: 6px 1px;
+}
+.st-sidebar[data-library] .st-v1-section-header small {
+  color: var(--studio-text-muted);
+  font: var(--studio-text-caption);
+}
+.st-sidebar[data-library] .st-v1-scope-wrap .st-row {
+  height: 29px;
+  gap: 7px;
+  padding-right: 8px;
+}
+.st-sidebar[data-library] .st-v1-disclosure {
+  flex-basis: 15px;
+}
+.st-sidebar[data-library] .st-v1-disclosure:not(:focus-visible):not([aria-expanded="true"]) {
+  opacity: 0;
+}
+.st-sidebar[data-library] .st-v1-scope-wrap:hover .st-v1-disclosure {
+  opacity: 1;
+}
+.st-sidebar[data-library] .st-v1-computer-mark {
+  background: none;
+  color: var(--studio-text-muted);
+  width: 16px;
+}
+.st-library-monogram {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  font: var(--studio-text-caption-medium);
+  border: 1px solid var(--studio-border-default);
+  border-radius: 5px;
+  background: var(--studio-surface-raised);
+}
+.st-sidebar[data-library] .st-row .st-library-space {
+  color: var(--studio-status-working);
+}
+.st-library-owner {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: var(--studio-text-caption);
+  background: var(--studio-sidebar-selected);
+  color: var(--studio-text-muted);
+}
+.st-sidebar[data-library] .st-pane-divider:after {
+  opacity: 0;
+}
+.st-sidebar[data-library] .st-pane-divider:is(:hover, :focus-visible):after {
+  opacity: 1;
+}
+.st-library-sessions {
+  flex: 1;
+}
+.st-library-sessions .st-tabbar {
+  flex: 0 1 auto;
+}
+.st-library-start {
+  margin-top: auto;
+}
+
+.st-library-tree {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--studio-border-default);
+}
+.st-library-tree + .st-library-sessions {
+  min-height: 92px;
+}
+
+.st-library-folder.st-folder-browser {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  max-width: 900px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 24px;
+}
+.st-library-folder ~ .st-tab-panels {
+  display: none;
+}

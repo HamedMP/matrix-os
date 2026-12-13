@@ -1,15 +1,13 @@
 import { useEffect, useEffectEvent } from "react";
 
-/**
- * Hamed 2026-12-13: ⌥1–⌥8 select the Nth computer in the sidebar, ⌥9 the last one and ⌥0 all computers, the way
- * ⌘1–⌘9 switch tabs. Reads the physical digit (`event.code`), since Option+digit types a symbol on macOS.
- */
+/** Option+0 still opens all computers. Option+digits belongs to session tabs. */
 export function computerNumberKey(event: Pick<KeyboardEvent, "altKey" | "metaKey" | "ctrlKey" | "shiftKey" | "code">): number | "all" | null {
-  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
+  if (event.shiftKey) return null;
   const match = /^(?:Digit|Numpad)([0-9])$/.exec(event.code);
   if (!match) return null;
   const digit = Number(match[1]);
-  return digit === 0 ? "all" : digit;
+  if (digit === 0) return event.altKey && !event.ctrlKey && !event.metaKey ? "all" : null;
+  return event.ctrlKey && event.metaKey && !event.altKey ? digit : null;
 }
 
 export function useComputerNumberKeys(computerIds: readonly string[], onSelect: (computerId: string | "all") => void): void {
