@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, EmptyState, FleetStatus, isTypingTarget, Rail, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, resolveTabSurface, tabSurfaces, useRegistry, useStudioRootAttributes, visibleEntries, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -20,7 +20,7 @@ import { openWebStudioApp } from "./use-web-studio-apps";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useWebStudioComputer } from "./use-web-studio-computer";
-import { webBuiltinTabRef, webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+import { webBuiltinTabRef, webChats } from "./web-studio-model";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -42,14 +42,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sheetOpen, setSheetOpen] = useState(false);
   useStudioRootAttributes(true);
 
-  const { id: computerId, label: computerLabel, connection } = useWebStudioComputer(chat?.connected ?? true);
-  const computers = useMemo(() => computerId
-    ? [webCurrentComputer({ id: computerId, label: computerLabel, connected: connection === "connected", windows })]
-    : [], [computerId, computerLabel, connection, windows]);
-  const currentSelection = selection === computerId ? selection : "all";
+  const { computerId, computers, tabs, health, emptyTitle } = useWebStudioComputer(windows, chat?.connected ?? true);
+  const currentSelection = computers.find((computer) => computer.id === selection)?.id ?? "all";
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: currentSelection, collapsed, filter: search, chats }), [computers, currentSelection, collapsed, search, chats]);
-  const tabs = useMemo(() => webTabViews(windows, { name: computerLabel, kind: "matrix", connection }), [windows, computerLabel, connection]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   const surfaces = visibleEntries(useRegistry(tabSurfaces), shellFlagLookup);
@@ -64,7 +60,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
-  const health = fleetHealth(computers, true);
 
   const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
   const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
@@ -166,7 +161,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 <div className="ph-no-capture" style={{ display: "contents" }}>
                   <EmptyState
                     icon={MessageSquare}
-                    title={computerId ? `Nothing open on ${computerLabel}` : "Nothing open"}
+                    title={emptyTitle}
                     description="Start a chat or a terminal. Both keep running when you close the tab."
                     actions={<>
                       <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
