@@ -84,7 +84,8 @@ describe("V1 sidebar polish", () => {
     expect(rule(shellCss, ".st-sidebar-v1 .st-section-header[data-section=\"agents\"]")).toMatch(/flex:\s*0 0 32px/);
   });
 
-  it("uses a 2px focus-visible ring on V1 sidebar controls", () => {
+  // Figma 3030:163: one focus treatment for every Studio surface, a 1px ring on keyboard focus only.
+  it("uses the design system's 1px focus-visible ring on V1 sidebar controls", () => {
     for (const selector of [
       ".st-row:focus-visible",
       ".st-sidebar-v1 .st-pane-divider:focus-visible",
@@ -92,9 +93,19 @@ describe("V1 sidebar polish", () => {
       "button.st-v1-disclosure:focus-visible",
     ]) {
       const body = rule(shellCss, selector);
-      expect(body, selector).toMatch(/2px/);
-      expect(body, selector).not.toMatch(/\b1px\b/);
+      expect(body, selector).toMatch(/\b1px\b/);
+      expect(body, selector).toMatch(/--studio-focus-color/);
     }
+  });
+
+  // emil-ui-polish: counts don't jiggle, buttons press to 0.97, the tab close has a 24px target, one z scale.
+  it("keeps counts steady, presses buttons to 0.97, gives the tab close a 24px target and uses the z scale", () => {
+    expect(rule(shellCss, ".st-row-meta")).toMatch(/tabular-nums/);
+    expect(rule(shellCss, ".st-statusbar")).toMatch(/tabular-nums/);
+    const studioCss = readFileSync("packages/ui/src/studio/studio.css", "utf8");
+    expect(rule(studioCss, ".st-btn:active:not(:disabled)")).toMatch(/scale\(0\.97\)/);
+    expect(rule(shellCss, ".st-tab-close::after")).toMatch(/inset:\s*-4px/);
+    expect(shellCss + studioCss).not.toMatch(/z-index:\s*\d{3,}/);
   });
 
   it("eases chevron turns with the shared motion token and turns them off for reduced motion", () => {

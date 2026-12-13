@@ -40,6 +40,11 @@
    only (:focus-visible), never on a mouse click. Selected rows use a soft background, never a ring.
    Component CSS writes `outline: var(--studio-focus-outline, <legacy>)` so non-Studio shells keep their own. */
 [data-studio-v2] {
+  /* One stacking scale for Studio layers portaled to the body (menus < tooltips < toasts and the palette). */
+  --studio-z-menu: 1000;
+  --studio-z-tooltip: 1050;
+  --studio-z-toast: 1100;
+  --studio-z-palette: 1101;
   --studio-focus-color: var(--studio-ring);
   --studio-focus-outline: 1px solid var(--studio-focus-color);
   --studio-focus-offset: 1px;
@@ -167,8 +172,10 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--studio-radius-md);
   border: 1px solid transparent; cursor: pointer; white-space: nowrap; background: transparent; color: var(--studio-text-primary);
   font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking);
-  transition: background-color var(--studio-motion-status) linear;
+  transition: background-color var(--studio-motion-status) linear, transform var(--studio-motion-status) var(--studio-motion-easing);
 }
+/* Press feedback (emil-ui-polish): 0.97, never lower; reduced motion zeroes the duration. */
+.st-btn:active:not(:disabled) { transform: scale(0.97); }
 .st-btn svg { width: 12px; height: 12px; flex: none; }
 .st-btn[data-size="sm"] { height: 24px; padding: 0 8px; }
 .st-btn[data-size="md"] { height: var(--studio-size-control); padding: 0 10px; font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
@@ -267,7 +274,7 @@
 .st-infotip-trigger:focus-visible, .st-disclosure-trigger:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
 /* Portaled to the body; above Studio menus and dialogs (1000), below toasts (1100) in shell.css. */
 .st-infotip-bubble {
-  position: fixed; z-index: 1050; padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  position: fixed; z-index: var(--studio-z-tooltip, 1050); padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
   background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small);
   box-shadow: var(--studio-shadow-float); white-space: normal; width: max-content; max-width: 260px;
 }

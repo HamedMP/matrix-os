@@ -79,7 +79,7 @@
 .st-folder-browser-target > span { display: inline-flex; align-items: center; gap: 8px; }
 .st-folder-browser-computer-switch { display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; margin-left: -6px; border: 0; border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body-medium); cursor: pointer; }
 .st-folder-browser-computer-switch:hover { background: var(--studio-surface-hover); }
-.st-folder-browser-computer-switch:focus-visible { outline: 2px solid var(--studio-focus-color); outline-offset: 0; }
+.st-folder-browser-computer-switch:focus-visible { outline: 1px solid var(--studio-focus-color); outline-offset: 0; }
 .st-folder-browser-computer-switch > svg:last-child { color: var(--studio-text-muted); }
 .st-folder-browser-breadcrumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 14px 0 8px; min-width: 0; }
 .st-folder-browser-breadcrumbs > span { display: inline-flex; align-items: center; min-width: 0; gap: 4px; }
