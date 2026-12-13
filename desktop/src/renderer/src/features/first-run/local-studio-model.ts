@@ -33,7 +33,8 @@ export function nativeTerminalDisplayName(paneId: string, fact?: LocalTerminalFa
     tabName: nativeAssignedTerminalName(fact) ?? nativeTerminalTabName(fact),
     agentSessionTitle: fact?.agentSessionTitle,
     cwd: fact?.currentFolder?.cwd || (paneId.includes("/") ? fact?.folder : undefined),
-    paneId,
+    // Like Herdr: with no name, topic or folder yet, the running program ("zsh") names it before the address.
+    paneId: terminalDisplayLabel(fact?.foreground?.name) ?? terminalDisplayLabel(fact?.program) ?? paneId,
   });
 }
 

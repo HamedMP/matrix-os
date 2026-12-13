@@ -1,7 +1,7 @@
 // Outcome: signed-out Studio lists This Mac first and each SSH server with its own terminals.
 // Faults detected: SSH terminals shown under This Mac, finished terminals listed as running, offline servers shown as connected.
 import { describe, expect, it } from "vitest";
-import { localFactStatus, localStudioComputers, localStudioSidebarComputers } from "@desktop/renderer/src/features/first-run/local-studio-model";
+import { localFactStatus, localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "@desktop/renderer/src/features/first-run/local-studio-model";
 
 const fact = (id: string, status: "idle" | "working" | "blocked" | "error" | null, finished = false) => ({ id, title: id, status, statusAt: null, turn: 0, seenTurn: null, finished });
 
@@ -28,6 +28,14 @@ describe("signed-out Studio model", () => {
     const terminal = (id: string) => computer!.terminals.find((entry) => entry.id === id);
     expect(terminal("t1")?.agentSessionTitle).toBe("Scaleway bare-metal memory overcommit");
     expect(terminal("t2")?.agentSessionTitle).toBeUndefined();
+  });
+
+  // Hamed 2026-12-13: a fresh terminal's tab read "t1b" where Herdr shows "zsh". With no name, topic or folder yet,
+  // the running program names it; the address is the last resort.
+  it("names a fresh terminal after its program before its address", () => {
+    expect(nativeTerminalDisplayName("t1b", { ...fact("t1b", null), foreground: { name: "zsh" } } as never)).toBe("zsh");
+    expect(nativeTerminalDisplayName("t1b", { ...fact("t1b", null), program: "bash" } as never)).toBe("bash");
+    expect(nativeTerminalDisplayName("t1b", fact("t1b", null) as never)).toBe("t1b");
   });
 
   it("maps herdr statuses onto one lane", () => {

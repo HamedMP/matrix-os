@@ -3,7 +3,8 @@ import type { TerminalAppearance } from "@matrix-os/contracts/terminal-appearanc
 import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
 import { contrastRatio } from "./contrast.js";
 
-export const FALLBACK_TERMINAL_FONTS = ["Geist Mono", "ui-monospace", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "monospace"];
+/** After the chosen font: Nerd Font symbols (Private Use Area prompt glyphs) before the system fallbacks. */
+export const FALLBACK_TERMINAL_FONTS = ["Geist Mono", "Symbols Nerd Font Mono", "MesloLGS NF", "ui-monospace", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "monospace"];
 
 export interface XtermThemeOptions {
   background: string;

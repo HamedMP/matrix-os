@@ -111,4 +111,13 @@ describe("appearance document", () => {
     expect(terminalFontStack("JetBrains Mono")).toMatch(/^"JetBrains Mono", "Geist Mono"/);
     expect(herdrDisplayColors(theme)).toEqual({ fg: "#d8e0d6", bg: "#0f1411", cursor: "#6fd08c" });
   });
+
+  // Hamed 2026-12-13: prompt glyphs (Apple, house) showed blank in Matrix but not in Herdr. Nerd Font symbols sit in
+  // the Private Use Area, so the stack names Nerd Fonts after the chosen font and before the system fallbacks.
+  it("falls back to Nerd Font symbols before system monospace fonts", () => {
+    const stack = terminalFontStack("Geist Mono");
+    expect(stack.indexOf('"Symbols Nerd Font Mono"')).toBeGreaterThan(stack.indexOf('"Geist Mono"'));
+    expect(stack.indexOf('"MesloLGS NF"')).toBeGreaterThan(-1);
+    expect(stack.indexOf('"Symbols Nerd Font Mono"')).toBeLessThan(stack.indexOf("ui-monospace"));
+  });
 });
