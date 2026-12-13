@@ -71,6 +71,9 @@ function runtime({ listed = [], fail = false, hold, holdEnsure }: {
       if (request.pathname === "/api/v1/studio.spaces.list" && init?.method === "POST") {
         return Response.json({ ok: true, result: { spaces: [] } });
       }
+      if (request.pathname === "/api/v1/studio.attention.counts" && init?.method === "POST") {
+        return Response.json({ ok: true, result: { archivedTotal: 0, snoozedTotal: 0, archived: {} } });
+      }
       if (init?.method === "POST") {
         writes.push({ path: request.pathname, slot: request.searchParams.get("runtime"),
           session: new Headers(init.headers).get(DESKTOP_REQUEST_SESSION_HEADER), body: JSON.parse(String(init.body)) });
