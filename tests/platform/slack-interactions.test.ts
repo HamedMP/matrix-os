@@ -55,7 +55,7 @@ beforeEach(async () => {
   const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
   app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
+    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), authorizeReply: async () => true, dispatch: vi.fn(),
     messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2, { now: () => clock }),
       replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)), db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });
 });
@@ -80,7 +80,7 @@ async function postPrompt(approvalId = prompt.approvalId): Promise<string> {
 function worker(extra: { relayCapacity?: number; gate?: ReturnType<typeof createMessagingFeatureGate> } = {}) {
   return createSlackInteractionRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
+    authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), authorizeReply: async () => true, dispatch: vi.fn(),
     db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay, gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), ...extra });
 }
 const prompts = () => sql<{ approval_id: string; state: string; decision: string | null }>`SELECT approval_id, state, decision FROM slack_interaction_prompts ORDER BY approval_id`.execute(db).then((result) => result.rows);
@@ -125,7 +125,7 @@ describe("Slack progress checklist (R-S4)", () => {
     const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
     app = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
       resolveDestination: async () => ({ ownerId: "x", runtimeId: "r" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
-      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_other" }), authorizeReply: async () => true, dispatch: vi.fn(),
+      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_other", runtimeId: "runtime_1" }), authorizeReply: async () => true, dispatch: vi.fn(),
       messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), routeSettings: new SlackRouteSettingsRepository(v2), replay: new SlackReplayStore(v2, loadMessagingPayloadKeys({}, config.tokenEncryptionKey)),
         db: db as unknown as Kysely<SlackProgressDatabase>, relayDecision: relay } });
     expect((await progress({ items: items(false) })).status).toBe(403);
