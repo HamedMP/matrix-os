@@ -56,8 +56,7 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
     return { kind: "os-view", mode: "desktop" };
   }
   if (path === STUDIO_DESTINATION_PATH) {
-    // Studio is not an OsViewMode: switch it on in its own store and keep Desktop's mode unchanged.
-    useWebStudioShell.getState().setView("studio");
+    // Recognize an older launcher target without allowing it to enter Studio.
     return { kind: "os-view", mode: useDesktopMode.getState().mode };
   }
   return null;
@@ -110,15 +109,14 @@ export function setWebStudioAvailable(available: boolean): void {
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
-  studioAvailable = false,
+  _studioAvailable = false,
 ): AppEntry[] {
   const destinations: AppEntry[] = OS_VIEW_MODES.filter((mode) => mode !== currentMode).map((mode) => ({
     name: `Web ${OS_VIEW_LABELS[mode]}`,
     path: OS_VIEW_DESTINATION_PATHS[mode],
     iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
   }));
-  const studio: AppEntry[] = studioAvailable ? [{ name: "Studio", path: STUDIO_DESTINATION_PATH, iconUrl: iconUrlForSlug("terminal") }] : [];
-  return [...destinations, ...studio, ...buildWebDesktopIconApps(apps)];
+  return [...destinations, ...buildWebDesktopIconApps(apps)];
 }
 
 

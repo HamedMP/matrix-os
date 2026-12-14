@@ -1,19 +1,18 @@
 "use client";
 
 import type { ComponentProps } from "react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect } from "react";
 import { STORE_STUDIO_FLAG } from "@matrix-os/ui/store";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioShell, useWebStudioView } from "@/stores/studio/studio-shell";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
 import { useShellFlagLookup, useShellStudioFlags, useWebStoreGatewayFlag, WebStoreFlagContext } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
 import { AgentChatProvider } from "../agents/web-agent-chat";
 import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
-
-const openStudio = () => useWebStudioShell.getState().setView("studio");
 
 /**
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
@@ -30,13 +29,20 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
 
 function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
   const flags = useShellStudioFlags();
-  const active = useWebStudioShell((s) => s.active);
+  const gateway = useGatewayUrl();
+  const scope = flags.shell === true ? JSON.stringify([props.cacheScope?.storageKey ?? null, props.sessionId ?? null, gateway]) : null;
+  const active = useWebStudioView(state => state.active && state.scope === scope);
+  const openStudio = useCallback(() => { if (scope !== null) useWebStudioView.getState().enter(scope); }, [scope]);
+  useLayoutEffect(() => {
+    useWebStudioView.getState().setScope(scope);
+    return () => useWebStudioView.getState().setScope(null);
+  }, [scope]);
   const setView = useWebStudioShell((s) => s.setView);
   useStudioRootAttributes(flags.shell === true);
   usePublishStudioViewMenu(flags.shell === true ? openStudio : null);
   const isFlagOn = useShellFlagLookup();
   const studioPaletteFlagOn = useCallback((flag: string) => (flag !== STORE_STUDIO_FLAG || active) && isFlagOn(flag), [active, isFlagOn]);
-  useWebStudioCommands({ available: flags.shell === true, studioActive: active, isFlagOn: studioPaletteFlagOn, openStudio });
+  useWebStudioCommands({ available: active, isFlagOn: studioPaletteFlagOn });
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
@@ -49,14 +55,15 @@ function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
   useEffect(() => {
     if (flags.shell !== true || active) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
       if (event.ctrlKey && event.metaKey && event.code === "Digit3") {
         event.preventDefault();
-        setView("studio");
+        openStudio();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flags.shell, active, setView]);
+  }, [flags.shell, active, openStudio]);
 
   if (flags.shell === true && active) {
     return (
