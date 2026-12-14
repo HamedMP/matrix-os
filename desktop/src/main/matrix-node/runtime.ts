@@ -11,20 +11,20 @@ const execute = promisify(execFile);
 export function createDesktopMatrixNode(options: {
   platform: "linux" | "darwin";
   resources: string;
-  nodeData: string;
-  binaryData: string;
+  userData: string;
   home: string;
   origin: string;
   session: () => PairingSession | null;
 }) {
   const { platform, resources, origin, session } = options;
+  const nodeData = join(options.userData, "matrix-node");
   const env = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     HOME: options.home,
     MATRIX_PLATFORM_URL: origin,
-    MATRIX_NODE_CONFIG_DIR: join(options.nodeData, "config"),
-    MATRIX_NODE_STATE_DIR: join(options.nodeData, "state"),
-    MATRIX_NODE_BIN_DIR: join(options.nodeData, "bin"),
+    MATRIX_NODE_CONFIG_DIR: join(nodeData, "config"),
+    MATRIX_NODE_STATE_DIR: join(nodeData, "state"),
+    MATRIX_NODE_BIN_DIR: join(nodeData, "bin"),
     MATRIX_NODE_DESKTOP: "1",
   };
   const supervisor = createMatrixNodeSupervisor(env);
@@ -45,41 +45,53 @@ export function createDesktopMatrixNode(options: {
     };
     const verifyMac = platform === "darwin" ? await desktopMatrixNodeSigner(dirname(dirname(resources))) : undefined;
     const artifact = await stageDesktopMatrixNode({
-      resources, store: options.binaryData, platform, arch: process.arch, verifyMac,
+      resources, store: join(options.userData, "matrix-node-versions"), platform, arch: process.arch, verifyMac,
     });
     ensureOwner();
-    const status = await readStatus(artifact.current, env, signal);
-    let id: string;
-    if (status.paired === true) {
-      if (status.ownerId !== owner.owner || status.platformUrl !== origin ||
-          status.revoked === true || typeof status.nodeId !== "string" || !matrixNodeId.test(status.nodeId)) {
-        return { status: "different-pairing" };
-      }
-      id = status.nodeId;
-    } else {
+    let binary = artifact.current;
+    let status;
+    try {
+      status = await readStatus(binary, env, signal);
+    } catch (error) {
+      ensureOwner();
+      if (!artifact.previous) throw error;
+      console.warn("[matrix-node] candidate status unavailable", error instanceof Error ? error.name : "UnknownError");
+      binary = artifact.previous;
+      status = await readStatus(binary, env, signal);
+    }
+
+    let id = pairedNodeId(status, owner.owner, origin);
+    if (!id) {
+      if (binary !== artifact.current) return { status: "unavailable" };
+      if (status.paired) return { status: "different-pairing" };
       if (!link) return { status: "unpaired" };
       id = await pairDesktopMatrixNode({
         origin, session: owner, current: session, platform, signal,
-        enroll: (code, approve) => enrollDesktopMatrixNode(artifact.current, env, signal, code, approve),
+        enroll: (code, approve) => enrollDesktopMatrixNode(binary, env, signal, code, approve),
       });
-      const confirmed = await readStatus(artifact.current, env, signal);
-      if (confirmed.ownerId !== owner.owner || confirmed.platformUrl !== origin || confirmed.nodeId !== id) {
+      const confirmed = await readStatus(binary, env, signal);
+      if (pairedNodeId(confirmed, owner.owner, origin) !== id) {
         throw new Error("Matrix Node pairing ownership did not match");
       }
     }
     ensureOwner();
-    const active = await supervisor.start(artifact.current, artifact.previous);
-    ensureOwner();
+    const active = await supervisor.start(binary, artifact.previous);
     if (!active) return { status: "unavailable" };
-    const live = await readStatus(active, env, signal);
-    ensureOwner();
-    if (live.running !== true || live.ownerId !== owner.owner || live.nodeId !== id) {
-      await supervisor.stop();
-      return { status: "unavailable" };
+    let linked = false;
+    try {
+      ensureOwner();
+      const live = await readStatus(active, env, signal);
+      ensureOwner();
+      if (live.running !== true || pairedNodeId(live, owner.owner, origin) !== id) {
+        return { status: "unavailable" };
+      }
+      await artifact.activated(active);
+      ensureOwner();
+      linked = true;
+      return { status: "linked", nodeId: id };
+    } finally {
+      if (!linked) await supervisor.stop();
     }
-    await artifact.activated(active);
-    ensureOwner();
-    return { status: "linked", nodeId: id };
   }
 
   function run(link: boolean): Promise<SetupMatrixNodeResult> {
@@ -137,4 +149,12 @@ async function readStatus(binary: string, env: NodeJS.ProcessEnv, signal: AbortS
   return result as {
     paired: boolean; running?: unknown; ownerId?: unknown; platformUrl?: unknown; revoked?: unknown; nodeId?: unknown;
   };
+}
+
+function pairedNodeId(status: Awaited<ReturnType<typeof readStatus>>, owner: string, origin: string) {
+  if (status.paired && status.ownerId === owner && status.platformUrl === origin && status.revoked !== true &&
+      typeof status.nodeId === "string" && matrixNodeId.test(status.nodeId)) {
+    return status.nodeId;
+  }
+  return null;
 }

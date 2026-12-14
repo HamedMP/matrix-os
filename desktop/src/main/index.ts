@@ -758,8 +758,7 @@ if (!gotLock) {
         desktopMatrixNode = createDesktopMatrixNode({
           platform: process.platform,
           resources: process.resourcesPath,
-          nodeData: join(app.getPath("appData"), "Matrix Node"),
-          binaryData: join(userData, "matrix-node-versions"),
+          userData,
           home: app.getPath("home"),
           origin: platformHost,
           session: () => {
