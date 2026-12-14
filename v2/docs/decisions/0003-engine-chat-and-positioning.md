@@ -25,7 +25,7 @@ Status: decided by Hamed on 2026-12-14.
 - **Audience:** individual builders first; teams and shared workspaces in Phase 2.
 - **Approved designs:** Settings (4 frames), Onboarding 2 (6 frames), Positioning & moat board.
 
-## Agents and orchestration (Hamed, 2026-12-14)
+## Agents and orchestration (Hamed, 2026-12-14; on hold: "too complex, ship terminals and chats first")
 - The Inbox (Needs you + Queue) is a rail item with a count badge; the status bar's "N need you" opens it.
 - Pinned agents appear only under Pinned; the Agents count excludes them.
 - Pipelines: the Polish stage (the person) can send work back to Build with notes.
