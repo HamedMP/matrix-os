@@ -122,26 +122,30 @@ suite("Electron Desktop Terminal-origin Claude authentication (synthetic native 
  it("refreshes Terminal login, changed account and logout without a Settings login workflow or funding/grant changes",async()=>{
   const native=gateway.terminalAuthentication;if(!native)throw new Error("Native fixture required");
   const row=()=>page.locator(".matrix-ap-rail-item").filter({hasText:"Claude"}).first();
+  const accountOnFocus = async () => (await nativeSnapshotOnFocus(page, gateway.url))
+    .accounts.find(account => account.id === "owner_claude_profile");
   await expect.poll(()=>row().innerText()).toContain("Not connected");const before=await native.configuration();
   await native.setStatus("first@example.test");
-  const loginSnapshot=await nativeSnapshotOnFocus(page,gateway.url);
-  expect(loginSnapshot.accounts.find(account=>account.id==="owner_claude_profile")).toMatchObject({authState:"authenticated",connectionDetails:{email:"first@example.test"}});
+  // The optional native observation can complete after the first focused read.
+  await expect.poll(accountOnFocus, { interval: 550, timeout: 8_000 })
+    .toMatchObject({authState:"authenticated",connectionDetails:{email:"first@example.test"}});
   await expect.poll(()=>row().innerText()).toContain("Connected");
   // Automatic detection updates the existing indicator; it must not substitute
   // a native account card for this separately saved historical execution route.
   expect(await page.locator(".matrix-ap-connected").count()).toBe(0);
   expect(await page.getByRole("button",{name:"Use connected Claude account",exact:true}).count()).toBe(0);
   await page.screenshot({path:join(captures.path,"01-terminal-connected.png")});
-  await native.setStatus("second@example.test");await page.waitForTimeout(550);
-  const replacementSnapshot = await nativeSnapshotOnFocus(page,gateway.url);
-  expect(replacementSnapshot.accounts.find(account=>account.id==="owner_claude_profile")).toMatchObject({authState:"authenticated",connectionDetails:{email:"second@example.test"}});
+  await native.setStatus("second@example.test");
+  await expect.poll(accountOnFocus, { interval: 550, timeout: 8_000 })
+    .toMatchObject({authState:"authenticated",connectionDetails:{email:"second@example.test"}});
   expect(await row().innerText()).toContain("Connected");
   expect(await page.locator(".matrix-ap-connected").count()).toBe(0);
-  await native.setStatus(null);await page.waitForTimeout(550);
-  const logoutSnapshot=await nativeSnapshotOnFocus(page,gateway.url);
-  const loggedOutAccount=logoutSnapshot.accounts.find(account=>account.id==="owner_claude_profile");
-  expect(loggedOutAccount).toMatchObject({authState:"unknown",lastCheckedAt:null});
-  expect(loggedOutAccount?.connectionDetails).toBeUndefined();
+  await native.setStatus(null);
+  await expect.poll(async () => {
+    const account = await accountOnFocus();
+    return account && { authState: account.authState, lastCheckedAt: account.lastCheckedAt, connectionDetails: account.connectionDetails };
+  }, { interval: 550, timeout: 8_000 })
+    .toEqual({authState:"unknown",lastCheckedAt:null,connectionDetails:undefined});
   await expect.poll(()=>row().innerText()).toContain("Not connected");
   await page.screenshot({path:join(captures.path,"02-terminal-logged-out.png")});
   expect(await native.configuration()).toBe(before);expect(gateway.counters()).toEqual({completions:0,browserStarts:0,terminalStarts:0});

@@ -16,8 +16,8 @@ app.whenReady().then(async () => {
   const server = createServer(async (req, res) => {
     try {
       const path = req.url ?? "/";
-      if (path === "/shell.js") { res.setHeader("content-type", "text/javascript"); res.end(await readFile(join(__dirname, "shell.js"))); return; }
-      if (path === "/") { res.setHeader("content-type", "text/html"); res.end('<!doctype html><title>Provider authorization fixture</title><div id="root"></div><script src="/shell.js"></script>'); return; }
+      if (path === "/shell.js") { res.setHeader("content-type", "text/javascript; charset=utf-8"); res.end(await readFile(join(__dirname, "shell.js"))); return; }
+      if (path === "/") { res.setHeader("content-type", "text/html; charset=utf-8"); res.end('<!doctype html><title>Provider authorization fixture</title><div id="root"></div><script src="/shell.js"></script>'); return; }
       if (path.startsWith("/agents/settings/")) { res.setHeader("content-type", "image/svg+xml"); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'); return; }
       res.setHeader("content-type", "application/json");
       if (path === "/evidence") { res.end(JSON.stringify({ requests })); return; }
