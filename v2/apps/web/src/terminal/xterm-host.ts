@@ -30,7 +30,7 @@ const fontFamily =
 const fontSize = 12;
 const historyLines = 3000;
 const reconnectMs = 1000;
-const resizeSettleMs = 60;
+const resizeSettleMs = 160;
 
 const cwdOf = (data: string) => {
   try {
@@ -218,7 +218,9 @@ export class XtermHost {
   private scheduleResize() {
     window.clearTimeout(this.resizeTimer);
     this.resizeTimer = window.setTimeout(() => {
-      if (!this.disposed) this.connection?.resize(this.term.cols, this.term.rows);
+      if (this.disposed) return;
+      if (this.element.closest("[data-resizing]")) return this.scheduleResize();
+      this.connection?.resize(this.term.cols, this.term.rows);
     }, resizeSettleMs);
   }
 
