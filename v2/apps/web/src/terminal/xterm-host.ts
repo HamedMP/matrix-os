@@ -30,6 +30,7 @@ const fontFamily =
 const fontSize = 12;
 const historyLines = 3000;
 const reconnectMs = 1000;
+const resizeSettleMs = 60;
 
 const cwdOf = (data: string) => {
   try {
@@ -48,6 +49,7 @@ export class XtermHost {
   private sessionId: SessionId | null = null;
   private disposed = false;
   private retryTimer = 0;
+  private resizeTimer = 0;
   private frame = 0;
   private retryStart: (() => void) | null = null;
   private readonly cleanups: (() => void)[] = [];
@@ -135,6 +137,20 @@ export class XtermHost {
     this.sessionId = sessionId;
     if (this.terminals.availability === "needs-desktop") return this.events.onState({ kind: "needs-desktop" });
     this.connection?.detach();
+    this.connection = null;
+    void this.settle().then(() => {
+      if (!this.disposed && this.sessionId === sessionId && !this.connection) this.connect(sessionId);
+    });
+  }
+
+  private async settle() {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (this.disposed || this.element.clientWidth === 0 || this.element.clientHeight === 0) return;
+    this.fit.fit();
+  }
+
+  private connect(sessionId: SessionId) {
     this.term.reset();
     const connection = this.terminals.attach(
       { sessionId, cols: this.term.cols, rows: this.term.rows, history: historyLines, display: this.facts() },
@@ -175,6 +191,7 @@ export class XtermHost {
   dispose() {
     this.disposed = true;
     window.clearTimeout(this.retryTimer);
+    window.clearTimeout(this.resizeTimer);
     cancelAnimationFrame(this.frame);
     this.connection?.detach();
     this.connection = null;
@@ -194,8 +211,15 @@ export class XtermHost {
       if (this.disposed || this.element.clientWidth === 0 || this.element.clientHeight === 0) return;
       const { cols, rows } = this.term;
       this.fit.fit();
-      if (this.term.cols !== cols || this.term.rows !== rows) this.connection?.resize(this.term.cols, this.term.rows);
+      if (this.term.cols !== cols || this.term.rows !== rows) this.scheduleResize();
     });
+  }
+
+  private scheduleResize() {
+    window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => {
+      if (!this.disposed) this.connection?.resize(this.term.cols, this.term.rows);
+    }, resizeSettleMs);
   }
 
   private scheduleReconnect() {
