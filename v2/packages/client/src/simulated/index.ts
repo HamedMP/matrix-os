@@ -5,6 +5,7 @@ import type { FilesPort } from "../files/port.ts";
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
 import { hostTerminals } from "../local/index.ts";
 import type { TerminalsPort } from "../local/port.ts";
+import { defaultApps, simulatedApps } from "./apps.ts";
 import { applyCommand } from "./commands.ts";
 import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
 
@@ -12,7 +13,7 @@ export type { WorldStorage } from "./storage.ts";
 
 const cmp = (slug: string) => ComputerId.parse(`cmp_${slug}`);
 
-export const freshInstallWorld: WorldSnapshot = {
+const emptyWorld: WorldSnapshot = {
   computers: [
     { id: cmp("this"), name: "This computer", connection: "local", reachability: "online", isThisComputer: true },
   ],
@@ -23,6 +24,8 @@ export const freshInstallWorld: WorldSnapshot = {
   openTabs: [],
   lastDeleted: null,
 };
+
+export const freshInstallWorld: WorldSnapshot = { ...emptyWorld, appInstallations: defaultApps(emptyWorld) };
 
 type SimulatedOptions = {
   readonly seed?: WorldSnapshot;
@@ -40,9 +43,21 @@ export const createSimulatedClient = ({
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
   let world = loadWorld(store, seed);
+  if (!world.appInstallations) world = { ...world, appInstallations: defaultApps(world) };
+  const publish = (next: WorldSnapshot) => {
+    world = next;
+    saveWorld(store, world);
+    for (const listener of listeners) listener();
+  };
   return {
     files,
     terminals,
+    apps: simulatedApps(
+      () => world,
+      (appInstallations) => publish({ ...world, appInstallations }),
+      files,
+      terminals,
+    ),
     snapshot: () => world,
     subscribe: (onChange) => {
       listeners.add(onChange);
@@ -50,11 +65,7 @@ export const createSimulatedClient = ({
     },
     dispatch: (command) => {
       const outcome = applyCommand(world, command);
-      if (outcome.world !== world) {
-        world = outcome.world;
-        saveWorld(store, world);
-        for (const listener of listeners) listener();
-      }
+      if (outcome.world !== world) publish(outcome.world);
       return outcome.result;
     },
   };

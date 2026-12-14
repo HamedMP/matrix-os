@@ -1,6 +1,8 @@
 import { AiAccount, Computer, Project, Session, SessionId, Space } from "@mos/contracts";
 
+import { InstalledApp } from "../apps/index.ts";
 import type { WorldSnapshot } from "../index.ts";
+import { maxInstalledApps } from "./apps.ts";
 import { projectLimit, spaceLimit } from "./commands.ts";
 
 export type WorldStorage = {
@@ -18,6 +20,7 @@ const fields = {
   spaces: Space.array().max(spaceLimit),
   accounts: AiAccount.array().max(64),
   openTabs: SessionId.array().max(100),
+  appInstallations: InstalledApp.array().max(maxInstalledApps).optional(),
 };
 
 const parseStored = (value: unknown): WorldSnapshot | undefined => {
@@ -29,6 +32,7 @@ const parseStored = (value: unknown): WorldSnapshot | undefined => {
   const spaces = fields.spaces.safeParse(field("spaces"));
   const accounts = fields.accounts.safeParse(field("accounts"));
   const openTabs = fields.openTabs.safeParse(field("openTabs"));
+  const appInstallations = fields.appInstallations.safeParse(field("appInstallations"));
   if (
     !computers.success ||
     !sessions.success ||
@@ -47,6 +51,7 @@ const parseStored = (value: unknown): WorldSnapshot | undefined => {
     accounts: accounts.data,
     openTabs: openTabs.data,
     lastDeleted: null,
+    ...(appInstallations.success && appInstallations.data ? { appInstallations: appInstallations.data } : {}),
   };
 };
 
@@ -61,7 +66,14 @@ const consistent = (world: WorldSnapshot): WorldSnapshot => {
     projectIds: space.projectIds.filter((id) => projectIds.has(id)),
     startIn: space.startIn && computerIds.has(space.startIn.computerId) ? space.startIn : null,
   }));
-  return { ...world, projects, spaces };
+  const seen = new Set<string>();
+  const appInstallations = world.appInstallations?.filter((app) => {
+    const key = `${app.computerId}:${app.id}`;
+    if (!computerIds.has(app.computerId) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { ...world, projects, spaces, ...(appInstallations ? { appInstallations } : {}) };
 };
 
 export const loadWorld = (storage: WorldStorage | undefined, fresh: WorldSnapshot): WorldSnapshot => {
