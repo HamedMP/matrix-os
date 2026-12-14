@@ -6,6 +6,7 @@ import { studioSidebarV1ScopeKey, type StudioSidebarV1Scope } from "../../model/
 import { Choice, ContextMenu, Cut, Icon, Menu, Row, State } from "../ui/index.js";
 import type { MenuSection } from "../../shell/Menu.js";
 import { SessionMark } from "./SessionMark.js";
+import { PickerSegments } from "./Picker.js";
 import { Elapsed } from "./Usage.js";
 import { browseSessions, groupings, sessionEntries, sorts, statuses, views,
   type Group, type InventorySource, type SessionEntry, type SessionRow, type Sort, type View } from "./session-model.js";
@@ -106,10 +107,10 @@ export function LibrarySessionsPage({ lib }: { lib: SessionPageHost }) {
           { id: "terminal", label: "New terminal", onSelect: lib.onNew },
         ] }]} />}
     </header>
-    <div className="st-lib-segment st-lib-session-views" aria-label="Session type">
+    <PickerSegments className="st-lib-session-views" label="Session type" active={views.indexOf(view)}>
       {views.map((value, i) => <Row key={value} aria-pressed={view === value} aria-keyshortcuts={`Meta+Alt+${i + 1}`}
         onClick={() => lib.show(value)}>{i === 0 ? "All" : value}</Row>)}
-    </div>
+    </PickerSegments>
     <form className="st-lib-session-find" onSubmit={event => { event.preventDefault(); if (shown[0]) open(shown[0]); }}>
       <label className="st-lib-search">
         <Search size={16} aria-hidden />
@@ -129,8 +130,8 @@ export function LibrarySessionsPage({ lib }: { lib: SessionPageHost }) {
       {groups.map(({ label, entries }) => {
         const expanded = !fold.includes(label);
         return <section key={label}>
-          <Row className="st-lib-session-group" aria-expanded={expanded}
-            onClick={() => setFold(previous => expanded ? previous.filter(key => key !== label) : [...previous, label])}>
+          <Row className="st-lib-session-group" aria-label={`${label} ${entries.length}`} aria-expanded={expanded}
+            onClick={() => setFold(previous => previous.includes(label) ? previous.filter(key => key !== label) : [...previous, label])}>
             {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
             {label}<small>{entries.length}</small>
           </Row>

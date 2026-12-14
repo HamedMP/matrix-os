@@ -143,12 +143,13 @@
 .st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab[data-active] { min-width: 135px; }
 .st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab[data-active] .st-lib-tab-focus {
   flex: 1;
-  mask-image: linear-gradient(to left, transparent 36px, black 44px);
+  padding-inline-end: 30px;
 }
-.st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab-focus:has(.st-lib-tab-number) {
-  position: static;
-  padding-inline-end: 24px;
+.st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab[data-active] .st-lib-tab-name {
+  text-overflow: clip;
+  mask-image: linear-gradient(to left, transparent, black 8px);
 }
+.st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab-focus:has(.st-lib-tab-number) { position: static; }
 .st-lib-strip[data-axis="horizontal"][data-hints] .st-lib-tab[data-active] .st-lib-tab-number { right: 46px; }
 .st-lib-strip[data-axis="vertical"][data-hints] .st-lib-tab > .st-lib-icon { opacity: 1; }
 .st-lib-strip[data-axis="vertical"][data-hints] .st-lib-tab[data-active] .st-lib-tab-number { right: 14px; }
