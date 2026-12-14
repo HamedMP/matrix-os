@@ -62,10 +62,6 @@ export const NON_GATEWAY_PATHS: Readonly<Record<string, string>> = Object.fromEn
     "/api/slack/oauth/callback",
     "/api/whatsapp/settings",
   ]),
-  ...group("Nobody: dead client code. No component uses the useVoice hook, and no server registers this socket", ["/ws/voice"]),
-  ...group("Nobody: the gateway retired this route for /api/notifications/preferences. Only unused Native Mobile client methods still name it", [
-    "/api/coding-agents/notification-preferences",
-  ]),
 ]);
 
 export function onlyGatewayRoutes(routes: ReadonlyMap<string, string[]>): Map<string, string[]> {
