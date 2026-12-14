@@ -38,18 +38,15 @@ describe("BillingPanel preselect from publicMetadata", () => {
     );
   });
 
-  it("preselects Max profile when publicMetadata.selectedPlan is matrix_max", async () => {
-    const { BillingSection } = await loadBillingSection("matrix_max");
+  it("preselects Starter when publicMetadata.selectedPlan is matrix_starter", async () => {
+    const { BillingSection } = await loadBillingSection("matrix_starter");
 
     render(<BillingSection />);
 
     await waitFor(() => expect(screen.getByTestId("billing-configurator-layout")).toBeTruthy());
 
-    // Max should be aria-pressed="true".
-    const maxButton = screen.getByRole("button", { name: /Max/ });
-    expect(maxButton.getAttribute("aria-pressed")).toBe("true");
-
-    // Builder should not be selected.
+    const starterButton = screen.getByRole("button", { name: /Starter/ });
+    expect(starterButton.getAttribute("aria-pressed")).toBe("true");
     const builderButton = screen.getByRole("button", { name: /Builder/ });
     expect(builderButton.getAttribute("aria-pressed")).toBe("false");
   });
@@ -61,12 +58,19 @@ describe("BillingPanel preselect from publicMetadata", () => {
 
     await waitFor(() => expect(screen.getByTestId("billing-configurator-layout")).toBeTruthy());
 
-    // Builder (index 1) should be aria-pressed="true".
     const builderButton = screen.getByRole("button", { name: /Builder/ });
     expect(builderButton.getAttribute("aria-pressed")).toBe("true");
 
-    // Max should not be selected.
-    const maxButton = screen.getByRole("button", { name: /Max/ });
-    expect(maxButton.getAttribute("aria-pressed")).toBe("false");
+    const starterButton = screen.getByRole("button", { name: /Starter/ });
+    expect(starterButton.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("falls back to Builder for a saved Max preference when Max sales are closed", async () => {
+    const { BillingSection } = await loadBillingSection("matrix_max");
+    render(<BillingSection />);
+    await screen.findByTestId("billing-configurator-layout");
+
+    expect(screen.getByRole("button", { name: /Builder/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: /Max/ })).toBeNull();
   });
 });
