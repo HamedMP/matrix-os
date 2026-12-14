@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm, symlink, readdir, stat, mkdir } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, writeFile, rm, symlink, readdir, stat, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,7 +170,9 @@ describe('shared host environment writer serialization', () => {
 
 async function retainedUpdateFixture() {
   const f = await fixture(), transaction = join(f.dir, 'staging', 'update-transaction');
-  await mkdir(transaction, { recursive: true }); await mkdir(join(f.dir, 'app'));
+  await mkdir(transaction, { recursive: true });
+  await chmod(transaction, 0o755);
+  await mkdir(join(f.dir, 'app'));
   await writeFile(join(transaction, 'state'), 'mutating\n', { mode: 0o644 });
   await writeFile(join(transaction, 'candidate-version'), 'v2026.10.18-1\n', { mode: 0o644 });
   await writeFile(join(f.dir, 'release.json'), JSON.stringify({ version: 'v2026.10.18-1' }), { mode: 0o644 });
