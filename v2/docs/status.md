@@ -56,6 +56,13 @@ side-panel feature of the agent GUI we used before, for all 24 agents in `docs/a
 6. Polish pass from the UI audit; every menu option shows its shortcut.
 7. Onboarding 2 in code; then VPS/cloud computers; then apps and app-building skills.
 
+## Checklists for the next agent (private planning repo)
+
+- `prototype/UX-INVENTORY.md`: every prototype detail with its source line and whether Matrix 2.0 matches it.
+  Work it top to bottom; it is the definition of done for the shell.
+- `swarm/polish-audit.md`: the UI polish audit (3 high, 24 medium, 33 low findings) with exact fixes per area.
+- `swarm/QUEUE.md`: everything queued, in Hamed's words.
+
 ## Decisions
 
 `docs/decisions/0001-foundation.md`, `0002-everything-customizable.md`, `0003-engine-chat-and-positioning.md`
