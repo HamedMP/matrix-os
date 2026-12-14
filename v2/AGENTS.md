@@ -69,6 +69,9 @@ read it and the `.meta.ts` of every component you use.
   deliberately takes over a global one (⌘W closes a pane inside a terminal).
 - The UX reference for the shell, sidebar, tabs, chips, pane headers and keyboard model is Hamed's prototype app
   (source in the private planning repo, `prototype/`). Port its behaviour and look; do not redesign them.
+- Every option shows its keyboard shortcut: menu items, context-menu items, dialog buttons (Cancel `Esc`, a
+  destructive confirm `⌘↵`, never plain `↵`), toolbar tooltips. An option without a shortcut gets one or is
+  questioned. Popovers, menus and confirmations grow from the control that opened them (origin-aware).
 - Destructive actions (delete a project, Space, file, computer, chat, terminal) always ask for confirmation in an
   AlertDialog that names the item and the consequence; the destructive button is the danger variant and never
   the default focus. Undo, where possible, comes in addition to confirmation, not instead of it.

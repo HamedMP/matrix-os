@@ -2,6 +2,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { useRef, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Kbd } from "./kbd";
 
 type ContextAction = {
   readonly id: string;
@@ -9,6 +10,7 @@ type ContextAction = {
   readonly icon: ReactNode;
   readonly onSelect: (target: HTMLElement) => void;
   readonly tone?: "default" | "danger";
+  readonly shortcut?: string;
 };
 
 type ContextMenuProps = {
@@ -46,6 +48,7 @@ const ContextMenu = ({ actions, children }: ContextMenuProps) => {
               >
                 {action.icon}
                 <span className="min-w-0 flex-1 truncate">{action.label}</span>
+                {action.shortcut ? <Kbd className="ml-4">{action.shortcut}</Kbd> : null}
               </ContextMenuPrimitive.Item>
             ))}
           </ContextMenuPrimitive.Popup>
