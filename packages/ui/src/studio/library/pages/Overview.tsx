@@ -7,7 +7,7 @@ import { StartFolder } from "./Membership.js";
 import { PageButton, PagePlaceMark } from "./PageControls.js";
 import { ProjectList } from "./ProjectHome.js";
 import { OverviewWork, filters, type Filter } from "./OverviewWork.js";
-import { attention, computerLabel, connection, ownerSpace, pageStatuses, placeKey, recentFirst, samePlace, sessionFacts, sessionsFor, unique, working, workingFolderFor } from "./pageData.js";
+import { attention, computerIdFor, computerLabel, connection, ownerSpace, pageStatuses, placeKey, recentFirst, samePlace, sessionFacts, sessionsFor, unique, working, workingFolderFor } from "./pageData.js";
 import type { LaunchKind, LibraryPagesProps, PageDialog, PlaceRow, ProjectBinding, SessionRow } from "./pageTypes.js";
 import type { PagePreferences } from "./pagePreferences.js";
 import type { StudioProject, StudioSpace } from "@matrix-os/contracts/studio";
@@ -29,23 +29,41 @@ function Panel({ title, children, jump, action }: { title: string; children?: Re
   </section>;
 }
 
+function OverviewLaunchButton({ kind, launch, disabled, primary }: {
+  kind: LaunchKind; launch(kind: LaunchKind): void; disabled: boolean; primary?: boolean;
+}) {
+  const Mark = { chat: MessageSquare, terminal: SquareTerminal, agent: primary ? Plus : Terminal }[kind];
+  return <PageButton variant={primary ? "primary" : "outline"} disabled={disabled} onClick={() => launch(kind)}>
+    <Mark aria-hidden />New {kind}
+  </PageButton>;
+}
+
+function ComputerOverviewEmpty({ launch, launchDisabled }: { launch(kind: LaunchKind): void; launchDisabled: boolean }) {
+  return <div className="st-lib-computer-empty">
+    <SquareTerminal size={24} aria-hidden />
+    <h2>No sessions on this computer</h2>
+    <p>Start a chat or open a terminal to get to work.</p>
+    <div className="st-lib-computer-empty-actions">
+      <OverviewLaunchButton kind="chat" launch={launch} disabled={launchDisabled} />
+      <OverviewLaunchButton kind="terminal" launch={launch} disabled={launchDisabled} primary />
+    </div>
+  </div>;
+}
+
 function OverviewActions({ kind, spacesReady, launchDisabled, launch, membership }: {
   kind: "project" | "space" | "computer"; spacesReady: boolean; launchDisabled: boolean;
   launch(kind: LaunchKind): void; membership(event: MouseEvent<HTMLElement>, resource: "project" | "projects" | "tabs"): void;
 }) {
   const project = kind === "project";
   const space = kind === "space";
-  const Mark = space ? Plus : SquareTerminal;
   return <>
       {project && spacesReady && <PageButton className="st-lib-space-action" onClick={(event) => membership(event, "project")}><Layers aria-hidden />Add to Space</PageButton>}
       {space && spacesReady ? <>
         <PageButton className="st-lib-space-action" onClick={(event) => membership(event, "projects")}><Folder aria-hidden />Add project</PageButton>
         <PageButton className="st-lib-space-action" onClick={(event) => membership(event, "tabs")}><Plus aria-hidden />Add tabs</PageButton>
-      </> : !space && <PageButton variant="outline" disabled={launchDisabled} onClick={() => launch("chat")}><MessageSquare aria-hidden />New chat</PageButton>}
-      {project && <PageButton variant="outline" disabled={launchDisabled} onClick={() => launch("agent")}><Terminal aria-hidden />New agent</PageButton>}
-      <PageButton variant="primary" disabled={launchDisabled} onClick={() => launch(space ? "agent" : "terminal")}>
-        <Mark aria-hidden />{space ? "New agent" : "New terminal"}
-      </PageButton>
+      </> : !space && <OverviewLaunchButton kind="chat" launch={launch} disabled={launchDisabled} />}
+      {project && <OverviewLaunchButton kind="agent" launch={launch} disabled={launchDisabled} />}
+      <OverviewLaunchButton kind={space ? "agent" : "terminal"} launch={launch} disabled={launchDisabled} primary />
   </>;
 }
 
@@ -116,6 +134,16 @@ export interface OverviewProps {
   show(dialog: PageDialog | null): void;
 }
 
+function linkedToComputer(host: LibraryPagesProps, row: PlaceRow, record: StudioSpace | undefined, computerId: string) {
+  if (row.scope.kind !== "space") return false;
+  if (row.scope.computerId === computerId) return true;
+  const computers = host.spaces?.computers;
+  if (!computers || !record) return false;
+  const placement = record.placement.kind === "computer" ? record.placement.computer : undefined;
+  const folder = record.linkedProject?.folder.computer;
+  return [placement, folder].some((identity) => identity && computerIdFor(identity, computers) === computerId);
+}
+
 function overviewData(host: LibraryPagesProps, row: PlaceRow, records: readonly StudioSpace[], preferences: PagePreferences,
   binding: ProjectBinding | null | undefined, read: StudioProject | undefined) {
   const project = row.scope.kind === "project";
@@ -152,9 +180,16 @@ function overviewData(host: LibraryPagesProps, row: PlaceRow, records: readonly 
   const usedIds = new Set(computerIds);
   const usedComputers = targetComputers.filter((entry) => usedIds.has(entry.scope.id));
   const itemKeys = new Set(items.map(({ key }) => key));
-  const spaces = places.Spaces.filter((entry) => preferences.projectsFor(entry).some(({ scope }) => samePlace(scope, row.scope))
-    || (computer && !all && workingFolderFor(entry, host, ownerSpace(entry, records))?.computerId === row.scope.id)
-    || sessionsFor(host.model, entry.scope).some((item) => itemKeys.has(item.key)));
+  const spaces = places.Spaces.filter((entry) => {
+    const projects = preferences.projectsFor(entry);
+    if (row.scope.kind === "computer") {
+      const computerId = row.scope.id;
+      if (linkedToComputer(host, entry, ownerSpace(entry, records), computerId)) return true;
+      if (projects.some(({ scope }) => scope.kind === "project" && scope.computerId === computerId)) return true;
+    }
+    return projects.some(({ scope }) => samePlace(scope, row.scope))
+      || sessionsFor(host.model, entry.scope).some((item) => itemKeys.has(item.key));
+  });
 
   const launchDisabled = !start || !host.onLaunch || !targetComputers.some((entry) => entry.scope.id === start.computerId
     && entry.computer?.connection === "connected" && !entry.unavailable);
@@ -170,8 +205,10 @@ function linkedPlaceRows(host: LibraryPagesProps, linked: readonly PlaceRow[], p
   savedProjectKeys: ReadonlySet<string>, choose: (row: PlaceRow) => void, menu: (event: MouseEvent<HTMLElement>, row: PlaceRow) => void) {
     return linked.length ? linked.map((entry) => {
       const linkedItems = sessionsFor(host.model, entry.scope);
+      const count = linkedItems.length;
+      const computers = unique(linkedItems.flatMap((item) => sessionFacts(item).computerId ?? [])).length;
       const details = entry.scope.kind === "space"
-        ? `${linkedItems.length} tabs across ${unique(linkedItems.flatMap((item) => sessionFacts(item).computerId ?? [])).length} computers`
+        ? `${count} ${count === 1 ? "tab" : "tabs"} across ${computers} ${computers === 1 ? "computer" : "computers"}`
         : entry.scope.kind === "project" && entry.path ? folderDisplayPath(entry.path)
         : `${linkedItems.length} ${linkedItems.length === 1 ? "session" : "sessions"}`;
       const subtitle = fromSpace && entry.scope.kind === "project"
@@ -296,7 +333,9 @@ export function Overview({ host, row, section = "Overview", records, preferences
   };
   const secondary = secondarySections[kind];
 
-  const displayWork = <OverviewWork host={host} row={row} overview={overview} filter={filter} finished={finished} group={group}
+  const displayWork = overview && row.scope.kind === "computer" && items.length === 0
+    ? <ComputerOverviewEmpty launch={launch} launchDisabled={launchDisabled} />
+    : <OverviewWork host={host} row={row} overview={overview} filter={filter} finished={finished} group={group}
     items={items} targetComputers={targetComputers} spaces={spaces} preferences={preferences} choose={choose}
     addTabs={(event) => membership(event, "tabs")} addToSpace={(event, tab) => membership(event, "tab", row, tab)} />;
 

@@ -183,3 +183,16 @@
   .st-lib-page-search .st-input { font-size: 16px; }
   .st-lib-page-tabs .st-btn { min-height: 44px; }
 }
+.st-lib-computer-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--studio-space-2);
+  padding: var(--studio-space-8) var(--studio-space-3);
+  text-align: center;
+}
+.st-lib-computer-empty > svg,
+.st-lib-computer-empty p { color: var(--studio-text-muted); }
+.st-lib-computer-empty h2 { margin: 0; font: var(--studio-text-heading); }
+.st-lib-computer-empty p { margin: 0; font: var(--studio-text-small); }
+.st-lib-computer-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--studio-space-2); margin-top: var(--studio-space-1); }
+.st-lib-work-unprojected { gap: var(--studio-space-1); min-height: 26px; padding: 5px 3px; color: var(--studio-text-muted); font: var(--studio-text-small); }
