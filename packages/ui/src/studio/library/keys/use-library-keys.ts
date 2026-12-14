@@ -57,10 +57,11 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
   }
 
   const onNativeCommand = useEffectEvent((event: Event) => {
-    if (browser || !(event instanceof CustomEvent) || typeof event.detail?.id !== "string") return;
+    if (browser || event.defaultPrevented || !(event instanceof CustomEvent) || typeof event.detail?.id !== "string") return;
     const action = nativeLibraryAction(event.detail.id, bindings, detached);
     if (!action) return;
     event.preventDefault();
+    event.stopImmediatePropagation();
     run(action);
   });
 

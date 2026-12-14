@@ -14,11 +14,19 @@ afterEach(() => {
 it("consumes Electron's real renderer dispatch once using the live assignment", () => {
   const onAction = vi.fn();
   renderHook(() => useLibraryKeys({ onAction, onChoice: vi.fn() }));
-  act(() => expect(dispatchLibraryCommand("app.switch-3")).toBe(true));
-  act(() => rebind("left", "Meta", defaults));
-  act(() => expect(dispatchLibraryCommand("app.switch-3")).toBe(true));
-  expect(onAction.mock.calls).toEqual([[{ type: "place", i: 2 }], [{ type: "tab", i: 2 }]]);
-  expect(dispatchLibraryCommand("app.reopen")).toBe(false);
+  const otherListener = vi.fn();
+  window.addEventListener("studio-library-command", otherListener);
+  try {
+    act(() => expect(dispatchLibraryCommand("app.switch-3")).toBe(true));
+    act(() => rebind("left", "Meta", defaults));
+    act(() => expect(dispatchLibraryCommand("app.switch-3")).toBe(true));
+    expect(onAction.mock.calls).toEqual([[{ type: "place", i: 2 }], [{ type: "tab", i: 2 }]]);
+    expect(otherListener).not.toHaveBeenCalled();
+    expect(dispatchLibraryCommand("app.reopen")).toBe(false);
+    expect(otherListener).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("studio-library-command", otherListener);
+  }
 });
 
 it("leaves Ctrl+Cmd+3 available outside Library and consumes it when mounted", () => {
