@@ -44,14 +44,14 @@ const EditForm = ({ target, inputRef, onDone }: EditFormProps) => {
     target.kind === "project"
       ? world.projects.find((project) => project.id === target.id)
       : target.kind === "space"
-        ? world.spaces.find((space) => space.id === target.id)
+        ? world.spaces.find((candidate) => candidate.id === target.id)
         : undefined;
   const [draft, setDraft] = useState<Draft>(() =>
     item
       ? { name: item.name, icon: item.icon, color: item.color }
       : { name: "", icon: "layers", color: presetColor(world.spaces.length) },
   );
-  const space = target.kind === "space" ? world.spaces.find((space) => space.id === target.id) : undefined;
+  const space = target.kind === "space" ? world.spaces.find((candidate) => candidate.id === target.id) : undefined;
   const [start, setStart] = useState<SpaceStart | null>(() => space?.startIn ?? null);
   const [failed, setFailed] = useState(false);
   const problem = nameProblem(draft.name, target.kind === "project" ? world.projects : [], item?.id);

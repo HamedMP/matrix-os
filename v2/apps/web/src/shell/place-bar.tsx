@@ -53,7 +53,7 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
     <div
       role="tablist"
       aria-label="Places"
-      className="flex h-10.5 shrink-0 items-center gap-1.25 pr-2 pl-2.25 app-drag"
+      className="flex h-titlebar shrink-0 items-center gap-1.25 pr-2 pl-2.25 app-drag"
     >
       {collapsed ? (
         <span className="app-no-drag">

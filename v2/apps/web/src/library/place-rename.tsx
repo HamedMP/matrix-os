@@ -1,8 +1,10 @@
 import type { Computer, LibraryCommandInput, Project, Space } from "@mos/contracts";
+import { Button } from "@mos/ui/components/button";
 import { IconButton } from "@mos/ui/components/icon-button";
+import { TextField } from "@mos/ui/components/text-field";
 import { toast } from "@mos/ui/lib/toast";
 import { Pencil } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { computersPort } from "../computers/use-computers";
 import { useDispatch, useWorld } from "../world";
@@ -67,15 +69,7 @@ const useRename = (target: RenameTarget) => {
   };
 };
 
-export const InlineRename = ({
-  target,
-  onDone,
-  compact = false,
-}: {
-  readonly target: RenameTarget;
-  readonly onDone: () => void;
-  readonly compact?: boolean;
-}) => {
+export const InlineRename = ({ target, onDone }: { readonly target: RenameTarget; readonly onDone: () => void }) => {
   const world = useWorld();
   const [name, setName] = useState(target.item.name);
   const [saving, setSaving] = useState(false);
@@ -92,8 +86,8 @@ export const InlineRename = ({
         onDone();
         return;
       }
-    } catch (error) {
-      console.warn("library: could not rename place", error);
+    } catch (failure) {
+      console.warn("library: could not rename place", failure);
     }
     setSaving(false);
     setError("Could not save the name. Press Enter to retry.");
@@ -101,7 +95,8 @@ export const InlineRename = ({
   return (
     <form
       onSubmit={(event) => void save(event)}
-      className="relative min-w-0"
+      className="relative min-w-0 flex-1"
+      aria-busy={saving}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.preventDefault();
@@ -109,21 +104,17 @@ export const InlineRename = ({
         if (!saving) onDone();
       }}
     >
-      <input
-        aria-label={`Rename ${target.item.name}`}
-        aria-invalid={Boolean(error || problem)}
-        aria-busy={saving}
-        title="Enter to save · Esc to cancel"
+      <TextField
+        label={`Rename ${target.item.name}`}
+        hideLabel
         autoFocus
-        onFocus={(event) => event.currentTarget.select()}
         value={name}
         maxLength={80}
-        readOnly={saving}
-        onChange={(event) => {
-          setName(event.target.value);
+        onValueChange={(next) => {
+          if (saving) return;
+          setName(next);
           setError("");
         }}
-        className={`h-control w-full min-w-0 rounded-sm border border-input bg-card px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring ${compact ? "text-body" : "text-title"}`}
       />
       {saving || error || problem ? (
         <span
@@ -140,18 +131,24 @@ export const InlineRename = ({
 export const PlaceName = ({ target }: { readonly target: RenameTarget }) => {
   const [editing, setEditing] = useState(false);
   const start = () => setEditing(true);
-  if (editing) return <InlineRename target={target} onDone={() => setEditing(false)} />;
+  const container = useRef<HTMLDivElement>(null);
+  const finish = () => {
+    setEditing(false);
+    requestAnimationFrame(() => container.current?.querySelector("button")?.focus());
+  };
+  if (editing) return <InlineRename target={target} onDone={finish} />;
   return (
-    <div className="flex min-w-0 items-center gap-2.5" onKeyDown={(event) => renameKey(event, start)}>
-      <h1 className="min-w-0 truncate text-title">
-        <button
+    <div ref={container} className="flex min-w-0 items-center gap-1.5" onKeyDown={(event) => renameKey(event, start)}>
+      <h1 className="-ml-2 min-w-0 truncate text-title">
+        <Button
           type="button"
-          className="max-w-full truncate rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="ghost"
           onClick={start}
           title={`Rename · ${renameShortcut}`}
+          aria-keyshortcuts={renameShortcut}
         >
-          {target.item.name}
-        </button>
+          <span className="truncate text-title">{target.item.name}</span>
+        </Button>
       </h1>
       <IconButton
         size="sm"

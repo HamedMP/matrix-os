@@ -61,10 +61,9 @@ const Editable = ({ edit, remove, target, actions, children }: EditableProps) =>
   const start = () => setRenaming(true);
   if (renaming)
     return (
-      <div className="flex h-row items-center gap-2.5 px-2">
+      <div className="flex min-h-9 items-center gap-2.5 px-2">
         {children.props.icon}
         <InlineRename
-          compact
           target={target}
           onDone={() => {
             setRenaming(false);
@@ -82,7 +81,7 @@ const Editable = ({ edit, remove, target, actions, children }: EditableProps) =>
             id: "edit",
             label: edit.kind === "project" ? "Edit project" : "Edit Space",
             icon: <Settings2 />,
-            onSelect: (row) => actions.edit(edit, row, { side: "right", align: "start" }),
+            onSelect: (anchor) => actions.edit(edit, anchor, { side: "right", align: "start" }),
           },
           { id: "delete", label: "Delete…", icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove(remove) },
         ]}

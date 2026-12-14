@@ -8,25 +8,36 @@ import { useAllWorkspaces } from "../terminal/store";
 import { useTerminals, useWorld } from "../world";
 
 type Port = readonly [ComputerId, TerminalsPort];
+type Observed = readonly [ComputerId, readonly TerminalFacts[]];
 type FactsMap = ReadonlyMap<string, readonly TerminalFacts[]>;
 
-let cache: { readonly parts: readonly (readonly TerminalFacts[])[]; readonly value: FactsMap } | undefined;
-
-const snapshotOf = (ports: readonly Port[]): FactsMap => {
-  const parts = ports.map(([, port]) => port.facts());
-  if (cache && cache.parts.length === parts.length && cache.parts.every((part, index) => part === parts[index]))
-    return cache.value;
-  const value = new Map(ports.map(([id], index) => [id, parts[index] ?? []]));
-  cache = { parts, value };
-  return value;
+const factsSnapshot = (ports: readonly Port[]) => {
+  let parts: readonly Observed[] = [];
+  let value: FactsMap = new Map();
+  return () => {
+    const next = ports.map(([id, port]): Observed => [id, port.facts()]);
+    if (
+      parts.length !== next.length ||
+      next.some(([id, facts], index) => {
+        const previous = parts[index];
+        return !previous || previous[0] !== id || previous[1] !== facts;
+      })
+    ) {
+      parts = next;
+      value = new Map(next);
+    }
+    return value;
+  };
 };
 
 const noFacts: readonly TerminalFacts[] = [];
 
 /** Where a workspace's terminals run: `computer:<id>` or a live Space from another computer. */
-export const workspaceComputer = (key: string, remote: ComputersState) => {
-  if (key.startsWith("computer:"))
-    return { computerId: key.slice("computer:".length), spaceId: undefined as SpaceId | undefined };
+export const workspaceComputer = (
+  key: string,
+  remote: ComputersState,
+): { computerId: string; spaceId: SpaceId | undefined } | undefined => {
+  if (key.startsWith("computer:")) return { computerId: key.slice("computer:".length), spaceId: undefined };
   if (!key.startsWith("space:")) return undefined;
   const spaceId = key.slice("space:".length);
   const ref = findLiveSpace(remote, spaceId);
@@ -61,9 +72,19 @@ export const useFactsByComputer = () => {
     },
     [ports],
   );
-  const map = useSyncExternalStore(subscribe, () => snapshotOf(ports));
+  const snapshot = useMemo(() => factsSnapshot(ports), [ports]);
+  const map = useSyncExternalStore(subscribe, snapshot);
   const filled = useMemo(
-    () => new Map([...map].map(([id, facts]) => [id, withSessionAgents(facts, world.sessions)])),
+    () =>
+      new Map(
+        [...map].map(([id, facts]) => [
+          id,
+          withSessionAgents(
+            facts,
+            world.sessions.filter((session) => session.computerId === id),
+          ),
+        ]),
+      ),
     [map, world.sessions],
   );
   return useCallback((computerId: string) => filled.get(computerId) ?? noFacts, [filled]);

@@ -1,12 +1,13 @@
 import { computersIn, projectsIn, type WorldSnapshot } from "@mos/client";
-import type { Project, Session, Space } from "@mos/contracts";
+import type { Project, SessionStatus, Space } from "@mos/contracts";
 import type { Count } from "@mos/ui/components/directory-list";
 
 import { plural } from "../labels";
 
 export const projectSummary = (world: WorldSnapshot, project: Project) => {
   const [first, ...rest] = project.locations;
-  if (!first || rest.length > 0) return `${plural(project.locations.length, "computer")}`;
+  if (!first || rest.length > 0)
+    return plural(new Set(project.locations.map((location) => location.computerId)).size, "computer");
   const computer = world.computers.find((candidate) => candidate.id === first.computerId);
   return [computer?.name, first.path, first.branch].filter(Boolean).join(" · ");
 };
@@ -15,11 +16,10 @@ export const spaceSummary = (world: WorldSnapshot, space: Space) =>
   `${plural(projectsIn(world, space).length, "project")} · ${plural(computersIn(world, space).length, "computer")}`;
 
 export const projectCheckouts = (world: WorldSnapshot, project: Project) => {
-  if (project.locations.length === 1) return projectSummary(world, project);
   const names = project.locations.map(
     (location) => world.computers.find((computer) => computer.id === location.computerId)?.name,
   );
-  return names.filter(Boolean).join(", ");
+  return [...new Set(names.filter(Boolean))].join(", ") || "No available computers";
 };
 
 export const spaceProjects = (world: WorldSnapshot, space: Space) =>
@@ -28,7 +28,7 @@ export const spaceProjects = (world: WorldSnapshot, space: Space) =>
     .join(", ") || "No projects yet";
 
 export const sessionCounts = (
-  sessions: readonly Session[],
+  sessions: readonly { readonly status: SessionStatus }[],
   noun: "session" | "tab",
 ): readonly [Count, Count, Count] => [
   { value: sessions.length, label: `${noun}s` },

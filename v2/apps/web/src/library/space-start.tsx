@@ -42,7 +42,9 @@ export const SpaceStartFields = ({
     : [...options, { value: path, label: path, icon: <Folder /> }];
 
   return (
-    <div className={stacked ? "flex flex-col gap-3" : "flex flex-wrap items-center gap-2 text-muted-foreground"}>
+    <div
+      className={stacked ? "flex flex-col gap-3" : "flex min-h-8 flex-wrap items-center gap-2 text-muted-foreground"}
+    >
       {stacked ? null : <span>Start new sessions in</span>}
       <Select
         label={stacked ? "Start new sessions in" : "Folder"}

@@ -13,9 +13,9 @@ const providers: Record<AiAccount["provider"], string> = {
 };
 
 export const sessionDetails = (world: WorldSnapshot, item: LiveItem) => {
-  const account = world.accounts.find((account) => account.id === item.accountId);
-  const computer = world.computers.find((computer) => computer.id === item.computerId);
-  const project = world.projects.find((project) => project.id === item.projectId);
+  const account = world.accounts.find((candidate) => candidate.id === item.accountId);
+  const computer = world.computers.find((candidate) => candidate.id === item.computerId);
+  const project = world.projects.find((candidate) => candidate.id === item.projectId);
   const spaces = world.spaces.filter((space) => item.spaceIds.includes(space.id));
   const harness = item.harness ? harnessNames[item.harness] : kindLabel(item);
   const provider = account ? providers[account.provider] : undefined;

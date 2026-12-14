@@ -234,10 +234,12 @@ export const ProjectRows = ({
   projects,
   items,
   computer,
+  fromSavedTabs = false,
 }: {
   readonly projects: readonly Project[];
   readonly items: readonly LiveItem[];
   readonly computer: Computer | undefined;
+  readonly fromSavedTabs?: boolean;
 }) =>
   projects.length === 0 ? (
     <Quiet>No project folders here yet. Add one from Projects, or run matrix open in a folder.</Quiet>
@@ -247,7 +249,9 @@ export const ProjectRows = ({
       const count = items.filter((item) => item.projectId === project.id).length;
       const detail = at
         ? [at.path, at.branch].filter(Boolean).join(" · ")
-        : `${plural(count, "session")} · ${plural(project.locations.length, "computer")}`;
+        : fromSavedTabs && count > 0
+          ? `From saved tabs · ${plural(count, "session")}`
+          : `${plural(count, "session")} · ${plural(new Set(project.locations.map((location) => location.computerId)).size, "computer")}`;
       return (
         <ResourceRow
           key={project.id}
