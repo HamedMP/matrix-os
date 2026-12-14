@@ -264,6 +264,7 @@ WIN
 # detached Ed25519 signature. The release host supplies bytes, not trust.
 join_compute_node() {
   pair_code=''
+  resume=no
   transport=''
   keep_awake=no
   approved=no
@@ -275,6 +276,7 @@ join_compute_node() {
         pair_code="$2"
         shift
         ;;
+      --resume) resume=yes ;;
       --tailscale|--matrix-network)
         [ -z "$transport" ] || die "choose one network transport"
         transport="$1"
@@ -287,10 +289,14 @@ join_compute_node() {
     esac
     shift
   done
-  case "$pair_code" in
-    [A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]-[A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]) ;;
-    *) die "provide the eight-character pairing code with --pair XXXX-XXXX" ;;
-  esac
+  if [ "$resume" = yes ]; then
+    [ -z "$pair_code" ] || die "choose either --pair or --resume"
+  else
+    case "$pair_code" in
+      [A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]-[A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]) ;;
+      *) die "provide --pair XXXX-XXXX or use --resume for an existing pairing" ;;
+    esac
+  fi
   case "$(uname -m)" in
     x86_64) node_target=x86_64-unknown-linux-musl ;;
     aarch64|arm64) node_target=aarch64-unknown-linux-musl ;;
@@ -305,7 +311,9 @@ join_compute_node() {
     [ -t 1 ] && ( : </dev/tty ) 2>/dev/null || die "an unattended Matrix network join requires --yes"
   fi
   if [ "$dry_run" = yes ]; then
-    printf 'Matrix Node %s (%s). Setup verifies the release, pairs, then registers a user service.\n' "$node_version" "$node_target"
+    pairing_action=pairs
+    if [ "$resume" = yes ]; then pairing_action='checks the existing pairing'; fi
+    printf 'Matrix Node %s (%s). Setup verifies the release, %s, then registers a user service.\n' "$node_version" "$node_target" "$pairing_action"
     return
   fi
   need curl
@@ -341,17 +349,29 @@ join_compute_node() {
   [ "$("$node_bin" --version)" = "matrix-node $node_version ($node_target)" ] || die "Matrix Node version or target mismatch"
   "$node_bin" self-check
   policy="$("$node_bin" device-policy --json)" || die "could not read device policy"
-  printf '%s\n' "$policy" | jq -se --arg transport "$transport" '
+  printf '%s\n' "$policy" | jq -se --arg transport "$transport" --arg resume "$resume" '
     length == 1 and (.[0] | .state == "none" or
-      (.state == "enforced" and .policy.allowPairing == true and
+      (.state == "enforced" and ($resume == "yes" or .policy.allowPairing == true) and
        .policy.allowRemoteAccess == true and ($transport != "--matrix-network" or .policy.allowTailscale == true)))' \
     >/dev/null || die "device policy does not allow this join"
 
-  set -- pair --pair "$pair_code"
-  if [ -n "$transport" ]; then set -- "$@" "$transport"; fi
-  "$node_bin" "$@"
+  if [ "$resume" = yes ]; then
+    status="$("$node_bin" status --json)" || die "could not read the existing Matrix Node pairing"
+    printf '%s\n' "$status" | jq -se '
+      length == 1 and (.[0] | .paired == true and .revoked == false and
+        (.nodeId | type == "string" and length > 0))' \
+      >/dev/null || die "no active Matrix Node pairing to resume"
+  else
+    set -- pair --pair "$pair_code"
+    if [ -n "$transport" ]; then set -- "$@" "$transport"; fi
+    "$node_bin" "$@"
+  fi
   if [ "$keep_awake" = yes ]; then "$node_bin" power --keep-awake-ac on; fi
-  "$node_bin" install
+  "$node_bin" install || {
+    install_result=$?
+    printf '%s\n' 'The pairing was saved. Retry with --join --resume and the same trust and setup options.' >&2
+    return "$install_result"
+  }
   if [ "$transport" = --matrix-network ]; then
     if [ "$approved" = yes ]; then "$node_bin" tailscale on --yes
     else "$node_bin" tailscale on </dev/tty
