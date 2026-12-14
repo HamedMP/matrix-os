@@ -16,6 +16,7 @@ const scopeId = "10000000-0000-4000-8000-000000000001";
 const mock = vi.hoisted(() => ({
   role: "editor" as "owner" | "editor" | "viewer",
   aiStatus: "available" as string,
+  aiStatusReady: Promise.resolve(),
   posts: [] as Array<{ path: string; body: unknown }>,
   onUnavailable: null as null | (() => void),
   unsubscribe: vi.fn(),
@@ -43,8 +44,10 @@ vi.mock("../../desktop/src/renderer/src/lib/collaboration", () => ({
     get: vi.fn(async (path: string) => {
       if (path.includes("/discussion/messages")) return { messages: [], latestSequence: "0" };
       if (path.includes("/discussion/user-state")) return { readThroughSeq: "0" };
-      if (path.split("?")[0]!.endsWith("/chat/requests")) return { requests: [], approvals: [],
-        capability: { status: mock.aiStatus }, resourceRevision: "1" };
+      if (path.split("?")[0]!.endsWith("/chat/requests")) {
+        await mock.aiStatusReady;
+        return { requests: [], approvals: [], capability: { status: mock.aiStatus }, resourceRevision: "1" };
+      }
       if (path.includes("/chat/messages")) return { messages: history };
       if (path.endsWith("/chat")) return chat;
       if (path.endsWith(`/scopes/${scopeId}`)) return scope();
@@ -79,6 +82,7 @@ describe("Electron shared Chat role gating", () => {
   beforeEach(() => {
     mock.role = "editor";
     mock.aiStatus = "available";
+    mock.aiStatusReady = Promise.resolve();
     mock.posts = [];
     mock.onUnavailable = null;
     mock.unsubscribe.mockClear();
@@ -108,7 +112,8 @@ describe("Electron shared Chat role gating", () => {
 
   it("posts Message team to the Chat discussion route and starts zero AI runs", async () => {
     renderWorkspace();
-    expect(await screen.findByRole("button", { name: "Ask the agent" })).toBeEnabled();
+    const askAgent = await screen.findByRole("button", { name: "Ask the agent" });
+    await waitFor(() => expect(askAgent).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Message Chat"), { target: { value: "Same on my iMac" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mock.posts).toContainEqual({
@@ -119,12 +124,23 @@ describe("Electron shared Chat role gating", () => {
   });
 
   it("posts Ask the agent only to the shared AI request route when the agent is available", async () => {
+    const capability = Promise.withResolvers<void>();
+    mock.aiStatusReady = capability.promise;
     renderWorkspace();
-    fireEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
+    const askAgent = await screen.findByRole("button", { name: "Ask the agent" });
+    expect(askAgent).toBeDisabled();
+    capability.resolve();
+    await waitFor(() => expect(askAgent).toBeEnabled());
+    fireEvent.click(askAgent);
+    expect(askAgent).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByLabelText("Message Chat"), { target: { value: "Run it 20 times" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(aiRequests()).toHaveLength(1));
-    expect(mock.posts.filter(({ path }) => path.endsWith("/chat/messages"))).toEqual([]);
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(mock.posts).toEqual([{
+      path: `/api/collaboration/scopes/${scopeId}/chat/requests`,
+      body: expect.objectContaining({ text: "Run it 20 times" }),
+    }]));
   });
 
   it("disables Ask the agent with the collaborator reason when the owner has no shared binding", async () => {
