@@ -1,6 +1,17 @@
+import { listPortAgents } from "@mos/client";
+import { ComputerId } from "@mos/contracts";
+import { NewSessionMenu, type MenuAgent } from "@mos/ui/components/new-session-menu";
+import { toast } from "@mos/ui/lib/toast";
+import { startTarget } from "../library/scope";
+import { computersPort } from "../computers/use-computers";
+import { runNewTerminal } from "../terminal/keys";
+import { activeLook, displayFacts } from "../terminal/looks";
+import { useCallback, type ReactElement } from "react";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
-import { StateMark } from "@mos/ui/components/state-mark";
+import { AgentIcon, agentNames } from "@mos/ui/components/agent-icon";
+import { AgentStatus } from "@mos/ui/components/agent-status";
+import { Button } from "@mos/ui/components/button";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { List, PanelLeft, Plus } from "lucide-react";
 
@@ -9,11 +20,12 @@ import { goToPlace } from "../keyboard/navigation";
 import { closePlace, placeKey, usePlaces, type Place } from "../keyboard/places";
 import { setFinderOpen } from "../library/finder";
 import { placeView, type PlaceView } from "../library/place-view";
+import { useEffectiveScope } from "../library/live";
 import { workspaceKeyOf } from "../terminal/actions";
-import { factsFor, paneName, useTerminalFacts } from "../terminal/facts";
-import { paneStatus, SessionMark } from "../terminal/marks";
-import { selectedTab, useAllWorkspaces } from "../terminal/store";
-import { useWorld } from "../world";
+import { factsFor, paneAgent, paneName, useTerminalFacts } from "../terminal/facts";
+import { paneStatus } from "../terminal/marks";
+import { openTab, selectedTab, useAllWorkspaces, workspaceOf } from "../terminal/store";
+import { useTerminals, useWorld } from "../world";
 import { toggleSidebar } from "./sidebar-state";
 
 export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; collapsed: boolean }) => {
@@ -36,9 +48,9 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
     const paneFacts = factsFor(facts, pane.sessionId);
     const status = paneStatus(paneFacts);
     return {
-      icon: <SessionMark facts={paneFacts} />,
+      icon: <AgentIcon agent={paneAgent(paneFacts)?.harness ?? paneFacts?.agent?.harness} />,
       label: paneName(pane, paneFacts),
-      ...(status === "idle" ? {} : { status: <StateMark status={status} /> }),
+      ...(status === "idle" ? {} : { status: <AgentStatus status={status} /> }),
     };
   };
 
@@ -78,13 +90,88 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
           );
         })}
       </span>
-      <span className="app-no-drag" data-finder-anchor="">
-        <IconButton size="sm" label="Open place" icon={<Plus />} onClick={() => setFinderOpen(true)} />
+      <span className="app-no-drag">
+        <ScopeNewSessionMenu
+          trigger={
+            <Button variant="ghost" size="icon-sm" aria-label="New session">
+              <Plus />
+            </Button>
+          }
+        />
       </span>
       <span className="flex-1" />
-      <span className="app-no-drag">
+      <span className="app-no-drag" data-finder-anchor="">
         <IconButton label="Find any session ⌘K" icon={<List />} onClick={() => setFinderOpen(true)} />
       </span>
     </div>
+  );
+};
+
+export const ScopeNewSessionMenu = ({ trigger, side }: { trigger: ReactElement; side?: "top" | "bottom" }) => {
+  const world = useWorld();
+  const router = useRouter();
+  const scope = useEffectiveScope();
+  const local = useTerminals();
+  const target = startTarget(world, scope);
+  const computerId = target?.computerId;
+  const port = world.computers.find((computer) => computer.id === computerId)?.isThisComputer
+    ? local
+    : computerId
+      ? computersPort().terminals(computerId)
+      : null;
+  const listAgents = useCallback((id: string) => listPortAgents(port, ComputerId.parse(id)), [port]);
+  const launch = async (agentId: MenuAgent) => {
+    if (!port || !target) return;
+    const look = activeLook();
+    const key = workspaceKeyOf(target.computerId);
+    if (!look || workspaceOf(key).tabs.length >= 32) {
+      toast({ title: `Couldn’t start ${agentNames[agentId]}`, tone: "failed" });
+      return;
+    }
+    try {
+      const sessionId = await port.start({
+        agentId,
+        cwd: target.cwd,
+        cols: 80,
+        rows: 24,
+        display: displayFacts(look, [9, 18]),
+      });
+      if (workspaceOf(key).tabs.length >= 32) {
+        await port.end(sessionId);
+        toast({ title: "Close a terminal tab before opening another", tone: "failed" });
+        return;
+      }
+      openTab(key, { id: `pane-${crypto.randomUUID()}`, sessionId, title: agentNames[agentId], cwd: target.cwd });
+      void router.navigate({ to: "/computers/$computerId", params: { computerId: target.computerId } });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      toast({
+        title: `Couldn’t start ${agentNames[agentId]}`,
+        tone: "failed",
+        action: { label: "Retry", onSelect: () => void launch(agentId) },
+      });
+    }
+  };
+  return (
+    <NewSessionMenu
+      key={computerId}
+      trigger={trigger}
+      {...(side ? { side } : {})}
+      target={computerId}
+      listAgents={listAgents}
+      onTerminal={() => runNewTerminal(router, world)}
+      onAgent={(id) => void launch(id)}
+      onNewSpace={() => void router.navigate({ to: "/spaces/new" })}
+      onOpenWorktree={
+        scope.kind === "project"
+          ? () =>
+              void router.navigate({
+                to: "/projects/$projectId",
+                params: { projectId: scope.projectId },
+                search: { view: "checkouts" },
+              })
+          : undefined
+      }
+    />
   );
 };

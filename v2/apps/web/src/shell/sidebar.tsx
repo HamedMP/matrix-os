@@ -1,22 +1,31 @@
+import { NewTerminalMenuButton } from "@mos/ui/components/new-session-menu";
+import { Button } from "@mos/ui/components/button";
+import { QuickStart, QuickStarts } from "@mos/ui/components/quick-start";
+import { arrangeSessionTree, SessionTreeRow, type SessionTreeData } from "@mos/ui/components/session-tree-row";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { Kbd } from "@mos/ui/components/kbd";
 import { SearchField } from "@mos/ui/components/search-field";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
 import { StatusDot } from "@mos/ui/components/status";
 import { Link, useMatchRoute, useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowUpRight, Layers, LayoutList, Plus } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, Layers, LayoutList, MessageSquare, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import { computerIcon, computerMeta, computerStatus } from "../labels";
+import { computerIcon, computerMeta, computerShortName, computerStatus } from "../labels";
 import { Finder, setFinderOpen } from "../library/finder";
-import { useAllItems, useEffectiveScope } from "../library/live";
-import { ScopedTabs } from "../library/scoped-tabs";
+import { itemInScope, openItem, useAllItems, useEffectiveScope, type LiveItem } from "../library/live";
+import { openNewChat } from "../chat/open";
+import { ScopedTabs, scopeName } from "../library/scoped-tabs";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
 import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
+import { placeOfMatch } from "../keyboard/navigation";
 import { SettingsSidebar } from "../settings/settings-sidebar";
-import { QuickStarts } from "../terminal/sidebar-footer";
+import { activeSessionTab, closeSessionTab, publishVisibleTabs } from "../terminal/session-tabs";
+import { workspaceOf } from "../terminal/store";
+
+import { ScopeNewSessionMenu } from "./place-bar";
 
 type SectionId = "computers" | "projects" | "spaces";
 
@@ -35,6 +44,10 @@ const LibrarySidebar = () => {
   const bindings = useBindings();
   const scope = useEffectiveScope();
   const items = useAllItems();
+  const childIds = new Set<string>(world.sessions.flatMap((session) => (session.parentId ? [session.id] : [])));
+  const hasSessionTree = items.some(
+    (item) => item.sessionIds.some((id) => childIds.has(id)) && itemInScope(world, scope, item),
+  );
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
   const toggle = (id: SectionId) =>
     setClosed((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
@@ -150,12 +163,105 @@ const LibrarySidebar = () => {
         <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
         <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
         <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
-        <ScopedTabs />
+        {hasSessionTree ? <ScopedSessionTree items={items} /> : <ScopedTabs />}
       </div>
       <div className="shrink-0 px-2">
-        <QuickStarts />
+        <QuickStarts label="Start here">
+          <QuickStart icon={<MessageSquare />} label="New chat" keys="⌘N" onClick={() => openNewChat(router, world)} />
+          <ScopeNewSessionMenu side="top" trigger={<NewTerminalMenuButton />} />
+        </QuickStarts>
       </div>
       <Finder />
     </nav>
+  );
+};
+
+const ScopedSessionTree = ({ items }: { items: readonly LiveItem[] }) => {
+  const world = useWorld();
+  const router = useRouter();
+  const scope = useEffectiveScope();
+  const bindings = useBindings();
+  const [expanded, setExpanded] = useState(true);
+  const [now, setNow] = useState(Date.now);
+  const visible = items.filter((item) => itemInScope(world, scope, item));
+  const linked = new Set(world.sessions.flatMap((session) => (session.parentId ? [session.parentId, session.id] : [])));
+  const inTree = visible.filter(
+    (item) => item.tab || scope.kind === "space" || item.sessionIds.some((id) => linked.has(id)),
+  );
+  const tabs = inTree.flatMap((item) => (item.tab ? [item.tab] : []));
+  const active = activeSessionTab(router, world);
+  const shownSpace = useRouterState({
+    select: (state) => {
+      const match = state.matches.at(-1);
+      const place = placeOfMatch(match);
+      return place?.kind === "space" && Reflect.get(match?.search ?? {}, "view") === undefined ? place.spaceId : null;
+    },
+  });
+  useEffect(() => publishVisibleTabs(tabs));
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const sessions = new Map(world.sessions.map((session) => [session.id, session]));
+  const computers = new Map(world.computers.map((computer) => [computer.id, computer]));
+  const rows = inTree.map((item): SessionTreeData => {
+    const { tab } = item;
+    const computer = computers.get(item.computerId);
+    const saved = item.session ?? item.sessionIds.map((id) => sessions.get(id)).find(Boolean);
+    const selected =
+      tab?.kind === "chat"
+        ? active?.kind === "chat" && tab.id === active.id
+        : tab?.kind === "terminal" &&
+          ((active?.kind === "terminal" && tab.key === active.key && tab.tabId === active.tabId) ||
+            (tab.spaceId === shownSpace && workspaceOf(tab.key).selected === tab.tabId));
+    const index = tab ? tabs.indexOf(tab) : -1;
+    return {
+      id: saved?.id ?? item.sessionIds[0] ?? item.id,
+      parentId: saved?.parentId,
+      childKind: saved?.childKind,
+      name: saved?.name,
+      title: item.title,
+      agent: saved?.harness ?? item.harness,
+      icon: item.kind === "chat" && !item.harness ? <MessageSquare className="size-4 shrink-0" /> : undefined,
+      status: item.status,
+      computer: computer?.isThisComputer ? computerShortName(computer) : computer?.name,
+      startedAt: saved?.startedAt,
+      selected,
+      numberHint: index >= 0 && index < 9 ? String(index + 1) : undefined,
+      closeHint: selected ? `${bindings.session}W` : undefined,
+      onSelect: () => openItem(router, item),
+      onClose: tab ? () => closeSessionTab(router, world, tab) : undefined,
+    };
+  });
+  const name = scopeName(world, scope);
+  return (
+    <>
+      <SectionHeader
+        label={`Tabs · ${name}`}
+        count={rows.length}
+        expanded={expanded}
+        onToggle={() => setExpanded(!expanded)}
+        actions={
+          <ScopeNewSessionMenu
+            trigger={
+              <Button variant="ghost" size="icon-sm" aria-label={`New terminal in ${name} ⌘T`}>
+                <Plus />
+              </Button>
+            }
+          />
+        }
+      />
+      {expanded && rows.length === 0 ? (
+        <p className="px-2 py-1.5 text-small text-muted-foreground">Nothing open in {name}.</p>
+      ) : null}
+      {expanded && rows.length > 0 ? (
+        <ul aria-label={`Sessions in ${name}`}>
+          {arrangeSessionTree(rows).map((node) => (
+            <SessionTreeRow key={node.session.id} node={node} showComputer={scope.kind !== "computer"} now={now} />
+          ))}
+        </ul>
+      ) : null}
+    </>
   );
 };
