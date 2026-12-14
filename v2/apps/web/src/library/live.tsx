@@ -9,7 +9,7 @@ import type {
   SpaceId,
   TerminalFacts,
 } from "@mos/contracts";
-import { HarnessIcon, harnessNames, isHarness, type Harness } from "@mos/ui/components/harness-icon";
+import { HarnessIcon, harnessNames, type Harness } from "@mos/ui/components/harness-icon";
 import type { Status } from "@mos/ui/components/status";
 import type { useRouter } from "@tanstack/react-router";
 import { MessageSquare, Terminal } from "lucide-react";
@@ -19,7 +19,7 @@ import { useChatTabs } from "../chat/tabs";
 import { liveWorkspaceKey, openLiveTerminal } from "../computers/open-live";
 import { computersPort, useComputers } from "../computers/use-computers";
 import { workspaceKeyOf } from "../terminal/actions";
-import { factsFor, home, paneAgent, paneCwd, paneName } from "../terminal/facts";
+import { factsFor, harnessOf, home, paneAgent, paneCwd, paneName, withSessionAgents } from "../terminal/facts";
 import { SessionMark } from "../terminal/marks";
 import { openSessionTab, type SessionTab } from "../terminal/session-tabs";
 import { useAllWorkspaces, type Workspace } from "../terminal/store";
@@ -83,7 +83,11 @@ export const useFactsByComputer = () => {
     [ports],
   );
   const map = useSyncExternalStore(subscribe, () => snapshotOf(ports));
-  return useCallback((computerId: string) => map.get(computerId) ?? noFacts, [map]);
+  const filled = useMemo(
+    () => new Map([...map].map(([id, facts]) => [id, withSessionAgents(facts, world.sessions)])),
+    [map, world.sessions],
+  );
+  return useCallback((computerId: string) => filled.get(computerId) ?? noFacts, [filled]);
 };
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
@@ -201,14 +205,6 @@ export const useOpenItems = (): readonly LiveItem[] => {
     }));
 
   return [...terminals, ...open];
-};
-
-/** Sessions name their harness by id or by display name ("Claude Code"); icons need the id. */
-const harnessOf = (name: string | null): Harness | undefined => {
-  if (!name) return undefined;
-  if (isHarness(name)) return name;
-  if (name === "claude") return "claude-code";
-  return (Object.keys(harnessNames) as Harness[]).find((id) => harnessNames[id] === name);
 };
 
 const sessionItem = (session: Session, spaceIds: readonly string[]): LiveItem => {
