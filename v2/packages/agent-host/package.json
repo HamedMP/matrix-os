@@ -6,6 +6,7 @@
   },
   "type": "module",
   "scripts": {
+    "build": "node bundle.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
