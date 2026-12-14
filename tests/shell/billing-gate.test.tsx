@@ -106,10 +106,10 @@ function computerList(slots: string[]) {
 describe("BillingGate", () => {
   beforeAll(async () => {
     installClerkMock();
-    // Warm the default module graph inside the suite hook. Only the screenshot
-    // bypass needs to reload it with a different build-time environment.
+    // Warm the default module graph once. In run 49341156471 the cold Settings
+    // import took longer than the 60-second default hook budget.
     await loadBillingGate();
-  });
+  }, 120_000);
 
   beforeEach(async () => {
     vi.restoreAllMocks();
