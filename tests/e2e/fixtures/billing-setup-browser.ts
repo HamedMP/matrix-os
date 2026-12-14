@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import type { Browser, Page } from "playwright";
@@ -12,13 +12,11 @@ const require = createRequire(join(root, "packages/mcp-browser/package.json"));
 const { chromium } = require("playwright") as typeof import("playwright");
 
 export async function billingBrowser(): Promise<{ browser: Browser; script: string; css: string }> {
-  const result = await build({
-    absWorkingDir: root, entryPoints: [fixture], bundle: true, write: false,
+  const result = await buildBrowserFixture({
+    absWorkingDir: root, entryPoints: [fixture], bundle: true, write: false, outfile: "billing-fixture.js",
     format: "iife", platform: "browser", jsx: "automatic",
     alias: {
       "@": join(root, "shell/src"),
-      "@matrix-os/brand": join(root, "packages/brand/src/index.ts"),
-      "@matrix-os/brand/tokens": join(root, "packages/brand/src/tokens.ts"),
       "@matrix-os/observability/events": join(root, "packages/observability/src/events.ts"),
     },
     define: { "process.env.NODE_ENV": '"test"', "process.env": "{}" },
@@ -26,13 +24,12 @@ export async function billingBrowser(): Promise<{ browser: Browser; script: stri
       name: "billing-data-boundaries",
       setup(builder) {
         const modules: Record<string, string> = {
-          "@clerk/nextjs": "useAuth, useUser",
+          "@clerk/nextjs": "useAuth, useUser, useClerk, useOrganization",
           "next/navigation": "usePathname, useSearchParams, useRouter, redirect, RedirectType",
           "next/image": "Image as default",
           "next/link": "Link as default",
-          "@matrix-os/ui": "useGettingStartedBlocker",
         };
-        builder.onResolve({ filter: /^(@clerk\/nextjs|next\/(navigation|image|link)|@matrix-os\/ui)$/ },
+        builder.onResolve({ filter: /^(@clerk\/nextjs|next\/(navigation|image|link))$/ },
           args => ({ path: args.path, namespace: "billing-fixture" }));
         builder.onLoad({ filter: /.*/, namespace: "billing-fixture" }, args => ({
           contents: `export { ${modules[args.path]} } from ${JSON.stringify(fixture)};`, resolveDir: root,
@@ -41,11 +38,11 @@ export async function billingBrowser(): Promise<{ browser: Browser; script: stri
           const names = args.path.endsWith("BootSequence.tsx") ? "Empty as BootSequence"
             : args.path.endsWith("UserButton.tsx") ? "UserButton"
             : args.path.endsWith("RuntimeManager.tsx") ? "Empty as AddComputerOnboarding"
-            : "capturePostHogEvent, capturePostHogLog, Empty as setPostHogPersonPropertiesOnce";
+            : "capturePostHogEvent, capturePostHogLog, getShellFeatureFlagSource, Empty as setPostHogPersonPropertiesOnce";
           return { contents: `export { ${names} } from ${JSON.stringify(fixture)};`, loader: "tsx" };
         });
         builder.onLoad({ filter: /\/settings\/sections\/[^/]+Section\.tsx$/ }, args => {
-          if (args.path.endsWith("/BillingSection.tsx")) return;
+          if (/\/(?:Billing|AiUsage)Section\.tsx$/.test(args.path)) return;
           const name = args.path.split("/").at(-1)!.replace(".tsx", "");
           return { contents: `export { Empty as ${name}, Empty as default } from ${JSON.stringify(fixture)};`, loader: "tsx" };
         });
@@ -59,7 +56,9 @@ export async function billingBrowser(): Promise<{ browser: Browser; script: stri
   ] }).scan());
   const fonts = await readFile(join(root, "shell/src/app/fonts.css"), "utf8");
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, headless: true });
-  return { browser, script: result.outputFiles[0]!.text, css: fonts + css };
+  const script = result.outputFiles.find(file => file.path.endsWith(".js"))!.text;
+  const componentCss = result.outputFiles.filter(file => file.path.endsWith(".css")).map(file => file.text).join("\n");
+  return { browser, script, css: fonts + css + componentCss };
 }
 
 export async function openBilling(

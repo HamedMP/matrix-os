@@ -9,10 +9,12 @@ import "@xterm/xterm/css/xterm.css";
 
 const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 const canonicalSize = { cols: 120, rows: 36 };
-const nativeScroll = new URLSearchParams(window.location.search).has("nativeScroll");
+const params = new URLSearchParams(window.location.search);
+const nativeScroll = params.has("nativeScroll");
+const mouseTracking = params.has("mouseTracking");
 let nativeState = { above: 100, below: 0, rows: 36 };
 const scrollFrames: unknown[] = [];
-const fitViewport = new URLSearchParams(window.location.search).get("sizing") === "viewport";
+const fitViewport = params.get("sizing") === "viewport";
 const proposals: unknown[] = [];
 const inputs: string[] = [];
 let latestSocket: FixtureSocket | undefined;
@@ -34,11 +36,12 @@ class FixtureSocket extends ValidatedTerminalFixtureSocket {
         canonicalSize,
         nextSeq: 0,
         capabilities: ["binary-input-v1", ...(nativeScroll ? ["native-scroll-v1"] : [])],
-        ownership: fitViewport || nativeScroll ? "writer" : "observer",
+        ownership: fitViewport || nativeScroll || mouseTracking ? "writer" : "observer",
         leaseEpoch: 1,
       });
       this.receive({ type: "replay-start", fromSeq: 0 });
-      const data = "\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H" + Array.from({ length: 35 }, (_, index) =>
+      const appMouse = mouseTracking ? "\x1b[?1000h\x1b[?1006h" : "";
+      const data = appMouse + "\x1b[2J\x1b[H" + Array.from({ length: 35 }, (_, index) =>
         `row ${String(index + 1).padStart(2, "0")}  synthetic terminal output\r\n`).join("") + "LAST-ROW-VISIBLE$ ";
       this.receive({ type: "output", seq: 0, data });
       this.receive({ type: "replay-end", nextSeq: 1, toSeq: 0 });
@@ -86,7 +89,6 @@ Object.defineProperty(window, "fixtureOutput", { value: (data: string) => latest
 Object.defineProperty(window, "fixtureObserve", { value: () => latestSocket?.receive({ type: "lease-revoked", epoch: 1 }) });
 window.operator = { invoke: async (channel) => channel === "terminal:read-clipboard-files" ? { status: "empty" } : {}, on: () => () => undefined };
 useConnection.setState({ platformHost: window.location.origin, runtimeSlot: "primary", api: null });
-const params = new URLSearchParams(window.location.search);
 const electron = params.get("surface") === "electron";
 const mobile = params.get("surface") === "web-mobile";
 const zoom = Number(params.get("zoom") ?? "1");

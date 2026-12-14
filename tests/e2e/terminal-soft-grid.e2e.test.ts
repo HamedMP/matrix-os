@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import type { Browser, ConsoleMessage, ElectronApplication, Page } from "playwright";
@@ -54,7 +54,7 @@ describe("real terminal renderer soft-grid resizing", () => {
   });
 
   beforeAll(async () => {
-    const compiled = await build({
+    const compiled = await buildBrowserFixture({
       absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/terminal-soft-resize.tsx"],
       bundle: true, write: false, outdir: "out", format: "iife", platform: "browser", jsx: "automatic",
       alias: { "@": resolve(root, "shell/src"),
@@ -201,6 +201,26 @@ describe("real terminal renderer soft-grid resizing", () => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }));
       expect((await geometry(page)).panTop).toBeCloseTo(history.chosenPan, 1);
+    } finally { if (!electron) await page.close(); }
+  });
+
+  it.each([
+    { surface: "web", name: "Web Desktop" }, { surface: "electron", name: "Electron Desktop" },
+  ].filter((entry) => !nativeElectron || entry.surface === "electron"))("delivers mouse wheel reports to a clipped application on $name", async ({ surface }) => {
+    const page = await fixturePage({ viewport: { width: 1450, height: 1050 } });
+    try {
+      await page.goto(`${origin}/?surface=${surface}&mouseTracking=1`);
+      await page.locator("[data-terminal-grid-stage]").waitFor();
+      await page.locator("#terminal-window").evaluate((element) => { (element as HTMLElement).style.height = "300px"; });
+      await expect.poll(async () => (await geometry(page)).panTop).toBeGreaterThan(0);
+      const bottomPan = (await geometry(page)).panTop;
+      const box = await page.locator("[data-terminal-viewport]").boundingBox();
+      if (!box) throw new Error("Terminal viewport is not measurable");
+      await page.mouse.move(box.x + 120, box.y + box.height / 2);
+      await page.mouse.wheel(0, -180);
+      await expect.poll(() => page.evaluate(() => (window as unknown as { fixtureInputs: string[] })
+        .fixtureInputs.some(input => /\x1b\[<64;\d+;\d+M/.test(input)))).toBe(true);
+      expect((await geometry(page)).panTop).toBe(bottomPan);
     } finally { if (!electron) await page.close(); }
   });
 
@@ -357,8 +377,8 @@ describe("real terminal renderer soft-grid resizing", () => {
           const box = await page.locator("[data-terminal-viewport]").boundingBox();
           if (!box) throw new Error("Terminal viewport is not measurable");
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-          // Mouse reporting is enabled in the fixture, as it is for Zellij.
-          // Pixel wheel gestures must still expose both ends of a clipped grid.
+          // A normal shell wheel exposes both ends of a clipped grid.
+          // The mouse-reporting case is exercised separately with a writer.
           await page.mouse.wheel(0, -2_000);
           await expect.poll(async () => (await geometry(page)).panTop).toBe(0);
           await page.mouse.wheel(0, 2_000);

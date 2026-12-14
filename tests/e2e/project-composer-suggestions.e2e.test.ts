@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Browser } from "playwright";
 
@@ -16,7 +16,7 @@ let script: string;
 let css: string;
 
 beforeAll(async () => {
-  const bundle = await build({
+  const bundle = await buildBrowserFixture({
     stdin: {
       contents: `
         import { useState } from "react";

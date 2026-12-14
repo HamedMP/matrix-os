@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -11,7 +11,7 @@ const shellRequire = createRequire(join(root, "shell/package.json"));
 const { chromium } = createRequire(join(root, "packages/mcp-browser/package.json"))("playwright") as typeof import("playwright");
 let browser: Browser, script: string, css: string;
 beforeAll(async () => {
-  const result = await build({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/web-chat-rail.tsx"], bundle: true, write: false,
+  const result = await buildBrowserFixture({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/web-chat-rail.tsx"], bundle: true, write: false,
     outfile: "entry.js", format: "iife", platform: "browser", jsx: "automatic", loader: { ".css": "empty" },
     alias: { "@": join(root, "shell/src") }, define: { "process.env.NODE_ENV": '"test"', "process.env": "{}" },
     plugins: [{ name: "react-dedupe", setup(builder) {

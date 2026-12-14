@@ -1,8 +1,9 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { build } from "esbuild";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { beforeAll, expect, it } from "vitest";
@@ -16,7 +17,7 @@ let script: string;
 const styles: Record<string, string> = {};
 beforeAll(async () => {
   await mkdir(output, { recursive: true });
-  const result = await build({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/native-scheduled-message.tsx"], bundle: true, write: false,
+  const result = await buildBrowserFixture({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/native-scheduled-message.tsx"], bundle: true, write: false,
     outfile: "fixture.js", format: "iife", platform: "browser", jsx: "automatic",
     alias: { "@renderer": join(root, "desktop/src/renderer/src"), "@": join(root, "shell/src") },
     define: { "process.env.NODE_ENV": '"test"', "process.env": "{}" }, plugins: [{ name: "offline-renderer", setup(builder) {
@@ -27,6 +28,7 @@ beforeAll(async () => {
       builder.onLoad({ filter: /\/chat-provider-onboarding\.tsx$/ }, () => ({ contents: "export const ChatProviderOnboarding=({children})=>children;", loader: "tsx" }));
     } }] });
   script = result.outputFiles.find(file => file.path.endsWith(".js"))!.text;
+  const componentCss = result.outputFiles.filter(file => file.path.endsWith(".css")).map(file => file.text).join("\n");
   const candidates = new Scanner({ sources: ["desktop/src/renderer/src", "shell/src", "packages/ui/src"].map(path => ({
     base: join(root, path), pattern: "**/*.{ts,tsx}", negated: false,
   })) }).scan();
@@ -38,13 +40,13 @@ beforeAll(async () => {
   })) {
     const tailwind = await compile(imports, { base: root, shouldRewriteUrls: true, onDependency() {} });
     const bundled = await build({ stdin: { contents: tailwind.build(candidates), loader: "css", resolveDir: root },
-      bundle: true, write: false, loader: { ".ttf": "dataurl", ".woff": "dataurl", ".woff2": "dataurl" },
+      bundle: true, write: false, loader: { ".ttf": "dataurl", ".woff": "dataurl", ".woff2": "dataurl", ".svg": "dataurl" },
       plugins: [{ name: "offline-shipped-assets", setup(builder) {
         builder.onResolve({ filter: /^\/fonts\// }, args => ({ path: join(root, "shell/public", decodeURIComponent(args.path)) }));
       } }],
     });
     // Local font bytes are embedded so neither host needs network/file grants.
-    styles[surface] = bundled.outputFiles[0]!.text;
+    styles[surface] = bundled.outputFiles[0]!.text + componentCss;
   }
 }, 30_000);
 
