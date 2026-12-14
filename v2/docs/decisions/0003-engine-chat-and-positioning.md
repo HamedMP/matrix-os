@@ -1,0 +1,26 @@
+# 0003 Engine, terminals, chat and positioning
+
+Status: decided by Hamed on 2026-12-14.
+
+## Engine and terminals
+- **matrix-core now, thin.** It supervises the terminal engine and serves one local socket; the app never talks to
+  the engine directly. It starts with the app now and becomes a login service when remote computers arrive.
+- **Remote computers:** matrix-core to matrix-core over SSH (installed by the onboarding SSH-hosts step). Later routes:
+  Tailscale/Headscale and the Matrix platform relay. One protocol for terminals, files and agents everywhere.
+- **⌘[ / ⌘]** move focus between panes. Back and forward move to ⌘⌥← / ⌘⌥→.
+- **⌘Q** closes the app; terminals and agents keep running in matrix-core (one-time hint). ⌥⌘Q quits and ends them.
+
+## Chat and providers
+- **Claude Code and Codex together** in the first chat slice, with full parity with a mature MIT-licensed agent GUI
+  (providers, harnesses, threads, composer, approvals, diffs, checkpoints). Its code may be ported; the license notice
+  goes in `THIRD_PARTY_NOTICES.md`, never in code, docs or commits.
+- **Storage:** SQLite inside matrix-core on each computer (chat history, session state, event log with a resume cursor).
+  Postgres stays for Matrix Cloud and opt-in owner databases. This amends the 1.x Postgres-only rule for 2.0.
+- **Approvals** (approve/deny commands) ship in the first slice; the default is "Ask before commands".
+- **Chat UI:** AI Elements installed through shadcn on Base UI, with the `ai` package for message types; our
+  contracts map to its message shape at the adapter edge.
+
+## Positioning
+- **Lead story:** your own computers first. The desktop app is free; a Matrix cloud computer is an optional add-on.
+- **Audience:** individual builders first; teams and shared workspaces in Phase 2.
+- **Approved designs:** Settings (4 frames), Onboarding 2 (6 frames), Positioning & moat board.
