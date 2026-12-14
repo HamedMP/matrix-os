@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useDock, indicators } from "./use-dock";
 import { TerminalBreadcrumb } from "./breadcrumb";
+import { togglePopup } from "./popup";
 import { PaneView } from "./pane-view";
 import { releaseActiveWorkspace, setActiveWorkspace } from "./shortcuts";
 import { resizeSplit, selectedTab, useWorkspace, type Tab, type Workspace } from "./store";
@@ -54,7 +55,7 @@ const TabLayer = ({ workspaceKey, computer, workspace, tab, active }: TabLayerPr
               workspaceKey={workspaceKey}
               computer={computer}
               pane={pane}
-              focused={active && paneId === tab.focused}
+              focused={active && !workspace.popup?.shown && paneId === tab.focused}
               zoomed={tab.zoomed}
               paneCount={order.length}
             />
@@ -111,6 +112,8 @@ export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: st
   }, [workspaceKey]);
 
   if (!tab) return null;
+  const popup = workspace.popup;
+  const floating = popup?.shown ? workspace.panes[popup.id] : undefined;
 
   return (
     <div
@@ -119,7 +122,37 @@ export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: st
     >
       <TerminalBreadcrumb computer={computer} pane={workspace.panes[tab.focused]} />
       <div className="relative mx-1 mb-1 min-h-0 flex-1">
-        <TabLayer key={tab.id} workspaceKey={workspaceKey} computer={computer} workspace={workspace} tab={tab} active />
+        <div
+          className="absolute inset-0"
+          onPointerDownCapture={() => {
+            if (floating) togglePopup(workspaceKey);
+          }}
+        >
+          <TabLayer
+            key={tab.id}
+            workspaceKey={workspaceKey}
+            computer={computer}
+            workspace={workspace}
+            tab={tab}
+            active
+          />
+        </div>
+        {floating && popup ? (
+          <div
+            data-pane-id={floating.id}
+            className={popup.zoomed ? "absolute inset-1" : "absolute inset-1/4 rounded-md shadow-md"}
+          >
+            <PaneView
+              workspaceKey={workspaceKey}
+              computer={computer}
+              pane={floating}
+              focused
+              zoomed={popup.zoomed}
+              paneCount={1}
+              popup
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   );

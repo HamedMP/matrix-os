@@ -6,7 +6,7 @@ import { resumeFor } from "./agents";
 import { setPaneState } from "./runtime";
 import { startSession } from "./sessions";
 import { isPaneShortcut } from "./shortcuts";
-import { openTab, subscribeWorkspaces, updatePane, workspaceOf, type Pane } from "./store";
+import { closePane, openTab, subscribeWorkspaces, updatePane, workspaceOf, type Pane } from "./store";
 import { XtermHost } from "./xterm-host";
 
 type Mounted = {
@@ -93,7 +93,11 @@ export const mountTerminal = (
           durationMs: 2000,
         });
       },
-      onState: (next) => setPaneState(id, next),
+      onState: (next) => {
+        if (next.kind === "ended" && next.end.reason === "exited" && workspaceOf(key).popup?.id === id)
+          closePane(key, id, false);
+        else setPaneState(id, next);
+      },
       onTitle: (title) => updatePane(key, id, { title }),
       onCwd: (cwd) => updatePane(key, id, { cwd }),
       isAppShortcut: isPaneShortcut,
