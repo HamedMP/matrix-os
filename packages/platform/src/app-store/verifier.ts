@@ -70,13 +70,56 @@ export interface VerifiedAppStoreTransaction {
   signedAt: Date;
 }
 
+const NotificationSchema = z.object({
+  notificationType: z.string().regex(/^[A-Z_]{1,64}$/),
+  subtype: z.string().regex(/^[A-Z_]{1,64}$/).optional(),
+  notificationUUID: z.string().uuid(),
+  signedDate: AppleDateSchema,
+  data: z.object({
+    environment: EnvironmentSchema,
+    signedTransactionInfo: z.string().min(1).max(16_384).optional(),
+  }).optional(),
+  summary: z.object({ environment: EnvironmentSchema }).optional(),
+});
+
+const RenewalInfoSchema = z.object({
+  originalTransactionId: AppleIdSchema,
+  autoRenewProductId: z.string().max(128).optional(),
+  autoRenewStatus: z.union([z.literal(0), z.literal(1)]).optional(),
+  gracePeriodExpiresDate: AppleDateSchema.optional(),
+  environment: EnvironmentSchema,
+  signedDate: AppleDateSchema,
+});
+
+/** A verified App Store Server Notification V2. Its inner transaction is verified on its own. */
+export interface VerifiedAppStoreNotification {
+  notificationUuid: string;
+  type: string;
+  subtype: string | null;
+  environment: AppStoreEnvironment;
+  signedAt: Date;
+  signedTransactionInfo: string | null;
+}
+
+export interface VerifiedAppStoreRenewalInfo {
+  originalTransactionId: string;
+  autoRenew: boolean | null;
+  renewalProductId: string | null;
+  graceExpiresAt: Date | null;
+  environment: AppStoreEnvironment;
+  signedAt: Date;
+}
+
 export interface AppStoreVerifier {
   /** Verifies a StoreKit 2 signed transaction from the app or the App Store Server API. */
   verifyTransaction(signedTransaction: string): Promise<VerifiedAppStoreTransaction>;
+  /** Verifies a notification's signed payload: Apple's chain, our bundle and app, and its environment. */
+  verifyNotification(signedPayload: string): Promise<VerifiedAppStoreNotification>;
+  /** Verifies signed renewal info from the App Store Server API. */
+  verifyRenewalInfo(signedRenewalInfo: string): Promise<VerifiedAppStoreRenewalInfo>;
 }
 
-/** The unverified `environment` claim picks the verifier; that verifier then checks it under the signature. */
-function claimedEnvironment(jws: string): AppStoreEnvironment | undefined {
+function unverifiedPayload(jws: string): Record<string, unknown> | undefined {
   const payload = jws.split('.')[1];
   if (!payload) return undefined;
   let decoded: unknown;
@@ -88,7 +131,20 @@ function claimedEnvironment(jws: string): AppStoreEnvironment | undefined {
   }
   // JSON that is not an object (null, a number, a list) claims nothing.
   if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) return undefined;
-  const parsed = EnvironmentSchema.safeParse((decoded as { environment?: unknown }).environment);
+  return decoded as Record<string, unknown>;
+}
+
+/** The unverified `environment` claim picks the verifier; that verifier then checks it under the signature. */
+function claimedEnvironment(jws: string): AppStoreEnvironment | undefined {
+  const parsed = EnvironmentSchema.safeParse(unverifiedPayload(jws)?.environment);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** A notification carries its environment in `data` or `summary`. */
+function claimedNotificationEnvironment(jws: string): AppStoreEnvironment | undefined {
+  const payload = unverifiedPayload(jws);
+  const nested = (payload?.data ?? payload?.summary) as { environment?: unknown } | undefined;
+  const parsed = EnvironmentSchema.safeParse(nested?.environment);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -115,26 +171,68 @@ export function createAppStoreVerifier(options: {
     return verifier;
   };
 
+  async function decode<T>(
+    kind: 'transaction' | 'notification' | 'renewal',
+    environment: AppStoreEnvironment | undefined,
+    verify: (verifier: SignedDataVerifier) => Promise<T>,
+  ): Promise<T> {
+    const verifier = environment ? verifierFor(environment) : undefined;
+    if (!verifier) {
+      logEvent('WARNING', `app_store.${kind}_environment_refused`, { environment: environment ?? 'unknown' });
+      throw new AppStorePurchaseError('invalid_purchase');
+    }
+    try {
+      return await withAppStoreTimeout(verify(verifier), options.timeoutMs);
+    } catch (err: unknown) {
+      if (err instanceof VerificationException) {
+        // Apple's revocation check (OCSP) could not be reached: an outage, not a forgery.
+        const retryable = err.status === VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
+        logEvent('WARNING', `app_store.${kind}_verification_failed`, { status: err.status, retryable });
+        throw new AppStorePurchaseError(retryable ? 'unavailable' : 'invalid_purchase');
+      }
+      throw err;
+    }
+  }
+
   return {
-    async verifyTransaction(signedTransaction) {
-      const environment = claimedEnvironment(signedTransaction);
-      const verifier = environment ? verifierFor(environment) : undefined;
-      if (!verifier) {
-        logEvent('WARNING', 'app_store.transaction_environment_refused', { environment: environment ?? 'unknown' });
+    async verifyNotification(signedPayload) {
+      const decoded = await decode('notification', claimedNotificationEnvironment(signedPayload),
+        (verifier) => verifier.verifyAndDecodeNotification(signedPayload));
+      const parsed = NotificationSchema.safeParse(decoded);
+      const environment = parsed.success ? parsed.data.data?.environment ?? parsed.data.summary?.environment : undefined;
+      if (!parsed.success || !environment) {
+        logEvent('WARNING', 'app_store.notification_refused', { reason: 'shape' });
         throw new AppStorePurchaseError('invalid_purchase');
       }
-      let decoded: unknown;
-      try {
-        decoded = await withAppStoreTimeout(verifier.verifyAndDecodeTransaction(signedTransaction), options.timeoutMs);
-      } catch (err: unknown) {
-        if (err instanceof VerificationException) {
-          // Apple's revocation check (OCSP) could not be reached: an outage, not a forgery.
-          const retryable = err.status === VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
-          logEvent('WARNING', 'app_store.transaction_verification_failed', { status: err.status, retryable });
-          throw new AppStorePurchaseError(retryable ? 'unavailable' : 'invalid_purchase');
-        }
-        throw err;
+      return {
+        notificationUuid: parsed.data.notificationUUID.toLowerCase(),
+        type: parsed.data.notificationType,
+        subtype: parsed.data.subtype ?? null,
+        environment,
+        signedAt: parsed.data.signedDate,
+        signedTransactionInfo: parsed.data.data?.signedTransactionInfo ?? null,
+      };
+    },
+    async verifyRenewalInfo(signedRenewalInfo) {
+      const decoded = await decode('renewal', claimedEnvironment(signedRenewalInfo),
+        (verifier) => verifier.verifyAndDecodeRenewalInfo(signedRenewalInfo));
+      const parsed = RenewalInfoSchema.safeParse(decoded);
+      if (!parsed.success) {
+        logEvent('WARNING', 'app_store.renewal_refused', { reason: 'shape' });
+        throw new AppStorePurchaseError('invalid_purchase');
       }
+      return {
+        originalTransactionId: parsed.data.originalTransactionId,
+        autoRenew: parsed.data.autoRenewStatus === undefined ? null : parsed.data.autoRenewStatus === 1,
+        renewalProductId: parsed.data.autoRenewProductId ?? null,
+        graceExpiresAt: parsed.data.gracePeriodExpiresDate ?? null,
+        environment: parsed.data.environment,
+        signedAt: parsed.data.signedDate,
+      };
+    },
+    async verifyTransaction(signedTransaction) {
+      const decoded: unknown = await decode('transaction', claimedEnvironment(signedTransaction),
+        (verifier) => verifier.verifyAndDecodeTransaction(signedTransaction));
       const parsed = DecodedTransactionSchema.safeParse(decoded);
       const product = parsed.success ? resolveMatrixAppStoreProduct(parsed.data.productId) : undefined;
       // A plan always has an expiry: subscription state is ordered by it.

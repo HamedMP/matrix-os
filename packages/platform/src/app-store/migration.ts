@@ -107,6 +107,12 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
     CREATE INDEX IF NOT EXISTS idx_app_store_transactions_original
     ON app_store_transactions (original_transaction_id)
   `.execute(db);
+  // A refunded credit pack: what was taken back, and the part already spent (owed as debt).
+  await sql`
+    ALTER TABLE app_store_transactions
+      ADD COLUMN IF NOT EXISTS credit_reversed_microusd BIGINT NOT NULL DEFAULT 0 CHECK (credit_reversed_microusd >= 0),
+      ADD COLUMN IF NOT EXISTS credit_reversal_debt_microusd BIGINT NOT NULL DEFAULT 0 CHECK (credit_reversal_debt_microusd >= 0)
+  `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_app_store_transactions_owner
     ON app_store_transactions (clerk_user_id, created_at DESC) WHERE clerk_user_id IS NOT NULL
@@ -154,6 +160,20 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
   // State is ordered by the period it covers (expires_at, then this purchase
   // date), never by Apple's signing time: Apple signs old transactions again.
   await sql`ALTER TABLE app_store_subscriptions ADD COLUMN IF NOT EXISTS purchased_at TIMESTAMPTZ`.execute(db);
+  // Every reconcile attempt stamps the row, so rows Apple keeps failing on go to the back.
+  await sql`ALTER TABLE app_store_subscriptions ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ`.execute(db);
+  // The newest state Apple signed for this transaction: an older one never replaces it.
+  await sql`ALTER TABLE app_store_transactions ADD COLUMN IF NOT EXISTS last_signed_at TIMESTAMPTZ`.execute(db);
+  // When the daily job last asked Apple about an unclaimed purchase, so every one gets its turn.
+  await sql`ALTER TABLE app_store_notifications ADD COLUMN IF NOT EXISTS unclaimed_checked_at TIMESTAMPTZ`.execute(db);
+  // Jobs run by date, not by process uptime: workers restart more often than daily.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_job_runs (
+      job TEXT PRIMARY KEY CHECK (job IN ('sweep', 'reconcile', 'daily')),
+      completed_at TIMESTAMPTZ,
+      lease_until TIMESTAMPTZ
+    )
+  `.execute(db);
 
   // The entitlement names the App Store subscription it comes from.
   await sql`ALTER TABLE billing_entitlements ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);

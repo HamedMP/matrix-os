@@ -8,6 +8,7 @@ import { ownerHandlesQuery } from './owner-handles.js';
 import type { PlatformDB } from '../db.js';
 import { eraseRetiredPreviewPairBindings } from './cleanup-preview-pairs.js';
 import { readUsageWaiverAudit } from '../ai-funded-usage-waiver-audit.js';
+import { eraseAppStoreOwner } from '../app-store/erasure.js';
 
 export async function hasTable(db: PlatformDB, name: string): Promise<boolean> {
   const result = await sql<{ present: boolean }>`SELECT to_regclass(${name}) IS NOT NULL AS present`.execute(db.executor);
@@ -62,6 +63,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
         ])]),
       ])).limit(1).execute();
     if (unresolved.length) throw new Error('accounting_reconciliation_required');
+    if (await hasTable(trx, 'app_store_subscriptions')) await eraseAppStoreOwner(trx, owner, new Date());
     // Known waived expense may be anonymized only after validating its durable no-owner-charge receipt.
     let waiverCursor = '';
     let hasWaivedExpense = false;

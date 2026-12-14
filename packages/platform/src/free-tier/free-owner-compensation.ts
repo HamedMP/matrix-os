@@ -5,6 +5,7 @@ import { buildFreeEntitlement, FREE_RUNTIME_SLOT } from './free-entitlement.js';
 import type { BillingEntitlement } from '../billing.js';
 import { upsertBillingEntitlement } from '../database/billing-entitlements.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import { appStoreBillsOwner } from '../app-store/double-billing.js';
 
 /**
  * ENG-520 launch guard, layer 3: compensation for a paid Checkout that a free
@@ -323,6 +324,8 @@ export async function freeEntitlementToRestoreAfterCompensation(db: PlatformDB, 
   clerkUserId: string; stripeSubscriptionId: string; at: Date;
 }): Promise<BillingEntitlement | null> {
   if (!await compensationHoldsSubscription(db, input.stripeSubscriptionId)) return null;
+  // The App Store bills this owner now (spec 2796): the free plan never replaces it.
+  if (await appStoreBillsOwner(db, input.clerkUserId, input.at)) return null;
   const since = await freeOwnerSince(db, input.clerkUserId);
   if (!since) return null;
   const subscriptions = await db.executor.selectFrom('billing_subscriptions')
