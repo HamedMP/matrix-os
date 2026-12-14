@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Tooltip } from "./tooltip";
 
 const UserMessage = ({ children }: { readonly children: ReactNode }) => (
-  <div className="w-fit max-w-[min(100%,28rem)] rounded-xl bg-chat-user-bubble px-3.5 py-2.5 text-chat whitespace-pre-wrap text-foreground wrap-anywhere">
+  <div className="w-fit max-w-[min(85%,36rem)] self-end rounded-2xl bg-chat-user-bubble px-3.5 py-2.5 text-chat whitespace-pre-wrap text-foreground wrap-anywhere">
     {children}
   </div>
 );
