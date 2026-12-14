@@ -1,5 +1,6 @@
 import "@xterm/xterm/css/xterm.css";
 
+import { TerminalsError } from "@mos/client";
 import type { NewTerminal, TerminalConnection, TerminalsPort } from "@mos/client";
 import type { SessionId, TerminalEnd } from "@mos/contracts";
 import { TerminalFit } from "./fit";
@@ -127,6 +128,10 @@ export class XtermHost {
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (this.disposed) return;
+      if (error instanceof TerminalsError && error.reason === "rejected") {
+        this.events.onState({ kind: "ended", end: { reason: "lost", exitCode: null } });
+        return;
+      }
       this.retryStart = () => void this.start(cwd, begin);
       this.events.onState({ kind: this.terminals.status().state === "unavailable" ? "unavailable" : "reconnecting" });
       this.scheduleReconnect();

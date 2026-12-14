@@ -1,3 +1,4 @@
+pub(crate) mod agents;
 mod attach;
 pub mod contracts;
 mod images;

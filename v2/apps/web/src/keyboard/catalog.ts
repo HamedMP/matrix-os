@@ -98,6 +98,8 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     description: "Panes in the open terminal tab.",
     modifierGroup: null,
     shortcuts: [
+      { id: "terminal-resume", label: "Restart agent in ended pane", keys: ["⌘", "⇧", "R"], scope: "terminal" },
+      { id: "terminal-restart", label: "New shell in ended pane", keys: ["⌘", "⇧", "N"], scope: "terminal" },
       { id: "terminal-paste", label: "Paste text or image", keys: ["⌘", "V"], scope: "terminal" },
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },

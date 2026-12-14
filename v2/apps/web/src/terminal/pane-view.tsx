@@ -3,6 +3,7 @@ import { TerminalPane } from "@mos/ui/components/terminal-pane";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { useTerminalsFor } from "../computers/use-computers";
+import { agentNames } from "./agents";
 import { requestClose } from "./end-terminal";
 import { factsFor, paneDetail, paneName, useTerminalFacts } from "./facts";
 import { useTerminalFont } from "./font";
@@ -59,11 +60,14 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
     if (focused) host.current?.focus();
   }, [focused]);
 
-  const restart = () => {
+  const restart = (resume = false) => {
     const current = host.current;
     if (!current) return;
-    updatePane(workspaceKey, pane.id, { sessionId: null });
-    void current.start(pane.cwd, (input) => startSession(terminals, workspaceKey, pane.id, input));
+    const agent = resume ? pane.agent : undefined;
+    updatePane(workspaceKey, pane.id, { sessionId: null, agent });
+    void current.start(pane.cwd, (input) =>
+      startSession(terminals, workspaceKey, pane.id, agent ? { ...input, agent } : input),
+    );
   };
 
   const ended = state?.kind === "ended";
@@ -99,7 +103,16 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
           state={state}
           computerName={computer.name}
           onRetry={() => terminals.retry()}
-          onRestart={restart}
+          onRestart={() => restart()}
+          resume={
+            pane.agent
+              ? {
+                  label: (pane.agent.reference ? "Resume " : "Start ") + agentNames[pane.agent.id],
+                  run: () => restart(true),
+                }
+              : null
+          }
+          focused={focused}
           onClose={() => closePane(workspaceKey, pane.id, false)}
         />
       ) : null}

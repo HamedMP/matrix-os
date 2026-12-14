@@ -1,5 +1,6 @@
 import type { TerminalsPort } from "@mos/client";
 import type { TerminalLook } from "./looks";
+import { resumeFor } from "./agents";
 import { setPaneState } from "./runtime";
 import { startSession } from "./sessions";
 import { isPaneShortcut } from "./shortcuts";
@@ -11,12 +12,14 @@ type Mounted = {
   root: HTMLDivElement;
   terminals: TerminalsPort;
   host: XtermHost;
+  unsubscribe: () => void;
 };
 
 const hosts = new Map<string, Mounted>();
 
 const release = (id: string, entry: Mounted) => {
   hosts.delete(id);
+  entry.unsubscribe();
   entry.host.dispose();
   entry.root.remove();
   setPaneState(id, null);
@@ -55,9 +58,21 @@ export const mountTerminal = (
       onCwd: (cwd) => updatePane(key, id, { cwd }),
       isAppShortcut: isPaneShortcut,
     });
-    entry = { key, root, terminals, host };
+    const remember = () => {
+      const current = workspaceOf(key).panes[id];
+      if (!current?.sessionId || current.sessionId.startsWith("ses_live-")) return;
+      const facts = terminals.facts().find((item) => item.sessionId === current.sessionId);
+      if (!facts) return;
+      const agent = resumeFor(facts);
+      if (agent || current.agent) updatePane(key, id, { agent, cwd: facts.cwd ?? current.cwd });
+    };
+    entry = { key, root, terminals, host, unsubscribe: terminals.subscribe(remember) };
+    remember();
     if (pane.sessionId) host.attach(pane.sessionId);
-    else void host.start(pane.cwd, (input) => startSession(terminals, key, id, input));
+    else
+      void host.start(pane.cwd, (input) =>
+        startSession(terminals, key, id, pane.agent ? { ...input, agent: pane.agent } : input),
+      );
   } else {
     hosts.delete(id);
     target.append(entry.root);

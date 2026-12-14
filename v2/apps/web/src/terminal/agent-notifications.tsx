@@ -1,6 +1,6 @@
 import type { WorldSnapshot } from "@mos/client";
 import type { SessionId, TerminalFacts } from "@mos/contracts";
-import { harnessNames } from "@mos/ui/components/harness-icon";
+import { agentName } from "./agents";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
@@ -70,11 +70,11 @@ export const AgentNotifications = () => {
       if (!entry || !agent) return null;
       const found = locate(now().world, sessionId);
       const pane = found?.paneId ? workspaceOf(found.key).panes[found.paneId] : undefined;
-      const detail = [agent.detail, harnessNames[agent.harness], found?.computer.name].filter(Boolean).join(" · ");
+      const detail = [agent.detail, agentName(entry), found?.computer.name].filter(Boolean).join(" · ");
       return {
         sessionId,
         event,
-        name: pane ? paneName(pane, entry) : entry.title || harnessNames[agent.harness],
+        name: pane ? paneName(pane, entry) : entry.title || agentName(entry),
         detail,
       };
     };

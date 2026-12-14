@@ -29,8 +29,45 @@ const Cwd = z
   .max(4096)
   .refine((value) => !value.includes("\0"));
 
+export const AgentLaunch = z.strictObject({
+  id: z.enum([
+    "claude",
+    "codex",
+    "opencode",
+    "pi",
+    "omp",
+    "cursor",
+    "antigravity",
+    "kiro",
+    "muse",
+    "gemini",
+    "copilot",
+    "grok",
+    "kimi",
+    "qwen",
+    "droid",
+    "devin",
+    "amp",
+    "cline",
+    "kilo",
+    "qodercli",
+    "hermes",
+    "letta",
+    "mastracode",
+    "maki",
+  ]),
+  reference: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((v) => !/\p{Cc}/u.test(v))
+    .nullable(),
+});
+export type AgentLaunch = z.infer<typeof AgentLaunch>;
+
 export const StartTerminal = z.strictObject({
   computerId: ComputerId,
+  agent: AgentLaunch.optional(),
   cwd: Cwd.nullable(),
   cols: Cols,
   rows: Rows,
@@ -107,6 +144,7 @@ export const CoreHello = z.object({
   generation: z.literal(1),
   framed: z.literal(true),
   computerId: ComputerId,
+  agent: AgentLaunch.optional(),
   methods: z.array(z.string().max(64)).max(64),
   features: z.array(z.string().max(64)).max(64),
   version: z.string().max(32),

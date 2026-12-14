@@ -1,4 +1,5 @@
 import type {
+  AgentLaunch,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -11,6 +12,7 @@ import type {
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
 export type NewTerminal = {
+  readonly agent?: AgentLaunch;
   readonly cwd: string | null;
   readonly cols: number;
   readonly rows: number;

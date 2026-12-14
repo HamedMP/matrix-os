@@ -1,10 +1,11 @@
 import type { TerminalsPort } from "@mos/client";
 import type { Session, SessionId, TerminalAgent, TerminalFacts } from "@mos/contracts";
-import { harnessNames, isHarness, type Harness } from "@mos/ui/components/harness-icon";
+import { isHarness, type Harness } from "@mos/ui/components/harness-icon";
 import type { Status } from "@mos/ui/components/status";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { useTerminals, useWorld } from "../world";
+import { agentId, agentName } from "./agents";
 import type { Pane } from "./store";
 
 const shells = new Set(["bash", "zsh", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "login", "xonsh", "elvish"]);
@@ -14,22 +15,16 @@ export const home = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+/, "
 
 const basename = (path: string) => (path === "~" ? "~" : (path.split("/").findLast(Boolean) ?? path));
 
-/** Sessions name their harness by id or by display name ("Claude Code"); icons need the id. */
 export const harnessOf = (name: string | null): Harness | undefined => {
-  if (!name) return undefined;
-  if (isHarness(name)) return name;
-  if (name === "claude") return "claude-code";
-  return (Object.keys(harnessNames) as Harness[]).find((id) => harnessNames[id] === name);
+  const agent = agentId(name);
+  if (agent === "claude") return "claude-code";
+  return agent && isHarness(agent) ? agent : undefined;
 };
 
-/**
- * Terminals attached from another computer's Herdr report their agent through the live world, not through
- * terminal facts. Fill the agent in from the session so the icon and state show everywhere facts are read.
- */
 export const withSessionAgents = (facts: readonly TerminalFacts[], sessions: readonly Session[]) => {
   const agents = new Map(
     sessions.flatMap((session) => {
-      const harness = session.kind === "agent" ? harnessOf(session.harness) : undefined;
+      const harness = session.kind === "agent" ? agentId(session.harness) : undefined;
       return harness ? [[session.id, { session, harness }] as const] : [];
     }),
   );
@@ -79,7 +74,7 @@ const promptPath = (title: string) => shellPrompt.exec(title.trim())?.[1];
 
 export const busyProgram = (facts: TerminalFacts | undefined) => {
   const agent = paneAgent(facts);
-  if (agent && (agent.status === "working" || agent.status === "needs-you")) return harnessNames[agent.harness];
+  if (agent && (agent.status === "working" || agent.status === "needs-you")) return agentName(facts);
   return processLabel(facts);
 };
 
@@ -106,7 +101,11 @@ export const paneDetail = (pane: Pane, facts: TerminalFacts | undefined) => {
   return cwd === paneName(pane, facts) ? undefined : cwd;
 };
 
-export type PaneAgent = { readonly harness: Harness; readonly status: Status; readonly detail: string | null };
+export type PaneAgent = {
+  readonly harness: Harness | undefined;
+  readonly status: Status;
+  readonly detail: string | null;
+};
 
 const statusOf: Readonly<Record<TerminalAgent["state"], Status>> = {
   working: "working",
@@ -118,6 +117,6 @@ const statusOf: Readonly<Record<TerminalAgent["state"], Status>> = {
 
 export const paneAgent = (facts: TerminalFacts | undefined): PaneAgent | undefined => {
   const agent = facts?.agent;
-  if (!agent || !isHarness(agent.harness)) return undefined;
-  return { harness: agent.harness, status: statusOf[agent.state], detail: agent.detail };
+  if (!agent || !agentId(agent.harness)) return undefined;
+  return { harness: harnessOf(agent.harness), status: statusOf[agent.state], detail: agent.detail };
 };

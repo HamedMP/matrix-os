@@ -1,4 +1,4 @@
-import { SessionId } from "@mos/contracts";
+import { AgentLaunch, SessionId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -9,6 +9,7 @@ const Pane = z.strictObject({
   sessionId: SessionId.nullable(),
   title: z.string().max(120),
   cwd: z.string().max(4096).nullable(),
+  agent: AgentLaunch.optional(),
   name: z.string().max(120).optional(),
 });
 export type Pane = z.infer<typeof Pane>;
@@ -195,6 +196,8 @@ export const updatePane = (key: string, paneId: string, change: Partial<Omit<Pan
     if (
       next.sessionId === pane.sessionId &&
       next.title === pane.title &&
+      next.agent?.id === pane.agent?.id &&
+      next.agent?.reference === pane.agent?.reference &&
       next.cwd === pane.cwd &&
       next.name === pane.name
     )
