@@ -26,11 +26,13 @@ jest.mock("@expo/ui/jetpack-compose", () => {
     );
   }
   DropdownMenuItem.Text = ({ children }: { children: ReactNode }) => <>{children}</>;
+  const HorizontalDivider = () => <View testID="android-menu-divider" />;
   return {
     Host: ({ children }: { children: ReactNode }) => <View testID="compose-host">{children}</View>,
     Box: ({ children }: { children?: ReactNode }) => <View>{children}</View>,
     DropdownMenu,
     DropdownMenuItem,
+    HorizontalDivider,
     Text: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
   };
 });
@@ -113,6 +115,20 @@ describe("AccountMenu on Android", () => {
     ]);
     expect(items[2]?.props.textColor).toBe("#BA5236");
     expect(items[0]?.props.textColor).toBe("#242323");
+  });
+
+  it("draws a line between items, as the design does", () => {
+    render(<AndroidAccountMenu {...callbacks()} />);
+
+    expect(within(screen.getByTestId("android-menu-items")).getAllByTestId("android-menu-divider")).toHaveLength(2);
+  });
+
+  it("leaves Delete account out when the account cannot be deleted from here", () => {
+    render(<AndroidAccountMenu onContactSupport={jest.fn()} onSignOut={jest.fn()} />);
+
+    const items = within(screen.getByTestId("android-menu-items")).getAllByRole("menuitem");
+    expect(items.map((item) => within(item).getByText(/.+/).props.children)).toEqual(["Contact support", "Sign out"]);
+    expect(within(screen.getByTestId("android-menu-items")).getAllByTestId("android-menu-divider")).toHaveLength(1);
   });
 
   it("closes the menu and calls the matching action when an item is chosen", () => {
