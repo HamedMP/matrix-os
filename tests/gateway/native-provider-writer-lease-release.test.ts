@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'writer-release-')); roots.push(root);
-  const home = join(root, 'home'); await mkdir(home); homes.push(home);
+  const home = join(root, 'home'); await mkdir(home, { mode: 0o700 }); homes.push(home);
   control.marker = join(privateRoot(await realpath(home)), 'native-writers/codex.json');
   return createNativeProviderWriterLease(home);
 }
@@ -118,7 +118,7 @@ it('admits only one instance per profile and keeps markers outside synced owner 
 it.each(['.matrix-private', '.matrix-private/home', '.matrix-private/home/native-writers'])('rejects symlinked admission ancestor %s without writing its target', async ancestor => {
   const root = await mkdtemp(join(tmpdir(), 'writer-ancestor-')); homes.push(root);
   const home = join(root, 'home'); const target = join(root, 'target');
-  await mkdir(home); await mkdir(target);
+  await mkdir(home, { mode: 0o700 }); await mkdir(target);
   const link = join(root, ancestor); await mkdir(dirname(link), { recursive: true, mode: 0o700 }); await symlink(target, link);
   await expect(createNativeProviderWriterLease(home).acquire('codex')).rejects.toThrow('lifecycle_unavailable');
   expect(await readdir(target)).toEqual([]);
@@ -236,7 +236,7 @@ it('fails closed with a safe error for an unresolved owner home', async () => {
 it('retains admission when its alias is retargeted before release', async () => {
   const lease = await fixture();
   const home = homes[homes.length - 1]!;
-  const otherHome = join(dirname(home), 'other-home'); await mkdir(otherHome);
+  const otherHome = join(dirname(home), 'other-home'); await mkdir(otherHome, { mode: 0o700 });
   const alias = join(dirname(home), 'changing-alias'); await symlink(home, alias);
   const aliased = createNativeProviderWriterLease(alias);
   const release = await aliased.acquire('codex');
