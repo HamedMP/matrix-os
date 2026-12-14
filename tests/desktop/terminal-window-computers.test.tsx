@@ -11,6 +11,7 @@ vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
 import TerminalWindowApp from "@desktop/renderer/src/features/terminal-window/TerminalWindowApp";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useComputerTerminals } from "@desktop/renderer/src/features/terminal-window/use-computer-terminals";
+import { ACTION_NOTICE_MS } from "@desktop/renderer/src/features/terminal-window/use-action-notice";
 
 // These tests render the whole window and wait on mocked network replies. The
 // default one-second wait is too tight for the first render on a loaded CI
@@ -439,6 +440,36 @@ describe("Terminal window computers", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
     expect(await screen.findByText("Couldn't rename that terminal. Try again.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("db01");
+  });
+
+  // Fault detected: a failed rename stayed on screen until the next action worked, with no way to dismiss it.
+  it("clears a failed rename notice after a while, and on Dismiss", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => (init?.method === "GET" || !init?.method
+        ? json(workspace([{ id: TAB_1, name: "build" }]))
+        : json({ error: "Terminal state changed" }, 409)));
+      render(<TerminalWindowApp />);
+      await stream("primary", [tabFacts(TAB_1, "build")]);
+      const renameFails = async () => {
+        fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
+        act(() => emit("terminal-window:command", { command: "rename" }));
+        const dialog = await screen.findByRole("dialog", { name: "Rename terminal" });
+        fireEvent.change(within(dialog).getByRole("textbox", { name: "Terminal name" }), { target: { value: "renamed" } });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+        expect(await screen.findByText("Couldn't rename that terminal. Try again.")).toBeTruthy();
+      };
+
+      await renameFails();
+      await act(async () => { await vi.advanceTimersByTimeAsync(ACTION_NOTICE_MS); });
+      expect(screen.queryByText("Couldn't rename that terminal. Try again.")).toBeNull();
+
+      await renameFails();
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByText("Couldn't rename that terminal. Try again.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Fault detected (Greptile, #3567): an available computer whose stream never connected looked like one with no terminals.

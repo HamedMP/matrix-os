@@ -6,6 +6,7 @@ import {
 } from "../../../../shared/local-terminals";
 import { LOCAL_TERMINAL_SOCKETS } from "./local-terminal-socket";
 import { useLocalTerminalFacts } from "./use-terminal-status";
+import { useActionNotice } from "./use-action-notice";
 
 export type LocalTerminalsState =
   | { status: "loading" }
@@ -23,6 +24,8 @@ export const localSessionName = (id: string) => `${LOCAL_TERMINAL_SESSION_PREFIX
  * happens, whether or not the window has focus; nothing is polled.
  */
 
+// A failed rename or end is about one action; a failed start stays until the next start.
+const isActionNotice = (notice: Exclude<LocalTerminalsNotice, null>) => notice === "rename-failed" || notice === "end-failed";
 const CLOSE_REMOVE_ATTEMPTS = 5;
 const CLOSE_REMOVE_DELAY_MS = 200;
 export function useLocalTerminals() {
@@ -30,7 +33,7 @@ export function useLocalTerminals() {
   const [creating, setCreating] = useState(false);
   // One start at a time, read at call time: a shortcut can fire before the render that cleared it.
   const starting = useRef(false);
-  const [notice, setNotice] = useState<LocalTerminalsNotice>(null);
+  const [notice, setNotice, dismissNotice] = useActionNotice<Exclude<LocalTerminalsNotice, null>>(isActionNotice);
   // Why the last start failed, as the main process classified it; shown with the notice.
   const [createFailure, setCreateFailure] = useState<LocalCreateFailure | null>(null);
 
@@ -74,7 +77,7 @@ export function useLocalTerminals() {
     }
     setNotice("create-failed");
     return null;
-  }, []);
+  }, [setNotice]);
 
   /** Ends a terminal. Resolves true only once the trusted core confirmed it. */
   const end = useCallback(async (id: string): Promise<boolean> => {
@@ -86,7 +89,7 @@ export function useLocalTerminals() {
     }
     setNotice(ended ? null : "end-failed");
     return ended;
-  }, []);
+  }, [setNotice]);
 
   /** Removes a finished terminal from the list. */
   const remove = useCallback(async (id: string): Promise<boolean> => {
@@ -98,7 +101,7 @@ export function useLocalTerminals() {
     }
     setNotice(removed ? null : "end-failed");
     return removed;
-  }, []);
+  }, [setNotice]);
 
   /**
    * Ends a terminal and takes it off the list, as closing its pane does.
@@ -129,7 +132,7 @@ export function useLocalTerminals() {
     }
     setNotice(renamed ? null : "rename-failed");
     return renamed;
-  }, []);
+  }, [setNotice]);
 
-  return { state, creating, notice, createFailure, retry, create, end, remove, close, rename };
+  return { state, creating, notice, dismissNotice, createFailure, retry, create, end, remove, close, rename };
 }
