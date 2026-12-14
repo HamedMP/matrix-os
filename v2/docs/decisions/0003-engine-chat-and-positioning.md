@@ -30,3 +30,9 @@ Status: decided by Hamed on 2026-12-14.
 - Pinned agents appear only under Pinned; the Agents count excludes them.
 - Pipelines: the Polish stage (the person) can send work back to Build with notes.
 - Every agent shows its own harness icon.
+
+## Computers and Herdr (Hamed, 2026-12-14)
+- Add computer over SSH: pick a host from `~/.ssh/config`; Matrix installs matrix-core there over SSH and tunnels to it.
+- Existing Herdr work is attached live, not copied: Matrix connects to the same running terminals, so both apps see
+  the same sessions. Closing from Matrix asks first.
+- A Herdr workspace becomes a Space; its tabs become that Space's tabs; subagent terminals nest under their parent.
