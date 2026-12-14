@@ -353,7 +353,7 @@ function LibraryRoot(host: LibraryShellProps) {
   }
   const onSearch = (anchor: HTMLElement) => showFlyout("find", anchor);
   const pickPlaceAnchor = () => frame.current?.querySelector<HTMLButtonElement>('[aria-label="Open place"]') ?? search.current;
-  const bindings = useLibraryKeys({ browser, detached: Boolean(detached), onAction: runShortcut, onChoice(index) {
+  const bindings = useLibraryKeys({ browser, detached: Boolean(detached), directoryShortcuts: !railPage, onAction: runShortcut, onChoice(index) {
     const choice = jump.current[index];
     if (!choice) return false;
     choice();

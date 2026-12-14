@@ -904,15 +904,23 @@ describe("Web Studio", () => {
     const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
     try {
       renderInStudio(<WebViewHost />);
-      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
+      const computerScopes = () => within(screen.getByRole("complementary", { name: "Library" }))
+        .getByRole("region", { name: "Computers", exact: true });
+      expect(computerScopes()).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
-      expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("tree", { name: "Sessions" })).toBeNull();
+      const team = screen.getByRole("complementary", { name: "Team sidebar" });
+      expect(within(team).getByText("Team people")).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Computers", exact: true })).toBeNull();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
-      fireEvent.keyDown(window, { code: "KeyC", altKey: true });
-      expect(screen.queryByRole("heading", {name:"Computers"})).toBeNull();
+      const directoryKey = () => fireEvent.keyDown(window, { key: "c", code: "KeyC", altKey: true });
+      expect(directoryKey()).toBe(true);
+      expect(screen.queryByRole("heading", { name: "Computers" })).toBeNull();
+      expect(team).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
+      expect(computerScopes()).toBeVisible();
+      expect(screen.queryByRole("complementary", { name: "Team sidebar" })).not.toBeInTheDocument();
+      expect(directoryKey()).toBe(false);
+      expect(screen.getByRole("heading", { name: "Computers", level: 1 })).toBeVisible();
     } finally {
       cleanup();
       undoPane();
