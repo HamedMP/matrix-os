@@ -139,10 +139,12 @@ describe("Team page review fixes (#4124)", () => {
   it("clears a loaded roster when the viewer loses access, instead of showing old members", async () => {
     const { transport } = transportReturning([rosterPage(["Rosa", "Leo"]), 404]);
     const events = membershipEvents();
-    render(<TeamView client={createTeamClient(transport)} organizationId={org} events={events.source} />);
-    await waitFor(() => expect(screen.getAllByTestId("team-member")).toHaveLength(2));
-    act(() => events.emit(99));
-    await waitFor(() => expect(screen.queryAllByTestId("team-member")).toHaveLength(0));
+    await act(async () => {
+      render(<TeamView client={createTeamClient(transport)} organizationId={org} events={events.source} />);
+    });
+    expect(screen.getAllByTestId("team-member")).toHaveLength(2);
+    await act(async () => { events.emit(99); });
+    expect(screen.queryAllByTestId("team-member")).toHaveLength(0);
     expect(screen.getByText("Couldn't load your team")).toBeTruthy();
   });
 
