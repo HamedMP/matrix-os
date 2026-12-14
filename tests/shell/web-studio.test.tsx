@@ -730,7 +730,9 @@ describe("Web Studio", () => {
       focusedWindowId: "w1",
     });
     renderInStudio(<WebViewHost />);
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Terminal"), expect.stringContaining("Notes")]);
+    expect(tabNames()).toEqual([expect.stringContaining("Terminal"), expect.stringContaining("All computers"), expect.stringContaining("Notes")]);
+    expect(screen.getByRole("tab", { name: /^Terminal/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Notes/ })).toHaveAttribute("aria-selected", "false");
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
   });
 
@@ -1031,16 +1033,17 @@ describe("Web Studio", () => {
   });
 
   // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
-  it("refuses an unregistered view id and falls back to Studio", async () => {
-    const { useDesktopMode } = await import("../../shell/src/stores/desktop-mode");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    useWebStudioShell.setState({ lastNonStudioView: "desktop" });
+  it("rejects an unregistered view id before changing the current Desktop or Studio view", () => {
+    render(<WebViewHost />);
     const modeBefore = useDesktopMode.getState().mode;
-    act(() => { useWebStudioShell.getState().setView("acme-view" as never); });
-    expect(useWebStudioShell.getState()).toMatchObject({ active: true, lastNonStudioView: "desktop" });
+    const invalidView = () => act(() => useWebStudioShell.getState().setView("acme-view" as never));
+    invalidView();
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    enterStudio();
+    invalidView();
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+    expect(useWebStudioShell.getState().lastNonStudioView).toBe("desktop");
     expect(useDesktopMode.getState().mode).toBe(modeBefore);
-    expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
-    warn.mockRestore();
   });
 
   // Fault: the Web sheet advertising keys the browser keeps (Cmd+W, Cmd+T, Cmd+Shift+T), so users close the browser tab.
