@@ -18,7 +18,7 @@ export const LibraryIcon = z.enum([
 ]);
 export type LibraryIcon = z.infer<typeof LibraryIcon>;
 
-export const LibraryColor = z.enum(["gray", "orange", "green", "blue", "purple", "pink"]);
+export const LibraryColor = z.enum(["amber", "blue", "purple", "teal", "pink", "orange", "green", "gray"]);
 export type LibraryColor = z.infer<typeof LibraryColor>;
 
 export const ComputerIcon = z.enum(["laptop", "desktop", "server", "cloud"]);

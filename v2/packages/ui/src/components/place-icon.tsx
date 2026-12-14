@@ -2,10 +2,12 @@ import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
 
-type TagColor = "gray" | "orange" | "green" | "blue" | "purple" | "pink";
+type TagColor = "amber" | "blue" | "purple" | "teal" | "pink" | "orange" | "green" | "gray";
 
 const iconTones: Record<TagColor, string> = {
   gray: "[&>svg]:text-muted-foreground!",
+  amber: "[&>svg]:text-tag-amber!",
+  teal: "[&>svg]:text-tag-teal!",
   orange: "[&>svg]:text-tag-orange!",
   green: "[&>svg]:text-tag-green!",
   blue: "[&>svg]:text-tag-blue!",
@@ -15,6 +17,8 @@ const iconTones: Record<TagColor, string> = {
 
 const letterTones: Record<TagColor, string> = {
   gray: "text-foreground",
+  amber: "text-tag-amber",
+  teal: "text-tag-teal",
   orange: "text-tag-orange",
   green: "text-tag-green",
   blue: "text-tag-blue",
@@ -24,6 +28,8 @@ const letterTones: Record<TagColor, string> = {
 
 const swatchTones: Record<TagColor, string> = {
   gray: "bg-muted-foreground",
+  amber: "bg-tag-amber",
+  teal: "bg-tag-teal",
   orange: "bg-tag-orange",
   green: "bg-tag-green",
   blue: "bg-tag-blue",

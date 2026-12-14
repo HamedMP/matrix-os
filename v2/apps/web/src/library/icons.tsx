@@ -45,6 +45,8 @@ const iconLabels: Record<LibraryIcon, string> = {
 };
 
 const colorLabels: Record<LibraryColor, string> = {
+  amber: "Amber",
+  teal: "Teal",
   gray: "Gray",
   orange: "Orange",
   green: "Green",
