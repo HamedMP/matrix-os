@@ -5,6 +5,7 @@ import { themePreferences, type DesktopCommand } from "@mos/client/host";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   MessageChannelMain,
@@ -168,6 +169,14 @@ const registerFiles = async (): Promise<void> => {
     isTrusted: trustedSender,
     openPath: (real) => shell.openPath(real),
     platform: process.platform,
+    trashItem: (real) => shell.trashItem(real),
+    showItemInFolder: (real) => shell.showItemInFolder(real),
+    chooseSaveTarget: async (name) => {
+      const options = { defaultPath: path.join(app.getPath("downloads"), name) };
+      const window = BrowserWindow.getFocusedWindow();
+      const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+      return result.canceled || result.filePath === "" ? null : result.filePath;
+    },
   });
 };
 

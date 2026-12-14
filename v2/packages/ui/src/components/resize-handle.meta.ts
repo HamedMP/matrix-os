@@ -12,5 +12,5 @@ export const resizeHandleMeta = {
   allowedClasses: ["shell-*"],
   allowedStyles: [],
   example:
-    '<ResizeHandle label="Resize sidebar" value={width} min={200} max={420} onPreview={preview} onCommit={setWidth} onReset={reset} />',
+    '<ResizeHandle label="Resize sidebar" value={width} min={200} max={420} onPreview={preview} onCommit={setWidth} onReset={reset} /> — for a pane on the right of the handle, pass side="end": dragging left grows it and the ARIA value stays the pane width.',
 } satisfies ComponentMeta;

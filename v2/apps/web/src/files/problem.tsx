@@ -46,6 +46,7 @@ const copy = (code: FileErrorCode, subject: "folder" | "file"): Copy => {
     case "not-a-folder":
     case "not-a-file":
     case "conflict":
+    case "exists":
     case "invalid":
     case "failed":
       return {

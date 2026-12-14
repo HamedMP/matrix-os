@@ -1,4 +1,6 @@
 import {
+  CreateEntryRequest,
+  EntriesResult,
   FileEntry,
   FileErrorCode,
   FileRequest,
@@ -6,7 +8,14 @@ import {
   ListFilesResult,
   MediaUrlResult,
   OpenedResult,
+  PathsRequest,
   ReadTextResult,
+  RenameRequest,
+  SavedResult,
+  TargetRequest,
+  TransferRequest,
+  TrashResult,
+  UploadRequest,
   WriteTextRequest,
   WriteTextResult,
   type FileResult,
@@ -31,6 +40,9 @@ export const parseFileResult = <T>(raw: unknown, value: Schema<T>): FileResult<T
   return { ok: false, error: ok === false && error.success ? error.data : "failed" };
 };
 
+const remote = (input: unknown) =>
+  typeof input === "object" && input !== null && Reflect.get(input, "computerId") !== undefined;
+
 const call =
   <Input, Request, Value>(
     bridge: DesktopFilesBridge,
@@ -41,6 +53,7 @@ const call =
   async (input: Input): Promise<FileResult<Value>> => {
     const parsed = request.safeParse(input);
     if (!parsed.success) return { ok: false, error: "invalid" };
+    if (remote(parsed.data)) return { ok: false, error: "unavailable" };
     try {
       return parseFileResult(await bridge[method](parsed.data), value);
     } catch (error) {
@@ -58,4 +71,12 @@ export const createDesktopFiles = (bridge: DesktopFilesBridge): FilesPort => ({
   writeText: call(bridge, "writeText", WriteTextRequest, WriteTextResult),
   mediaUrl: call(bridge, "mediaUrl", FileRequest, MediaUrlResult),
   openWithSystem: call(bridge, "openWithSystem", FileRequest, OpenedResult),
+  create: call(bridge, "create", CreateEntryRequest, FileEntry),
+  rename: call(bridge, "rename", RenameRequest, FileEntry),
+  trash: call(bridge, "trash", PathsRequest, TrashResult),
+  transfer: call(bridge, "transfer", TransferRequest, EntriesResult),
+  duplicate: call(bridge, "duplicate", TargetRequest, FileEntry),
+  reveal: call(bridge, "reveal", TargetRequest, OpenedResult),
+  upload: call(bridge, "upload", UploadRequest, FileEntry),
+  download: call(bridge, "download", TargetRequest, SavedResult),
 });

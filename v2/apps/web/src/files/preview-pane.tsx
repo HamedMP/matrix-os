@@ -1,7 +1,7 @@
 import type { FileEntry } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { cn } from "@mos/ui/lib/utils";
-import { AppWindow, FolderOpen } from "lucide-react";
+import { FolderOpen, PanelRightOpen } from "lucide-react";
 import { useState } from "react";
 
 import { useWorld } from "../world";
@@ -70,7 +70,7 @@ export const PreviewPane = ({ subject, summary, opensInTab = false, onOpen, fill
       {onOpen && subject.kind !== "symlink" && summary === undefined ? (
         <div className="flex flex-wrap items-center gap-1">
           <Button onClick={() => onOpen(subject)}>
-            {file ? <AppWindow /> : <FolderOpen />}
+            {file ? <PanelRightOpen /> : <FolderOpen />}
             {file && opensInTab ? "Open in new tab" : "Open"}
           </Button>
           {file ? <OpenInDefaultApp entry={subject} variant="ghost" /> : null}

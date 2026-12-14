@@ -1,5 +1,5 @@
 import type { FileEntry } from "@mos/contracts";
-import { ResizeHandle } from "@mos/ui/components/resize-handle";
+import { FileContextMenu } from "@mos/ui/components/file-context-menu";
 import { useRef, useState } from "react";
 
 import { ColumnView } from "./column-view";
@@ -7,20 +7,14 @@ import { EntriesView, rowId } from "./entries-view";
 import { FileQuickLook } from "./file-quick-look";
 import { gridColumns, useFolderKeys } from "./folder-keys";
 import { kindLabel } from "./format";
+import { GalleryView } from "./gallery-view";
 import { LoadingState } from "./loading";
-import { PreviewPane } from "./preview-pane";
 import { FileProblem } from "./problem";
 import { moveSelection } from "./selection";
 import { filterEntries, nextSort, sortEntries } from "./sort";
-import { useDelayed, useFileQuery, useFiles } from "./use-files";
-import {
-  previewWidthLimits,
-  rememberedSelection,
-  rememberSelection,
-  setPreviewWidth,
-  setSort,
-  useFilesPrefs,
-} from "./view-state";
+import { useDelayed, useListing } from "./use-files";
+import { useFolderActions } from "./use-folder-actions";
+import { layoutFor, rememberedSelection, rememberSelection, setSort, useFilesPrefs } from "./view-state";
 
 const reveal = (path: string) => document.getElementById(rowId(path))?.scrollIntoView({ block: "nearest" });
 
@@ -28,31 +22,32 @@ type FolderViewProps = {
   readonly folder: FileEntry;
   readonly query: string;
   readonly onNavigate: (path: string) => void;
-  readonly onOpenFile?: (entry: FileEntry) => void;
+  readonly onOpenFile: (entry: FileEntry) => void;
+  readonly onOpenInTab?: (entry: FileEntry) => void;
+  readonly onSelected: (entry: FileEntry | undefined) => void;
   readonly onUp: () => void;
 };
 
-export const FolderView = ({ folder, query, onNavigate, onOpenFile, onUp }: FolderViewProps) => {
-  const files = useFiles();
+type Look = { readonly entry: FileEntry | null; readonly open: boolean };
+
+export const FolderView = (props: FolderViewProps) => {
+  const { folder, query, onNavigate, onOpenFile, onOpenInTab, onSelected, onUp } = props;
   const prefs = useFilesPrefs();
-  const listing = useFileQuery(`list:${folder.path}`, () => files.list({ path: folder.path }));
-  const slow = useDelayed(listing.result === undefined, 200);
+  const listing = useListing(folder.path, prefs.hidden);
+  const slow = useDelayed(listing.result === undefined, 300);
   const [selectedPath, setSelectedPath] = useState(() => rememberedSelection(folder.path));
-  const [look, setLook] = useState<{ readonly entry: FileEntry | null; readonly open: boolean }>({
-    entry: null,
-    open: false,
-  });
-  const [paneWidth, setPaneWidth] = useState<number | null>(null);
+  const [look, setLook] = useState<Look>({ entry: null, open: false });
   const content = useRef<HTMLDivElement>(null);
   const all = listing.result?.ok ? listing.result.value.entries : [];
   const entries = sortEntries(filterEntries(all, query), prefs.sort, kindLabel);
   const selectedIndex = entries.findIndex((entry) => entry.path === selectedPath);
   const selected = entries[selectedIndex];
-  const columns = prefs.view === "columns";
+  const view = layoutFor(prefs, folder.path);
 
   const attach = (node: HTMLDivElement | null) => {
     content.current = node;
     if (node === null || document.activeElement instanceof HTMLInputElement) return;
+    if (node.contains(document.activeElement)) return;
     node.focus({ preventScroll: true });
     if (selectedPath) reveal(selectedPath);
   };
@@ -62,84 +57,94 @@ export const FolderView = ({ folder, query, onNavigate, onOpenFile, onUp }: Fold
     setSelectedPath(path);
     if (path) requestAnimationFrame(() => reveal(path));
     rememberSelection(folder.path, path);
+    onSelected(entry);
     if (look.open && entry?.kind === "file") setLook({ entry, open: true });
   };
   const open = (entry: FileEntry) => {
     if (entry.kind === "symlink") return;
     setLook((current) => ({ ...current, open: false }));
-    if (entry.kind === "file" && onOpenFile) onOpenFile(entry);
+    if (entry.kind === "file") onOpenFile(entry);
     else onNavigate(entry.path);
   };
   const quickLook = (entry: FileEntry) => {
     if (entry.kind === "file") setLook((current) => ({ entry, open: !current.open || current.entry !== entry }));
   };
-  const countColumns = () => (prefs.view === "icons" ? gridColumns(content.current) : 1);
-  const onKeyDown = useFolderKeys({ entries, selectedIndex, columns: countColumns, select, open, quickLook, up: onUp });
+  const actions = useFolderActions({
+    folder,
+    selected,
+    select,
+    open,
+    ...(onOpenInTab ? { openInTab: onOpenInTab } : {}),
+    quickLook,
+  });
+  const countColumns = () => (view === "icons" || view === "gallery" ? gridColumns(content.current) : 1);
+  const onKeyDown = useFolderKeys({
+    entries,
+    selectedIndex,
+    columns: countColumns,
+    select,
+    open,
+    quickLook,
+    rename: actions.startRename,
+    up: onUp,
+  });
 
-  if (listing.result === undefined) return slow ? <LoadingState /> : null;
+  if (listing.result === undefined) return slow ? <LoadingState /> : <div className="flex-1" />;
   if (!listing.result.ok) return <FileProblem code={listing.result.error} subject="folder" onRetry={listing.reload} />;
 
-  const total = listing.result.value.total;
-  const width = paneWidth ?? prefs.previewWidth;
+  const label = `Files in ${folder.name}`;
+  const shared = {
+    entries,
+    selectedPath,
+    dropTarget: actions.drop.target,
+    dragHandlers: actions.drop.handlers,
+    onSelect: select,
+    onOpen: open,
+    onKeyDown,
+  };
 
   return (
-    <div className="@container/folder flex min-h-0 flex-1">
-      {columns ? (
-        <ColumnView
-          folder={folder}
-          entries={entries}
-          opensInTab={onOpenFile !== undefined}
-          onOpen={open}
-          onQuickLook={quickLook}
-          onUp={onUp}
-        />
-      ) : (
-        <EntriesView
-          ref={attach}
-          layout={prefs.view === "icons" ? "icons" : "list"}
-          label={`Files in ${folder.name}`}
-          entries={entries}
-          query={query}
-          selectedPath={selectedPath}
-          sort={prefs.sort}
-          onSort={(key) => setSort(nextSort(prefs.sort, key))}
-          onSelect={select}
-          onOpen={open}
-          onKeyDown={onKeyDown}
-        />
-      )}
-      {prefs.preview && !columns ? (
-        <div className="relative hidden shrink-0 @2xl/folder:flex" style={{ width }}>
-          <div className="absolute inset-y-0 -left-1 z-10 flex">
-            <ResizeHandle
-              label="Resize preview"
-              value={-width}
-              min={-previewWidthLimits.max}
-              max={-previewWidthLimits.min}
-              onPreview={(next) => setPaneWidth(-next)}
-              onCommit={(next) => {
-                setPaneWidth(null);
-                setPreviewWidth(-next);
-              }}
-              onReset={() => setPreviewWidth(previewWidthLimits.initial)}
-            />
-          </div>
-          <PreviewPane
-            key={selected?.path ?? folder.path}
-            subject={selected ?? folder}
-            {...(selected ? {} : { summary: `${total} ${total === 1 ? "item" : "items"} · This folder` })}
-            opensInTab={onOpenFile !== undefined}
+    <div className="@container/folder flex min-h-0 min-w-0 flex-1" onKeyDown={actions.onKeyDown}>
+      <FileContextMenu groups={actions.menu.groups} onTarget={actions.menu.onTarget}>
+        {view === "columns" ? (
+          <ColumnView
+            folder={folder}
+            entries={entries}
+            opensInTab={false}
             onOpen={open}
+            onQuickLook={quickLook}
+            onRename={actions.startRename}
+            onUp={onUp}
+            onSelected={(entry) => {
+              setSelectedPath(entry?.path ?? null);
+              onSelected(entry);
+            }}
+            editorFor={actions.editorFor}
+            dropTarget={actions.drop.target}
+            dragHandlers={actions.drop.handlers}
           />
-        </div>
-      ) : null}
+        ) : view === "gallery" ? (
+          <GalleryView ref={attach} label={label} {...shared} />
+        ) : (
+          <EntriesView
+            ref={attach}
+            layout={view}
+            label={label}
+            query={query}
+            sort={prefs.sort}
+            onSort={(key) => setSort(nextSort(prefs.sort, key))}
+            editorFor={actions.editorFor}
+            {...shared}
+          />
+        )}
+      </FileContextMenu>
       <FileQuickLook
         entry={look.entry}
         open={look.open}
-        opensInTab={onOpenFile !== undefined}
+        opensInTab={false}
         onClose={() => setLook((current) => ({ ...current, open: false }))}
         onOpen={open}
-        {...(columns
+        {...(view === "columns"
           ? {}
           : {
               onMove: (key: string) => {
@@ -148,6 +153,7 @@ export const FolderView = ({ folder, query, onNavigate, onOpenFile, onUp }: Fold
               },
             })}
       />
+      {actions.dialog}
     </div>
   );
 };

@@ -2,6 +2,7 @@ import type { FileEntry, FileErrorCode, FileVersion } from "@mos/contracts";
 import { useState } from "react";
 
 import { clearDraft, editDraft, useDraft, type Saved } from "./drafts";
+import { folderOf, refreshFolders } from "./file-ops";
 import { useDelayed, useFileQuery, useFiles } from "./use-files";
 
 export type SaveStatus =
@@ -35,6 +36,7 @@ export const useTextFile = (entry: FileEntry) => {
     }
     setSaved({ text: draft.text, version: result.value.version });
     clearDraft(entry.path);
+    refreshFolders([folderOf(entry.path)]);
     setStatus({ state: "idle" });
     return true;
   };

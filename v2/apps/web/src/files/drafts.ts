@@ -2,19 +2,52 @@ import type { FileVersion } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 
 import { guardClose } from "../keyboard/places";
+import { decodeDrafts, draftStorageKey, encodeDrafts } from "./draft-storage";
 
 export type Saved = { readonly text: string; readonly version: FileVersion };
 export type Draft = { readonly text: string; readonly base: Saved };
 
 export const draftLimit = 50;
 
-const drafts = new Map<string, Draft>();
+const readStored = () => {
+  if (typeof window === "undefined") return new Map<string, Draft>();
+  const stored: Map<string, Draft> = decodeDrafts(window.localStorage.getItem(draftStorageKey));
+  for (const oldest of stored.keys()) {
+    if (stored.size <= draftLimit) break;
+    stored.delete(oldest);
+  }
+  return stored;
+};
+
+const drafts = readStored();
 let closeRequest: string | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 
+const persist = () => {
+  persistTimer = null;
+  try {
+    window.localStorage.setItem(draftStorageKey, encodeDrafts(drafts));
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    console.warn("files: drafts did not fit in local storage", error.name);
+  }
+};
+
+export const flushDrafts = () => {
+  if (persistTimer === null) return;
+  clearTimeout(persistTimer);
+  persist();
+};
+
 const emit = () => {
+  if (persistTimer === null && typeof window !== "undefined") persistTimer = setTimeout(persist, 400);
   for (const listener of listeners) listener();
 };
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pagehide", flushDrafts);
+}
 
 export const draftOf = (path: string) => drafts.get(path);
 

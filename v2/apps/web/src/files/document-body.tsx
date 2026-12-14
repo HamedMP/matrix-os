@@ -1,4 +1,5 @@
 import { filesLimits, type FileEntry } from "@mos/contracts";
+import { lazy, Suspense } from "react";
 
 import { delimiterFor, parseDelimited } from "./csv";
 import { CsvTable } from "./csv-table";
@@ -6,7 +7,9 @@ import { HtmlPage } from "./html-page";
 import { Markdown } from "./markdown/render";
 
 export type DocumentKind = "markdown" | "html" | "text" | "table";
-export type DocumentMode = "edit" | "split" | "read";
+export type DocumentMode = "edit" | "source" | "read";
+
+const RichEditor = lazy(() => import("./markdown/rich-editor"));
 
 type EditorProps = {
   readonly entry: FileEntry;
@@ -59,14 +62,13 @@ const Reader = ({ entry, kind, text, allowScripts }: ReaderProps) => {
 type DocumentBodyProps = EditorProps & { readonly mode: DocumentMode; readonly allowScripts: boolean };
 
 export const DocumentBody = ({ mode, allowScripts, ...props }: DocumentBodyProps) => {
-  if (mode === "edit") return <Editor {...props} />;
-  if (mode === "read") return <Reader {...props} allowScripts={allowScripts} />;
-  return (
-    <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-border">
-        <Editor {...props} />
-      </div>
-      <Reader {...props} allowScripts={allowScripts} />
-    </div>
-  );
+  if (mode === "edit" && props.kind === "markdown") {
+    return (
+      <Suspense fallback={null}>
+        <RichEditor label={`Edit ${props.entry.name}`} text={props.text} onEdit={props.onEdit} />
+      </Suspense>
+    );
+  }
+  if (mode === "edit" || mode === "source") return <Editor {...props} />;
+  return <Reader {...props} allowScripts={allowScripts} />;
 };

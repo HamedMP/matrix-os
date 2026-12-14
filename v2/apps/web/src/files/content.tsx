@@ -32,7 +32,7 @@ const Page = ({ variant, children }: { readonly variant: Variant; readonly child
       <div className="min-h-full rounded-sm border border-border bg-background p-6">{children}</div>
     </div>
   ) : (
-    <div className="max-h-80 w-full overflow-hidden rounded-md bg-muted p-3">{children}</div>
+    <div className="max-h-120 w-full overflow-hidden rounded-md bg-muted p-3">{children}</div>
   );
 
 const TextPreview = ({ entry, variant }: FilePreviewProps) => {
@@ -102,11 +102,15 @@ const MediaPreview = ({ entry, variant, onDimensions }: FilePreviewProps) => {
     );
   }
   if (viewer === "pdf") {
-    return variant === "look" ? (
+    return (
       // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium refuses PDFs in sandboxed frames; mos-file is cross-origin to the app
-      <iframe title={entry.name} src={src} className="min-h-0 w-full flex-1 border-0" />
-    ) : (
-      <IconBlock entry={entry} />
+      <iframe
+        title={entry.name}
+        src={src}
+        className={
+          variant === "look" ? "min-h-0 w-full flex-1 border-0" : "h-96 w-full rounded-md border border-border bg-muted"
+        }
+      />
     );
   }
   if (viewer === "video") {

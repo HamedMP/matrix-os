@@ -27,6 +27,14 @@ const channels: typeof filesChannels = {
   writeText: "files:write-text",
   mediaUrl: "files:media-url",
   openWithSystem: "files:open-with-system",
+  create: "files:create",
+  rename: "files:rename",
+  trash: "files:trash",
+  transfer: "files:transfer",
+  duplicate: "files:duplicate",
+  reveal: "files:reveal",
+  upload: "files:upload",
+  download: "files:download",
 };
 
 const files: DesktopFilesBridge = Object.freeze({
@@ -36,6 +44,14 @@ const files: DesktopFilesBridge = Object.freeze({
   writeText: (request: unknown) => ipcRenderer.invoke(channels.writeText, request),
   mediaUrl: (request: unknown) => ipcRenderer.invoke(channels.mediaUrl, request),
   openWithSystem: (request: unknown) => ipcRenderer.invoke(channels.openWithSystem, request),
+  create: (request: unknown) => ipcRenderer.invoke(channels.create, request),
+  rename: (request: unknown) => ipcRenderer.invoke(channels.rename, request),
+  trash: (request: unknown) => ipcRenderer.invoke(channels.trash, request),
+  transfer: (request: unknown) => ipcRenderer.invoke(channels.transfer, request),
+  duplicate: (request: unknown) => ipcRenderer.invoke(channels.duplicate, request),
+  reveal: (request: unknown) => ipcRenderer.invoke(channels.reveal, request),
+  upload: (request: unknown) => ipcRenderer.invoke(channels.upload, request),
+  download: (request: unknown) => ipcRenderer.invoke(channels.download, request),
 });
 
 const terminalChannelNames: typeof terminalChannels = {

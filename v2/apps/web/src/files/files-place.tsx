@@ -15,7 +15,7 @@ export const FilesPlace = () => {
         rememberFilesPath(next);
         void navigate({ to: "/files", search: { path: next } });
       }}
-      onOpenFile={(entry) => {
+      onOpenInTab={(entry) => {
         openPlace({ kind: "file", path: entry.path });
         void navigate({ to: "/file", search: { path: entry.path } });
       }}

@@ -1,17 +1,5 @@
 import { extensionOf, mimeForName, viewerFor, type FileEntry } from "@mos/contracts";
-import {
-  File,
-  FileCode,
-  FileImage,
-  FileMusic,
-  FileSpreadsheet,
-  FileText,
-  FileVideo,
-  Folder,
-  Globe,
-  Link2Off,
-} from "lucide-react";
-import type { ReactElement } from "react";
+import { FileIcon, type FileIconKind } from "@mos/ui/components/file-icon";
 
 const units = ["KB", "MB", "GB", "TB"];
 
@@ -79,31 +67,95 @@ export const kindLabel = (entry: FileEntry): string => {
   return extension ? `${extension.toUpperCase().slice(0, 8)} file` : "Document";
 };
 
-const icons: Readonly<Record<ReturnType<typeof viewerFor>, ReactElement>> = {
-  markdown: <FileText aria-hidden="true" />,
-  image: <FileImage aria-hidden="true" />,
-  html: <Globe aria-hidden="true" />,
-  pdf: <FileText aria-hidden="true" />,
-  audio: <FileMusic aria-hidden="true" />,
-  video: <FileVideo aria-hidden="true" />,
-  text: <FileCode aria-hidden="true" />,
-  other: <File aria-hidden="true" />,
+const archives = new Set(["zip", "gz", "tgz", "tar", "rar", "7z", "bz2", "xz", "zst", "dmg", "iso"]);
+const sheets = new Set(["csv", "tsv", "xls", "xlsx", "numbers", "ods"]);
+const slides = new Set(["key", "ppt", "pptx", "odp"]);
+const documents = new Set(["doc", "docx", "pages", "odt", "rtf"]);
+const apps = new Set([
+  "app",
+  "exe",
+  "msi",
+  "dmg",
+  "pkg",
+  "deb",
+  "rpm",
+  "appimage",
+  "bin",
+  "so",
+  "dylib",
+  "dll",
+  "wasm",
+]);
+const codeLabels: Readonly<Record<string, string>> = {
+  ts: "TS",
+  tsx: "TSX",
+  js: "JS",
+  jsx: "JSX",
+  mjs: "JS",
+  cjs: "JS",
+  json: "JSON",
+  jsonc: "JSON",
+  py: "PY",
+  rs: "RS",
+  go: "GO",
+  rb: "RB",
+  java: "JAVA",
+  c: "C",
+  h: "H",
+  cpp: "C++",
+  swift: "SWFT",
+  sql: "SQL",
+  sh: "SH",
+  css: "CSS",
+  yaml: "YAML",
+  yml: "YAML",
+  toml: "TOML",
+  xml: "XML",
 };
 
-const spreadsheet = <FileSpreadsheet aria-hidden="true" />;
+const viewerKind: Readonly<Record<ReturnType<typeof viewerFor>, FileIconKind>> = {
+  markdown: "markdown",
+  image: "image",
+  html: "web",
+  pdf: "pdf",
+  audio: "audio",
+  video: "video",
+  text: "code",
+  other: "document",
+};
 
-const iconForMime = (mime: string | undefined): ReactElement =>
-  mime === "text/csv" || mime === "text/tab-separated-values" ? spreadsheet : icons[viewerFor(mime)];
+const iconFor = (name: string, mime: string | undefined): { kind: FileIconKind; label?: string } => {
+  const extension = extensionOf(name);
+  if (sheets.has(extension)) return { kind: "sheet" };
+  if (archives.has(extension)) return { kind: "archive" };
+  if (slides.has(extension)) return { kind: "slides" };
+  if (documents.has(extension)) return { kind: "document" };
+  if (apps.has(extension)) return { kind: "app" };
+  if (mime === "application/pdf") return { kind: "pdf", label: "PDF" };
+  const viewer = viewerFor(mime);
+  if (viewer === "text") {
+    const label = codeLabels[extension];
+    if (label !== undefined) return { kind: "code", label };
+    return { kind: "text" };
+  }
+  return { kind: viewerKind[viewer] };
+};
 
-export const EntryIcon = ({ entry }: { readonly entry: FileEntry }) => {
-  if (entry.kind === "folder") return <Folder aria-hidden="true" />;
-  if (entry.kind === "symlink") return <Link2Off aria-hidden="true" />;
-  return iconForMime(entry.mime);
+type EntryIconProps = { readonly entry: FileEntry; readonly large?: boolean };
+
+export const EntryIcon = ({ entry, large = false }: EntryIconProps) => {
+  if (entry.kind === "folder") return <FileIcon kind="folder" />;
+  if (entry.kind === "symlink") return <FileIcon kind="link" />;
+  const icon = iconFor(entry.name, entry.mime);
+  return <FileIcon kind={icon.kind} {...(large && icon.label ? { label: icon.label } : {})} />;
 };
 
 export const fileLabel = (path: string) => path.slice(path.lastIndexOf("/") + 1) || path;
 
-export const fileIcon = (path: string) => iconForMime(mimeForName(fileLabel(path)));
+export const fileIcon = (path: string) => {
+  const name = fileLabel(path);
+  return <FileIcon kind={iconFor(name, mimeForName(name)).kind} />;
+};
 
 export const detailedKind = (entry: FileEntry): string => {
   const kind = kindLabel(entry);

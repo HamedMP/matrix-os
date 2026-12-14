@@ -1,25 +1,34 @@
 import type { FileEntry } from "@mos/contracts";
 import { FileColumn, FileColumnRow, FileColumns } from "@mos/ui/components/file-columns";
 import { LoaderCircle } from "lucide-react";
-import { useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { rowId } from "./entries-view";
 import { useFolderKeys } from "./folder-keys";
 import { EntryIcon, kindLabel } from "./format";
 import { PreviewPane } from "./preview-pane";
 import { sortEntries } from "./sort";
-import { useFileQuery, useFiles } from "./use-files";
+import { useListing } from "./use-files";
 import { useFilesPrefs } from "./view-state";
+
+type DragHandlers = {
+  readonly [K in "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop"]: (event: DragEvent<HTMLElement>) => void;
+};
 
 type Actions = {
   readonly opensInTab: boolean;
   readonly onOpen: (entry: FileEntry) => void;
   readonly onQuickLook: (entry: FileEntry) => void;
+  readonly onRename: (entry: FileEntry) => void;
   readonly onUp: () => void;
+  readonly editorFor: (entry: FileEntry, layout: "row") => ReactNode;
+  readonly dropTarget: string | null;
+  readonly dragHandlers: DragHandlers;
 };
 
 type ColumnProps = Actions & {
   readonly index: number;
+  readonly folderPath: string;
   readonly label: string;
   readonly entries: readonly FileEntry[];
   readonly selectedPath: string | undefined;
@@ -31,7 +40,7 @@ const focusColumn = (from: Element, index: number) => {
   if (target instanceof HTMLElement) target.focus();
 };
 
-const Column = ({ index, label, entries, selectedPath, onSelect, ...actions }: ColumnProps) => {
+const Column = ({ index, folderPath, label, entries, selectedPath, onSelect, ...actions }: ColumnProps) => {
   const selectedIndex = entries.findIndex((entry) => entry.path === selectedPath);
   const keys = useFolderKeys({
     entries,
@@ -40,6 +49,7 @@ const Column = ({ index, label, entries, selectedPath, onSelect, ...actions }: C
     select: (entry) => onSelect(index, entry),
     open: actions.onOpen,
     quickLook: actions.onQuickLook,
+    rename: actions.onRename,
     up: actions.onUp,
   });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -63,6 +73,8 @@ const Column = ({ index, label, entries, selectedPath, onSelect, ...actions }: C
       label={label}
       tabIndex={0}
       data-column={index}
+      data-drop-folder={folderPath}
+      {...actions.dragHandlers}
       {...(index === 0 ? { "data-files-focus": "" } : {})}
       {...(selectedIndex === -1 ? {} : { "aria-activedescendant": rowId(`${index}:${selectedPath}`) })}
       onKeyDown={onKeyDown}
@@ -72,7 +84,11 @@ const Column = ({ index, label, entries, selectedPath, onSelect, ...actions }: C
         <FileColumnRow
           key={entry.path}
           id={rowId(`${index}:${entry.path}`)}
+          path={entry.path}
           icon={<EntryIcon entry={entry} />}
+          editor={actions.editorFor(entry, "row")}
+          draggable
+          dropTarget={actions.dropTarget === entry.path}
           name={entry.name}
           folder={entry.kind === "folder"}
           selected={entry.path === selectedPath}
@@ -85,10 +101,11 @@ const Column = ({ index, label, entries, selectedPath, onSelect, ...actions }: C
   );
 };
 
-const FolderColumn = (props: Omit<ColumnProps, "entries" | "label"> & { readonly folder: FileEntry }) => {
-  const files = useFiles();
+const FolderColumn = (
+  props: Omit<ColumnProps, "entries" | "label" | "folderPath"> & { readonly folder: FileEntry },
+) => {
   const prefs = useFilesPrefs();
-  const listing = useFileQuery(`list:${props.folder.path}`, () => files.list({ path: props.folder.path }));
+  const listing = useListing(props.folder.path, prefs.hidden);
   if (!listing.result?.ok) {
     return (
       <div className="grid w-55 shrink-0 place-items-center border-r border-border text-small text-muted-foreground">
@@ -101,18 +118,23 @@ const FolderColumn = (props: Omit<ColumnProps, "entries" | "label"> & { readonly
     );
   }
   const entries = sortEntries(listing.result.value.entries, prefs.sort, kindLabel);
-  return <Column {...props} label={props.folder.name} entries={entries} />;
+  return <Column {...props} folderPath={props.folder.path} label={props.folder.name} entries={entries} />;
 };
 
-type ColumnViewProps = Actions & { readonly folder: FileEntry; readonly entries: readonly FileEntry[] };
+type ColumnViewProps = Actions & {
+  readonly folder: FileEntry;
+  readonly entries: readonly FileEntry[];
+  readonly onSelected: (entry: FileEntry | undefined) => void;
+};
 
-export const ColumnView = ({ folder, entries, ...actions }: ColumnViewProps) => {
+export const ColumnView = ({ folder, entries, onSelected, ...actions }: ColumnViewProps) => {
   const [chain, setChain] = useState<readonly FileEntry[]>([]);
   const strip = useRef<HTMLDivElement>(null);
   const last = chain.at(-1);
 
   const onSelect = (index: number, entry: FileEntry | undefined) => {
     setChain((current) => [...current.slice(0, index), ...(entry ? [entry] : [])]);
+    onSelected(entry ?? chain[index - 1]);
     requestAnimationFrame(() => {
       const group = strip.current?.querySelector("[role=group]");
       group?.lastElementChild?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -124,7 +146,14 @@ export const ColumnView = ({ folder, entries, ...actions }: ColumnViewProps) => 
   return (
     <div ref={strip} data-files-columns="" className="flex min-h-0 min-w-0 flex-1">
       <FileColumns label={`Columns from ${folder.name}`}>
-        <Column {...shared} index={0} label={folder.name} entries={entries} selectedPath={chain[0]?.path} />
+        <Column
+          {...shared}
+          index={0}
+          folderPath={folder.path}
+          label={folder.name}
+          entries={entries}
+          selectedPath={chain[0]?.path}
+        />
         {chain.map((entry, index) =>
           entry.kind === "folder" ? (
             <FolderColumn

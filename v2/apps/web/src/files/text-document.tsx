@@ -1,6 +1,8 @@
 import { filesLimits, type FileEntry } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
+import { IconButton } from "@mos/ui/components/icon-button";
 import { SegmentedControl } from "@mos/ui/components/segmented-control";
+import { SaveAll } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 
 import { DiscardDialog } from "./discard-dialog";
@@ -8,13 +10,15 @@ import { DocumentBody, type DocumentKind, type DocumentMode } from "./document-b
 import { cancelClose, clearDraft, useCloseRequested } from "./drafts";
 import { LoadingState } from "./loading";
 import { errorText, FileProblem } from "./problem";
+import { useAutosave } from "./use-autosave";
 import { useTextFile, type TextFile } from "./use-text-file";
+import { toggleAutosave, useFilesPrefs } from "./view-state";
 import { ViewerBar, type ViewerLayout } from "./viewer-bar";
 
 const modes: Readonly<Record<DocumentKind, readonly { value: DocumentMode; label: string }[]>> = {
   markdown: [
     { value: "edit", label: "Edit" },
-    { value: "split", label: "Split" },
+    { value: "source", label: "Source" },
     { value: "read", label: "Preview" },
   ],
   html: [
@@ -28,11 +32,7 @@ const modes: Readonly<Record<DocumentKind, readonly { value: DocumentMode; label
   text: [],
 };
 
-const firstMode = (kind: DocumentKind, layout: ViewerLayout): DocumentMode => {
-  if (kind === "text") return "edit";
-  if (kind === "markdown") return layout === "tab" ? "edit" : "read";
-  return "read";
-};
+const firstMode = (kind: DocumentKind): DocumentMode => (kind === "text" || kind === "markdown" ? "edit" : "read");
 
 const SaveProblem = ({ file }: { readonly file: TextFile }) =>
   file.status.state === "error" ? (
@@ -51,6 +51,9 @@ const SaveProblem = ({ file }: { readonly file: TextFile }) =>
     </div>
   ) : null;
 
+const typingIn = (target: EventTarget) =>
+  target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
+
 type TextDocumentProps = {
   readonly entry: FileEntry;
   readonly kind: DocumentKind;
@@ -61,8 +64,10 @@ type TextDocumentProps = {
 
 export const TextDocument = ({ entry, kind, layout, onClose, onReveal }: TextDocumentProps) => {
   const file = useTextFile(entry);
+  const prefs = useFilesPrefs();
   const editable = entry.size <= filesLimits.editableBytes;
-  const [mode, setMode] = useState<DocumentMode>(() => firstMode(kind, layout));
+  useAutosave(file, prefs.autosave && editable);
+  const [mode, setMode] = useState<DocumentMode>(() => firstMode(kind));
   const [asking, setAsking] = useState(false);
   const requested = useCloseRequested(entry.path);
   const [allowScripts, setAllowScripts] = useState(false);
@@ -92,7 +97,7 @@ export const TextDocument = ({ entry, kind, layout, onClose, onReveal }: TextDoc
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       if (file.dirty && !saving) void file.save();
-    } else if (event.key === "Escape" && layout === "inline" && !(event.target instanceof HTMLTextAreaElement)) {
+    } else if (event.key === "Escape" && layout === "inline" && !typingIn(event.target)) {
       event.preventDefault();
       requestClose();
     }
@@ -113,6 +118,15 @@ export const TextDocument = ({ entry, kind, layout, onClose, onReveal }: TextDoc
           <Button variant="primary" disabled={saving} onClick={() => void file.save()}>
             {saving ? "Saving…" : "Save ⌘S"}
           </Button>
+        ) : null}
+        {editable ? (
+          <IconButton
+            size="sm"
+            label={prefs.autosave ? "Autosave is on" : "Autosave is off"}
+            icon={<SaveAll />}
+            active={prefs.autosave}
+            onClick={toggleAutosave}
+          />
         ) : null}
         {editable && segments.length > 0 ? (
           <SegmentedControl label="View" segments={segments} value={shown} onValueChange={setMode} />

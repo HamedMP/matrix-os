@@ -12,11 +12,16 @@ const columns = {
 type FileColumnKey = "name" | "kind" | "size" | "modified";
 type FileListSort = { readonly key: FileColumnKey; readonly direction: "ascending" | "descending" };
 
-const headings: readonly { readonly key: FileColumnKey; readonly label: string; readonly className: string }[] = [
-  { key: "name", label: "Name", className: "min-w-0 flex-1" },
-  { key: "kind", label: "Kind", className: columns.kind },
-  { key: "size", label: "Size", className: columns.size },
-  { key: "modified", label: "Modified", className: columns.modified },
+const headings: readonly {
+  readonly key: FileColumnKey;
+  readonly label: string;
+  readonly className: string;
+  readonly shown: string;
+}[] = [
+  { key: "name", label: "Name", className: "min-w-0 flex-1", shown: "flex" },
+  { key: "kind", label: "Kind", className: columns.kind, shown: "@lg:flex" },
+  { key: "size", label: "Size", className: columns.size, shown: "@md:flex" },
+  { key: "modified", label: "Modified", className: columns.modified, shown: "flex" },
 ];
 
 type FileListProps = Omit<ComponentProps<"div">, "role" | "className"> & {
@@ -52,7 +57,8 @@ const FileList = ({ label, children, sort, onSort, ...props }: FileListProps) =>
             onClick={() => onSort(heading.key)}
             className={cn(
               heading.className,
-              "flex items-center gap-1 text-left uppercase outline-none hover:text-muted-foreground aria-pressed:text-muted-foreground",
+              heading.shown,
+              "items-center gap-1 text-left uppercase outline-none hover:text-muted-foreground aria-pressed:text-muted-foreground",
             )}
           >
             <span className="truncate">{heading.label}</span>
@@ -76,6 +82,10 @@ type FileRowProps = {
   readonly modified: string;
   readonly selected: boolean;
   readonly dimmed?: boolean;
+  readonly path?: string;
+  readonly editor?: ReactNode;
+  readonly draggable?: boolean;
+  readonly dropTarget?: boolean;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
 };
@@ -89,6 +99,10 @@ const FileRow = ({
   modified,
   selected,
   dimmed = false,
+  path,
+  editor,
+  draggable = false,
+  dropTarget = false,
   onSelect,
   onOpen,
 }: FileRowProps) => (
@@ -96,15 +110,18 @@ const FileRow = ({
     id={id}
     role="option"
     aria-selected={selected}
+    data-path={path}
+    draggable={draggable && editor === undefined}
+    data-drop-target={dropTarget ? "" : undefined}
     onClick={onSelect}
-    onDoubleClick={onOpen}
+    onDoubleClick={editor === undefined ? onOpen : undefined}
     className={cn(
-      "flex h-7 scroll-my-1 items-center gap-2.5 px-3 text-small text-muted-foreground select-none hover:bg-accent aria-selected:bg-sidebar-selected [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+      "flex h-7 scroll-my-1 items-center gap-2.5 px-3 text-small text-muted-foreground select-none hover:bg-accent aria-selected:bg-sidebar-selected data-drop-target:bg-accent data-drop-target:ring-1 data-drop-target:ring-ring data-drop-target:ring-inset [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
       dimmed && "opacity-60",
     )}
   >
     {icon}
-    <span className="min-w-0 flex-1 truncate font-medium text-foreground">{name}</span>
+    {editor ?? <span className="min-w-0 flex-1 truncate font-medium text-foreground">{name}</span>}
     <span className={columns.kind}>{kind}</span>
     <span className={columns.size}>{size}</span>
     <span className={columns.modified}>{modified}</span>

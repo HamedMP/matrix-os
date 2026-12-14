@@ -24,27 +24,49 @@ type FileTileProps = {
   readonly name: string;
   readonly selected: boolean;
   readonly dimmed?: boolean;
+  readonly path?: string;
+  readonly editor?: ReactNode;
+  readonly draggable?: boolean;
+  readonly dropTarget?: boolean;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
 };
 
-const FileTile = ({ id, icon, thumbnail, name, selected, dimmed = false, onSelect, onOpen }: FileTileProps) => (
+const FileTile = ({
+  id,
+  icon,
+  thumbnail,
+  name,
+  selected,
+  dimmed = false,
+  path,
+  editor,
+  draggable = false,
+  dropTarget = false,
+  onSelect,
+  onOpen,
+}: FileTileProps) => (
   <div
     id={id}
     role="option"
     aria-selected={selected}
     title={name}
+    data-path={path}
+    draggable={draggable && editor === undefined}
     onClick={onSelect}
-    onDoubleClick={onOpen}
+    onDoubleClick={editor === undefined ? onOpen : undefined}
     data-dimmed={dimmed ? "" : undefined}
+    data-drop-target={dropTarget ? "" : undefined}
     className="group/tile flex h-32 w-37.5 scroll-my-4 flex-col items-center gap-1.5 p-2 select-none data-dimmed:opacity-60"
   >
-    <span className="grid h-22.5 w-30 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground group-hover/tile:bg-accent group-aria-selected/tile:bg-sidebar-selected [&>svg]:size-7.5 [&>svg]:stroke-1">
+    <span className="grid h-22.5 w-30 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground group-hover/tile:bg-accent group-aria-selected/tile:bg-sidebar-selected group-data-drop-target/tile:bg-accent group-data-drop-target/tile:ring-1 group-data-drop-target/tile:ring-ring [&>svg]:size-14">
       {thumbnail ?? icon}
     </span>
-    <span className="max-w-full truncate rounded-sm px-1 text-center text-small text-foreground group-aria-selected/tile:bg-sidebar-selected">
-      {name}
-    </span>
+    {editor ?? (
+      <span className="max-w-full truncate rounded-sm px-1 text-center text-small text-foreground group-aria-selected/tile:bg-sidebar-selected">
+        {name}
+      </span>
+    )}
   </div>
 );
 

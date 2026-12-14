@@ -14,6 +14,14 @@ export const unavailableFiles: FilesPort = {
   writeText: unavailable,
   mediaUrl: unavailable,
   openWithSystem: unavailable,
+  create: unavailable,
+  rename: unavailable,
+  trash: unavailable,
+  transfer: unavailable,
+  duplicate: unavailable,
+  reveal: unavailable,
+  upload: unavailable,
+  download: unavailable,
 };
 
 let hosted: FilesPort | undefined;

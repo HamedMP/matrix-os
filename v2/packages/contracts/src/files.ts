@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ComputerId } from "./ids.ts";
+
 export const filesLimits = {
   pathChars: 4096,
   nameChars: 255,
@@ -9,6 +11,8 @@ export const filesLimits = {
   editableBytes: 1024 * 1024,
   cursorChars: 16,
   urlChars: 512,
+  uploadBytes: 100 * 1024 * 1024,
+  batchPaths: 500,
 } as const;
 
 export const FilePath = z
@@ -28,7 +32,8 @@ export const FileName = z
   .string()
   .min(1)
   .max(filesLimits.nameChars)
-  .refine((value) => !/[\0/]/.test(value), "Names cannot contain / or NUL");
+  .refine((value) => !/[\0/]/.test(value), "Names cannot contain / or NUL")
+  .refine((value) => value !== "." && value !== "..", "Names cannot be . or ..");
 
 export const FileKind = z.enum(["file", "folder", "symlink"]);
 export type FileKind = z.infer<typeof FileKind>;
@@ -102,6 +107,7 @@ export const FileErrorCode = z.enum([
   "too-large",
   "not-text",
   "conflict",
+  "exists",
   "failed",
 ]);
 export type FileErrorCode = z.infer<typeof FileErrorCode>;
@@ -118,6 +124,56 @@ export type FileResult<T> =
 
 export const OpenedResult = z.object({ opened: z.literal(true) });
 export type OpenedResult = z.infer<typeof OpenedResult>;
+
+const onComputer = { computerId: ComputerId.optional() };
+
+export const CreateEntryRequest = z.object({
+  ...onComputer,
+  folder: FilePath,
+  name: FileName,
+  kind: z.enum(["file", "folder"]),
+});
+export type CreateEntryRequest = z.infer<typeof CreateEntryRequest>;
+
+export const RenameRequest = z.object({ ...onComputer, path: FilePath, name: FileName });
+export type RenameRequest = z.infer<typeof RenameRequest>;
+
+export const PathsRequest = z.object({
+  ...onComputer,
+  paths: z.array(FilePath).min(1).max(filesLimits.batchPaths),
+});
+export type PathsRequest = z.infer<typeof PathsRequest>;
+
+export const TransferRequest = z.object({
+  ...onComputer,
+  paths: z.array(FilePath).min(1).max(filesLimits.batchPaths),
+  folder: FilePath,
+  mode: z.enum(["copy", "move"]),
+});
+export type TransferRequest = z.infer<typeof TransferRequest>;
+
+export const UploadRequest = z.object({
+  ...onComputer,
+  folder: FilePath,
+  name: FileName,
+  bytes: z.custom<Uint8Array>(
+    (value) => value instanceof Uint8Array && value.byteLength <= filesLimits.uploadBytes,
+    "Uploads are Uint8Array bytes within the size limit",
+  ),
+});
+export type UploadRequest = z.infer<typeof UploadRequest>;
+
+export const TargetRequest = z.object({ ...onComputer, path: FilePath });
+export type TargetRequest = z.infer<typeof TargetRequest>;
+
+export const EntriesResult = z.object({ entries: z.array(FileEntry).max(filesLimits.batchPaths) });
+export type EntriesResult = z.infer<typeof EntriesResult>;
+
+export const TrashResult = z.object({ trashed: z.number().int().nonnegative() });
+export type TrashResult = z.infer<typeof TrashResult>;
+
+export const SavedResult = z.object({ saved: z.boolean() });
+export type SavedResult = z.infer<typeof SavedResult>;
 
 export const FileViewer = z.enum(["markdown", "image", "html", "pdf", "audio", "video", "text", "other"]);
 export type FileViewer = z.infer<typeof FileViewer>;

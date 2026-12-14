@@ -1,8 +1,14 @@
-import { stat } from "node:fs/promises";
+import { cp, copyFile, lstat, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  CreateEntryRequest,
   FileRequest,
   ListFilesRequest,
+  PathsRequest,
+  RenameRequest,
+  TargetRequest,
+  TransferRequest,
+  UploadRequest,
   mimeForName,
   viewerFor,
   WriteTextRequest,
@@ -13,7 +19,9 @@ import { filesChannels } from "@mos/client/host";
 
 import { listFolder, statEntry } from "./entries.ts";
 import { isLaunchable } from "./launch.ts";
+import { createEntry, duplicateEntry, renameEntry, transferEntries, uploadFile } from "./ops.ts";
 import { FileError, fileErrorCode, resolveInsideHome, type Home } from "./paths.ts";
+import { entryInside } from "./places.ts";
 import { mediaUrlFor } from "./protocol.ts";
 import { readText, writeText } from "./text.ts";
 import type { SenderEvent } from "./sender.ts";
@@ -32,6 +40,9 @@ export type FileDeps = {
   readonly isTrusted: (event: SenderEvent) => boolean;
   readonly openPath: (real: string) => Promise<string>;
   readonly platform: NodeJS.Platform;
+  readonly trashItem: (real: string) => Promise<void>;
+  readonly showItemInFolder: (real: string) => void;
+  readonly chooseSaveTarget: (name: string) => Promise<string | null>;
 };
 
 const streamable = new Set(["image", "pdf", "audio", "video", "html"]);
@@ -44,12 +55,14 @@ const failure = (channel: string, error: unknown): FileErrorCode => {
   return "failed";
 };
 
-export const registerFileHandlers = ({ ipc, home, tokens, isTrusted, openPath, platform }: FileDeps) => {
+export const registerFileHandlers = (deps: FileDeps) => {
+  const { ipc, home, tokens, isTrusted, openPath, platform } = deps;
   const handle = <T>(channel: string, schema: Schema<T>, run: (input: T) => Promise<unknown>) =>
     ipc.handle(channel, async (event, raw) => {
       if (!isTrusted(event)) return { ok: false, error: "not-allowed" };
       const parsed = schema.safeParse(raw);
       if (!parsed.success) return { ok: false, error: "invalid" };
+      if (Reflect.get(Object(parsed.data), "computerId") !== undefined) return { ok: false, error: "unavailable" };
       try {
         return { ok: true, value: await run(parsed.data) };
       } catch (error) {
@@ -79,5 +92,34 @@ export const registerFileHandlers = ({ ipc, home, tokens, isTrusted, openPath, p
     const problem = await openPath(real);
     if (problem !== "") throw new FileError("failed");
     return { opened: true };
+  });
+
+  handle(filesChannels.create, CreateEntryRequest, (request) => createEntry(home, request, platform));
+  handle(filesChannels.rename, RenameRequest, (request) => renameEntry(home, request, platform));
+  handle(filesChannels.transfer, TransferRequest, (request) => transferEntries(home, request));
+  handle(filesChannels.duplicate, TargetRequest, (request) => duplicateEntry(home, request.path));
+  handle(filesChannels.upload, UploadRequest, (request) => uploadFile(home, request, platform));
+
+  handle(filesChannels.trash, PathsRequest, async (request) => {
+    const places = await Promise.all(request.paths.map((input) => entryInside(home, input)));
+    for (const place of places) await deps.trashItem(place.real);
+    return { trashed: places.length };
+  });
+
+  handle(filesChannels.reveal, TargetRequest, async (request) => {
+    const place = await entryInside(home, request.path);
+    deps.showItemInFolder(place.real);
+    return { opened: true };
+  });
+
+  handle(filesChannels.download, TargetRequest, async (request) => {
+    const { real } = await resolveInsideHome(home, request.path);
+    const stats = await lstat(real);
+    const target = await deps.chooseSaveTarget(path.basename(real));
+    if (target === null) return { saved: false };
+    if (stats.isDirectory()) await cp(real, target, { recursive: true, verbatimSymlinks: true });
+    else if (stats.isFile()) await copyFile(real, target);
+    else throw new FileError("not-allowed");
+    return { saved: true };
   });
 };

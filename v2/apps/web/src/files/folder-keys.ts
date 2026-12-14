@@ -10,6 +10,7 @@ type FolderKeys = {
   readonly select: (entry: FileEntry | undefined) => void;
   readonly open: (entry: FileEntry) => void;
   readonly quickLook: (entry: FileEntry) => void;
+  readonly rename?: (entry: FileEntry) => void;
   readonly up: () => void;
 };
 
@@ -21,7 +22,7 @@ export const gridColumns = (element: HTMLElement | null) => {
   return count === -1 ? items.length : Math.max(1, count);
 };
 
-export const useFolderKeys = ({ entries, selectedIndex, columns, select, open, quickLook, up }: FolderKeys) => {
+export const useFolderKeys = ({ entries, selectedIndex, columns, select, open, quickLook, rename, up }: FolderKeys) => {
   const typed = useRef({ text: "", at: 0 });
   const selected = entries[selectedIndex];
 
@@ -35,7 +36,9 @@ export const useFolderKeys = ({ entries, selectedIndex, columns, select, open, q
         return finish(event);
       }
     }
-    if ((event.key === "Enter" && !command) || (command && event.key === "ArrowDown")) {
+    if (event.key === "Enter" && !command && rename) {
+      if (selected) rename(selected);
+    } else if ((event.key === "Enter" && !command) || (command && event.key === "ArrowDown")) {
       if (selected) open(selected);
     } else if (command && event.key === "ArrowUp") up();
     else if (event.key === " " && !command) {

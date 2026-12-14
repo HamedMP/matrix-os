@@ -46,6 +46,9 @@ beforeAll(async () => {
       return "";
     },
     platform: "linux",
+    trashItem: async () => {},
+    showItemInFolder: () => {},
+    chooseSaveTarget: async () => null,
   });
 });
 

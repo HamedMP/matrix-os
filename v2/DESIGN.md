@@ -67,6 +67,16 @@ colors:
     diff-add-fg: "#047857"
     diff-del-fg: "#b91c1c"
     chat-user-bubble: "#f4f4f5"
+    file-folder: "#5b9cf2"
+    file-doc: "#3d7be0"
+    file-image: "#8b5cf6"
+    file-video: "#d6407f"
+    file-audio: "#e07b1f"
+    file-pdf: "#dc3b3b"
+    file-code: "#2e8a7a"
+    file-sheet: "#2f9e5f"
+    file-slides: "#d4950f"
+    file-archive: "#a0703c"
   dark:
     background: "#0c0c0c"
     foreground: "#f0f0f0"
@@ -131,6 +141,16 @@ colors:
     diff-add-fg: "#6ee7b7"
     diff-del-fg: "#fca5a5"
     chat-user-bubble: "#1f1f1f"
+    file-folder: "#6aa6f5"
+    file-doc: "#6ea3f7"
+    file-image: "#a98bfa"
+    file-video: "#f07ab0"
+    file-audio: "#f59e4b"
+    file-pdf: "#f87171"
+    file-code: "#5fbfad"
+    file-sheet: "#5cc98c"
+    file-slides: "#e8b04a"
+    file-archive: "#c99a66"
 typography:
   title:
     fontFamily: Geist Variable
@@ -271,6 +291,8 @@ Token names follow shadcn so components and models share one vocabulary. Matrix 
   `0 24px 64px shadow-window, 0 2px 4px shadow-contact`.
 - **tag-***: the colour a person picks for a project or Space icon. Use: that icon and its swatch only.
   Avoid for state; use `status-*`.
+- **file-***: the accent of a file icon by kind (folder, doc, image, video, audio, pdf, code, sheet, slides,
+  archive), so a folder reads at a glance. Use: `FileIcon` only. Avoid for state or text; use `status-*`.
 
 ## Typography
 

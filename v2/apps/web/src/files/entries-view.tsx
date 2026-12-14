@@ -3,7 +3,7 @@ import { FileGrid, FileTile } from "@mos/ui/components/file-grid";
 import { FileList, FileRow, type FileColumnKey } from "@mos/ui/components/file-list";
 import { StateMessage } from "@mos/ui/components/state-message";
 import { FolderOpen, SearchX } from "lucide-react";
-import type { KeyboardEvent, Ref } from "react";
+import type { DragEvent, KeyboardEvent, ReactNode, Ref } from "react";
 
 import { EntryIcon, formatModified, formatSize, kindLabel } from "./format";
 import type { Sort } from "./sort";
@@ -39,10 +39,16 @@ type EntriesViewProps = {
   readonly onOpen: (entry: FileEntry) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   readonly ref: Ref<HTMLDivElement>;
+  readonly editorFor: (entry: FileEntry, layout: "row" | "tile") => ReactNode;
+  readonly dropTarget: string | null;
+  readonly dragHandlers: { readonly [K in DragHandlerName]: (event: DragEvent<HTMLElement>) => void };
 };
+
+type DragHandlerName = "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop";
 
 export const EntriesView = (props: EntriesViewProps) => {
   const { layout, label, entries, query, selectedPath, sort, onSort, onSelect, onOpen, onKeyDown, ref } = props;
+  const { editorFor, dropTarget, dragHandlers } = props;
   if (entries.length === 0) {
     const searching = query.trim() !== "";
     return (
@@ -51,13 +57,16 @@ export const EntriesView = (props: EntriesViewProps) => {
         tabIndex={-1}
         data-files-focus=""
         onKeyDown={onKeyDown}
+        {...dragHandlers}
         className="grid min-w-0 flex-1 place-items-center outline-none"
       >
         <StateMessage
           icon={searching ? <SearchX /> : <FolderOpen />}
           title={searching ? "No matches in this folder" : "This folder is empty"}
           body={
-            searching ? `Nothing here has “${query.trim()}” in its name.` : "Files you add to this folder show up here."
+            searching
+              ? `Nothing here has “${query.trim()}” in its name.`
+              : "Drop files here, or press ⌘N for a new file and ⇧⌘N for a new folder."
           }
         />
       </div>
@@ -70,6 +79,7 @@ export const EntriesView = (props: EntriesViewProps) => {
     tabIndex: 0,
     "data-files-focus": "",
     onKeyDown,
+    ...dragHandlers,
     ...(selected ? { "aria-activedescendant": rowId(selected.path) } : {}),
   };
   if (layout === "icons") {
@@ -79,7 +89,11 @@ export const EntriesView = (props: EntriesViewProps) => {
           <FileTile
             key={entry.path}
             id={rowId(entry.path)}
-            icon={<EntryIcon entry={entry} />}
+            path={entry.path}
+            icon={<EntryIcon entry={entry} large />}
+            editor={editorFor(entry, "tile")}
+            draggable
+            dropTarget={dropTarget === entry.path}
             {...(entry.kind === "file" && viewerFor(entry.mime) === "image"
               ? { thumbnail: <Thumbnail entry={entry} /> }
               : {})}
@@ -99,7 +113,11 @@ export const EntriesView = (props: EntriesViewProps) => {
         <FileRow
           key={entry.path}
           id={rowId(entry.path)}
+          path={entry.path}
           icon={<EntryIcon entry={entry} />}
+          editor={editorFor(entry, "row")}
+          draggable
+          dropTarget={dropTarget === entry.path}
           name={entry.name}
           kind={kindLabel(entry)}
           size={formatSize(entry)}
