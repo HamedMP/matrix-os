@@ -85,6 +85,15 @@ export const goToPlace = (router: Router, place: Place) => {
 
 export const placeAt = (index: number) => currentPlaces()[index];
 
+export const cyclePlace = (router: Router, step: 1 | -1) => {
+  const open = currentPlaces();
+  if (open.length === 0) return;
+  const active = activePlace(router);
+  const index = active ? open.findIndex((place) => placeKey(place) === placeKey(active)) : -1;
+  const next = open.at((index + step + open.length) % open.length);
+  if (next) void goToPlace(router, next);
+};
+
 export const activePlace = (router: Router): Place | undefined => {
   const place = placeOfMatch(router.state.matches.at(-1));
   if (!place) return undefined;

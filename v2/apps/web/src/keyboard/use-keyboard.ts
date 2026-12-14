@@ -13,7 +13,7 @@ import { quitEndingTerminals } from "../terminal/quit";
 import { setThemePreference } from "../theme";
 import { useTerminals, useWorld } from "../world";
 import { binding, isTyping, modifierOf } from "./keymap";
-import { activePlace, closeActivePlace, goToPlace, placeAt } from "./navigation";
+import { activePlace, closeActivePlace, cyclePlace, goToPlace, placeAt } from "./navigation";
 import { endQuickSelect, quickSelectTarget, quickTargetFor, startQuickSelect } from "./quick-select";
 import { setShortcutsOpen } from "./shortcuts-sheet";
 
@@ -127,6 +127,11 @@ export const useKeyboard = () => {
       if (quickTarget && ((modifier === "⌥" && !typing) || modifier === "⌘⇧")) {
         event.preventDefault();
         if (!event.repeat) startQuickSelect(quickTarget);
+        return;
+      }
+      if (event.code === "Tab" && event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        cyclePlace(router, event.shiftKey ? -1 : 1);
         return;
       }
       if (modifier === "⌘⌥" && (event.code === "ArrowLeft" || event.code === "ArrowRight")) {

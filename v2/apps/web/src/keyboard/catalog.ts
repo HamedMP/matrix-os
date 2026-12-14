@@ -54,6 +54,8 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     shortcuts: [
       { id: "overview", label: "Current overview", keys: ["⌘", "0"] },
       { id: "close-place", label: "Close place tab", keys: ["⌘", "W"] },
+      { id: "next-place", label: "Next place tab", keys: ["⌃", "Tab"] },
+      { id: "previous-place", label: "Previous place tab", keys: ["⌃", "⇧", "Tab"] },
       { id: "back", label: "Back", keys: ["⌘", "⌥", "←"] },
       { id: "forward", label: "Forward", keys: ["⌘", "⌥", "→"] },
       { id: "go-to", label: "Go to or search", keys: ["⌘", "K"] },

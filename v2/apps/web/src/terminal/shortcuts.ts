@@ -1,7 +1,8 @@
 import { modifierOf } from "../keyboard/keymap";
 import { moveFocus, splitFocused, toggleZoom } from "./store";
 
-export const isPaneShortcut = (event: KeyboardEvent) => event.metaKey;
+export const isPaneShortcut = (event: KeyboardEvent) =>
+  event.metaKey || (event.ctrlKey && !event.altKey && event.code === "Tab");
 
 let activeWorkspace: string | null = null;
 
