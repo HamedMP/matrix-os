@@ -48,7 +48,17 @@ vi.mock("@desktop/renderer/src/features/studio/desktop-studio-connectors", () =>
 const answer = (index: number, value: ConnectorsAnswer) => act(() => { connectorReads[index]!.resolve(value); });
 const linear = { id: "integration:linear", name: "Linear · ENG", scope: "global" as const, kind: "integration" as const };
 const github = { id: "mcp:github", name: "GitHub", scope: "global" as const, kind: "mcp" as const };
-const sessionApi = {} as never;
+const projects = [
+  { id: "proj_home", slug: "home", name: "home", kind: "scratch" as const },
+  { id: "proj_matrix", slug: "matrix-os", name: "matrix-os", kind: "scratch" as const },
+];
+const apiFixture = {
+  baseUrl: "https://fixture.invalid",
+  forRuntime: () => apiFixture,
+  forSession: () => apiFixture,
+  get: async (path: string) => path === "/api/workspace/projects" ? { projects } : { items: [] },
+};
+const sessionApi = apiFixture as never;
 
 import { clearChatNavigationScopes } from "@matrix-os/ui";
 import { createActions, studioCommands } from "@matrix-os/ui/studio";
@@ -69,7 +79,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   useTabs.setState({ tabs: [], activeTabId: null });
   useStudioTabsView.setState({ paletteOpen: false });
-  useBoard.setState({ projects: [{ id: "proj_home", slug: "home", name: "home", kind: "scratch" }, { id: "proj_matrix", slug: "matrix-os", name: "matrix-os", kind: "scratch" }] });
+  useBoard.setState({ projects });
   useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: sessionApi });
   masterClient.ensureMaster.mockClear();
   connectorsSource.list.mockClear();

@@ -200,7 +200,7 @@ describe("signed-out Studio", () => {
     expect(screen.getByLabelText("Computers: 1 computer · Not signed in")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(onSignIn).toHaveBeenCalled();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "New terminal", exact: true })); });
     expect(local.create).toHaveBeenCalled();
     expect(screen.getByRole("tab", { name: /zsh/ })).toBeInTheDocument();
     expect(screen.getByText("terminal local:t9")).toBeInTheDocument();

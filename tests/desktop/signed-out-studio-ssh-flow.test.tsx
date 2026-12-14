@@ -634,13 +634,13 @@ it("uses the verified local folder for the V1 terminal label without inventing a
   expandUnsorted("linux-fixture");
   expect(scopes().queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
   expect(terminalTab("tools")).toHaveAttribute("title", "t7");
-  const remoteShell = terminalTab("Open terminal linux-fixture/t7");
+  const remoteShell = terminalTab("bash");
   expect(remoteShell).toHaveAttribute("title", "linux-fixture/t7");
   expect(remoteShell).not.toHaveTextContent(/Unnamed terminal|linux-fixture\/t7/);
   expect(remoteShell.querySelector('[data-status="working"]')).not.toBeNull();
   fireEvent.click(remoteShell);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
-  expect(screen.getByRole("button", { name: "Find in linux-fixture/t7" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Find in bash" })).toBeVisible();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
 });
 

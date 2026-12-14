@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Outcome (Figma L10.1 `3186:141825`, Electron Studio): the Studio sidebar lists this computer's chats, and
+// Outcome (Figma L10.1 `3186:141825`, Electron Studio): Library Sessions lists this computer's chats, and
 // right-clicking one shows Rename · Pin · Move to project › · Fork · Share… | Archive · Delete, each running the
 // Electron chat action through the canonical chat client.
 // Faults detected: no chat rows (nothing to right-click), entries out of Figma order, Archive drawn red, a pinned chat
@@ -12,6 +12,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { librarySessions } from "./library-sessions-fixture";
 import type { CanonicalChatNavigationResponse } from "@matrix-os/contracts";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
@@ -71,6 +72,11 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 
+function fixtureApi() {
+  const api = { baseUrl: "https://fixture.invalid", forRuntime: () => api, forSession: () => api };
+  return api as never;
+}
+
 const initialConnection = useConnection.getState();
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("HTTP disabled in synthetic fixture"); }));
@@ -81,7 +87,7 @@ beforeEach(() => {
   useTabs.setState({ tabs: [], activeTabId: null });
   useStudioTabsView.setState({ paletteOpen: false });
   useBoard.setState({ projects: [{ id: "proj_home", slug: "home", name: "home", kind: "scratch" }, { id: "proj_matrix", slug: "matrix-os", name: "matrix-os", kind: "scratch" }] });
-  useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: {} as never });
+  useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: fixtureApi() });
   for (const fn of Object.values(client)) fn.mockClear();
   client.navigation.mockImplementation(defaultNavigation);
   replacementClient = null;
@@ -91,19 +97,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); clearChatNavigationScopes(); useConnection.setState(initialConnection); });
 
 async function openRowMenu(title: string) {
-  const row = await screen.findByRole("treeitem",{ name: new RegExp(title) });
+  const row = await librarySessions().findByRole("button", { name: new RegExp(title) });
   fireEvent.keyDown(row, { key: "F10", shiftKey: true });
   return screen.findByRole("menu");
 }
-const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((entry) => entry.querySelector(".st-menu-item-label")?.textContent);
+const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((entry) => entry.querySelector(".st-lib-menu-item-label, .st-menu-item-label")?.textContent);
 const entry = (menu: HTMLElement, name: string) => within(menu).getByRole("menuitem", { name: new RegExp(`^${name}`) });
 /** The key hint each entry shows, by label (only entries that show one). */
 const hints = (menu: HTMLElement) => Object.fromEntries(within(menu).getAllByRole("menuitem").flatMap((item) => {
-  const hint = item.querySelector(".st-menu-item-shortcut")?.textContent;
-  return hint ? [[item.querySelector(".st-menu-item-label")?.textContent, hint]] : [];
+  const hint = item.querySelector("kbd, .st-menu-item-shortcut")?.textContent;
+  return hint ? [[item.querySelector(".st-lib-menu-item-label, .st-menu-item-label")?.textContent, hint]] : [];
 }));
 /** The active tab is the Chat tab showing this chat. */
-const chatTab = (chatId: string) => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId && tab.kind === "work" && tab.workRoute === "chat" && tab.chatId === chatId);
+const chatTab = (chatId: string) => useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId && (tab.kind === "chat" || tab.kind === "work" && tab.workRoute === "chat") && tab.chatId === chatId);
 
 describe("Electron Studio chat row menu (L10.1)", () => {
   it("the first menu after a StrictMode mount still runs its chat action", async () => {
@@ -129,7 +135,8 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     const replacement = render(<MenuHost api={{}} />);
     await within(replacement.container).findByRole("treeitem", { name: /Plan my week/ });
     older.unmount();
-    fireEvent.click(entry(await openRowMenu("Plan my week"), "Pin"));
+    fireEvent.keyDown(screen.getByRole("treeitem", { name: /Plan my week/ }), { key: "F10", shiftKey: true });
+    fireEvent.click(entry(await screen.findByRole("menu"), "Pin"));
     await waitFor(() => expect(nextPin).toHaveBeenCalledWith("chat_week", { pinned: true }));
     expect(client.updateUserState).not.toHaveBeenCalled();
   });
@@ -139,21 +146,21 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     client.navigation.mockResolvedValue({ version: 1, truncated: false, items: [item("chat_global", "Global master"), item("chat_week", "Plan my week")] } as unknown as CanonicalChatNavigationResponse);
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     await waitFor(() => expect(useTabs.getState().tabs[0]?.chatId).toBe("chat_global"));
-    await screen.findByRole("treeitem", { name: /Plan my week/ });
-    expect(screen.queryByRole("treeitem", { name: /Global master/ })).toBeNull();
+    await librarySessions().findByRole("button", { name: /Plan my week/ });
+    expect(librarySessions().queryByRole("button", { name: /Global master/ })).toBeNull();
     // A stale or forged context for the master chat finds no entry to run.
     const ctx = { rowKind: "chat" as const, id: "chat_global", ref: { kind: "chat" as const, computerId: "computer:primary", chatId: "chat_global" } };
     expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
     act(() => sidebarRowMenus.get("chat.delete")?.run?.(ctx));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     // An ordinary row still opens its own chat.
-    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /Plan my week/ }));
     expect(chatTab("chat_week")).toBeDefined();
   });
 
   it("a chat row of another computer gets no chat entries from this computer", async () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    await librarySessions().findByRole("button", { name: /Plan my week/ });
     const ctx = { rowKind: "chat" as const, id: "chat_week", ref: { kind: "chat" as const, computerId: "computer:build-server", chatId: "chat_week" } };
     expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
   });
@@ -216,7 +223,7 @@ describe("Electron Studio chat row menu (L10.1)", () => {
 
   it("Backspace does nothing while the menu is closed, or for a running chat", async () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.keyDown(await screen.findByRole("treeitem", { name: /Plan my week/ }), { key: "Backspace" });
+    fireEvent.keyDown(await librarySessions().findByRole("button", { name: /Plan my week/ }), { key: "Backspace" });
     fireEvent.keyDown(await openRowMenu("Long build"), { key: "Backspace" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(client.delete).not.toHaveBeenCalled();
@@ -224,7 +231,7 @@ describe("Electron Studio chat row menu (L10.1)", () => {
 
   it("a chat row opens its chat", async () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("treeitem",{ name: /Plan my week/ }));
+    fireEvent.click(await librarySessions().findByRole("button",{ name: /Plan my week/ }));
     expect(chatTab("chat_week")).toBeDefined();
   });
 
@@ -266,10 +273,10 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(client.delete).not.toHaveBeenCalled();
     // The modal dialog hides the sidebar from the accessibility tree; the row is still there.
-    expect(screen.getByRole("treeitem", { name: /Plan my week/, hidden: true })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Sessions", exact: true, hidden: true })).getByRole("button", { name: /Plan my week/, hidden: true })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat" }));
     await waitFor(() => expect(client.delete).toHaveBeenCalledWith("chat_week", expect.any(String)));
-    await waitFor(() => expect(screen.queryByRole("treeitem", { name: /Plan my week/ })).toBeNull());
+    await waitFor(() => expect(librarySessions().queryByRole("button", { name: /Plan my week/ })).toBeNull());
   });
 
   it("a pending A confirmation cannot delete the same chat id through client B", async () => {
@@ -277,7 +284,7 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
     const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
     replacementClient = { ...client, delete: bDelete };
-    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
+    act(() => useConnection.setState({ api: fixtureApi(), runtimeSlot: "build-server", authGeneration: 2 }));
     // Exercise a retained confirmation if the host failed to invalidate it.
     const stale = screen.queryByRole("alertdialog");
     if (stale) fireEvent.click(within(stale).getByRole("button", { name: "Delete chat" }));
@@ -298,9 +305,9 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     a.unmount();
     const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
     replacementClient = { ...client, delete: bDelete };
-    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
+    act(() => useConnection.setState({ api: fixtureApi(), runtimeSlot: "build-server", authGeneration: 2 }));
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("treeitem", { name: /Plan my week/ }));
+    fireEvent.click(await librarySessions().findByRole("button", { name: /Plan my week/ }));
     const bTabId = useTabs.getState().activeTabId;
     fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
     const bDialog = await screen.findByRole("alertdialog");
@@ -321,8 +328,8 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     expect(client.delete).toHaveBeenCalledTimes(1);
     const bDelete = vi.fn(async (id: string) => ({ chatId: id, deletedAt: "2026-12-01T01:00:00Z" }));
     replacementClient = { ...client, delete: bDelete };
-    act(() => useConnection.setState({ api: {} as never, runtimeSlot: "build-server", authGeneration: 2 }));
-    fireEvent.click(await screen.findByRole("treeitem", { name: /Plan my week/ }));
+    act(() => useConnection.setState({ api: fixtureApi(), runtimeSlot: "build-server", authGeneration: 2 }));
+    fireEvent.click(await librarySessions().findByRole("button", { name: /Plan my week/ }));
     const bTabId = useTabs.getState().activeTabId;
     fireEvent.click(entry(await openRowMenu("Plan my week"), "Delete"));
     const bDialog = await screen.findByRole("alertdialog");
@@ -340,7 +347,7 @@ describe("Electron Studio chat row menu (L10.1)", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(entry(await openRowMenu("Plan my week"), "Archive"));
     await waitFor(() => expect(client.updateLifecycle).toHaveBeenCalledWith("chat_week", { baseRevision: 3, lifecycle: "archived" }));
-    await waitFor(() => expect(screen.queryByRole("treeitem",{ name: /Plan my week/ })).toBeNull());
+    await waitFor(() => expect(librarySessions().queryByRole("button",{ name: /Plan my week/ })).toBeNull());
   });
 
   it("Fork forks the chat and opens the fork", async () => {
