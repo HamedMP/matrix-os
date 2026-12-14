@@ -136,6 +136,25 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
     ON app_store_notifications (received_at)
   `.execute(db);
 
+  // Rate limits live here, not in memory: one counter per owner, route and hour.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_request_windows (
+      clerk_user_id TEXT NOT NULL CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      route TEXT NOT NULL CHECK (route IN ('intents', 'transactions', 'restore')),
+      window_start TIMESTAMPTZ NOT NULL,
+      request_count INTEGER NOT NULL CHECK (request_count > 0),
+      PRIMARY KEY (clerk_user_id, route, window_start)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_request_windows_start
+    ON app_store_request_windows (window_start)
+  `.execute(db);
+
+  // State is ordered by the period it covers (expires_at, then this purchase
+  // date), never by Apple's signing time: Apple signs old transactions again.
+  await sql`ALTER TABLE app_store_subscriptions ADD COLUMN IF NOT EXISTS purchased_at TIMESTAMPTZ`.execute(db);
+
   // The entitlement names the App Store subscription it comes from.
   await sql`ALTER TABLE billing_entitlements ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);
   await sql`

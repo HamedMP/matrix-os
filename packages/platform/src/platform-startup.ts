@@ -153,6 +153,7 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
+import { createAppStoreRuntime } from './app-store/runtime.js';
 import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
@@ -330,6 +331,7 @@ type CreatePlatformApp = (deps: {
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
+  appStore?: import('./app-store/routes.js').AppStoreBillingOptions;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -1399,6 +1401,8 @@ async function startPlatformServerWithCleanup(
     log: logPlatformRouteError,
   });
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
+  const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled });
+  registerCustomMcpStartupCleanup(appStore.shutdown);
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1442,6 +1446,7 @@ async function startPlatformServerWithCleanup(
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
+    appStore: appStore.billing,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({
