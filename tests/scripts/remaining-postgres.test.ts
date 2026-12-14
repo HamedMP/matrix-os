@@ -208,6 +208,28 @@ describe("remaining real PostgreSQL qualification", () => {
     expect(batches.map((batch: { files: string[] }) => batch.files)).toEqual([[tools], [uncertainty]]);
   });
 
+  it("isolates fake harness preflight while still qualifying every other file in its batch", () => {
+    const preflight = "tests/gateway/qa-fake-harness-preflight.test.ts";
+    const files = [preflight, "tests/guardian/cases.test.ts", "tests/platform/sites-recovery-postgres.test.ts"];
+    const database = "process.env.MATRIX_TEST_POSTGRES_URL;";
+    const { root } = fixture({ [remaining]: "", ...Object.fromEntries(files.map(file => [file, database])) });
+    const output = join(root, "output");
+    const writeReport = executor(root);
+    const execute = vi.fn((command: string, args: string[], options: { timeout: number }) => {
+      const selected = args.filter(arg => arg.endsWith(".test.ts"));
+      // The hosted preflight finished, but its shared child ran out of time before writing the report.
+      if (selected.includes(preflight) && selected.length > 1) {
+        return { status: null, error: Object.assign(new Error("child timeout"), { code: "ETIMEDOUT" }) };
+      }
+      expect(options.timeout).toBeLessThanOrEqual(90_000);
+      return writeReport(command, args);
+    });
+    expect(runRemainingPostgres(root, env, execute, output, files)).toBe(0);
+    const report = JSON.parse(readFileSync(join(output, "inventory.json"), "utf8"));
+    expect(report).toMatchObject({ qualified: true, verifiedPassedAssertions: files.length });
+    expect(report.batches.map((batch: { files: string[] }) => batch.files)).toEqual([[preflight], files.slice(1)]);
+  });
+
   it("separates neighbouring expensive suites without dropping or duplicating assertions", () => {
     const files = Array.from({ length: 8 }, (_, index) => `tests/gateway/batch-${index}.test.ts`);
     const { root } = fixture({ [remaining]: "", ...Object.fromEntries(files.map(file => [file, "process.env.MATRIX_TEST_POSTGRES_URL;"])) });

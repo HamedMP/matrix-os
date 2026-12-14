@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { collaborationPostgresFiles, runCollaborationPostgres } from "../../scripts/ci/collaboration-postgres.mjs";
+import { REMAINING_POSTGRES_FILES } from "../../scripts/ci/remaining-postgres.mjs";
 
 const roots: string[] = [];
 const anchors = ["tests/gateway/owner-database-chat-foundation-postgres.test.ts",
@@ -164,12 +165,12 @@ describe("required collaboration PostgreSQL workflow", () => {
   it("retains required jobs, exact-source checkout and all commands within measured bounded qualification windows", () => {
     const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8")); const job = workflow.jobs["funded-postgres"];
     expect(job.needs).toBe("changes");
-    // Run44769544317 reached the final bounded runner at23m17, then the25m
-    // job deadline killed passing assertions. Preserve its full240s aggregate
-    // allowance plus120s for reports/cleanup; no suite deadline is relaxed.
-    const observedPreQualificationSeconds = 23 * 60 + 17;
-    expect(job["timeout-minutes"] * 60).toBeGreaterThanOrEqual(observedPreQualificationSeconds + 240 + 120);
-    expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
+    // Run 49341156471 reached the bounded Remaining runner at 15m26s and
+    // stopped at the job deadline before it could finish and upload its inventory.
+    const observedPreQualificationSeconds = 15 * 60 + 26;
+    const remainingBudgetSeconds = Math.ceil(REMAINING_POSTGRES_FILES.length / 4) * 60;
+    expect(job["timeout-minutes"] * 60).toBeGreaterThanOrEqual(observedPreQualificationSeconds + remainingBudgetSeconds + 120);
+    expect(job["timeout-minutes"]).toBeLessThanOrEqual(45);
     expect(job.if).not.toMatch(/dedicated|ci-backend/);
     expect(job.steps[0].with.ref).toBe("${{ needs.changes.outputs.source_sha }}");
     const fundedTestSteps = job.steps.filter((step: { run?: string }) => step.run?.includes("pnpm exec vitest run"));
