@@ -191,7 +191,7 @@ type ResourceProps = {
 export const ResourceRow = ({ icon, label, detail, trailing, link }: ResourceProps) => (
   <Link
     {...link}
-    className="group/row flex min-h-11 items-center gap-2.5 rounded-sm px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+    className="group/row flex min-h-11 items-center gap-2.5 rounded-sm px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
   >
     {icon}
     <span className="flex min-w-0 flex-1 flex-col">

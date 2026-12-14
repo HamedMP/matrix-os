@@ -65,4 +65,4 @@ const thisDeviceName = () => (navigator.userAgent.includes("Mac") ? "Mac" : "Thi
 
 /** A short computer name for tags where sessions from several computers mix. */
 export const computerShortName = (computer: Computer) =>
-  computer.isThisComputer ? thisDeviceName() : computer.name.split(/[\s.]/)[0] || computer.name;
+  computer.isThisComputer ? thisDeviceName() : (computer.name.split(/[\s._-]/)[0] || computer.name).slice(0, 10);

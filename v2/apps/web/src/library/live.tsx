@@ -203,8 +203,16 @@ export const useOpenItems = (): readonly LiveItem[] => {
   return [...terminals, ...open];
 };
 
+/** Sessions name their harness by id or by display name ("Claude Code"); icons need the id. */
+const harnessOf = (name: string | null): Harness | undefined => {
+  if (!name) return undefined;
+  if (isHarness(name)) return name;
+  if (name === "claude") return "claude-code";
+  return (Object.keys(harnessNames) as Harness[]).find((id) => harnessNames[id] === name);
+};
+
 const sessionItem = (session: Session, spaceIds: readonly string[]): LiveItem => {
-  const harness = session.harness && isHarness(session.harness) ? session.harness : undefined;
+  const harness = harnessOf(session.harness);
   return {
     id: `session:${session.id}`,
     kind: session.kind === "chat" ? "chat" : session.kind === "agent" ? "agent" : "terminal",
