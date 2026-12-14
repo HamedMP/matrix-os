@@ -22,6 +22,7 @@ export type NewTerminal = {
 };
 
 export type AttachHandlers = {
+  readonly onResize?: (cols: number, rows: number) => void;
   readonly onAttached: () => void;
   readonly onData: (bytes: Uint8Array, done: () => void) => void;
   readonly onEnd: (end: TerminalEnd) => void;

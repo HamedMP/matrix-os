@@ -125,7 +125,10 @@ export class XtermHost {
     this.cleanups.push(() => {
       for (const disposable of disposables) disposable.dispose();
     });
-    const onFocus = () => this.connection?.focus(true);
+    const onFocus = () => {
+      this.fit.reclaim();
+      this.connection?.focus(true);
+    };
     const onBlur = () => this.connection?.focus(false);
     element.addEventListener("focusin", onFocus);
     element.addEventListener("focusout", onBlur);
@@ -133,7 +136,13 @@ export class XtermHost {
       element.removeEventListener("focusin", onFocus);
       element.removeEventListener("focusout", onBlur);
     });
-    this.cleanups.push(terminals.subscribe(() => this.onLinkChange()));
+    this.cleanups.push(
+      terminals.subscribe(() => {
+        const size = terminals.facts().find((item) => item.sessionId === this.sessionId)?.size;
+        if (size) this.fit.follow(size.cols, size.rows);
+        this.onLinkChange();
+      }),
+    );
   }
 
   async start(cwd: string | null, begin: (input: NewTerminal) => Promise<SessionId>) {
@@ -191,6 +200,7 @@ export class XtermHost {
         display: this.facts(),
       },
       {
+        onResize: (cols, rows) => this.fit.follow(cols, rows),
         onAttached: () => {
           this.fit.attached(connection);
           this.events.onState({ kind: "live" });

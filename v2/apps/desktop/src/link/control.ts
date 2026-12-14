@@ -39,6 +39,7 @@ export const serveControl = (port: MessagePortMain, link: CoreLink, onDone: () =
   const finish = () => {
     if (!open) return;
     open = false;
+    stop();
     port.close();
     onDone();
   };
@@ -63,6 +64,7 @@ export const serveControl = (port: MessagePortMain, link: CoreLink, onDone: () =
   port.on("close", finish);
   port.start();
   const facts = () => post({ kind: "facts", facts: { terminals: [...link.facts] } });
+  const stop = link.followFacts(facts);
   post({ kind: "status", status: link.status });
   facts();
   return { status: () => post({ kind: "status", status: link.status }), facts, close: finish };

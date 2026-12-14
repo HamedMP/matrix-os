@@ -158,6 +158,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
           const message = AttachMessage.safeParse(event.data);
           if (!message.success || closed) return;
           const value = message.data;
+          if (value.kind === "resize") return handlers.onResize?.(value.cols, value.rows);
           if (value.kind === "attached") return handlers.onAttached();
           if (value.kind === "data") {
             const bytes = value.data.byteLength;

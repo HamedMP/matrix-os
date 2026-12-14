@@ -53,6 +53,7 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
   };
 
   const sink = {
+    resize: (cols: number, rows: number) => post({ kind: "resize", cols, rows }),
     data: (payload: Buffer) => {
       outstanding += payload.byteLength;
       post({ kind: "data", data: new Uint8Array(payload) });

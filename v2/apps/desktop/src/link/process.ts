@@ -35,9 +35,6 @@ const link = new CoreLink(
     for (const control of controls) control.status();
   },
   () => void supervisor?.boot(false),
-  () => {
-    for (const control of controls) control.facts();
-  },
 );
 
 const remotes = createRemoteLinks();

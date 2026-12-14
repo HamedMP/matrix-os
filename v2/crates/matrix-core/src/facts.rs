@@ -91,7 +91,7 @@ pub fn fact(terminal: &Value) -> Option<Value> {
         .as_str()
         .map(|n| clip(n, 120))
         .filter(|n| !n.trim().is_empty());
-    Some(json!({
+    let mut result = json!({
         "sessionId": session,
         "title": title(terminal["title"].as_str().unwrap_or_default()),
         "name": name,
@@ -99,7 +99,14 @@ pub fn fact(terminal: &Value) -> Option<Value> {
         "cwd": cwd(&foreground["cwd"]).or_else(|| cwd(&terminal["cwd"])),
         "agent": agent,
         "turn": terminal["turn"].as_u64().unwrap_or(0).min(1 << 53),
-    }))
+    });
+    if let (Some(cols), Some(rows)) = (terminal["cols"].as_u64(), terminal["rows"].as_u64())
+        && (1..=1000).contains(&cols)
+        && (1..=500).contains(&rows)
+    {
+        result["size"] = json!({"cols":cols,"rows":rows});
+    }
+    Some(result)
 }
 
 pub fn list(reply: &Value) -> Value {

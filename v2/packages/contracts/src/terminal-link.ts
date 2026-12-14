@@ -87,6 +87,7 @@ export type AttachFailure = z.infer<typeof AttachFailure>;
 
 export const AttachMessage = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("attached") }),
+  z.strictObject({ kind: z.literal("resize"), cols: Cols, rows: Rows }),
   z.strictObject({ kind: z.literal("data"), data: z.instanceof(Uint8Array) }),
   z.strictObject({ kind: z.literal("end"), end: TerminalEnd }),
   z.strictObject({ kind: z.literal("failed"), reason: AttachFailure }),
