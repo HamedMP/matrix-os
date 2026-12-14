@@ -73,7 +73,7 @@ beforeEach(() => {
   // Focus moves happen at once, so a key that also moved the sidebar's focus would close the menu here too.
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   localStorage.clear();
-  useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
+  useWebStudioShell.setState({ lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
   fork.mockClear();
   masterList.mockResolvedValue([]);
@@ -112,18 +112,33 @@ function chatState() {
   return state as unknown as ChatState & typeof state;
 }
 
-/** Opens the row menu of a sidebar chat row the way a keyboard user does (⇧F10 = right-click). */
+function renderStudioChat(chat: ChatState) {
+  const view = render(<WebViewHost chat={chat} />);
+  fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+  return view;
+}
+
+function sessionsPage() {
+  if (!screen.queryByRole("region", { name: "Sessions", exact: true })) {
+    fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+  }
+  return within(screen.getByRole("region", { name: "Sessions", exact: true }));
+}
+
+const sessionRow = (title: string) => sessionsPage().getByRole("button", { name: new RegExp(title) });
+
+/** Opens a chat row menu the way a keyboard user does (⇧F10 = right-click). */
 async function openRowMenu(title: string) {
-  const row = screen.getByRole("treeitem", { name: new RegExp(title) });
+  const row = screen.queryByRole("treeitem", { name: new RegExp(title) }) ?? sessionRow(title);
   fireEvent.keyDown(row, { key: "F10", shiftKey: true });
   return screen.findByRole("menu");
 }
-const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.querySelector(".st-menu-item-label")?.textContent);
+const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.querySelector(".st-lib-menu-item-label")?.textContent);
 const item = (menu: HTMLElement, name: string) => within(menu).getByRole("menuitem", { name: new RegExp(`^${name}`) });
 /** The key hint each entry shows, by label (only entries that show one). */
 const hints = (menu: HTMLElement) => Object.fromEntries(within(menu).getAllByRole("menuitem").flatMap((entry) => {
-  const hint = entry.querySelector(".st-menu-item-shortcut")?.textContent;
-  return hint ? [[entry.querySelector(".st-menu-item-label")?.textContent, hint]] : [];
+  const hint = entry.querySelector("kbd")?.textContent;
+  return hint ? [[entry.querySelector(".st-lib-menu-item-label")?.textContent, hint]] : [];
 }));
 
 describe("Web Studio chat row menu (L10.1)", () => {
@@ -165,10 +180,10 @@ describe("Web Studio chat row menu (L10.1)", () => {
     masterList.mockResolvedValue([{ scope: "global", record: { chat: { id: "chat_global" } } }]);
     const chat = Object.assign(chatState(), { navigationFresh: true });
     chat.conversations.push({ id: "chat_global", preview: "Global master", messageCount: 0, createdAt: ago(60), updatedAt: ago(1), canonicalRecord: record("chat_global", "Global master") });
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     await waitFor(() => expect(chat.switchConversation).toHaveBeenCalledWith("chat_global"));
     expect(await screen.findByRole("tab", { name: /Matrix · global/ })).toBeInTheDocument();
-    expect(screen.queryByRole("treeitem", { name: /Global master/ })).toBeNull();
+    expect(sessionsPage().queryByRole("button", { name: /Global master/ })).toBeNull();
     // A stale or forged context for the master chat finds no entry to run.
     const ctx = { rowKind: "chat" as const, id: "chat_global", ref: { kind: "chat" as const, computerId: "computer:primary", chatId: "chat_global" } };
     const entries = buildRowMenu(ctx, sidebarRowMenus.list(), () => true).flatMap((section) => section.items);
@@ -176,19 +191,19 @@ describe("Web Studio chat row menu (L10.1)", () => {
     act(() => sidebarRowMenus.get("chat.delete")?.run?.(ctx));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     // An ordinary row still opens its own chat.
-    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    fireEvent.click(sessionRow("Plan my week"));
     expect(chat.switchConversation).toHaveBeenLastCalledWith("chat_week");
   });
 
   it("a chat row of another computer gets no chat entries from this computer", async () => {
-    render(<WebViewHost chat={chatState()} />);
-    await screen.findByRole("treeitem", { name: /Plan my week/ });
+    renderStudioChat(chatState());
+    await sessionsPage().findByRole("button", { name: /Plan my week/ });
     const ctx = { rowKind: "chat" as const, id: "chat_week", ref: { kind: "chat" as const, computerId: "computer:build-server", chatId: "chat_week" } };
     expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
   });
 
   it("shows the Figma entries in order, with only Delete red and no read toggle", async () => {
-    render(<WebViewHost chat={chatState()} />);
+    renderStudioChat(chatState());
     const menu = await openRowMenu("Plan my week");
     expect(labels(menu)).toEqual(["Rename", "Pin", "Move to project", "Fork", "Share…", "Archive", "Delete"]);
     expect(item(menu, "Archive")).not.toHaveAttribute("data-destructive");
@@ -196,7 +211,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
   });
 
   it("Rename and Delete show their keys through the shared formatter, per platform", async () => {
-    render(<WebViewHost chat={chatState()} />);
+    renderStudioChat(chatState());
     let menu = await openRowMenu("Plan my week");
     expect(hints(menu)).toEqual({ Rename: "Enter", Delete: "Backspace" });
     fireEvent.keyDown(menu, { key: "Escape" });
@@ -216,7 +231,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
     const listen = (event: KeyboardEvent) => { pageKeys.push(event.key); };
     document.addEventListener("keydown", listen);
     try {
-      render(<WebViewHost chat={chat} />);
+      renderStudioChat(chat);
       const menu = await openRowMenu("Plan my week");
       fireEvent.keyDown(within(menu).getAllByRole("menuitem")[0]!, { key: "Backspace" });
       const dialog = await screen.findByRole("alertdialog");
@@ -231,7 +246,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Delete opens the confirmation off macOS; Enter on the focused Rename runs Rename", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     fireEvent.keyDown(await openRowMenu("Plan my week"), { key: "Delete" });
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -246,8 +261,8 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Backspace does nothing while the menu is closed, or for a running chat", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
-    fireEvent.keyDown(screen.getByRole("treeitem", { name: /Plan my week/ }), { key: "Backspace" });
+    renderStudioChat(chat);
+    fireEvent.keyDown(sessionRow("Plan my week"), { key: "Backspace" });
     fireEvent.keyDown(await openRowMenu("Long build"), { key: "Backspace" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(chat.deleteConversation).not.toHaveBeenCalled();
@@ -255,7 +270,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("a pinned ordinary chat offers Unpin, which unpins it on the server", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     const menu = await openRowMenu("Pinned notes");
     expect(labels(menu)).toContain("Unpin");
     expect(labels(menu)).not.toContain("Pin");
@@ -265,7 +280,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Move to project lists the owner's projects with the current one disabled, and moves the chat", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     const menu = await openRowMenu("Plan my week");
     const trigger = item(menu, "Move to project");
     trigger.focus();
@@ -280,7 +295,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("a running chat greys Move, Archive and Delete, which do nothing", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     const menu = await openRowMenu("Long build");
     for (const name of ["Move to project", "Archive", "Delete"]) expect(item(menu, name)).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(item(menu, "Archive"));
@@ -289,7 +304,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Delete asks first and deletes only on confirm", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Delete"));
     const dialog = await screen.findByRole("alertdialog");
     expect(chat.deleteConversation).not.toHaveBeenCalled();
@@ -301,7 +316,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
   it("a pending A confirmation cannot delete the same chat id through client B", async () => {
     const chatA = Object.assign(chatState(), { authorityKey: "scope-a", gatewayUrl: "https://scope-a.invalid" });
     const chatB = Object.assign(chatState(), { authorityKey: "scope-b", gatewayUrl: "https://scope-b.invalid" });
-    const mounted = render(<WebViewHost chat={chatA} />);
+    const mounted = renderStudioChat(chatA);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Delete"));
     mounted.rerender(<WebViewHost chat={chatB} />);
     const stale = screen.queryByRole("alertdialog");
@@ -317,8 +332,8 @@ describe("Web Studio chat row menu (L10.1)", () => {
     const responseA = new Promise<boolean>((resolve) => { finishA = resolve; });
     const chatA = Object.assign(chatState(), { authorityKey: "scope-a", gatewayUrl: "https://scope-a.invalid" });
     chatA.deleteConversation.mockImplementationOnce(() => responseA);
-    const mounted = render(<WebViewHost chat={chatA} />);
-    fireEvent.click(screen.getByRole("treeitem", { name: /Plan my week/ }));
+    const mounted = renderStudioChat(chatA);
+    fireEvent.click(sessionRow("Plan my week"));
     fireEvent.click(item(await openRowMenu("Plan my week"), "Delete"));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete chat" }));
     expect(chatA.deleteConversation).toHaveBeenCalledTimes(1);
@@ -341,14 +356,14 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Archive archives the chat", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Archive"));
     await waitFor(() => expect(chat.archiveConversation).toHaveBeenCalledWith("chat_week"));
   });
 
   it("Fork forks the whole chat and opens the fork", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Fork"));
     await waitFor(() => expect(chat.switchConversation).toHaveBeenCalledWith("chat_forked"));
     expect(fork).toHaveBeenCalledWith("chat_week", expect.objectContaining({ clientRequestId: expect.any(String) }));
@@ -356,7 +371,7 @@ describe("Web Studio chat row menu (L10.1)", () => {
 
   it("Rename and Share open the chat and hand the action to its header", async () => {
     const chat = chatState();
-    render(<WebViewHost chat={chat} />);
+    renderStudioChat(chat);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Rename"));
     expect(chat.switchConversation).toHaveBeenCalledWith("chat_week");
     expect(useWindowManager.getState().windows.some((win) => win.path === "__chat__")).toBe(true);
