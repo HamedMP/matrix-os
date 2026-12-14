@@ -168,8 +168,13 @@ export function createDesktopLinkConsent(options: DesktopLinkConsentOptions) {
     const deadline = now() + timeoutMs;
     const signal = AbortSignal.any([stopped, AbortSignal.timeout(timeoutMs), ...(ended ? [ended] : [])]);
     const shown = approvalQueue.tail.then(async () => {
-      // Never under the owner's next click: always a pause after the last dialog closed.
-      await pause(approvalQueue.lastClosed + dialogGapMs - now(), signal);
+      // Timers can wake early. Keep the next dialog out from under the owner's second click.
+      const earliest = approvalQueue.lastClosed + dialogGapMs;
+      while (!signal.aborted) {
+        const remaining = earliest - now();
+        if (remaining <= 0) break;
+        await pause(Math.min(remaining, timeoutMs), signal);
+      }
       // Refusals may have started a quiet spell while this one waited; and a dialog
       // with almost no time left is never flashed up.
       if (signal.aborted || now() < quietUntil || deadline - now() < Math.min(SEEN_MS, timeoutMs / 2)) return false;
