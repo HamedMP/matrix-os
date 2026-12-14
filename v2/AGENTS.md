@@ -5,6 +5,9 @@ them from one desktop, web and phone app. This folder is the 2.0 rebuild. It is 
 workspace. Everything outside `v2/` is the 1.x product: do not read it for conventions, do not
 import from it, and do not copy code from it without a review note in the PR.
 
+**Start here:** read `docs/status.md` (what is built, what is in progress, what is next) and
+`docs/decisions/0003-engine-chat-and-positioning.md` before changing terminals, chat or computers.
+
 ## How we build
 
 Outside-in, one screen at a time:
