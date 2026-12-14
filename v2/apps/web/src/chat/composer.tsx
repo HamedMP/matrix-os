@@ -5,10 +5,11 @@ import { harnessNames } from "@mos/ui/components/harness-icon";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ImageThumb } from "@mos/ui/components/image-thumb";
 import { ModelPicker, type PickerGroup } from "@mos/ui/components/model-picker";
-import { AtSign, Folder, Paperclip, ShieldCheck } from "lucide-react";
+import { AtSign, Paperclip, ShieldCheck } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { pickFiles } from "../files/pick-files";
+import { CheckoutPicker } from "./checkout-picker";
 import type { ChatFolder } from "./folder";
 import { choose, defaultSelection, modelName, ready, rememberSelection, useHarnesses } from "./selection";
 import { setDraft, useDraft } from "./tabs";
@@ -185,7 +186,7 @@ export const ChatInput = (props: ChatInputProps) => {
       />
       {compact ? null : (
         <div className="flex min-w-0 items-center gap-1 px-1">
-          <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />
+          <CheckoutPicker draftKey={draftKey} folder={folder} />
           <span className="flex-1" />
           <ContextChip
             icon={<ShieldCheck />}

@@ -1,4 +1,4 @@
-import { ChatSession, ComputerId, ProjectId, SessionId, SpaceId } from "@mos/contracts";
+import { ChatSession, FolderPath, ComputerId, ProjectId, SessionId, SpaceId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -13,6 +13,10 @@ const ChatTab = z.object({
   status: ChatSession.shape.status,
   updatedAt: z.iso.datetime(),
   open: z.boolean(),
+  checkout: z
+    .object({ path: FolderPath, branch: z.string().max(255).nullable() })
+    .nullable()
+    .optional(),
   renamed: z.boolean().optional(),
   unread: z.boolean().optional(),
 });
@@ -85,6 +89,7 @@ export const newChatTab = (place: {
       tab.open &&
       !tab.sessionId &&
       !tab.renamed &&
+      !tab.checkout &&
       !draftOf(tab.id) &&
       tab.computerId === place.computerId &&
       tab.projectId === place.projectId &&
@@ -140,7 +145,10 @@ const subscribeDrafts = (listener: () => void) => {
 export const useDraft = (id: string) => useSyncExternalStore(subscribeDrafts, () => draftOf(id));
 
 export const setDraftPlace = (id: string, place: Partial<Pick<ChatTab, "computerId" | "projectId" | "spaceId">>) =>
-  patch(id, (tab) => (tab.sessionId ? tab : { ...tab, ...place }));
+  patch(id, (tab) => (tab.sessionId ? tab : { ...tab, checkout: null, ...place }));
+
+export const setCheckout = (id: string, checkout: ChatTab["checkout"]) =>
+  patch(id, (tab) => (tab.sessionId ? tab : { ...tab, checkout }));
 
 export const startedChat = (id: string, sessionId: SessionId, title: string, harness: ChatTab["harness"]) =>
   patch(id, (tab) => ({ ...tab, sessionId, title: tab.renamed ? tab.title : title, harness, status: "working" }));

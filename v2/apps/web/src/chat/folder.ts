@@ -11,6 +11,7 @@ type Place = {
   readonly computerId: ComputerId;
   readonly projectId: ProjectId | null;
   readonly spaceId: SpaceId | null;
+  readonly checkout?: { path: FolderPath; branch: string | null } | null | undefined;
 };
 
 const home: ChatFolder = { path: null, label: "Home folder", title: "Runs in your home folder on this computer" };
@@ -29,6 +30,10 @@ const samePath = (planned: string, actual: string) => {
 };
 
 export const folderForPlace = (world: WorldSnapshot, place: Place): ChatFolder => {
+  if (place.checkout) {
+    const { path, branch } = place.checkout;
+    return { path, label: "Checkout · " + (branch ?? path), title: "Runs in " + path };
+  }
   const project = world.projects.find((candidate) => candidate.id === place.projectId);
   const location = project?.locations.find((candidate) => candidate.computerId === place.computerId);
   const projectPath = location ? valid(location.path) : null;
