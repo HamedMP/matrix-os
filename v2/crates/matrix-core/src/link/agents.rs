@@ -24,29 +24,37 @@ fn program(id: &str) -> Option<&str> {
 pub fn detect(foreground: &Value) -> Option<String> {
     let name = foreground["name"].as_str()?;
     let command = foreground["argv"][0].as_str().unwrap_or(name);
-    [name, command].into_iter().find_map(|raw| {
-        let name = raw.rsplit('/').next()?.to_ascii_lowercase();
-        let id = match name.as_str() {
-            "agy" | "antigravity-cli" => "antigravity",
-            "cursor-agent" => "cursor",
-            "kiro-cli" => "kiro",
-            "claude-code" => "claude",
-            "github-copilot" | "ghcs" => "copilot",
-            "amp-local" => "amp",
-            "grok-build" => "grok",
-            "devin-cli" => "devin",
-            "hermes-agent" => "hermes",
-            "kilo-code" => "kilo",
-            "kimi-code" => "kimi",
-            "letta-code" => "letta",
-            "open-code" => "opencode",
-            "muse-code" | "muse-cli" => "muse",
-            "qoderclicn" | "qoder" | "qodercn" => "qodercli",
-            "qwen-code" => "qwen",
-            id => id,
-        };
-        program(id).map(|_| id.to_owned())
-    })
+    let script = match command.rsplit('/').next()? {
+        "node" | "nodejs" | "bun" | "python" | "python3" | "deno" => foreground["argv"][1].as_str(),
+        _ => None,
+    };
+    [Some(name), Some(command), script]
+        .into_iter()
+        .flatten()
+        .find_map(|raw| {
+            let name = raw.rsplit('/').next()?.to_ascii_lowercase();
+            let id = match name.as_str() {
+                "gemini-cli" => "gemini",
+                "agy" | "antigravity-cli" => "antigravity",
+                "cursor-agent" => "cursor",
+                "kiro-cli" => "kiro",
+                "claude-code" => "claude",
+                "github-copilot" | "ghcs" => "copilot",
+                "amp-local" => "amp",
+                "grok-build" => "grok",
+                "devin-cli" => "devin",
+                "hermes-agent" => "hermes",
+                "kilo-code" => "kilo",
+                "kimi-code" => "kimi",
+                "letta-code" => "letta",
+                "open-code" => "opencode",
+                "muse-code" | "muse-cli" => "muse",
+                "qoderclicn" | "qoder" | "qodercn" => "qodercli",
+                "qwen-code" => "qwen",
+                id => id,
+            };
+            program(id).map(|_| id.to_owned())
+        })
 }
 
 impl Launch {
@@ -100,6 +108,14 @@ impl Launch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recognizes_interpreter_scripts_but_not_arguments_to_other_commands() {
+        let agent =
+            serde_json::json!({"name":"node", "argv":["/usr/bin/node","/usr/bin/cursor-agent"]});
+        assert_eq!(detect(&agent).as_deref(), Some("cursor"));
+        let other = serde_json::json!({"name":"cat", "argv":["cat","/usr/bin/cursor-agent"]});
+        assert_eq!(detect(&other), None);
+    }
     fn plan(id: &str, value: &str) -> Result<Vec<String>> {
         Launch {
             id: id.into(),

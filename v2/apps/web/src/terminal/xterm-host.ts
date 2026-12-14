@@ -24,12 +24,15 @@ export type PaneState =
 
 type HostEvents = {
   readonly onState: (state: PaneState) => void;
+  readonly onBell: () => void;
   readonly onTitle: (title: string) => void;
   readonly onCwd: (cwd: string) => void;
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-const historyLines = 10_000;
+// The link replays at most 10k rows. Retain the longer live history across pane switches.
+const replayLines = 10_000;
+const historyLines = 200_000;
 const reconnectMs = 1000;
 
 const cwdOf = (data: string) => {
@@ -89,7 +92,8 @@ export class XtermHost {
     this.fit = new TerminalFit(this.term, element);
     const disposables = [
       this.term.onData((data) => this.connection?.write(data)),
-      this.term.onBinary((data) => this.connection?.write(data)),
+      this.term.onBinary((data) => this.connection?.write(Uint8Array.from(data, (byte) => byte.charCodeAt(0)))),
+      this.term.onBell(events.onBell),
       followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);
@@ -154,7 +158,7 @@ export class XtermHost {
     this.term.reset();
     const startup = freshScreen();
     const connection = this.terminals.attach(
-      { sessionId, cols: this.term.cols, rows: this.term.rows, history: historyLines, display: this.facts() },
+      { sessionId, cols: this.term.cols, rows: this.term.rows, history: replayLines, display: this.facts() },
       {
         onAttached: () => {
           this.fit.attached(connection);

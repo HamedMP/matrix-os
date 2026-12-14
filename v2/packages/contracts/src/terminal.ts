@@ -144,7 +144,6 @@ export const CoreHello = z.object({
   generation: z.literal(1),
   framed: z.literal(true),
   computerId: ComputerId,
-  agent: AgentLaunch.optional(),
   methods: z.array(z.string().max(64)).max(64),
   features: z.array(z.string().max(64)).max(64),
   version: z.string().max(32),

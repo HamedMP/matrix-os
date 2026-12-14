@@ -19,7 +19,10 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
   const lines = useRef(false);
   const reverse = useRef(false);
   const copying = useRef(false);
+  const search = useRef<AbortController | null>(null);
+  useEffect(() => () => search.current?.abort(), []);
   const close = () => {
+    search.current?.abort();
     const term = host.current?.terminal();
     term?.clearSelection();
     term?.focus();
@@ -27,10 +30,14 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
     copying.current = false;
     setMode(null);
   };
-  const find = (backward: boolean, needle = query) => {
+  const find = async (backward: boolean, needle = query) => {
     const term = host.current?.terminal();
     if (!term || !needle) return;
-    const hit = findText(term, needle, cursor.current, backward);
+    search.current?.abort();
+    const controller = new AbortController();
+    search.current = controller;
+    const hit = await findText(term, needle, cursor.current, backward, controller.signal);
+    if (controller.signal.aborted) return;
     setMiss(hit === undefined);
     if (hit !== undefined) cursor.current = hit;
     else term.clearSelection();
@@ -55,6 +62,7 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
       if (!opening && (mode !== "copy" || event.metaKey || event.altKey || event.key === "Tab")) return;
       event.preventDefault();
       event.stopPropagation();
+      search.current?.abort();
       if (opening) {
         const buffer = term.buffer.active;
         copying.current = event.shiftKey;
@@ -76,11 +84,10 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
       }
       if (key === "n" || key === "N") return find(key === "n" ? reverse.current : !reverse.current);
       if (key === "y" || key === "Enter") {
-        const text = term.getSelection();
-        if (text)
-          void navigator.clipboard
-            .writeText(text)
-            .then(close, () => toast({ title: "Couldn’t copy selection", tone: "failed" }));
+        if (!term.hasSelection()) return;
+        // The desktop denies async clipboard access. Native copy uses xterm's selection handler.
+        if (document.execCommand("copy")) close();
+        else toast({ title: "Couldn’t copy selection", tone: "failed" });
         return;
       }
       if (key === "v" || key === "V" || key === " " || key === "Escape") {
@@ -102,7 +109,7 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
   if (!mode) return null;
   const submit = (backward: boolean) => {
     reverse.current = backward;
-    find(backward);
+    void find(backward);
     if (copying.current) setMode("copy");
   };
   return (
@@ -117,6 +124,7 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
             placeholder="Find in terminal"
             value={query}
             onValueChange={(value) => {
+              search.current?.abort();
               setQuery(value);
               setMiss(false);
             }}

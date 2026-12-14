@@ -17,6 +17,7 @@ type Pending = {
   title: string;
   detail: string;
   ending: boolean;
+  quit?: () => Promise<void>;
 };
 
 let pending: Pending | null = null;
@@ -71,8 +72,24 @@ const end = async (key: string, pane: Pane) => {
 const confirm = async (target: Pending) => {
   if (target.ending || pending !== target) return;
   setPending({ ...target, ending: true });
-  await Promise.all(target.panes.map((pane) => end(target.key, pane)));
-  setPending(null);
+  try {
+    if (target.quit) await target.quit();
+    else await Promise.all(target.panes.map((pane) => end(target.key, pane)));
+  } finally {
+    setPending(null);
+  }
+};
+
+export const confirmQuit = (quit: () => Promise<void>) => {
+  if (pending) return;
+  setPending({
+    key: "",
+    panes: [],
+    title: "local terminals and quit Matrix",
+    detail: "This stops local commands and clears their history. Remote terminals keep running.",
+    ending: false,
+    quit,
+  });
 };
 
 export const requestClose = (key: string, ids: readonly string[], ask = true) => {
@@ -83,7 +100,7 @@ export const requestClose = (key: string, ids: readonly string[], ask = true) =>
     if (!pane.sessionId || paneState(pane.id)?.kind === "ended") return [];
     const info = factsFor(facts, pane.sessionId);
     if (pane.sessionId.startsWith("ses_live-") || !info?.process) return [paneName(pane, info)];
-    return busyProgram(info) ?? [];
+    return busyProgram(info) ?? [paneName(pane, info)];
   });
   const first = panes[0];
   if (!first) return;

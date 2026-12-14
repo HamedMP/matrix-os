@@ -27,7 +27,7 @@ export type AttachHandlers = {
 };
 
 export type TerminalConnection = {
-  readonly write: (data: string) => void;
+  readonly write: (data: string | Uint8Array) => void;
   readonly resize: (cols: number, rows: number) => void;
   readonly focus: (focused: boolean) => void;
   readonly facts: (display: DisplayFacts) => void;

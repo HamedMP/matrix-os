@@ -78,3 +78,25 @@ Use the planner for Oh My Pi and Antigravity where docs/agents.md differs.
 | Letta Code         | letta      | letta --conversation ID or --conversation default --agent ID |
 | Mastra Code        | mastracode | mastracode --thread ID                                       |
 | Maki               | maki       | fresh                                                        |
+
+## Branch results
+
+The first audit is `84f2011a85`. Rows below supersede its baseline for this branch. Other rows retain the baseline status.
+
+| Operation                                   | Revision                                 | Result and remaining work                                                                                                                                                                                                                    |
+| ------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Long output, wheel and rendering            | `30a9556535`, `df02410ee4`               | Software WebGL falls back to DOM. Title updates coalesce. 200k live rows, up to 10k replayed on reconnect. Linux scroll target met. Tail latency and idle CPU remain above budget.                                                           |
+| Paste and drop on the terminal computer     | `3c73904daf`                             | PNG, JPEG, GIF and WebP up to 8 MiB through the owning core. Quoted paths, private files and cleanup on the next save after 24 hours. Separate core transport verified locally. SSH and macOS remain unverified.                             |
+| Marked prompts, cwd, initial fit and resize | `5138a401c1`                             | Bash, zsh and fish integration. Verified bash and zsh. Custom prompt overrides, fish and right-prompt themes need coverage.                                                                                                                  |
+| Claude startup                              | `30e2db45fd`                             | Home after the observed initialization sequence. Retain prior scrollback. Version dependent.                                                                                                                                                 |
+| Mounted panes and place cycling             | `9cccdab565`                             | Keep hosts when navigating. Reclaim detached hosts at the 32-channel limit. Ctrl+Tab and reverse work across places.                                                                                                                         |
+| Restructure panes                           | `03e680ec41`                             | Header drag to edges or swap in center. Directional focus and swap, move to a new tab and equalize. No cross-window drag.                                                                                                                    |
+| All 24 resume rows above, status and marks  | `5f47b1eaf5`, `b0925c00e2`               | Alias lookup and status from facts. Explicit reference launches for 18 agents. Start fresh for the other six or if no reference was captured. Missing automatic conversation discovery, complete per-agent detection rules and some artwork. |
+| Done and needs-you                          | `1f173389fc`                             | Monitor across computers and jump to originating item and pane. OS notification delivery unverified.                                                                                                                                         |
+| Find and copy                               | `6c260460df`, `df02410ee4`, `4f16eeda32` | Smart case, wrapped lines, reverse, repeat, word, paragraph, page, character and line selection, yank. Long scans yield. External editor and clipboard forwarding still open.                                                                |
+| End pane, tab or local terminals            | `c9ca8f4e46`, `603fccf9a8`               | Confirm inline, await the owning computer and keep remote tabs on local quit. Check integrated live Space routing after merge.                                                                                                               |
+| Mouse and bell                              | `9802a6b673`                             | Preserve binary mouse coordinates and coalesce visual bells. No audible bell setting.                                                                                                                                                        |
+
+The shortcut catalog in K/catalog.ts covers the new commands. Split and session controls use the existing pane headers.
+The branch does not implement a separate prefix system, configurable popups, a new workspace manager, inline graphics,
+custom IME or Kitty keyboard support, OSC 52, additional link policies or cross-client size arbitration.

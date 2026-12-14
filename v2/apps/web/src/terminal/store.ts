@@ -258,12 +258,6 @@ export const allSessions = (): SessionId[] =>
     .flatMap((workspace) => Object.values(workspace.panes).concat(workspace.background))
     .flatMap((pane) => (pane.sessionId ? [pane.sessionId] : []));
 
-export const clearAll = () => {
-  state = {};
-  save();
-  for (const listener of listeners) listener();
-};
-
 export const openTree = (key: string, tree: PaneNode, panes: readonly Pane[]) =>
   update(key, (workspace) => {
     const [first] = panes;

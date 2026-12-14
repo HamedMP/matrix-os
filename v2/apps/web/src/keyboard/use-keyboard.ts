@@ -7,6 +7,7 @@ import { closeTopWindow, openApp } from "../desktop/windows";
 import { setFinderOpen } from "../library/finder";
 import { setMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
+import { thisComputer, workspaceKeyOf } from "../terminal/actions";
 import { runNewTerminal } from "../terminal/keys";
 import { quitEndingTerminals } from "../terminal/quit";
 import { activeSessionTab, closeSessionTab, openSessionTab, sessionTabs } from "../terminal/session-tabs";
@@ -78,7 +79,10 @@ export const useKeyboard = () => {
       else if (command === "appearance-light") setThemePreference("light");
       else if (command === "appearance-dark") setThemePreference("dark");
       else if (command === "new-terminal") runNewTerminal(router, world);
-      else if (command === "quit-end-terminals") void quitEndingTerminals(terminals);
+      else if (command === "quit-end-terminals") {
+        const local = thisComputer(world);
+        if (local) quitEndingTerminals(terminals, workspaceKeyOf(local.id));
+      }
     };
 
     const desktop = window.matrixDesktop;
