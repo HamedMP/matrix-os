@@ -15,15 +15,18 @@ import {
 import { describe } from "./entries.ts";
 import { asFileError, FileError, resolveInsideHome, type Home } from "./paths.ts";
 
-const readFlags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 const sniffBytes = 8000;
 
 const openRegular = async (real: string) => {
-  const handle = await open(real, readFlags).catch((error: unknown) => {
+  const before = await stat(real).catch((error: unknown) => {
+    throw asFileError(error);
+  });
+  if (!before.isFile()) throw new FileError("not-a-file");
+  const handle = await open(real, constants.O_RDONLY).catch((error: unknown) => {
     throw asFileError(error);
   });
   const stats = await handle.stat();
-  if (!stats.isFile()) {
+  if (!stats.isFile() || stats.ino !== before.ino || stats.dev !== before.dev) {
     await handle.close();
     throw new FileError("not-a-file");
   }

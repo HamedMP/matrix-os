@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
 import { fileErrorCode, realPathInside, type Home } from "./paths.ts";
 import { parseRange } from "./range.ts";
@@ -31,8 +31,6 @@ const contentHeaders = (mime: string | undefined, name: string): Record<string, 
   return headers;
 };
 
-const readFlags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
-
 export const serveMedia = async (request: Request, tokens: MediaTokens, home: Home): Promise<Response> => {
   if (request.method !== "GET" && request.method !== "HEAD") return empty(405);
   const url = new URL(request.url);
@@ -48,9 +46,11 @@ export const serveMedia = async (request: Request, tokens: MediaTokens, home: Ho
     return empty(404);
   }
   if (real !== grant.real) return empty(404);
-  const handle = await open(real, readFlags);
+  const before = await stat(real);
+  if (!before.isFile()) return empty(404);
+  const handle = await open(real, constants.O_RDONLY);
   const stats = await handle.stat();
-  if (!stats.isFile()) {
+  if (!stats.isFile() || stats.ino !== before.ino || stats.dev !== before.dev) {
     await handle.close();
     return empty(404);
   }
