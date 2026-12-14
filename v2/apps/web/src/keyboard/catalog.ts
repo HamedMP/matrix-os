@@ -175,6 +175,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     shortcuts: [
       { id: "sidebar", label: "Toggle sidebar", keys: ["⌘", "B"] },
       { id: "settings", label: "Settings", keys: ["⌘", ","] },
+      { id: "reload", label: "Reload the window (terminals keep running)", keys: ["⌘", "R"] },
       { id: "shortcuts", label: "Show shortcuts", keys: ["?"] },
       ...(macDesktop
         ? [
