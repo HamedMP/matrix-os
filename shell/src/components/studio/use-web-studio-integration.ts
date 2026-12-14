@@ -3,7 +3,7 @@
 import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { useWindowManager } from "@/hooks/useWindowManager";
-import { useCommandStore } from "@/stores/commands";
+import { useCommandStore } from "@/lib/studio-host-stores";
 import { enqueueTerminalLaunch, type TerminalLaunchAction } from "@/lib/terminal-launch";
 import { enqueueExistingProviderTerminal } from "@/lib/provider-terminal-session";
 import { gatewayIsThisComputer } from "@/lib/terminal-computer";
