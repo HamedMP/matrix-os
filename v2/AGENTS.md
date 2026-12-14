@@ -59,6 +59,8 @@ read it and the `.meta.ts` of every component you use.
 - Chat UI uses AI Elements, added to `packages/ui` when the chat screen is built.
 - Motion follows `DESIGN.md`: keyboard actions are instant; animate only transform and opacity.
 - Every list has an empty state; every async action has loading, error and retry states.
+- Every agent shows its own harness icon (Claude Code, Codex, OpenCode, Pi, …) from the Figma components board,
+  wherever it appears: sidebar tree, tabs, pane headers, chat headers, settings.
 - One sidebar only. A place with its own navigation (Settings, Files, …) switches the left sidebar into its mode:
   the computer picker on top when the place differs per computer, its own sections below. Never add a second
   sidebar inside the workspace. Desktop-mode windows, which have no left sidebar, may keep an inner one.
