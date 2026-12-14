@@ -6,7 +6,7 @@ import { appById } from "../apps/registry";
 import { closeTopWindow, openApp } from "../desktop/windows";
 import { markKeyboardInput } from "../input-modality";
 import { setGoToOpen } from "../library/go-to";
-import { setMode, toggleMode, useMode } from "../mode";
+import { setMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
 import { runNewTerminal } from "../terminal/keys";
 import { quitEndingTerminals } from "../terminal/quit";
@@ -78,11 +78,6 @@ export const useKeyboard = () => {
       const typing = isTyping(event.target);
       const digit = /^Digit[0-9]$/.test(event.code) ? Number(event.code.slice(5)) : -1;
 
-      if (modifier === "⌘⇧" && event.code === "KeyD") {
-        event.preventDefault();
-        if (!event.repeat) toggleMode();
-        return;
-      }
       const menuCommand = desktop ? undefined : webMenu[`${modifier}${event.code}`];
       if (menuCommand) {
         event.preventDefault();

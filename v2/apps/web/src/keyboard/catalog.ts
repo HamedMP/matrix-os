@@ -1,6 +1,14 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type Shortcut = { readonly id: string; readonly label: string; readonly keys: readonly string[] };
+export type ShortcutScope = "everywhere" | "terminal";
+
+export type Shortcut = {
+  readonly id: string;
+  readonly label: string;
+  readonly keys: readonly string[];
+  readonly scope?: ShortcutScope;
+  readonly shadows?: string;
+};
 
 export type ShortcutGroup = {
   readonly id: string;
@@ -68,12 +76,18 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     modifierGroup: null,
     shortcuts: [
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
-      { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"] },
-      { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"] },
-      { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"] },
-      { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"] },
-      { id: "terminal-close-pane", label: "Close pane, keeps running (last pane closes the tab)", keys: ["⌘", "W"] },
-      { id: "terminal-end", label: "End terminal (asks first)", keys: ["⌘", "⌥", "W"] },
+      { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },
+      { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"], scope: "terminal" },
+      { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"], scope: "terminal" },
+      { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"], scope: "terminal" },
+      {
+        id: "terminal-close-pane",
+        label: "Close pane, keeps running (last pane closes the tab)",
+        keys: ["⌘", "W"],
+        scope: "terminal",
+        shadows: "close-place",
+      },
+      { id: "terminal-end", label: "End terminal (asks first)", keys: ["⌘", "⌥", "W"], scope: "terminal" },
       { id: "terminal-reopen", label: "Reopen last closed terminal", keys: ["⌘", "⇧", "T"] },
     ],
   },
@@ -84,7 +98,6 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     modifierGroup: null,
     shortcuts: [
       { id: "sidebar", label: "Toggle sidebar", keys: ["⌘", "B"] },
-      { id: "mode", label: "Studio / Desktop", keys: ["⌘", "⇧", "D"] },
       { id: "settings", label: "Settings", keys: ["⌘", ","] },
       { id: "shortcuts", label: "Show shortcuts", keys: ["?"] },
       ...(macDesktop

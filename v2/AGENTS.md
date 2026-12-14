@@ -64,6 +64,11 @@ read it and the `.meta.ts` of every component you use.
 - One sidebar only. A place with its own navigation (Settings, Files, …) switches the left sidebar into its mode:
   the computer picker on top when the place differs per computer, its own sections below. Never add a second
   sidebar inside the workspace. Desktop-mode windows, which have no left sidebar, may keep an inner one.
+- Every keyboard shortcut is listed in `apps/web/src/keyboard/catalog.ts`; `catalog.test.ts` fails on two shortcuts with the
+  same keys. A shortcut that only works inside one surface (a terminal) sets `scope`, and `shadows` when it
+  deliberately takes over a global one (⌘W closes a pane inside a terminal).
+- The UX reference for the shell, sidebar, tabs, chips, pane headers and keyboard model is Hamed's prototype app
+  (source in the private planning repo, `prototype/`). Port its behaviour and look; do not redesign them.
 - Destructive actions (delete a project, Space, file, computer, chat, terminal) always ask for confirmation in an
   AlertDialog that names the item and the consequence; the destructive button is the danger variant and never
   the default focus. Undo, where possible, comes in addition to confirmation, not instead of it.
