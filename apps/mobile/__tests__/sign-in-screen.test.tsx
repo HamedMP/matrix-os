@@ -84,6 +84,18 @@ async function reachCodeStep() {
   await screen.findByLabelText("Verification code");
 }
 
+/** The steps on the native stack, bottom first. */
+function stepNames() {
+  return screen.getAllByTestId(/^sign-in-step-/).map((step) => String(step.props.testID).replace("sign-in-step-", ""));
+}
+
+/** Swipes the top step away from the left edge, as iOS reports it once the swipe lands. */
+function swipeBack() {
+  const top = screen.getAllByTestId(/^sign-in-step-/).at(-1);
+  if (!top) throw new Error("No step is showing");
+  fireEvent(top, "dismissed", { nativeEvent: { dismissCount: 1 } });
+}
+
 /** Presses Android's back button on the screen's latest handler. */
 function pressBack() {
   const handler = jest.mocked(BackHandler.addEventListener).mock.calls.at(-1)?.[1];
@@ -451,6 +463,60 @@ describe("SignInScreen", () => {
       const subtitle = await screen.findByTestId("sign-in-password-subtitle");
       expect(within(subtitle).getByText("alex@example.com")).toBeTruthy();
       expect(within(subtitle).getByRole("link", { name: "Change" })).toBeTruthy();
+    });
+  });
+
+  // Each step is its own screen on a native stack, so it slides in like any
+  // pushed page and, on iOS, a swipe from the left edge goes back one step.
+  describe("steps", () => {
+    it("pushes each step over the one before it", async () => {
+      render(<SignInScreen />);
+      expect(stepNames()).toEqual(["welcome"]);
+
+      await enterEmail();
+      await screen.findByLabelText("Password");
+
+      expect(stepNames()).toEqual(["welcome", "email", "password"]);
+    });
+
+    it("goes back one step at a time when the top step is swiped away", async () => {
+      render(<SignInScreen />);
+      await enterEmail();
+      await screen.findByLabelText("Password");
+      fireEvent.press(screen.getByLabelText("Email me a code instead"));
+      await screen.findByLabelText("Verification code");
+      expect(stepNames()).toEqual(["welcome", "email", "password", "code"]);
+
+      act(() => swipeBack());
+      expect(stepNames()).toEqual(["welcome", "email", "password"]);
+      act(() => swipeBack());
+      expect(stepNames()).toEqual(["welcome", "email"]);
+      expect(screen.getByLabelText("Email").props.value).toBe("alex@example.com");
+      act(() => swipeBack());
+      expect(stepNames()).toEqual(["welcome"]);
+    });
+
+    it("swipes from the code straight back to the email for an account without a password", async () => {
+      await reachCodeStep();
+      expect(stepNames()).toEqual(["welcome", "email", "code"]);
+
+      act(() => swipeBack());
+
+      expect(stepNames()).toEqual(["welcome", "email"]);
+    });
+
+    it("offers the edge swipe on every step but the first, and hides covered steps from screen readers", async () => {
+      render(<SignInScreen />);
+      await enterEmail();
+      await screen.findByLabelText("Password");
+
+      const [welcome, email, password] = screen.getAllByTestId(/^sign-in-step-/);
+      expect(welcome.props.gestureEnabled).toBe(false);
+      expect(email.props.gestureEnabled).toBe(true);
+      expect(password.props.gestureEnabled).toBe(true);
+      expect(welcome.props["aria-hidden"]).toBe(true);
+      expect(email.props["aria-hidden"]).toBe(true);
+      expect(password.props["aria-hidden"]).toBe(false);
     });
   });
 });

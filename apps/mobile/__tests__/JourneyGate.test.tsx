@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react-native
 import { Platform } from "react-native";
 
 import { JourneyGate } from "../components/JourneyGate";
+import { journeyScreenEnter, journeyScreenExit } from "../components/journey/journey-motion";
 import { FREE_PLAN_INCLUDES } from "../lib/free-plan-includes";
 import { PROVISION_START_MESSAGES, type JourneyFetchResult, type MobileJourneyState } from "../lib/journey";
 
@@ -287,6 +288,62 @@ describe("JourneyGate", () => {
       expect(screen.queryByLabelText("View plans")).toBeNull();
       fireEvent.press(screen.getByLabelText("Check again"));
       expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // The phase changes under the user (a build finishes, a payment clears), so
+  // one screen fades into the next instead of cutting to it. A poll that brings
+  // the same screen back leaves it alone, or it would flash every 5 seconds.
+  describe("moving between screens", () => {
+    const building = () => ok({ phase: "provisioning", nextAction: { kind: "wait" } });
+    const connecting = ok({ phase: "ready" });
+    const fade = () => screen.getByTestId("journey-screen-fade");
+    const fadeSettings = () => screen.getByTestId("layout-animation-config");
+
+    it("shows the first screen as it is, without fading it in", () => {
+      render(<JourneyGate result={building()} {...handlers()} />);
+
+      expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
+      expect(fadeSettings().props.skipEntering).toBe(true);
+      expect(within(fadeSettings()).getByTestId("journey-screen-fade")).toBeTruthy();
+    });
+
+    // Only the first screen may skip its fade: the settings stay mounted, so
+    // every screen after it fades in.
+    it("fades the next screen in and the last one out when the phase moves on", () => {
+      const actions = handlers();
+      render(<JourneyGate result={building()} {...actions} />);
+      const settings = fadeSettings();
+
+      screen.rerender(<JourneyGate result={connecting} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Connecting to your computer" })).toBeTruthy();
+      expect(screen.queryByRole("header", { name: "Building your computer" })).toBeNull();
+      expect(fadeSettings()).toBe(settings);
+      expect(fade().props.entering).toBe(journeyScreenEnter);
+      expect(fade().props.exiting).toBe(journeyScreenExit);
+    });
+
+    it("fades the first answer in over the startup wait", () => {
+      const actions = handlers();
+      render(<JourneyGate result={null} {...actions} />);
+      const settings = fadeSettings();
+
+      screen.rerender(<JourneyGate result={building()} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
+      expect(fadeSettings()).toBe(settings);
+      expect(fade().props.entering).toBe(journeyScreenEnter);
+    });
+
+    it("keeps the screen in place when a poll brings the same phase back", () => {
+      const actions = handlers();
+      render(<JourneyGate result={building()} {...actions} />);
+      const before = fade();
+
+      screen.rerender(<JourneyGate result={building()} {...actions} />);
+
+      expect(fade()).toBe(before);
     });
   });
 });

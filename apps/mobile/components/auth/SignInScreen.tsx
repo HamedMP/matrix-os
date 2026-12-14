@@ -10,6 +10,7 @@ import { AccountSetupError, completePendingSignUp, isSignUpsPausedError } from "
 import { useAppleSignIn } from "@/lib/use-apple-sign-in";
 import { SignInStepError, useEmailSignIn } from "@/lib/use-email-sign-in";
 import { useEmailSignUp, type SignUpBlocked } from "@/lib/use-email-sign-up";
+import { signInSteps, type SignInView } from "@/lib/sign-in-steps";
 import {
   HOSTED_GATEWAY_URL,
   getSelectedGatewayConnection,
@@ -17,26 +18,13 @@ import {
   saveSelectedGatewayUrl,
 } from "@/lib/storage";
 
-import { CodeStepView } from "./CodeStepView";
-import { CreateAccountView, EmailVerifiedView } from "./CreateAccountView";
-import { EmailStepView, PasswordStepView } from "./EmailSteps";
-import { FinishOnWebView, SignUpsPausedView } from "./SignUpBlockedViews";
-import { WelcomeView, type WelcomeProvider } from "./WelcomeView";
+import { AuthStepStack } from "./AuthStepStack";
+import { SignInStepContent } from "./SignInStepContent";
+import type { WelcomeProvider, WelcomeViewProps } from "./WelcomeView";
 
 WebBrowser.maybeCompleteAuthSession();
 
 type OAuthStrategy = "oauth_google" | "oauth_github";
-
-/**
- * Which screen of the flow is showing. The email steps live in
- * `useEmailSignIn`, the create-account steps in `useEmailSignUp`.
- */
-type SignInView =
-  | { name: "welcome" }
-  | { name: "email" }
-  | { name: "create-account"; from: "welcome" | "email" }
-  | { name: "finish-on-web"; provider?: string }
-  | { name: "sign-ups-paused" };
 
 const PROVIDER_NAMES: Record<WelcomeProvider, string> = { apple: "Apple", google: "Google", github: "GitHub" };
 
@@ -194,9 +182,8 @@ export function SignInScreen() {
     [backToWelcome],
   );
 
-  // Android's back button steps back through the flow, then leaves the
-  // welcome screen to the system.
-  const onHardwareBack = useEffectEvent((): boolean => {
+  /** One step back through the flow. False on the welcome screen, which has none. */
+  const stepBack = (): boolean => {
     if (view.name === "welcome") return false;
     if (view.name === "email" && emailBack()) return true;
     if (view.name === "create-account") {
@@ -206,7 +193,11 @@ export function SignInScreen() {
     }
     backToWelcome();
     return true;
-  });
+  };
+
+  // Android's back button steps back through the flow, then leaves the
+  // welcome screen to the system.
+  const onHardwareBack = useEffectEvent((): boolean => stepBack());
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => onHardwareBack());
@@ -217,132 +208,50 @@ export function SignInScreen() {
     return null;
   }
 
-  if (view.name === "create-account") {
-    return <CreateAccountFlow signUp={emailSignUp} onSignIn={signInInstead} onLeave={() => leaveCreateAccount(view.from)} />;
-  }
+  const steps = signInSteps({
+    view,
+    emailStep: emailSignIn.step,
+    codeAfterPassword: emailSignIn.hasPassword,
+    signUpStep,
+  });
 
-  if (view.name === "finish-on-web") {
-    return <FinishOnWebView provider={view.provider} onBack={backToWelcome} />;
-  }
-
-  if (view.name === "sign-ups-paused") {
-    return <SignUpsPausedView onBack={backToWelcome} />;
-  }
-
-  if (view.name === "welcome") {
-    return (
-      <WelcomeView
-        busyProvider={appleSignIn.signingIn ? "apple" : oauthProvider}
-        error={welcomeError}
-        onApple={() => void appleSignIn.signIn()}
-        onGoogle={() => void handleOAuthSignIn("oauth_google", "google")}
-        onGithub={() => void handleOAuthSignIn("oauth_github", "github")}
-        onEmail={() => {
-          setWelcomeError(null);
-          setView({ name: "email" });
-        }}
-        onSelfHosted={() => router.push("/sign-in-computer" as never)}
-        onCreateAccount={() => openCreateAccount("welcome", "")}
-      />
-    );
-  }
-
-  if (emailSignIn.step === "password") {
-    return (
-      <PasswordStepView
-        email={emailSignIn.email.trim().toLowerCase()}
-        password={emailSignIn.password}
-        onPasswordChange={emailSignIn.setPassword}
-        error={emailSignIn.passwordError}
-        signingIn={emailSignIn.busy === "signing-in"}
-        sendingCode={emailSignIn.busy === "sending"}
-        onSignIn={() => void emailSignIn.submitPassword()}
-        onEmailCode={() => void emailSignIn.sendCode()}
-        onChangeEmail={emailSignIn.changeEmail}
-        onBack={emailSignIn.changeEmail}
-      />
-    );
-  }
-
-  if (emailSignIn.step === "code") {
-    return (
-      <CodeStepView
-        sentTo={emailSignIn.codeSentTo ?? emailSignIn.email}
-        code={emailSignIn.code}
-        onCodeChange={emailSignIn.setCode}
-        error={emailSignIn.codeError}
-        verifying={emailSignIn.busy === "verifying"}
-        sending={emailSignIn.busy === "sending"}
-        resendIn={emailSignIn.resendIn}
-        onVerify={(code) => void emailSignIn.verifyCode(code)}
-        onResend={() => void emailSignIn.sendCode()}
-        onUseDifferentEmail={emailSignIn.changeEmail}
-        onBack={() => {
-          if (!emailSignIn.back()) backToWelcome();
-        }}
-      />
-    );
-  }
+  const welcome: WelcomeViewProps = {
+    busyProvider: appleSignIn.signingIn ? "apple" : oauthProvider,
+    error: welcomeError,
+    onApple: () => void appleSignIn.signIn(),
+    onGoogle: () => void handleOAuthSignIn("oauth_google", "google"),
+    onGithub: () => void handleOAuthSignIn("oauth_github", "github"),
+    onEmail: () => {
+      setWelcomeError(null);
+      setView({ name: "email" });
+    },
+    onSelfHosted: () => router.push("/sign-in-computer" as never),
+    onCreateAccount: () => openCreateAccount("welcome", ""),
+  };
 
   return (
-    <EmailStepView
-      email={emailSignIn.email}
-      onEmailChange={emailSignIn.setEmail}
-      error={emailSignIn.emailError}
-      busy={emailSignIn.busy !== null}
-      onContinue={() => void emailSignIn.submitEmail()}
-      onBack={backToWelcome}
-      onCreateAccount={() => openCreateAccount("email", emailSignIn.email)}
-    />
-  );
-}
-
-type CreateAccountFlowProps = {
-  signUp: ReturnType<typeof useEmailSignUp>;
-  onSignIn: (email: string) => void;
-  onLeave: () => void;
-};
-
-/** 2.1 to 2.4: the create-account form, its emailed code, and a verified account that did not sign in. */
-function CreateAccountFlow({ signUp, onSignIn, onLeave }: CreateAccountFlowProps) {
-  if (signUp.step === "verified") {
-    return <EmailVerifiedView retrying={signUp.busy === "activating"} onRetry={() => void signUp.retrySignIn()} />;
-  }
-
-  if (signUp.step === "code") {
-    return (
-      <CodeStepView
-        testID="create-account-code"
-        title="Verify your email"
-        verifyLabel="Verify and create account"
-        sentTo={signUp.email.trim().toLowerCase()}
-        code={signUp.code}
-        onCodeChange={signUp.setCode}
-        error={signUp.codeError}
-        verifying={signUp.busy === "verifying"}
-        sending={signUp.busy === "sending"}
-        resendIn={signUp.resendIn}
-        onVerify={(code) => void signUp.verifyCode(code)}
-        onResend={() => void signUp.resendCode()}
-        onUseDifferentEmail={signUp.editForm}
-        onBack={signUp.editForm}
-      />
-    );
-  }
-
-  return (
-    <CreateAccountView
-      email={signUp.email}
-      onEmailChange={signUp.setEmail}
-      emailError={signUp.emailError}
-      username={signUp.username}
-      onUsernameChange={signUp.setUsername}
-      usernameError={signUp.usernameError}
-      formError={signUp.formError}
-      creating={signUp.busy === "creating"}
-      onCreate={() => void signUp.createAccount()}
-      onSignIn={() => onSignIn(signUp.email.trim())}
-      onBack={onLeave}
+    <AuthStepStack
+      steps={steps.map((step) => ({
+        step,
+        content: (
+          <SignInStepContent
+            step={step}
+            view={view}
+            welcome={welcome}
+            emailSignIn={emailSignIn}
+            emailSignUp={emailSignUp}
+            onBackToWelcome={backToWelcome}
+            onCreateAccount={openCreateAccount}
+            onSignInInstead={signInInstead}
+            onLeaveCreateAccount={leaveCreateAccount}
+          />
+        ),
+      }))}
+      onSwipeBack={(step) => {
+        // Only the step on top can be swiped away; anything else is a late
+        // event for a step a button already closed.
+        if (step === steps.at(-1)) stepBack();
+      }}
     />
   );
 }

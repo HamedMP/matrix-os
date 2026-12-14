@@ -1,10 +1,12 @@
 import type { ReactElement, ReactNode } from "react";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
 import { FreePlanIncludes } from "@/components/journey/FreePlanIncludes";
+import { journeyScreenEnter, journeyScreenExit } from "@/components/journey/journey-motion";
 import { StartupLoading } from "@/components/StartupScreen";
 import { Button } from "@/components/ui/Button";
 import { AlertIcon, ClockIcon, ComputerIcon, GlobeIcon, LockIcon, TicketIcon, WifiOffIcon } from "@/components/ui/icons";
@@ -272,7 +274,13 @@ export function JourneyGate({
 }: JourneyGateProps) {
   // The first answer is still on its way: hold the startup screen rather than
   // switching to a loading layout of its own for a moment.
-  if (!result) return <StartupLoading testID="journey-loading" />;
+  if (!result) {
+    return (
+      <ScreenFade kind="loading">
+        <StartupLoading testID="journey-loading" />
+      </ScreenFade>
+    );
+  }
 
   const screen = journeyScreen(result, { setupError, planLinks: allowsExternalPurchaseLinks() });
   const onContactSupport = () => onOpenUrl(SUPPORT_URL);
@@ -284,10 +292,43 @@ export function JourneyGate({
     />
   );
 
-  return renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu });
+  return (
+    <ScreenFade kind={screen.kind}>
+      {renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu })}
+    </ScreenFade>
+  );
+}
+
+/**
+ * Cross-fades from one screen to the next when the phase moves on. Keyed by
+ * the kind of screen, so a poll that brings the same one back leaves it in
+ * place. The first screen shows as it is: the launch has just faded it in.
+ */
+function ScreenFade({ kind, children }: { kind: JourneyScreen["kind"] | "loading"; children: ReactNode }) {
+  return (
+    <View style={styles.fadeArea}>
+      <LayoutAnimationConfig skipEntering>
+        <Animated.View
+          key={kind}
+          testID="journey-screen-fade"
+          style={StyleSheet.absoluteFill}
+          entering={journeyScreenEnter}
+          exiting={journeyScreenExit}
+        >
+          {children}
+        </Animated.View>
+      </LayoutAnimationConfig>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  // Both screens are partly see-through halfway through a fade; the page
+  // colour behind them keeps that from showing what is under the gate.
+  fadeArea: {
+    flex: 1,
+    backgroundColor: theme.v2.colors.background,
+  },
   error: {
     ...theme.v2.text.caption,
     color: theme.v2.colors.danger,

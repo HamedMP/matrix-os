@@ -42,6 +42,10 @@ jest.mock("react-native-reanimated", () => {
     __esModule: true,
     default: mockAnimated,
     createAnimatedComponent,
+    // Draws its children inside a view that carries its settings, so a test can
+    // read whether the entering animations of its first render are skipped.
+    LayoutAnimationConfig: ({ children, ...settings }) =>
+      mockReact.createElement(View, { testID: "layout-animation-config", ...settings }, children),
     FadeIn: layoutAnimation("FadeIn"),
     FadeOut: layoutAnimation("FadeOut"),
     FadeInLeft: layoutAnimation("FadeInLeft"),
