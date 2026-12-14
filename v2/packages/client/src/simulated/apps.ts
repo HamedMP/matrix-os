@@ -109,6 +109,7 @@ export const simulatedApps = (
       const parsed = AppRequest.safeParse(request);
       if (!parsed.success) return fail("invalid");
       const { computerId, appId } = parsed.data;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return fail("offline");
       const app = available(computerId).find((candidate) => candidate.id === appId);
       return app ? add(installedStoreApp(app, computerId)) : fail("unavailable");
     },
@@ -126,7 +127,7 @@ export const simulatedApps = (
         kind: "folder",
         id: `folder-${crypto.randomUUID()}`,
         computerId,
-        name: Array.from(folder.value.name).slice(0, 80).join(""),
+        name: folder.value.name.trim().slice(0, 80).toWellFormed() || "Local app",
         path: folder.value.path,
         lastOpenedAt: null,
         sharing: { kind: "personal" },
