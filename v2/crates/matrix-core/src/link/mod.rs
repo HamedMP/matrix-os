@@ -1,6 +1,7 @@
 mod attach;
 pub mod contracts;
 mod images;
+mod shell;
 mod terminal;
 
 use crate::{Core, Error, Result, wire};

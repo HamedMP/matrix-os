@@ -119,7 +119,7 @@ const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Part
 export const splitFocused = (key: string, direction: Direction) =>
   changeTab(key, (tab, workspace) => {
     if (panesOf(tab.tree).length >= maxPanesPerTab) return tab;
-    const pane = blank();
+    const pane = { ...blank(), cwd: workspace.panes[tab.focused]?.cwd ?? null };
     const next = { ...tab, tree: split(tab.tree, tab.focused, pane.id, direction), focused: pane.id, zoomed: false };
     return {
       panes: { ...workspace.panes, [pane.id]: pane },

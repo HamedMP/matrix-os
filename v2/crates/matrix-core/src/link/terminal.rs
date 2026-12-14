@@ -42,7 +42,7 @@ pub async fn run(core: &Core, method: &str, params: Value) -> Result<Value> {
                 .filter(|s| s.starts_with('/'))
                 .unwrap_or_else(|| "/bin/sh".into());
             let params = json!({
-                "argv": [shell, "-l"],
+                "argv": super::shell::command(&core.paths,shell).await?,
                 "cwd": start.cwd,
                 "size": {"cols": start.cols, "rows": start.rows},
                 "display": start.display,
