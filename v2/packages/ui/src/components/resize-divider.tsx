@@ -96,7 +96,7 @@ export const ResizeDivider = ({ label, onCommit }: ResizeDividerProps) => {
       onPointerCancel={finish}
       onDoubleClick={() => onCommit(null)}
       onKeyDown={adjust}
-      className="mx-sidebar-inset flex h-2.25 shrink-0 cursor-row-resize touch-none items-center outline-none select-none app-no-drag after:h-px after:w-full after:bg-sidebar-line hover:after:bg-ring focus-visible:after:h-0.5 focus-visible:after:bg-ring active:after:bg-muted-foreground"
+      className="z-2 mx-sidebar-inset flex h-2.25 shrink-0 cursor-row-resize touch-none items-end outline-none select-none app-no-drag after:h-px after:w-full after:bg-sidebar-line hover:after:bg-ring focus-visible:after:h-0.5 focus-visible:after:bg-ring active:after:bg-muted-foreground"
     />
   );
 };

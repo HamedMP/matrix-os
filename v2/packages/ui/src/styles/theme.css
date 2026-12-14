@@ -21,6 +21,9 @@
   --sidebar-line: #0000001a;
   --sidebar-action-foreground: #555555;
   --sidebar-key-foreground: #646464;
+  --sidebar-online: #13b887;
+  --sidebar-connecting: #4383eb;
+  --sidebar-offline: #aaaaaa;
   --primary: #171717;
   --primary-foreground: #fafafa;
   --secondary: #f5f5f5;
@@ -111,6 +114,9 @@
   --sidebar-line: #ffffff1a;
   --sidebar-action-foreground: #acacac;
   --sidebar-key-foreground: #acacac;
+  --sidebar-online: #34d399;
+  --sidebar-connecting: #60a5fa;
+  --sidebar-offline: #737373;
   --primary: #e5e5e5;
   --primary-foreground: #171717;
   --secondary: #262626;
@@ -192,6 +198,9 @@
   --color-sidebar-line: var(--sidebar-line);
   --color-sidebar-action-foreground: var(--sidebar-action-foreground);
   --color-sidebar-key-foreground: var(--sidebar-key-foreground);
+  --color-sidebar-online: var(--sidebar-online);
+  --color-sidebar-connecting: var(--sidebar-connecting);
+  --color-sidebar-offline: var(--sidebar-offline);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);

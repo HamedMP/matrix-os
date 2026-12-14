@@ -33,13 +33,19 @@ export const SidebarSection = ({ label, count, hint, expanded, onToggle, actions
           {hint}
         </Kbd>
       </Collapsible.Trigger>
-      <div className="flex items-center gap-px [&_button]:size-sidebar-action [&_button]:gap-1.75 [&_button]:rounded-sidebar [&_button]:border-0 [&_button]:text-sidebar-section [&_button:hover]:bg-sidebar-soft [&_svg]:size-sidebar-icon [&_svg]:stroke-[1.9]">
+      <div className="flex items-center gap-px [&_button]:size-sidebar-action [&_button]:gap-1.75 [&_button]:rounded-sidebar [&_button]:border-0 [&_button]:text-sidebar-section [&_button:hover]:bg-sidebar-soft [&_svg]:size-sidebar-icon! [&_svg]:stroke-[1.9]">
         {actions}
       </div>
     </div>
     <Collapsible.Panel
       inert={!expanded}
-      className="origin-top transition-[opacity,transform] duration-(--duration-menu-in) ease-settle data-ending-style:transform-[translateY(-4px)] data-ending-style:opacity-0 data-ending-style:duration-(--duration-menu-out) data-starting-style:transform-[translateY(-4px)] data-starting-style:opacity-0"
+      data-slot="sidebar-panel"
+      className="transition-[opacity,transform] ease-settle data-ending-style:opacity-0 data-starting-style:opacity-0 data-starting-style:transform-(--shift) data-ending-style:transform-(--shift) [--shift:var(--sidebar-fold-shift,translateY(-4px))]"
+      style={{
+        transitionDuration: expanded
+          ? "var(--sidebar-fold-time, var(--duration-menu-in))"
+          : "var(--sidebar-fold-time, var(--duration-menu-out))",
+      }}
     >
       {children}
     </Collapsible.Panel>
