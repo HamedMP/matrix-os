@@ -42,3 +42,16 @@ export { default as ShareIcon } from "@hugeicons/core-free-icons/Share08Icon";
 export { default as CopyIcon } from "@hugeicons/core-free-icons/Copy01Icon";
 export { default as ArchiveIcon } from "@hugeicons/core-free-icons/Archive02Icon";
 export { default as DeleteIcon } from "@hugeicons/core-free-icons/Delete02Icon";
+
+// Sign-in and account setup.
+export { default as AndroidBackIcon } from "@hugeicons/core-free-icons/ArrowLeft02Icon";
+export { default as AppleLogoIcon } from "@hugeicons/core-free-icons/AppleIcon";
+export { default as GoogleLogoIcon } from "@hugeicons/core-free-icons/GoogleIcon";
+export { default as GithubLogoIcon } from "@hugeicons/core-free-icons/GithubIcon";
+export { default as MailIcon } from "@hugeicons/core-free-icons/Mail01Icon";
+export { default as ComputerIcon } from "@hugeicons/core-free-icons/ComputerIcon";
+export { default as ClockIcon } from "@hugeicons/core-free-icons/Clock01Icon";
+export { default as TicketIcon } from "@hugeicons/core-free-icons/Ticket01Icon";
+export { default as GlobeIcon } from "@hugeicons/core-free-icons/GlobeIcon";
+export { default as PauseIcon } from "@hugeicons/core-free-icons/PauseCircleIcon";
+export { default as WifiOffIcon } from "@hugeicons/core-free-icons/WifiOff01Icon";
