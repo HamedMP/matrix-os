@@ -98,7 +98,7 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
   const bridgeRoutes = createOfficeHomeBridgeRoutes(routeOptions);
   return {
     routes, bridgeRoutes,
-    register(app) {
+    register(app: Hono) {
       app.route(OFFICE_HOME_BASE_PATH, routes);
       app.route(OFFICE_HOME_BRIDGE_PATH, bridgeRoutes);
     },

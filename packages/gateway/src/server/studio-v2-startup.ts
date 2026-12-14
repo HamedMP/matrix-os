@@ -1,6 +1,6 @@
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
-import type { Hono } from "hono";
+import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
 import type { AiProviderService } from "../ai-providers/service.js";
@@ -24,6 +24,11 @@ import { startLifecycleStudio } from "../lifecycle/register.js";
 
 import { startVoiceStudio } from "../voice/live/studio.js";
 import { publicApiStudioModule } from "../public-api/studio-module.js";
+import { startAgentsStudio } from "./agents-routes.js";
+import { startMobileStudio } from "../mobile/studio.js";
+import { startHerdrParityStudio } from "../terminal-agent/herdr-parity-studio.js";
+import { startStudioPortsStudio } from "../studio-ports/studio.js";
+import { startStudioSourceControlStudio } from "../studio-source-control/studio.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -32,10 +37,9 @@ import { publicApiStudioModule } from "../public-api/studio-module.js";
  * Each workstream mounts its gateway routes and services from a module in its own files
  * and adds exactly ONE line to {@link STUDIO_V2_MODULES}. Modules start in list order and
  * close in reverse order. A module that throws or hangs is logged and skipped, so one
- * workstream cannot take the gateway down. Hono cannot unmount routes, so a module must do
- * every fallible step (stores, migrations, subscriptions) BEFORE it mounts routes, and mount
- * last; a start that throws after mounting would leave live routes. Every module still gates
- * its routes behind its Studio v2 flag, so a half-started feature reads as unavailable.
+ * workstream cannot take the gateway down. Each module registers on its own router.
+ * The gateway mounts that router after the module succeeds. Every module still gates
+ * its routes behind its Studio v2 flag.
  * A start that resolves after its timeout has its handle closed when it arrives.
  */
 export interface StudioV2StartupContext {
@@ -125,7 +129,9 @@ function createStudioV2Ports(): StudioV2Ports {
   };
 }
 
-export type StudioV2ModuleContext = StudioV2StartupContext & { ports: StudioV2Ports };
+type StudioV2ModuleServices = Omit<StudioV2StartupContext, "app"> & { ports: StudioV2Ports };
+
+export type StudioV2ModuleContext = StudioV2ModuleServices & { app: Hono };
 
 /** Provided by the composer itself, before any module starts. */
 export const PRODUCT_ANALYTICS_PORT = defineStudioV2Port<{
@@ -139,7 +145,7 @@ export interface StudioV2ModuleHandle {
 export interface StudioV2Module {
   /** `ws<N>-<area>`, unique. */
   id: string;
-  start: (ctx: StudioV2ModuleContext) => Promise<StudioV2ModuleHandle | void>;
+  start: (services: StudioV2ModuleServices, app: Hono) => Promise<StudioV2ModuleHandle | void>;
 }
 
 /**
@@ -148,24 +154,23 @@ export interface StudioV2Module {
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   publicApiStudioModule,
-  { id: "ws4-agents", start: (ctx) => import("./agents-routes.js").then((module) => module.startAgentsStudio(ctx)) },
-  // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
-  { id: "ws10-office", start: startOfficeStudio },
-  { id: "ws12-discover", start: startDiscoveryStudio },
-  { id: "ws16-growth", start: startGrowthStudio },
-  { id: "ws6-rabbits", start: startRabbitsStudio },
-  { id: "ws17-mobile", start: (ctx) => import("../mobile/studio.js").then((m) => m.startMobileStudio(ctx)) },
-  { id: "ws7-brain", start: startBrainStudio },
-  { id: "ws9-desktop-files", start: startDesktopFilesStudio },
-  { id: "ws15-lifecycle", start: startLifecycleStudio },
-  { id: "herdr-parity", start: (ctx) => import("../terminal-agent/herdr-parity-studio.js").then((m) => m.startHerdrParityStudio(ctx)) },
-  { id: "ws5-chat-account-switch", start: (ctx) => import("../chat/account-switch-studio.js").then((m) => m.startChatAccountSwitchStudio(ctx)) },
-  { id: "ws14-voice", start: startVoiceStudio },
-  { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
-  { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },
-  { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
-  { id: "fid-studio-ports", start: (ctx) => import("../studio-ports/studio.js").then((m) => m.startStudioPortsStudio(ctx)) },
-  { id: "fid-studio-source-control", start: (ctx) => import("../studio-source-control/studio.js").then((m) => m.startStudioSourceControlStudio(ctx)) },
+  { id: "ws4-agents", start(ctx, app: Hono) { return startAgentsStudio({ ...ctx, app }); } },
+  { id: "ws10-office", start(ctx, app: Hono) { return startOfficeStudio({ ...ctx, app }); } },
+  { id: "ws12-discover", start(ctx, app: Hono) { return startDiscoveryStudio({ ...ctx, app }); } },
+  { id: "ws16-growth", start(ctx, app: Hono) { return startGrowthStudio({ ...ctx, app }); } },
+  { id: "ws6-rabbits", start(ctx, app: Hono) { return startRabbitsStudio({ ...ctx, app }); } },
+  { id: "ws17-mobile", start(ctx, app: Hono) { return startMobileStudio({ ...ctx, app }); } },
+  { id: "ws7-brain", start(ctx, app: Hono) { return startBrainStudio({ ...ctx, app }); } },
+  { id: "ws9-desktop-files", start(ctx, app: Hono) { return startDesktopFilesStudio({ ...ctx, app }); } },
+  { id: "ws15-lifecycle", start(ctx, app: Hono) { return startLifecycleStudio({ ...ctx, app }); } },
+  { id: "herdr-parity", start(ctx, app: Hono) { return startHerdrParityStudio({ ...ctx, app }); } },
+  { id: "ws5-chat-account-switch", start: (ctx, app) => import("../chat/account-switch-studio.js").then((m) => m.startChatAccountSwitchStudio({ ...ctx, app })) },
+  { id: "ws14-voice", start(ctx, app: Hono) { return startVoiceStudio({ ...ctx, app }); } },
+  { id: "ws1-terminals", start: (ctx, app) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio({ ...ctx, app })) },
+  { id: "ws18-academy", start: (ctx, app) => import("../academy/studio.js").then((m) => m.startAcademyStudio({ ...ctx, app })) },
+  { id: "cloud-compute-import", start: (ctx, app) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio({ ...ctx, app })) },
+  { id: "fid-studio-ports", start(ctx, app: Hono) { return startStudioPortsStudio({ ...ctx, app }); } },
+  { id: "fid-studio-source-control", start(ctx, app: Hono) { return startStudioSourceControlStudio({ ...ctx, app }); } },
 ];
 
 export interface StudioV2Started {
@@ -202,8 +207,8 @@ async function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: () => Err
   }
 }
 
-async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleContext, ms: number, log: RunOptions["log"]) {
-  const work = Promise.resolve().then(() => module.start(ctx));
+async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleServices, app: Hono, ms: number, log: RunOptions["log"]) {
+  const work = Promise.resolve().then(() => module.start(ctx, app));
   try {
     return await withTimeout(work, ms, () => new StudioV2ModuleTimeoutError(module.id, ms));
   } catch (error: unknown) {
@@ -224,25 +229,25 @@ async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleConte
   }
 }
 
-const ROUTE_METHODS = new Set(["route", "get", "post", "put", "patch", "delete", "all", "use", "on", "options", "mount", "basePath"]);
+const ROUTE_METHODS = ["route", "get", "post", "put", "patch", "delete", "all", "use", "on", "options", "mount", "basePath"] as const;
 
 /**
  * The app a module sees. Route registration works only while that module's start is
  * running; after it times out, fails, or startup ends, registering throws, so no route
  * appears after the gateway starts serving.
  */
-function sealableApp(app: StudioV2StartupContext["app"], moduleId: string, state: { open: boolean }) {
-  if (typeof app !== "object" || app === null) return app;
-  return new Proxy(app, {
-    get(target, prop, receiver) {
-      const value = Reflect.get(target, prop, receiver);
-      if (typeof prop !== "string" || !ROUTE_METHODS.has(prop) || typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        if (!state.open) throw new Error(`Studio v2 module ${moduleId} registered a route after startup ended`);
-        return Reflect.apply(value, target, args);
-      };
-    },
-  });
+function sealableApp(app: Hono, moduleId: string): () => void {
+  let open = true;
+  for (const method of ROUTE_METHODS) {
+    const register = app[method];
+    Object.defineProperty(app, method, {
+      value: (...args: unknown[]) => {
+        if (!open) throw new Error(`Studio v2 module ${moduleId} registered a route after startup ended`);
+        return Reflect.apply(register, app, args);
+      },
+    });
+  }
+  return () => { open = false; };
 }
 
 export async function runStudioV2Modules(
@@ -256,7 +261,8 @@ export async function runStudioV2Modules(
     ids.add(module.id);
   }
   const timeoutMs = options.startTimeoutMs ?? STUDIO_V2_MODULE_START_TIMEOUT_MS;
-  const moduleCtx: StudioV2ModuleContext = { ...ctx, ports: createStudioV2Ports() };
+  const { app: gateway, ...services } = ctx;
+  const moduleCtx: StudioV2ModuleServices = { ...services, ports: createStudioV2Ports() };
   if (typeof ctx.captureProductEvent === "function") {
     const capture = ctx.captureProductEvent;
     moduleCtx.ports.provide(PRODUCT_ANALYTICS_PORT, { capture: (event, properties) => capture(event, properties) });
@@ -264,22 +270,21 @@ export async function runStudioV2Modules(
   const started: string[] = [];
   const failed: string[] = [];
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
-  const routeStates: Array<{ open: boolean }> = [];
   for (const module of modules) {
-    const routeState = { open: true };
-    routeStates.push(routeState);
-    const perModuleCtx: StudioV2ModuleContext = { ...moduleCtx, app: sealableApp(ctx.app, module.id, routeState) };
+    const app = new Hono();
+    const seal = sealableApp(app, module.id);
     try {
-      const handle = await startWithTimeout(module, perModuleCtx, timeoutMs, options.log);
-      started.push(module.id);
+      const handle = await startWithTimeout(module, moduleCtx, app, timeoutMs, options.log);
       if (handle) handles.push({ id: module.id, handle });
+      if (app.routes.length) gateway.route("/", app);
+      started.push(module.id);
     } catch (error: unknown) {
-      routeState.open = false;
       failed.push(module.id);
       options.log("Studio v2 module failed to start", module.id, error);
+    } finally {
+      seal();
     }
   }
-  for (const state of routeStates) state.open = false;
   return {
     started,
     failed,

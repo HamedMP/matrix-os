@@ -6,12 +6,12 @@ import { describe, expect, it } from "vitest";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { STUDIO_V2_MODULES, type StudioV2ModuleContext } from "../../../packages/gateway/src/server/studio-v2-startup.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, FEATURE_GATE_PORT } from "../../../packages/gateway/src/brain/ports.js";
-import { startBrainStudio } from "../../../packages/gateway/src/startup/brain.js";
 import { createBrainDb, OWNER } from "./brain-test-support.js";
 
 describe("Brain Studio v2 module (D18)", () => {
   it("is registered once in STUDIO_V2_MODULES", () => {
-    expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws7-brain").map((module) => module.start)).toEqual([startBrainStudio]);
+    const modules = STUDIO_V2_MODULES.filter((module) => module.id === "ws7-brain");
+    expect(modules).toHaveLength(1);
   });
 
   it("mounts /api/brain from the shared context, gated by MATRIX_FLAGS, and closes", async () => {
@@ -23,7 +23,8 @@ describe("Brain Studio v2 module (D18)", () => {
     const provided = new Map<string, unknown>();
     const ports = { provide: (port: { id: string }, value: unknown) => { provided.set(port.id, value); }, get: (port: { id: string }) => provided.get(port.id) ?? null };
     const ctx = { app, homePath: home, kysely: store.db, ownerIds: [OWNER], env, fundedCredentialProvider: undefined, ports } as unknown as StudioV2ModuleContext;
-    const handle = await startBrainStudio(ctx);
+    const { start } = STUDIO_V2_MODULES.find((module) => module.id === "ws7-brain")!;
+    const handle = await start(ctx, app);
     try {
       const status = await app.request("/api/brain/status");
       expect(status.status).toBe(200);
@@ -46,7 +47,7 @@ describe("Brain Studio v2 module (D18)", () => {
       enabled = false;
       expect((await app.request("/api/brain/status")).status).toBe(503);
     } finally {
-      await handle.close?.();
+      await handle?.close?.();
       await store.destroy();
       await rm(home, { recursive: true, force: true });
     }

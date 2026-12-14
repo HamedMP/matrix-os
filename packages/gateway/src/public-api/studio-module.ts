@@ -8,7 +8,7 @@ export interface PublicApiFeatureGatePort { isEnabled(flag: string): Promise<boo
 export const PUBLIC_API_FEATURE_GATE_PORT = defineStudioV2Port<PublicApiFeatureGatePort>("public-api.featureGate");
 
 /** ws2-public-api: provides the real Studio v2 feature gate to every module (spec 2773 F1). */
-export const publicApiStudioModule: StudioV2Module = {
+export const publicApiStudioModule = {
   id: "ws2-public-api",
   async start(ctx) {
     const gate = createFeatureGate({
@@ -28,4 +28,4 @@ export const publicApiStudioModule: StudioV2Module = {
       isEnabled: async (flag) => isStudioV2Flag(flag) && gate.isEnabled(flag),
     });
   },
-};
+} satisfies StudioV2Module;

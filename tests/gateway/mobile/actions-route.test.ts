@@ -470,7 +470,7 @@ describe("WS-17 Studio v2 gateway module (D18)", () => {
     try {
       const result = await runStudioV2Modules(ctx as never, [{
         id: "ws17-mobile",
-        start: (context) => startMobileStudio(context).finally(finishStart),
+        start: (context, app) => startMobileStudio({ ...context, app }).finally(finishStart),
       }], { log, startTimeoutMs: 20 });
       expect(result.failed).toEqual(["ws17-mobile"]);
       releaseSchema();
