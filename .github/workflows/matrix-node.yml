@@ -100,7 +100,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --locked
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            # Darwin's Unix sockets have a short pathname limit. Keep the
+            # fixtures under a private short root rather than /var/folders.
+            export TMPDIR="$(mktemp -d /tmp/mn.XXXXXX)"
+            trap 'rm -rf "$TMPDIR"' EXIT
+          fi
+          cargo test --locked
 
   # The Rust tests write the wire fixtures; this checks the platform-side Zod
   # contract against the same files, so neither side can drift alone.
