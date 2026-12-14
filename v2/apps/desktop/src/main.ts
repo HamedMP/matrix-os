@@ -2,9 +2,22 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { themePreferences, type DesktopCommand } from "@mos/client/host";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, Notification, protocol, session, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  MessageChannelMain,
+  nativeTheme,
+  net,
+  Notification,
+  protocol,
+  session,
+  shell,
+} from "electron";
 import { colors } from "@mos/ui/tokens";
 
+import { startAgentHost } from "./agent/host.ts";
 import { developmentCsp, productionCsp } from "./csp.ts";
 import { guardQuitShortcut } from "./quit-guard.ts";
 import { registerFileHandlers } from "./files/handlers.ts";
@@ -303,6 +316,8 @@ function quitEndingTerminals() {
   target.webContents.send("command", "quit-end-terminals");
 }
 
+let agentHost: ReturnType<typeof startAgentHost> | null = null;
+
 const createWindow = (): void => {
   const isMac = process.platform === "darwin";
   const window = new BrowserWindow({
@@ -349,6 +364,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     terminalHost?.shutdown();
+    agentHost?.shutdown();
   });
 
   app.on("window-all-closed", () => {
@@ -376,6 +392,13 @@ if (!app.requestSingleInstanceLock()) {
         quit: () => {
           if (!quitting) app.quit();
         },
+      });
+      agentHost = startAgentHost({
+        ipc: ipcMain,
+        isTrusted: trustedSender,
+        channel: () => new MessageChannelMain(),
+        appDir: __dirname,
+        cwd: app.getPath("home"),
       });
       if (!devUrl) await registerAppProtocol();
       await registerFiles();

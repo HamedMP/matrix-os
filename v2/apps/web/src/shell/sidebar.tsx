@@ -6,6 +6,7 @@ import { StatusDot } from "@mos/ui/components/status";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { NewChatRow } from "../chat/tabs-section";
 import { computerIcon, computerMeta, computerStatus } from "../labels";
 import { GoTo, setGoToOpen } from "../library/go-to";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
@@ -74,6 +75,7 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
       <TerminalTabsSection />
       <span className="flex-1" />
       <div className="border-t border-border pt-2">
+        <NewChatRow />
         <NewTerminalRow />
       </div>
       <GoTo />

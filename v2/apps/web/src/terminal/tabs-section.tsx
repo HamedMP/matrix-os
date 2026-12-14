@@ -7,9 +7,11 @@ import { Popover } from "@mos/ui/components/popover";
 import { SessionTabRow } from "@mos/ui/components/session-tab-row";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
 import { useRouter } from "@tanstack/react-router";
-import { Plus, SquareTerminal } from "lucide-react";
+import { MessageSquare, Plus, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 
+import { ChatTabRows, ClosedChatList, useOpenChatCount, useViewedChatTab } from "../chat/tabs-section";
+import { openNewChat } from "../chat/open";
 import { computerIcon, computerStatus } from "../labels";
 import { useTerminals, useWorld } from "../world";
 import { thisComputer, workspaceKeyOf } from "./actions";
@@ -35,6 +37,8 @@ export const TerminalTabsSection = () => {
   const key = computer ? workspaceKeyOf(computer.id) : "";
   const workspace = useWorkspace(key);
   const [expanded, setExpanded] = useState(true);
+  const chats = useOpenChatCount();
+  const viewingChat = useViewedChatTab() !== undefined;
   if (!computer) return null;
 
   const show = () => void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
@@ -44,7 +48,7 @@ export const TerminalTabsSection = () => {
     <>
       <SectionHeader
         label={`Tabs · ${computer.name}`}
-        count={workspace.tabs.length}
+        count={workspace.tabs.length + chats}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
         actions={
@@ -61,7 +65,7 @@ export const TerminalTabsSection = () => {
                 icon={<SquareTerminal />}
                 label={label}
                 meta={chip}
-                selected={tab.id === workspace.selected}
+                selected={tab.id === workspace.selected && !viewingChat}
                 onSelect={() => {
                   selectTab(key, tab.id);
                   show();
@@ -71,11 +75,17 @@ export const TerminalTabsSection = () => {
               />
             );
           })}
+          <ChatTabRows />
           <Popover title="Open a session" trigger={<SidebarRow icon={<Plus />} label="Open a session…" />}>
             <Button variant="ghost" size="md" onClick={() => runNewTerminal(router, world)}>
               <SquareTerminal />
               New terminal
             </Button>
+            <Button variant="ghost" size="md" onClick={() => openNewChat(router, world)}>
+              <MessageSquare />
+              New chat
+            </Button>
+            <ClosedChatList />
             {workspace.background.length === 0 ? (
               <p className="text-small text-muted-foreground">Terminals you close keep running and show up here.</p>
             ) : (

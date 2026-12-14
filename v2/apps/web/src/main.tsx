@@ -6,6 +6,8 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
+import { ChatKeys } from "./chat/keys";
+import { withChats } from "./chat/world";
 import { trackInputModality } from "./input-modality";
 import { Notifications } from "./notifications/notifications";
 import { router } from "./router";
@@ -21,11 +23,12 @@ if (!root) throw new Error("Missing #root");
 
 createRoot(root).render(
   <StrictMode>
-    <ClientProvider client={createSimulatedClient()}>
+    <ClientProvider client={withChats(createSimulatedClient())}>
       <TooltipProvider delay={400}>
         <RouterProvider router={router} />
         <QuitHint />
         <Notifications />
+        <ChatKeys />
       </TooltipProvider>
     </ClientProvider>
   </StrictMode>,

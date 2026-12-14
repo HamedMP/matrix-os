@@ -1,0 +1,76 @@
+import { HarnessStatus, SessionId, TurnId, type StreamItem } from "@mos/contracts";
+
+import { ChatError, chatPortMessage, type ChatSubscription, type ChatsPort, type DesktopChatBridge } from "./port.ts";
+import { createRpc } from "./rpc.ts";
+
+const field = (raw: unknown, key: string): unknown =>
+  typeof raw === "object" && raw !== null && key in raw ? Reflect.get(raw, key) : undefined;
+
+const parseTurn = (raw: unknown) => {
+  const sessionId = SessionId.safeParse(field(raw, "sessionId"));
+  const turnId = TurnId.safeParse(field(raw, "turnId"));
+  if (!sessionId.success || !turnId.success) throw new ChatError("rejected", "The chat engine sent a bad reply.");
+  return { sessionId: sessionId.data, turnId: turnId.data };
+};
+
+const requestPort = (bridge: DesktopChatBridge) =>
+  new Promise<MessagePort>((resolve) => {
+    const id = crypto.randomUUID();
+    const adopt = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (field(event.data, "type") !== chatPortMessage || field(event.data, "id") !== id) return;
+      const [port] = event.ports;
+      if (!port) return;
+      window.removeEventListener("message", adopt);
+      resolve(port);
+    };
+    window.addEventListener("message", adopt);
+    bridge.requestPort(id);
+  });
+
+export const createDesktopChats = (bridge: DesktopChatBridge): ChatsPort => {
+  const rpc = createRpc(requestPort(bridge));
+  const subscriptions = new Map<SessionId, ChatSubscription>();
+
+  const open = (sessionId: SessionId, subscription: ChatSubscription) =>
+    rpc.request("subscribe", { sessionId, afterSeq: subscription.afterSeq() }).catch((error: unknown) => {
+      if (!(error instanceof ChatError)) throw error;
+      console.warn("chat: subscribe failed", error.reason);
+    });
+
+  rpc.onStream((sessionId: SessionId, item: StreamItem) => subscriptions.get(sessionId)?.onItem(item));
+  rpc.onRestart(() => {
+    for (const [sessionId, subscription] of subscriptions) void open(sessionId, subscription);
+  });
+
+  return {
+    availability: "available",
+    harnesses: async (computerId) => {
+      const raw = await rpc.request("harnesses", { computerId }, 15_000);
+      const parsed = HarnessStatus.array().max(16).safeParse(raw);
+      if (!parsed.success) throw new ChatError("rejected", "The chat engine sent a bad harness list.");
+      return parsed.data;
+    },
+    startChat: async (input) => parseTurn(await rpc.request("startChat", input)),
+    sendMessage: async (input) => parseTurn(await rpc.request("sendMessage", { ...input, intent: "turn" })),
+    retryTurn: async (input) => parseTurn(await rpc.request("retryTurn", input)),
+    stopTurn: async (turn) => {
+      await rpc.request("stopTurn", turn);
+    },
+    answerRequest: async (input) => {
+      await rpc.request("answerRequest", input);
+    },
+    subscribe: (sessionId, subscription) => {
+      subscriptions.set(sessionId, subscription);
+      void open(sessionId, subscription);
+      return () => {
+        if (subscriptions.get(sessionId) !== subscription) return;
+        subscriptions.delete(sessionId);
+        rpc.request("unsubscribe", { sessionId }).catch((error: unknown) => {
+          if (!(error instanceof ChatError)) throw error;
+          console.warn("chat: unsubscribe failed", error.reason);
+        });
+      };
+    },
+  };
+};

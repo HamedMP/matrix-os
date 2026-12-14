@@ -10,6 +10,7 @@ import type {
   terminalChannels,
   ThemePreference,
 } from "@mos/client/host";
+import type { chatChannels, chatPortMessage, DesktopChatBridge } from "@mos/client/chat";
 import type { PortRole, terminalPortMessage } from "@mos/contracts";
 
 const platforms: readonly DesktopPlatform[] = ["darwin", "win32", "linux"];
@@ -58,7 +59,21 @@ const terminal: DesktopTerminalBridge = Object.freeze({
   quit: (endTerminals: boolean) => ipcRenderer.send(terminalChannelNames.quit, { endTerminals }),
 });
 
-const bridge: DesktopBridge = Object.freeze({
+const chatChannel: (typeof chatChannels)["port"] = "chat:port";
+const chatMessage: typeof chatPortMessage = "mos:chat-port";
+
+ipcRenderer.on(chatChannel, (event, reply: unknown) => {
+  const [port] = event.ports;
+  const id = typeof reply === "object" && reply !== null ? Reflect.get(reply, "id") : null;
+  if (!port || typeof id !== "string" || !/^[a-z0-9-]{8,64}$/.test(id)) return;
+  window.postMessage({ type: chatMessage, id }, window.location.origin, [port]);
+});
+
+const chat: DesktopChatBridge = Object.freeze({
+  requestPort: (id: string) => ipcRenderer.send(chatChannel, { id }),
+});
+
+const bridge: DesktopBridge & { readonly chat: DesktopChatBridge } = Object.freeze({
   platform: toPlatform(process.platform),
   appVersion,
   setThemeSource: (preference: ThemePreference) => ipcRenderer.send("theme:set", preference),
@@ -79,6 +94,7 @@ const bridge: DesktopBridge = Object.freeze({
     return () => ipcRenderer.removeListener("notification:click", forward);
   },
   terminal,
+  chat,
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

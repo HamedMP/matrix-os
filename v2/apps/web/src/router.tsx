@@ -1,6 +1,7 @@
 import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
+import { ChatScreen } from "./chat/chat-screen";
 import { DesktopShell } from "./desktop/desktop-shell";
 import { FileTab } from "./files/file-tab";
 import { FilesPlace } from "./files/files-place";
@@ -108,6 +109,16 @@ const fileRoute = createRoute({
   component: FileTab,
 });
 
+const chatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/chats/$tabId",
+  params: {
+    parse: ({ tabId }) => ({ tabId: /^[a-z0-9-]{8,64}$/.test(tabId) ? tabId : "missing" }),
+    stringify: ({ tabId }) => ({ tabId }),
+  },
+  component: ChatScreen,
+});
+
 const spacesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces", component: SpacesDirectory });
 
 const newSpaceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces/new", component: NewSpace });
@@ -135,6 +146,7 @@ export const router = createRouter({
     spaceRoute,
     filesRoute,
     fileRoute,
+    chatRoute,
   ]),
   history: createHashHistory(),
 });

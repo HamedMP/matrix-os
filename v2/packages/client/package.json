@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./simulated": "./src/simulated/index.ts",
-    "./host": "./src/host.ts"
+    "./host": "./src/host.ts",
+    "./chat": "./src/chat/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

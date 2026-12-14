@@ -1,0 +1,33 @@
+import type { WorldSnapshot } from "@mos/client";
+import type { useRouter } from "@tanstack/react-router";
+
+import { placeOfMatch } from "../keyboard/navigation";
+import { chatTab, newChatTab, reopenChatTab } from "./tabs";
+
+type Router = ReturnType<typeof useRouter>;
+
+export const thisComputer = (world: WorldSnapshot) =>
+  world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
+
+export const showChat = (router: Router, tabId: string) => {
+  reopenChatTab(tabId);
+  return router.navigate({ to: "/chats/$tabId", params: { tabId } });
+};
+
+export const openNewChat = (router: Router, world: WorldSnapshot) => {
+  const computer = thisComputer(world);
+  if (!computer) return;
+  const place = placeOfMatch(router.state.matches.at(-1));
+  const space = place?.kind === "space" ? world.spaces.find((candidate) => candidate.id === place.spaceId) : undefined;
+  const projectId =
+    place?.kind === "project" ? place.projectId : space?.projectIds.length === 1 ? (space.projectIds[0] ?? null) : null;
+  const current = router.state.matches.at(-1)?.params;
+  const viewing =
+    current && "tabId" in current && typeof current.tabId === "string" ? chatTab(current.tabId) : undefined;
+  const tab = newChatTab({
+    computerId: computer.id,
+    projectId: projectId ?? viewing?.projectId ?? null,
+    spaceId: space?.id ?? viewing?.spaceId ?? null,
+  });
+  void showChat(router, tab.id);
+};
