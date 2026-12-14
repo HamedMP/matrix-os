@@ -3,23 +3,7 @@ import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
 import { cn } from "@mos/ui/lib/utils";
 import { Outlet, useParams } from "@tanstack/react-router";
-import {
-  AppWindow,
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  Columns2,
-  Ellipsis,
-  FlaskConical,
-  Globe,
-  Layers,
-  LayoutGrid,
-  ListTree,
-  PanelLeft,
-  Plus,
-  Settings,
-  Users,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Layers, PanelLeft, Plus, Settings } from "lucide-react";
 import { useState } from "react";
 
 import { computerIcon } from "../labels";
@@ -29,16 +13,6 @@ import { StatusBar } from "./status-bar";
 
 const host = currentHost();
 const leavesRoomForTrafficLights = host.kind === "desktop" && host.platform === "darwin";
-
-const railItems = [
-  { label: "Library", icon: <Layers /> },
-  { label: "People", icon: <Users /> },
-  { label: "Agents", icon: <FlaskConical /> },
-  { label: "Browser", icon: <Globe /> },
-  { label: "Schedule", icon: <Calendar /> },
-  { label: "Apps", icon: <LayoutGrid /> },
-  { label: "More", icon: <Ellipsis /> },
-] as const;
 
 export const WindowShell = () => {
   const world = useWorld();
@@ -53,7 +27,7 @@ export const WindowShell = () => {
           <header
             className={cn(
               "flex h-titlebar items-center gap-2 pr-2 app-drag",
-              leavesRoomForTrafficLights ? "pl-18.5" : "pl-3.5",
+              leavesRoomForTrafficLights ? "pl-21" : "pl-3.5",
             )}
           >
             <span className="font-semibold">Matrix</span>
@@ -72,15 +46,7 @@ export const WindowShell = () => {
           </header>
           <div className="flex min-h-0 flex-1">
             <nav aria-label="Views" className="flex w-rail flex-col items-center gap-2 pt-1 pb-2">
-              {railItems.map((item, index) => (
-                <IconButton
-                  key={item.label}
-                  label={item.label}
-                  icon={item.icon}
-                  active={index === 0}
-                  tooltipSide="right"
-                />
-              ))}
+              <IconButton label="Library" icon={<Layers />} active tooltipSide="right" />
               <span className="flex-1" />
               <IconButton label="Settings" icon={<Settings />} tooltipSide="right" />
             </nav>
@@ -100,9 +66,6 @@ export const WindowShell = () => {
             ) : null}
             <IconButton label="New place" icon={<Plus />} />
             <span className="flex-1" />
-            <IconButton label="Single view" icon={<AppWindow />} active />
-            <IconButton label="List view" icon={<ListTree />} />
-            <IconButton label="Split view" icon={<Columns2 />} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <Outlet />
