@@ -115,6 +115,13 @@ export interface UserMachinesTable {
   awake_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  metal_suspend_lease_until: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  metal_update_apply_generation: Generated<number | null>;
+  metal_update_apply_request_id: Generated<string | null>;
+  metal_update_apply_check_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  metal_update_intent: Generated<string | null>;
+  metal_update_allow_rollback: Generated<boolean>;
+  metal_update_sha256: Generated<string | null>;
   metal_update_version: Generated<string | null>;
   metal_update_generation: Generated<number | null>;
   metal_update_request_id: Generated<string | null>;

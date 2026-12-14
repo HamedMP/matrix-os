@@ -81,6 +81,8 @@ async function writeJson(path, value) {
 async function writeRelease() {
   const release = { ...releaseMetadata(), ...await nginxVersions() };
   await writeJson(join(stageDir, "release.json"), release);
+  await mkdir(join(stageDir, "app"), { recursive: true });
+  await writeFile(join(stageDir, "app", "BUNDLE_GIT_COMMIT"), `${release.gitCommit}\n`);
   await writeJson(join(distDir, "release.json"), release);
 }
 

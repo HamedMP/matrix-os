@@ -23,6 +23,7 @@ readonly UPDATE_TRIGGER="$APP_DIR/.update-now"
 readonly UPDATE_CHANNEL_FILE="$APP_DIR/.update-channel"
 readonly UPDATE_VERSION_FILE="$APP_DIR/.update-version"
 readonly UPDATE_ERROR_MARKER="$APP_DIR/.update-error.json"
+readonly PINNED_UPDATE_REQUEST="$STAGING_DIR/pinned-update.json"
 readonly UPDATE_PHASE_MARKER="$STAGING_DIR/update-phase"
 readonly UPDATE_TRANSACTION_DIR="$STAGING_DIR/update-transaction"
 readonly UPDATE_TRANSACTION_STATE="$UPDATE_TRANSACTION_DIR/state"
@@ -48,8 +49,6 @@ readonly TERMINAL_RUNTIME_MAX_GENERATIONS="${MATRIX_TERMINAL_RUNTIME_MAX_GENERAT
 log() { echo "matrix-sync-agent: $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 current_version() { cat "$VERSION_FILE" 2>/dev/null || echo "unknown"; }
 platform_url() { echo "${MATRIX_UPDATE_MANIFEST_BASE_URL:-${PLATFORM_INTERNAL_URL:-https://app.matrix-os.com}}"; }
-staged_release_metadata=""
-
 # The transaction records activity before stopping services. Enablement alone
 # is not intent: older bundles enabled Symphony on every VPS.
 resume_symphony_after_update() {
@@ -289,82 +288,6 @@ stop_runtime_services() {
         ;;
     esac
   done
-}
-
-cleanup_staged_release_metadata() {
-  if [ -n "$staged_release_metadata" ]; then
-    sudo rm -f -- "$staged_release_metadata" || true
-    staged_release_metadata=""
-  fi
-}
-
-stage_release_metadata() {
-  local source="$1" expected_version="$2" actual_version incoming
-  staged_release_metadata=""
-  [ -f "$source" ] && [ ! -L "$source" ] || {
-    log "ERROR: bundle release metadata is missing or invalid"
-    return 1
-  }
-  actual_version="$(python3 - "$source" <<'PY'
-import json
-import os
-import stat
-import sys
-
-fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
-try:
-    metadata = os.fstat(fd)
-    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size < 2 or metadata.st_size > 65536:
-        raise ValueError("invalid release metadata")
-    payload = os.read(fd, 65537)
-    if len(payload) > 65536:
-        raise ValueError("oversized release metadata")
-    version = json.loads(payload).get("version")
-    if not isinstance(version, str):
-        raise ValueError("missing release version")
-    print(version)
-finally:
-    os.close(fd)
-PY
-  )" || return 1
-  [ "$actual_version" = "$expected_version" ] || {
-    log "ERROR: bundle release metadata does not match the requested version"
-    return 1
-  }
-  if [ -L "$RELEASE_FILE" ] || { [ -e "$RELEASE_FILE" ] && [ ! -f "$RELEASE_FILE" ]; }; then
-    log "ERROR: installed release metadata has an invalid file type"
-    return 1
-  fi
-  incoming="$RELEASE_FILE.incoming.$$"
-  sudo rm -f -- "$incoming" || return 1
-  if ! sudo install -o root -g matrix -m 0644 "$source" "$incoming"; then
-    sudo rm -f -- "$incoming"
-    return 1
-  fi
-  staged_release_metadata="$incoming"
-}
-
-commit_release_metadata() {
-  local rollback_incoming
-  [ -n "$staged_release_metadata" ] && [ -f "$staged_release_metadata" ] && [ ! -L "$staged_release_metadata" ] || return 1
-  rollback_incoming="$RELEASE_ROLLBACK_FILE.incoming.$$"
-  sudo rm -f -- "$rollback_incoming" || return 1
-  if [ -f "$RELEASE_FILE" ] && [ ! -L "$RELEASE_FILE" ]; then
-    if ! sudo install -o root -g matrix -m 0644 "$RELEASE_FILE" "$rollback_incoming" \
-      || ! sudo mv -Tf "$rollback_incoming" "$RELEASE_ROLLBACK_FILE"; then
-      sudo rm -f -- "$rollback_incoming"
-      return 1
-    fi
-  else
-    sudo rm -f -- "$RELEASE_ROLLBACK_FILE" || return 1
-  fi
-  sudo mv -Tf "$staged_release_metadata" "$RELEASE_FILE" || return 1
-  staged_release_metadata=""
-}
-
-restore_rollback_release_metadata() {
-  [ -f "$RELEASE_ROLLBACK_FILE" ] && [ ! -L "$RELEASE_ROLLBACK_FILE" ] || return 1
-  sudo mv -Tf "$RELEASE_ROLLBACK_FILE" "$RELEASE_FILE" || return 1
 }
 
 # BEGIN funded host bootstrap
@@ -1373,8 +1296,8 @@ prepare_triggered_update() {
 
 # ── Apply update ─────────────────────────────────────────────────────
 apply_update() {
-  local trigger_source="${1:-other}"
-  if [ ! -f "$UPDATE_MARKER" ]; then
+  local trigger_source="${1:-other}" pinned_version="${2:-}" pinned_sha="${3:-}" allow_rollback="${4:-false}"
+  if [ -z "$pinned_version" ] && [ ! -f "$UPDATE_MARKER" ]; then
     log "No update available — nothing to apply"; return 1
   fi
   # Preserve pending proof before download can replace its archive or phase.
@@ -1390,12 +1313,12 @@ apply_update() {
   local manifest version sha256 bundle_url cur bundle_file extract_dir
   local request_identity validation_status
   request_identity="$(update_request_identity)" || return 1
-  if manifest="$(load_trusted_apply_manifest)"; then :;
+  if manifest="$(load_trusted_apply_manifest "$pinned_version" "$pinned_sha")"; then :;
   else
     validation_status=$?
     # Transient failures retain the request; permanent failures claim only the
     # unchanged trigger. Concurrent replacements survive that atomic claim.
-    if [ "$validation_status" -eq 2 ]; then
+    if [ "$validation_status" -eq 2 ] && [ "$trigger_source" != pinned ]; then
       reject_unchanged_update_request "$request_identity" || return 1
     fi
     write_update_error "update_request_rejected" \
@@ -1406,6 +1329,13 @@ apply_update() {
   sha256="$(json_field "$manifest" sha256)"
   bundle_url="$(json_field "$manifest" url)"
   cur="$(current_version)"
+  if [ "$trigger_source" = pinned ]; then
+    if ! pinned_update_can_apply "$version" "$cur" "$allow_rollback"; then
+      write_update_error "update_rollback_not_authorized" "The pinned update could not be verified as a forward update." "$version"
+      return 1
+    fi
+    write_prepared_update_marker "$manifest" || return 1
+  fi
   if sudo /usr/bin/test -f /var/lib/matrix-funded-host-config/applied.json \
     && [ "$(compare_host_bundle_versions "$version" "$cur")" != newer ] && [ "$version" != "$cur" ]; then
     # Retain current app; only the saved exact prior protected receipt can
@@ -1481,7 +1411,7 @@ apply_update() {
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
     return 1
   fi
-  if ! stage_release_metadata "$extract_dir/release.json" "$version"; then
+  if ! stage_release_metadata "$extract_dir/release.json" "$version" "$sha256"; then
     log "ERROR: Release metadata staging failed; aborting before app replacement"
     write_update_error "release_metadata_invalid" "The release metadata could not be staged safely." "$version"
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1760,12 +1690,12 @@ apply_update() {
   fi
   cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
   clean_staging || true
-  restart_sync_agent_after_update
+  if [ "$trigger_source" != pinned ]; then restart_sync_agent_after_update; fi
 }
 
 run_apply_update() {
-  local trigger_source="${1:-other}" status version=""
-  if apply_update "$trigger_source"; then
+  local status version=""
+  if apply_update "$@"; then
     return 0
   else
     status=$?
@@ -1809,7 +1739,7 @@ clean_staging() {
     fi
     sudo rm -rf -- "$path"
     count=$((count + 1))
-  done < <(find "$STAGING_DIR" -mindepth 1 -maxdepth 1 \( -name 'failed-*' -o -name 'bundle-*' \) -print0)
+  done < <(find "$STAGING_DIR" -mindepth 1 -maxdepth 1 \( -name 'failed-*' -o -name 'bundle-*' -o -name 'pinned-update-*.tmp' -o -name 'pinned-update-metadata.*' \) -print0)
   if [ "$count" -gt 0 ]; then
     log "Cleaned $count stale staging artifacts"
   fi
@@ -1825,7 +1755,7 @@ clean_staging_now() {
     pending_same_version_repair_archive "$path" && continue
     sudo rm -rf -- "$path"
     count=$((count + 1))
-  done < <(find "$STAGING_DIR" -mindepth 1 -maxdepth 1 \( -name 'failed-*' -o -name 'bundle-*' \) -print0)
+  done < <(find "$STAGING_DIR" -mindepth 1 -maxdepth 1 \( -name 'failed-*' -o -name 'bundle-*' -o -name 'pinned-update-*.tmp' -o -name 'pinned-update-metadata.*' \) -print0)
   if [ "$count" -gt 0 ]; then
     log "Cleaned $count update staging artifacts"
   fi
@@ -1966,6 +1896,9 @@ sudo /usr/bin/install -d -o matrix -g matrix -m 0755 -- "$STAGING_DIR"
 clean_staging
 clean_legacy_upgrade_artifacts || true
 recover_interrupted_update
+# Any request left by the old process has settled or been recovered above.
+rm -f -- "$PINNED_UPDATE_REQUEST"
+touch -- "$STAGING_DIR/pinned-update-capable"
 funded_installed_version="$(cat "$APP_DIR/BUNDLE_VERSION" 2>/dev/null || true)"
 if [[ "$funded_installed_version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] && [ ! -e "$UPDATE_PHASE_MARKER" ]; then
   # Startup installs independently verified bytes only; it never stops a runtime.
@@ -1981,6 +1914,7 @@ reconcile_legacy_r2_credentials || log "WARN: legacy R2 credential removal defer
 last_staging_cleanup="$(date +%s)"
 
 while true; do
+  process_pinned_host_update
   # React to trigger files and signals
   if [ -f "$UPDATE_TRIGGER" ]; then
     rm -f "$AUTO_APPLY_FAILED_MARKER"
@@ -2047,7 +1981,7 @@ while true; do
   # Sleep in 6s increments (50x = 5 min) so we react quickly to triggers
   for _ in $(seq 1 50); do
     sleep 6
-    if [ -f "$UPDATE_TRIGGER" ] || [ -f "$ROLLBACK_TRIGGER" ] || [ -f "$UPDATE_REPAIR_TRIGGER" ] || [ "$update_requested" = true ]; then
+    if [ -f "$PINNED_UPDATE_REQUEST" ] || [ -f "$UPDATE_TRIGGER" ] || [ -f "$ROLLBACK_TRIGGER" ] || [ -f "$UPDATE_REPAIR_TRIGGER" ] || [ "$update_requested" = true ]; then
       break
     fi
   done

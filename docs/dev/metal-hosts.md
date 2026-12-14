@@ -193,11 +193,19 @@ disks and the qualified image keep their state.
 The existing platform release rollout queues customer metal guests.
 `POST /vps/deploy` with an exact `version` and one customer `handle` returns
 a `queued` result for that guest. Fleet responses include the count of
-accepted metal requests. The metal worker picks up a queued guest after
-its normal wake marks it running, checks its running version over ingress,
-and uses the standard guest updater. Keep the original thin disk and
-snapshot. For live validation, check the installed and running versions,
-the gateway, shell and sync agent, and a fresh `matrix-support` SSH session.
+accepted metal requests. The worker waits for the guest's normal wake and
+allows one apply per host while thin-pool headroom is available. The guest
+stays awake through the apply. Check both the installed release digest and
+the running gateway build before counting a guest as updated.
+
+Channel and subscription rollouts move forward. A deliberate rollback
+requires a single customer `handle`, the exact registered `version`, and
+`allowRollback: true`. The guest's protected rollback checks still apply.
+Guests on releases that predate pinned updates need an operator-qualified
+bootstrap to a release with the new gateway and sync agent.
+
+For live validation, check the installed and running releases, the gateway,
+shell and sync agent, and a fresh `matrix-support` SSH session.
 
 ## Enable in production
 

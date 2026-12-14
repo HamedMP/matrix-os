@@ -111,6 +111,7 @@ export interface DeployResult {
 }
 
 export interface DeployTarget {
+  allowRollback?: boolean;
   version?: string;
   channel?: 'stable' | 'canary' | 'beta' | 'dev';
   handle?: string;

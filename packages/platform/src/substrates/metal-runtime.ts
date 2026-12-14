@@ -4,7 +4,7 @@ import { appOrigin } from '../origins.js';
 import { createHostdClient, createHostdDispatcher } from './hostd-client.js';
 import { loadMetalSubstrateConfig } from './metal-config.js';
 import { createMetalHostsRepository } from './metal-hosts-repository.js';
-import { createMetalProvisioner, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
+import { createMetalProvisioner, METAL_CAPACITY_TIMEOUT_MS, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
 import { reconcileMetalCustomerUpdates } from './metal-customer-updates.js';
 import { createMetalVmDeletionDrainer } from './metal-vm-deletions.js';
 import { createLifecycleReader } from './metal-lifecycle-reader.js';
@@ -178,7 +178,15 @@ export function createConfiguredMetalRuntime(input: {
       reconcileStale: () => provisioner.reconcileStale(),
       drainOnce: () => drainer.drainOnce(),
       ...(substrates && platformSecret ? {
-        reconcileUpdates: () => reconcileMetalCustomerUpdates({ db: input.db, substrates, platformSecret }),
+        reconcileUpdates: () => reconcileMetalCustomerUpdates({
+          db: input.db, substrates, platformSecret,
+          poolMaxDataPercent: metal.poolMaxDataPercent,
+          poolMaxMetadataPercent: metal.poolMaxMetadataPercent,
+          async readCapacity(hostId) {
+            const host = await hosts.get(hostId);
+            return host?.status === 'active' ? clientFor(host).capacity(AbortSignal.timeout(METAL_CAPACITY_TIMEOUT_MS)) : null;
+          },
+        }),
       } : {}),
       singleton: (run) => runAsSingleton(input.db, METAL_MAINTENANCE_LOCK_KEY, run),
       log,

@@ -9,7 +9,7 @@ import {
   readSync,
   statfsSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { cpus, freemem, loadavg, totalmem } from "node:os";
 import { loadSkills, resolveKernelConfigFile } from "@matrix-os/kernel";
 import type { HostBundleRelease } from "./system-update.js";
@@ -284,6 +284,18 @@ function readHostBootstrapAttestation(): HostBootstrapAttestation | undefined {
     if (!isMissingFileError(err)) {
       logSystemInfoReadFailure("Failed to read host bootstrap attestation", err);
     }
+    return undefined;
+  }
+}
+
+// Read at gateway startup so a later swap cannot relabel a running process.
+export function readPackagedBuildCommit(): string | undefined {
+  const versionFile = process.env.MATRIX_BUNDLE_VERSION_FILE ?? "/opt/matrix/app/BUNDLE_VERSION";
+  try {
+    const commit = readBoundedTextFile(join(dirname(versionFile), "BUNDLE_GIT_COMMIT")).trim();
+    return /^[a-f0-9]{7,64}$/.test(commit) ? commit : undefined;
+  } catch (error: unknown) {
+    if (!isMissingFileError(error)) logSystemInfoReadFailure("Failed to read packaged build commit", error);
     return undefined;
   }
 }

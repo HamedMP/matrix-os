@@ -68,6 +68,8 @@ export const SLEEP_PASS_BUDGET_MS = 30_000;
 /** The platform waits this long for hostd's suspend answer; a late answer is handled as a lost one. */
 export const SUSPEND_WAIT_MS = 15_000;
 const SUSPEND_POLL_INTERVAL_MS = 500;
+// Hostd can finish a snapshot after the platform's shorter confirmation wait.
+const SUSPEND_LEASE_MS = 5 * 60_000;
 /** A failing scheduled wake is retried after 1 min, doubling up to this cap, so failures rotate behind fresh wakes. */
 export const WAKE_RETRY_BASE_MS = 60_000;
 export const WAKE_RETRY_MAX_MS = 15 * 60_000;
@@ -382,13 +384,16 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     // arrived during the lifecycle read).
     const idleBefore = new Date(nowMs - (verdict.guard ? IDLE_GUARD_AFTER_MS : IDLE_SLEEP_AFTER_MS));
     const previousWake = machine.nextWakeAt === null ? null : new Date(machine.nextWakeAt);
+    const suspendLeaseUntil = new Date(nowMs + SUSPEND_LEASE_MS);
     const claimed = await db.executor.updateTable('user_machines')
-      .set({ next_wake_at: verdict.nextWakeAt })
+      .set({ next_wake_at: verdict.nextWakeAt, metal_suspend_lease_until: suspendLeaseUntil })
       .where('next_wake_at', previousWake === null ? 'is' : '=', previousWake)
       .where('machine_id', '=', machine.machineId)
       .where('generation', '=', machine.generation)
       .where('status', '=', 'running')
       .where('deleted_at', 'is', null)
+      .where(sql<boolean>`metal_update_apply_generation IS DISTINCT FROM generation`)
+      .where((eb) => eb.or([eb('metal_suspend_lease_until', 'is', null), eb('metal_suspend_lease_until', '<=', now)]))
       .where((eb) => eb.or([
         eb('last_activity_at', '<=', idleBefore),
         eb.and([eb('last_activity_at', 'is', null), eb('awake_since', '<=', idleBefore)]),
@@ -400,7 +405,21 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       return;
     }
 
-    // Clears the saved wake, only once the VM is known to be running (never after an unconfirmed suspend).
+    const releaseSuspendLease = (clearWake = false) => db.executor.updateTable('user_machines')
+      .set((eb) => ({
+        metal_suspend_lease_until: null,
+        ...(clearWake ? {
+          next_wake_at: eb.case().when(eb.and([
+            eb('status', '=', 'running'),
+            eb('next_wake_at', verdict.nextWakeAt === null ? 'is' : '=', verdict.nextWakeAt),
+          ])).then(null).else(eb.ref('next_wake_at')).end(),
+        } : {}),
+      }))
+      .where('machine_id', '=', machine.machineId)
+      .where('generation', '=', machine.generation)
+      .where('metal_suspend_lease_until', '=', suspendLeaseUntil)
+      .execute();
+    // Clears the saved wake only when the VM is known to be running.
     const release = () => db.executor.updateTable('user_machines').set({ next_wake_at: null })
       .where('machine_id', '=', machine.machineId)
       .where('generation', '=', machine.generation)
@@ -412,22 +431,25 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
     // already resumed work, and keep the post-stop guard for activity in flight.
     const beforeStop = await getUserMachine(db, machine.machineId);
     if (!beforeStop || beforeStop.deletedAt || beforeStop.generation !== machine.generation
-      || beforeStop.status !== 'running' || ms(beforeStop.nextWakeAt) !== (verdict.nextWakeAt?.getTime() ?? null)) return;
+      || beforeStop.status !== 'running' || ms(beforeStop.nextWakeAt) !== (verdict.nextWakeAt?.getTime() ?? null)) {
+      await releaseSuspendLease();
+      return;
+    }
     const lastWorkedAt = ms(beforeStop.lastActivityAt ?? beforeStop.awakeSince);
     if (lastWorkedAt === null || lastWorkedAt > idleBefore.getTime()) {
       log('sleep_skipped_changed', { machineId: machine.machineId });
-      await release();
+      await releaseSuspendLease(true);
       return;
     }
     if ((await resolvePlan(db))?.source !== 'free') {
       log('sleep_skipped_paid', { machineId: machine.machineId });
-      await release();
+      await releaseSuspendLease(true);
       return;
     }
     // Check the deadline after the final database read so hostd still has the lead time.
     if (verdict.nextWakeAt && verdict.nextWakeAt.getTime() <= clock().getTime()) {
       log('sleep_skipped_deadline', { machineId: machine.machineId });
-      await release();
+      await releaseSuspendLease(true);
       return;
     }
     let accepted = false;
@@ -474,10 +496,12 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       }
       // Record sleep only if no owner activity or scheduled wake won while hostd was suspending.
       const recorded = suspended && !due && await trx.executor.updateTable('user_machines')
-        .set({ status: ASLEEP_STATUS, awake_since: null, wake_failures: 0, ...(verdict.guard ? { idle_guard_at: tickNow } : {}) })
+        .set({ status: ASLEEP_STATUS, awake_since: null, wake_failures: 0, metal_suspend_lease_until: null, ...(verdict.guard ? { idle_guard_at: tickNow } : {}) })
         .where('machine_id', '=', machine.machineId)
         .where('generation', '=', machine.generation)
         .where('status', '=', 'running')
+        .where('metal_suspend_lease_until', '=', suspendLeaseUntil)
+        .where(sql<boolean>`metal_update_apply_generation IS DISTINCT FROM generation`)
         .where('next_wake_at', verdict.nextWakeAt === null ? 'is' : '=', verdict.nextWakeAt)
         .where('awake_since', awakeWhenClaimed === null ? 'is' : '=', awakeWhenClaimed)
         .where('deleted_at', 'is', null)
@@ -489,6 +513,7 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
         .executeTakeFirst();
       return { kind: 'free' as const, recorded };
     }, env);
+    if (suspended && (completion.kind === 'changed' || !completion.recorded)) await releaseSuspendLease();
     if (completion.kind === 'changed') {
       if (!completion.recovery) return;
       const recovery = completion.recovery;
@@ -552,6 +577,8 @@ export function createMetalSleeper(deps: MetalSleeperDeps): MetalSleeper {
       .where('m.substrate', '=', 'metal')
       .where('m.status', '=', 'running')
       .where('m.deleted_at', 'is', null)
+      .where(sql<boolean>`m.metal_update_apply_generation IS DISTINCT FROM m.generation`)
+      .where((eb) => eb.or([eb('m.metal_suspend_lease_until', 'is', null), eb('m.metal_suspend_lease_until', '<=', now)]))
       .where('m.awake_since', '<=', settledBefore)
       .where((eb) => eb.or([eb('m.next_wake_at', 'is', null), eb('m.next_wake_at', '>', now)]))
       .where((eb) => eb.or([eb('m.sleep_checked_at', 'is', null), eb('m.sleep_checked_at', '<=', recheckBefore)]))
