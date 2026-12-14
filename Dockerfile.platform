@@ -13,6 +13,7 @@ COPY packages/gateway/package.json packages/gateway/package.json
 COPY packages/herdr-core-client/package.json packages/herdr-core-client/package.json
 COPY packages/scope-runtime/package.json packages/scope-runtime/package.json
 COPY packages/terminal-runtime/package.json packages/terminal-runtime/package.json
+COPY packages/terminal-themes/package.json packages/terminal-themes/package.json
 COPY packages/kernel/package.json packages/kernel/package.json
 COPY packages/mcp-browser/package.json packages/mcp-browser/package.json
 COPY packages/observability/package.json packages/observability/package.json
@@ -86,6 +87,7 @@ COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/gate
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/herdr-core-client/package.json ./packages/herdr-core-client/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/scope-runtime/package.json ./packages/scope-runtime/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/terminal-runtime/package.json ./packages/terminal-runtime/package.json
+COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/terminal-themes/package.json ./packages/terminal-themes/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/kernel/package.json ./packages/kernel/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/mcp-browser/package.json ./packages/mcp-browser/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/observability/package.json ./packages/observability/package.json
@@ -99,6 +101,7 @@ COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/contra
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/herdr-core-client/src ./packages/herdr-core-client/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/scope-runtime/src ./packages/scope-runtime/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/terminal-runtime/dist ./packages/terminal-runtime/dist
+COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/terminal-themes/src ./packages/terminal-themes/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/sync-client/src ./packages/sync-client/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/gateway/dist ./packages/gateway/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/kernel/dist ./packages/kernel/dist
