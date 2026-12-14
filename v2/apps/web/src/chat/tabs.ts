@@ -13,6 +13,8 @@ const ChatTab = z.object({
   status: ChatSession.shape.status,
   updatedAt: z.iso.datetime(),
   open: z.boolean(),
+  renamed: z.boolean().optional(),
+  unread: z.boolean().optional(),
 });
 export type ChatTab = z.infer<typeof ChatTab>;
 
@@ -78,6 +80,17 @@ export const newChatTab = (place: {
   readonly projectId: ProjectId | null;
   readonly spaceId: SpaceId | null;
 }) => {
+  const empty = tabs.find(
+    (tab) =>
+      tab.open &&
+      !tab.sessionId &&
+      !tab.renamed &&
+      !draftOf(tab.id) &&
+      tab.computerId === place.computerId &&
+      tab.projectId === place.projectId &&
+      tab.spaceId === place.spaceId,
+  );
+  if (empty) return empty;
   const tab: ChatTab = {
     id: crypto.randomUUID(),
     sessionId: null,
@@ -130,36 +143,39 @@ export const setDraftPlace = (id: string, place: Partial<Pick<ChatTab, "computer
   patch(id, (tab) => (tab.sessionId ? tab : { ...tab, ...place }));
 
 export const startedChat = (id: string, sessionId: SessionId, title: string, harness: ChatTab["harness"]) =>
-  patch(id, (tab) => ({ ...tab, sessionId, title, harness, status: "working" }));
+  patch(id, (tab) => ({ ...tab, sessionId, title: tab.renamed ? tab.title : title, harness, status: "working" }));
 
-export const syncSession = (session: ChatSession) => {
-  const tab = tabs.find((candidate) => candidate.sessionId === session.id);
-  if (!tab) return;
-  if (tab.title === session.title && tab.status === session.status && tab.updatedAt === session.updatedAt) return;
-  patch(tab.id, (current) => ({
-    ...current,
-    title: session.title,
-    status: session.status,
-    harness: session.harness,
-    updatedAt: session.updatedAt,
-  }));
+export const renameChat = (id: string, value: string) => {
+  const title = value.trim().slice(0, 120);
+  if (title) patch(id, (tab) => ({ ...tab, title, renamed: true }));
 };
 
-const fromSession = (tab: ChatTab, session: ChatSession): ChatTab =>
-  tab.title === session.title &&
-  tab.status === session.status &&
-  tab.updatedAt === session.updatedAt &&
-  tab.harness === session.harness
-    ? tab
-    : { ...tab, title: session.title, status: session.status, harness: session.harness, updatedAt: session.updatedAt };
+export const markRead = (id: string) => {
+  if (chatTab(id)?.unread) patch(id, (tab) => ({ ...tab, unread: false }));
+};
+
+const fromSession = (tab: ChatTab, session: ChatSession): ChatTab => {
+  const title = tab.renamed ? tab.title : session.title;
+  const { status, updatedAt, harness } = session;
+  if (tab.title === title && tab.status === status && tab.updatedAt === updatedAt && tab.harness === harness)
+    return tab;
+  const unread =
+    tab.unread || (status !== "working" && status !== "idle" && (updatedAt !== tab.updatedAt || status !== tab.status));
+  return { ...tab, title, status, updatedAt, harness, unread };
+};
+
+export const syncSession = (session: ChatSession) => {
+  const tab = tabOfSession(session.id);
+  if (!tab) return;
+  const next = fromSession(tab, session);
+  if (tab !== next) patch(tab.id, () => next);
+};
 
 export const adoptSessions = (sessions: readonly ChatSession[]) => {
   const main = new Map(sessions.filter((session) => !session.parentId).map((session) => [session.id, session]));
-  const kept = tabs.flatMap((tab) => {
-    if (!tab.sessionId) return [tab];
-    const session = main.get(tab.sessionId);
-    if (session) return [fromSession(tab, session)];
-    return tab.open ? [tab] : [];
+  const kept = tabs.map((tab) => {
+    const session = tab.sessionId && main.get(tab.sessionId);
+    return session ? fromSession(tab, session) : tab;
   });
   const known = new Set(kept.flatMap((tab) => (tab.sessionId ? [tab.sessionId] : [])));
   const added = [...main.values()]
@@ -187,7 +203,7 @@ export const tabOfSession = (sessionId: SessionId) => tabs.find((tab) => tab.ses
 export const closeChatTab = (id: string) => {
   const tab = tabs.find((candidate) => candidate.id === id);
   if (!tab) return;
-  if (!tab.sessionId) publish(tabs.filter((candidate) => candidate.id !== id));
+  if (!tab.sessionId && !draftOf(id) && !tab.renamed) publish(tabs.filter((candidate) => candidate.id !== id));
   else patch(id, (current) => ({ ...current, open: false }));
 };
 
