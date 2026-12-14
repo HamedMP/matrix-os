@@ -24,7 +24,7 @@ const subscribe = (listener: () => void) => {
 
 export const useSidebarCollapsed = () => useSyncExternalStore(subscribe, () => collapsed);
 
-export const sidebarWidthLimits = { min: 200, max: 420, initial: 260 } as const;
+export const sidebarWidthLimits = { min: 200, max: 420, initial: 292 } as const;
 
 const widthKey = "mos.sidebar.width";
 const widthListeners = new Set<() => void>();
