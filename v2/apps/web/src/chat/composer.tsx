@@ -45,6 +45,7 @@ type ChatInputProps = {
   readonly locked: Selection | null;
   readonly busy: boolean;
   readonly queue?: boolean;
+  readonly onSteer?: (text: string) => Promise<boolean>;
   readonly folder: ChatFolder;
   readonly onSend: (input: SendInput) => Promise<boolean>;
   readonly onStop?: () => void;
@@ -122,6 +123,15 @@ export const ChatInput = (props: ChatInputProps) => {
     }
     ref.current?.focus();
   };
+  const steer = async () => {
+    if (!props.onSteer || sending || !text.trim() || images.images.length) return;
+    setSending(true);
+    try {
+      if (await props.onSteer(text.trim())) update("");
+    } finally {
+      setSending(false);
+    }
+  };
   const mention = () => {
     const before = text.slice(0, cursor);
     const glue = !before || before.endsWith(" ") || before.endsWith("\n") ? "@" : " @";
@@ -182,6 +192,15 @@ export const ChatInput = (props: ChatInputProps) => {
         }
         tools={
           <>
+            {props.onSteer ? (
+              <Button
+                title="Send directions to the running turn · ↵"
+                disabled={sending || !text.trim() || !!images.images.length}
+                onClick={() => void steer()}
+              >
+                Steer ↵
+              </Button>
+            ) : null}
             {props.queue && busy ? (
               <Button type="button" disabled={!canSubmit || sending} onClick={() => void submit()}>
                 Queue ↵

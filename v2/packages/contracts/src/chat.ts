@@ -71,9 +71,44 @@ export const HarnessStatus = z.object({
   models: Model.array(),
 });
 export type HarnessStatus = z.infer<typeof HarnessStatus>;
+const queued = {
+  clientRequestId: z.uuid(),
+  text: z.string().max(128000),
+  selection: Selection,
+  attachments: AttachmentId.array().max(attachmentLimits.imagesPerMessage),
+};
+export const HostQueue = z.object({
+  revision: z.int().nonnegative(),
+  paused: z.string().max(100).nullable(),
+  items: z
+    .object({ ...queued, images: ImageAttachment.array().max(attachmentLimits.imagesPerMessage) })
+    .array()
+    .max(12),
+});
+export type HostQueue = z.infer<typeof HostQueue>;
+const change = { sessionId: SessionId, revision: z.int().nonnegative() };
+export const FollowUpRequest = z.discriminatedUnion("action", [
+  z
+    .strictObject({ action: z.literal("add"), sessionId: SessionId, ...queued })
+    .refine((v) => v.text.trim() || v.attachments.length),
+  z.strictObject({ action: z.literal("pause"), ...change }),
+  z.strictObject({ action: z.literal("resume"), ...change }),
+  z.strictObject({ action: z.literal("edit"), ...change, id: z.uuid(), text: z.string().max(128000) }),
+  z.strictObject({ action: z.literal("remove"), ...change, id: z.uuid(), confirmed: z.literal(true) }),
+  z.strictObject({ action: z.literal("up"), ...change, id: z.uuid() }),
+  z.strictObject({
+    action: z.literal("steer"),
+    sessionId: SessionId,
+    turnId: TurnId,
+    text: z.string().trim().min(1).max(128000),
+  }),
+]);
+export type FollowUpRequest = z.infer<typeof FollowUpRequest>;
+export const FollowUpReply = z.object({ ok: z.literal(true) });
 export const ChatSession = z.object({
   id: SessionId,
   kind: z.literal("chat"),
+  queue: HostQueue.optional(),
   computerId: ComputerId,
   projectId: ProjectId.nullable(),
   title: z.string().min(1).max(120),

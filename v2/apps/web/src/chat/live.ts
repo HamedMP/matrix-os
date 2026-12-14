@@ -15,7 +15,7 @@ import { panelOf } from "./panel/state";
 import { chatTabs, syncSession, tabOfSession } from "./tabs";
 
 const here = ComputerId.parse("cmp_this");
-const images = draftImages(hostChats);
+export const images = draftImages(hostChats);
 const owner = (sessionId: SessionId) => {
   const main = tabOfSession(sessionId);
   const tab =

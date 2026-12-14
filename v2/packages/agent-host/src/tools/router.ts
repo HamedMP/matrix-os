@@ -2,6 +2,7 @@ import { workspace } from "./workspace.ts";
 import { z } from "zod";
 import {
   ComputerId,
+  FollowUpRequest,
   FolderPath,
   HarnessKind,
   ListSessions,
@@ -24,6 +25,7 @@ export type Route = (params: unknown) => Promise<unknown>;
 
 export function toolRoutes(host: Orchestrator): Readonly<Record<string, Route>> {
   return {
+    followUp: async (params) => host.followUp(FollowUpRequest.parse(params)),
     workspace: async (params) => workspace(params, host),
     harnesses: async (params) => {
       const { computerId } = z.object({ computerId: ComputerId.default(local) }).parse(params ?? {});

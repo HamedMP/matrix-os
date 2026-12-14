@@ -172,6 +172,18 @@ const run = Effect.fn("CodexAdapterV2")(function* (input: ProviderSession) {
       })
       .pipe(Effect.timeout("2 minutes"));
     started(TurnResponse.parse(response).turn.id);
+    input.bindSteer?.(async (text) => {
+      await Effect.runPromise(
+        client
+          .request("turn/steer", {
+            threadId,
+            expectedTurnId: turnId,
+            input: [{ type: "text", text, text_elements: [] }],
+          })
+          .pipe(Effect.timeout("15 seconds")),
+        { signal: input.signal },
+      );
+    });
   }
   return yield* Deferred.await(terminal).pipe(
     Effect.onInterrupt(() =>

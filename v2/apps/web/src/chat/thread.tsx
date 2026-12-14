@@ -1,3 +1,4 @@
+import { followUp } from "./workspace";
 import { ChatError, runningTurn } from "@mos/client/chat";
 import type { SessionId, Turn } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
@@ -9,7 +10,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type Ref
 
 import { ChatInput, type SendInput } from "./composer";
 import type { ChatFolder } from "./folder";
-import { chats, useChatState } from "./live";
+import { chats, images, useChatState } from "./live";
 import { enqueue, pauseQueue, QueuedMessages, useFollowUps } from "./queue-view";
 import { modelName, useHarnesses } from "./selection";
 import { deriveTurns, type Notice, type TurnView } from "./timeline";
@@ -90,8 +91,24 @@ export const ChatThread = (props: ChatThreadProps) => {
   const width = compact ? "px-4" : "mx-auto max-w-180 px-6";
 
   const send = async ({ text, selection, attachments }: SendInput) => {
-    if (!compact && (running || queued.items.length)) return enqueue(sessionId, { text, selection, attachments });
     try {
+      if (!compact && (running || queued.items.length)) {
+        if (!window.matrixDesktop) return enqueue(sessionId, { text, selection, attachments });
+        await images.send(
+          folder.computerId,
+          attachments.map((image) => image.id),
+          (ids) =>
+            followUp(folder.computerId, {
+              action: "add",
+              sessionId,
+              text,
+              selection,
+              attachments: ids,
+              clientRequestId: crypto.randomUUID(),
+            }),
+        );
+        return true;
+      }
       await chats.sendMessage({
         sessionId,
         text,
@@ -106,8 +123,18 @@ export const ChatThread = (props: ChatThreadProps) => {
     }
   };
   const stop = () => {
-    pauseQueue(sessionId);
+    if (!window.matrixDesktop) pauseQueue(sessionId);
     if (running) chats.stopTurn({ sessionId, turnId: running.id }).catch(report("Could not stop the turn"));
+  };
+  const steer = async (text: string) => {
+    if (!running) return false;
+    try {
+      await followUp(folder.computerId, { action: "steer", sessionId, turnId: running.id, text });
+      return true;
+    } catch (error) {
+      report("Could not steer this turn")(error);
+      return false;
+    }
   };
   const retry = (turn: Turn) => () =>
     void chats
@@ -134,6 +161,11 @@ export const ChatThread = (props: ChatThreadProps) => {
       <div className={cn("w-full shrink-0 pb-4", width)}>
         {compact ? null : <QueuedMessages key={sessionId} id={sessionId} />}
         <ChatInput
+          {...(running?.status === "running" &&
+          window.matrixDesktop &&
+          harnesses.find((h) => h.harness === running.selection.harness)?.capabilities.steer
+            ? { onSteer: steer }
+            : {})}
           queue={!compact && (!!running || queued.items.length > 0)}
           draftKey={draftKey}
           locked={latest?.selection ?? null}

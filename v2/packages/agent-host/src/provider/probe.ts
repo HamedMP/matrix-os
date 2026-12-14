@@ -142,7 +142,7 @@ export async function probe(harness: HarnessKind, computerId: ComputerId, env = 
       if (profile && version === profile.version) {
         const login = await run(binary, profile.statusArgs, env);
         state = login.timedOut ? "broken" : login.ok ? "ready" : "signed-out";
-        models = profile.models.map((m) => ({ ...m, efforts: [] }));
+        models = profile.models.map(({ id, name }) => ({ id, name, efforts: [] }));
       } else remedy = "Validate this CLI version in the host’s chat profiles.";
     }
   }
@@ -161,8 +161,8 @@ export async function probe(harness: HarnessKind, computerId: ComputerId, env = 
       streamsReasoning: enabled && harness !== "muse",
       interrupt: enabled,
       resume: enabled,
-      queue: false,
-      steer: false,
+      queue: enabled,
+      steer: enabled && harness === "codex",
       approvals: { commands: approvals, fileChanges: approvals },
       rollbackConversation: false,
       modelSwitchInSession: enabled && models.length > 1,

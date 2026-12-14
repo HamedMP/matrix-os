@@ -1,5 +1,5 @@
 import { ChatError, chatPortMessage } from "@mos/client/chat";
-import { WorkspaceReply, WorkspaceRequest, type ComputerId } from "@mos/contracts";
+import { FollowUpRequest, FollowUpReply, WorkspaceReply, WorkspaceRequest, type ComputerId } from "@mos/contracts";
 import { createRpc, type Rpc } from "../../../../packages/client/src/chat/rpc";
 
 function connect() {
@@ -42,13 +42,7 @@ export async function workspace<A extends WorkspaceRequest["action"]>(
 ) {
   const parsed = WorkspaceRequest.safeParse(input);
   if (!parsed.success) throw new ChatError("rejected", "Check your input and try again.");
-  let rpc = ports.get(id);
-  if (!rpc) {
-    const port = connect();
-    rpc = createRpc(port, id);
-    ports.set(id, rpc);
-    void port.catch(() => ports.delete(id));
-  }
+  const rpc = remote(id);
   const result = WorkspaceReply.safeParse(await rpc.request("workspace", parsed.data, 60000));
   if (!result.success || !matches(result.data, input.action))
     throw new ChatError("rejected", "Invalid workspace response.");
@@ -59,4 +53,21 @@ function matches<A extends WorkspaceReply["action"]>(
   action: A,
 ): value is Extract<WorkspaceReply, { action: A }> {
   return value.action === action;
+}
+
+function remote(id: ComputerId) {
+  let rpc = ports.get(id);
+  if (!rpc) {
+    const port = connect();
+    rpc = createRpc(port, id);
+    ports.set(id, rpc);
+    void port.catch(() => ports.delete(id));
+  }
+  return rpc;
+}
+export async function followUp(id: ComputerId, input: FollowUpRequest) {
+  const request = FollowUpRequest.safeParse(input);
+  if (!request.success) throw new ChatError("rejected", "Check your message and try again.");
+  const reply = FollowUpReply.safeParse(await remote(id).request("followUp", request.data));
+  if (!reply.success) throw new ChatError("rejected", "The host did not confirm delivery.");
 }

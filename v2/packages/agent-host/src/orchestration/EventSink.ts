@@ -56,10 +56,18 @@ export class EventSink {
   hasSession(id: SessionId) {
     return this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(id) !== undefined;
   }
+  queuedSessions() {
+    return this.db
+      .prepare(
+        "SELECT body FROM sessions WHERE json_array_length(body,'$.queue.items')>0 AND json_extract(body,'$.queue.paused') IS NULL",
+      )
+      .all()
+      .map((row) => decode(ChatSession, row).id);
+  }
   sessions(computerId: string, limit = 500) {
     return this.db
       .prepare(
-        "SELECT body FROM sessions WHERE json_extract(body,'$.computerId')=? ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT ?",
+        "SELECT json_remove(body,'$.queue') AS body FROM sessions WHERE json_extract(body,'$.computerId')=? ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT ?",
       )
       .all(computerId, limit)
       .map((row) => decode(ChatSession, row));

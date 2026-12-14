@@ -12,6 +12,7 @@ export type WorkEntry =
 export type TurnView = {
   readonly turn: Turn;
   readonly prompt: string | null;
+  readonly directions?: readonly { id: string; text: string }[];
   readonly images: readonly ImageAttachment[];
   readonly notices: readonly Notice[];
   readonly work: readonly WorkEntry[];
@@ -62,6 +63,7 @@ const viewOf = (turn: Turn, items: readonly Item[]): TurnView => {
   return {
     turn,
     prompt: prompt?.type === "user_message" && prompt.text.trim() ? prompt.text : null,
+    directions: items.filter((i) => i.type === "user_message").slice(1),
     images: prompt?.type === "user_message" ? prompt.attachments : [],
     notices: items.filter((item): item is Notice => item.type === "notice"),
     work,

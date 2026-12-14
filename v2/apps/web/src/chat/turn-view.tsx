@@ -64,6 +64,9 @@ export const TurnBlock = ({ view, harness, model, onRetry }: TurnBlockProps) => 
         </UserMessage>
       ) : null}
       <TurnWork view={view} />
+      {view.directions?.map(({ text, id }) => (
+        <UserMessage key={id}>{text}</UserMessage>
+      ))}
       {plan.length ? (
         <details open={view.running} className="rounded-lg border border-border px-3 py-2 text-small">
           <summary className="cursor-pointer font-medium">

@@ -1,5 +1,6 @@
-import { runningTurn } from "@mos/client/chat";
-import type { SessionId } from "@mos/contracts";
+import { ChatError, runningTurn } from "@mos/client/chat";
+import { followUp } from "./workspace";
+import type { FollowUpRequest, SessionId } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 
 import { toast } from "@mos/ui/lib/toast";
@@ -12,7 +13,7 @@ import { tabOfSession, useChatTabs } from "./tabs";
 
 const storageKey = "mos.chat-queue";
 const queue = new FollowUpQueue({
-  read: () => window.sessionStorage.getItem(storageKey),
+  read: () => (window.matrixDesktop ? null : window.sessionStorage.getItem(storageKey)),
   write: (value) => window.sessionStorage.setItem(storageKey, value),
 });
 
@@ -55,14 +56,54 @@ export const DispatchQueues = () => {
   );
 };
 
-export const useFollowUps = (id: SessionId) => useSyncExternalStore(queue.subscribe, () => queue.get(id));
+export const useFollowUps = (id: SessionId): FollowUps => {
+  const local = useSyncExternalStore(queue.subscribe, () => queue.get(id));
+  const remote = useChatState(id).session?.queue;
+  if (!window.matrixDesktop || !remote) return local;
+  return {
+    ...remote,
+    items: remote.items.map(({ clientRequestId, text, selection, attachments }) => ({
+      clientRequestId,
+      text,
+      selection,
+      attachments,
+      sessionId: id,
+    })),
+    sending: false,
+    waitingFor: null,
+  };
+};
 
 export const QueuedMessages = ({ id }: { id: SessionId }) => {
   const current = useFollowUps(id);
-  const [change, setChange] = useState<{ key: string; text: string; remove: boolean } | null>(null);
+  const [change, setChange] = useState<{ key: string; text: string; remove: boolean; revision: number } | null>(null);
   const state = useChatState(id);
+  const [busy, setBusy] = useState(false);
+  const remote = state.session?.queue;
+  const revision = remote?.revision ?? 0;
+  const send = async (input: FollowUpRequest) => {
+    if (!state.session || busy) return false;
+    setBusy(true);
+    try {
+      await followUp(state.session.computerId, input);
+      return true;
+    } catch (error) {
+      toast({
+        title: "Could not change the queue",
+        body: error instanceof ChatError ? error.message : "Check the computer connection.",
+        tone: "failed",
+      });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
   if (!current.items.length) return null;
   const resume = () => {
+    if (remote) {
+      void send({ action: "resume", sessionId: id, revision });
+      return;
+    }
     if (tabOfSession(id)?.open) void queue.advance(id, chatState(id), chats, true);
   };
   return (
@@ -75,16 +116,39 @@ export const QueuedMessages = ({ id }: { id: SessionId }) => {
           {current.sending ? "Sending…" : (current.paused ?? "Queued")} · {current.items.length}
         </span>
         {current.paused ? (
-          <Button disabled={!state.synced || !!runningTurn(state) || current.sending || !!change} onClick={resume}>
+          <Button
+            disabled={busy || !state.synced || (!remote && !!runningTurn(state)) || current.sending || !!change}
+            onClick={resume}
+          >
             Resume ↵
+          </Button>
+        ) : remote ? (
+          <Button disabled={busy} onClick={() => void send({ action: "pause", sessionId: id, revision })}>
+            Pause ↵
           </Button>
         ) : null}
       </div>
-      {current.items.map((item) => {
+      {current.items.map((item, index) => {
         const key = item.clientRequestId;
         const label = item.text || "Image message";
-        const save = () => {
+        const begin = async (remove: boolean) => {
+          if (remote) {
+            if (!remote.paused && !(await send({ action: "pause", sessionId: id, revision }))) return;
+          } else pauseQueue(id);
+          setChange({ key, text: item.text, remove, revision: remote && !remote.paused ? revision + 1 : revision });
+        };
+        const save = async () => {
           if (!change) return;
+          if (remote) {
+            const target = { sessionId: id, id: key, revision: change.revision };
+            const saved = await send(
+              change.remove
+                ? { ...target, action: "remove", confirmed: true }
+                : { ...target, action: "edit", text: change.text.trim() },
+            );
+            if (saved) setChange(null);
+            return;
+          }
           if (!queue.change(item, change.remove ? null : change.text.trim())) full();
           else setChange(null);
         };
@@ -127,7 +191,13 @@ export const QueuedMessages = ({ id }: { id: SessionId }) => {
                   <Button autoFocus={change.remove} variant="ghost" onClick={() => setChange(null)}>
                     Cancel Esc
                   </Button>
-                  <Button disabled={!change.remove && !change.text.trim() && !item.attachments.length} onClick={save}>
+                  <Button
+                    onKeyDown={(e) => {
+                      if (change.remove && e.key === "Enter") e.preventDefault();
+                    }}
+                    disabled={busy || (!change.remove && !change.text.trim() && !item.attachments.length)}
+                    onClick={() => void save()}
+                  >
                     {change.remove ? <span className="text-destructive">Remove ⌘↵</span> : "Save ↵"}
                   </Button>
                 </div>
@@ -137,25 +207,25 @@ export const QueuedMessages = ({ id }: { id: SessionId }) => {
                 <span className="min-w-0 flex-1 truncate" title={label}>
                   {label}
                 </span>
+                {remote && index > 0 ? (
+                  <Button
+                    variant="ghost"
+                    title="Move up · ↵"
+                    disabled={busy || !!change}
+                    onClick={() => void send({ action: "up", sessionId: id, id: key, revision })}
+                  >
+                    Move up ↵
+                  </Button>
+                ) : null}
                 {item.attachments.length ? <span>{item.attachments.length} attached</span> : null}
                 <Button
                   variant="ghost"
-                  disabled={current.sending || !!change}
-                  onClick={() => {
-                    pauseQueue(id);
-                    setChange({ key, text: item.text, remove: false });
-                  }}
+                  disabled={busy || current.sending || !!change}
+                  onClick={() => void begin(false)}
                 >
                   Edit ↵
                 </Button>
-                <Button
-                  variant="ghost"
-                  disabled={current.sending || !!change}
-                  onClick={() => {
-                    pauseQueue(id);
-                    setChange({ key, text: item.text, remove: true });
-                  }}
-                >
+                <Button variant="ghost" disabled={busy || current.sending || !!change} onClick={() => void begin(true)}>
                   Remove ↵
                 </Button>
               </div>
