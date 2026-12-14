@@ -60,6 +60,9 @@ read it and the `.meta.ts` of every component you use.
 ## Code
 
 - TypeScript strict. No `any`, no non-null assertions, no casts to silence the checker.
+- No bare `catch {}`: catch, check the error type, handle the expected case and rethrow the rest.
+- Everything is customizable (see `docs/decisions/0002-everything-customizable.md`): contract first, read
+  through `MatrixClient`, undoable.
 - No comments, except a short one for a constraint the code cannot show.
 - React: derive in render, act in handlers; effects only to sync with something outside React.
 - Renderer code never touches Node, Electron or the filesystem. Desktop features go through a typed
