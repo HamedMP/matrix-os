@@ -10,6 +10,21 @@ export const PinnedHostUpdateSchema = z.strictObject({
   expiresAt: z.number().int().positive(),
 });
 
+export const PINNED_HOST_UPDATE_WINDOW_MS = 60_000;
+export const VERIFY_HOST_ROLLBACK_PATH = "/vps/managed-update/rollback/verify";
+const RollbackProofSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const PinnedHostUpdateDispatchSchema = PinnedHostUpdateSchema.extend({
+  rollbackProof: RollbackProofSchema.optional(),
+});
+
+export const VerifyHostRollbackSchema = PinnedHostUpdateSchema.extend({
+  allowRollback: z.literal(true),
+  rollbackProof: RollbackProofSchema,
+  machineId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+  handle: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+});
+
 export const ManagedHostUpdateStateSchema = z.enum(["idle", "busy"]);
 
 /** Only date-based host bundle releases have a known ordering. */

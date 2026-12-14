@@ -33,6 +33,7 @@ function releaseMetadata() {
     gitCommit,
     gitRef,
     buildTime,
+    managedUpdateSettlement: true,
     // ENG-695: clean base images this tree supports. The platform refuses to
     // pair a base image with a bundle that does not declare it.
     supportedImages: SUPPORTED_IMAGES,

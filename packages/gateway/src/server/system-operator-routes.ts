@@ -2,7 +2,7 @@
 import { bodyLimit } from "hono/body-limit";
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
-import { PinnedHostUpdateSchema } from "@matrix-os/contracts/pinned-host-update";
+import { PinnedHostUpdateDispatchSchema } from "@matrix-os/contracts/pinned-host-update";
 import { createUsageTracker } from "@matrix-os/kernel";
 import { installPostHogHonoErrorTracking } from "@matrix-os/observability";
 import { describePushStorageError, PushTokenStorageUnavailableError, type PushAdapter } from "../channels/push.js";
@@ -22,7 +22,7 @@ import {
   resolveInternalUpgradeInstallTarget, resolveInternalUpgradeStartTarget,
   resolveSystemUpdateChannel, startSystemUpdate, startSystemUpdateRepair,
 } from "../system-update.js";
-import { enqueuePinnedHostUpdate, readManagedHostUpdateState } from "../pinned-host-update.js";
+import { enqueuePinnedHostUpdate, readManagedHostUpdateState, verifyPinnedHostRollback } from "../pinned-host-update.js";
 import type { GatewayConfig } from "./types.js";
 
 const PushRegisterBodySchema = z.object({
@@ -191,9 +191,18 @@ export function registerSystemOperatorRoutes(options: SystemOperatorRouteOptions
       if (!(error instanceof SyntaxError)) logBestEffortFailure("Failed to parse pinned update", error);
       return null;
     });
-    const request = PinnedHostUpdateSchema.safeParse(body);
+    const request = PinnedHostUpdateDispatchSchema.safeParse(body);
     if (!request.success) return c.json({ error: "Invalid request" }, 400);
+    const { rollbackProof, ...pin } = request.data;
+    if (pin.allowRollback !== (rollbackProof !== undefined)) return c.json({ error: "Forbidden" }, 403);
     try {
+      if (pin.allowRollback) {
+        const operatorTransport = !c.req.header("x-platform-user-id")
+          && timingSafeStringEquals(c.req.header("authorization"), `Bearer ${process.env.UPGRADE_TOKEN}`);
+        if (!operatorTransport || !await verifyPinnedHostRollback(pin, rollbackProof)) {
+          return c.json({ error: "Forbidden" }, 403);
+        }
+      }
       const queued = await enqueuePinnedHostUpdate(request.data);
       if (queued === "busy") return c.json({ error: "Update in progress" }, 409);
       if (queued === "accepted") return c.json({ ok: true, status: "started" }, 202);

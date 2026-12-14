@@ -200,7 +200,10 @@ the running gateway build before counting a guest as updated.
 
 Channel and subscription rollouts move forward. A deliberate rollback
 requires a single customer `handle`, the exact registered `version`, and
-`allowRollback: true`. The guest's protected rollback checks still apply.
+`allowRollback: true`. The gateway and sync agent verify a platform proof
+for the active VM generation and release digest. A managed apply rejects a
+bundle that cannot report settlement before replacing the running gateway.
+The guest's protected rollback checks still apply.
 Guests on releases that predate pinned updates need an operator-qualified
 bootstrap to a release with the new gateway and sync agent.
 

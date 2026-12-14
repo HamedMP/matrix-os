@@ -1813,7 +1813,7 @@ json_field() { python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.a
       'sudo install -o root -g matrix -m 0644 "$temp" "$incoming"',
       stageFunction,
     );
-    const stageCall = syncAgent.indexOf('stage_release_metadata "$extract_dir/release.json" "$version" "$sha256"');
+    const stageCall = syncAgent.indexOf('stage_release_metadata "$extract_dir/release.json" "$version" "$sha256" "$trigger_source"');
     const appReplacement = syncAgent.indexOf('sudo mv "$extract_dir/app" "$APP_DIR"');
     const healthPassed = syncAgent.indexOf('if [ "$healthy" = true ]; then');
     const releaseCommit = syncAgent.indexOf('commit_release_metadata', healthPassed);

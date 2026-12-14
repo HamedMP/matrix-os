@@ -1406,14 +1406,16 @@ apply_update() {
     write_update_error "bundle_layout_invalid" "The release bundle layout was invalid." "$version"
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"; return 1
   fi
-  if ! prepare_legacy_r2_migration "$extract_dir"; then
-    write_update_error "storage_broker_unavailable" "The tenant-isolated backup broker was unavailable; the update was not applied." "$version"
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
-    return 1
-  fi
-  if ! stage_release_metadata "$extract_dir/release.json" "$version" "$sha256"; then
+  if ! stage_release_metadata "$extract_dir/release.json" "$version" "$sha256" "$trigger_source"; then
     log "ERROR: Release metadata staging failed; aborting before app replacement"
     write_update_error "release_metadata_invalid" "The release metadata could not be staged safely." "$version"
+    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    rm -f -- "$UPDATE_PHASE_MARKER"
+    return 1
+  fi
+  if ! prepare_legacy_r2_migration "$extract_dir"; then
+    write_update_error "storage_broker_unavailable" "The tenant-isolated backup broker was unavailable; the update was not applied." "$version"
+    cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
     return 1
   fi

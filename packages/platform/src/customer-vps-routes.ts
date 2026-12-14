@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
+import { VerifyHostRollbackSchema, VERIFY_HOST_ROLLBACK_PATH } from '@matrix-os/contracts/pinned-host-update';
 import {
   CustomerVpsError,
   PreviewSnapshotUnavailableError,
@@ -22,6 +23,8 @@ import {
   PreviewRuntimeAccessActivationRequestSchema,
 } from './customer-vps-schema.js';
 import type { CustomerVpsService } from './customer-vps.js';
+import type { PlatformDB } from './db.js';
+import { verifyMetalRollback } from './substrates/metal-customer-updates.js';
 import { isPermanentPreviewRuntimeAccessError } from './preview-runtime-access.js';
 import {
   PREVIEW_RELAY_BODY_LIMIT,
@@ -61,6 +64,7 @@ export interface CustomerVpsRoutesDeps {
   /** Spec 2712: runs the preview workflow's bounded host checks on a metal preview. */
   relayPreviewTerminalRun?: PreviewTerminalRunRelay;
   service: CustomerVpsService;
+  db?: PlatformDB;
   platformSecret: string;
   /** The support login key the platform currently authorizes (MATRIX_SUPPORT_SSH_PUBLIC_KEY). */
   supportPublicKey?: string;
@@ -455,6 +459,22 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
       return c.json(await deps.service.deploy(parsed.data), 200);
     } catch (err: unknown) {
       return jsonError(c, err, '/vps/deploy');
+    }
+  });
+
+  app.post(VERIFY_HOST_ROLLBACK_PATH.slice('/vps'.length), bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
+    try {
+      const request = VerifyHostRollbackSchema.safeParse(await readJson(c));
+      if (!request.success) return c.json({ error: 'Invalid request' }, 400);
+      if (!deps.platformSecret || !deps.db) return c.json({ error: 'Verification unavailable' }, 503);
+      const runtimeToken = buildPlatformVerificationToken(request.data.handle, deps.platformSecret);
+      if (!bearerTokenMatches(c.req.header('authorization'), runtimeToken)
+        || !await verifyMetalRollback(deps.db, deps.platformSecret, request.data)) {
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+      return c.body(null, 204);
+    } catch (error: unknown) {
+      return jsonError(c, error, 'Verify managed rollback');
     }
   });
 

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -63,6 +63,50 @@ process_pinned_host_update
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe(`${version} ${expectedSha256}`);
+    expect(await readManagedHostUpdateState(root)).toBe('idle');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { proof: undefined, verification: '204', applied: false },
+  { proof: 'c'.repeat(64), verification: '403', applied: false },
+  { proof: 'c'.repeat(64), verification: '204', applied: true },
+])('rechecks staged rollback authority before applying ($verification, applied=$applied)', async ({ proof, verification, applied }) => {
+  const root = mkdtempSync(join(tmpdir(), 'metal-rollback-agent-'));
+  const pin = { version: 'v2026.12.07-3935', expectedSha256: 'a'.repeat(64),
+    allowRollback: true, expiresAt: Date.now() + 55_000, rollbackProof: proof };
+  const machineId = 'c0d0e01c-d34a-4464-b31a-e680ac093929';
+  const handle = 'freeowner';
+  try {
+    writeFileSync(join(root, 'pinned-update-capable'), '');
+    expect(await enqueuePinnedHostUpdate(pin, root)).toBe('accepted');
+    const result = spawnSync('bash', ['-ec', `
+PINNED_UPDATE_REQUEST="$1/pinned-update.json"
+source distro/customer-vps/host-bin/matrix-update-manifest
+log() { :; }
+curl() {
+  test "\${@: -1}" = https://platform.example.test/vps/managed-update/rollback/verify || return 1
+  cat > "$PINNED_UPDATE_REQUEST.verification"
+  printf '%s' "$VERIFICATION"
+}
+run_apply_update() { printf '%s %s %s %s' "$@"; }
+restart_sync_agent_after_update() { test ! -e "$PINNED_UPDATE_REQUEST"; }
+process_pinned_host_update
+`, 'rollback', root], {
+      encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, MATRIX_MACHINE_ID: machineId, MATRIX_HANDLE: handle, VERIFICATION: verification,
+        PLATFORM_INTERNAL_URL: 'https://platform.example.test', UPGRADE_TOKEN: 'runtime-test-bearer' },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(applied ? `pinned ${pin.version} ${pin.expectedSha256} true` : '');
+    const verificationFile = join(root, 'pinned-update.json.verification');
+    if (proof) {
+      expect(JSON.parse(readFileSync(verificationFile, 'utf8'))).toEqual({ ...pin, machineId, handle });
+    } else {
+      expect(existsSync(verificationFile)).toBe(false);
+    }
     expect(await readManagedHostUpdateState(root)).toBe('idle');
   } finally {
     rmSync(root, { recursive: true, force: true });

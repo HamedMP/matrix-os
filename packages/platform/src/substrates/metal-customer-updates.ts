@@ -1,15 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { sql, type Selectable } from 'kysely';
 import { z } from 'zod/v4';
 import type { HostdCapacityResponse } from '@matrix-os/contracts';
 import { isPreviewPairBundle } from '@matrix-os/contracts/preview-pair';
 import {
   compareManagedHostVersions, HostBundleDigestSchema, HostBundleVersionSchema, ManagedHostUpdateStateSchema,
+  PINNED_HOST_UPDATE_WINDOW_MS, type PinnedHostUpdateSchema, type VerifyHostRollbackSchema,
 } from '@matrix-os/contracts/pinned-host-update';
 import { CustomerVpsError, logCustomerVpsError } from '../customer-vps-errors.js';
 import type { DeployResult, DeployTarget } from '../customer-vps-types.js';
 import { mapUserMachine } from '../database/user-machine-records.js';
 import { getHostBundleRelease, getHostBundleReleaseByChannel, type PlatformDB, type UserMachinesTable } from '../db.js';
+import { timingSafeTokenEquals } from '../platform-token.js';
 import { readBoundedHostJson } from '../speech/host-readiness.js';
 import { mapBounded } from './metal-build-helpers.js';
 import { METAL_POOL_FREE_MIN_BYTES, METAL_POOL_MAX_DATA_PERCENT, METAL_POOL_MAX_METADATA_PERCENT } from './metal-provisioner.js';
@@ -105,6 +107,7 @@ export async function queueMetalCustomerUpdates(
 }
 
 type Machine = Selectable<UserMachinesTable>;
+type ApplyIdentity = Pick<Machine, 'machine_id' | 'generation' | 'metal_vm_id' | 'metal_update_request_id'>;
 type UpdateInfo = z.infer<typeof UpdateInfoSchema>;
 type UpdateWorker = {
   db: PlatformDB;
@@ -115,6 +118,34 @@ type UpdateWorker = {
   poolMaxMetadataPercent?: number;
   now?: Date;
 };
+
+function signRollback(secret: string, vm: ApplyIdentity, pin: z.infer<typeof PinnedHostUpdateSchema>): string {
+  const { version, expectedSha256, allowRollback, expiresAt } = pin;
+  return createHmac('sha256', secret).update(JSON.stringify([
+    'matrix-metal-rollback-v1', vm.machine_id, vm.generation, vm.metal_vm_id, vm.metal_update_request_id,
+    version, expectedSha256, allowRollback, expiresAt,
+  ])).digest('hex');
+}
+
+export async function verifyMetalRollback(
+  db: PlatformDB, platformSecret: string, request: z.infer<typeof VerifyHostRollbackSchema>,
+): Promise<boolean> {
+  const remaining = request.expiresAt - Date.now();
+  if (remaining <= 0 || remaining > PINNED_HOST_UPDATE_WINDOW_MS) return false;
+  const claim = await db.executor.selectFrom('user_machines')
+    .select(['machine_id', 'generation', 'metal_vm_id', 'metal_update_request_id'])
+    .where('machine_id', '=', request.machineId).where('handle', '=', request.handle)
+    .where('substrate', '=', 'metal').where('provisioning_class', '=', 'customer')
+    .where('status', '=', 'running').where('deleted_at', 'is', null)
+    .whereRef('metal_update_generation', '=', 'generation')
+    .whereRef('metal_update_apply_generation', '=', 'generation')
+    .whereRef('metal_update_apply_request_id', '=', 'metal_update_request_id')
+    .where('metal_update_allow_rollback', '=', true)
+    .where('metal_update_version', '=', request.version)
+    .where('metal_update_sha256', '=', request.expectedSha256)
+    .executeTakeFirst();
+  return Boolean(claim && timingSafeTokenEquals(request.rollbackProof, signRollback(platformSecret, claim, request)));
+}
 
 const clearedRequest = {
   metal_update_intent: null, metal_update_allow_rollback: false,
@@ -247,10 +278,12 @@ async function dispatchUpdate(input: UpdateWorker, row: Machine, now: Date): Pro
       .set(clearedApply).execute();
   }
   if (!admitted) return;
+  const pin = { version, expectedSha256: sha256, allowRollback: claimed.metal_update_allow_rollback,
+    expiresAt: now.getTime() + PINNED_HOST_UPDATE_WINDOW_MS };
+  const rollbackProof = pin.allowRollback ? signRollback(input.platformSecret, claimed, pin) : undefined;
   const result = await send({
     method: 'POST', path: '/api/system/update/pinned', timeoutMs: 10_000,
-    body: JSON.stringify({ version, expectedSha256: sha256, allowRollback: claimed.metal_update_allow_rollback,
-      expiresAt: now.getTime() + 60_000 }),
+    body: JSON.stringify({ ...pin, rollbackProof }),
   });
   if (result.asleep) return;
   await result.response.body?.cancel();
