@@ -9,7 +9,7 @@ import { developmentCsp, productionCsp } from "./csp.ts";
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
 const APP_URL = `${APP_SCHEME}://${APP_HOST}/`;
-const DEFAULT_DEV_URL = "http://127.0.0.1:5173";
+const DEFAULT_DEV_URL = "http://127.0.0.1:5310";
 
 const devUrl =
   app.isPackaged || app.commandLine.hasSwitch("dist") ? null : new URL(process.env.MOS_DEV_URL ?? DEFAULT_DEV_URL);

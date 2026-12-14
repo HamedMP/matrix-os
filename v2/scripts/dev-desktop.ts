@@ -7,7 +7,7 @@ const webDir = path.join(root, "apps", "web");
 const desktopDir = path.join(root, "apps", "desktop");
 const isWindows = process.platform === "win32";
 const vp = path.join(root, "node_modules", ".bin", isWindows ? "vp.cmd" : "vp");
-const devUrl = process.env.MOS_DEV_URL ?? "http://127.0.0.1:5173";
+const devUrl = process.env.MOS_DEV_URL ?? "http://127.0.0.1:5310";
 const { hostname, port } = new URL(devUrl);
 
 const children = new Set<ChildProcess>();
@@ -84,7 +84,7 @@ const run = (label: string, args: string[], cwd: string): Promise<void> =>
   });
 
 const main = async (): Promise<void> => {
-  start("web", vp, ["dev", "--host", hostname, "--port", port || "5173", "--strictPort"], webDir);
+  start("web", vp, ["dev", "--host", hostname, "--port", port || "5310", "--strictPort"], webDir);
   await Promise.all([run("desktop build", ["pack"], desktopDir), waitForServer(devUrl, 60_000)]);
   if (shuttingDown) return;
   const electron = createRequire(path.join(desktopDir, "package.json"))("electron") as string;

@@ -35,7 +35,7 @@ in product code: if something is not built, the UI does not offer it.
 
 ```bash
 pnpm install              # first, in a fresh worktree
-pnpm dev                  # web on http://127.0.0.1:5173
+pnpm dev                  # web on http://127.0.0.1:5310
 pnpm dev:desktop          # web + Electron (blue dev icon)
 pnpm check:file <paths>   # format, lint and design-system check for files you changed
 pnpm typecheck            # all packages (TypeScript 7)
