@@ -29,6 +29,8 @@ protection is also updated when the shard list changes.
 - `Docs Contract Tests`
 - `OS View Parity`
 - `E2E Tests` (general and Electron lanes)
+- `Mobile Tests`
+- `Mobile Root Tests`
 
 The aggregate job writes a summary table and fails when any required internal
 job fails or is cancelled. Internal jobs may still be inspected directly for
@@ -37,6 +39,17 @@ logs and artifacts.
 Docs-only changes still run targeted docs contract tests through `Docs Contract Tests`.
 Source-only jobs (including the unit-test matrix) are skipped before runner allocation for docs-only changes. Documentation and OS-view parity jobs run only when their respective path planners select them; `CI Results` accepts intentional skips and still fails on a selected check's failure.
 Expensive jobs remain path-aware.
+
+Mobile-only changes (every source file under `apps/mobile/`; docs may come
+along) skip the web, gateway, Postgres and E2E lanes, which cannot test them.
+`Mobile Tests` runs the app's tests, native guard and bundle check from the
+shared `mobile-tests.yml` whenever their inputs change (`apps/mobile/`,
+`packages/contracts/`, `pnpm-lock.yaml`, the guard and the mobile
+workflows), and `CI Results` requires it then. A mobile-only change also runs
+`Mobile Root Tests`: only the root Vitest suites that import or read
+`apps/mobile`, listed by `scripts/ci/mobile-root-tests.mjs`, in place of the
+unit shards. A change that also touches the lockfile, a package, a workflow or
+any other source runs every lane as before. `main` keeps every lane.
 
 ### Main and PR concurrency
 
@@ -135,7 +148,8 @@ OTA payloads.
 | `platform-cloud-run.yml` | Platform/app-shell Cloud Run deployment | `main` when platform/auth-shell inputs change, manual | Required for app.matrix-os.com platform changes |
 | `ai-relay-cloud-run.yml` | Dedicated Matrix-funded AI relay deployment | Manual preview deployment | Required before funded AI can be enabled in a preview platform |
 | `release.yml` / `cli-release.yml` | Installable `@finnaai/matrix` CLI release plus standalone binaries | Manual CLI release | Required for CLI publishing |
-| `mobile-ota-update.yml` | Mobile app tests and EAS Update releases | Mobile-app PRs (tests and bundle check), manual only for releases (publish `main` to `preview`, promote to `production`, or roll back); merging to `main` publishes nothing | Required for mobile OTA publishing; path-filtered, so not a required PR check |
+| `mobile-ota-update.yml` | Mobile app tests and EAS Update releases | Draft mobile-app PRs (tests and bundle check), manual only for releases (publish `main` to `preview`, promote to `production`, or roll back); merging to `main` publishes nothing | Required for mobile OTA publishing; not a required PR check, because `ci.yml` runs the same tests for ready PRs |
+| `mobile-tests.yml` | Mobile app tests, native guard and bundle check | Called by `ci.yml` (`Mobile Tests`) and `mobile-ota-update.yml` | Yes for ready PRs that change mobile inputs, via `CI Results` |
 | `pr-evidence-playback.yml` | PR evidence video playback in Chromium and WebKit on a GitHub-hosted runner | Non-draft PRs touching `packages/pr-evidence-worker/` or its tests, manual | No; path-filtered |
 | `pr-title.yml` | Conventional Commit PR title policy | PR title changes | Yes |
 | `review-receipt.yml` | Records the base each Greptile-reviewed commit forked from, for `scripts/review/review-carryover.mjs` | Greptile summary comments on PRs | No; merge-readiness tooling reads it |

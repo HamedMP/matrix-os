@@ -1,0 +1,46 @@
+name: Mobile Tests
+
+# The mobile app's tests, shared by two callers:
+# - ci.yml runs it for every ready pull request head that changes its inputs,
+#   and the required CI Results check fails when it fails.
+# - mobile-ota-update.yml runs it for draft pull requests and before every
+#   preview publish.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Mobile tests and bundle check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The native guard walks history to the commit that introduced the
+          # current app version.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # An update reaches every build of the current app version, so native
+      # code must not change within a version. Publishing depends on this job.
+      - name: Native change guard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+        run: node scripts/ci/mobile-ota-native-guard.mjs
+      - name: Mobile unit tests
+        run: pnpm --dir apps/mobile exec jest --runInBand
+      - name: Bundle dry run (no publish)
+        if: github.event_name == 'pull_request'
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          pnpm exec expo export --platform ios --platform android \
+            --output-dir "$RUNNER_TEMP/mobile-ota-export"
