@@ -6,13 +6,14 @@ import { ComputerTag } from "@mos/ui/components/computer-tag";
 import { harnessNames } from "@mos/ui/components/harness-icon";
 import { StatusPill, type Status } from "@mos/ui/components/status";
 import { Link, useRouter } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight, ChevronRight, Folder, UserRound } from "lucide-react";
+import { ArrowRight, ArrowUpRight, GitBranch, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { computerIcon, computerMeta, computerShortName, plural } from "../labels";
 import { libraryIcon } from "./icons";
-import { kindLabel, openItem, type LiveItem } from "./live";
+import { openItem, type LiveItem } from "./live";
 import type { View } from "./place-pages";
+import { sessionDetails } from "./session-details";
 
 const urgency: Readonly<Record<Status, number>> = { "needs-you": 0, failed: 1, working: 2, idle: 3, done: 4 };
 
@@ -60,7 +61,7 @@ export const PanelCard = ({
         <ViewLink
           view={jump.view}
           onClick={jump.onJump}
-          className="flex items-center gap-1 rounded-sm text-small text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5"
+          className="flex items-center gap-0.5 rounded-sm text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5"
         >
           {jump.label}
           <ArrowRight aria-hidden="true" />
@@ -76,32 +77,31 @@ export const Quiet = ({ children }: { readonly children: ReactNode }) => (
   <p className="py-2 text-small text-pretty text-muted-foreground">{children}</p>
 );
 
-const subtitle = (item: LiveItem, projectName: string, withProject: boolean) => {
-  if (item.kind === "agent") return withProject ? `${projectName} · ${kindLabel(item)}` : kindLabel(item);
-  return `${kindLabel(item)} · ${projectName}`;
-};
-
 type ItemRowProps = {
   readonly item: LiveItem;
   readonly world: WorldSnapshot;
   readonly showComputer: boolean;
   readonly agentProject?: boolean;
+  readonly showSpace?: boolean;
 };
 
 /** A session: mark, title, what it is, the computer when several mix, and its state. */
-export const ItemRow = ({ item, world, showComputer, agentProject = false }: ItemRowProps) => {
+export const ItemRow = ({ item, world, showComputer, agentProject = false, showSpace = false }: ItemRowProps) => {
   const router = useRouter();
-  const computer = world.computers.find((candidate) => candidate.id === item.computerId);
-  const project = world.projects.find((candidate) => candidate.id === item.projectId);
+  const detail = sessionDetails(world, item);
+  const { computer } = detail;
+  const space = showSpace ? detail.spaces[0] : undefined;
   return (
     <ListRow
       icon={item.mark}
       label={item.title}
-      description={subtitle(item, project?.name ?? "No project", agentProject)}
+      description={agentProject && item.kind === "agent" ? `${detail.project} · ${detail.display}` : detail.display}
       title={item.title}
       onClick={() => openItem(router, item)}
       meta={
         <>
+          {item.branch ? <ComputerTag name={item.branch} icon={<GitBranch />} /> : null}
+          {space ? <ComputerTag name={space.name} icon={libraryIcon(space)} /> : null}
           {showComputer && computer ? (
             <ComputerTag name={computerShortName(computer)} icon={computerIcon(computer)} title={computer.name} />
           ) : null}
@@ -117,7 +117,7 @@ type LinkTarget =
   | { readonly kind: "computer"; readonly computer: Computer };
 
 const groupClass =
-  "flex w-fit max-w-full items-center gap-1.5 rounded-sm px-2 pt-2 pb-1 text-small text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0";
+  "flex w-fit max-w-full items-center gap-1.5 rounded-sm text-small text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0";
 
 export const linkTo = (target: LinkTarget) =>
   target.kind === "project"
@@ -157,20 +157,23 @@ export const ItemList = ({ items, world, group, showComputer, empty }: ItemListP
       <div key={key ?? "none"} className="flex flex-col">
         {target ? (
           <Link {...target} className={groupClass}>
-            {computer ? computerIcon(computer) : <Folder />}
             <span className="truncate">{project?.name ?? computer?.name}</span>
             <span className="text-faint-foreground tabular-nums">{rows.length}</span>
-            <ChevronRight aria-hidden="true" className="opacity-60" />
           </Link>
         ) : (
           <span className={groupClass}>
-            <Folder />
             <span className="truncate">No project</span>
             <span className="text-faint-foreground tabular-nums">{rows.length}</span>
           </span>
         )}
         {rows.map((item) => (
-          <ItemRow key={item.id} item={item} world={world} showComputer={showComputer} />
+          <ItemRow
+            key={item.id}
+            item={item}
+            world={world}
+            showComputer={showComputer}
+            showSpace={group === "computer"}
+          />
         ))}
       </div>
     );
@@ -191,11 +194,11 @@ type ResourceProps = {
 export const ResourceRow = ({ icon, label, detail, trailing, link }: ResourceProps) => (
   <Link
     {...link}
-    className="group/row flex min-h-11 items-center gap-2.5 rounded-sm px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+    className="group/row flex min-h-11 items-center gap-2.5 rounded-sm px-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
   >
     {icon}
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className="truncate text-body text-foreground">{label}</span>
+      <span className="truncate text-small text-foreground">{label}</span>
       <span className="truncate text-caption text-muted-foreground tabular-nums">{detail}</span>
     </span>
     {trailing ?? <ArrowUpRight aria-hidden="true" className="opacity-60" />}

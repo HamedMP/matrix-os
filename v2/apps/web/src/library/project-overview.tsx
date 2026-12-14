@@ -5,8 +5,7 @@ import { Button } from "@mos/ui/components/button";
 import { Card } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { useNavigate, useParams, useRouter, useSearch } from "@tanstack/react-router";
-import { Folder, GitBranch, Layers, MessageSquare, Pencil, SquareTerminal, Trash2 } from "lucide-react";
-import { useRef } from "react";
+import { Folder, GitBranch, Layers, MessageSquare, SquareTerminal, Trash2 } from "lucide-react";
 
 import { openNewChat } from "../chat/open";
 import { computerIcon, computerMeta, plural } from "../labels";
@@ -21,6 +20,7 @@ import { useLibraryActions } from "./library-actions";
 import { useAllItems } from "./live";
 import { linkTo, PanelCard, Quiet, ResourceRow } from "./place-lists";
 import { PlaceOverview } from "./place-overview";
+import { PlaceName } from "./place-rename";
 
 const Checkouts = ({ project }: { readonly project: Project }) => {
   const world = useWorld();
@@ -89,7 +89,6 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
   const actions = useLibraryActions();
   const { view } = useSearch({ from: "/projects/$projectId" });
   const navigate = useNavigate({ from: "/projects/$projectId" });
-  const pencil = useRef<HTMLSpanElement>(null);
   const addable = world.spaces.filter((space) => !space.projectIds.includes(project.id));
   const spaces = spacesWith(world, project);
 
@@ -101,21 +100,7 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
         onView={(next) => void navigate({ search: { view: next } })}
         header={{
           icon: libraryIcon(project, "lg"),
-          title: (
-            <>
-              <h1 className="truncate text-title">{project.name}</h1>
-              <span ref={pencil} className="flex">
-                <IconButton
-                  size="sm"
-                  label="Edit project"
-                  icon={<Pencil />}
-                  onClick={() => {
-                    if (pencil.current) actions.edit({ kind: "project", id: project.id }, pencil.current);
-                  }}
-                />
-              </span>
-            </>
-          ),
+          title: <PlaceName key={project.id} target={{ kind: "project", item: project }} />,
           caption: projectSummary(world, project),
           actions: (
             <>

@@ -1,93 +1,36 @@
-import { projectsIn, type WorldSnapshot } from "@mos/client";
-import type { ComputerId, Space } from "@mos/contracts";
+import { isLiveSpaceId } from "@mos/client";
+import { projectsIn } from "@mos/client";
+import type { Space } from "@mos/contracts";
 import { ActionMenu } from "@mos/ui/components/action-menu";
 import { Button } from "@mos/ui/components/button";
 import { Card } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ListRow } from "@mos/ui/components/list-row";
-import { Select } from "@mos/ui/components/select";
 import { Link, useNavigate, useParams, useRouter, useSearch } from "@tanstack/react-router";
-import { Folder, FolderPlus, House, MessageSquare, Pencil, SquareTerminal, Trash2, X } from "lucide-react";
-import { useRef } from "react";
+import { FolderPlus, MessageSquare, SquareTerminal, Trash2, X } from "lucide-react";
 
 import { openNewChat } from "../chat/open";
 import { runNewTerminal } from "../terminal/keys";
 
-import { computerIcon } from "../labels";
-import { useDispatch, useWorld } from "../world";
+import { useWorld } from "../world";
 import { projectSummary, spaceSummary } from "./describe";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
 import { useLibraryActions } from "./library-actions";
 import { PlaceOverview } from "./place-overview";
+import { PlaceName } from "./place-rename";
 import { Gone } from "./gone";
 
-const homeFolder = "~";
-
-const StartIn = ({ world, space }: { readonly world: WorldSnapshot; readonly space: Space }) => {
-  const dispatch = useDispatch();
-  const fallback = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
-  const computerId = space.startIn?.computerId ?? fallback?.id;
-  if (!computerId) return null;
-  const folders = [
-    { value: homeFolder, label: "Home (~)", icon: <House /> },
-    ...projectsIn(world, space).flatMap((project) =>
-      project.locations
-        .filter((location) => location.computerId === computerId)
-        .map((location) => ({ value: location.path, label: project.name, icon: <Folder /> })),
-    ),
-  ].filter((folder, index, all) => all.findIndex((other) => other.value === folder.value) === index);
-  const path = folders.some((folder) => folder.value === space.startIn?.path)
-    ? (space.startIn?.path ?? homeFolder)
-    : homeFolder;
-  const setStart = (next: { computerId: ComputerId; path: string }) => {
-    const known =
-      next.path === homeFolder ||
-      projectsIn(world, space).some((project) =>
-        project.locations.some((location) => location.computerId === next.computerId && location.path === next.path),
-      );
-    dispatch({
-      type: "updateSpace",
-      id: space.id,
-      startIn: { computerId: next.computerId, path: known ? next.path : homeFolder },
-    });
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-      <span>Start new sessions in</span>
-      <Select
-        label="Folder"
-        hideLabel
-        variant="chip"
-        options={folders}
-        value={path}
-        onValueChange={(next) => setStart({ computerId, path: next })}
-      />
-      <span>on</span>
-      <Select
-        label="Computer"
-        hideLabel
-        variant="chip"
-        options={world.computers.map((computer) => ({
-          value: computer.id,
-          label: computer.name,
-          icon: computerIcon(computer),
-        }))}
-        value={computerId}
-        onValueChange={(next) => setStart({ computerId: next, path })}
-      />
-    </div>
-  );
-};
+import { useSavePlace } from "./save-place";
+import { SpaceStartFields } from "./space-start";
 
 const SpacePage = ({ space }: { readonly space: Space }) => {
   const world = useWorld();
   const router = useRouter();
-  const dispatch = useDispatch();
+  const save = useSavePlace();
   const actions = useLibraryActions();
   const { view } = useSearch({ from: "/spaces/$spaceId" });
   const navigate = useNavigate({ from: "/spaces/$spaceId" });
-  const pencil = useRef<HTMLSpanElement>(null);
   const projects = projectsIn(world, space);
   const addProject = (
     <ActionMenu
@@ -101,7 +44,8 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
           id: project.id,
           label: project.name,
           icon: libraryIcon(project),
-          onSelect: () => dispatch({ type: "linkProject", spaceId: space.id, projectId: project.id }),
+          onSelect: () =>
+            save({ type: "linkProject", spaceId: space.id, projectId: project.id }, "Could not add project"),
         }))}
     />
   );
@@ -114,20 +58,10 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
         onView={(next) => void navigate({ search: { view: next } })}
         header={{
           icon: libraryIcon(space, "lg"),
-          title: (
-            <>
-              <h1 className="truncate text-title">{space.name}</h1>
-              <span ref={pencil} className="flex">
-                <IconButton
-                  size="sm"
-                  label="Edit Space"
-                  icon={<Pencil />}
-                  onClick={() => {
-                    if (pencil.current) actions.edit({ kind: "space", id: space.id }, pencil.current);
-                  }}
-                />
-              </span>
-            </>
+          title: isLiveSpaceId(space.id) ? (
+            <h1 className="truncate text-title">{space.name}</h1>
+          ) : (
+            <PlaceName key={space.id} target={{ kind: "space", item: space }} />
           ),
           caption: spaceSummary(world, space),
           actions: (
@@ -149,7 +83,16 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
             </>
           ),
         }}
-        lead={<StartIn world={world} space={space} />}
+        lead={
+          <SpaceStartFields
+            world={world}
+            space={space}
+            start={space.startIn}
+            onChange={(startIn) =>
+              save({ type: "updateSpace", id: space.id, startIn }, "Could not save starting folder")
+            }
+          />
+        }
         pages={{
           projects: (
             <Card title="Projects">
@@ -174,7 +117,12 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
                         size="sm"
                         label={`Remove ${project.name} from this Space`}
                         icon={<X />}
-                        onClick={() => dispatch({ type: "unlinkProject", spaceId: space.id, projectId: project.id })}
+                        onClick={() =>
+                          save(
+                            { type: "unlinkProject", spaceId: space.id, projectId: project.id },
+                            "Could not remove project from Space",
+                          )
+                        }
                       />
                     }
                   />

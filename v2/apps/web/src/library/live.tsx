@@ -1,5 +1,6 @@
-import { findLiveSpace, liveSpaces, type ComputersState, type TerminalsPort, type WorldSnapshot } from "@mos/client";
+import { liveSpaces, type ComputersState, type WorldSnapshot } from "@mos/client";
 import type {
+  AccountId,
   Computer,
   ComputerId,
   Project,
@@ -10,86 +11,29 @@ import type {
   TerminalFacts,
 } from "@mos/contracts";
 import { HarnessIcon, harnessNames, type Harness } from "@mos/ui/components/harness-icon";
+import { toast } from "@mos/ui/lib/toast";
 import type { Status } from "@mos/ui/components/status";
 import type { useRouter } from "@tanstack/react-router";
 import { MessageSquare, Terminal } from "lucide-react";
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
+import { openChatSession } from "../chat/open";
 import { useChatTabs } from "../chat/tabs";
 import { liveWorkspaceKey, openLiveTerminal } from "../computers/open-live";
 import { computersPort, useComputers } from "../computers/use-computers";
 import { workspaceKeyOf } from "../terminal/actions";
-import { factsFor, harnessOf, home, paneAgent, paneCwd, paneName, withSessionAgents } from "../terminal/facts";
+import { factsFor, harnessOf, home, paneAgent, paneCwd, paneName } from "../terminal/facts";
 import { SessionMark } from "../terminal/marks";
 import { openSessionTab, type SessionTab } from "../terminal/session-tabs";
 import { useAllWorkspaces, type Workspace } from "../terminal/store";
 import { panesOf } from "../terminal/tree";
-import { useTerminals, useWorld } from "../world";
+import { useWorld } from "../world";
+import { useFactsByComputer, workspaceComputer } from "./live-facts";
 import { resolveScope, useScope, type Scope } from "./scope";
 
+export { useFactsByComputer } from "./live-facts";
+
 type Router = ReturnType<typeof useRouter>;
-type Port = readonly [ComputerId, TerminalsPort];
-type FactsMap = ReadonlyMap<string, readonly TerminalFacts[]>;
-
-let cache: { readonly parts: readonly (readonly TerminalFacts[])[]; readonly value: FactsMap } | undefined;
-
-const snapshotOf = (ports: readonly Port[]): FactsMap => {
-  const parts = ports.map(([, port]) => port.facts());
-  if (cache && cache.parts.length === parts.length && cache.parts.every((part, index) => part === parts[index]))
-    return cache.value;
-  const value = new Map(ports.map(([id], index) => [id, parts[index] ?? []]));
-  cache = { parts, value };
-  return value;
-};
-
-const noFacts: readonly TerminalFacts[] = [];
-
-/** Where a workspace's terminals run: `computer:<id>` or a live Space from another computer. */
-const workspaceComputer = (key: string, remote: ComputersState) => {
-  if (key.startsWith("computer:"))
-    return { computerId: key.slice("computer:".length), spaceId: undefined as SpaceId | undefined };
-  if (!key.startsWith("space:")) return undefined;
-  const spaceId = key.slice("space:".length);
-  const ref = findLiveSpace(remote, spaceId);
-  return ref ? { computerId: ref.computer.id, spaceId: ref.id } : undefined;
-};
-
-/** Terminal facts for every computer that has open terminals, keyed by computer id. */
-export const useFactsByComputer = () => {
-  const world = useWorld();
-  const local = useTerminals();
-  const remote = useComputers();
-  const workspaces = useAllWorkspaces();
-  const ports = useMemo(() => {
-    const busy = new Set(
-      Object.entries(workspaces)
-        .filter(([, workspace]) => workspace.tabs.length > 0)
-        .flatMap(([key]) => workspaceComputer(key, remote)?.computerId ?? []),
-    );
-    return world.computers.flatMap((computer): Port[] => {
-      if (computer.isThisComputer) return [[computer.id, local]];
-      if (computer.reachability !== "online" || !busy.has(computer.id)) return [];
-      const port = computersPort().terminals(computer.id);
-      return port ? [[computer.id, port]] : [];
-    });
-  }, [world.computers, local, remote, workspaces]);
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      const stops = ports.map(([, port]) => port.subscribe(onChange));
-      return () => {
-        for (const stop of stops) stop();
-      };
-    },
-    [ports],
-  );
-  const map = useSyncExternalStore(subscribe, () => snapshotOf(ports));
-  const filled = useMemo(
-    () => new Map([...map].map(([id, facts]) => [id, withSessionAgents(facts, world.sessions)])),
-    [map, world.sessions],
-  );
-  return useCallback((computerId: string) => filled.get(computerId) ?? noFacts, [filled]);
-};
-
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 
 /** The project whose checkout on this computer holds the folder, deepest checkout first. */
@@ -101,7 +45,7 @@ export const projectAt = (world: WorldSnapshot, computerId: string, cwd: string 
     for (const location of project.locations) {
       if (location.computerId !== computerId) continue;
       const root = trimSlash(home(location.path));
-      const inside = here === root || here.startsWith(`${root}/`);
+      const inside = here === root || here.startsWith(root === "/" ? root : `${root}/`);
       if (inside && (!best || root.length > best.length)) best = { project, length: root.length };
     }
   }
@@ -118,6 +62,10 @@ export type LiveItem = {
   readonly status: Status;
   readonly harness: Harness | undefined;
   readonly branch: string | null;
+  readonly accountId: AccountId | null;
+  readonly updatedAt: string | null;
+  readonly cwd: string | null;
+  readonly parentId: SessionId | null;
   readonly mark: ReactNode;
   readonly sessionIds: readonly SessionId[];
   readonly spaceIds: readonly string[];
@@ -146,17 +94,23 @@ const terminalItems = (
     const pane = workspace.panes[tab.focused];
     const paneFacts = pane ? factsFor(facts, pane.sessionId) : undefined;
     const agent = paneAgent(paneFacts);
-    const project = projectAt(world, at.computerId, paneCwd(pane, paneFacts));
+    const cwd = paneCwd(pane, paneFacts) ?? null;
+    const session = world.sessions.find((entry) => entry.computerId === at.computerId && entry.id === pane?.sessionId);
+    const project = projectAt(world, at.computerId, cwd ?? undefined);
     const sessionIds = panesOf(tab.tree).flatMap((paneId) => workspace.panes[paneId]?.sessionId ?? []);
     return {
       id: `terminal:${key}:${tab.id}`,
       kind: agent ? "agent" : "terminal",
       title: paneName(pane, paneFacts),
       computerId: at.computerId,
-      projectId: project?.id ?? null,
+      projectId: project?.id ?? session?.projectId ?? null,
       status: agent?.status ?? "idle",
       harness: agent?.harness,
-      branch: null,
+      branch: session?.branch ?? null,
+      accountId: session?.accountId ?? null,
+      updatedAt: session?.updatedAt ?? null,
+      cwd,
+      parentId: null,
       mark: <SessionMark facts={paneFacts} />,
       sessionIds,
       spaceIds: at.spaceId ? [at.spaceId] : [],
@@ -188,36 +142,58 @@ export const useOpenItems = (): readonly LiveItem[] => {
 
   const open = chats
     .filter((chat) => chat.open)
-    .map((chat): LiveItem => ({
-      id: `chat:${chat.id}`,
-      kind: "chat",
-      title: chat.title,
-      computerId: chat.computerId,
-      projectId: chat.projectId,
-      status: chat.status,
-      harness: chat.harness ?? undefined,
-      branch: null,
-      mark: chat.harness ? <HarnessIcon harness={chat.harness} /> : <MessageSquare />,
-      sessionIds: chat.sessionId ? [chat.sessionId] : [],
-      spaceIds: chat.spaceId ? [chat.spaceId] : [],
-      tab: { kind: "chat", id: chat.id },
-      session: undefined,
-    }));
+    .map((chat): LiveItem => {
+      const session = world.sessions.find(
+        (entry) => entry.id === chat.sessionId && entry.computerId === chat.computerId,
+      );
+      return {
+        id: `chat:${chat.id}`,
+        kind: "chat",
+        title: chat.title,
+        computerId: chat.computerId,
+        projectId: chat.projectId,
+        status: chat.status,
+        harness: chat.harness ?? undefined,
+        branch: session?.branch ?? null,
+        accountId: session?.accountId ?? null,
+        updatedAt: chat.updatedAt,
+        cwd: null,
+        parentId: null,
+        mark: chat.harness ? <HarnessIcon harness={chat.harness} /> : <MessageSquare />,
+        sessionIds: chat.sessionId ? [chat.sessionId] : [],
+        spaceIds: chat.spaceId ? [chat.spaceId] : [],
+        tab: { kind: "chat", id: chat.id },
+        session,
+      };
+    });
 
   return [...terminals, ...open];
 };
 
-const sessionItem = (session: Session, spaceIds: readonly string[]): LiveItem => {
+const sessionItem = (
+  session: Session,
+  spaceIds: readonly string[],
+  world: WorldSnapshot,
+  remote: ComputersState,
+): LiveItem => {
+  const snapshot = remote.live[session.computerId]?.world;
+  const terminal = snapshot?.terminals.find((entry) => entry.sessionId === session.id);
+  const cwd = terminal?.cwd ?? null;
+  const parentId = snapshot?.terminals.find((entry) => entry.address === terminal?.parent)?.sessionId ?? null;
   const harness = harnessOf(session.harness);
   return {
     id: `session:${session.id}`,
     kind: session.kind === "chat" ? "chat" : session.kind === "agent" ? "agent" : "terminal",
     title: session.title,
     computerId: session.computerId,
-    projectId: session.projectId,
+    projectId: session.projectId ?? projectAt(world, session.computerId, cwd ?? undefined)?.id ?? null,
     status: session.status,
     harness,
     branch: session.branch,
+    accountId: session.accountId,
+    updatedAt: session.updatedAt,
+    cwd,
+    parentId,
     mark: harness ? (
       <HarnessIcon harness={harness} />
     ) : session.kind === "chat" ? (
@@ -236,16 +212,28 @@ const sessionItem = (session: Session, spaceIds: readonly string[]): LiveItem =>
 export const useAllItems = (): readonly LiveItem[] => {
   const world = useWorld();
   const open = useOpenItems();
+  const remote = useComputers();
   const seen = new Set(open.flatMap((item) => item.sessionIds));
+  const inSpaces = (ids: readonly SessionId[]) =>
+    world.spaces.filter((space) => ids.some((id) => space.sessionIds.includes(id))).map((space) => space.id);
   const rest = world.sessions
     .filter((session) => !seen.has(session.id))
-    .map((session) =>
-      sessionItem(
-        session,
-        world.spaces.filter((space) => space.sessionIds.includes(session.id)).map((space) => space.id),
-      ),
-    );
-  return [...open, ...rest];
+    .map((session) => sessionItem(session, inSpaces([session.id]), world, remote));
+  return [
+    ...open.map((item) => {
+      const reported = item.sessionIds.flatMap((id) => world.sessions.find((session) => session.id === id) ?? []);
+      const primary = reported[0];
+      const model = primary ? sessionItem(primary, [], world, remote) : undefined;
+      return {
+        ...item,
+        cwd: item.cwd ?? model?.cwd ?? null,
+        parentId: model?.parentId ?? null,
+        projectId: item.projectId ?? model?.projectId ?? null,
+        spaceIds: [...new Set([...item.spaceIds, ...inSpaces(item.sessionIds)])],
+      };
+    }),
+    ...rest,
+  ];
 };
 
 /** Whether an item belongs to the place the sidebar is scoped to. */
@@ -261,7 +249,6 @@ export const itemInScope = (world: WorldSnapshot, scope: Scope, item: LiveItem) 
       if (item.spaceIds.includes(scope.spaceId)) return true;
       const space = world.spaces.find((candidate) => candidate.id === scope.spaceId);
       if (!space) return false;
-      if (item.projectId !== null && space.projectIds.includes(item.projectId)) return true;
       return item.sessionIds.some((id) => space.sessionIds.includes(id));
     }
   }
@@ -277,18 +264,25 @@ export const openItem = (router: Router, item: LiveItem) => {
   if (item.tab) return openSessionTab(router, item.tab);
   const session = item.session;
   if (!session) return;
+  if (session.kind === "chat" && openChatSession(router, session.id)) return;
   const state = computersPort().snapshot();
   for (const ref of liveSpaces(state)) {
+    if (ref.computer.id !== session.computerId) continue;
     const terminal = ref.world.terminals.find((entry) => entry.sessionId === session.id);
     if (!terminal || !ref.space.tabs.some((tab) => tab.terminals.includes(terminal.address))) continue;
     openLiveTerminal(liveWorkspaceKey(ref.id), terminal);
     void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: ref.id } });
     return;
   }
-  const terminal = liveSpaces(state)
-    .flatMap((ref) => ref.world.terminals)
-    .find((entry) => entry.sessionId === session.id);
-  if (!terminal) return;
+  const terminal = state.live[session.computerId]?.world.terminals.find((entry) => entry.sessionId === session.id);
+  if (!terminal) {
+    toast({
+      title: "This session is unavailable",
+      tone: "failed",
+      action: { label: "Retry", onSelect: () => openItem(router, item) },
+    });
+    return;
+  }
   openLiveTerminal(workspaceKeyOf(session.computerId), terminal);
   void router.navigate({ to: "/computers/$computerId", params: { computerId: session.computerId } });
 };

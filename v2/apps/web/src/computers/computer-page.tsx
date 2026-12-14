@@ -8,6 +8,7 @@ import { useState } from "react";
 
 import { openNewChat } from "../chat/open";
 import { computerIcon, computerMeta } from "../labels";
+import { PlaceName } from "../library/place-rename";
 import { PlaceOverview } from "../library/place-overview";
 import { runNewTerminal } from "../terminal/keys";
 import { useWorld } from "../world";
@@ -86,7 +87,7 @@ export const ComputerPage = ({ computer }: { readonly computer: Computer }) => {
         onView={(next) => void navigate({ search: { view: next } })}
         header={{
           icon: computerIcon(computer),
-          title: <Title>{computer.name}</Title>,
+          title: <PlaceName key={computer.id} target={{ kind: "computer", item: computer }} />,
           caption: [stateCaption(computer), record?.host].filter(Boolean).join(" · "),
           actions: (
             <>
