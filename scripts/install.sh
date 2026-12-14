@@ -260,8 +260,118 @@ WIN
   exit 1
 }
 
+# Linux Node installs use only an independently pinned digest or a verified
+# detached Ed25519 signature. The release host supplies bytes, not trust.
+join_compute_node() {
+  pair_code=''
+  transport=''
+  keep_awake=no
+  approved=no
+  dry_run=no
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --pair)
+        [ -z "$pair_code" ] && [ "$#" -ge 2 ] || die "provide one pairing code after --pair"
+        pair_code="$2"
+        shift
+        ;;
+      --tailscale|--matrix-network)
+        [ -z "$transport" ] || die "choose one network transport"
+        transport="$1"
+        ;;
+      --keep-awake-ac) keep_awake=yes ;;
+      --yes) approved=yes ;;
+      --dry-run) dry_run=yes ;;
+      --full|--browser) die "full computer and browser setup require separate approval in Matrix" ;;
+      *) die "unknown compute-node join option" ;;
+    esac
+    shift
+  done
+  case "$pair_code" in
+    [A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]-[A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9][A-HJ-NP-Z2-9]) ;;
+    *) die "provide the eight-character pairing code with --pair XXXX-XXXX" ;;
+  esac
+  case "$(uname -m)" in
+    x86_64) node_target=x86_64-unknown-linux-musl ;;
+    aarch64|arm64) node_target=aarch64-unknown-linux-musl ;;
+    armv7l) node_target=armv7-unknown-linux-musleabihf ;;
+    *) die "unsupported Matrix Node CPU architecture" ;;
+  esac
+  [ "$(id -u)" -ne 0 ] || die "run Matrix Node setup as your own user"
+  node_version="${MATRIX_NODE_VERSION:-0.1.0}"
+  [ "${#node_version}" -le 64 ] && printf '%s\n' "$node_version" | LC_ALL=C grep -Ex '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?' >/dev/null \
+    || die "invalid Matrix Node release version"
+  if [ "$transport" = --matrix-network ] && [ "$approved" != yes ] && [ "$dry_run" != yes ]; then
+    [ -t 1 ] && ( : </dev/tty ) 2>/dev/null || die "an unattended Matrix network join requires --yes"
+  fi
+  if [ "$dry_run" = yes ]; then
+    printf 'Matrix Node %s (%s). Setup verifies the release, pairs, then registers a user service.\n' "$node_version" "$node_target"
+    return
+  fi
+  need curl
+  need jq
+  pinned="${MATRIX_NODE_SHA256:-}"
+  key="${MATRIX_NODE_RELEASE_VERIFY_KEY:-}"
+  [ -n "$pinned" ] || [ -n "$key" ] || die "a trusted Matrix Node checksum or release verification key is required"
+  node_asset="matrix-node-$node_version-$node_target"
+  node_base="https://github.com/HamedMP/matrix-os/releases/download/node-v$node_version"
+  node_tmp="$(mktemp -d)"
+  trap 'rm -rf "$node_tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  if [ -n "$key" ]; then
+    need openssl
+    node_get "$node_base/$node_asset.sha256" "$node_tmp/release.sha256" 1024
+    node_get "$node_base/$node_asset.sha256.sig" "$node_tmp/release.sig" 1024
+    openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$node_tmp/release.sha256" -sigfile "$node_tmp/release.sig" >/dev/null \
+      || die "Matrix Node release signature did not verify"
+    signed_digest="$(awk 'NR==1 {print $1}' "$node_tmp/release.sha256")"
+    printf '%s  %s\n' "$signed_digest" "$node_asset" | cmp -s - "$node_tmp/release.sha256" \
+      || die "signed checksum does not name this release asset"
+    [ -z "$pinned" ] || [ "$pinned" = "$signed_digest" ] || die "signed checksum disagrees with the pinned checksum"
+    pinned="$signed_digest"
+  fi
+  [ "${#pinned}" -eq 64 ] || die "invalid Matrix Node checksum"
+  case "$pinned" in *[!a-f0-9]*) die "invalid Matrix Node checksum" ;; esac
+
+  node_bin="$node_tmp/matrix-node"
+  node_get "$node_base/$node_asset" "$node_bin" 33554432
+  printf '%s  %s\n' "$pinned" "$node_asset" > "$node_tmp/expected.sha256"
+  verify_checksum "$node_bin" "$node_tmp/expected.sha256"
+  chmod 0700 "$node_bin"
+  [ "$("$node_bin" --version)" = "matrix-node $node_version ($node_target)" ] || die "Matrix Node version or target mismatch"
+  "$node_bin" self-check
+  policy="$("$node_bin" device-policy --json)" || die "could not read device policy"
+  printf '%s\n' "$policy" | jq -se --arg transport "$transport" '
+    length == 1 and (.[0] | .state == "none" or
+      (.state == "enforced" and .policy.allowPairing == true and
+       .policy.allowRemoteAccess == true and ($transport != "--matrix-network" or .policy.allowTailscale == true)))' \
+    >/dev/null || die "device policy does not allow this join"
+
+  set -- pair --pair "$pair_code"
+  if [ -n "$transport" ]; then set -- "$@" "$transport"; fi
+  "$node_bin" "$@"
+  if [ "$keep_awake" = yes ]; then "$node_bin" power --keep-awake-ac on; fi
+  "$node_bin" install
+  if [ "$transport" = --matrix-network ]; then
+    if [ "$approved" = yes ]; then "$node_bin" tailscale on --yes
+    else "$node_bin" tailscale on </dev/tty
+    fi
+  fi
+}
+
+node_get() {
+  curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+    --max-time 120 --max-filesize "$3" -o "$2" "$1" || die "Matrix Node release download failed"
+}
+
 main() {
   OS="$(uname -s 2>/dev/null || echo unknown)"
+  if [ "${1:-}" = --join ]; then
+    [ "$OS" = Linux ] || die "use Matrix OS Desktop to link this computer on macOS"
+    shift
+    join_compute_node "$@"
+    return
+  fi
   case "$OS" in
     Darwin)                install_macos ;;
     Linux)                 install_linux ;;
