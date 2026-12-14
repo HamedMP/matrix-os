@@ -62,7 +62,7 @@ export function renderTheme(design: Design) {
       ),
       block("@theme static", [
         '  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;',
-        '  --font-mono: "Geist Mono Variable", ui-monospace, monospace;',
+        '  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, "Geist Mono Variable", monospace;',
         ...Object.entries(typography).flatMap(([name, value]) => [
           `  --text-${name}: ${value.fontSize};`,
           `  --text-${name}--line-height: ${value.lineHeight};`,

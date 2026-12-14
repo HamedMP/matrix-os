@@ -12,7 +12,8 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    font-synthesis: none;
+    font-variant-numeric: tabular-nums;
   }
   ::selection {
     background: var(--color-status-working-tint);

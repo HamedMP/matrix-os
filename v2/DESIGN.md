@@ -5,17 +5,17 @@ description: Calm, dense workspace for running agents, terminals and chats acros
 colors:
   light:
     background: "#ffffff"
-    foreground: "#0a0a0a"
+    foreground: "#171717"
     chrome: "#f5f5f5"
     card: "#ffffff"
-    card-foreground: "#0a0a0a"
+    card-foreground: "#171717"
     popover: "#ffffff"
-    popover-foreground: "#0a0a0a"
+    popover-foreground: "#171717"
     muted: "#fafafa"
-    muted-foreground: "#696969"
+    muted-foreground: "#666666"
     faint-foreground: "#a1a1a1"
     accent: "#f5f5f5"
-    accent-foreground: "#0a0a0a"
+    accent-foreground: "#171717"
     sidebar-hover: "#ececec"
     sidebar-selected: "#e5e5e5"
     primary: "#171717"
@@ -155,19 +155,19 @@ typography:
     fontSize: 13px
     fontWeight: 400
     lineHeight: 18px
-    letterSpacing: 0.01em
+    letterSpacing: 0.005em
   small:
     fontFamily: Geist Variable
     fontSize: 12px
     fontWeight: 400
     lineHeight: 16px
-    letterSpacing: 0.01em
+    letterSpacing: 0.005em
   caption:
     fontFamily: Geist Variable
     fontSize: 11px
     fontWeight: 400
     lineHeight: 14px
-    letterSpacing: 0.01em
+    letterSpacing: 0.005em
   overline:
     fontFamily: Geist Variable
     fontSize: 11px
@@ -181,7 +181,7 @@ typography:
     lineHeight: 32px
     letterSpacing: 0em
   mono:
-    fontFamily: Geist Mono Variable
+    fontFamily: SF Mono
     fontSize: 12px
     fontWeight: 400
     lineHeight: 18px
