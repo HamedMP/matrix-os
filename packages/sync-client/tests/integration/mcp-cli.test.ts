@@ -1,11 +1,18 @@
 import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 it("serves MCP through the published entry and exits cleanly after stdin closes", async () => {
+  const home = await mkdtemp(join(tmpdir(), "matrix-mcp-cli-"));
   const child = spawn(process.execPath, [
     fileURLToPath(new URL("../../bin/matrix.mjs", import.meta.url)), "mcp", "serve",
-  ], { env: { ...process.env, MATRIX_NO_TELEMETRY: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+  ], {
+    env: { ...process.env, HOME: home, USERPROFILE: home, MATRIX_TOKEN: undefined, MATRIX_NO_TELEMETRY: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   let stdout = "";
   let stderr = "";
   const timer = setTimeout(() => child.kill("SIGTERM"), 8_000);
@@ -29,5 +36,6 @@ it("serves MCP through the published entry and exits cleanly after stdin closes"
   } finally {
     clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await rm(home, { recursive: true, force: true });
   }
 }, 10_000);
