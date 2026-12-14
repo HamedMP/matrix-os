@@ -8,7 +8,7 @@ import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
 import { getGatewayUrl } from "@/lib/gateway";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
-import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+import { useTerminalAgentEvents } from "@/lib/studio-host-stores";
 import { webTerminalEventsMatch } from "./use-web-terminal-events";
 
 export interface WebTerminalCloseTarget {

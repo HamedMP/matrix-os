@@ -18,7 +18,7 @@ import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import { normalizeAppBridgeLaunchPath, routeAppBridgeLaunch } from "@/lib/builtin-apps";
 import { OS_VIEW_DESTINATION_PATHS } from "@matrix-os/contracts";
 import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useWebWindowRef, WEB_HOSTED_PROJECT_WINDOW_PREFIX, webOwnerSpaceWindowRef } from "./web-studio-model";

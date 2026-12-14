@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { EMPTY_TERMINAL_EVENTS_STATE } from "@matrix-os/ui/terminal-agents";
 import { getGatewayUrl } from "@/lib/gateway";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
-import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+import { useTerminalAgentEvents } from "@/lib/studio-host-stores";
 
 export function webTerminalEventsMatch(binding: HostedWebTerminalBinding, state: ReturnType<typeof useTerminalAgentEvents.getState>): boolean {
   return !binding.signal.aborted && getGatewayUrl() === binding.documentGatewayUrl && state.connected
