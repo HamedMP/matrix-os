@@ -1,22 +1,9 @@
 import { z } from "zod";
 
-const id = (prefix: string) =>
-  z
-    .string()
-    .regex(new RegExp(`^${prefix}_[a-z0-9-]{1,64}$`))
-    .brand(prefix);
+import { AccountId, ComputerId, ProjectId, SessionId } from "./ids.ts";
 
-export const ComputerId = id("cmp");
-export const ProjectId = id("prj");
-export const SpaceId = id("spc");
-export const SessionId = id("ses");
-export const AccountId = id("acc");
-
-export type ComputerId = z.infer<typeof ComputerId>;
-export type ProjectId = z.infer<typeof ProjectId>;
-export type SpaceId = z.infer<typeof SpaceId>;
-export type SessionId = z.infer<typeof SessionId>;
-export type AccountId = z.infer<typeof AccountId>;
+export * from "./ids.ts";
+export * from "./library.ts";
 
 export const Connection = z.enum(["local", "ssh", "cloud", "relay"]);
 export type Connection = z.infer<typeof Connection>;
@@ -53,24 +40,6 @@ export const Session = z.object({
 });
 export type Session = z.infer<typeof Session>;
 
-export const Project = z.object({
-  id: ProjectId,
-  computerId: ComputerId,
-  name: z.string().min(1).max(80),
-  path: z.string().min(1).max(4096),
-  branch: z.string().max(120).nullable(),
-});
-export type Project = z.infer<typeof Project>;
-
-export const Space = z.object({
-  id: SpaceId,
-  name: z.string().min(1).max(80),
-  icon: z.enum(["rocket", "layers", "feather", "box"]),
-  tabCount: z.number().int().nonnegative(),
-  computerCount: z.number().int().nonnegative(),
-});
-export type Space = z.infer<typeof Space>;
-
 export const AiAccount = z.object({
   id: AccountId,
   provider: z.enum(["anthropic", "openai", "google", "openrouter"]),
@@ -78,3 +47,5 @@ export const AiAccount = z.object({
   harness: z.string().min(1).max(40),
 });
 export type AiAccount = z.infer<typeof AiAccount>;
+
+export * from "./theme.ts";
