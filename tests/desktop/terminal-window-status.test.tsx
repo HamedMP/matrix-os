@@ -77,11 +77,15 @@ describe("Terminal window status", () => {
       platformHost: "https://app.matrix-os.com", sessionKey: "s1", computers: props.computers, createSocket,
     }), { initialProps: { computers: [computer("primary"), computer("lab"), computer("cold", "starting")] } });
     await waitFor(() => expect(sockets).toHaveLength(2));
-    expect(sockets.map((socket) => socket.url).sort()).toEqual([
-      "wss://app.matrix-os.com/ws/terminal/events",
-      "wss://app.matrix-os.com/ws/terminal/events?runtime=lab",
-    ]);
-    const lab = sockets.find((socket) => socket.url.endsWith("runtime=lab"))!;
+    const subscriptions = sockets.map((socket) => ({ socket, url: new URL(socket.url) }));
+    const byRuntime = Object.fromEntries(subscriptions.map(({ url }) =>
+      [url.searchParams.get("runtime") ?? "primary", {
+        origin: url.origin, path: url.pathname, capabilities: Object.fromEntries([...url.searchParams].filter(([key]) => key !== "runtime")),
+      }]));
+    const capabilities = { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr", rowAction: "live" };
+    const expected = { origin: "wss://app.matrix-os.com", path: "/ws/terminal/events", capabilities };
+    expect(byRuntime).toEqual({ primary: expected, lab: expected });
+    const lab = subscriptions.find(({ url }) => url.searchParams.get("runtime") === "lab")!.socket;
     act(() => {
       lab.onopen?.({});
       lab.deliver({ type: "snapshot", seq: 1, tabs: [{ ref: { workspaceId, tabId }, name: "build", cwd: "", state: "finished", exitCode: 4 }] });

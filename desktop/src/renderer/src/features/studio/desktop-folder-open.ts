@@ -2,7 +2,7 @@ import { openFolderPage } from "@matrix-os/ui/studio";
 import { toast } from "sonner";
 import type { OpenFolderDeepLink } from "../../../../shared/open-folder-deep-link-ipc";
 import { invoke, onEvent } from "../../lib/operator";
-import { useTabs } from "../../stores/tabs";
+import { useTabs } from "../../lib/studio-terminal-host";
 import { activateStudioTab } from "./studio-actions";
 
 export function openDesktopFolderTab(target: { computerId: string; path: string }): void {

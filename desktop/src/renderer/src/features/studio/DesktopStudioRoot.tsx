@@ -55,12 +55,9 @@ import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { approvalShortcutHint } from "@matrix-os/ui/agents";
 import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { desktopStudioConnectorsSource } from "./desktop-studio-connectors";
-import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
+import { useStudioDeviceName, useStudioSessionsLoaded, FILES_WORKSPACE_TAB_SPEC, useTabs, captureRuntimeGeneration, isCurrentRuntimeGeneration, useConnection, useShellSessions, desktopTerminalFolderFor, useTerminalAgentEvents, useStudioPaneTrees } from "../../lib/studio-terminal-host";
 import { useBoard } from "../../stores/board";
-import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
-import { useShellSessions } from "../../stores/shell-sessions";
 import { restoreStudioTabs, startStudioTabSaving } from "./studio-tab-restore";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
@@ -69,14 +66,12 @@ import { useDesktopStudioChats } from "./desktop-studio-chats";
 import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { projectFocusedPane, useDesktopOpenFolderCommand, useNativeProjectIngress } from "./use-native-project-ingress";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 import { useDesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useFirstRun } from "../first-run/first-run-store";
@@ -109,7 +104,6 @@ import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
-import { useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -270,7 +264,10 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
       if (!admitted || !authorized()) throw new Error("Chat admission could not be verified");
       const chatId = admitted.record.chat.id;
       void saveDraftSpace(spaces.controller, spacesAuthority, spaces.computers[computerId], submitted.placement.spaceId, chatId)
-        .catch(() => { if (authorized()) toast.error("Could not add this chat to the Space."); });
+        .catch((error: unknown) => {
+          console.warn("[studio] unable to add Chat to Space", error instanceof Error ? error.name : "UnknownError");
+          if (authorized()) toast.error("Could not add this chat to the Space.");
+        });
       return { chatId };
     }}
     onStarted={(chatId, submitted) => onStarted(chatId, submitted.text.slice(0, 80), submitted.placement.projectId)} />;

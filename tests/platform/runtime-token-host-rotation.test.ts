@@ -32,7 +32,7 @@ async function fixture() {
     tokens: { sync: 'a'.repeat(64), fundedAi: 'b'.repeat(64), speech: 'c'.repeat(64) },
   };
   const envelope = encryptRuntimeTokenRotation(payload, publicKey.export({ type: 'spki', format: 'pem' }).toString());
-  await writeFile(envelopePath, JSON.stringify(envelope));
+  await writeFile(envelopePath, JSON.stringify(envelope), { mode: 0o600 });
   return { envPath, keyPath, envelopePath, payload, publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString() };
 }
 

@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleX, File, FilePen, LoaderCircle, Minus, Search, Terminal, Wrench, type LucideIcon } from "lucide-react";
+import "./work-steps.css";
 
 export type WorkStepState = "running" | "completed" | "partial" | "stopped" | "failed";
 export type WorkStepIcon = "read" | "search" | "command" | "edit" | "tool";
@@ -70,7 +71,7 @@ export function workStepVerb(label: string, kind?: string): { verb: string; icon
 }
 
 function StepState({ state }: { state: WorkStepState }) {
-  if (state === "running") return <LoaderCircle className="st-work-state" data-state="running" aria-label="Running" strokeWidth={2} />;
+  if (state === "running") return <LoaderCircle className="st-work-state animate-spin motion-reduce:animate-none" data-state="running" aria-label="Running" strokeWidth={2} />;
   if (state === "failed") return <CircleX className="st-work-state" data-state="failed" aria-label="Failed" strokeWidth={2} />;
   if (state === "stopped" || state === "partial") return <Minus className="st-work-state" data-state={state} aria-label={state === "stopped" ? "Stopped" : "Partial"} strokeWidth={2} />;
   return <Check className="st-work-state" data-state="completed" aria-label="Done" strokeWidth={2.5} />;
@@ -145,6 +146,40 @@ export function WorkHeader({ label, count, expanded, onToggle, controls }: WorkH
   );
 }
 
+export function WorkStepList<Step extends { id: string }>({
+  id,
+  steps,
+  keepVisible,
+  renderStep,
+  children,
+}: {
+  id?: string;
+  steps: readonly Step[];
+  keepVisible?: (step: Step) => boolean;
+  renderStep: (step: Step) => ReactNode;
+  children?: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const latest = steps.at(-1);
+  const isVisible = (step: Step) => step === latest || keepVisible?.(step);
+  const hiddenCount = steps.filter((step) => !isVisible(step)).length;
+  return (
+    <div id={id} className="st-work-list">
+      {hiddenCount > 0 ? (
+        <WorkHeader
+          label={`${hiddenCount} previous ${hiddenCount === 1 ? "activity" : "activities"}`}
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+      ) : null}
+      {(expanded ? steps : steps.filter(isVisible)).map((step) => (
+        <Fragment key={step.id}>{renderStep(step)}</Fragment>
+      ))}
+      {children}
+    </div>
+  );
+}
+
 export interface WorkStepsProps {
   steps: WorkStep[];
   /** Epoch ms the work started; with `endedAt` (or now while running) it gives "Worked for 1m 12s". */
@@ -178,10 +213,9 @@ export function WorkSteps({ steps, startedAt, endedAt, running, defaultOpen, chi
     <div className="st-work" data-running={running ? "true" : undefined}>
       <WorkHeader label={label} count={steps.length} expanded={open} onToggle={() => setOpen((value) => !value)} controls={listId} />
       {open ? (
-        <div id={listId} className="st-work-list">
-          {steps.map((step) => <WorkStepRow key={step.id} step={step} />)}
+        <WorkStepList id={listId} steps={steps} renderStep={(step) => <WorkStepRow step={step} />}>
           {children}
-        </div>
+        </WorkStepList>
       ) : null}
     </div>
   );

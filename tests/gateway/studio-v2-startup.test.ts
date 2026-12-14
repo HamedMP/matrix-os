@@ -1,3 +1,4 @@
+import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { defineStudioV2Port, runStudioV2Modules, type StudioV2Module } from "../../packages/gateway/src/server/studio-v2-startup.js";
 
@@ -154,22 +155,46 @@ describe("Studio v2 composer lifetimes", () => {
 });
 
 describe("Studio v2 route sealing", () => {
+  it("only mounts routes from successful starts, behind the gateway middleware", async () => {
+    const app = new Hono();
+    app.use("/studio/*", async (c, next) => {
+      if (c.req.header("authorization") !== "Bearer owner") return c.text("Unauthorized", 401);
+      await next();
+    });
+    const started = await runStudioV2Modules({ app } as never, [
+      { id: "broken", start: async (_services, routes) => {
+        routes.get("/studio/broken", (c) => c.text("partial startup"));
+        throw new Error("start failed");
+      } },
+      { id: "ready", start: async (_services, routes) => {
+        routes.get("/studio/ready", (c) => c.text("ready"));
+      } },
+    ], { log: vi.fn() });
+    expect(started.failed).toEqual(["broken"]);
+    expect(started.started).toEqual(["ready"]);
+    expect((await app.request("/studio/ready")).status).toBe(401);
+    const headers = { authorization: "Bearer owner" };
+    expect((await app.request("/studio/broken", { headers })).status).toBe(404);
+    expect(await (await app.request("/studio/ready", { headers })).text()).toBe("ready");
+  });
+
   // Detects: a module that times out, or registers later, adding routes after the gateway serves.
   it("refuses route registration from a module after its start timed out", async () => {
     vi.useFakeTimers();
     try {
-      const registered: string[] = [];
-      const app = { get: (path: string) => { registered.push(path); return app; } };
+      const app = new Hono();
       let finish: () => void = () => undefined;
       const log = vi.fn();
       const pending = runStudioV2Modules({ app } as never, [
-        { id: "late", start: (m) => new Promise((resolve) => { finish = () => { m.app.get("/late"); resolve(undefined); }; }) },
+        { id: "late", start: (_services, routes) => new Promise((resolve) => {
+          finish = () => { routes.get("/late", (c) => c.text("late")); resolve(undefined); };
+        }) },
       ], { log, startTimeoutMs: 1000 });
       await vi.advanceTimersByTimeAsync(1001);
       await pending;
       expect(() => finish()).toThrow(/after startup/i);
       await vi.advanceTimersByTimeAsync(0);
-      expect(registered).toEqual([]);
+      expect(app.routes).toEqual([]);
       expect(log).toHaveBeenCalledWith("Studio v2 module failed to start", "late", expect.any(Error));
     } finally {
       vi.useRealTimers();
@@ -177,15 +202,17 @@ describe("Studio v2 route sealing", () => {
   });
 
   it("lets modules register during start and refuses registration after startup ends", async () => {
-    const registered: string[] = [];
-    const app = { get: (path: string) => { registered.push(path); return app; } };
+    const app = new Hono();
     let later: (() => void) | undefined;
     await runStudioV2Modules({ app } as never, [
-      { id: "ok", start: async (m) => { m.app.get("/now"); later = () => m.app.get("/later"); } },
+      { id: "ok", start: async (_services, routes) => {
+        routes.get("/now", (c) => c.text("now"));
+        later = () => routes.get("/later", (c) => c.text("later"));
+      } },
     ], { log: vi.fn() });
-    expect(registered).toEqual(["/now"]);
+    expect(await (await app.request("/now")).text()).toBe("now");
     expect(() => later?.()).toThrow(/after startup/i);
-    expect(registered).toEqual(["/now"]);
+    expect((await app.request("/later")).status).toBe(404);
   });
 });
 

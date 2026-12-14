@@ -32,7 +32,9 @@ export function UserButton() {
   return <button className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-border/60 bg-card px-3 text-sm font-semibold shadow-sm">Account</button>;
 }
 export function Empty() { return null; }
-export function useGettingStartedBlocker() {}
+export function useClerk(): never { throw new Error("Unexpected Clerk client access in billing fixture"); }
+export function useOrganization() { return { organization: null }; }
+export function getShellFeatureFlagSource() { return undefined; }
 export function capturePostHogEvent() {}
 export function capturePostHogLog() {}
 

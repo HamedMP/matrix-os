@@ -33,7 +33,7 @@ describe("compact window chrome", () => {
   });
 
   it("puts a leading control before the tabs", () => {
-    render(<TabBar tabs={[{ id: "a", title: "Chat", icon: () => null } as never]} activeId="a" onActivate={vi.fn()} onClose={vi.fn()}
+    render(<TabBar tabs={[{ id: "a", title: "Chat", kind: "chat", computer: { name: "Main computer", kind: "matrix", connection: "connected" } }]} activeId="a" onActivate={vi.fn()} onClose={vi.fn()}
       leading={<button type="button">Show sidebar</button>} />);
     const bar = document.querySelector(".st-tabbar")!;
     expect(bar.firstElementChild).toHaveTextContent("Show sidebar");

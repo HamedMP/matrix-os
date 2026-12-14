@@ -137,18 +137,19 @@ it("asks before stopping an active terminal and keeps it running when canceled",
 });
 
 it("ignores a saved terminal binding after its runtime tab was deleted", async () => {
-  const workspaceId = `tws_${"a".repeat(32)}`;
+  const api = terminalApi();
   const tabId = `tt_${"b".repeat(32)}`;
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/api/terminal/workspaces")
-    ? Response.json({ workspaces: [{ id: workspaceId, tabs: [] }] })
-    : Response.json({ entries: [] })));
-  render(<WebChatInspector chatId="chat_one" gatewayUrl="http://localhost:4000" layoutKey={null} rootWidth={1200} railWidth={260}
-    filePath={null} onFilePathChange={vi.fn()} terminalSessionIds={[`${workspaceId}:${tabId}`]}
-    sideChatClient={{ getSideChat: vi.fn(), createSideChat: vi.fn(), askSideChat: vi.fn() }} onSendToMain={vi.fn()} onClose={vi.fn()}/>);
+  vi.stubGlobal("fetch", api.request);
+  render(<WebChatInspector {...inspectorProps({ terminalSessionIds: [`${api.workspaceId}:${tabId}`] })} />);
   fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://localhost:4000/api/terminal/workspaces", expect.anything()));
+  expect(await screen.findByText("This terminal is unavailable.")).toBeTruthy();
+  expect(api.request).toHaveBeenCalledWith("http://localhost:4000/api/terminal/workspaces", expect.anything());
   expect(screen.queryByText("Connected terminal")).toBeNull();
-  expect(screen.getByRole("button", { name: "New terminal" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Add inspector tab" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Terminal/ }));
+  expect(await screen.findByText("Connected terminal")).toBeTruthy();
+  expect(api.tabs).toHaveLength(1);
+  expect(api.tabs[0].id).not.toBe(tabId);
 });
 
 it("opens a folder with more than 1,000 files using a bounded visible window", async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { canonicalChatPresentation } from "@desktop/renderer/src/features/chat/canonical-chat-presentation";
 import { ConversationActivityGroup } from "../../desktop/src/renderer/src/components/conversation/activity";
@@ -26,6 +26,7 @@ it("shows each settled step's duration on Electron's work rows", () => {
     ["2026-12-09T18:00:01.000Z", "2026-12-09T18:00:13.000Z"],
   ]);
   const { container } = render(<ConversationActivityGroup activities={[...rows, { id: "live", kind: "command", state: "running", label: "Run command", startedAt: "2026-12-09T18:00:14.000Z" }]} callbacks={{ copyText: vi.fn() }} />);
+  fireEvent.click(screen.getByRole("button", { name: "2 previous activities" }));
   expect([...container.querySelectorAll(".st-work-row")].map((row) => row.querySelector(".st-work-meta")?.textContent ?? null)).toEqual(["0.1s", "12s", null]);
 });
 

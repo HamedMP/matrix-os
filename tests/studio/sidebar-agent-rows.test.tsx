@@ -6,7 +6,7 @@
 // open; tree lines missing; a discovered Herdr row opening a terminal; the pane's agent link or the process text missing.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG, SidebarTree, buildSidebarModel, type SidebarComputerSource, type SidebarAgentSource } from "@matrix-os/ui/studio";
 
@@ -49,11 +49,11 @@ describe("slice 2 rows", () => {
     expect(factory).toHaveAttribute("aria-expanded", "true");
     expect(factory).toHaveAttribute("aria-level", "2");
     expect(factory.querySelector(".st-row-chevron")).not.toBeNull();
-    expect(factory.querySelector(".st-pane-agent")).toHaveAccessibleName(/claude/i);
+    expect(within(factory).getByRole("img", { name: "Claude Code" })).toBeVisible();
     const reviewer = row(/^reviewer, subagent$/);
     expect(reviewer).toHaveTextContent("reviewer subagent");
     expect(reviewer).toHaveAttribute("aria-level", "3");
-    expect(reviewer.querySelector(".st-pane-agent")).toHaveAccessibleName(/codex/i);
+    expect(within(reviewer).getByRole("img", { name: "Codex" })).toBeVisible();
     expect(row(/^gateway, · 2 panes$/)).toHaveAttribute("data-variant", "split");
   });
 

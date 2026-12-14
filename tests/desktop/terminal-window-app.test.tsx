@@ -196,7 +196,7 @@ describe("Terminal window", () => {
     // Each machine is a space of its own (no home or main rows under it).
     const machines = Array.from(document.querySelectorAll('ul[aria-label="Machines"] > li[data-space]'));
     expect(machines.map((item) => item.getAttribute("data-space"))).toEqual(["local", "computer:primary"]);
-    expect(FakeWebSocket.opened).toEqual(["wss://app.matrix-os.com/ws/terminal/events"]);
+    expect(FakeWebSocket.opened).toEqual(["wss://app.matrix-os.com/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr&rowAction=live"]);
     // ENG-521: Preview Computers wait under their own fold; each computer leads with its own name.
     fireEvent.click(screen.getByRole("button", { name: "Previews (1)" }));
     const previews = Array.from(document.querySelectorAll('ul[aria-label="Preview Computers"] > li[data-space]'));
@@ -275,7 +275,7 @@ describe("Terminal window", () => {
     inventory = computers;
     act(() => operator.emit("window:focus-changed", { focused: true }));
     await waitFor(() => expect(machine().disabled).toBe(false));
-    await waitFor(() => expect(FakeWebSocket.opened).toEqual(["wss://app.matrix-os.com/ws/terminal/events"]));
+    await waitFor(() => expect(FakeWebSocket.opened).toEqual(["wss://app.matrix-os.com/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr&rowAction=live"]));
     expect(screen.getByRole("button", { name: `New terminal on ${name}` })).toBeTruthy();
     // The refresh never flashed the loading state over the list.
     expect(screen.queryByText("Loading your computers…")).toBeNull();

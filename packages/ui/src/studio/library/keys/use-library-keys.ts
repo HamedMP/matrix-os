@@ -16,6 +16,7 @@ export interface LibraryKeysOptions {
   enabled?: boolean;
   browser?: boolean;
   detached?: boolean;
+  directoryShortcuts?: boolean;
   onAction: (action: LibraryAction) => void;
   /** Use the exact visible order, including grouping and collapsed rows. Index is zero-based. */
   onChoice: (index: number, kind: QuickSelection) => boolean;
@@ -30,7 +31,7 @@ const initialPreferences: Preferences = { bindings: defaults, windowPosition: "t
 const modifierKeys = ["Meta", "Alt", "Control", "Shift"];
 const popupSelector = '[role="dialog"]:not([data-state="closed"]), [role="menu"], [role="listbox"], dialog[open]';
 
-export function useLibraryKeys({ enabled = true, browser, detached, onAction, onChoice }: LibraryKeysOptions) {
+export function useLibraryKeys({ enabled = true, browser, detached, directoryShortcuts = true, onAction, onChoice }: LibraryKeysOptions) {
   const [{ bindings, windowPosition }, setPreferences] = useState(initialPreferences);
   const [hint, setHint] = useState<HintMode>("");
   const [quick, setQuick] = useState<QuickSelection | null>(null);
@@ -40,6 +41,10 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
     if (!quickRef.current) return;
     quickRef.current = null;
     setQuick(null);
+  }
+
+  function canRun(action: LibraryAction) {
+    return directoryShortcuts || action.type !== "view" || !("section" in action.target);
   }
 
   function run(action: LibraryAction) {
@@ -59,7 +64,7 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
   const onNativeCommand = useEffectEvent((event: Event) => {
     if (browser || event.defaultPrevented || !(event instanceof CustomEvent) || typeof event.detail?.id !== "string") return;
     const action = nativeLibraryAction(event.detail.id, bindings, detached);
-    if (!action) return;
+    if (!action || !canRun(action)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     run(action);
@@ -79,7 +84,7 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
     setHint(nextHint);
     if (nextHint) root.dataset.hints = nextHint;
     else delete root.dataset.hints;
-    root.toggleAttribute("data-places", ready && !typing && held === bindings.directory);
+    root.toggleAttribute("data-places", directoryShortcuts && ready && !typing && held === bindings.directory);
     root.toggleAttribute("data-editing", Boolean(nextHint) && typing);
     if (event.type !== "keydown" || event.defaultPrevented || event.isComposing) return;
 
@@ -109,7 +114,8 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
         return;
       }
     }
-    if (!action || (terminal && action.type === "escape")) return;
+    if (!action || !canRun(action)) return;
+    if (action.type === "escape" && (terminal || (event.target instanceof Element && event.target.closest(".st-inline-create")))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) run(action);

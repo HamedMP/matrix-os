@@ -14,7 +14,7 @@ import { useCommandStore } from "@/stores/commands";
 import { useBrainCommand } from "@/components/brain/useBrainCommand";
 import { useStudioSectionCommands } from "@/components/studio-sections/section-desktop-commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioShell } from "@/lib/studio-host-stores";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
 import { parseDesktopFirstRunStatus, type DesktopFirstRunStatus } from "@/lib/desktop-first-run";

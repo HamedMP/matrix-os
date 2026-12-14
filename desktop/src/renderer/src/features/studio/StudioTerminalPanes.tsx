@@ -27,10 +27,9 @@ import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
 import { clearTerminalScrollback } from "../terminal/terminal-clear";
-import { useLocalPaneThemes } from "../../stores/studio/local-pane-themes";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
-  studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
+  studioTerminalNames, useLocalPaneThemes, useStudioPaneThemeInputs, useStudioPaneTrees,
 } from "../../lib/studio-terminal-host";
 
 const NOTICE_MS = 5_000;

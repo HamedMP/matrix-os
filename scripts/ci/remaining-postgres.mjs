@@ -86,7 +86,6 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/chat-account-switch-joint.test.ts',
   'tests/gateway/chat-navigation-last-failure.test.ts',
   'tests/gateway/chat-navigation-last-reply.test.ts',
-  'tests/gateway/collaboration-chat-scope-stop-postgres.test.ts',
   'tests/gateway/qa-fake-harness-preflight.test.ts',
   'tests/gateway/studio-computer-defaults.test.ts',
   'tests/gateway/studio-owner-preferences.test.ts',
@@ -245,9 +244,11 @@ function passedAssertions(root, report, files) {
 function splitSlowIntegrationBatch(files) {
   const tools = 'tests/gateway/bots/integration-tools.test.ts';
   const uncertainty = 'tests/gateway/bots/integration-uncertainty.test.ts';
-  // Together these suites can exhaust the hosted child deadline before Vitest writes JSON.
-  return files.includes(tools) && files.includes(uncertainty)
-    ? [[tools], files.filter(file => file !== tools)] : [files];
+  const preflight = 'tests/gateway/qa-fake-harness-preflight.test.ts';
+  // These suites can exhaust a shared hosted child deadline before Vitest writes JSON.
+  const isolated = files.filter(file => file === preflight || (file === tools && files.includes(uncertainty)));
+  const shared = files.filter(file => !isolated.includes(file));
+  return [...isolated.map(file => [file]), ...(shared.length ? [shared] : [])];
 }
 export function runRemainingPostgres(root = process.cwd(), env = process.env, execute = spawnSync,
   output = path.join(root, 'output/ci/remaining-postgres'), files = REMAINING_POSTGRES_FILES, now = Date.now) {

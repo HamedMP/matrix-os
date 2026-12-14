@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "https://gateway.test", getGatewayWs: () => "wss://gateway.test/ws" }));
 vi.mock("@/lib/websocket-auth", () => ({ buildAuthenticatedWebSocketUrl: () => new Promise(() => {}) }));
@@ -82,7 +82,7 @@ describe("Gmail connection choices in shared OS views", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
     expect(await screen.findByText("Could not load Gmail connection options. Try again.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Connect with Matrix (internal preview)" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Connect Gmail" })).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/connection-options")).length).toBe(2));
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/connect"))).toBe(false);
   });

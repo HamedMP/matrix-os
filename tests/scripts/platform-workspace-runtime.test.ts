@@ -46,9 +46,9 @@ describe("Platform image workspace closure", () => {
     }
   });
 
-  it("ships the scoped protocol and compiled terminal exports used by Gateway", () => {
+  it("ships the scoped protocol, terminal runtime and theme exports used by Gateway", () => {
     const runtime = dockerfile.split("FROM node:24-alpine AS runtime")[1];
-    for (const [workspace, artifact] of [["scope-runtime", "src"], ["terminal-runtime", "dist"]]) {
+    for (const [workspace, artifact] of [["scope-runtime", "src"], ["terminal-runtime", "dist"], ["terminal-themes", "src"]]) {
       expect(runtime).toContain(`/app/packages/${workspace}/package.json ./packages/${workspace}/package.json`);
       expect(runtime).toContain(`/app/packages/${workspace}/${artifact} ./packages/${workspace}/${artifact}`);
     }

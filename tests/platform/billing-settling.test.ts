@@ -101,13 +101,21 @@ describe('platform billing checkout-attempt settling (spec 092)', () => {
     expect((await getLatestCheckoutAttempt(db, 'user_123'))?.status).toBe('expired');
   });
 
-  it('does not rewrite a terminal attempt on a duplicate/late completed event', async () => {
+  it('accepts completion after expiry and preserves the paid result on later events', async () => {
     await insertCheckoutAttempt(db, { id: 'a1', clerkUserId: 'user_123', stripeSessionId: 'cs_live_1', createdAt: '2026-06-11T11:55:00.000Z' });
-    const app = createApp();
-    await sendWebhook(app, { id: 'evt_x', type: 'checkout.session.expired', created: 1_750_000_000, data: { object: { id: 'cs_live_1' } } });
-    await sendWebhook(app, { id: 'evt_y', type: 'checkout.session.completed', created: 1_750_000_100, data: { object: { id: 'cs_live_1' } } });
-    // First terminal status wins; the later completed event must not flip expired->paid.
+    const expired: StripeWebhookEvent = { id: 'evt_x', type: 'checkout.session.expired', created: 1_750_000_000, data: { object: { id: 'cs_live_1' } } };
+    const completed: StripeWebhookEvent = { ...expired, id: 'evt_y', type: 'checkout.session.completed', created: 1_750_000_100 };
+    expect((await sendWebhook(createApp(), expired)).status).toBe(200);
     expect((await getLatestCheckoutAttempt(db, 'user_123'))?.status).toBe('expired');
+    const paidAt = '2026-06-11T12:01:00.000Z';
+    expect((await sendWebhook(createApp(paidAt), completed)).status).toBe(200);
+    expect(await getLatestCheckoutAttempt(db, 'user_123')).toMatchObject({ status: 'paid', resolvedAt: paidAt });
+
+    const later = createApp('2026-06-11T12:02:00.000Z');
+    expect((await sendWebhook(later, completed)).status).toBe(200);
+    expect((await sendWebhook(later, { ...completed, id: 'evt_y_repeat' })).status).toBe(200);
+    expect((await sendWebhook(later, { ...expired, id: 'evt_x_late' })).status).toBe(200);
+    expect(await getLatestCheckoutAttempt(db, 'user_123')).toMatchObject({ status: 'paid', resolvedAt: paidAt });
   });
 
   it('settling checkout attempts prefer paid selections over newer open selections', async () => {

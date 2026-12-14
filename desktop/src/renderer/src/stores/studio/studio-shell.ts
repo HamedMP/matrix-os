@@ -109,6 +109,16 @@ export function studioViewOwner({ status, userId, platformHost, authGeneration }
   return status === "signed-in" && userId ? JSON.stringify([userId, platformHost, authGeneration]) : null;
 }
 
+export function useDesktopStudioViewOwner(): string | null {
+  return useConnection(studioViewOwner);
+}
+
+export function subscribeToDesktopStudioOwnerChange(listener: () => void): () => void {
+  return useConnection.subscribe((next, previous) => {
+    if (studioViewOwner(next) !== studioViewOwner(previous)) listener();
+  });
+}
+
 /** Admit the current owner's explicit View picker or keyboard request. */
 export function enterDesktopStudio(owner: string | null): boolean {
   if (!owner || studioViewOwner(useConnection.getState()) !== owner || useDesktopStudioGate.getState().shell !== true) return false;

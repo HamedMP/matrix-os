@@ -11,6 +11,7 @@ import { ProjectTaskService } from "../project-tasks/service.js";
 import type { ChannelReply } from "../channels/types.js";
 import type { ProjectTaskRepository } from "../project-tasks/repository.js";
 import { createProjectTaskAdmission, createProjectTaskRoutes } from "../project-tasks/routes.js";
+import { createProjectTaskRunSessionResolver } from "../project-tasks/agent-session.js";
 import { requireRequestPrincipal } from "../request-principal.js";
 import type { OwnerScope } from "../state-ops.js";
 import { createTaskManager } from "../task-manager.js";
@@ -122,6 +123,11 @@ export function registerProjectTaskRoutes(options: {
     work,
     getOwnerScope: options.getOwnerScope ?? ((c) => ({ type: "user", id: requireRequestPrincipal(c).userId })),
     getPrincipal: (c) => requireRequestPrincipal(c),
+    ...(options.chatRepository && options.repository ? {
+      resolveRunSession: createProjectTaskRunSessionResolver({
+        chats: options.chatRepository, projects: options.projectManager, tasks: options.repository,
+      }),
+    } : {}),
     ...(options.collaboration ? { projectOperationAdmission: options.collaboration.projectOperationAdmission } : {}),
   }));
   if (options.assignedTasks) {

@@ -457,7 +457,8 @@ describe("window.MatrixOS declaration for default apps", () => {
   });
 
   it("declares exactly the database methods the injected bridge provides", () => {
-    const provided = scriptKeys("db: {", 6);
+    const optionalMethods = [...bridge.matchAll(/window\.MatrixOS\.db\.(\w+) = function/g)].map((match) => match[1]!);
+    const provided = [...scriptKeys("db: {", 6), ...optionalMethods];
     expect(provided).toContain("compareAndSwap");
     expect(declaredMembers("MatrixOSDb")).toEqual([...provided].sort());
   });

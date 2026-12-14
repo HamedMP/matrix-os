@@ -58,10 +58,11 @@ function chooseItemByKey(event: KeyboardEvent<HTMLDivElement>, sections: readonl
     .find(element => element.dataset.menuEntry === item.id)?.click();
 }
 
-export function ContextMenu({ sections, label, children, onOpenChange }: {
+export function ContextMenu({ sections, label, children, onOpenChange, privateLabel }: {
   sections: readonly MenuSection[]; label: string;
   children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
   onOpenChange?: (open: boolean) => void;
+  privateLabel?: boolean;
 }) {
   const trigger = cloneElement(children, { onKeyDown(event) {
     children.props.onKeyDown?.(event);
@@ -69,7 +70,8 @@ export function ContextMenu({ sections, label, children, onOpenChange }: {
   } });
   return <Context.Root modal={false} onOpenChange={onOpenChange}>
     <Context.Trigger asChild>{trigger}</Context.Trigger>
-    <Context.Portal><Context.Content className="st-lib-menu" data-context-menu aria-label={label} collisionPadding={8}
+    <Context.Portal><Context.Content className={privateLabel ? "st-lib-menu ph-no-capture" : "st-lib-menu"}
+      data-context-menu aria-label={label} collisionPadding={8}
       onKeyDown={event => chooseItemByKey(event, sections)}
       onCloseAutoFocus={event => {
         const el = document.activeElement;

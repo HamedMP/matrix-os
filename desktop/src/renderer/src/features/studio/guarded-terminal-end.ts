@@ -1,10 +1,10 @@
+import { guardedTerminalEndPath } from "@matrix-os/client";
 import { TerminalRefSchema } from "@matrix-os/contracts";
 import { TerminalFolderSampleSchema } from "@matrix-os/contracts/terminal-agent-status";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { claimTerminalEnd } from "@matrix-os/ui/terminal-agents";
 import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema, type LocalTerminalEndProof } from "../../../../shared/local-terminals";
-import { useConnection } from "../../stores/connection";
-import { shellSessionForeground, useShellSessions } from "../../stores/shell-sessions";
+import { useConnection, shellSessionForeground, useShellSessions } from "../../lib/studio-terminal-host";
 import { invoke } from "../../lib/operator";
 
 /** Capture one verified owner, machine, runtime, and incarnation for the End intent. */
@@ -54,7 +54,7 @@ export function bindHostedTerminalEnd(sessionName: string, binding?: ComputerBin
   const ref = TerminalRefSchema.safeParse({ workspaceId: session?.workspaceId, tabId: session?.tabId });
   const incarnation = TerminalFolderSampleSchema.shape.incarnation.safeParse(session?.incarnation);
   if (!ref.success || !incarnation.success || sessionName !== `${ref.data.workspaceId}:${ref.data.tabId}`) return null;
-  const path = `/api/terminal/workspaces/${ref.data.workspaceId}/tabs/${ref.data.tabId}/end?expectedIncarnation=${incarnation.data}`;
+  const path = guardedTerminalEndPath(ref.data, incarnation.data);
   const foregroundNow = () => shellSessionForeground(binding.target.runtimeSlot, { ...ref.data, incarnation: incarnation.data });
   const foreground = requireForeground ? foregroundNow() : undefined;
   if (requireForeground && !foreground?.name) return null;

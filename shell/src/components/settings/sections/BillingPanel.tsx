@@ -59,15 +59,6 @@ import {
 
 export type { BillingPanelMode, ComputerSetupSelection } from "./billing-checkout";
 
-function preselectedFeatureSlug(selectedPlan: unknown): string | null {
-  if (typeof selectedPlan !== "string") return null;
-  return (
-    MATRIX_BILLING_SERVER_PROFILES.find(
-      (profile) => profile.planSlug === selectedPlan,
-    )?.featureSlug ?? null
-  );
-}
-
 const profileDescriptions: Record<string, string> = {
   server_starter: "For everyday use",
   server_builder: "For technical work and building",
@@ -592,7 +583,6 @@ function BillingPanelInner({
 }) {
   const studioLifecycle = useStudioLifecycleEnabled();
   const [selectedProfileOverride, setSelectedProfileOverride] = useState<string | null>(null);
-  const selectedProfileSlug = selectedProfileOverride ?? preselectedFeatureSlug(selectedPlan);
   const automaticRegionSlug = useSyncExternalStore(
     subscribeToBrowserTimeZone,
     getDefaultRegionSlug,
@@ -616,11 +606,11 @@ function BillingPanelInner({
       ?? MATRIX_BILLING_SERVER_PROFILES.find((profile) => profile.planSlug === activeCheckout.planSlug)
       ?? allowedProfiles[0]
       ?? MATRIX_BILLING_SERVER_PROFILES[0]!
-    : allowedProfiles.find(
-      (profile) => selectedProfileSlug !== null
-        ? profile.featureSlug === selectedProfileSlug
-        : profile.planSlug === getMatrixBillingDefaultPlanSlug(trialOffer),
-    ) ?? allowedProfiles[0] ?? MATRIX_BILLING_SERVER_PROFILES[0]!;
+    : allowedProfiles.find((profile) => profile.featureSlug === selectedProfileOverride)
+      ?? allowedProfiles.find((profile) => profile.planSlug === selectedPlan)
+      ?? allowedProfiles.find((profile) => profile.planSlug === getMatrixBillingDefaultPlanSlug(trialOffer))
+      ?? allowedProfiles[0]
+      ?? MATRIX_BILLING_SERVER_PROFILES[0]!;
   const allowedRegions = checkoutBypassed
     ? MATRIX_BILLING_REGIONS.filter((region) =>
         entitlement.allowedSelections.some(

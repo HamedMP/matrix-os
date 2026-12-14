@@ -65,7 +65,7 @@ async function boundary(input: { start?: typeof receipt; terminalAvailable?: boo
       completed = value.state === "succeeded";
       return value;
     }
-    if (path === "/api/terminal/workspaces") {
+    if (path === "/api/terminal/workspaces?cwd=live") {
       if (++listReads === 1 && input.handoffFailure) throw new Error("Synthetic transient handoff failure");
       return { workspaces: [{ id: workspaceId, revision: 1,
         tabs: [{ id: tabId, name: "Connect Codex", cwd: "projects", status: "active", revision: 1 }] }] };

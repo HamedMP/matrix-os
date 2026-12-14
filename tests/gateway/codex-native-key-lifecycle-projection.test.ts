@@ -13,7 +13,7 @@ vi.mock("../../packages/gateway/src/ai-providers/codex-native-terminal-command.j
 
 it.each(["terminal", "api_key"] as const)("keeps a verified native API-key connection manageable with retained %s profile intent", async savedMethod => {
   const root = await mkdtemp(join(tmpdir(), "codex-key-lifecycle-"));
-  const homePath = join(root, "home"); await mkdir(homePath);
+  const homePath = join(root, "home"); await mkdir(homePath, { mode: 0o700 });
   const readMetadata = async () => bindNativeAccountMetadata(
     normalizeCodexNativeAccountMetadata({ account: { type: "apiKey" } }, {}, new Date())!,
     async () => true, "synthetic-key-principal", { credentialIdentityBound: true },
@@ -37,7 +37,7 @@ it.each(["terminal", "api_key"] as const)("keeps a verified native API-key conne
 
 it.each(["stable", "drift"] as const)("rechecks the same native key principal under the writer before %s logout", async mode => {
   const root = await mkdtemp(join(tmpdir(), "codex-key-logout-"));
-  const homePath = join(root, "home"); await mkdir(homePath);
+  const homePath = join(root, "home"); await mkdir(homePath, { mode: 0o700 });
   let principal = "synthetic-key-one", loggedIn = true;
   const readMetadata = async () => {
     if (!loggedIn) return null;
@@ -46,7 +46,8 @@ it.each(["stable", "drift"] as const)("rechecks the same native key principal un
   };
   const guard = createNativeProviderProfileGuard({ homePath, registry: { listProfileSessions: async () => [], get: async () => { throw new Error("no session"); }, observeAgentLiveness: async () => "stopped" } });
   const run = vi.fn(async (_command: string, _args: readonly string[], _options: unknown) => { loggedIn = false; return { stdout: "", stderr: "" }; });
-  const lifecycle = createDefaultProviderCliAccountLifecycleCoordinator({ homePath, enabledHarnesses: ["codex"], profileGuard: guard, run, readCodexAccountUnderLease: readMetadata });
+  const readCodexAccountUnderLease = vi.fn(readMetadata);
+  const lifecycle = createDefaultProviderCliAccountLifecycleCoordinator({ homePath, enabledHarnesses: ["codex"], profileGuard: guard, run, readCodexAccountUnderLease });
   const service = new AiProviderService({ homePath, env: {}, driverInventory: async () => [{ id: "codex", displayName: "Codex", kind: "cli", installState: "installed", health: "ready", setupActions: [], capabilities: ["tools"] }], codexNativeKeyReadiness: async () => loggedIn ? { state: "ready", checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 30000).toISOString(), action: "none", safeReason: null } : null });
   try {
     const store = new ProviderSettingsStore({ homePath, privateRootPath: join(root, "private"), providerSnapshotReader: service, accountLifecycle: lifecycle, codexNativeAccountMetadataReader: readMetadata });
@@ -61,5 +62,6 @@ it.each(["stable", "drift"] as const)("rechecks the same native key principal un
       await store.mutate(mutation);
       expect(run.mock.calls.map(([command, args]) => ({ command, args }))).toEqual([{ command: "/fixture/bin/codex", args: ["logout"] }]);
     }
+    expect(readCodexAccountUnderLease).toHaveBeenCalled();
   } finally { service.close(); await rm(root, { recursive: true, force: true }); }
 });

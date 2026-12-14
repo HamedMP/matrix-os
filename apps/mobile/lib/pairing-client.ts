@@ -1,4 +1,4 @@
-import { EnrollmentLookupSchema, type EnrollmentLookup, type enrollmentDecisionBody } from "@matrix-os/contracts/mobile";
+import { computeEnrollmentPath, EnrollmentLookupSchema, type EnrollmentLookup, type enrollmentDecisionBody } from "@matrix-os/contracts/mobile";
 
 type EnrollmentDecisionBody = ReturnType<typeof enrollmentDecisionBody>;
 
@@ -26,10 +26,10 @@ export class PairingNetworkModeMismatchError extends Error {
   }
 }
 
-async function post<T>(path: "lookup" | "approve" | "deny", body: EnrollmentDecisionBody, token: RequestToken, read: (response: Response) => Promise<T>): Promise<T> {
+async function post<T>(action: "lookup" | "approve" | "deny", body: EnrollmentDecisionBody, token: RequestToken, read: (response: Response) => Promise<T>): Promise<T> {
   try {
     return await fetchAuthenticatedResponse({
-      url: buildGatewayRequestUrl(HOSTED_GATEWAY_URL, `/api/auth/compute-enrollments/${path}`),
+      url: buildGatewayRequestUrl(HOSTED_GATEWAY_URL, computeEnrollmentPath(action)),
       token,
       errorMessage: PAIRING_UNAVAILABLE,
       timeoutMs: PAIRING_TIMEOUT_MS,

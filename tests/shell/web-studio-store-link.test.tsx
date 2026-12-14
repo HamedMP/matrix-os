@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { registerStudioCommand, studioHost } from "@matrix-os/ui/studio";
@@ -9,7 +9,6 @@ import { STORE_LINK_COOKIE } from "@matrix-os/contracts/store";
 import { WebViewHost } from "../../shell/src/components/studio/WebViewHost";
 import { resetRestoredDesktopEntriesForTests } from "../../shell/src/components/desktop/useDesktopBootstrap";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager";
-import { useWebStudioShell } from "../../shell/src/stores/studio/studio-shell";
 import { useCommandStore } from "../../shell/src/stores/commands";
 
 const flags = vi.hoisted(() => ({
@@ -17,6 +16,7 @@ const flags = vi.hoisted(() => ({
   listeners: new Set<(value: boolean | undefined) => void>(),
 }));
 const desktopOpen = vi.hoisted(() => vi.fn());
+const enterStudio = () => fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
 
 vi.mock("@/lib/posthog-client", async importOriginal => ({
   ...await importOriginal<object>(),
@@ -70,19 +70,22 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   document.cookie = `${STORE_LINK_COOKIE}=; Max-Age=0; Path=/`;
   useWindowManager.setState(useWindowManager.getInitialState(), true);
-  useWebStudioShell.setState({ active: false });
   flags.shell = undefined;
   desktopOpen.mockClear();
 });
 
-it.each([{ studio: true }, { studio: false }])("consumes a pending share link once after the saved Studio view resolves to $studio", async ({ studio }) => {
-  useWebStudioShell.setState({ active: true });
+it.each([{ studio: true }, { studio: false }])("consumes a pending share link once in the current view with Studio entered=$studio", async ({ studio }) => {
+  flags.shell = studio;
   window.history.replaceState(null, "", "/?store=matrix%3Afolio&from=share");
   document.cookie = `${STORE_LINK_COOKIE}=matrix%3Afolio; Path=/`;
   const bootstrap = Promise.withResolvers<void>();
+  const storeFlag = Promise.withResolvers<void>();
   const fetcher = vi.fn(async (input: string) => {
     const path = new URL(input, window.location.origin).pathname;
-    if (path === "/api/store/flags") return Response.json({ enabled: true });
+    if (path === "/api/store/flags") {
+      await storeFlag.promise;
+      return Response.json({ enabled: true });
+    }
     if (path === "/api/shell/bootstrap") {
       await bootstrap.promise;
       return Response.json({
@@ -98,18 +101,20 @@ it.each([{ studio: true }, { studio: false }])("consumes a pending share link on
 
   try {
     const view = render(<QueryClientProvider client={queryClient}><WebViewHost sessionId="saved-studio-store-link" /></QueryClientProvider>);
-    await waitFor(() => expect(screen.getByTestId("desktop-store-gate").textContent).toBe("true"));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith("/api/store/flags"))).toBe(true));
+    expect(screen.getByTestId("desktop-store-gate").textContent).toBe("false");
     expect(window.location.search).toContain("store=matrix%3Afolio");
     expect(desktopOpen).not.toHaveBeenCalled();
     expect(openTab).not.toHaveBeenCalled();
 
-    act(() => {
-      flags.shell = studio;
-      flags.listeners.forEach(listener => listener(studio));
-    });
     if (studio) {
+      enterStudio();
       await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith("/api/shell/bootstrap"))).toBe(true));
+      await act(async () => { storeFlag.resolve(); await storeFlag.promise; });
+      await waitFor(() => expect(screen.getByTestId("studio-store-gate").textContent).toBe("true"));
       expect(window.location.search).toContain("store=matrix%3Afolio");
+      expect(openTab).not.toHaveBeenCalled();
+      expect(desktopOpen).not.toHaveBeenCalled();
       await act(async () => { bootstrap.resolve(); await bootstrap.promise; });
       await waitFor(() => expect(openTab).toHaveBeenCalledExactlyOnceWith(
         { kind: "builtin", computerId: "local", path: "__matrix-store__", params: { listing: "matrix:folio" } },
@@ -119,6 +124,7 @@ it.each([{ studio: true }, { studio: false }])("consumes a pending share link on
       expect(screen.getByTestId("studio-store-gate").textContent).toBe("true");
       expect(desktopOpen).not.toHaveBeenCalled();
     } else {
+      await act(async () => { storeFlag.resolve(); await storeFlag.promise; });
       await waitFor(() => expect(desktopOpen).toHaveBeenCalledExactlyOnceWith("__matrix-store__:listing:matrix:folio", "Matrix Store"));
       expect(openTab).not.toHaveBeenCalled();
     }
@@ -188,7 +194,7 @@ it("registers the Store command once for the view that can open it", async () =>
     render(<QueryClientProvider client={queryClient}><WebViewHost sessionId="active-store-palette" /></QueryClientProvider>);
     await waitFor(() => expect(screen.getByTestId("desktop-store-gate").textContent).toBe("true"));
     expect(commandIds()).toEqual(["action:open-matrix-store"]);
-    act(() => useWebStudioShell.setState({ active: true }));
+    enterStudio();
     await waitFor(() => expect(commandIds()).toEqual(["studio:store-open"]));
   } finally {
     unregister();

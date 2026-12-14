@@ -8,23 +8,26 @@ import { OFFICE_READ_ACTIONS, OFFICE_WRITE_ACTIONS, officeReadActions } from "..
 import { GMAIL_COMPOSE_READ_ACTIONS, GMAIL_COMPOSE_WRITE_ACTIONS } from "../../packages/gateway/src/integrations/gmail-compose.js";
 import { GMAIL_SERVICE } from "../../packages/gateway/src/integrations/gmail.js";
 import { GOOGLE_CALENDAR_SCHEDULING_READ_ACTIONS, GOOGLE_CALENDAR_SCHEDULING_WRITE_ACTIONS } from "../../packages/gateway/src/integrations/google-calendar-scheduling.js";
+import { EMPLOYEE_MAIL_READS, EMPLOYEE_MAIL_WRITES } from "../../packages/gateway/src/integrations/employee-mail.js";
 
 const OFFICE_WRITES = [
   "gmail/create_html_draft", "gmail/create_reply_draft", "gmail/update_draft", "gmail/delete_draft",
-  "gmail/send_draft", "gmail/batch_modify",
+  "gmail/send_draft", "gmail/batch_modify", "gmail/send_employee_mail",
   "google_calendar/create_event_with_attendees", "google_calendar/update_event_details",
   "google_calendar/delete_event", "google_calendar/respond_event",
+  "microsoft_outlook/send_employee_mail",
 ];
 const OFFICE_READS = [
-  "gmail/list_threads_query", "gmail/get_thread", "gmail/get_label", "gmail/list_drafts",
+  "gmail/list_threads_query", "gmail/get_thread", "gmail/get_label", "gmail/list_drafts", "gmail/mailbox_identities",
   "google_calendar/free_busy", "google_calendar/get_event",
+  "microsoft_outlook/mailbox_identities", "microsoft_outlook/employee_inbox", "microsoft_outlook/employee_sent",
 ];
 const keys = (map: Record<string, Record<string, unknown>>) =>
   Object.entries(map).flatMap(([service, actions]) => Object.keys(actions).map(action => `${service}/${action}`));
 const MIB = 1024 * 1024;
 
 describe("office mail and calendar action wiring", () => {
-  it("collects exactly the 10 reviewed writes and 6 reviewed reads", () => {
+  it("collects the exact reviewed office writes and reads", () => {
     expect(keys(OFFICE_WRITE_ACTIONS).sort()).toEqual([...OFFICE_WRITES].sort());
     expect(keys(OFFICE_READ_ACTIONS).sort()).toEqual([...OFFICE_READS].sort());
   });
@@ -34,7 +37,11 @@ describe("office mail and calendar action wiring", () => {
       for (const [id, action] of Object.entries(actions)) expect(OFFICE_WRITE_ACTIONS[service]?.[id]).toBe(action);
     }
     expect(officeReadActions("google_calendar")).toEqual(GOOGLE_CALENDAR_SCHEDULING_READ_ACTIONS);
-    expect(officeReadActions("gmail")).toEqual(GMAIL_COMPOSE_READ_ACTIONS);
+    expect(officeReadActions("gmail")).toEqual({ ...GMAIL_COMPOSE_READ_ACTIONS, ...EMPLOYEE_MAIL_READS.gmail });
+    expect(officeReadActions("microsoft_outlook")).toEqual(EMPLOYEE_MAIL_READS.microsoft_outlook);
+    for (const [service, actions] of Object.entries(EMPLOYEE_MAIL_WRITES)) {
+      for (const [id, action] of Object.entries(actions)) expect(OFFICE_WRITE_ACTIONS[service]?.[id]).toBe(action);
+    }
     for (const [id, action] of Object.entries(GMAIL_COMPOSE_WRITE_ACTIONS.gmail!)) expect(OFFICE_WRITE_ACTIONS.gmail?.[id]).toBe(action);
     expect(officeReadActions("slack")).toEqual({});
   });
@@ -65,9 +72,13 @@ describe("office mail and calendar action wiring", () => {
     expect(getService("google_calendar")?.actions.list_events).toBe(before.list_events);
   });
 
-  it("adds nothing to Outlook mail or Outlook calendar until direct Graph lands (ENG-604)", () => {
-    expect(Object.keys(OFFICE_WRITE_ACTIONS).sort()).toEqual(["gmail", "google_calendar"]);
-    expect(Object.keys(OFFICE_READ_ACTIONS).sort()).toEqual(["gmail", "google_calendar"]);
+  it("limits Outlook extensions to employee mail and leaves Calendar read-only", () => {
+    expect(Object.keys(OFFICE_WRITE_ACTIONS.microsoft_outlook ?? {})).toEqual(["send_employee_mail"]);
+    expect(Object.keys(OFFICE_READ_ACTIONS.microsoft_outlook ?? {}).sort()).toEqual([
+      "employee_inbox", "employee_sent", "mailbox_identities",
+    ]);
+    expect(OFFICE_WRITE_ACTIONS.microsoft_outlook_calendar).toBeUndefined();
+    expect(OFFICE_READ_ACTIONS.microsoft_outlook_calendar).toBeUndefined();
     const outlook = getService("microsoft_outlook_calendar")!.actions;
     for (const action of ["create_event_with_attendees", "update_event", "delete_event", "respond_event", "get_schedule"]) {
       expect(Object.hasOwn(outlook, action), action).toBe(false);

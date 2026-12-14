@@ -65,7 +65,7 @@ it("renews Web native proof every 20 seconds without repeating workflow or Bot d
   expect((await service.getSnapshot.mock.results[6]!.value).refreshedAt).not.toBe((await originalProof).refreshedAt);
   expect(service.capabilities).toHaveBeenCalledOnce(); expect(service.connections).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Refresh provider status" })); await advance();
-  expect(service.getSnapshot).toHaveBeenLastCalledWith(expect.any(AbortSignal), { refresh: true });
+  expect(service.getSnapshot).toHaveBeenLastCalledWith(expect.any(AbortSignal), { refresh: true, harnessDiscovery: false });
   expect(service.capabilities).toHaveBeenCalledTimes(2); expect(service.connections).toHaveBeenCalledTimes(2);
   expect(service.mutate).not.toHaveBeenCalled(); expect(service.authorizeConnection).not.toHaveBeenCalled();
 });

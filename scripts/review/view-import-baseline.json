@@ -1,5 +1,20 @@
 {
   "note": "Counts may only fall (spec 2773 L2).",
+  "temporaryException": {
+    "note": "Restore typed client boundaries in ENG-793 (expires 2026-12-28, approved-by hamed)",
+    "issue": "https://linear.app/matrix-os/issue/ENG-793/move-9-studio-view-imports-behind-typed-clients-pattern-scan-exception",
+    "lines": {
+      "desktop/src/renderer/src/features/studio/DesktopComputersPage.tsx": [4, 7],
+      "desktop/src/renderer/src/features/studio/desktop-studio-hooks.ts": [7],
+      "packages/ui/src/agents-providers/bound-settings-transport.ts": [145, 178],
+      "packages/ui/src/agents/agents-fixture.ts": [236, 241, 242, 265, 283, 295, 308, 318, 328, 329],
+      "packages/ui/src/chat-agents/client.ts": [64, 67, 68, 69, 70, 71, 76, 79],
+      "packages/ui/src/growth/use-growth-enabled.ts": [15],
+      "packages/ui/src/mcp-settings/mcp-controls-client.ts": [44, 45],
+      "packages/ui/src/terminal/agent-launch.ts": [171, 176, 178],
+      "shell/src/components/studio/use-web-project-discovery.ts": [51]
+    }
+  },
   "files": {
     "desktop/src/renderer/src/features/desktop-shell/app-switching.ts": 5,
     "desktop/src/renderer/src/features/desktop-shell/browser-product-surfaces.ts": 2,
@@ -34,7 +49,7 @@
     "packages/ui/src/chat-agents/bots/client.ts": 5,
     "packages/ui/src/chat-agents/bots/provider-connections-client.ts": 3,
     "packages/ui/src/chat-agents/bots/routine-client.ts": 2,
-    "packages/ui/src/chat-agents/client.ts": 7,
+    "packages/ui/src/chat-agents/client.ts": 8,
     "packages/ui/src/chat-usage/client.ts": 4,
     "packages/ui/src/chat/ChatSharingButton.tsx": 2,
     "packages/ui/src/chat/project-agent-context.ts": 2,
@@ -113,6 +128,14 @@
     "packages/ui/src/brain-onboarding/onboarding-client.ts": 1,
     "packages/ui/src/terminal-appearance/appearance-client.ts": 2,
     "packages/ui/src/terminal-appearance/themes-client.ts": 4,
-    "shell/src/components/studio/WebViewHost.tsx": 1
+    "shell/src/components/studio/WebViewHost.tsx": 1,
+    "desktop/src/renderer/src/features/studio/DesktopComputersPage.tsx": 2,
+    "desktop/src/renderer/src/features/studio/desktop-studio-hooks.ts": 1,
+    "packages/ui/src/agents-providers/bound-settings-transport.ts": 2,
+    "packages/ui/src/agents/agents-fixture.ts": 10,
+    "packages/ui/src/growth/use-growth-enabled.ts": 1,
+    "packages/ui/src/mcp-settings/mcp-controls-client.ts": 2,
+    "packages/ui/src/terminal/agent-launch.ts": 3,
+    "shell/src/components/studio/use-web-project-discovery.ts": 1
   }
 }

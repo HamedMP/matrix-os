@@ -3,7 +3,7 @@ import { ComputersPage, computersToTree, openComputer, useStudioComputers, type 
 import { COMPUTE_NODES_FLAG, useComputeNodePageEntries } from "@matrix-os/ui/compute-onboarding";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
-import { useTabs } from "../../stores/tabs";
+import { useTabs } from "../../lib/studio-terminal-host";
 import { useUi } from "../../stores/ui";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useLocalTerminals } from "../terminal-window/use-local-terminals";

@@ -2,6 +2,7 @@ import { assignedComputerRoutes } from "./assigned-computer-startup.js";
 import { registerGrowthWorkers } from './growth/register.js';
 import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from './public-api/mcp-servers.js';
+import { claimPlatformOperationHandlers } from './public-api/operation-handlers.js';
 import { startStudioRail } from './studio-rail/startup.js';
 import { startStudioUi } from './studio-ui/startup.js';
 import { startStudioSpaces } from './studio-spaces/startup.js';
@@ -505,6 +506,8 @@ async function startPlatformServerWithCleanup(
   const closePrimaryDb = () => primaryDbClosing ??= db.destroy();
   registerCustomMcpStartupCleanup(closePrimaryDb);
   await db.ready;
+  const releasePlatformOperations = claimPlatformOperationHandlers();
+  registerCustomMcpStartupCleanup(releasePlatformOperations);
   startStudioRail(db);
   startStudioUi(db);
   startStudioSpaces(db);
@@ -1625,6 +1628,7 @@ async function startPlatformServerWithCleanup(
         // Pending plan syncs and free runtime checks read the database: settle them before it closes.
         await ownerTelemetry.shutdown();
         sitesObjectStore?.destroy();
+        await releasePlatformOperations();
         await Promise.all([closePrimaryDb(), atsDb?.destroy()]);
       })()
         .catch((destroyErr: unknown) => {

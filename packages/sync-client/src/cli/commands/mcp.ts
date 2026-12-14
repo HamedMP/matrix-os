@@ -78,9 +78,13 @@ const serveCommand = defineCommand({
   run: async ({ args }) => {
     const scoped = process.env.MATRIX_TOKEN !== undefined;
     let registry: Awaited<ReturnType<typeof cliApiConnection>> | null = null;
-    try { registry = await cliApiConnection(args, { transport: "mcp" }); }
-    catch (error: unknown) {
-      if (!scoped) console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+    try {
+      registry = await cliApiConnection(args, { transport: "mcp" });
+    } catch (error: unknown) {
+      const signedOut = error instanceof Error && "code" in error && error.code === "not_authenticated";
+      if (!scoped && !signedOut) {
+        console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+      }
     }
     const scopes = registry?.scopes() ?? null;
     if (scoped && scopes === null) {

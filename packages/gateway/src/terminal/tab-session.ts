@@ -181,7 +181,7 @@ export function createTerminalTabSession(
   const readyBy = request.readyBy ?? Date.now() + APP_OS_GATEWAY_TIMEOUT_MS;
   const giveUpAttach = () => {
     logBestEffortFailure("Terminal tab attach timed out", new Error("Terminal attach not confirmed"));
-    failAttach();
+    failAttach(1011);
     stream?.close();
   };
   const readyTimer = joinsLate ? setTimeout(giveUpAttach, Math.max(0, readyBy - Date.now())) : undefined;

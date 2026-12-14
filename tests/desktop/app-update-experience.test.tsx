@@ -36,7 +36,7 @@ describe("App desktop update experience", () => {
     useConnection.setState({
       status: "signed-in",
       refresh: vi.fn(async () => undefined),
-      api: { forRuntime() { return this; }, get: vi.fn(async () => ({
+      api: { forRuntime() { return this; }, forSession() { return this; }, get: vi.fn(async () => ({
         version: "v2026.09.09-1",
         runtimeCompatibility: { schemaVersion: 1, minDesktopProtocol: 2, maxDesktopProtocol: 3 },
       })) } as never,

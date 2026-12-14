@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { useTabs, type Tab } from "../../stores/tabs";
+import { useTabs, type Tab } from "../../lib/studio-terminal-host";
 
 /**
  * Hamed 2026-12-13: Studio restores the terminal and chat tabs that were open when the app restarted, re-attaching to

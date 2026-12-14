@@ -14,6 +14,19 @@ export type PlatformOperationHandler = (owner: PlatformOperationOwner, input: un
 
 const MAX_HANDLERS = 1_024;
 const registry = new Map<AppOsCallName, PlatformOperationHandler>();
+let startupOwner: symbol | undefined;
+
+/** A Platform server owns its registrations until startup fails or HTTP shutdown drains. */
+export function claimPlatformOperationHandlers(): () => Promise<void> {
+  if (startupOwner || registry.size > 0) throw new Error('Platform operation handlers are already owned');
+  const owner = Symbol('platform operations');
+  startupOwner = owner;
+  return async () => {
+    if (startupOwner !== owner) return;
+    registry.clear();
+    startupOwner = undefined;
+  };
+}
 
 export function registerPlatformOperationHandler<N extends AppOsCallName>(
   operation: N,

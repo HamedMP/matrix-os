@@ -71,7 +71,9 @@ function openOptions() {
 describe("the default workspace sidebar", () => {
   it("keeps compact Space rows and all four visible lenses in the default view", () => {
     const config = DEFAULT_SIDEBAR_CONFIG;
-    const rows = buildSidebarModel(config, { computers: SOURCES.slice(0, 1), now: NOW }).rows;
+    const computer = SOURCES[0];
+    const terminals = computer.terminals.map((terminal) => ({ ...terminal, cwd: `projects/${terminal.title}` }));
+    const rows = buildSidebarModel(config, { computers: [{ ...computer, terminals }], now: NOW }).rows;
     const onGroupByChange = vi.fn();
     const { container } = render(<StudioSidebar computers={TREE.slice(0, 1)} rows={rows} groupBy={config.groupBy} thenBy={config.thenBy}
       selection="all" signedIn search="" onSearch={vi.fn()} split={0.4} onOpen={vi.fn()} onToggle={vi.fn()}
@@ -79,9 +81,11 @@ describe("the default workspace sidebar", () => {
     expect(config).toMatchObject({ groupBy: "workspace", thenBy: "none" });
     expect(container.querySelector('[data-sidebar-density="compact"]')).not.toBeNull();
     expect(container.querySelector('[data-shelf-header]')).toBeNull();
-    const working = screen.getByRole("treeitem", { name: /Terminal, Working/i });
+    const working = screen.getByRole("treeitem", { name: "factory, Working" });
     expect(working.querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
-    expect(working.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
+    expect(working.querySelector('.st-row-status [data-status="working"] .lucide-loader-circle')).not.toBeNull();
+    const idle = screen.getByRole("treeitem", { name: "matrix-os, Idle" });
+    expect(idle.querySelector('.st-row-status [data-status="idle"] .st-status-dot')).not.toBeNull();
     const lenses = screen.getByRole("radiogroup", { name: "Group by" });
     expect(within(lenses).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
     expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");

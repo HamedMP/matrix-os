@@ -10,6 +10,7 @@ import {
   ConversationItem,
 } from "./conversation";
 import { ConversationActivityGroup } from "./activity";
+import { Marker } from "./marker";
 import { RequestApprovalOutcome, RequestStatusIcon } from "./request-outcome";
 import { conversationTurnVisibility } from "./turn-visibility";
 import { ResponseMessage } from "./response-message";
@@ -67,7 +68,9 @@ function TurnReceipt({
   // Figma Studio/Work header 3034:660 ("Working for 48s · 4 steps"), 14 px above the steps.
   return (
     <ConversationItem messageId={`receipt:${startedAt}`} className="mb-3.5">
-      <WorkHeader label={label} count={steps} expanded={expanded || active} onToggle={canToggle ? onToggle : undefined} />
+      <Marker variant="border" className="pb-1">
+        <WorkHeader label={label} count={steps} expanded={expanded || active} onToggle={canToggle ? onToggle : undefined} />
+      </Marker>
     </ConversationItem>
   );
 }

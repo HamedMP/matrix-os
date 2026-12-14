@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { mkdir, writeFile, rename } from "node:fs/promises";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -13,7 +13,7 @@ const output = join(root, "output/playwright/gateway-entry-1024");
 let browser: Browser, script: string, css: string;
 beforeAll(async () => {
   await mkdir(output, { recursive: true });
-  const result = await build({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/gateway-entry.tsx"], bundle: true, write: false,
+  const result = await buildBrowserFixture({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/gateway-entry.tsx"], bundle: true, write: false,
     outfile: join(output, "entry.js"), format: "iife", platform: "browser", jsx: "automatic", loader: { ".png": "dataurl" },
     alias: { "@renderer": join(root, "desktop/src/renderer/src"), "@": join(root, "shell/src") }, define: { "process.env.NODE_ENV": '"test"', "process.env": "{}" },
     plugins: [{ name: "react-dedupe", setup(builder) {

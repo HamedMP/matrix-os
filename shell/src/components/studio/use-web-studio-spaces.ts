@@ -1,3 +1,4 @@
+import { studioFolderMetadataPath } from "@matrix-os/client";
 import { useState } from "react";
 import { createStudioSpacesController, useStudioSpaces } from "@matrix-os/ui/studio";
 import { isHomeRelativeFolderPath, StudioSpaceRepoKeySchema } from "@matrix-os/contracts/studio";
@@ -17,7 +18,7 @@ export function createWebSpaceProjectRepoResolver(
     const isCurrent = () => !signal.aborted && !binding.signal.aborted && getGatewayUrl() === binding.documentGatewayUrl;
     const retired = () => new DOMException("The selected computer changed", "AbortError");
     if (!isCurrent() || computer.kind !== "runtime" || computer.runtimeSlot !== binding.target.runtimeSlot || !isHomeRelativeFolderPath(path)) throw retired();
-    const response = await binding.requestWhen(`/api/projects/folder-metadata?path=${encodeURIComponent(path)}&repo=link-v1`, { signal, timeoutMs: 10_000 }, isCurrent);
+    const response = await binding.requestWhen(studioFolderMetadataPath(path, true), { signal, timeoutMs: 10_000 }, isCurrent);
     if (!response || !isCurrent()) throw retired();
     if (response.status === 400) return { repoKey: null, isCurrent };
     if (!response.ok) throw new Error("Couldn't verify the linked project");

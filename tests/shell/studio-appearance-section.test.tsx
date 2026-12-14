@@ -9,7 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const setView = vi.fn();
 const savePatch = vi.fn(async () => undefined);
 vi.mock("@/stores/studio/studio-shell", () => ({
-  useWebStudioShell: (select: (state: unknown) => unknown) => select({ active: true, lastNonStudioView: "desktop", setView }),
+  useWebStudioView: (select: (state: unknown) => unknown) => select({ active: true }),
+  useWebStudioShell: (select: (state: unknown) => unknown) => select({ lastNonStudioView: "desktop", setView }),
 }));
 vi.mock("@/components/studio/use-shell-studio-flags", () => ({ useShellFlagLookup: () => () => false }));
 vi.mock("@/hooks/use-appearance-mode", () => ({

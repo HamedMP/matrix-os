@@ -3,7 +3,7 @@ import { useComputerBinding } from "@matrix-os/ui/computers";
 import type { RowMenuContext, StudioTerminalPresence } from "@matrix-os/ui/studio";
 import { toast } from "sonner";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { useShellSessions } from "../../lib/studio-terminal-host";
 import { bindGuardedTerminalEnd } from "./guarded-terminal-end";
 import { captureStudioTerminalViews } from "./close-focused-terminal";
 import { terminalEndProgram, useEndTerminalRequest } from "./EndTerminalDialog";

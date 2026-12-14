@@ -16,6 +16,7 @@ import {
   sidebarLiveFolder, withEventFolders, withNativeFolders,
 } from "../../packages/ui/src/studio/model/sidebar-live-folder";
 import type { SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
+import { buildSpacePageModel } from "../../packages/ui/src/studio/model/scope-pages";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -64,20 +65,21 @@ describe("Review shelf", () => {
     expect(sidebarStatusShelf("working").shelf).toBe("working");
   });
 
-  it("rows and chats with an open PR sit on Review, between Needs you and Working", () => {
+  it("a space page puts rows and chats with an open PR on Review between Needs you and Working", () => {
     const computer: SidebarComputerSource = { ...MAIN, terminals: [
       { id: "w:a", title: "ux-pass", status: "working", projectId: "matrix-os", updatedAt: ago(1), pr: { state: "open" } },
       { id: "w:b", title: "reconnect", status: "working", projectId: "matrix-os", updatedAt: ago(1) },
       { id: "w:c", title: "worker", status: "needs-you", projectId: "matrix-os", updatedAt: ago(1), pr: { state: "open" } },
     ] };
-    expect(lines(config(), { computers: [computer], chats: [{ id: "c9", title: "PR chat", status: "idle", updatedAt: ago(1), pr: { state: "open" } }], now: NOW })).toEqual([
-      "zone Live",
-      "group matrix-os",
+    const page = buildSpacePageModel(config(), {
+      computers: [computer],
+      chats: [{ id: "c9", title: "PR chat", projectId: "matrix-os", status: "idle", updatedAt: ago(1), pr: { state: "open" } }],
+      now: NOW,
+    }, "proj:matrix-os");
+    expect(page?.rows.map(describeRow)).toEqual([
       "  shelf Needs you", "    terminal worker",
-      "  shelf Review", "    terminal ux-pass",
+      "  shelf Review", "    terminal ux-pass", "    chat PR chat",
       "  shelf Working", "    terminal reconnect",
-      "group Unsorted",
-      "  shelf Review", "    chat PR chat",
     ]);
   });
 });
@@ -90,7 +92,7 @@ describe("Project lens groups by folder (projects are folders)", () => {
       "group kiki", "  terminal kiki deploy",
       "group ~/code/pantry-ai", "  terminal pantry",
       "group ~", "  terminal home shell",
-      "group Unsorted", "  terminal mystery", "  chat Plan launch week",
+      "group Unsorted", "  chat Plan launch week", "  terminal mystery",
     ]);
   });
 
@@ -118,8 +120,8 @@ describe("Then by: Folder", () => {
       "  folder ~/code/pantry-ai", "    terminal pantry",
       "  folder ~", "    terminal home shell",
       "  folder ~/code/matrix-os/docs", "    terminal inside",
-      "  terminal mystery",
       "  chat Plan launch week",
+      "  terminal mystery",
     ]);
   });
 

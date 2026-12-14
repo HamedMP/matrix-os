@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -15,7 +15,7 @@ let browser: Browser, script: string, css: string;
 
 beforeAll(async () => {
   await mkdir(output, { recursive: true });
-  const result = await build({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/source-chat-composer.tsx"],
+  const result = await buildBrowserFixture({ absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/source-chat-composer.tsx"],
     bundle: true, write: false, outfile: join(output, "fixture.js"), format: "iife", platform: "browser", jsx: "automatic",
     alias: { "@": join(root, "shell/src"), "@clerk/nextjs": join(root, "tests/e2e/fixtures/source-chat-clerk.ts") },
     define: { "process.env.NODE_ENV": '"test"', "process.env": "{}" }, plugins: [{ name: "fixture-react-dedupe", setup(builder) {

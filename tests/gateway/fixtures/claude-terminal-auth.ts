@@ -23,7 +23,7 @@ export function terminalClaudeCanonicalFixture(){
 
 /** Synthetic CLI status process, real reader/store/routes. Never accesses an owner's credentials. */
 export async function createTerminalClaudeFixture(){
- const root=await mkdtemp(join(tmpdir(),"matrix-terminal-auth-")),home=join(root,"home");await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"matrix-terminal-auth-")),home=join(root,"home");await mkdir(home,{mode:0o700});
  const statusPath=join(home,"fixture-status.json"),executable=join(root,"fixture-claude.cjs");
  await writeFile(executable,`#!${process.execPath}\nconst fs=require('node:fs');if(JSON.stringify(process.argv.slice(2))!==JSON.stringify(['auth','status','--json']))process.exit(2);const s=JSON.parse(fs.readFileSync(${JSON.stringify(statusPath)},'utf8'));if(s.failure)process.exit(2);process.stdout.write(JSON.stringify({...s,configDirectory:${JSON.stringify(join(home,'.claude'))}}));process.exitCode=s.loggedIn?0:1;`,{mode:0o700});
  const setStatus=async(email:string|null,failure=false)=>writeFile(statusPath,JSON.stringify({loggedIn:email!==null,authMethod:email?'claude.ai':'none',apiProvider:'firstParty',...(email?{email}:{}),failure}));

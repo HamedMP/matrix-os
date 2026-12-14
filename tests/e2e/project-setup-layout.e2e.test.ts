@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -18,7 +18,7 @@ let script: string;
 let css: string;
 
 beforeAll(async () => {
-  const bundle = await build({
+  const bundle = await buildBrowserFixture({
     absWorkingDir: root, entryPoints: ["tests/e2e/fixtures/project-setup-layout.tsx"], bundle: true, write: false,
     outfile: "fixture.js", format: "iife", platform: "browser", jsx: "automatic",
     alias: {

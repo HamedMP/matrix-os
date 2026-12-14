@@ -85,6 +85,27 @@ describe("WS-9 B3 batch rename", () => {
 
   const plan = () => planBatchRename(["a.png", "b.png", "c.png", "d.png", "e.png"], { find: "", replace: "", number: true }).renames;
 
+  async function pauseBatchRename(
+    renames: Parameters<typeof batchRename>[2],
+    move: number,
+    beforePause?: (from: string, to: string) => void,
+  ): Promise<void> {
+    const paused = Promise.withResolvers<void>();
+    let calls = 0;
+    const running = batchRename(home, "shots", renames, { rename: async (from, to) => {
+      calls += 1;
+      if (calls !== move) return moveWithoutReplacing(from, to);
+      beforePause?.(from, to);
+      paused.resolve();
+      // Simulate process death at this move. The original batch never resumes.
+      return new Promise<void>(() => undefined);
+    } });
+    await Promise.race([
+      paused.promise,
+      running.then(() => { throw new Error("Batch rename finished before the simulated crash"); }),
+    ]);
+  }
+
   it("plans names in order and refuses collisions", () => {
     expect(plan()[0]).toEqual({ from: "a.png", to: "a 1.png" });
     expect(planBatchRename(["a.txt", "b.txt"], { find: "a", replace: "b", number: false }).problem).toBe("duplicate");
@@ -99,16 +120,7 @@ describe("WS-9 B3 batch rename", () => {
   });
 
   it("rolls back the first 3 of 5 renames on the next start after a crash", async () => {
-    let calls = 0;
-    const crashing = { rename: async (from: string, to: string) => {
-      calls += 1;
-      // The process dies during the 4th step: nothing after it runs, not even the rollback.
-      if (calls === 4) return new Promise<void>(() => undefined);
-      const { rename } = await import("node:fs/promises");
-      return rename(from, to);
-    } };
-    void batchRename(home, "shots", plan(), crashing);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await pauseBatchRename(plan(), 4);
     expect(readdirSync(join(home, "shots")).sort()).not.toEqual(["a.png", "b.png", "c.png", "d.png", "e.png"]);
     expect(await recoverBatchRenames(home)).toBe(true);
     expect(readdirSync(join(home, "shots")).sort()).toEqual(["a.png", "b.png", "c.png", "d.png", "e.png"]);
@@ -118,15 +130,7 @@ describe("WS-9 B3 batch rename", () => {
   it("never swaps files back when a recovery is itself interrupted", async () => {
     // A swap: a 1.png <-> b 2.png after the first batch.
     await batchRename(home, "shots", plan());
-    let calls = 0;
-    const crashing = { rename: async (from: string, to: string) => {
-      calls += 1;
-      if (calls === 3) return new Promise<void>(() => undefined);
-      const { rename } = await import("node:fs/promises");
-      return rename(from, to);
-    } };
-    void batchRename(home, "shots", [{ from: "a 1.png", to: "b 2.png" }, { from: "b 2.png", to: "a 1.png" }], crashing);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await pauseBatchRename([{ from: "a 1.png", to: "b 2.png" }, { from: "b 2.png", to: "a 1.png" }], 3);
     // The recovery stops after its first restore; a second recovery must finish without re-applying steps.
     let recoveries = 0;
     const flaky = { rename: async (from: string, to: string) => {
@@ -183,15 +187,7 @@ describe("WS-9 B3 batch rename", () => {
   });
 
   it("recovery keeps a file created at a source path and restores the original beside it", async () => {
-    let calls = 0;
-    const crashing = { rename: async (from: string, to: string) => {
-      calls += 1;
-      if (calls === 4) return new Promise<void>(() => undefined);
-      const { rename } = await import("node:fs/promises");
-      return rename(from, to);
-    } };
-    void batchRename(home, "shots", plan(), crashing);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await pauseBatchRename(plan(), 4);
     // While the gateway is down, something writes a new file at a name the batch had moved away.
     writeFileSync(join(home, "shots", "a.png"), "theirs");
     expect(await recoverBatchRenames(home)).toBe(true);
@@ -202,29 +198,13 @@ describe("WS-9 B3 batch rename", () => {
 
   it("recovery leaves a foreign file at a target alone and finishes a move a crash cut in half", async () => {
     // The crash lands between the two halves of the first commit: the file is linked at its target and still at its temporary name.
-    let calls = 0;
-    const crashing = { rename: async (from: string, to: string) => {
-      calls += 1;
-      if (calls === 3) {
-        linkSync(from, to);
-        return new Promise<void>(() => undefined);
-      }
-      return moveWithoutReplacing(from, to);
-    } };
-    void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashing);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const renames = [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }];
+    await pauseBatchRename(renames, 3, linkSync);
     expect(await recoverBatchRenames(home)).toBe(true);
     expect(readdirSync(join(home, "shots")).sort()).toEqual(["a.png", "b.png", "c.png", "d.png", "e.png"]);
 
     // A committed target that was since replaced by someone else's file is not moved back.
-    calls = 0;
-    const crashingLater = { rename: async (from: string, to: string) => {
-      calls += 1;
-      if (calls === 4) return new Promise<void>(() => undefined);
-      return moveWithoutReplacing(from, to);
-    } };
-    void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashingLater);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await pauseBatchRename(renames, 4);
     writeFileSync(join(home, "theirs.tmp"), "theirs");
     renameSync(join(home, "theirs.tmp"), join(home, "shots", "x.png"));
     expect(await recoverBatchRenames(home)).toBe(true);

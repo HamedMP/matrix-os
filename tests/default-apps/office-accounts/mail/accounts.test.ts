@@ -88,10 +88,10 @@ describe("createMailProvider and the default bridge", () => {
     const bridge = new FakeBridge();
     bridge.reply("microsoft_outlook", "send_draft", undefined).reply("gmail", "send_draft", {});
     await createMailProvider({ id: "outlook:a@b.co", provider: "outlook", address: "a@b.co", displayName: "A", label: "Work" }, bridge).sendDraft("d1");
-    await createMailProvider({ id: "gmail:a@b.co", provider: "gmail", address: "a@b.co", displayName: "A", label: "Home" }, bridge).sendDraft("d2");
+    await createMailProvider({ id: "gmail:a@b.co", provider: "gmail", address: "a@b.co", displayName: "A", label: "Home" }, bridge).sendDraft("d2", "gmail-draft-version");
     expect(bridge.calls.map(({ service, params, label }) => [service, params, label])).toEqual([
       ["microsoft_outlook", { messageId: "d1" }, "Work"],
-      ["gmail", { draftId: "d2" }, "Home"],
+      ["gmail", { draftId: "d2", expectedMessageId: "gmail-draft-version" }, "Home"],
     ]);
   });
 

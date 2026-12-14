@@ -18,7 +18,8 @@ describe("terminals list refresh after a split", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderHook(() => useWebStudioTerminals(), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-    const workspaceCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/terminal/workspaces")).length;
+    const workspaceCalls = () => fetchMock.mock.calls.filter(([url]) =>
+      new URL(String(url), window.location.origin).pathname === "/api/terminal/workspaces").length;
     await waitFor(() => expect(workspaceCalls()).toBe(1));
     act(() => announceStudioTerminalCreated());
     await waitFor(() => expect(workspaceCalls()).toBe(2));

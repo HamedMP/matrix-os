@@ -32,8 +32,12 @@ it("preserves earlier tool expansion and copy alongside the current model", asyn
     preview: "git status --short", previewKind: "command", detail: "Working tree clean", copyText: "git status --short",
   };
   render(<ConversationActivityGroup activities={[tool, phase]} callbacks={{ copyText }} />);
-  // Figma 3b.3 lists every step; there is no "+N previous" fold.
-  expect(screen.queryByRole("button", { name: "1 previous activity" })).not.toBeInTheDocument();
+  const previous = screen.getByRole("button", { name: "1 previous activity" });
+  expect(previous).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("button", { name: "Ran command: git status --short" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `Working: ${preview}` })).toBeVisible();
+  fireEvent.click(previous);
+  expect(previous).toHaveAttribute("aria-expanded", "true");
   const command = screen.getByRole("button", { name: "Ran command: git status --short" });
   fireEvent.click(command);
   expect(command).toHaveAttribute("aria-expanded", "true");
@@ -43,6 +47,18 @@ it("preserves earlier tool expansion and copy alongside the current model", asyn
   expect(screen.getByRole("button", { name: `Working: ${preview}` })).toBeInTheDocument();
   fireEvent.click(command);
   expect(screen.queryByText("Working tree clean")).not.toBeInTheDocument();
+  fireEvent.click(previous);
+  expect(previous).toHaveAttribute("aria-expanded", "false");
+  expect(command).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `Working: ${preview}` })).toBeVisible();
+});
+
+it("keeps the original label visible for a named command without a preview", () => {
+  render(<ConversationActivityGroup activities={[
+    { id: "step", kind: "command", state: "completed", label: "Verify project health" },
+  ]} callbacks={{ copyText: vi.fn() }} />);
+  expect(screen.getByText("Verify project health", { exact: true })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /previous activit/ })).not.toBeInTheDocument();
 });
 
 it("copies the exact private multiline command and shows all lines on expansion", async () => {

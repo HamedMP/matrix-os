@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Browser } from "playwright";
 
@@ -16,7 +16,7 @@ let script: string;
 let css: string;
 
 beforeAll(async () => {
-  const bundle = await build({
+  const bundle = await buildBrowserFixture({
     stdin: {
       contents: `
         import { useState } from "react";
@@ -59,7 +59,7 @@ beforeAll(async () => {
     jsx: "automatic",
     alias: { "@renderer": desktop },
     loader: { ".png": "dataurl" },
-    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+    define: { "process.env.NODE_ENV": '"production"', "process.env": "{}", "import.meta.env": "{}" },
     plugins: [{ name: "react-dedupe", setup(builder) {
       builder.onResolve({ filter: /^@matrix-os\/(ui|contracts)(?:\/.*)?$/ }, args => {
         const name = args.path.split("/")[1]!;
@@ -86,6 +86,7 @@ it.each([
   { trigger: "@", list: "Add", label: "README.md" },
 ])("keeps $trigger suggestions clickable above the clipped project composer", async ({ trigger, list, label }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 460 } });
+  page.on("pageerror", (error) => console.error("Project composer fixture failed", error));
   page.setDefaultTimeout(4500);
   try {
     const origin = "https://matrix-fixture.invalid/";
@@ -129,6 +130,7 @@ it.each([
 
 it("selects the project Skill through the real composer without sending an installed Skill", async () => {
   const page = await browser.newPage({ viewport: { width: 800, height: 460 } });
+  page.on("pageerror", (error) => console.error("Project composer fixture failed", error));
   page.setDefaultTimeout(4500);
   try {
     const origin = "https://matrix-fixture.invalid/?project";
@@ -170,6 +172,7 @@ it.each([
   const page = await browser.newPage({ viewport: { width, height: 460 }, colorScheme: theme, hasTouch: touch,
     ...(evidence ? { recordVideo: { dir: evidence, size: { width, height: 460 } } } : {}),
   });
+  page.on("pageerror", (error) => console.error("Project composer fixture failed", error));
   page.setDefaultTimeout(4500);
   try {
     const origin = "https://matrix-fixture.invalid/?project&chips";

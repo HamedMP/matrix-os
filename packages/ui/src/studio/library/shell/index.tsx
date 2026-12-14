@@ -353,7 +353,7 @@ function LibraryRoot(host: LibraryShellProps) {
   }
   const onSearch = (anchor: HTMLElement) => showFlyout("find", anchor);
   const pickPlaceAnchor = () => frame.current?.querySelector<HTMLButtonElement>('[aria-label="Open place"]') ?? search.current;
-  const bindings = useLibraryKeys({ browser, detached: Boolean(detached), onAction: runShortcut, onChoice(index) {
+  const bindings = useLibraryKeys({ browser, detached: Boolean(detached), directoryShortcuts: !railPage, onAction: runShortcut, onChoice(index) {
     const choice = jump.current[index];
     if (!choice) return false;
     choice();
@@ -509,6 +509,7 @@ function LibraryRoot(host: LibraryShellProps) {
         && pinned === pinnedIds.has(id) ? () => move(tab.id, id) : undefined;
       return {
         id: tab.id, title: tab.title, focusId: row ? undefined : `st-tab-${tab.id}`, label: row ? `${placeKind(row)} · ${row.label}` : tab.title,
+        privateTitle: tab.kind === "project" || row?.scope.kind === "project",
         description: kind === "session" ? machineName(tab.computer.name) : undefined,
         preview: lib.preview === tab.id, selected: tab.id === (kind === "place" ? selectedTop : sessionSelected), pinned,
         disabled: available?.row.type === "session" && available.row.inert || undefined,

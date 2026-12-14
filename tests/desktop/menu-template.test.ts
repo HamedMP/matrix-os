@@ -212,7 +212,7 @@ describe("createAppMenuTemplate", () => {
   });
 
   it("uses only the first binding and shows custom bindings", () => {
-    const shortcuts: EffectiveShortcuts = { ...resolveShortcuts(null, "mac"), "app.close": ["Cmd+Shift+W", "F6"] };
+    const shortcuts = resolveShortcuts({ version: 1, overrides: { "app.close": ["Cmd+Shift+W", "F6"] } }, "mac");
     const template = createAppMenuTemplate(options({ shortcuts }));
     expect(find(submenu(template, "Matrix OS"), "Close Selected App")?.accelerator).toBe("Cmd+Shift+W");
     const all = accelerators(template, "darwin");
@@ -316,7 +316,7 @@ describe("createAppMenuTemplate", () => {
   });
 
   it("gives Quit Cmd+Q on macOS once no action is bound to it", () => {
-    const shortcuts: EffectiveShortcuts = { ...resolveShortcuts(null, "mac"), "app.close": ["Cmd+Shift+W"] };
+    const shortcuts = resolveShortcuts({ version: 1, overrides: { "app.close": ["Cmd+Shift+W"] } }, "mac");
     const template = createAppMenuTemplate(options({ shortcuts }));
     expect(find(submenu(template, "Matrix OS"), "Quit Matrix OS")?.accelerator).toBe("Cmd+Q");
     const all = accelerators(template, "darwin");

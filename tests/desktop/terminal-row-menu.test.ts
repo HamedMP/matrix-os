@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 // Figma L10.2 "Right-click an agent session": a current-computer terminal row offers Open in new tab, Rename,
-// Copy resume command (when known), Stop agent (while an agent runs) and Delete (asks while a program runs).
-// Faults detected: dead items for features that do not exist, Delete ending a running agent without asking.
+// Copy resume command (when known), Stop agent (while an agent runs) and Close terminal (asks while a program runs).
+// Faults detected: dead items for features that do not exist, Close terminal ending a running agent without asking.
+import { createElement, type PropsWithChildren } from "react";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
 import { buildRowMenu, sidebarRowMenus, studioHost, subscribeSidebarRename } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
@@ -11,9 +14,31 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "@desktop/renderer/src/features/studio/terminal-row-menu";
 import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
+import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "@desktop/renderer/src/features/studio/use-desktop-terminal-row-end";
 
 const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
-const labels = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => [section.group, section.items.map((item) => item.label)]);
+const labels = (context = ctx) => buildRowMenu(context, sidebarRowMenus.list(), () => true).map((section) => [section.group, section.items.map((item) => item.label)]);
+
+function bindCloseFixture(running: boolean) {
+  const workspaceId = `tws_${"a".repeat(32)}`;
+  const tabId = `tt_${"b".repeat(32)}`;
+  const incarnation = `ti_${"c".repeat(32)}`;
+  const id = `${workspaceId}:${tabId}`;
+  useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
+  useShellSessions.setState({ sessions: [{
+    name: id, workspaceId, tabId, incarnation, subtitle: "fix-ci",
+    ...(running ? { agent: "claude", agentVisualStatus: "running" } : { visualStatus: "idle" }),
+  } as never] });
+  const request = vi.fn(async () => new Response(null, { status: 204 }));
+  const binding = createComputerBindingStore({ status: "bound", binding: {
+    kind: "hosted", generation: 1, signal: new AbortController().signal, computerId: ctx.computerId,
+    target: { ownerId: "owner", machineId: "matrix-machine", runtimeSlot: "primary" }, request,
+  } });
+  renderHook(() => useDesktopTerminalRowEnd(ctx.computerId, new Map(), () => null, () => "fix-ci"), {
+    wrapper: ({ children }: PropsWithChildren) => createElement(ComputerBindingContext.Provider, { value: binding }, children),
+  });
+  return { context: { ...ctx, id, incarnation }, request };
+}
 
 beforeEach(() => {
   sidebarRowMenus.clear();
@@ -21,20 +46,23 @@ beforeEach(() => {
   registerTerminalRowMenu();
   useEndTerminalRequest.getState().clear();
 });
-afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  sidebarRowMenus.clear();
+  useConnection.setState(useConnection.getInitialState(), true);
+  vi.restoreAllMocks();
+});
 
 describe("terminal row menu (L10.2)", () => {
   it("offers Figma's working items for a running agent, in Figma's groups", () => {
-    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
-    // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
-    expect(labels()).toEqual([
+    const { context } = bindCloseFixture(true);
+    expect(labels(context)).toEqual([
       ["open", ["Open in new tab", "Open to the side", "Rename", "Copy ID"]],
-      ["destructive", ["Stop agent", "Delete"]],
+      ["destructive", ["Stop agent", "Close terminal"]],
     ]);
   });
 
-  // Lead (L10.2 on QA): Figma keeps Stop agent neutral and reserves red for Delete.
-  it("Stop agent is not red; Delete is", () => {
+  it("Stop agent is neutral and Close terminal is destructive", () => {
     expect(sidebarRowMenus.get("session.stop")!.destructive).toBe(false);
     expect(sidebarRowMenus.get("session.delete")!.destructive ?? true).toBe(true);
   });
@@ -49,9 +77,9 @@ describe("terminal row menu (L10.2)", () => {
   });
 
   it("a plain idle shell has no Stop agent or resume command; another computer's row only opens", () => {
-    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "shell", visualStatus: "idle" } as never] });
-    expect(labels().flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Copy ID", "Delete"]);
-    expect(buildRowMenu({ ...ctx, computerId: "computer:other" }, sidebarRowMenus.list(), () => true).flatMap((s) => s.items.map((i) => i.label))).toEqual(["Open in new tab"]);
+    const { context } = bindCloseFixture(false);
+    expect(labels(context).flatMap(([, items]) => items as string[])).toEqual(["Open in new tab", "Open to the side", "Rename", "Copy ID", "Close terminal"]);
+    expect(buildRowMenu({ ...context, computerId: "computer:other" }, sidebarRowMenus.list(), () => true).flatMap((s) => s.items.map((i) => i.label))).toEqual(["Open in new tab"]);
   });
 
   // Hamed 2026-12-10: Rename edits the sidebar row in place; Copy ID copies the terminal's tab ID.
@@ -84,13 +112,13 @@ describe("terminal row menu (L10.2)", () => {
     setTerminalRowMenuPresence(() => null);
   });
 
-  it("Delete asks in the pane while an agent runs, and never ends it directly", () => {
-    const deleteSession = vi.fn().mockResolvedValue(true);
-    useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running" } as never], deleteSession } as never);
-    useConnection.setState({ api: {} as never });
-    sidebarRowMenus.get("session.delete")!.run(ctx);
-    expect(useEndTerminalRequest.getState().pending).toMatchObject({ sessionName: "tws_a:tt_1", program: "claude", tabId: useTabs.getState().activeTabId });
-    expect(deleteSession).not.toHaveBeenCalled();
+  it("Close terminal asks while an agent runs and never ends it directly", () => {
+    const { context, request } = bindCloseFixture(true);
+    sidebarRowMenus.get("session.delete")!.run(context);
+    expect(useEndTerminalRequest.getState().pending).toMatchObject({
+      sessionName: context.id, program: "claude", tabId: STUDIO_ROW_END_CONFIRM_ID,
+    });
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

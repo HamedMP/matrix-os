@@ -116,7 +116,6 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
   const gateway = options.gatewayUrl.replace(/\/+$/, "");
   const slug = options.projectSlug;
   const tasks = projectTasksPath(slug);
-  const board = projectBoardPath(slug);
 
   // A start that failed (often a timeout after the gateway already made the tab) keeps its
   // request id, so the user's retry of the same start resumes it instead of making another.
@@ -348,7 +347,7 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     },
 
     async listAttachableSessions() {
-      return (await request(`${board}/attachable-sessions`, { schema: AttachableSessionsResponseSchema })).sessions;
+      return (await request(projectBoardPath(slug, "attachable-sessions"), { schema: AttachableSessionsResponseSchema })).sessions;
     },
 
     async attachSession(taskId, session) {
@@ -376,15 +375,15 @@ export function createHttpProjectBoardClient(options: HttpProjectBoardClientOpti
     },
 
     async listMembers() {
-      return (await request(`${board}/members`, { schema: BoardMembersResponseSchema })).members;
+      return (await request(projectBoardPath(slug, "members"), { schema: BoardMembersResponseSchema })).members;
     },
 
     async getSettings() {
-      return (await request(`${board}/settings`, { schema: BoardSettingsResponseSchema })).settings;
+      return (await request(projectBoardPath(slug, "settings"), { schema: BoardSettingsResponseSchema })).settings;
     },
 
     async updateSettings(input) {
-      return (await request(`${board}/settings`, { method: "PUT", body: input, schema: BoardSettingsResponseSchema })).settings;
+      return (await request(projectBoardPath(slug, "settings"), { method: "PUT", body: input, schema: BoardSettingsResponseSchema })).settings;
     },
 
     subscribe(listener) {

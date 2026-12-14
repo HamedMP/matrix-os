@@ -1,6 +1,7 @@
 import type { BotAuthorityView, BotInteraction, BotTaskSummary, CanonicalProviderCatalog, CanonicalChatModelSelection, ChatAgent } from "@matrix-os/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Info } from "lucide-react";
 import { useBotDetailsHost } from "./use-bot-details-host.js";
 import type { ChatAgentClient } from "../client.js";
 import { AgentAvatar } from "../AgentAvatar.js";
@@ -166,10 +167,13 @@ export function BotChatPanel({ settingsRunId, connectionRunId, onOpenResourceSet
   const identity = shown && agentId && chatId && bots ? <div className="matrix-bot-identity-bar flex min-w-0 items-center gap-3 px-3 py-1" data-hosted={headerContainer ? "true" : undefined}>
       {headerLeading}
       <AgentAvatar id={agentId} name={name ?? "Your bot"} size="small" />
-      <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{name ?? "Your bot"}</p>
+      <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold" title={name ?? "Your bot"}>{name ?? "Your bot"}</p>
         <p className="truncate text-xs" style={chatAgentMutedStyle}>{agent ? agent.description || "Bot chat" : "Loading agent details…"}</p></div>
-      <button type="button" aria-label="Details" aria-expanded={showAuthority} className={`${chatAgentButtonClass} shrink-0`}
-        onClick={() => setShowAuthority(value => !value)}>Details</button>
+      <button type="button" aria-label="Details" aria-expanded={showAuthority} className={`${chatAgentButtonClass} matrix-bot-identity-details shrink-0`}
+        onClick={() => setShowAuthority(value => !value)}>
+        <span>Details</span>
+        <Info aria-hidden className="matrix-bot-identity-details-icon" size={14} />
+      </button>
       {headerActions}
     </div> : null;
   return <BotMessageStateContext.Provider value={shown && agentId && chatId && bots ? { chatId, agentId, agentName: name ?? undefined, ...(agent && settings.proposal ? { settings: { agent, proposal: settings.proposal, save: saveProposal } } : {}),

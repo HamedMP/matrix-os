@@ -129,6 +129,7 @@ def render_smoke(args):
         "snapshotSourceVersion": given["imageVersion"],
         "updateChannel": "stable",
         "hostBundleUrl": "",
+        "apiPublicKey": "",
         "platformRegisterUrl": "",
         "platformInternalUrl": "",
         "platformVerificationToken": token(),

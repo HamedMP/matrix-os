@@ -25,6 +25,7 @@ export const RECORDED_ROUTES: readonly RecordedRoute[] = [
   ...record("packages/ui/src/collaboration/useCollaborativeAppSharing.ts", "`${sharePath}/preflight`", ["/api/collaboration/apps/:p/share/preflight"]),
   ...record("desktop/src/renderer/src/features/files/use-inspector-file-actions.tsx", '.replace("/metadata?", "/directory?")', ["/api/file-previews/directory"]),
   // A part of the path arrives from another file
+  ...record("packages/ui/src/voice/talk-controller.ts", "transport.openSocket(session.wsPath, session.ticket)", ["/ws/voice/session"]),
   ...record(PLAN_POLL, "deps.post('capabilities'", ["/api/chatgpt-plan/device/capabilities"]),
   ...record(PLAN_POLL, "deps.post('poll-v2'", ["/api/chatgpt-plan/device/poll-v2"]),
   ...BROWSER_ENDPOINTS.flatMap((name) => record("packages/ui/src/browser/use-browser-surface.ts", `browserRequest(endpoint.appBase, "${name}"`, [`/apps/browser-lab/api/${name}`])),

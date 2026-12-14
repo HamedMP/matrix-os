@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "./fixtures/build-browser-fixture";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -14,7 +14,7 @@ const fixturePath = join(root, "tests/e2e/fixtures/bot-header-layout.tsx");
 let browser: Browser, script: string, css: string;
 beforeAll(async () => {
   await mkdir(output, { recursive: true });
-  const result = await build({ absWorkingDir: root, entryPoints: [fixturePath], bundle: true, write: false, outfile: join(output, "fixture.js"),
+  const result = await buildBrowserFixture({ absWorkingDir: root, entryPoints: [fixturePath], bundle: true, write: false, outfile: join(output, "fixture.js"),
     format: "iife", platform: "browser", jsx: "automatic", loader: { ".svg": "dataurl", ".png": "dataurl", ".ttf": "dataurl" }, alias: { "@renderer": join(root, "desktop/src/renderer/src") },
     define: { "process.env.NODE_ENV": '"test"', "process.env": "{}", "import.meta.env": "{}" }, plugins: [{ name: "offline-data-seams", setup(builder) {
       builder.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, args => ({ path: desktopRequire.resolve(args.path) }));

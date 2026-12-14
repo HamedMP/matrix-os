@@ -34,26 +34,31 @@ async function fixture(kind: typeof kinds[number], reconcile: boolean, multipleP
   vi.stubEnv("XDG_CONFIG_HOME", join(homePath, ".config"));
   vi.stubEnv("XDG_DATA_HOME", join(homePath, ".local/share"));
   const canonical = providerSettingsCanonicalFixture();
+  const nativeDirectories = kind === "pi" ? [".pi", ".pi/agent"]
+    : [".config", ".config/opencode", ".local", ".local/share", ".local/share/opencode"];
+  for (const directory of nativeDirectories) await mkdir(join(homePath, directory), { mode: 0o700 });
   {
     const directory = kind === "pi" ? join(homePath, ".pi/agent") : join(homePath, ".config/opencode");
-    await mkdir(directory, { recursive: true });
     await writeFile(join(directory, kind === "pi" ? "settings.json" : "opencode.json"), JSON.stringify(!hasDefault ? {} :
       kind === "pi" ? { defaultProvider: multipleProviders ? "z-working" : "native", defaultModel: multipleProviders ? "saved-model" : "working-model" }
-        : { model: multipleProviders ? "z-working/saved-model" : "native/working-model" }));
+        : { model: multipleProviders ? "z-working/saved-model" : "native/working-model" }), { mode: 0o600 });
   }
-  const credentialDirectory = kind === "pi" ? join(homePath, ".pi/agent") : join(homePath, ".local/share/opencode");
-  await mkdir(credentialDirectory, { recursive: true });
+  const credentialDirectory = homePathFor(homePath, kind);
   await writeFile(join(credentialDirectory, "auth.json"), JSON.stringify({ [multipleProviders ? "z-working" : "native"]:
-    kind === "pi" ? { type: "api_key", key: "dummy-local-fixture" } : { type: "api", key: "dummy-local-fixture" } }));
+    kind === "pi" ? { type: "api_key", key: "dummy-local-fixture" } : { type: "api", key: "dummy-local-fixture" } }), { mode: 0o600 });
   const nativeCatalogMode = { fail: false };
-  const nativeCatalog = createGenericHarnessModelCatalogReader({ homePath, enabledHarnesses: [kind], now: () => PROVIDER_SETTINGS_NOW,
-    run: async () => { if (nativeCatalogMode.fail) throw new Error("Catalog unavailable");
+  const runDiscovery = vi.fn(async () => { if (nativeCatalogMode.fail) throw new Error("Catalog unavailable");
       return { stdout: multipleProviders
         ? kind === "pi" ? "provider model context max-out thinking images\na-no-auth listed-model 200000 32000 yes no\nz-working saved-model 200000 32000 yes no" : "a-no-auth/listed-model\nz-working/saved-model"
-        : kind === "pi" ? "provider model context max-out thinking images\nnative working-model 200000 32000 yes no" : "native/working-model", stderr: "" }; } });
-  const readNative = createCanonicalNativeHarnessCatalogReader(nativeCatalog);
+        : kind === "pi" ? "provider model context max-out thinking images\nnative working-model 200000 32000 yes no" : "native/working-model", stderr: "" }; });
+  const nativeCatalog = createGenericHarnessModelCatalogReader({ homePath, enabledHarnesses: [kind],
+    now: () => PROVIDER_SETTINGS_NOW, run: runDiscovery });
+  const readNative = createCanonicalNativeHarnessCatalogReader(nativeCatalog, { now: () => PROVIDER_SETTINGS_NOW });
   const store = new ProviderSettingsStore({
-    homePath, providerSnapshotReader: { getSnapshot: async ({ refresh } = {}) => AiProviderSnapshotV3Schema.parse({ ...canonical, nativeHarnessCatalog: await readNative(refresh ?? false) }) },
+    homePath, providerSnapshotReader: { getSnapshot: async ({ refresh, signal, nativeObservationDeadline, includeDisabledOpenCodeDiscovery } = {}) =>
+      AiProviderSnapshotV3Schema.parse({ ...canonical, nativeHarnessCatalog: await readNative(refresh ?? false, {
+        signal, deadline: nativeObservationDeadline ?? +PROVIDER_SETTINGS_NOW + 1_000, includeDisabledOpenCodeDiscovery,
+      }) }) },
     now: () => PROVIDER_SETTINGS_NOW,
     runtimeCoordinator: { supportedActions: ["set_harness_enabled", "update_harness", "set_route", "select_access_source"], supportedHarnessKinds: [kind],
       isRecoveryReady: () => true, reconcilePending: async () => undefined,
@@ -94,7 +99,7 @@ async function fixture(kind: typeof kinds[number], reconcile: boolean, multipleP
   });
   const app = new Hono();
   app.route("/api/coding-agents", createCodingAgentRoutes({ threads, turns: threads, getPrincipal: () => principal }));
-  return { homePath, nativeCatalog, readDrivers, store, catalog, app, threads, startThread, summary, catalogMode, nativeCatalogMode, canonical, cleanup: async () => {
+  return { homePath, nativeCatalog, readDrivers, store, catalog, app, threads, startThread, summary, catalogMode, nativeCatalogMode, runDiscovery, canonical, cleanup: async () => {
     await threads.shutdownTurns();
     await rm(homePath, { recursive: true, force: true });
   } };
@@ -163,16 +168,25 @@ describe("generated Settings defaults preserve existing native coding routes", (
       expect(await readFile(f.store.configurationPath, "utf8")).toBe(before);
     } finally { await f.cleanup(); }
   });
-  it.each(kinds)("disabled %s source selection remains allowed without local credentials", async (kind) => {
+  it.each(kinds)("applies the disabled %s discovery policy to source selection without local credentials", async (kind) => {
     const f = await fixture(kind, false);
     try {
       const first = await f.store.getSnapshot();
       await f.store.mutate({ type: "set_harness_enabled", expectedRevision: first.revision, idempotencyKey: `off_select_${kind}`, harnessInstanceId: `harness_${kind}`, enabled: false });
       await writeFile(join(homePathFor(f.homePath, kind), "auth.json"), "{}");
-      const snapshot = await f.store.getSnapshot();
-      const result = await f.store.mutate({ type: "select_access_source", expectedRevision: snapshot.revision,
+      f.runDiscovery.mockClear();
+      const snapshot = await f.store.getSnapshot({ refresh: true });
+      expect(snapshot.harnesses.find((row) => row.harness === kind)).toMatchObject({ configuredEnabled: false, enabled: false });
+      const selection = f.store.mutate({ type: "select_access_source", expectedRevision: snapshot.revision,
         idempotencyKey: `disabled_select_${kind}`, harnessInstanceId: `harness_${kind}`, accessSourceId: `harness_${kind}_native` });
-      expect(result.snapshot.harnesses.find((row) => row.harness === kind)).toMatchObject({ configuredEnabled: false, enabled: false });
+      if (kind === "opencode") {
+        expect(snapshot.accessSources.find((source) => source.id === "harness_opencode_native")).toBeUndefined();
+        await expect(selection).rejects.toMatchObject({ code: "invalid_route" });
+        expect(f.runDiscovery).not.toHaveBeenCalled();
+      } else {
+        const result = await selection;
+        expect(result.snapshot.harnesses.find((row) => row.harness === kind)).toMatchObject({ configuredEnabled: false, enabled: false });
+      }
     } finally { await f.cleanup(); }
   });
   for (const reconcile of [false, true]) {
@@ -361,16 +375,25 @@ describe("generated Settings defaults preserve existing native coding routes", (
         accessSourceId: `harness_${kind}_a-no-auth`, accountId: null, enableHarness: true })).rejects.toMatchObject({ code: "invalid_route" });
       const off = await f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: `harness_${kind}`, expectedRevision: before.revision,
         idempotencyKey: `turn_off_${kind}`, enabled: false });
-      const selected = await f.store.mutate({ type: "set_route", harnessInstanceId: `harness_${kind}`, expectedRevision: off.snapshot.revision,
+      f.runDiscovery.mockClear();
+      const selection = f.store.mutate({ type: "set_route", harnessInstanceId: `harness_${kind}`, expectedRevision: off.snapshot.revision,
         idempotencyKey: `select_off_${kind}`, route: { kind: "configurable", providerId: "a-no-auth", modelId: "a-no-auth:listed-model" },
         accessSourceId: `harness_${kind}_a-no-auth`, accountId: null });
-      await expect(f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: `harness_${kind}`, expectedRevision: selected.snapshot.revision,
-        idempotencyKey: `enable_unbound_${kind}`, enabled: true })).rejects.toMatchObject({ code: "invalid_route" });
+      if (kind === "opencode") {
+        await expect(selection).rejects.toMatchObject({ code: "invalid_route" });
+        expect((await f.store.getSnapshot({ refresh: true })).accessSources
+          .find((source) => source.id === "harness_opencode_a-no-auth")).toBeUndefined();
+      } else {
+        const selected = await selection;
+        await expect(f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: `harness_${kind}`, expectedRevision: selected.snapshot.revision,
+          idempotencyKey: `enable_unbound_${kind}`, enabled: true })).rejects.toMatchObject({ code: "invalid_route" });
+      }
       expect((await f.catalog.getCatalog(principal)).instances.find((item) => item.driverKind === kind)?.availability).toBe("unavailable");
       expect((await f.app.request(post({ providerId: kind, model: "a-no-auth:listed-model", prompt: "Inspect", clientRequestId: `req_unbound_${kind}` }))).status).toBe(400);
       const resolver = createCodingHarnessCredentialResolver({ harness: kind, homePath: f.homePath, settings: f.store,
         now: () => PROVIDER_SETTINGS_NOW, resolveCredentialLaunch: vi.fn() });
       await expect(resolver()).rejects.toThrow("Selected coding harness access is unavailable");
+      if (kind === "opencode") expect(f.runDiscovery).not.toHaveBeenCalled();
     } finally { await f.cleanup(); }
   });
   it.each(kinds)("multiple listed %s providers cannot promote the first unbound provider over the saved native route", async (kind) => {

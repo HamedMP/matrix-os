@@ -88,6 +88,7 @@ export const CHAT_BACKFILL_BATCH = 500;
 export interface TaskCaller {
   ownerScope: OwnerScope;
   actor: ActorRef;
+  boundProjectId?: string;
 }
 
 export interface BoardContext {
@@ -130,6 +131,9 @@ export class ProjectTaskService {
       if (result.status === 404 || result.status === 400) throw new ProjectTaskError("project_not_found");
       console.warn("[project-tasks] project lookup failed", result.error.code);
       throw new ProjectTaskError("board_unavailable");
+    }
+    if (caller.boundProjectId !== undefined && result.project.id !== caller.boundProjectId) {
+      throw new ProjectTaskError("task_forbidden");
     }
     return { project: result.project, scope: { ownerId: caller.ownerScope.id, projectId: result.project.id } };
   }

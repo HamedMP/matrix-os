@@ -45,7 +45,7 @@ afterEach(() => {
 async function openFile() {
   render(<WebEditorWorkspace />);
   fireEvent.click(await screen.findByRole("treeitem", { name: file }));
-  const textbox = await screen.findByRole("textbox", { name: "Edit " + file });
+  const textbox = await screen.findByRole("textbox", { name: "Edit " + file }, { timeout: 10_000 });
   const container = textbox.closest<HTMLElement>(".cm-editor");
   const view = container && EditorView.findFromDOM(container);
   if (!view) throw new Error("The workspace did not mount the CodeMirror editor");

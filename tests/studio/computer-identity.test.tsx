@@ -77,17 +77,17 @@ describe("tab computer marks", () => {
   const mac = { name: "This Mac", kind: "local" as const, connection: "connected" as const, identity: { emoji: "🦊", color: "brown" as const } };
   const bar = (tabs: TabView[], activeId = tabs[0]!.id) => render(<TabBar tabs={tabs} activeId={activeId} onActivate={vi.fn()} onClose={vi.fn()} />);
 
-  it("shows each tab's computer mark when tabs span computers, and the active tab's accent", () => {
+  it("keeps the active tab identifiable by selection when tabs span computers", () => {
     bar([
       { id: "a", title: "warp-fix · claude", kind: "terminal", computer: main },
       { id: "b", title: "noble · shell", kind: "terminal", computer: mac },
     ]);
-    expect(screen.getByRole("tab", { name: /warp-fix/ })).toHaveAccessibleName(/Main computer/);
-    expect(screen.getByRole("tab", { name: /warp-fix/ })).toHaveTextContent("🐇");
-    expect(screen.getByRole("tab", { name: /noble/ })).toHaveAccessibleName(/This Mac/);
-    expect(screen.getByRole("tab", { name: /noble/ })).toHaveTextContent("🦊");
-    expect(screen.getByRole("tab", { name: /warp-fix/ })).not.toHaveTextContent("Main computer");
-    expect(screen.getByRole("tab", { name: /warp-fix/ }).closest(".st-tab")).toHaveAttribute("data-accent", "violet");
+    const active = screen.getByRole("tab", { name: "warp-fix · claude", selected: true });
+    const inactive = screen.getByRole("tab", { name: "noble · shell", selected: false });
+    expect(active).not.toHaveTextContent("🐇");
+    expect(inactive).not.toHaveTextContent("🦊");
+    expect(active.closest(".st-tab")).not.toHaveAttribute("data-accent");
+    expect(inactive.closest(".st-tab")).not.toHaveAttribute("data-accent");
   });
 
   it("shows no mark and no name with one computer", () => {

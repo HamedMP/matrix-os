@@ -5,7 +5,7 @@ import { registerTerminalEventsSource } from "./terminal-events-source.js";
 import type { Hono } from "hono";
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
 import { createAppOsOwnerResolver } from "../app-os/owner.js";
-import { bindPublicApi } from "./define-route.js";
+import { bindPublicApi, releasePublicApi } from "./define-route.js";
 import { createGatewayHostFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
@@ -135,11 +135,15 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     browserRunLifecycle: () => browserRuns.lifecycle(),
     async close() {
       clearInterval(sweep);
-      await handle.closeStreams();
-      closeTerminalEvents?.();
-      themes.close();
-      await browserRuns.close();
-      await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
+      try {
+        await handle.closeStreams();
+        closeTerminalEvents?.();
+        themes.close();
+        await browserRuns.close();
+        await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
+      } finally {
+        releasePublicApi(handle);
+      }
     },
   };
 }

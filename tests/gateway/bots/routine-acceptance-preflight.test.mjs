@@ -16,7 +16,7 @@ async function fixture(run) {
   await writeFile(join(root, "pnpm-lock.yaml"), "lock");
   await writeFile(join(root, "source.ts"), "original-source");
   await writeFile(join(root,"tsconfig.json"), JSON.stringify({ compilerOptions: { target:"ES2022", module:"NodeNext", moduleResolution:"NodeNext" } }));
-  for (const name of ["kernel","observability"]) {
+  for (const name of ["kernel", "observability", "terminal-runtime"]) {
     const directory = join(root,"packages",name); await mkdir(directory,{recursive:true});
     await writeFile(join(directory,"tsconfig.json"),JSON.stringify({extends:"../../tsconfig.json",include:["../../*.ts"]}));
   }
@@ -75,6 +75,7 @@ test("compiler inventory includes source behind dist exports and extended config
   const paths = inputs.map(input => input.path);
   assert.ok(paths.includes("packages/observability/src/events.ts"));
   assert.ok(paths.includes("packages/kernel/src/index.ts"));
+  assert.ok(paths.includes("packages/terminal-runtime/src/hosted-launch-repo.ts"));
   assert.ok(paths.includes("tsconfig.json"));
   assert.ok(inputs.every(input => /^[a-f0-9]{64}$/.test(input.sha256)));
 });

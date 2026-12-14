@@ -137,7 +137,9 @@ describe("flags through the composer port (D25)", () => {
     const database = await createBotStateDatabase();
     cleanups.push(async () => { await database.destroy(); });
     const rabbitsModule = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
-    await runStudioV2Modules(context(app, { chatKysely: database.db as never, env: {} }), [rabbitsModule], { log: () => undefined });
+    const started = await runStudioV2Modules(context(app, { chatKysely: database.db as never, env: {} }), [rabbitsModule], { log: () => undefined });
+    cleanups.unshift(() => started.close());
+    expect(started).toMatchObject({ started: ["ws6-rabbits"], failed: [] });
     expect((await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } })).status).toBe(503);
   });
 
@@ -151,7 +153,8 @@ describe("flags through the composer port (D25)", () => {
     const started = await runStudioV2Modules(context(app, {
       chatKysely: database.db as never, homePath: home, env: { MATRIX_FLAGS: "all,-studio_v2_rabbits" },
     }), [module], { log: () => undefined });
-    cleanups.push(() => started.close());
+    cleanups.unshift(() => started.close());
+    expect(started).toMatchObject({ started: ["ws6-rabbits"], failed: [] });
     const response = await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } });
     expect(response.status).toBe(503);
   });

@@ -2,7 +2,7 @@
 
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 const clerkState = vi.hoisted(() => ({
@@ -154,8 +154,10 @@ function installFetchRouter(options: {
   });
 }
 
-async function renderManager(props: Record<string, unknown> = {}) {
-  const { RuntimeManager } = await import("../../shell/src/components/runtime/RuntimeManager.js");
+let RuntimeManager: typeof import("../../shell/src/components/runtime/RuntimeManager.js").RuntimeManager;
+let resetMatrixBillingAccessCacheForTests: () => void;
+
+function renderManager(props: Record<string, unknown> = {}) {
   return render(<RuntimeManager {...props} />);
 }
 
@@ -175,9 +177,17 @@ async function beginNamedComputer(name: string) {
 }
 
 describe("RuntimeManager", () => {
+  beforeAll(async () => {
+    // Load the real Settings graph before any test can mount RuntimeManager.
+    ({ RuntimeManager } = await import("../../shell/src/components/runtime/RuntimeManager.js"));
+    ({ resetMatrixBillingAccessCacheForTests } = await import("../../shell/src/hooks/useMatrixBillingAccess.js"));
+  }, 120_000);
+
   beforeEach(() => {
-    vi.resetModules();
+    resetMatrixBillingAccessCacheForTests();
     clerkState.getToken.mockReset().mockResolvedValue("fresh-clerk-proof");
+    clerkState.signOut.mockClear();
+    clerkState.openUserProfile.mockClear();
     vi.restoreAllMocks();
     mockBrowserTimeZone("Europe/Berlin");
     vi.useRealTimers();
@@ -329,7 +339,6 @@ describe("RuntimeManager", () => {
     const secondNavigate = vi.fn();
     window.history.replaceState({}, "", "/runtime?new=1");
     installFetchRouter();
-    const { RuntimeManager } = await import("../../shell/src/components/runtime/RuntimeManager.js");
     const view = render(<RuntimeManager onInternalNavigate={firstNavigate} />);
     await waitFor(() => expect(firstNavigate).toHaveBeenCalledTimes(1));
 

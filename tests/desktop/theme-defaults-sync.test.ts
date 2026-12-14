@@ -29,7 +29,7 @@ afterEach(() => { for (const root of fixtures.splice(0)) rmSync(root, { recursiv
 
 describe("theme defaults synchronization", () => {
   it.each([
-    [0, '[data-theme="dark"]', ""],
+    [0, '\n[data-theme="dark"] {', ""],
     [2, "/* Generated dark palette */", ""],
     [2, "/* Scope new control states", "/* Missing control states"],
     [2, "/* Generated dark palette */", "/* Generated dark palette */\n/* Generated dark palette */"],

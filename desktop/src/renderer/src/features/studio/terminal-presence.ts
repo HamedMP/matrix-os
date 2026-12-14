@@ -1,5 +1,5 @@
 import { sessionStatus, type StudioStatusKind, type TabBadge } from "@matrix-os/ui/studio";
-import type { ShellSessionSummary } from "../../stores/shell-sessions";
+import type { ShellSessionSummary } from "../../lib/studio-terminal-host";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
 import { childrenOf } from "@matrix-os/contracts/terminal-agent-status";
 import { gatewayTerminalPresence, presenceFromAgentStatus, type SidebarTerminalSource, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";

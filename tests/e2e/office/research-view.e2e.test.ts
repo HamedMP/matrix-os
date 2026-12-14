@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
-import { build } from "esbuild";
+import { buildBrowserFixture } from "../fixtures/build-browser-fixture";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 
@@ -18,7 +18,7 @@ async function composerUtilities(): Promise<string> {
 }
 
 it("renders the 38.7 Research answer from Studio tokens in Light and Dark", async () => {
-  const bundle = await build({
+  const bundle = await buildBrowserFixture({
     absWorkingDir: root,
     stdin: {
       resolveDir: root,

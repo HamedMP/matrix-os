@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { NativeChatBadge } from "../../desktop/src/renderer/src/features/chat/NativeChatBadge";
+import { NativeChatEventsProvider } from "../../desktop/src/renderer/src/features/chat/NativeChatBadge";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { canonicalChatRecord } from "./canonical-chat-workspace-test-utils";
 
@@ -16,7 +16,8 @@ it("wires the native Dock to Chat history and refreshes after read-state events"
   const invoke = vi.fn(async () => undefined);
   window.operator = { invoke, on: vi.fn(() => () => undefined) };
   const session = { runtimeSlot: "my-computer", authGeneration: 2 };
-  useConnection.setState({ status: "signed-in", ...session, api: { baseUrl: "https://example.test" } as never });
+  const forSession = vi.fn(() => ({ baseUrl: "https://example.test" }));
+  useConnection.setState({ status: "signed-in", ...session, api: { forSession } as never });
   let refresh!: () => void;
   mocks.subscribe.mockImplementation((listener) => {
     refresh = () => listener({ type: "chat.full_refresh" });
@@ -25,7 +26,8 @@ it("wires the native Dock to Chat history and refreshes after read-state events"
   mocks.list.mockResolvedValue({ items: [{ ...canonicalChatRecord,
     readState: { unread: true, markedUnread: true, latestIncomingSeq: 0, readThroughSeq: 0, version: 1 },
   }] });
-  const view = render(<NativeChatBadge />);
+  const view = render(<NativeChatEventsProvider />);
+  expect(forSession).toHaveBeenCalledWith(session);
   await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("badge:set", { count: 1, session }));
   mocks.list.mockResolvedValue({ items: [] });
   act(() => refresh());

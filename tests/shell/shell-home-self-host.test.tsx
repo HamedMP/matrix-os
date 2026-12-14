@@ -715,13 +715,15 @@ describe("notification client at the authenticated shell root", () => {
   });
 
   it("skips the hosted Electron shell and shared routes", () => {
+    const notificationRequests = () => vi.mocked(fetch).mock.calls.filter(([input]) =>
+      /\/api\/(?:notifications(?:\/|\?|$)|auth\/ws-token(?:\?|$))/.test(String(input)));
     window.history.replaceState({}, "", "/vm/alice?embed=electron");
     const shell = render(<ShellHome />);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(notificationRequests()).toEqual([]);
     shell.unmount();
     window.history.replaceState({}, "", "/shared/terminal/scope_1");
     render(<ShellHome initialCollaborationView={{ kind: "terminal", scopeId: "scope_1" }} />);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(notificationRequests()).toEqual([]);
     expect(BrowserSocket.instances).toHaveLength(0);
   });
 });

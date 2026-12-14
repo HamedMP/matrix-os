@@ -3,7 +3,7 @@ import React, { useContext } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotChatPanel } from "../../../packages/ui/src/chat-agents/bots/BotChatPanel.js";
-import { BotMessageStateContext } from "../../../packages/ui/src/chat-agents/bots/BotMessageBody.js";
+import { BotMessageStateContext } from "../../../packages/ui/src/chat-agents/bots/bot-message-state.js";
 import type { ChatAgentClient } from "../../../packages/ui/src/chat-agents/client.js";
 import { clientFixture, saved } from "../../desktop/chat-agents-fixture.js";
 

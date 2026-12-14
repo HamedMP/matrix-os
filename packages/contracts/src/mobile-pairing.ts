@@ -10,6 +10,14 @@ const CODE = /^[A-Z0-9]{8}$/;
 /** Origins a pairing QR may come from; anything else is refused. */
 const PAIRING_ORIGINS = new Set(["https://app.matrix-os.com", "https://matrix-os.com"]);
 
+export function computeEnrollmentPath(action: "lookup" | "approve" | "deny"): string {
+  switch (action) {
+    case "lookup": return "/api/auth/compute-enrollments/lookup";
+    case "approve": return "/api/auth/compute-enrollments/approve";
+    case "deny": return "/api/auth/compute-enrollments/deny";
+  }
+}
+
 /** "k7m4 p9q2" or "K7M4-P9Q2" → "K7M4P9Q2"; null unless it is exactly 8 letters or digits. */
 export function normalizePairingCode(input: string): string | null {
   const compact = input.slice(0, 32).replace(/[\s-]/g, "").toUpperCase();

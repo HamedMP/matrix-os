@@ -453,6 +453,8 @@ jobs:
 
       - name: Build sync client
         if: needs.changes.outputs.should_run == 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm --filter @finnaai/matrix build
 
       - name: Test sync client
@@ -506,19 +508,17 @@ jobs:
         run: pnpm exec vitest run tests/scripts/agent-sdk-real-runtime-spike.test.ts
 
   unit:
-    name: Unit Tests (${{ matrix.shard }}/4)
+    name: Unit Tests (${{ matrix.shard }}/8)
     needs: changes
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
     runs-on: ${{ needs.changes.outputs.source_runner }}
-    # Full-source runs 41831133861/41831147916/41831159991/41831164971
-    # exhausted 40m on shard 1 while assertions kept passing. Allow collection,
-    # runner variance and cleanup within a bounded 55m window; test deadlines
-    # and required shards stay unchanged. Rebalance if normal runs approach it.
-    timeout-minutes: 55
+    # Hosted run 49341156471 reached 70m in shard 3 during test execution.
+    # Spread the same unit collection across eight jobs to preserve report time.
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Skip expensive CI for docs-only changes
         if: needs.changes.outputs.should_run != 'true'
@@ -561,7 +561,7 @@ jobs:
         if: needs.changes.outputs.should_run == 'true'
 
 
-      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
+      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/8 --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
         env:
           UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
           # One worker per two CPUs on both: 4 on a pool slot's 8 CPUs, 2 on a hosted runner's 4 vCPUs.
@@ -583,9 +583,9 @@ jobs:
     needs: changes
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
     runs-on: ubuntu-latest
-    # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
-    # after the funded tests. The routine suites run in routine-postgres.
-    timeout-minutes: 30
+    # Hosted run 49341156471 spent more than 15 minutes before Remaining.
+    # The current inventory gives Remaining 24 minutes, with cleanup and upload afterward.
+    timeout-minutes: 45
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,

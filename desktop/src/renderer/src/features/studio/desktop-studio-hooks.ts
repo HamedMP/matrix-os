@@ -5,19 +5,11 @@ import { SHORTCUT_ACTION_IDS } from "@matrix-os/contracts/keyboard-shortcuts";
 
 const CATALOG_ACTION_IDS: ReadonlySet<string> = new Set(SHORTCUT_ACTION_IDS);
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { useUi } from "../../stores/ui";
-import type { Tab } from "../../stores/tabs";
+import type { Tab } from "../../lib/studio-terminal-host";
 import { useFirstRun } from "../first-run/first-run-store";
 import { useStudioTabsView } from "./studio-actions";
 
-/** Native app pages paint above the renderer; an open Studio dialog takes the overlay lease so they hide. */
-export function useOverlayLease(open: boolean): void {
-  useEffect(() => {
-    if (!open) return;
-    useUi.getState().acquireRendererOverlay();
-    return () => useUi.getState().releaseRendererOverlay();
-  }, [open]);
-}
+export { useRendererOverlayLease as useOverlayLease } from "../../lib/use-renderer-overlay-lease";
 
 /**
  * A tab hidden by ⌘W shows again on a new focus action (⌘⇧T, palette, link), never right after closing.

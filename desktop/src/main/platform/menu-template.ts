@@ -189,6 +189,7 @@ export function createAppMenuTemplate({
     { type: "separator" },
     ...item("tabs.new", "New Tab"),
     ...item("tabs.close", "Close Tab"),
+    ...item("terminal.end", "End Studio Terminal…"),
   ];
 
   const platformMenus: MenuItemConstructorOptions[] = isMac

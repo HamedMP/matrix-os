@@ -1,9 +1,8 @@
 import { mergeStudioSharedRef, studioHost, tabSurfaces, resolveTabSurface } from "@matrix-os/ui/studio";
 import { StudioTabRefSchema, type StudioSharedTabRef } from "@matrix-os/contracts/studio";
 import { requestFilesLocation } from "@matrix-os/ui/files-explorer";
-import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs, useConnection } from "../../lib/studio-terminal-host";
 import { useFilesNavigation } from "../../stores/files-navigation";
-import { useConnection } from "../../stores/connection";
 import { useUi } from "../../stores/ui";
 import { isSettingsSectionId } from "../settings/SettingsView";
 

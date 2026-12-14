@@ -82,6 +82,7 @@ describe("MissionControl", () => {
     window.HTMLElement.prototype.releasePointerCapture = vi.fn();
     useDesktopStudioGate.setState({ shell: true });
     useStudioShell.setState({ hydrated: true, active: false });
+    useConnection.setState({ status: "signed-in", userId: "studio-header-owner", platformHost: "https://platform.test" });
     try {
       render(<MissionControl />);
       const trigger = screen.getByTitle("Desktop and Canvas views");
@@ -130,6 +131,7 @@ describe("MissionControl", () => {
     useConnection.setState({
       status: "loading",
       handle: null,
+      userId: null,
       platformHost: "",
       runtimeSlot: "primary",
       api: null,

@@ -7,7 +7,7 @@
 // chat, palette or New… entries that open nothing or the wrong scope's chat, a keyboard shortcut on them.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMasterScope } from "@matrix-os/contracts";
@@ -58,8 +58,12 @@ const owner = (userId: string) => ({ userId, runtimeScope: "runtime", storageKey
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return rtlRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  const view = rtlRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  enterStudio();
+  return view;
 }
+
+const enterStudio = () => fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
@@ -81,7 +85,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   localStorage.clear();
-  useWebStudioShell.setState({ active: true, lastNonStudioView: "desktop" });
+  useWebStudioShell.setState({ lastNonStudioView: "desktop" });
   useWindowManager.setState({ windows: [], focusedWindowId: null });
   sdkClient.ensureMaster.mockClear();
   connectorsSource.list.mockClear();
@@ -133,6 +137,7 @@ describe("Web Studio master chat (Figma 5.1)", () => {
     // A different owner: the prior owner's names go at once and the read starts over.
     view.rerender(<WebViewHost chat={chat} cacheScope={owner("user_other")} />);
     await waitFor(() => expect(screen.queryByText("Linear · ENG")).toBeNull());
+    enterStudio();
     await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(2));
     expect(connectorReads[0]!.signal.aborted).toBe(true);
     answer(1, { status: "ready", error: null, connectors: [] });
@@ -141,6 +146,7 @@ describe("Web Studio master chat (Figma 5.1)", () => {
       .toEqual(["Sees", "1 computer", "3 projects"]);
     // A third owner whose inventories both fail: fixed copy, never the error text.
     view.rerender(<WebViewHost chat={chat} cacheScope={owner("user_third")} />);
+    enterStudio();
     await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(3));
     answer(2, { status: "error", error: "Could not load all connections.", connectors: [] });
     expect(await screen.findByText("Connectors unavailable")).toBeInTheDocument();

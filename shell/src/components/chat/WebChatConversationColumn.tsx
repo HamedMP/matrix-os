@@ -4,7 +4,7 @@ import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalC
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
   BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanModeNotice, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
-  PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
+  PROJECT_SETUP_COMPOSER_CLASS, RoutineOccurrenceMessage, RoutineOriginApprovals, RoutineReceipt, SupervisedToolApprovalBar,
   BotModelFailureNotice, MasterChatSeesRow, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
@@ -12,7 +12,7 @@ import { Message, MessageContent } from "@/components/ai-elements/message";
 import { SuggestionChips } from "@/components/ai-elements/suggestions";
 import { getMessageSuggestions } from "@/components/ai-elements/suggestions-utils";
 import { ToolCallGroup } from "@/components/ToolCallGroup";
-import { BotScheduledInputText, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptRunState, type botTranscriptPlacement } from "@/components/BotTranscriptState";
+import { BotTranscriptFallback, BotTranscriptMessages, BotTranscriptRunState, type botTranscriptPlacement } from "@/components/BotTranscriptState";
 import type { ChatMessage, groupMessages } from "@/lib/chat";
 import { canonicalFailureInput } from "@/lib/canonical-chat-terminal-notices";
 import { openProviderSettings } from "@/lib/canonical-provider-setup";
@@ -97,23 +97,19 @@ export interface WebChatConversationColumnProps {
   inPlanMode?: boolean;
 }
 
-type ScheduledOccurrence = Parameters<ComponentProps<typeof BotTranscriptMessages>["children"]>[2];
-
 interface ApprovalSubmission {
   submittingApprovalId: string | null;
   onApprovalSubmitting: (id: string | null) => void;
 }
 
-function WebChatUserMessage({ msg, scheduled, openMessageFile }: {
-  msg: ChatMessage; scheduled: ScheduledOccurrence; openMessageFile: WebChatConversationColumnProps["openMessageFile"];
+function WebChatUserMessage({ msg, openMessageFile }: {
+  msg: ChatMessage; openMessageFile: WebChatConversationColumnProps["openMessageFile"];
 }) {
-  const meta = scheduled ? <RoutineMessageMeta occurrence={scheduled}/> : msg.scheduledMessage ? <ScheduledMessageMeta {...msg.scheduledMessage}/> : null;
   return (
     <Message from="user">
-      {meta}
       {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
       {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-        <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
+        <span className="whitespace-pre-wrap break-words">{msg.content}</span>
       </MessageContent> : null}
     </Message>
   );
@@ -163,15 +159,14 @@ function WebChatSystemMessage({ column, msg, ...approval }: ApprovalSubmission &
 }
 
 /** One transcript message: receipt, user text, system message or assistant reply. */
-function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }: ApprovalSubmission & {
+function WebChatMessageBody({ column, msg, setupReply, ...approval }: ApprovalSubmission & {
   column: WebChatConversationColumnProps;
   msg: ChatMessage;
-  scheduled: ScheduledOccurrence;
   setupReply: boolean;
 }) {
   const { sessionId, onOpenChat, openMessageFile, submit } = column;
   if (msg.routineReceipt) return <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onOpenChat}/>;
-  if (msg.role === "user" || msg.scheduledMessage) return <WebChatUserMessage msg={msg} scheduled={scheduled} openMessageFile={openMessageFile} />;
+  if (msg.role === "user") return <WebChatUserMessage msg={msg} openMessageFile={openMessageFile} />;
   // An input request renders as a form whatever its role; other system messages are failures or approvals.
   if (msg.metadata?.canonicalInput || msg.role === "system") return <WebChatSystemMessage column={column} msg={msg} {...approval} />;
   if (setupReply) return null;
@@ -308,12 +303,17 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
               return <div key={`tg-${id}`}><ToolCallGroup tools={group.messages} /><BotTranscriptRunState placement={botTranscript} index={groupIndex}/>{review}</div>;
             }
             const msg = group.message;
+            // Native schedule prompts are private system input. Keep any anchored review and the reply.
+            if (scheduled && scheduled.fire.status !== "completed") {
+              return <><RoutineOccurrenceMessage occurrence={scheduled} />{review}</>;
+            }
+            if (msg.scheduledMessage || scheduled) return review;
             const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
             const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
             return (
               <div key={msg.id} className="group/ws5msg">
                 {msg.id === projectSetup.messageId ? projectSetup.note : null}
-                <WebChatMessageBody column={props} msg={msg} scheduled={scheduled} setupReply={Boolean(setupReply)}
+                <WebChatMessageBody column={props} msg={msg} setupReply={Boolean(setupReply)}
                   submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
                 {!setupControls && msg.role === "assistant" ? <WebReplyMeta meta={props.replyMeta?.(msg.id)} text={msg.content} /> : null}

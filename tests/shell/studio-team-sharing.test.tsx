@@ -132,7 +132,7 @@ describe("Web Studio Team sharing host", () => {
         <StudioSharedSurface tabId="t1" tabRef={studioSharedRef(LOCATOR)!} />
       </WebStudioSharedProvider>
     </OrganizationStateProvider>);
-    expect(await screen.findByText("The owner's computer is offline")).toBeInTheDocument();
+    expect(await screen.findByText("Nima’s computer is offline")).toBeInTheDocument();
     expect(screen.getByText("kiki")).toBeInTheDocument();
     expect(offlinePresentation).toHaveBeenCalledWith(expect.objectContaining({ scopeId: SCOPE }), "org_alpha1");
   });

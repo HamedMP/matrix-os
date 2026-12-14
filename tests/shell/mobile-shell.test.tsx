@@ -3,7 +3,7 @@
 import React from "react";
 import { renderToString } from "react-dom/server";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatProvider } from "../../shell/src/stores/chat-context.js";
 import { clientFixture, saved } from "../desktop/chat-agents-fixture.js";
 import { createCanonicalProviderCatalogFixture } from "../contracts/fixtures/canonical-chat.js";
@@ -141,6 +141,11 @@ async function loadMobileShell() {
 }
 
 describe("mobile shell", () => {
+  beforeAll(async () => {
+    // Warm the shell before a cold import can run past a test and mount after cleanup.
+    await loadMobileShell();
+  }, 120_000);
+
   it("finds older chats through server search after the initial navigation window", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
     const searchConversations = vi.fn(async () => ({ items: [{ chat: { id: "chat_old", title: "Older planning chat", messageCount: 1, updatedAt: "2026-01-01T00:00:00Z" } }] }));

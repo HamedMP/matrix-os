@@ -1,5 +1,6 @@
 "use client";
 
+import { guardedTerminalEndPath } from "@matrix-os/client";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { claimTerminalEnd, matchingTerminalSidebarFacts } from "@matrix-os/ui/terminal-agents";
@@ -8,7 +9,7 @@ import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
 import { getGatewayUrl } from "@/lib/gateway";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
-import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+import { useTerminalAgentEvents } from "@/lib/studio-host-stores";
 import { webTerminalEventsMatch } from "./use-web-terminal-events";
 
 export interface WebTerminalCloseTarget {
@@ -69,7 +70,7 @@ export async function requestWebTerminalClose(
     const release = claimTerminalEnd(binding.target, exact);
     if (!release) return "pending";
     try {
-      const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/end?expectedIncarnation=${incarnation}`;
+      const path = guardedTerminalEndPath(ref, incarnation);
       const response = await binding.requestWhen(path, { method: "DELETE", timeoutMs: 10_000 }, canDispatch);
       if (!response) return "changed";
       if (response.status !== 204) return "failed";

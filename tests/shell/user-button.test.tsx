@@ -2,7 +2,7 @@
 
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clerkState = vi.hoisted(() => ({
   isLoaded: true,
@@ -77,6 +77,11 @@ vi.mock("@/components/ui/tooltip", () => ({
 }));
 
 describe("UserButton", () => {
+  beforeAll(async () => {
+    // Transform the UI dependency graph before timing the account interactions.
+    await import("../../shell/src/components/UserButton.js");
+  });
+
   beforeEach(() => {
     vi.resetModules();
     clerkState.getToken.mockReset().mockResolvedValue("fresh-clerk-proof");
@@ -106,10 +111,7 @@ describe("UserButton", () => {
     delete document.documentElement.dataset.matrixSelfHosted;
     Object.defineProperty(window, "location", {
       configurable: true,
-      value: {
-        origin: "http://localhost:3000",
-        replace: replaceMock,
-      },
+      value: Object.assign(new URL("http://localhost:3000/"), { replace: replaceMock }),
     });
   });
 

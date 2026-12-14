@@ -356,8 +356,8 @@ export function projectTasksPath(projectSlug: string): string {
   return `/api/projects/${encodeURIComponent(projectSlug)}/tasks`;
 }
 
-export function projectBoardPath(projectSlug: string): string {
-  return `/api/projects/${encodeURIComponent(projectSlug)}/board`;
+export function projectBoardPath(projectSlug: string, resource: "attachable-sessions" | "members" | "settings"): string {
+  return `/api/projects/${encodeURIComponent(projectSlug)}/board/${resource}`;
 }
 
 export function formatTaskKey(prefix: string, number: number): string {

@@ -2,8 +2,7 @@
 
 import { useEffect } from "react";
 import type { AppWindow } from "@/hooks/useWindowManager";
-import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
-import { useWebFirstRun } from "@/stores/studio/web-first-run";
+import { useTerminalAgentEvents, useWebFirstRun } from "@/lib/studio-host-stores";
 
 /**
  * Records Web Studio's setup-checklist facts from what really happened (R38), like Electron's

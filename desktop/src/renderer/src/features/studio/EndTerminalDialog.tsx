@@ -2,7 +2,7 @@ import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-
 import type { StudioTerminalPresence } from "@matrix-os/ui/studio";
 import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { create } from "zustand";
-import type { ShellSessionSummary } from "../../stores/shell-sessions";
+import type { ShellSessionSummary } from "../../lib/studio-terminal-host";
 
 interface PendingEnd { tabId: string; sessionName: string; title: string; program: string; shortcut: { currentTarget(): boolean; closeView(): void; end(): Promise<boolean> } }
 
