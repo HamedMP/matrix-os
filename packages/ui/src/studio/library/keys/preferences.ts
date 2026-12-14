@@ -53,21 +53,29 @@ export function reloadBindings(): Bindings {
   return { top, left, computer, space, directory: includes(directoryMods, directory) ? directory : defaults.directory };
 }
 
-export function rebind(group: keyof Bindings, key: string, current = reloadBindings()): Bindings {
+export function changeBinding(current: Bindings, group: keyof Bindings, key: string): Bindings {
   if (group === "directory") {
     if (!includes(directoryMods, key)) return current;
-    const updated = { ...current, directory: key };
-    return saveSetting(bindingKey, updated) ? updated : current;
+    return { ...current, directory: key };
   }
   if (!includes(numberMods, key)) return current;
   const updated = { ...current, [group]: key };
   const clash = numberGroups.find((candidate) => current[candidate] === key);
   if (clash) updated[clash] = current[group];
-  return saveSetting(bindingKey, updated) ? updated : current;
+  return updated;
 }
 
-export function resetBindings(): Bindings {
-  return saveSetting(bindingKey, defaults) ? defaults : reloadBindings();
+export function saveBindings(bindings: Bindings): boolean {
+  return saveSetting(bindingKey, bindings);
+}
+
+export function rebind(group: keyof Bindings, key: string, current = reloadBindings()): Bindings {
+  const updated = changeBinding(current, group, key);
+  return saveBindings(updated) ? updated : current;
+}
+
+export function resetBindings(): boolean {
+  return saveBindings(defaults);
 }
 
 export function modifierLabel(value: string): string {
