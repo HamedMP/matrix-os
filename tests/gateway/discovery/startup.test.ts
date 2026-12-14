@@ -18,17 +18,22 @@ describe("startDiscovery", () => {
   });
 
   it("leaves no timers behind after close()", async () => {
-    vi.useFakeTimers();
+    const handle = await createTestDb();
+    // Discovery owns intervals. PGlite's real scheduling timeouts belong to the
+    // borrowed database and should remain live until the database is destroyed.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const handle = await createTestDb();
       const baseline = vi.getTimerCount();
       const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor });
-      expect(vi.getTimerCount()).toBeGreaterThan(baseline);
-      await runtime.close();
+      try {
+        expect(vi.getTimerCount()).toBe(baseline + 2);
+      } finally {
+        await runtime.close();
+      }
       expect(vi.getTimerCount()).toBe(baseline);
-      await handle.destroy();
     } finally {
       vi.useRealTimers();
+      await handle.destroy();
     }
   });
 

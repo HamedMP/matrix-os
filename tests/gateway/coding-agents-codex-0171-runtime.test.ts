@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.js";
+import { codexProviderControlPath } from "../../packages/gateway/src/coding-agents/codex-control-client.js";
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 // Exercises the production app-server runner with the payload shapes that changed in
@@ -96,9 +97,11 @@ it.each([
   { method: "thread/resume", reviewer: "auto_review", exit: 1 },
 ])("keeps 0.175.0 approvals in Matrix across $method when Codex reports $reviewer", async ({ method, reviewer, exit }) => {
   const home = await mkdtemp("/tmp/codex-0175-reviewer-");
-  const executable = join(home, "codex");
+  const executable = join(home, "codex.mjs");
   const requestsPath = join(home, "requests.jsonl");
-  const eventPath = codexProviderEventPath(home, "sess_codex_0175_reviewer");
+  const sessionId = "sess_codex_0175_reviewer";
+  const eventPath = codexProviderEventPath(home, sessionId);
+  const controlPath = await codexProviderControlPath(home, sessionId, { create: true });
   const runner = resolve("packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
   await writeFile(executable, [
     `#!${process.execPath}`,
@@ -125,6 +128,7 @@ it.each([
   ].join("\n"), { mode: 0o700 });
   const config = Buffer.from(JSON.stringify({
     prompt: "Check the workspace.",
+    controlPath,
     ...(method === "thread/resume" ? { providerThreadId: "thread-fixture-0175" } : {}),
     approvalPolicy: "on-request",
     sandbox: "workspace-write",
@@ -141,6 +145,7 @@ it.each([
       child.once("error", reject);
       child.once("close", resolveClose);
     });
+    expect(code, stderr).toBe(exit);
     const requests = (await readFile(requestsPath, "utf8")).trim().split("\n").map(line => JSON.parse(line));
     expect(requests[0]).toMatchObject({ method, params: { approvalsReviewer: "user" } });
     if (reviewer === "user") {
@@ -148,7 +153,6 @@ it.each([
     } else {
       expect(requests).toHaveLength(1);
     }
-    expect(code, stderr).toBe(exit);
   } finally {
     clearTimeout(deadline);
     child.kill("SIGTERM");
