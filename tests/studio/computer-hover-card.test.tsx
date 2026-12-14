@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Figma Studio/Computer hover card `3432:237297` (requests/computer-identity-tabs.md): hovering a tab for ~400 ms
-// or focusing it shows the computer's name, kind and connection, and this tab's status pill (Working is blue).
-// Escape closes it. CPU/memory bars wait for a resource producer.
+// The simplified Studio strip keeps tab identity and keyboard activation without per-tab computer chrome.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -17,32 +15,30 @@ const tabs: TabView[] = [
   { id: "b", title: "deploy-check · codex", kind: "terminal", computer: build, badge: "needs-you" },
 ];
 
-describe("computer hover card", () => {
-  it("opens after hovering a tab, names the computer and shows the tab's status; Escape closes it", () => {
+describe("Studio tab strip", () => {
+  it("keeps mixed-computer tabs free of computer marks and hover tooltips", () => {
     vi.useFakeTimers();
     render(<TabBar tabs={tabs} activeId="a" onActivate={vi.fn()} onClose={vi.fn()} />);
-    const tab = screen.getByRole("tab", { name: /deploy-check/ });
+    const tab = screen.getByRole("tab", { name: "deploy-check · codexNeeds you" });
+    expect(tab).not.toHaveTextContent("🐙");
+    expect(screen.getByRole("tab", { name: "warp-fix · claudeWorking" })).not.toHaveTextContent("🐇");
     fireEvent.pointerEnter(tab.closest(".st-tab")!);
+    act(() => { vi.advanceTimersByTime(500); });
     expect(screen.queryByRole("tooltip")).toBeNull();
-    act(() => { vi.advanceTimersByTime(400); });
-    const card = screen.getByRole("tooltip");
-    expect(card).toHaveTextContent("build-server");
-    expect(card).toHaveTextContent("SSH");
-    expect(card).toHaveTextContent("Reconnecting");
-    expect(card).toHaveTextContent("deploy-check · codex");
-    expect(card).toHaveTextContent("Needs you");
-    expect(tab).toHaveAttribute("aria-describedby", card.id);
-    fireEvent.keyDown(tab, { key: "Escape" });
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(tab).not.toHaveAttribute("aria-describedby");
   });
 
-  it("opens on keyboard focus, and Working uses the working (blue) tone", () => {
-    render(<TabBar tabs={tabs} activeId="a" onActivate={vi.fn()} onClose={vi.fn()} />);
-    fireEvent.focus(screen.getByRole("tab", { name: /warp-fix/ }));
-    const card = screen.getByRole("tooltip");
-    expect(card).toHaveTextContent("Main computer");
-    expect(card).toHaveTextContent("Online");
-    expect(card.querySelector(".st-pill[data-tone='working']")).toHaveTextContent("Working");
+  it("focuses and activates a mixed-computer tab from the keyboard without showing a tooltip", () => {
+    const onActivate = vi.fn();
+    render(<TabBar tabs={tabs} activeId="a" onActivate={onActivate} onClose={vi.fn()} />);
+    const active = screen.getByRole("tab", { name: "warp-fix · claudeWorking" });
+    act(() => { active.focus(); });
+    fireEvent.keyDown(active, { key: "ArrowRight" });
+    expect(onActivate).toHaveBeenCalledWith("b");
+    const next = screen.getByRole("tab", { name: "deploy-check · codexNeeds you" });
+    expect(next).toHaveFocus();
+    expect(next).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("is not offered with one computer (no marks)", () => {

@@ -293,8 +293,7 @@ describe("CommandPalette", () => {
     }
   });
 
-  // Fault (bugs/visual-desktop-topbar-view-switcher.md): ⌘K "Studio" found nothing on Electron Desktop.
-  it("lists Switch to Studio while Studio is available, and it opens Studio", async () => {
+  it("keeps the Studio view switch out of the palette even when Studio is available", async () => {
     const { registerDesktopStudioBuiltins } = await import("../../desktop/src/renderer/src/features/studio/desktop-studio-builtins");
     const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
     const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
@@ -307,8 +306,8 @@ describe("CommandPalette", () => {
     try {
       render(<CommandPalette />);
       fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
-      fireEvent.click(await screen.findByText("Switch to Studio"));
-      expect(useStudioShell.getState().active).toBe(true);
+      expect(screen.queryByText("Switch to Studio")).toBeNull();
+      expect(useStudioShell.getState().active).toBe(false);
     } finally {
       act(() => {
         studioCommands.clear();
