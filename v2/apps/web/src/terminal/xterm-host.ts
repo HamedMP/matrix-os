@@ -3,6 +3,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { NewTerminal, TerminalConnection, TerminalsPort } from "@mos/client";
 import type { SessionId, TerminalEnd } from "@mos/contracts";
 import { TerminalFit } from "./fit";
+import { freshScreen } from "./startup";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
@@ -146,6 +147,7 @@ export class XtermHost {
   private connect(sessionId: SessionId) {
     this.fit.attaching();
     this.term.reset();
+    const startup = freshScreen();
     const connection = this.terminals.attach(
       { sessionId, cols: this.term.cols, rows: this.term.rows, history: historyLines, display: this.facts() },
       {
@@ -153,7 +155,7 @@ export class XtermHost {
           this.fit.attached(connection);
           this.events.onState({ kind: "live" });
         },
-        onData: (bytes, done) => this.term.write(bytes, done),
+        onData: (bytes, done) => this.term.write(startup(bytes, this.term.rows), done),
         onEnd: (end) => {
           this.connection = null;
           this.fit.disconnected();
