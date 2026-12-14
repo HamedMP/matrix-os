@@ -227,7 +227,10 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (scopedInstall && (actorId !== scopedInstall.ownerId || teamId.data !== scopedInstall.teamId)) return fail(c, "Forbidden", 403);
     const installed = await options.repository.getInstallation(options.config.appId, teamId.data);
     if (!installed || !await isInstaller(actorId, installed.organizationId)) return fail(c, "Forbidden", 403);
-    await options.repository.revokeInstallation(options.config.appId, teamId.data, { source: "administrator" }); return c.body(null, 204);
+    await options.repository.revokeInstallation(options.config.appId, teamId.data, {
+      source: "administrator", inTransaction: purgeIn(options.config.appId, teamId.data),
+    });
+    return c.body(null, 204);
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     if (dev) return fail(c, "Forbidden", 403);
@@ -579,6 +582,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   }
   app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));
   app.route("/", threadContext.routes);
+  if (!scopedInstall && options.messaging?.spend) app.route("/", createSlackSpendRoutes({ ...options, spend: options.messaging.spend, gate: options.messaging.gate }));
   if (options.messaging) app.route("/", createSlackChannelRoutes({ ...options, routeSettings: options.messaging.routeSettings, gate: options.messaging.gate }));
   if (options.messaging) app.route("/", createSlackSettingsRoutes({ appId: options.config.appId, routeSettings: options.messaging.routeSettings,
     gate: options.messaging.gate, resolveActor: options.resolveActor, requireOrgAdmin: options.requireOrgAdmin, isCurrentMember: options.isCurrentMember, now }));
