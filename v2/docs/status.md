@@ -34,20 +34,16 @@ side-panel feature of the agent GUI we used before, for all 24 agents in `docs/a
 | Computers     | Add computer over SSH (install matrix-core, tunnel with reconnect), live sessions from the old multiplexer shown as Spaces                                                                                            |
 | Notifications | Toasts and sounds for agent finished / needs you, desktop notifications                                                                                                                                               |
 
-## In progress (uncommitted work may exist in the worktree; check `git status` before editing)
+## In progress
 
-- **Prototype shell port + terminal polish**: ⌘/⌥ number model, ⌘K finder replacing "Open a session…", "Tabs ·
-  <place>" filtering, agent icons and status from the engine, pane resize and rearrange, tab rename, terminal font
-  setting, New project page with an inline folder picker, close = End.
-- **Chat round 2**: side panel (Browser, Terminal, Files, Diff, Pull request, Side chat), image attachments, @ files,
-  / commands, $ skills, per-chat folder, usage readout.
-- **Files follow-up**: sort and group menu in every view, real previews on click, remove "Open in new tab".
+Nothing is mid-merge. A prototype UX inventory (`prototype/UX-INVENTORY.md`, private planning repo) is being written
+as the checklist for the next polish round.
 
 ## Next, in order
 
-1. Terminals: keep every tab mounted across tab and place switches (prompt pile-up bug), prompt-aware resize via
-   shell integration (OSC 133), Claude Code starting at the top of the screen like other terminals.
-2. Close semantics everywhere: closing a terminal ends it (asks only if a program runs); closing a chat archives it.
+1. Work the prototype UX inventory and the polish audit (private planning repo) top to bottom.
+2. Terminals: prompt-aware resize via shell integration (OSC 133); keep terminals alive across place switches too;
+   Claude Code starting at the top of the screen like other terminals. Chats: close archives (verify).
 3. Computers from Figma 70: grouped/filtered tabs, ⌘T on the focused computer, "New on…", connection states, Add
    computer as a page, inline confirmations (no modals). Remote End, live Spaces without Edit/Delete.
 4. Agents parity: chat drivers for every agent in `docs/agents.md` (dedicated + ACP), icons for all 24, resume
