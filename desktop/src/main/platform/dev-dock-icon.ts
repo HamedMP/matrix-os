@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { NativeImage } from "electron";
+import type { NativeImage, nativeImage } from "electron";
 
 // The Mac artwork has rounded transparent corners, but fills its whole canvas.
 // Centre it at the same 80% optical size as neighbouring icons in the Dock.
@@ -47,7 +47,7 @@ export function macArtwork(icon: Buffer): Buffer {
   throw new Error("Missing 512px Mac artwork");
 }
 
-export async function devDockIcon(images: typeof NativeImage, path: string): Promise<NativeImage> {
+export async function devDockIcon(images: typeof nativeImage, path: string): Promise<NativeImage> {
   const original = images.createFromBuffer(macArtwork(await readFile(path)));
   if (original.isEmpty()) throw new Error("Missing Mac Dock artwork");
   const bitmap = original.resize({ width: art, height: art, quality: "best" }).toBitmap({ scaleFactor: 1 });
