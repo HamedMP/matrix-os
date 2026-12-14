@@ -7,7 +7,7 @@ import {
   upsertOnboardingFirstRun,
   type PlatformDB,
 } from './db.js';
-import { type JourneyReadinessAnnotation } from './journey.js';
+import { type FreePlanEligibilityResolver, type JourneyReadinessAnnotation } from './journey.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
 import { createGuardianJourneyMessageRoutes, loadJourneyGuardianMessage } from './guardian/journey-message-routes.js';
@@ -133,7 +133,7 @@ export interface JourneyRoutesOptions {
   /** Optional readiness annotation provider for the ready phase (Phase C wires this). */
   resolveReadiness?: (clerkUserId: string) => Promise<JourneyReadinessAnnotation | undefined>;
   /** Free-plan eligibility (spec 2691); absent when the free tier is not configured. */
-  resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  resolveFreePlanEligibility?: FreePlanEligibilityResolver;
   /**
    * Fails a runtime whose first boot never registered within its window
    * (spec 2691 metal), before the journey is derived, so the owner sees
