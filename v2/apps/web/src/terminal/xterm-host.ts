@@ -10,7 +10,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 
 import { receiveImages, quotePath } from "./paste";
-import { enableAcceleration, followTitle } from "./render";
+import { enableAcceleration, followTitle, echoFrames, initialHistory, terminalWriter } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
 
@@ -32,7 +32,6 @@ type HostEvents = {
 
 // The link replays at most 10k rows. Retain the longer live history across pane switches.
 const replayLines = 10_000;
-const historyLines = 200_000;
 const reconnectMs = 1000;
 
 const cwdOf = (data: string) => {
@@ -68,7 +67,7 @@ export class XtermHost {
       fontFamily: fontStacks[terminalFont().family],
       fontSize: terminalFont().size,
       lineHeight: 1.25,
-      scrollback: historyLines,
+      scrollback: initialHistory,
       macOptionIsMeta: true,
       theme: xtermTheme(look),
     });
@@ -94,6 +93,7 @@ export class XtermHost {
       this.term.onData((data) => this.connection?.write(data)),
       this.term.onBinary((data) => this.connection?.write(Uint8Array.from(data, (byte) => byte.charCodeAt(0)))),
       this.term.onBell(events.onBell),
+      echoFrames(this.term),
       followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);
@@ -157,6 +157,7 @@ export class XtermHost {
     this.fit.attaching();
     this.term.reset();
     const startup = freshScreen();
+    const write = terminalWriter(this.term);
     const connection = this.terminals.attach(
       { sessionId, cols: this.term.cols, rows: this.term.rows, history: replayLines, display: this.facts() },
       {
@@ -164,7 +165,7 @@ export class XtermHost {
           this.fit.attached(connection);
           this.events.onState({ kind: "live" });
         },
-        onData: (bytes, done) => this.term.write(startup(bytes, this.term.rows), done),
+        onData: (bytes, done) => write(startup(bytes, this.term.rows), done),
         onEnd: (end) => {
           this.connection = null;
           this.fit.disconnected();

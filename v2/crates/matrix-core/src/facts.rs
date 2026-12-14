@@ -113,35 +113,12 @@ pub fn list(reply: &Value) -> Value {
     json!({ "terminals": terminals })
 }
 
-fn ours(terminal: &Value) -> Option<&str> {
-    let session = terminal["labels"]["matrix.session"].as_str()?;
-    let address = terminal["address"].as_str()?;
-    let valid = contracts::id(session, "ses_")
-        && terminal["state"] == "live"
-        && address.len() <= 64
-        && address.starts_with('t')
-        && address.bytes().all(|b| b.is_ascii_alphanumeric());
-    valid.then_some(address)
-}
-
 async fn publish(engine: &mut UnixStream, facts: &watch::Sender<Value>) -> Result<bool> {
     let listed = wire::call(engine, "terminal.list", json!({})).await?;
-    let mut detailed = Vec::new();
-    for terminal in listed["terminals"].as_array().into_iter().flatten() {
-        let Some(address) = ours(terminal) else {
-            continue;
-        };
-        if detailed.len() == MAX_TERMINALS {
-            break;
-        }
-        match wire::call(engine, "terminal.get", json!({"terminal": address})).await {
-            Ok(full) => detailed.push(full),
-            Err(Error::Invalid("request rejected")) => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    let next = list(&json!({ "terminals": detailed }));
-    let live = !detailed.is_empty();
+    let next = list(&listed);
+    let live = next["terminals"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty());
     facts.send_if_modified(|current| {
         let changed = *current != next;
         if changed {
