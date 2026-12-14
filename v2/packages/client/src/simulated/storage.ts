@@ -78,7 +78,7 @@ export const loadWorld = (storage: WorldStorage | undefined, fresh: WorldSnapsho
 
 export const saveWorld = (storage: WorldStorage | undefined, world: WorldSnapshot) => {
   if (!storage) return;
-  const { lastDeleted: _lastDeleted, ...rest } = world;
+  const { lastDeleted: _lastDeleted, desktop: _desktop, ...rest } = world;
   const raw = JSON.stringify({ version: 1, ...rest });
   if (raw.length > maxStoredBytes) {
     console.warn("Matrix world is too large to keep in this browser");

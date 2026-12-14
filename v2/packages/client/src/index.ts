@@ -3,6 +3,8 @@ import type {
   CommandResult,
   Computer,
   ComputerId,
+  DesktopPreferences,
+  DesktopPreferencesCommand,
   LibraryCommandInput,
   Project,
   Session,
@@ -39,6 +41,7 @@ export type DeletedItem =
   | { readonly kind: "space"; readonly space: Space; readonly index: number };
 
 export type WorldSnapshot = {
+  readonly desktop?: DesktopPreferences;
   readonly computers: readonly Computer[];
   readonly sessions: readonly Session[];
   readonly projects: readonly Project[];
@@ -51,7 +54,7 @@ export type WorldSnapshot = {
 export type MatrixClient = {
   readonly snapshot: () => WorldSnapshot;
   readonly subscribe: (onChange: () => void) => () => void;
-  readonly dispatch: (command: LibraryCommandInput) => CommandResult;
+  readonly dispatch: (command: LibraryCommandInput | DesktopPreferencesCommand) => CommandResult;
   readonly files: FilesPort;
   readonly terminals: TerminalsPort;
 };

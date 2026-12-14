@@ -11,7 +11,7 @@ import type {
   ThemePreference,
 } from "@mos/client/host";
 import type { chatChannels, chatPortMessage, DesktopChatBridge } from "@mos/client/chat";
-import type { PortRole, terminalPortMessage } from "@mos/contracts";
+import type { PortRole, terminalPortMessage, wallpaperPhotoChannel } from "@mos/contracts";
 
 import { computersBridge } from "./computers/preload.ts";
 
@@ -91,8 +91,11 @@ const chat: DesktopChatBridge = Object.freeze({
   requestPort: (id: string) => ipcRenderer.send(chatChannel, { id }),
 });
 
+const photoChannel: typeof wallpaperPhotoChannel = "desktop:choose-wallpaper-photo";
+
 const bridge: DesktopBridge & { readonly chat: DesktopChatBridge } = Object.freeze({
   platform: toPlatform(process.platform),
+  chooseWallpaperPhoto: () => ipcRenderer.invoke(photoChannel),
   appVersion,
   setThemeSource: (preference: ThemePreference) => ipcRenderer.send("theme:set", preference),
   setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.send("window:sidebar-collapsed", collapsed),

@@ -6,6 +6,7 @@ import type { MatrixClient, WorldSnapshot } from "../index.ts";
 import { hostTerminals } from "../local/index.ts";
 import type { TerminalsPort } from "../local/port.ts";
 import { applyCommand } from "./commands.ts";
+import { browserDesktopStorage, createDesktopPreferences } from "./desktop.ts";
 import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
 
 export type { WorldStorage } from "./storage.ts";
@@ -27,6 +28,7 @@ export const freshInstallWorld: WorldSnapshot = {
 type SimulatedOptions = {
   readonly seed?: WorldSnapshot;
   readonly storage?: WorldStorage | null;
+  readonly desktopStorage?: WorldStorage | null;
   readonly files?: FilesPort;
   readonly terminals?: TerminalsPort;
 };
@@ -34,12 +36,16 @@ type SimulatedOptions = {
 export const createSimulatedClient = ({
   seed = freshInstallWorld,
   storage,
+  desktopStorage = storage === null ? null : undefined,
   files = hostFiles(),
   terminals = hostTerminals(),
 }: SimulatedOptions = {}): MatrixClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
-  let world = loadWorld(store, seed);
+  const desktop = createDesktopPreferences(
+    desktopStorage === null ? undefined : (desktopStorage ?? browserDesktopStorage()),
+  );
+  let world = { ...loadWorld(store, seed), desktop: desktop.snapshot() };
   return {
     files,
     terminals,
@@ -49,9 +55,17 @@ export const createSimulatedClient = ({
       return () => listeners.delete(onChange);
     },
     dispatch: (command) => {
+      if (command.type === "updateDesktopPreferences" || command.type === "undoDesktopPreferences") {
+        const result = desktop.dispatch(command);
+        if (result.ok) {
+          world = { ...world, desktop: desktop.snapshot() };
+          for (const listener of listeners) listener();
+        }
+        return result;
+      }
       const outcome = applyCommand(world, command);
       if (outcome.world !== world) {
-        world = outcome.world;
+        world = { ...outcome.world, desktop: world.desktop };
         saveWorld(store, world);
         for (const listener of listeners) listener();
       }

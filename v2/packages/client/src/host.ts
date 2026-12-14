@@ -1,3 +1,5 @@
+import type { WallpaperPhoto } from "@mos/contracts";
+
 import type { DesktopFilesBridge } from "./files/port.ts";
 import type { DesktopComputersBridge } from "./computers/bridge.ts";
 import type { DesktopTerminalBridge } from "./local/bridge.ts";
@@ -32,6 +34,7 @@ export type DesktopNotification = { readonly title: string; readonly body: strin
 
 export type DesktopBridge = {
   readonly platform: DesktopPlatform;
+  readonly chooseWallpaperPhoto: () => Promise<WallpaperPhoto>;
   readonly appVersion: string;
   readonly setThemeSource: (preference: ThemePreference) => void;
   readonly setSidebarCollapsed: (collapsed: boolean) => void;
