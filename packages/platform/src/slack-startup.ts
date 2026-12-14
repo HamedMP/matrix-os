@@ -6,7 +6,7 @@ import { z } from "zod/v4";
 import type { ClerkAuth } from "./clerk-auth.js";
 import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
-import { buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
+import { buildRuntimeAuthToken, buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
 import type { PlatformCollaborationComposition } from "./collaboration/wiring.js";
 import type { PlatformOrganizations } from "./organizations/wiring.js";
 import { createSlackApp, loadSlackAppConfig } from "./slack/wiring.js";
@@ -19,6 +19,8 @@ import { createSlackDevHomeDispatcher, loadSlackDevIngressCertificate } from "./
 import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport.js";
 import { createSlackMachineResolver, isSlackDevMachineAvailable, isSlackMachineAvailable, loadSlackDevAcceptance, loadSlackPreviewHandle } from "./slack/home-resolver.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackTeamIdSchema } from "./slack/types.js";
+
+import { loadSharedSlackPreview, matchesSharedSlackHome } from "./slack/shared-preview.js";
 
 const PrivatePreviewSchema = z.strictObject({
   ownerId: ActorIdSchema,
@@ -40,6 +42,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   customerVpsProxyDispatcher?:Agent;fetchImpl?:typeof fetch;startCleanup?:boolean;featureFlags?:ServerFeatureFlags}) {
   let config: ReturnType<typeof loadSlackAppConfig>;
   let agentChannels: ReturnType<typeof loadSlackDevAgentChannels>;
+  let sharedPreview: ReturnType<typeof loadSharedSlackPreview>;
   let previewHandle: string | undefined;
   let devConfig: ReturnType<typeof loadSlackDevAcceptance>;
   let devIngressCertificate: ReturnType<typeof loadSlackDevIngressCertificate> | undefined;
@@ -59,6 +62,8 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     } else {
       previewHandle = loadSlackPreviewHandle(options.env);
     }
+    sharedPreview = loadSharedSlackPreview(options.env, previewHandle);
+    if (sharedPreview && !options.clerkAuth) return unavailable();
   } catch (error: unknown) {
     console.warn("[slack] app configuration unavailable", error instanceof Error ? error.name : "UnknownError");
     return unavailable();
@@ -91,7 +96,15 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   const collaboration = options.collaboration && "organizations" in options.collaboration ? options.collaboration : undefined;
   const organizations = (dev ? options.devOrganizations : undefined) ?? collaboration?.organizations;
   if (!config || !organizations || !options.platformSecret) return unavailable();
-  const resolveActor = createJourneyUserResolver({ clerkAuth: options.clerkAuth, syncJwtSecret: dev ? undefined : options.platformJwtSecret });
+  const resolveActor = createJourneyUserResolver({ clerkAuth: options.clerkAuth, syncJwtSecret: dev || sharedPreview ? undefined : options.platformJwtSecret });
+  // An employee needs both internal Preview eligibility and membership in the separate test organization.
+  async function internalMember(actorId: string, refresh = false) {
+    if (!sharedPreview) return true;
+    if (!sharedPreview.members.some(m => m.actorId === actorId)) return false;
+    const organizationId = sharedPreview.internalOrganizationId;
+    if (refresh && !(await organizations!.projection.reconcile(organizationId)).verified) return false;
+    return organizations!.projection.isCurrentMember({ actorId, organizationId });
+  }
   async function getDevMachine() {
     if (!dev) return undefined;
     const machine = await getUserMachine(options.db, dev.machineId);
@@ -112,6 +125,14 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     findMachineById:id=>getUserMachine(options.db,id),
     findPersonalMachine:(actorId,slot)=>getRunningUserMachineByClerkId(options.db,actorId,slot)});
   async function homeFor(actorId:string,scopeId?:string,organizationId?:string):Promise<SlackHome & {runtimeId:string}> {
+    if (sharedPreview) {
+      const member = sharedPreview.members.find(m => m.actorId === actorId);
+      const machine = member && await getUserMachine(options.db, member.machineId);
+      if (scopeId !== undefined || !matchesSharedSlackHome(machine, member)
+        || (organizationId !== undefined && organizationId !== sharedPreview.organizationId)) throw new Error("Slack home unavailable");
+      return { runtimeId: machine.machineId, ownerId: actorId, origin: `https://${machine.publicIPv4}`,
+        token: buildRuntimeAuthToken(machine, options.platformSecret) };
+    }
     const machine=await resolveMachine(actorId,scopeId,organizationId);
     return {runtimeId:machine.machineId,ownerId:machine.clerkUserId,origin:`https://${machine.publicIPv4}`,token:devConfig?.bridgeToken ?? buildPlatformVerificationToken(machine.handle,options.platformSecret)};
   }
@@ -120,7 +141,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,
     linkTransaction: (actorId, work) => withAccountDeletionAdmission(options.db, actorId,
       trx => work(trx.executor as unknown as Kysely<SlackDatabase>), options.env),
-    contextGrant, mentionSummaryRule, privatePreview, readOnlyDev: dev, agentChannels,
+    contextGrant, mentionSummaryRule, privatePreview, sharedPreview, readOnlyDev: dev, agentChannels,
     isMentionSummaryEnabled: ownerId => resolveRuntimeSwitch(options.featureFlags, {
       flag: PLATFORM_FEATURE_FLAGS.slackMentionSummary, whenUnconfigured: false, whenUnknown: false,
     }, { distinctId: ownerId }),
@@ -130,6 +151,12 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       await rpc(home, "agent-event", event, signal);
     } : undefined,
     workspaceRuntimeCurrent: !dev ? async ({ ownerId, runtimeId }) => {
+      if (sharedPreview) {
+        const member = sharedPreview.members.find(m => m.actorId === ownerId);
+        if (!member || member.machineId !== runtimeId) return false;
+        if (!matchesSharedSlackHome(await getUserMachine(options.db, runtimeId), member)) throw new Error("Slack workspace home unavailable");
+        return true;
+      }
       const machine = await getRunningUserMachineByClerkId(options.db, ownerId, previewHandle);
       if (isSlackMachineAvailable(machine, previewHandle)) return machine.clerkUserId === ownerId && machine.machineId === runtimeId;
       const registered = await getUserMachine(options.db, runtimeId);
@@ -150,10 +177,13 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       await rpc(home, "context", envelope, signal);
     },
     isCurrentMember: async input =>
-      (!dev || (input.actorId === dev.ownerId && input.organizationId === dev.organizationId && Boolean(await getDevMachine())))
+      (!sharedPreview || (input.organizationId === sharedPreview.organizationId && await internalMember(input.actorId)))
+      && (!dev || (input.actorId === dev.ownerId && input.organizationId === dev.organizationId && Boolean(await getDevMachine())))
       && organizations.projection.isCurrentMember(input),
     requireOrgAdmin:async input=>{
       if (dev && (input.actorId !== dev.ownerId || input.organizationId !== dev.organizationId || !await getDevMachine())) return false;
+      if (sharedPreview && (input.actorId !== sharedPreview.ownerId || input.organizationId !== sharedPreview.organizationId
+        || !await internalMember(input.actorId, true))) return false;
       const refreshed=await organizations.projection.reconcile(input.organizationId);
       if(!refreshed.verified || !await organizations.projection.isCurrentMember(input))return false;
       const membership=await organizations.repository.getMembership(input);
@@ -184,6 +214,14 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
         const target = await getDevMachine();
         return target ? { ownerId: target.clerkUserId, runtimeId: target.machineId } : null;
       }
+      if (sharedPreview) {
+        const member = sharedPreview.members.find(m => m.handle === handle);
+        const token = authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+        if (!member || !token) return null;
+        const machine = await getUserMachine(options.db, member.machineId);
+        return matchesSharedSlackHome(machine, member) && timingSafeTokenEquals(token, buildRuntimeAuthToken(machine, options.platformSecret))
+          ? { ownerId: member.actorId, runtimeId: member.machineId } : null;
+      }
       const machine=await getRunningUserMachineByHandle(options.db,handle);
       const bearer=authorization?.replace(/^Bearer /,"");
       if (!isSlackMachineAvailable(machine, previewHandle)
@@ -202,7 +240,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     await devHomeDispatcher?.destroy();
     throw error;
   });
-  if (!dev) return slack;
+  if (!dev && !sharedPreview) return slack;
   const routes = new Hono();
   const host = new URL(config.publicBaseUrl).host;
   for (const path of slackPaths) {

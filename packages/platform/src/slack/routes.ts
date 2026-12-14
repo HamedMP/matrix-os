@@ -8,10 +8,11 @@ import { createSlackAgentChannels, type SlackAgentChannelsOptions } from "./agen
 import { createSlackContextRoutes } from "./context-routes.js";
 import { createSlackThreadContext, type SlackThreadContextOptions } from "./thread-context.js";
 import { createSlackLinkPage } from "./link-page.js";
+import { hasActiveSlackUserMention } from "./owner-mention.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { createSlackWorkspaceSource } from "./workspace-source.js";
-import { SLACK_BOT_SCOPES, SLACK_DEV_BOT_SCOPES, SLACK_PRIVATE_PREVIEW_BOT_SCOPES } from "./api.js";
+import { SLACK_BOT_SCOPES, SLACK_DEV_BOT_SCOPES, SLACK_PRIVATE_PREVIEW_BOT_SCOPES, SLACK_SHARED_PREVIEW_BOT_SCOPES } from "./api.js";
 import type { SlackDevAcceptance } from "./home-resolver.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
@@ -32,6 +33,11 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadConte
   config: SlackAppConfig; repository: SlackRepository; api: SlackApi; now?: () => Date; readOnlyDev?: SlackDevAcceptance;
   devBrowserOAuth?: boolean;
   privatePreview?: { ownerId: string; organizationId: string; teamId: string; channelId: string };
+  sharedPreview?: {
+    ownerId: string; organizationId: string; teamId: string;
+    channelIds: readonly string[]; slackUserIds: readonly string[];
+    actorIdBySlackUserId: Readonly<Record<string, string>>;
+  };
   dispatchWorkspace?(event: SlackWorkspaceEvent, signal: AbortSignal): Promise<void>;
   workspaceRuntimeCurrent?(runtime: SlackRuntimeIdentity): Promise<boolean>;
 };
@@ -40,11 +46,17 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   const app = new Hono();
   const dev = options.readOnlyDev;
   const privatePreview = options.privatePreview;
-  if (dev && privatePreview) throw new Error("Conflicting Slack acceptance configuration");
+  const sharedPreview = options.sharedPreview;
+  if ((dev && privatePreview) || (sharedPreview && (dev || privatePreview || options.agentChannels
+    || options.devBrowserOAuth || options.contextGrant || options.mentionSummaryRule))) {
+    throw new Error("Conflicting Slack acceptance configuration");
+  }
+  // Shared installations pin the administrator but never grant an employee link via OAuth.
   const scopedInstall = dev ?? privatePreview;
+  const installer = scopedInstall ?? sharedPreview;
   const now = options.now ?? (() => new Date());
   const threadContext = createSlackThreadContext(options);
-  const agentLane = privatePreview ? undefined : createSlackAgentChannels(options);
+  const agentLane = privatePreview || sharedPreview ? undefined : createSlackAgentChannels(options);
   if (agentLane) app.route("/", agentLane.routes);
   const workspace = scopedInstall ? undefined : createSlackWorkspaceSource(options);
   if (workspace) app.route("/", workspace.routes);
@@ -100,7 +112,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     return parsed.success ? parsed.data : null;
   }
   function isInstaller(actorId: string, organizationId: string) {
-    return (!scopedInstall || (actorId === scopedInstall.ownerId && organizationId === scopedInstall.organizationId))
+    return (!installer || (actorId === installer.ownerId && organizationId === installer.organizationId))
       && options.requireOrgAdmin({ actorId, organizationId });
   }
 
@@ -112,9 +124,10 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const token = randomBytes(32).toString("base64url");
     await options.repository.createOAuthState({ hash: digest(token), appId: options.config.appId, actorId, organizationId: request.organizationId });
     const url = new URL("https://slack.com/oauth/v2/authorize");
-    const scopes = dev ? SLACK_DEV_BOT_SCOPES : privatePreview ? SLACK_PRIVATE_PREVIEW_BOT_SCOPES : SLACK_BOT_SCOPES;
+    const scopes = dev ? SLACK_DEV_BOT_SCOPES : privatePreview ? SLACK_PRIVATE_PREVIEW_BOT_SCOPES
+      : sharedPreview ? SLACK_SHARED_PREVIEW_BOT_SCOPES : SLACK_BOT_SCOPES;
     url.search = new URLSearchParams({ client_id: options.config.clientId, scope: scopes.join(","),
-      redirect_uri: callbackUrl, state: token, ...(scopedInstall ? { team: scopedInstall.teamId } : {}) }).toString();
+      redirect_uri: callbackUrl, state: token, ...(installer ? { team: installer.teamId } : {}) }).toString();
     c.header("Cache-Control", "no-store"); return c.json({ url: url.toString() });
   });
 
@@ -170,7 +183,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (state.appId !== options.config.appId || state.actorId !== actorId || !await isInstaller(actorId, state.organizationId)) return fail(c, "Forbidden", 403);
     try { await options.repository.consumeOAuthState(hash, actorId); } catch (error: unknown) { return repositoryFailure(c, error); }
     const installed = await options.api.exchangeCode({ code: query.code, redirectUri: callbackUrl });
-    if (installed.appId !== options.config.appId || (scopedInstall && installed.teamId !== scopedInstall.teamId)
+    if (installed.appId !== options.config.appId || (installer && installed.teamId !== installer.teamId)
+      || (sharedPreview && (!installed.slackUserId || sharedPreview.actorIdBySlackUserId[installed.slackUserId] !== actorId))
       || (dev && installed.slackUserId !== dev.ownerSlackId)) return fail(c, "Forbidden", 403);
     const owner = scopedInstall ? SlackUserIdSchema.safeParse(installed.slackUserId) : undefined;
     if (owner && !owner.success) return fail(c, "Forbidden", 403);
@@ -193,6 +207,9 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const challenge = await options.repository.getChallenge(hash); if (!challenge) return fail(c, "Request expired", 409);
     const installed = await options.repository.getInstallation(challenge.appId, challenge.teamId);
     if (!installed || installed.appId !== options.config.appId || installed.state !== "active") return fail(c, "Forbidden", 403);
+    if (sharedPreview && (installed.teamId !== sharedPreview.teamId || installed.organizationId !== sharedPreview.organizationId
+      || !sharedPreview.slackUserIds.includes(challenge.slackUserId)
+      || sharedPreview.actorIdBySlackUserId[challenge.slackUserId] !== actorId)) return fail(c, "Forbidden", 403);
     if (!await options.isCurrentMember({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     try { await options.repository.completeLink({ hash, actorId, organizationId: installed.organizationId }); } catch (error: unknown) { return repositoryFailure(c, error); }
     return c.json({ connected: true });
@@ -202,9 +219,12 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     if (scopedInstall && (actorId !== scopedInstall.ownerId || teamId.data !== scopedInstall.teamId)) return fail(c, "Forbidden", 403);
+    if (sharedPreview && (teamId.data !== sharedPreview.teamId
+      || !await options.isCurrentMember({ actorId, organizationId: sharedPreview.organizationId }))) return fail(c, "Forbidden", 403);
     await options.repository.removeLink(options.config.appId, teamId.data, actorId); return c.body(null, 204);
   });
   app.delete("/api/slack/workspaces/:teamId", limit, async (c) => {
+    if (sharedPreview) return c.notFound();
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const teamId = SlackTeamIdSchema.safeParse(c.req.param("teamId")); if (!teamId.success) return fail(c, "Invalid request", 422);
     if (scopedInstall && (actorId !== scopedInstall.ownerId || teamId.data !== scopedInstall.teamId)) return fail(c, "Forbidden", 403);
@@ -214,7 +234,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     if (dev) return fail(c, "Forbidden", 403);
-    if (privatePreview) return c.notFound();
+    if (privatePreview || sharedPreview) return c.notFound();
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const params = z.object({ teamId: SlackTeamIdSchema, channelId: SlackChannelIdSchema }).safeParse(c.req.param());
     const request = await parse(c, z.object({ scopeId: z.uuid(), approvedOutput: z.literal(true) }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
@@ -257,10 +277,22 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       if (teamId !== privatePreview.teamId) return fail(c, "Forbidden", 403);
       if (!revocation && (external || !privateMessage)) return c.json({ received: true });
     }
+    if (sharedPreview) {
+      if (teamId !== sharedPreview.teamId) return fail(c, "Forbidden", 403);
+      const employee = plainMessage && event.user && sharedPreview.slackUserIds.includes(event.user)
+        && sharedPreview.actorIdBySlackUserId[event.user] && event.bot_profile === undefined && !event.hidden && !external;
+      const connect = event.channel_type === "im" && event.channel?.startsWith("D")
+        && event.thread_ts === undefined && event.text?.trim().toLowerCase() === "connect";
+      const source = event.channel_type === "group" && event.channel && sharedPreview.channelIds.includes(event.channel);
+      if (!revocation && !(employee && (connect || source))) return c.json({ received: true });
+    }
     const installed = await options.repository.getInstallation(appId, teamId);
-    if (privatePreview && installed && installed.organizationId !== privatePreview.organizationId) return fail(c, "Forbidden", 403);
+    const preview = privatePreview ?? sharedPreview;
+    if (preview && installed && installed.organizationId !== preview.organizationId) return fail(c, "Forbidden", 403);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
     if (external) return c.json({ received: true });
+    if (sharedPreview && installed && event.text && !revocation && hasActiveSlackUserMention(
+      { ...event, text: event.text }, installed.botUserId)) return c.json({ received: true });
     const workspaceDelivery = !privatePreview && workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())
       ? workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
         ts: event.ts, threadTs: event.thread_ts ?? event.ts, text: event.text,
@@ -384,15 +416,17 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     app.post("/internal/slack/replies", limit, c => fail(c, "Not found", 404));
     app.post("/internal/slack/reactions", limit, c => fail(c, "Not found", 404));
     app.get("/slack/link", c => fail(c, "Not found", 404));
-  } else if (!privatePreview) {
-    app.route("/", createSlackReplyRoutes(options));
-    app.route("/", createSlackReactionRoutes(options));
-    app.route("/", createSlackLinkPage(options));
   } else {
+    if (!privatePreview && !sharedPreview) {
+      app.route("/", createSlackReplyRoutes(options));
+      app.route("/", createSlackReactionRoutes(options));
+    }
     app.route("/", createSlackLinkPage(options));
   }
-  app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));
-  app.route("/", threadContext.routes);
+  if (!sharedPreview) {
+    app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));
+    app.route("/", threadContext.routes);
+  }
   return Object.assign(app, { async shutdownSlack() { closed = true; await Promise.allSettled([...activeEvents]); } });
 }
 

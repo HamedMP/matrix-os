@@ -10,7 +10,7 @@ import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-own
 import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
 import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
-import { SLACK_BOT_SCOPES } from "../../packages/platform/src/slack/api.js";
+import { SLACK_BOT_SCOPES, SLACK_SHARED_PREVIEW_BOT_SCOPES } from "../../packages/platform/src/slack/api.js";
 import { createSlackApp } from "../../packages/platform/src/slack/wiring.js";
 import { startSlackInstallation } from "../../shell/src/lib/slack-install.js";
 import { finishSlackOAuth, readSlackOAuthQuery } from "../../shell/src/lib/slack-oauth-completion.js";
@@ -44,8 +44,10 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-it.for(["public", "private"] as const)("%s channel summary isolation and unlink", { timeout: 60_000 }, async (visibility, { task }) => {
-  const restricted = visibility === "private";
+it.for(["public", "private", "shared-preview"] as const)("%s channel summary isolation and unlink", { timeout: 60_000 }, async (visibility, { task }) => {
+  const restricted = visibility !== "public";
+  const shared = visibility === "shared-preview";
+  const scopes = shared ? SLACK_SHARED_PREVIEW_BOT_SCOPES : SLACK_BOT_SCOPES;
   const dispatches: Array<{ eventId: string; ownerId: string; channelId: string; marker: string }> = [];
   const platformDatabase = await createRealBotStateDatabase();
   cleanup.push(platformDatabase.destroy);
@@ -75,18 +77,19 @@ it.for(["public", "private"] as const)("%s channel summary isolation and unlink"
       expect(params.get("redirect_uri")).toBe(config.publicBaseUrl + "/api/slack/oauth/callback");
       return Response.json({
         ok: true, app_id: workspace.appId, team: { id: workspace.teamId }, bot_user_id: "UBOT",
-        access_token: "fixture-bot-token", token_type: "bot", scope: SLACK_BOT_SCOPES.join(","),
+        access_token: "xoxb-fixture-bot-token", token_type: "bot", scope: scopes.join(","),
         authed_user: { id: alpha.slackUserId },
       });
     }
-    expect(request.headers.get("authorization")).toBe("Bearer fixture-bot-token");
+    expect(request.headers.get("authorization")).toBe("Bearer xoxb-fixture-bot-token");
     const channel = channels.find(item => item.id === params.get("channel"));
     switch (url.pathname) {
       case "/api/chat.postMessage":
         challenges.push({ dm: params.get("channel")!, text: params.get("text")! });
         return Response.json({ ok: true, ts: `${timestamp}.000001` });
       case "/api/conversations.list":
-        return Response.json({ ok: true, channels });
+        return Response.json({ ok: true, channels: shared ? channels.map(item => ({ ...item,
+          is_private: true, is_member: true, is_group: true, is_archived: false, is_ext_shared: false })) : channels });
       case "/api/conversations.info":
         if (!channel) throw new Error("Unknown channel");
         return Response.json({ ok: true, channel: {
@@ -104,6 +107,11 @@ it.for(["public", "private"] as const)("%s channel summary isolation and unlink"
     }
   };
   const platform = await createSlackApp({
+    sharedPreview: shared ? {
+      ownerId: alpha.ownerId, organizationId: workspace.organizationId, teamId: workspace.teamId,
+      channelIds: channels.map(c => c.id), slackUserIds: owners.map(o => o.slackUserId),
+      actorIdBySlackUserId: Object.fromEntries(owners.map(o => [o.slackUserId, o.ownerId])),
+    } : undefined,
     db: platformDatabase.db as unknown as Kysely<SlackDatabase>, config, fetchImpl: slackFetch, now, startCleanup: false,
     resolveActor: async context => owners.find(owner => context.req.header("authorization") === `Bearer ${session(owner)}`)?.ownerId ?? null,
     requireOrgAdmin: async ({ actorId, organizationId }) =>
@@ -134,7 +142,7 @@ it.for(["public", "private"] as const)("%s channel summary isolation and unlink"
   const consent = await start(admin);
   if (consent.status !== "ready") throw new Error("Expected administrator consent URL");
   const consentParams = new URL(consent.url).searchParams;
-  expect(consentParams.get("scope")?.split(",")).toEqual(SLACK_BOT_SCOPES);
+  expect(consentParams.get("scope")?.split(",")).toEqual(scopes);
   const callback = new URL(consentParams.get("redirect_uri")!);
   callback.searchParams.set("code", "fixture-code");
   callback.searchParams.set("state", consentParams.get("state")!);
