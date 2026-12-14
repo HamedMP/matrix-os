@@ -42,7 +42,11 @@ export const deliver = (plan: Plan, jump: Jump | null) => {
   if (plan.system) {
     const { sessionId } = plan.system;
     showSystemNotification(
-      { title: plan.system.title, body: plan.system.body, tag: sessionId ?? `matrix-${Date.now()}` },
+      {
+        title: plan.system.title.slice(0, 120),
+        body: plan.system.body.slice(0, 240),
+        tag: sessionId?.slice(0, 64) ?? `matrix-${Date.now()}`,
+      },
       jump && sessionId ? () => jump(sessionId) : null,
     );
   }

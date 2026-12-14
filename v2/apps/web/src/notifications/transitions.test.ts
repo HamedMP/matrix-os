@@ -21,11 +21,12 @@ it("notifies only for transitions that need a person", () => {
   expect(eventFor("working", { id: a, kind: "terminal", status: "failed" })).toBeNull();
 });
 
-const setup = () => {
+const setup = (includeLive = false) => {
   vi.useFakeTimers();
   const statuses = new Map<SessionId, SessionStatus>();
   const flushed: (readonly Due[])[] = [];
   const watcher = createWatcher({
+    includeLive,
     delayMs: 1000,
     timers: { set: (run, ms) => Number(setTimeout(run, ms)), clear: (handle) => clearTimeout(handle) },
     statusOf: (id) => statuses.get(id),
@@ -91,4 +92,16 @@ it("forgets sessions that disappear and stops after dispose", () => {
   watcher.dispose();
   vi.advanceTimersByTime(1000);
   expect(flushed).toHaveLength(1);
+});
+
+it("delivers each live request once across the terminal and world subscriptions", () => {
+  const local = setup();
+  const world = setup(true);
+  const id = SessionId.parse("ses_live-01234567-default-t6");
+  for (const status of ["working", "needs-you", "needs-you", "working", "needs-you"] as const) {
+    for (const source of [local, world]) source.observe(agent(id, status));
+  }
+  vi.advanceTimersByTime(2000);
+  expect(local.flushed).toEqual([]);
+  expect(world.flushed).toEqual([[{ sessionId: id, event: "needs-you" }], [{ sessionId: id, event: "needs-you" }]]);
 });

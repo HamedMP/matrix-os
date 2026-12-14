@@ -1,7 +1,8 @@
-import { terminalLabel, terminalsByAddress } from "@mos/client";
-import type { LiveLayout, LiveTab, LiveTerminal, LiveWorld, SessionId } from "@mos/contracts";
+import { liveSpaces, terminalLabel, terminalsByAddress, type ComputersState } from "@mos/client";
+import type { LiveLayout, LiveTab, LiveTerminal, LiveWorld, Session, SessionId } from "@mos/contracts";
 
-import { maxPanesPerTab, openTree, selectTab, workspaceOf, type Pane } from "../terminal/store";
+import type { useRouter } from "@tanstack/react-router";
+import { focusPane, maxPanesPerTab, openTree, selectTab, workspaceOf, type Pane } from "../terminal/store";
 import { leaf, panesOf, type PaneNode } from "../terminal/tree";
 
 export const liveWorkspaceKey = (spaceId: string) => `space:${spaceId}`;
@@ -24,17 +25,26 @@ const toTree = (layout: LiveLayout, panes: Pane[], byAddress: ReadonlyMap<string
     const pane: Pane = {
       id: `pane-${crypto.randomUUID()}`,
       sessionId: terminal.sessionId,
-      title: terminalLabel(terminal),
+      title: terminalLabel(terminal).slice(0, 120),
       cwd: terminal.cwd,
     };
     panes.push(pane);
     return leaf(pane.id);
   }
+  let total = 0;
   return layout.children.reduce<PaneNode | null>((tree, child) => {
     const next = toTree(child.node, panes, byAddress);
-    if (!tree) return next;
     if (!next) return tree;
-    return { kind: "split", direction: layout.direction, a: tree, b: next };
+    const previous = total;
+    total += child.weight || 1;
+    if (!tree) return next;
+    return {
+      kind: "split",
+      direction: layout.direction,
+      a: tree,
+      b: next,
+      ratio: Math.max(0.1, Math.min(0.9, previous / total)),
+    };
   }, null);
 };
 
@@ -63,12 +73,40 @@ export const openLiveTab = (key: string, tab: LiveTab, world: LiveWorld) => {
 export const openLiveTerminal = (key: string, terminal: LiveTerminal) => {
   if (!terminal.sessionId) return;
   const existing = tabWith(key, [terminal.sessionId]);
-  if (existing) return selectTab(key, existing.id);
+  if (existing) {
+    const paneId = panesOf(existing.tree).find((id) => workspaceOf(key).panes[id]?.sessionId === terminal.sessionId);
+    if (paneId) focusPane(key, paneId);
+    return;
+  }
   const pane: Pane = {
     id: `pane-${crypto.randomUUID()}`,
     sessionId: terminal.sessionId,
-    title: terminalLabel(terminal),
+    title: terminalLabel(terminal).slice(0, 120),
     cwd: terminal.cwd,
   };
   openTree(key, leaf(pane.id), [pane]);
+};
+
+export const openLiveSession = (router: ReturnType<typeof useRouter>, state: ComputersState, session: Session) => {
+  const world = state.live[session.computerId]?.world;
+  const terminal = world?.terminals.find((t) => t.sessionId === session.id);
+  if (!world || !terminal) return false;
+  const byAddress = terminalsByAddress(world);
+  const spaces = liveSpaces(state).filter((ref) => ref.computer.id === session.computerId);
+  let current: LiveTerminal | undefined = terminal;
+  const seen = new Set<string>();
+  while (current && !seen.has(current.address)) {
+    const address: string = current.address;
+    seen.add(address);
+    const owner = spaces.find((ref) => ref.space.tabs.some((tab) => tab.terminals.includes(address)));
+    if (owner) {
+      openLiveTerminal(liveWorkspaceKey(owner.id), terminal);
+      void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: owner.id }, search: {} });
+      return true;
+    }
+    current = current.parent ? byAddress.get(current.parent) : undefined;
+  }
+  openLiveTerminal(`computer:${session.computerId}`, terminal);
+  void router.navigate({ to: "/computers/$computerId", params: { computerId: session.computerId }, search: {} });
+  return true;
 };
