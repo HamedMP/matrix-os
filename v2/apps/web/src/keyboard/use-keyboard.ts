@@ -12,6 +12,7 @@ import { setThemePreference } from "../theme";
 import { useWorld } from "../world";
 import { binding, isTyping, modifierOf } from "./keymap";
 import { activePlace, closeActivePlace, goToPlace, placeAt } from "./navigation";
+import { endQuickSelect, quickSelectTarget, quickTargetFor, startQuickSelect } from "./quick-select";
 import { setShortcutsOpen } from "./shortcuts-sheet";
 
 const webMenu: Readonly<Record<string, DesktopCommand>> = {
@@ -21,6 +22,7 @@ const webMenu: Readonly<Record<string, DesktopCommand>> = {
 };
 
 const showHints = (event: KeyboardEvent | FocusEvent) => {
+  if (quickSelectTarget()) return;
   const root = document.documentElement;
   const modifier = event instanceof KeyboardEvent && !isTyping(event.target) ? modifierOf(event) : "";
   if (modifier && modifier === binding("place")) root.dataset.hints = "place";
@@ -51,7 +53,7 @@ export const useKeyboard = () => {
       else if (command === "mode-desktop") setMode("desktop");
       else if (command === "appearance-system") setThemePreference("system");
       else if (command === "appearance-light") setThemePreference("light");
-      else setThemePreference("dark");
+      else if (command === "appearance-dark") setThemePreference("dark");
     };
 
     const desktop = window.matrixDesktop;
@@ -91,9 +93,40 @@ export const useKeyboard = () => {
         setGoToOpen(true);
         return;
       }
-      if (modifier === "⌘" && (event.code === "BracketLeft" || event.code === "BracketRight")) {
+      const quick = quickSelectTarget();
+      if (quick) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          endQuickSelect();
+          return;
+        }
+        if (digit >= 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault();
+          endQuickSelect();
+          const index = digit - 1;
+          if (quick === "computer") {
+            const computer = world.computers[index];
+            if (computer) void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
+          } else if (quick === "project") {
+            const project = world.projects[index];
+            if (project) void router.navigate({ to: "/projects/$projectId", params: { projectId: project.id } });
+          } else {
+            const space = world.spaces[index];
+            if (space) void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: space.id } });
+          }
+          return;
+        }
+        if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) endQuickSelect();
+      }
+      const quickTarget = quickTargetFor(event.code);
+      if (quickTarget && ((modifier === "⌥" && !typing) || modifier === "⌘⇧")) {
         event.preventDefault();
-        if (event.code === "BracketLeft") router.history.back();
+        if (!event.repeat) startQuickSelect(quickTarget);
+        return;
+      }
+      if (modifier === "⌘⌥" && (event.code === "ArrowLeft" || event.code === "ArrowRight")) {
+        event.preventDefault();
+        if (event.code === "ArrowLeft") router.history.back();
         else router.history.forward();
         return;
       }
@@ -120,12 +153,17 @@ export const useKeyboard = () => {
       }
     };
 
+    const cancelQuick = () => {
+      if (quickSelectTarget()) endQuickSelect();
+    };
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", cancelQuick, true);
     window.addEventListener("keyup", showHints);
     window.addEventListener("blur", showHints);
     return () => {
       stopMenu?.();
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", cancelQuick, true);
       window.removeEventListener("keyup", showHints);
       window.removeEventListener("blur", showHints);
     };

@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 
 import { trackInputModality } from "./input-modality";
 import { router } from "./router";
+import { QuitHint } from "./shell/quit-hint";
 import { followTheme } from "./theme";
 import { ClientProvider } from "./world";
 
@@ -22,6 +23,7 @@ createRoot(root).render(
     <ClientProvider client={createSimulatedClient()}>
       <TooltipProvider delay={400}>
         <RouterProvider router={router} />
+        <QuitHint />
       </TooltipProvider>
     </ClientProvider>
   </StrictMode>,

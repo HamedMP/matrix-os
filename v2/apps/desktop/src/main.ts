@@ -6,6 +6,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session,
 import { colors } from "@mos/ui/tokens";
 
 import { developmentCsp, productionCsp } from "./csp.ts";
+import { guardQuitShortcut } from "./quit-guard.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -102,6 +103,7 @@ const lockDownSession = (): void => {
 };
 
 app.on("web-contents-created", (_event, contents) => {
+  if (process.platform === "darwin") guardQuitShortcut(contents, () => contents.send("command", "quit-hint"));
   contents.setWindowOpenHandler(({ url }) => {
     if (isExternalHttps(url)) void shell.openExternal(url);
     return { action: "deny" };
