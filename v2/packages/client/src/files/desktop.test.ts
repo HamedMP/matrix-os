@@ -31,9 +31,15 @@ test("the Files bridge distinguishes local and remote folder requests", async ()
   await files.create({ folder: "~", computerId, name: "notes", kind: "file" });
   await files.rename({ path: "~/work", computerId, name: "renamed" });
 
+  await files.readText({ path: "~/notes", computerId });
+  await files.writeText({ path: "~/notes", computerId, expected: { size: 0, mtimeMs: 0 }, text: "hello" });
   expect(request.mock.calls).toEqual([
     [{ path: "~", hidden: true, cursor: "500" }],
     [{ path: "~", computerId, hidden: true, cursor: "500" }],
     [{ folder: "~", computerId, name: "work", kind: "folder" }],
+    [{ folder: "~", computerId, name: "notes", kind: "file" }],
+    [{ path: "~/work", computerId, name: "renamed" }],
+    [{ path: "~/notes", computerId }],
+    [{ path: "~/notes", computerId, expected: { size: 0, mtimeMs: 0 }, text: "hello" }],
   ]);
 });

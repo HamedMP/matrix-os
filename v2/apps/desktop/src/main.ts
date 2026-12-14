@@ -21,6 +21,7 @@ import { colors } from "@mos/ui/tokens";
 import { startAgentHost } from "./agent/host.ts";
 import { developmentCsp, productionCsp } from "./csp.ts";
 import { guardQuitShortcut } from "./quit-guard.ts";
+import { remoteFilePort } from "./files/remote-port.ts";
 import { registerFileHandlers } from "./files/handlers.ts";
 import { createHome } from "./files/paths.ts";
 import { mediaScheme, serveMedia } from "./files/protocol.ts";
@@ -167,6 +168,10 @@ const registerFiles = async (): Promise<void> => {
     ipc: ipcMain,
     home,
     tokens: mediaTokens,
+    remote: remoteFilePort(
+      () => terminalHost?.linkProcess() ?? null,
+      () => new MessageChannelMain(),
+    ),
     isTrusted: trustedSender,
     openPath: (real) => shell.openPath(real),
     platform: process.platform,

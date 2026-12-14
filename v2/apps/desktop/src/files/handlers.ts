@@ -1,6 +1,7 @@
 import { cp, copyFile, lstat, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  type ComputerId,
   CreateEntryRequest,
   FileRequest,
   ListFilesRequest,
@@ -17,6 +18,7 @@ import {
 } from "@mos/contracts";
 import { filesChannels } from "@mos/client/host";
 
+import { remoteFiles, type RemoteCall } from "./remote.ts";
 import { listFolder, statEntry } from "./entries.ts";
 import { isLaunchable } from "./launch.ts";
 import { createEntry, duplicateEntry, renameEntry, transferEntries, uploadFile } from "./ops.ts";
@@ -34,6 +36,7 @@ type Listener = (event: SenderEvent, raw: unknown) => Promise<FileResult<unknown
 export type FileIpc = { readonly handle: (channel: string, listener: Listener) => void };
 
 export type FileDeps = {
+  readonly remote?: RemoteCall;
   readonly ipc: FileIpc;
   readonly home: Home;
   readonly tokens: MediaTokens;
@@ -57,13 +60,21 @@ const failure = (channel: string, error: unknown): FileErrorCode => {
 
 export const registerFileHandlers = (deps: FileDeps) => {
   const { ipc, home, tokens, isTrusted, openPath, platform } = deps;
-  const handle = <T>(channel: string, schema: Schema<T>, run: (input: T) => Promise<unknown>) =>
+  const handle = <T extends { computerId?: ComputerId | undefined }>(
+    channel: string,
+    schema: Schema<T>,
+    run: (input: T) => Promise<unknown>,
+  ) =>
     ipc.handle(channel, async (event, raw) => {
       if (!isTrusted(event)) return { ok: false, error: "not-allowed" };
       const parsed = schema.safeParse(raw);
       if (!parsed.success) return { ok: false, error: "invalid" };
-      if (Reflect.get(Object(parsed.data), "computerId") !== undefined) return { ok: false, error: "unavailable" };
       try {
+        const { computerId, ...params } = parsed.data;
+        if (computerId !== undefined) {
+          if (!deps.remote) return { ok: false, error: "unavailable" };
+          return await remoteFiles(deps, deps.remote, computerId, channel, params);
+        }
         return { ok: true, value: await run(parsed.data) };
       } catch (error) {
         return { ok: false, error: failure(channel, error) };

@@ -1,11 +1,9 @@
 import { randomBytes } from "node:crypto";
 
 export type MediaGrant = {
-  readonly lexical: string;
-  readonly real: string;
   readonly name: string;
   readonly mime: string | undefined;
-};
+} & ({ readonly lexical: string; readonly real: string } | { readonly bytes: Uint8Array });
 
 type Stored = MediaGrant & { expiresAt: number };
 
