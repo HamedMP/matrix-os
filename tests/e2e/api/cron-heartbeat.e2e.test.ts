@@ -56,9 +56,10 @@ describe("E2E: Cron + Heartbeat", () => {
       body: JSON.stringify({
         name: "to-delete",
         message: "will be deleted",
-        schedule: { type: "interval", intervalMs: 30_000 },
+        schedule: { type: "interval", intervalMs: 60_000 },
       }),
     });
+    expect(createRes.status).toBe(201);
     const job = await createRes.json();
 
     const delRes = await fetch(`${gw.url}/api/cron/${job.id}`, {
