@@ -1,6 +1,7 @@
 import { ColorScheme } from "./color-scheme";
 import { InterfaceSection } from "./interface-section";
 import { PageLayout } from "./page-layout";
+import { TerminalSection } from "./terminal-section";
 import { ThemeSection } from "./theme-section";
 
 export const AppearancePage = () => (
@@ -11,5 +12,6 @@ export const AppearancePage = () => (
     <ColorScheme />
     <ThemeSection />
     <InterfaceSection />
+    <TerminalSection />
   </PageLayout>
 );

@@ -14,7 +14,7 @@ const options: readonly LookOption<LookId>[] = looks.map((look) => ({
   change: look.ansi[1] ?? look.foreground,
 }));
 
-const LookFields = () => {
+export const LookFields = () => {
   const preference = useLookPreference();
   return (
     <div className="flex flex-col gap-4">
@@ -22,10 +22,10 @@ const LookFields = () => {
         label="Terminal look"
         options={options}
         value={preference.look}
-        onValueChange={(look) => setLookPreference({ look })}
+        onValueChange={(look) => setLookPreference({ look, followApp: false, chosen: true })}
       />
       <Checkbox
-        label="Follow app theme"
+        label="Follow the app's light and dark mode"
         checked={preference.followApp}
         onCheckedChange={(followApp) => setLookPreference({ followApp })}
       />
