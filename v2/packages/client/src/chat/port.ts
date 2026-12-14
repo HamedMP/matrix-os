@@ -83,6 +83,13 @@ export type ChatsPort = {
   readonly readDiff: (cwd: FolderPath) => Promise<DiffResult>;
 };
 
+export type ComputerChats = Omit<ChatsPort, "harnesses" | "listSessions"> & {
+  readonly harnesses: () => Promise<readonly HarnessStatus[]>;
+  readonly listSessions: () => Promise<readonly ChatSession[]>;
+};
+
+export type ChatRouter = (computerId: ComputerId) => ComputerChats;
+
 export type DesktopChatBridge = {
   readonly requestPort: (id: string) => void;
 };

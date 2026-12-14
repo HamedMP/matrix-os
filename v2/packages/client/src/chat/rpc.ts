@@ -1,4 +1,4 @@
-import { SessionId, StreamItem } from "@mos/contracts";
+import { type ComputerId, SessionId, StreamItem } from "@mos/contracts";
 
 import { ChatError } from "./port.ts";
 
@@ -38,7 +38,7 @@ export type Rpc = {
 
 const maxPending = 256;
 
-export const createRpc = (port: Promise<MessagePort>): Rpc => {
+export const createRpc = (port: Promise<MessagePort>, computerId: ComputerId): Rpc => {
   const pending = new Map<number, Pending>();
   const streams = new Set<StreamListener>();
   const restarts = new Set<() => void>();
@@ -87,7 +87,7 @@ export const createRpc = (port: Promise<MessagePort>): Rpc => {
           settle(id)?.reject(new ChatError("timeout", "The chat engine did not answer in time."));
         }, timeoutMs);
         pending.set(id, { resolve, reject, timer });
-        resolved.postMessage({ id, method, params }, []);
+        resolved.postMessage({ id, computerId, method, params }, []);
       });
     },
     onStream: (listener) => {

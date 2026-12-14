@@ -1,5 +1,6 @@
 import { ComputerId } from "@mos/contracts";
 
+import { hostChats } from "../chat/index.ts";
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
@@ -50,6 +51,7 @@ export const createSimulatedClient = ({
     for (const listener of listeners) listener();
   };
   return {
+    chats: hostChats,
     files,
     terminals,
     apps: simulatedApps(

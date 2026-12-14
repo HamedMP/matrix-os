@@ -1,10 +1,10 @@
-import Database from "better-sqlite3";
+import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ChatSession, Item, StreamItem, Turn, type ChatEvent, type SessionId, type TurnId } from "../chat.ts";
 
-type Change = { kind: "event"; event: ChatEvent } | Omit<Extract<StreamItem, { kind: "text-delta" }>, "seq">;
+type Change = { kind: "event"; event: ChatEvent } | Omit<Extract<StreamItem, { chunk: string }>, "seq">;
 type Listener = (item: StreamItem) => void;
 
 function decode<T>(schema: z.ZodType<T>, row: unknown) {
@@ -12,13 +12,13 @@ function decode<T>(schema: z.ZodType<T>, row: unknown) {
 }
 
 export class EventSink {
-  private db: Database.Database;
+  private db: DatabaseSync;
   private listeners = new Map<SessionId, Set<Listener>>();
 
   constructor(home: string) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    this.db = new Database(join(home, "chat.db"));
-    this.db.pragma("journal_mode = WAL");
+    this.db = new DatabaseSync(join(home, "chat.db"));
+    this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, body TEXT NOT NULL, native TEXT, seq INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY, session TEXT NOT NULL, body TEXT NOT NULL);
@@ -108,31 +108,33 @@ export class EventSink {
     changes: Change[],
     options: { native?: string; receipt?: { id: string; digest: string; body: string } | undefined } = {},
   ) {
-    const frames = this.db
-      .transaction(() => {
-        const result = changes.map((change) => {
-          if (change.kind === "event") this.project(change.event);
-          else {
-            const updated = this.db
-              .prepare(`UPDATE items SET body=json_set(body,'$.text',json_extract(body,'$.text') || ?) WHERE id=?`)
-              .run(change.chunk, change.itemId);
-            if (updated.changes !== 1) throw new Error("Unknown text item");
-          }
-          const seq = z
-            .object({ seq: z.number() })
-            .parse(this.db.prepare("UPDATE sessions SET seq=seq+1 WHERE id=? RETURNING seq").get(sessionId)).seq;
-          const frame = StreamItem.parse({ ...change, seq });
-          this.db.prepare("INSERT INTO events VALUES(?,?,?)").run(sessionId, seq, JSON.stringify(frame));
-          this.db.prepare("DELETE FROM events WHERE session=? AND seq<=?").run(sessionId, seq - 2048);
-          return frame;
-        });
-        if (options.native) this.db.prepare("UPDATE sessions SET native=? WHERE id=?").run(options.native, sessionId);
-        const receipt = options.receipt;
-        if (receipt)
-          this.db.prepare("INSERT INTO receipts VALUES(?,?,?)").run(receipt.id, receipt.digest, receipt.body);
-        return result;
-      })
-      .immediate();
+    this.db.exec("BEGIN IMMEDIATE");
+    let frames: StreamItem[];
+    try {
+      frames = changes.map((change) => {
+        if (change.kind === "event") this.project(change.event);
+        else {
+          const updated = this.db
+            .prepare(`UPDATE items SET body=json_set(body,'$.text',json_extract(body,'$.text') || ?) WHERE id=?`)
+            .run(change.chunk, change.itemId);
+          if (updated.changes !== 1) throw new Error("Unknown text item");
+        }
+        const seq = z
+          .object({ seq: z.number() })
+          .parse(this.db.prepare("UPDATE sessions SET seq=seq+1 WHERE id=? RETURNING seq").get(sessionId)).seq;
+        const frame = StreamItem.parse({ ...change, seq });
+        this.db.prepare("INSERT INTO events VALUES(?,?,?)").run(sessionId, seq, JSON.stringify(frame));
+        this.db.prepare("DELETE FROM events WHERE session=? AND seq<=?").run(sessionId, seq - 2048);
+        return frame;
+      });
+      if (options.native) this.db.prepare("UPDATE sessions SET native=? WHERE id=?").run(options.native, sessionId);
+      const receipt = options.receipt;
+      if (receipt) this.db.prepare("INSERT INTO receipts VALUES(?,?,?)").run(receipt.id, receipt.digest, receipt.body);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
     for (const frame of frames) {
       for (const listener of this.listeners.get(sessionId) ?? []) listener(frame);
     }

@@ -2,13 +2,14 @@ import { ChatError } from "@mos/client/chat";
 import { Button } from "@mos/ui/components/button";
 import { toast } from "@mos/ui/lib/toast";
 import { BookOpen, GitPullRequest, Wrench } from "lucide-react";
+import { useState } from "react";
 
 import { useWorld } from "../world";
-import { ChatHeader } from "./chat-header";
+import { ChatHeader, ChatSetup } from "./chat-header";
 import { ChatInput, type SendInput } from "./composer";
 import { folderForPlace } from "./folder";
 import { chats } from "./live";
-import { thisComputer } from "./open";
+import { useHarnesses, ready } from "./selection";
 import { PanelToggle, usePanelKeys } from "./panel/controls";
 import { SidePanel } from "./panel/side-panel";
 import { ChatSplit } from "./panel/split";
@@ -31,9 +32,16 @@ export const NewChat = ({ tab }: { tab: ChatTab }) => {
   const computer = world.computers.find((candidate) => candidate.id === tab.computerId);
   const folder = folderForPlace(world, tab);
   usePanelKeys(tab.id);
+  const list = useHarnesses();
+  const [starting, setStarting] = useState(false);
+  const online = computer?.reachability === "online";
+  const showComposer =
+    online && (list.kind === "loading" || (list.kind === "ready" && ready(list.harnesses).length > 0));
+  const canSend = online && list.kind === "ready" && ready(list.harnesses).some((h) => h.computerId === tab.computerId);
 
   const start = async ({ text, selection, attachments }: SendInput) => {
-    if (!computer) return false;
+    if (!computer || !canSend || starting) return false;
+    setStarting(true);
     try {
       const started = await chats.startChat({
         computerId: computer.id,
@@ -51,42 +59,50 @@ export const NewChat = ({ tab }: { tab: ChatTab }) => {
       if (!(error instanceof ChatError)) throw error;
       toast({ title: "Could not start the chat", body: error.message, tone: "failed" });
       return false;
+    } finally {
+      setStarting(false);
     }
   };
 
-  const panelComputer = computer ?? thisComputer(world);
   return (
     <section aria-label="New chat" className="flex size-full min-h-0 flex-col">
-      <ChatHeader tab={tab} trailing={<PanelToggle chatId={tab.id} />} />
+      <ChatHeader tab={tab} starting={starting} trailing={<PanelToggle chatId={tab.id} />} />
       <ChatSplit
         chatId={tab.id}
         main={
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-24">
             <div className="flex w-full max-w-180 flex-col items-center gap-3">
-              <h2 className="pb-4 text-center text-hero text-balance">
-                {project ? `What should we build in ${project.name}?` : "What should we build?"}
-              </h2>
-              <ChatInput draftKey={tab.id} locked={null} busy={false} folder={folder} onSend={start} />
-              <div className="flex flex-wrap justify-center gap-2 pt-1">
-                {starters.map((starter) => (
-                  <Button key={starter.text} onClick={() => setDraft(tab.id, starter.text)}>
-                    {starter.icon}
-                    {starter.text}
-                  </Button>
-                ))}
-              </div>
+              {showComposer ? (
+                <>
+                  <h2 className="pb-4 text-center text-hero text-balance">
+                    {project ? `What should we build in ${project.name}?` : "What should we build?"}
+                  </h2>
+                  <ChatInput draftKey={tab.id} locked={null} busy={false} folder={folder} onSend={start} />
+                </>
+              ) : null}
+              <ChatSetup tab={tab} world={world} />
+              {canSend ? (
+                <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  {starters.map((starter) => (
+                    <Button disabled={starting} key={starter.text} onClick={() => setDraft(tab.id, starter.text)}>
+                      {starter.icon}
+                      {starter.text}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
         }
         panel={
-          panelComputer ? (
+          computer ? (
             <SidePanel
               chat={{
                 chatId: tab.id,
                 title: tab.title,
                 sessionId: null,
                 projectId: tab.projectId,
-                computer: panelComputer,
+                computer,
                 folder,
               }}
             />
