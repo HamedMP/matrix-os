@@ -28,6 +28,7 @@ test("the Files bridge distinguishes local and remote folder requests", async ()
   await files.list({ path: "~", hidden: true, cursor: "500" });
   await files.list({ path: "~", computerId, hidden: true, cursor: "500" });
   await files.create({ folder: "~", computerId, name: "work", kind: "folder" });
+  await files.create({ folder: "~", computerId, name: "notes", kind: "file" });
   await files.rename({ path: "~/work", computerId, name: "renamed" });
 
   expect(request.mock.calls).toEqual([
