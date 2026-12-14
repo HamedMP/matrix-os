@@ -117,6 +117,7 @@ const api = { post: vi.fn(), get: vi.fn(), patch: vi.fn() };
 
 const initialConnection = useConnection.getState();
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   flags.terminalLooks = false;
   paneActions.clear();
   useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
@@ -136,7 +137,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
 });
 
-afterEach(() => { cleanup(); useConnection.setState(initialConnection); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); useConnection.setState(initialConnection); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
@@ -782,7 +783,6 @@ describe("Studio terminal panes", () => {
     { selection: "local", machine: undefined, origin: "t1", split: "t2" },
     { selection: "ssh:fixture-box", machine: "fixture-box", origin: "fixture-box/t1", split: "fixture-box/t2" },
   ])("New terminal uses the shared pane controls and exact attach keys on $selection", async ({ selection, machine, origin, split }) => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("DragEvent", MouseEvent);
     const previousSelection = useStudioTarget.getState().selection;
     const previousTabs = useTabs.getState();

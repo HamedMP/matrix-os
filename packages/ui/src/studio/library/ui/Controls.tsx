@@ -3,11 +3,16 @@
 import * as Popover from "@radix-ui/react-popover";
 import { useMemo, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { Checkbox as StudioCheckbox, type CheckboxProps } from "../../../Checkbox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "../../../Select";
 import { cn } from "../../../cn";
 import { Cut } from "./shared";
 import "./ui.css";
 import "./motion.css";
+
+export function Checkbox({ className, ...props }: Omit<CheckboxProps, "tone">) {
+  return <StudioCheckbox {...props} tone="studio" className={cn("st-lib-checkbox", className)} />;
+}
 
 export interface ChoiceOption<T extends string | number> { id: T; text: string; disabled?: boolean }
 
