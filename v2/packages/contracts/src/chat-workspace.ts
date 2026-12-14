@@ -29,6 +29,8 @@ export const GitOperation = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("remove") }),
 ]);
 export type GitOperation = z.infer<typeof GitOperation>;
+const cursor = z.int().min(0).max(50000);
+const entry = z.object({ name: z.string().min(1).max(255), path: FolderPath, kind: z.enum(["folder", "file"]) });
 export const WorkspaceRequest = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("repo"), cwd: FolderPath }),
   z.strictObject({
@@ -45,6 +47,7 @@ export const WorkspaceRequest = z.discriminatedUnion("action", [
     confirmed: z.literal(true),
   }),
   z.strictObject({ action: z.literal("resolve"), cwd: FolderPath }),
+  z.strictObject({ action: z.literal("list"), cwd: FolderPath, path: FolderPath, cursor: cursor.optional() }),
   z.strictObject({ action: z.literal("preview"), cwd: FolderPath, path: FolderPath }),
 ]);
 export type WorkspaceRequest = z.infer<typeof WorkspaceRequest>;
@@ -53,6 +56,7 @@ export const WorkspaceReply = z.discriminatedUnion("action", [
   z.object({ action: z.literal("git"), checkout: checkout.optional(), message: z.string().max(1000) }),
   z.object({ action: z.literal("restore") }),
   z.object({ action: z.literal("resolve"), cwd: FolderPath }),
+  z.object({ action: z.literal("list"), entries: entry.array().max(100), nextCursor: cursor.nullable() }),
   z.object({ action: z.literal("preview"), text: z.string().max(256 * 1024) }),
 ]);
 export type WorkspaceReply = z.infer<typeof WorkspaceReply>;

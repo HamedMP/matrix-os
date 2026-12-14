@@ -1,9 +1,9 @@
 import { repositoryAction } from "./repository.ts";
 import type { Orchestrator } from "../orchestration/Orchestrator.ts";
 import { TurnId } from "../chat.ts";
-import { open, realpath } from "node:fs/promises";
+import { open, opendir, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
-import { relative, isAbsolute } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
 import { WorkspaceRequest, WorkspaceReply } from "../chat.ts";
 import { HostError } from "./errors.ts";
 import { expandFolder, resolveFolder } from "./cwd.ts";
@@ -23,8 +23,11 @@ export async function workspace(raw: unknown, host?: Orchestrator) {
   if (input.action === "resolve") return WorkspaceReply.parse({ action: input.action, cwd });
   const path = await realpath(expandFolder(input.path));
   const child = relative(cwd, path);
+  if (child.startsWith("../") || child === ".." || isAbsolute(child))
+    throw new HostError("Choose a path inside the chat folder.");
+  if (input.action === "list") return list(path, input.cursor);
   const unavailable = new HostError("Choose a text file under 256 KB in the chat folder.");
-  if (!child || child.startsWith("../") || child === ".." || isAbsolute(child)) throw unavailable;
+  if (!child) throw unavailable;
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
@@ -36,4 +39,23 @@ export async function workspace(raw: unknown, host?: Orchestrator) {
   } finally {
     await file.close();
   }
+}
+
+async function list(path: string, start = 0) {
+  const entries = [];
+  let scanned = 0;
+  for await (const entry of await opendir(path)) {
+    if (++scanned > 50000) throw new HostError("This folder is too large to browse.");
+    if (entry.name.startsWith(".") || (!entry.isFile() && !entry.isDirectory())) continue;
+    const full = join(path, entry.name);
+    if (full.length > 4096 || full.trimEnd() !== full || full.includes("\uFFFD")) continue;
+    entries.push({ name: entry.name, path: full, kind: entry.isDirectory() ? "folder" : "file" });
+  }
+  entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "folder" ? -1 : 1));
+  const end = start + 100;
+  return WorkspaceReply.parse({
+    action: "list",
+    entries: entries.slice(start, end),
+    nextCursor: end < entries.length ? end : null,
+  });
 }

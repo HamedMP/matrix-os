@@ -1,6 +1,5 @@
-import { hostFiles } from "@mos/client";
 import { ChatError } from "@mos/client/chat";
-import type { Computer, ListFilesResult } from "@mos/contracts";
+import type { Computer, WorkspaceReply } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { Folder, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -27,8 +26,8 @@ function RemoteFiles({ computer, folder }: Props) {
   const root = folder.path ?? "~";
   const [history, setHistory] = useState<string[]>([]);
   const [file, setFile] = useState<string | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [value, setValue] = useState<ListFilesResult | string>();
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [value, setValue] = useState<Extract<WorkspaceReply, { action: "list" }> | string>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const path = history.at(-1) ?? root;
@@ -42,16 +41,13 @@ function RemoteFiles({ computer, folder }: Props) {
           const result = await workspace(computer.id, { action: "preview", cwd: root, path: file });
           if (active) setValue(result.text);
         } else {
-          const result = await hostFiles().list({
-            computerId: computer.id,
+          const result = await workspace(computer.id, {
+            action: "list",
+            cwd: root,
             path,
-            hidden: false,
-            limit: 500,
             ...(cursor ? { cursor } : {}),
           });
-          if (!active) return;
-          if (!result.ok) throw new ChatError("unavailable", "Could not open this remote folder.");
-          setValue(result.value);
+          if (active) setValue(result);
         }
       } catch (cause) {
         if (active) {
