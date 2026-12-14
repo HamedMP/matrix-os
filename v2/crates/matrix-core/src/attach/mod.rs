@@ -1,4 +1,5 @@
 mod discover;
+mod metadata;
 mod plain;
 mod rpc;
 mod stream;

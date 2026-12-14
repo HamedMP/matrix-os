@@ -50,7 +50,7 @@ fn world_maps_spaces_tabs_layouts_and_live_terminals() {
     assert_eq!(tab["layout"]["direction"], "right");
     assert_eq!(tab["layout"]["children"][0]["weight"], 0.25);
     assert_eq!(tab["layout"]["children"][1]["node"]["direction"], "down");
-    assert_eq!(tab["terminals"], json!(["mac/t5", "t26", "t6"]));
+    assert_eq!(tab["terminals"], json!(["t6", "t26", "mac/t5"]));
     assert_eq!(w["spaces"][1]["name"], "Ops");
     assert_eq!(w["spaces"][1]["folder"], Value::Null);
     let terminals = w["terminals"].as_array().unwrap();
@@ -59,7 +59,7 @@ fn world_maps_spaces_tabs_layouts_and_live_terminals() {
     assert_eq!(terminals[0]["agent"]["state"], "needs-you");
     assert_eq!(terminals[0]["where"], "app / lead");
     assert_eq!(terminals[1]["parent"], "t6");
-    assert_eq!(terminals[1]["agent"], Value::Null);
+    assert_eq!(terminals[1]["agent"]["harness"], "claude-code");
     assert_eq!(terminals[2]["sessionId"], Value::Null);
 }
 
@@ -108,6 +108,19 @@ struct Lab {
 }
 
 impl Lab {
+    fn session(&self) -> String {
+        format!(
+            "lab-{}",
+            self.dir
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .trim_start_matches(".tmp")
+                .to_ascii_lowercase()
+        )
+    }
+
     fn command(&self, args: &[&str]) -> Value {
         let root = self.dir.path();
         let out = Command::new(&self.engine)
@@ -118,7 +131,7 @@ impl Lab {
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("HC_SESSION", "default")
+            .env("HC_SESSION", self.session())
             .args(args)
             .output()
             .unwrap();
@@ -129,7 +142,13 @@ impl Lab {
 
 impl Drop for Lab {
     fn drop(&mut self) {
-        self.command(&["server", "stop"]);
+        let status = self.command(&["server", "status"]);
+        let pid = status["pid"].as_i64().unwrap();
+        assert!(pid > 1);
+        Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .unwrap();
     }
 }
 
@@ -156,7 +175,7 @@ async fn attaches_types_and_ends_a_terminal_in_a_running_session() {
     let roots = Roots {
         state: lab.dir.path().join("state").join(engine_dir()),
     };
-    let path = discover::socket(&roots, "default").unwrap().unwrap();
+    let path = discover::socket(&roots, &lab.session()).unwrap().unwrap();
     let mut conn = Plain::open(&path).await.unwrap();
     let lead = conn
         .call("terminal.run", json!({"argv": ["/bin/cat"], "cwd": "/tmp"}))
@@ -212,4 +231,28 @@ async fn attaches_types_and_ends_a_terminal_in_a_running_session() {
     .unwrap();
     rpc::kill_at(&path, &addr).await.unwrap();
     assert!(rpc::kill_at(&path, &addr).await.is_err());
+}
+
+#[test]
+fn live_names_order_hidden_and_peer_metadata() {
+    let list = json!({"hidden_finished":4, "machines":[{"name":"studio","state":"connected","target":"private","id":"abc"}],
+      "terminals":[
+       {"state":"live","address":"t8","title":"~","turn":14,"labels":{"where":"Work / Release"},"foreground":{"name":"codex","cwd":"/repo"}},
+       {"state":"live","address":"t2","parent":"t8","foreground":{"name":"node"}},
+       {"state":"finished","address":"t1"}]});
+    let doc = json!({"value":{"spaces":[{"id":"s1","name":"Space","tabs":[
+        {"id":"a","root":{"type":"block","content":{"terminal":"t1"}}},
+        {"id":"b","root":{"type":"block","content":{"terminal":"t8"}}}]}]}});
+    let w = world::build(&list, &doc, "12345678", "default");
+    assert_eq!(w["spaces"][0]["name"], "Work");
+    assert_eq!(w["spaces"][0]["tabs"].as_array().unwrap().len(), 1);
+    assert_eq!(w["spaces"][0]["tabs"][0]["name"], "Release");
+    assert_eq!(w["terminals"][0]["title"], "Release");
+    assert_eq!(w["terminals"][0]["agent"]["harness"], "codex");
+    assert_eq!(w["terminals"][1]["title"], "node");
+    assert_eq!(w["details"]["t8"]["turn"], 14);
+    assert_eq!(w["details"]["t2"]["childKind"], "process");
+    assert_eq!(w["hiddenFinished"], 4);
+    assert_eq!(w["machines"][0]["name"], "studio");
+    assert!(w["machines"][0].get("target").is_none());
 }

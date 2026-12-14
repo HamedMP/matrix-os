@@ -6,7 +6,6 @@ use super::{
 use crate::{Result, log};
 use serde_json::{Value, json};
 use std::{
-    future::pending,
     path::Path,
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -19,7 +18,7 @@ use tokio::{
 pub const LAYOUT_DOC: &str = "herdr-app";
 const SETTLE: Duration = Duration::from_millis(150);
 const RETRY: Duration = Duration::from_secs(2);
-const SILENCE: Duration = Duration::from_secs(45);
+const REFRESH: Duration = Duration::from_secs(3);
 
 static WORLD: OnceLock<watch::Receiver<Value>> = OnceLock::new();
 
@@ -63,22 +62,17 @@ async fn follow(path: &Path, tag: &str, out: &mut Publisher) -> Result<()> {
     })
     .await??;
     out.publish("ready", snapshot(path, tag).await?);
-    let mut due: Option<Instant> = None;
+    let mut due = Instant::now() + REFRESH;
     loop {
-        let wait = async {
-            match due {
-                Some(at) => sleep_until(at).await,
-                None => pending().await,
-            }
-        };
         tokio::select! {
-            () = wait => {
-                due = None;
+            biased;
+            () = sleep_until(due) => {
                 out.publish("ready", snapshot(path, tag).await?);
+                due=Instant::now()+REFRESH;
             }
-            line = timeout(SILENCE, events.next()) => {
-                if line??["method"] == "event" {
-                    due.get_or_insert_with(|| Instant::now() + SETTLE);
+            line = events.next() => {
+                if line?["method"] == "event" {
+                    due=due.min(Instant::now()+SETTLE);
                 }
             }
         }
