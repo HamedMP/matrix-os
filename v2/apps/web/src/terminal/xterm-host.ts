@@ -5,9 +5,9 @@ import type { SessionId, TerminalEnd } from "@mos/contracts";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 
+import { enableAcceleration, followTitle } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
 
@@ -26,7 +26,7 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-const historyLines = 3000;
+const historyLines = 10_000;
 const reconnectMs = 1000;
 const resizeSettleMs = 160;
 
@@ -64,7 +64,7 @@ export class XtermHost {
       fontFamily: fontStacks[terminalFont().family],
       fontSize: terminalFont().size,
       lineHeight: 1.25,
-      scrollback: 10_000,
+      scrollback: historyLines,
       macOptionIsMeta: true,
       theme: xtermTheme(look),
     });
@@ -74,19 +74,12 @@ export class XtermHost {
     this.term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
     this.term.open(element);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      this.term.loadAddon(webgl);
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      console.warn("terminal: WebGL unavailable, using the DOM renderer");
-    }
+    enableAcceleration(this.term);
     this.fit.fit();
     const disposables = [
       this.term.onData((data) => this.connection?.write(data)),
       this.term.onBinary((data) => this.connection?.write(data)),
-      this.term.onTitleChange((title) => events.onTitle(title.slice(0, 120))),
+      followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);
         if (cwd) events.onCwd(cwd.slice(0, 4096));
