@@ -512,11 +512,10 @@ jobs:
     needs: changes
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
     runs-on: ${{ needs.changes.outputs.source_runner }}
-    # Full-source runs 41831133861/41831147916/41831159991/41831164971
-    # exhausted 40m on shard 1 while assertions kept passing. Allow collection,
-    # runner variance and cleanup within a bounded 55m window; test deadlines
-    # and required shards stay unchanged. Rebalance if normal runs approach it.
-    timeout-minutes: 55
+    # Hosted run 49302791352 reached 55m in shards 2 and 3 while Vitest was
+    # still running test files. Leave room for the rest of the shard and its
+    # report upload without changing individual test deadlines.
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
