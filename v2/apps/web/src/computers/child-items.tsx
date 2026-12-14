@@ -82,7 +82,7 @@ export const withChildren = (
     const parent = ancestors[depth - 1];
     const row = {
       ...item,
-      ...(parent && !item.sessionIds.some((id) => id.startsWith("ses_live-"))
+      ...(parent && item.sessionIds.some((id) => known.has(key(item.computerId, id)))
         ? {
             spaceIds: [...new Set([...item.spaceIds, ...parent.spaceIds])],
             projectId: item.projectId ?? parent.projectId,

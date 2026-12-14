@@ -46,6 +46,10 @@ it("keeps a Matrix agent's attachable shells and processes in its Space without 
     ["bash", 1, ["spc_review"]],
     ["node", 2, ["spc_review"]],
   ]);
+  const removed = SessionId.parse("ses_removed");
+  const saved = { ...lead, id: "removed", sessionIds: [removed], parentId: id, spaceIds: [] };
+  expect(render([lead, saved]).find((item) => item.id === "removed")?.spaceIds).toEqual([]);
+
   const mounted = { ...lead, id: "mounted", sessionIds: [shell], title: "Mounted" };
   const ordered = render([mounted, lead]);
   expect(ordered.map((item) => item.title)).toEqual(["Lead", "Mounted", "node"]);

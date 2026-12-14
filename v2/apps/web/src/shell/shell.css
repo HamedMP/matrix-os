@@ -256,7 +256,7 @@
   @media (hover: hover) and (pointer: fine) {
     :is(
         .library-places .h-row,
-        .library-sessions button,
+        .library-sessions [data-slot="sidebar-section"] > :first-child button,
         .library-sessions [role="button"],
         [role="group"] button
       ):hover:not([aria-current="page"], :disabled, [aria-disabled="true"]) {
