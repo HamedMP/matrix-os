@@ -13,13 +13,17 @@ import { LoadingState } from "./loading";
 
 type Trail = { readonly back: readonly string[]; readonly forward: readonly string[] };
 
-type FilesBrowserProps = { readonly path: string; readonly onNavigate: (path: string) => void };
+type FilesBrowserProps = {
+  readonly path: string;
+  readonly onNavigate: (path: string) => void;
+  readonly showPlaces?: boolean;
+};
 
 const PathBar = ({ children }: { readonly children: ReactNode }) => (
   <div className="flex h-9.5 shrink-0 items-center gap-1 border-b border-border px-3">{children}</div>
 );
 
-export const FilesBrowser = ({ path, onNavigate }: FilesBrowserProps) => {
+export const FilesBrowser = ({ path, onNavigate, showPlaces = true }: FilesBrowserProps) => {
   const files = useFiles();
   const [trail, setTrail] = useState<Trail>({ back: [], forward: [] });
   const target = useFileQuery(`stat:${path}`, () => files.stat({ path }));
@@ -78,7 +82,7 @@ export const FilesBrowser = ({ path, onNavigate }: FilesBrowserProps) => {
         </span>
       </PathBar>
       <div className="flex min-h-0 flex-1">
-        {files.availability === "available" ? <FilesPlaces path={path} onOpen={open} /> : null}
+        {showPlaces && files.availability === "available" ? <FilesPlaces path={path} onOpen={open} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
       </div>
     </div>

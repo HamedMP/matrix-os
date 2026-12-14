@@ -9,6 +9,7 @@ export const FilesPlace = () => {
   return (
     <FilesBrowser
       path={path}
+      showPlaces={false}
       onNavigate={(next) => {
         rememberFilesPath(next);
         void navigate({ to: "/files", search: { path: next } });

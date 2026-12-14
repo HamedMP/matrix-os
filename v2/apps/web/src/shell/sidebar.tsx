@@ -9,13 +9,21 @@ import { useState } from "react";
 import { computerIcon, computerMeta, computerStatus } from "../labels";
 import { GoTo, setGoToOpen } from "../library/go-to";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
+import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
 import { setSettingsScope, useSettingsScope } from "../settings-scope";
 
 type SectionId = "computers" | "projects" | "spaces";
 
-export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
+export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) =>
+  useMatchRoute()({ to: "/files" }) === false ? (
+    <LibrarySidebar activeComputerId={activeComputerId} />
+  ) : (
+    <FilesSidebar />
+  );
+
+const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
   const world = useWorld();
   const bindings = useBindings();
   const onSettings = useMatchRoute()({ to: "/settings" }) !== false;

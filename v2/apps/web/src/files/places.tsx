@@ -18,7 +18,7 @@ const isUnder = (path: string, place: string) => path === place || path.startsWi
 
 type FilesPlacesProps = { readonly path: string; readonly onOpen: (path: string) => void };
 
-export const FilesPlaces = ({ path, onOpen }: FilesPlacesProps) => {
+export const useFilePlaces = (path: string) => {
   const files = useFiles();
   const world = useWorld();
   const here = world.computers.find((computer) => computer.isThisComputer);
@@ -49,6 +49,11 @@ export const FilesPlaces = ({ path, onOpen }: FilesPlacesProps) => {
       null,
     );
 
+  return { favorites, projects, selected };
+};
+
+export const FilesPlaces = ({ path, onOpen }: FilesPlacesProps) => {
+  const { favorites, projects, selected } = useFilePlaces(path);
   return (
     <FileSidebar label="Places">
       <FileSidebarHeading>Favorites</FileSidebarHeading>
