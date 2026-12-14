@@ -1,13 +1,12 @@
 import { ArrowLeft, ChevronRight, FolderOpen, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { isHomeRelativeFolderPath, type StudioComputerId } from "@matrix-os/contracts/studio";
-import { Checkbox } from "../../../Checkbox.js";
 import { Input } from "../../../Input.js";
 import { parseFolderPathInput, folderDisplayPath } from "../../folder-browser/folder-browser-directory.js";
 import { useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserHost } from "../../folder-browser/folder-browser-host.js";
 import { StudioFolderBrowserDialog } from "../../folder-browser/StudioFolderBrowserDialog.js";
 import { createCloneRequestIds } from "../../shell/git-url.js";
-import { Choice, Flyout, Icon } from "../ui/index.js";
+import { Checkbox, Choice, Flyout, Icon } from "../ui/index.js";
 import { activeMachine, addFolder, destinationPath, identify } from "./projectOpen.js";
 import { projectIngress } from "./projectIngress.js";
 import { PageButton } from "./PageControls.js";
@@ -193,7 +192,7 @@ export function NewProject({ host }: { host: LibraryPagesProps }) {
         onClick={available ? () => setLocations([...locations, { computerId: available.id, path: initialFolder(available.id) }]) : undefined}>
         <Plus aria-hidden />{available && !locations.length ? "Choose a computer" : "Add another computer"}</PageButton>
       <label className="st-lib-make-space">
-        <Checkbox tone="studio" checked={createSpace} disabled={busy || !spaceReady}
+        <Checkbox checked={createSpace} disabled={busy || !spaceReady}
           onCheckedChange={(checked) => setCreateSpace(checked === true)} />
         Create a Space for this project
       </label>

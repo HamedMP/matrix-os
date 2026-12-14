@@ -55,6 +55,11 @@
 }
 .st-lib-flyout { width: max-content; max-width: calc(100vw - 16px); max-height: min(calc(100dvh - 20px), var(--radix-popover-content-available-height)); overflow: auto; }
 .st-lib-select.matrix-select-content { min-width: max(156px, var(--radix-select-trigger-width)); max-height: min(310px, var(--radix-select-content-available-height)); }
+/* Electron's disabled-control rule must leave the checked state visible. */
+.st-lib-checkbox:disabled[data-state="checked"] {
+  background: var(--studio-action-primary) !important;
+  color: var(--studio-action-primary-fg) !important;
+}
 .st-lib-choice.st-select { min-width: 0; gap: 5px; border-radius: 7px; height: 32px; padding-inline: 8px; font-size: 13px; }
 .st-lib-choice.st-select[data-compact="true"] { border-color: transparent; height: 26px; font-size: 11px; color: var(--studio-text-muted); padding-inline: 5px; }
 .st-lib-sheet { display: flex; flex-direction: column; width: 374px; max-width: 100%; margin: 0; padding: 14px; gap: 12px; }
