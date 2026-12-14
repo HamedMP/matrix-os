@@ -23,3 +23,26 @@ const subscribe = (listener: () => void) => {
 };
 
 export const useSidebarCollapsed = () => useSyncExternalStore(subscribe, () => collapsed);
+
+export const sidebarWidthLimits = { min: 200, max: 420, initial: 260 } as const;
+
+const widthKey = "mos.sidebar.width";
+const widthListeners = new Set<() => void>();
+const clampWidth = (value: number) =>
+  Math.round(Math.min(sidebarWidthLimits.max, Math.max(sidebarWidthLimits.min, value)));
+const storedWidth = Number(window.localStorage.getItem(widthKey));
+let width = Number.isFinite(storedWidth) && storedWidth > 0 ? clampWidth(storedWidth) : sidebarWidthLimits.initial;
+
+export const setSidebarWidth = (next: number) => {
+  width = clampWidth(next);
+  window.localStorage.setItem(widthKey, String(width));
+  for (const listener of widthListeners) listener();
+};
+
+const subscribeWidth = (listener: () => void) => {
+  widthListeners.add(listener);
+  return () => widthListeners.delete(listener);
+};
+
+export const useSidebarWidth = () => useSyncExternalStore(subscribeWidth, () => width);
+export { clampWidth as clampSidebarWidth };

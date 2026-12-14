@@ -2,7 +2,7 @@
   .window-shell {
     isolation: isolate;
     --shell-rail: var(--spacing-rail);
-    --shell-side: var(--spacing-sidebar);
+    --shell-side: var(--shell-sidebar-width, var(--spacing-sidebar));
     display: grid;
     height: 100dvh;
     overflow: hidden;
@@ -28,7 +28,7 @@
 
   .window-shell > .shell-sidebar {
     grid-area: 2 / 2 / 3 / 3;
-    width: var(--spacing-sidebar);
+    width: var(--shell-sidebar-width, var(--spacing-sidebar));
     overflow: hidden;
     transform: translateX(0);
     opacity: 1;
@@ -58,6 +58,21 @@
 
   :root[data-input="pointer"] .window-shell {
     transition: grid-template-columns var(--duration-sidebar-open) var(--ease-sidebar-open);
+  }
+
+  .window-shell > .shell-resizer {
+    grid-area: 2 / 2 / 4 / 3;
+    justify-self: end;
+    margin-right: -4px;
+    z-index: 2;
+  }
+
+  .window-shell[data-collapsed] > .shell-resizer {
+    display: none;
+  }
+
+  :root[data-input="pointer"] .window-shell[data-resizing] {
+    transition: none;
   }
 
   :root[data-input="pointer"] .window-shell[data-collapsed] {

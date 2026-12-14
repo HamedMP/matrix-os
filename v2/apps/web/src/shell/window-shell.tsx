@@ -3,11 +3,12 @@ import "./shell.css";
 import { currentHost } from "@mos/client/host";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
+import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
 import { Outlet, useMatchRoute, useParams, useRouter } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Layers, PanelLeft, Settings } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { ModeSwitcher } from "../desktop/mode-switcher";
 import { goToPlace } from "../keyboard/navigation";
@@ -18,7 +19,13 @@ import { useKeyboard } from "../keyboard/use-keyboard";
 import { computerIcon } from "../labels";
 import { useWorld } from "../world";
 import { Sidebar } from "./sidebar";
-import { toggleSidebar, useSidebarCollapsed } from "./sidebar-state";
+import {
+  setSidebarWidth,
+  sidebarWidthLimits,
+  toggleSidebar,
+  useSidebarCollapsed,
+  useSidebarWidth,
+} from "./sidebar-state";
 import { StatusBar } from "./status-bar";
 
 const host = currentHost();
@@ -43,6 +50,9 @@ export const WindowShell = () => {
   const world = useWorld();
   const router = useRouter();
   const collapsed = useSidebarCollapsed();
+  const sidebarWidth = useSidebarWidth();
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [resizing, setResizing] = useState(false);
   const { computerId } = useParams({ strict: false });
   const activeComputer = world.computers.find((computer) => computer.id === computerId);
   useKeyboard();
@@ -63,7 +73,13 @@ export const WindowShell = () => {
   }, [onSettings, activeComputerId]);
 
   return (
-    <div className="window-shell text-body text-foreground antialiased" data-collapsed={collapsed ? "" : undefined}>
+    <div
+      ref={shellRef}
+      className="window-shell text-body text-foreground antialiased"
+      data-collapsed={collapsed ? "" : undefined}
+      data-resizing={resizing ? "" : undefined}
+      style={{ "--shell-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+    >
       <header
         className={cn(
           "shell-brand flex items-center gap-2 app-drag",
@@ -96,6 +112,19 @@ export const WindowShell = () => {
           onClick={() => void router.navigate({ to: "/settings" })}
         />
       </nav>
+
+      <div className="shell-resizer flex">
+        <ResizeHandle
+          label="Resize sidebar"
+          value={sidebarWidth}
+          min={sidebarWidthLimits.min}
+          max={sidebarWidthLimits.max}
+          onPreview={(next) => shellRef.current?.style.setProperty("--shell-sidebar-width", `${next}px`)}
+          onCommit={setSidebarWidth}
+          onReset={() => setSidebarWidth(sidebarWidthLimits.initial)}
+          onResizingChange={setResizing}
+        />
+      </div>
 
       <div className="shell-sidebar flex" inert={collapsed}>
         <Sidebar activeComputerId={activeComputer?.id} />
