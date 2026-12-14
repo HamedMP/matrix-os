@@ -261,8 +261,8 @@ describe("Web Studio", () => {
       const dialog = await screen.findByRole("dialog", { name: "Open folder", exact: true });
       expect(screen.getAllByRole("dialog")).toEqual([dialog]);
       expect(dialog).toHaveAttribute("aria-modal", "false");
-      expect(dialog.closest(".st-shell-main")).not.toBeNull();
-      fireEvent.click(screen.getByRole("button", {name:"Close Open folder"}));
+      expect(screen.getByRole("main", { name: "" })).toContainElement(dialog);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(dialog).not.toBeInTheDocument();
     } finally {
       view.unmount();
@@ -1050,10 +1050,10 @@ describe("Web Studio", () => {
     renderInStudio(<WebViewHost />);
     fireEvent.keyDown(window, { key: "?" });
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    expect(within(sheet).getByText("Command palette")).toBeInTheDocument();
-    expect(within(sheet).queryByText("Close tab")).toBeNull();
-    expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
-    expect(within(sheet).queryByText("New terminal")).toBeNull();
+    expect(within(sheet).getByText("Search Studio")).toBeInTheDocument();
+    expect(within(sheet).getByText("New terminal").parentElement?.querySelector("kbd")).toHaveTextContent("⌥⇧T");
+    const shortcuts = [...sheet.querySelectorAll("kbd")].map((key) => key.textContent);
+    for (const reserved of ["⌘W", "⌘T", "⌘⇧T"]) expect(shortcuts).not.toContain(reserved);
   });
 
   // Fault: with every window minimized Studio showed tabs but no tab body.
@@ -1067,7 +1067,11 @@ describe("Web Studio", () => {
   // Fault: chat titles and session names in the sidebar were recorded by session replay.
   it("the sidebar is excluded from session replay", () => {
     renderInStudio(<WebViewHost />);
-    expect(browseSessionTree().closest(".ph-no-capture")).not.toBeNull();
+    const library = screen.getByRole("complementary", { name: "Library" });
+    expect(library).toHaveClass("ph-no-capture");
+    fireEvent.click(within(library).getByRole("button", { name: /^All sessions/ }));
+    const sessions = screen.getByRole("region", { name: "Sessions", exact: true });
+    expect(sessions).toHaveClass("ph-no-capture");
   });
 
   // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox tab, the tab
@@ -1579,19 +1583,11 @@ describe("Web Studio", () => {
     openNewWebTerminal.mockClear();
     renderInStudio(<ComputerBindingContext.Provider value={store}><WebViewHost /></ComputerBindingContext.Provider>);
 
-    const opener = screen.getByTestId("studio-new-menu");
-    fireEvent.keyDown(opener, { key: "ArrowDown" });
-    const portal = await waitFor(() => {
-      const menu = document.getElementById(opener.getAttribute("aria-controls") ?? "");
-      expect(menu).toHaveAttribute("role", "menu");
-      return menu!;
-    });
-    const newTerminal = await within(portal).findByTestId("studio-new-terminal");
-    expect(newTerminal).toHaveAttribute("role", "menuitem");
-    fireEvent.click(newTerminal);
-    const shell = await within(portal).findByTestId("studio-terminal-shell");
-    expect(shell).toHaveAttribute("role", "menuitem");
-    fireEvent.click(shell);
+    fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+    const sessions = screen.getByRole("region", { name: "Sessions", exact: true });
+    fireEvent.click(within(sessions).getByRole("button", { name: "New session" }));
+    const menu = await screen.findByRole("dialog", { name: "New session" });
+    fireEvent.click(within(menu).getByRole("button", { name: /^New terminal/ }));
 
     expect(openNewWebTerminal).toHaveBeenCalledOnce();
     expect(useWindowManager.getState().windows.map((entry) => entry.path)).toContain("__terminal__");
@@ -1600,7 +1596,9 @@ describe("Web Studio", () => {
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.
   it("right-clicking a terminal row opens its menu on the first try", async () => {
     renderInStudio(<WebViewHost />);
-    const row = upperTerminalTab("api");
+    fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+    const sessions = screen.getByRole("region", { name: "Sessions", exact: true });
+    const row = within(sessions).getByRole("button", { name: /^api/ });
     fireEvent.contextMenu(row);
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
@@ -1684,7 +1682,7 @@ describe("Web Studio", () => {
   // Figma section 89 (3435:237907, t1jb): with one computer the status bar names it, not "1 computer".
   it("with one computer the status bar names it", () => {
     renderInStudio(<WebViewHost />);
-    const bar = screen.getByRole("contentinfo", { name: "Status" });
+    const bar = screen.getByRole("contentinfo");
     expect(bar).toHaveTextContent("Main computer");
     expect(bar).not.toHaveTextContent("1 computer");
   });
