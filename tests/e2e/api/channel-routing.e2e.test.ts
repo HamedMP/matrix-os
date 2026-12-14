@@ -35,30 +35,6 @@ describe("E2E: Channel status + Message API", () => {
     expect(body).not.toBeNull();
   });
 
-  it("GET /api/channels/status with configured channels shows status", async () => {
-    const gwWithChannels = await startTestGateway({
-      config: {
-        channels: {
-          telegram: { enabled: false, token: "fake", allowFrom: [] },
-        },
-      },
-    });
-
-    try {
-      const res = await fetch(`${gwWithChannels.url}/api/channels/status`);
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(typeof body).toBe("object");
-      if (body.telegram) {
-        expect(["disabled", "stopped", "error", "connected"]).toContain(
-          body.telegram,
-        );
-      }
-    } finally {
-      await gwWithChannels.close();
-    }
-  });
-
   it("POST /api/message dispatches through the gateway", async () => {
     const res = await gw.request("/api/message", {
       method: "POST",
@@ -66,27 +42,6 @@ describe("E2E: Channel status + Message API", () => {
       body: JSON.stringify({ text: "hello" }),
     });
     expect(res.status).toBe(200);
-  });
-
-  it("rejects SDK dispatch without owner credentials before the mocked generator runs", async () => {
-    let dispatched = false;
-    const noCredentials = await startTestGateway({
-      spawnFn: async function* () {
-        dispatched = true;
-        yield { type: "result", data: { sessionId: "unexpected", cost: 0, tokensIn: 0, tokensOut: 0 } };
-      },
-    });
-    try {
-      const response = await noCredentials.request("/api/message", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "no owner credentials" }),
-      });
-      expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: "Message dispatch failed" });
-      expect(dispatched).toBe(false);
-    } finally {
-      await noCredentials.close();
-    }
   });
 
   it("POST /api/message rejects malformed JSON before dispatch", async () => {
@@ -174,5 +129,52 @@ describe("E2E: Channel status + Message API", () => {
   it("GET /api/ai-profile returns ai-profile or 404", async () => {
     const res = await fetch(`${gw.url}/api/ai-profile`);
     expect([200, 404]).toContain(res.status);
+  });
+});
+
+describe("E2E: Alternate channel configurations", () => {
+  it("GET /api/channels/status with configured channels shows status", async () => {
+    const gwWithChannels = await startTestGateway({
+      config: {
+        channels: {
+          telegram: { enabled: false, token: "fake", allowFrom: [] },
+        },
+      },
+    });
+
+    try {
+      const res = await fetch(`${gwWithChannels.url}/api/channels/status`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(typeof body).toBe("object");
+      if (body.telegram) {
+        expect(["disabled", "stopped", "error", "connected"]).toContain(
+          body.telegram,
+        );
+      }
+    } finally {
+      await gwWithChannels.close();
+    }
+  });
+
+  it("rejects SDK dispatch without owner credentials before the mocked generator runs", async () => {
+    let dispatched = false;
+    const noCredentials = await startTestGateway({
+      spawnFn: async function* () {
+        dispatched = true;
+        yield { type: "result", data: { sessionId: "unexpected", cost: 0, tokensIn: 0, tokensOut: 0 } };
+      },
+    });
+    try {
+      const response = await noCredentials.request("/api/message", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "no owner credentials" }),
+      });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "Message dispatch failed" });
+      expect(dispatched).toBe(false);
+    } finally {
+      await noCredentials.close();
+    }
   });
 });
