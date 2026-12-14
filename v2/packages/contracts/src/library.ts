@@ -21,6 +21,9 @@ export type LibraryIcon = z.infer<typeof LibraryIcon>;
 export const LibraryColor = z.enum(["gray", "orange", "green", "blue", "purple", "pink"]);
 export type LibraryColor = z.infer<typeof LibraryColor>;
 
+export const ComputerIcon = z.enum(["laptop", "desktop", "server", "cloud"]);
+export type ComputerIcon = z.infer<typeof ComputerIcon>;
+
 const Name = z.string().trim().min(1).max(80);
 const Path = z.string().trim().min(1).max(4096);
 
@@ -95,6 +98,13 @@ export const LibraryCommand = z.discriminatedUnion("type", [
   z.object({ type: z.literal("linkProject"), spaceId: SpaceId, projectId: ProjectId }),
   z.object({ type: z.literal("unlinkProject"), spaceId: SpaceId, projectId: ProjectId }),
   z.object({ type: z.literal("undoDelete") }),
+  z.object({
+    type: z.literal("updateComputer"),
+    id: ComputerId,
+    name: Name.optional(),
+    icon: ComputerIcon.optional(),
+    color: LibraryColor.optional(),
+  }),
 ]);
 export type LibraryCommand = z.infer<typeof LibraryCommand>;
 export type LibraryCommandInput = z.input<typeof LibraryCommand>;

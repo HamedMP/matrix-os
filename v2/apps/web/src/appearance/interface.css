@@ -1,0 +1,66 @@
+:root[data-density="compact"] {
+  --spacing-row: 25px;
+  --spacing-tab: 26px;
+}
+
+:root[data-text-size="12"] {
+  --text-title: 17px;
+  --text-title--line-height: 22px;
+  --text-heading: 14px;
+  --text-heading--line-height: 19px;
+  --text-chat: 13px;
+  --text-chat--line-height: 21px;
+  --text-body: 12px;
+  --text-body--line-height: 17px;
+  --text-small: 11px;
+  --text-small--line-height: 15px;
+}
+
+:root[data-text-size="14"] {
+  --text-title: 19px;
+  --text-title--line-height: 25px;
+  --text-heading: 16px;
+  --text-heading--line-height: 21px;
+  --text-chat: 15px;
+  --text-chat--line-height: 23px;
+  --text-body: 14px;
+  --text-body--line-height: 19px;
+  --text-small: 13px;
+  --text-small--line-height: 17px;
+  --text-caption: 12px;
+  --text-caption--line-height: 15px;
+}
+
+:root[data-text-size="15"] {
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-heading: 17px;
+  --text-heading--line-height: 22px;
+  --text-chat: 16px;
+  --text-chat--line-height: 24px;
+  --text-body: 15px;
+  --text-body--line-height: 20px;
+  --text-small: 14px;
+  --text-small--line-height: 18px;
+  --text-caption: 13px;
+  --text-caption--line-height: 16px;
+}
+
+:root[data-status-bar="hidden"] .window-shell {
+  grid-template-rows: var(--spacing-titlebar) minmax(0, 1fr) 0;
+}
+
+:root[data-status-bar="hidden"] .window-shell > .shell-status {
+  visibility: hidden;
+}
+
+:root[data-status-bar="hidden"] .window-shell > .shell-workspace {
+  margin-bottom: 6px;
+}
+
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  transition-property: opacity, color, background-color !important;
+  animation: none !important;
+}

@@ -1,7 +1,7 @@
 import { themePreferences, type ThemePreference } from "@mos/client/host";
 import { useSyncExternalStore } from "react";
 
-import { applyBeforePaint, themeStore } from "./appearance/apply";
+import { applyBeforePaint, interfaceStore, themeStore } from "./appearance/apply";
 
 const storageKey = "mos.theme";
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -30,6 +30,7 @@ const apply = () => {
 export const followTheme = () => {
   apply();
   themeStore.subscribe(applyBeforePaint);
+  interfaceStore.subscribe(applyBeforePaint);
   systemDark.addEventListener("change", apply);
 };
 

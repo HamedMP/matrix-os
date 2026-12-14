@@ -1,3 +1,3 @@
-import { SettingsScreen } from "../screens/settings";
+import { SettingsWindow } from "../settings/settings-screen";
 
-export const SettingsApp = () => <SettingsScreen />;
+export const SettingsApp = () => <SettingsWindow />;

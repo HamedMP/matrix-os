@@ -1,4 +1,9 @@
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const systemReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+const reducedMotion = () => {
+  const setting = document.documentElement.dataset.motion;
+  return setting === "reduce" || (setting !== "full" && systemReducedMotion.matches);
+};
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -11,8 +16,8 @@ const milliseconds = (value: string) => {
 const keyboardDriven = () => document.documentElement.dataset.input === "key";
 
 const frames = (shown: boolean): Keyframe[] => {
-  const hidden = reducedMotion.matches ? { opacity: 0 } : { opacity: 0, scale: "0.975" };
-  const visible = reducedMotion.matches ? { opacity: 1 } : { opacity: 1, scale: "1" };
+  const hidden = reducedMotion() ? { opacity: 0 } : { opacity: 0, scale: "0.975" };
+  const visible = reducedMotion() ? { opacity: 1 } : { opacity: 1, scale: "1" };
   return shown ? [hidden, visible] : [visible, hidden];
 };
 
@@ -39,7 +44,7 @@ export const animateWindowOut = (element: HTMLElement, origin = "50% 50%") => ru
 
 export const animateZoom = async (element: HTMLElement, from: DOMRect) => {
   for (const animation of element.getAnimations()) animation.cancel();
-  if (keyboardDriven() || reducedMotion.matches) return;
+  if (keyboardDriven() || reducedMotion()) return;
   const to = element.getBoundingClientRect();
   if (to.width === 0 || to.height === 0) return;
   const start = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`;

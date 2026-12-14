@@ -10,6 +10,7 @@ export const searchFieldMeta = {
     },
   ],
   limits: { maxLabelChars: 24 },
+  aliases: ["SearchInput", "sidebar search", "filter field"],
   allowedClasses: [],
   allowedStyles: [],
   example: '<SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={openSearch} />',

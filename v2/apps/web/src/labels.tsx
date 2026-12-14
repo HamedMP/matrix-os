@@ -1,6 +1,8 @@
-import type { AiAccount, Computer, Session } from "@mos/contracts";
+import type { AiAccount, Computer, ComputerIcon, Session } from "@mos/contracts";
+import { PlaceIcon } from "@mos/ui/components/place-icon";
 import type { Status } from "@mos/ui/components/status";
-import { Bot, Cloud, Laptop, MessageSquare, Server, Sparkles, SquareTerminal } from "lucide-react";
+import { Bot, Cloud, Laptop, MessageSquare, Monitor, Server, Sparkles, SquareTerminal } from "lucide-react";
+import type { ReactNode } from "react";
 
 export const sessionIcon = (session: Session) => {
   if (session.kind === "chat") return <MessageSquare />;
@@ -17,10 +19,22 @@ export const sessionSubtitle = (session: Session, accounts: readonly AiAccount[]
   return projectName ? `${kind} · ${projectName}` : kind;
 };
 
+const computerGlyphs: Record<ComputerIcon, ReactNode> = {
+  laptop: <Laptop />,
+  desktop: <Monitor />,
+  server: <Server />,
+  cloud: <Cloud />,
+};
+
+export const computerIconKind = (computer: Computer): ComputerIcon => {
+  if (computer.icon) return computer.icon;
+  if (computer.connection === "cloud") return "cloud";
+  return computer.isThisComputer ? "laptop" : "server";
+};
+
 export const computerIcon = (computer: Computer) => {
-  if (computer.connection === "cloud") return <Cloud />;
-  if (computer.isThisComputer) return <Laptop />;
-  return <Server />;
+  const glyph = computerGlyphs[computerIconKind(computer)];
+  return computer.color ? <PlaceIcon icon={glyph} letter={computer.name} color={computer.color} /> : glyph;
 };
 
 const connectionLabels: Record<Computer["connection"], string> = {

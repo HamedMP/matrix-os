@@ -191,3 +191,23 @@ it("keeps working when the browser refuses to save", () => {
   expect(client.dispatch(createProject(site, "site"))).toEqual({ ok: true });
   expect(client.snapshot().projects).toHaveLength(1);
 });
+
+it("renames, re-icons and recolours a computer, and keeps it after a reload", () => {
+  const storage = memory();
+  const client = createSimulatedClient({ storage });
+  expect(client.dispatch({ type: "updateComputer", id: here, name: "Studio Mac", icon: "desktop" })).toEqual({
+    ok: true,
+  });
+  expect(client.dispatch({ type: "updateComputer", id: here, color: "green" })).toEqual({ ok: true });
+  expect(createSimulatedClient({ storage }).snapshot().computers[0]).toMatchObject({
+    id: here,
+    name: "Studio Mac",
+    icon: "desktop",
+    color: "green",
+  });
+  expect(client.dispatch({ type: "updateComputer", id: ComputerId.parse("cmp_gone"), name: "x" })).toEqual({
+    ok: false,
+    error: "not-found",
+  });
+  expect(client.dispatch({ type: "updateComputer", id: here, name: "  " })).toEqual({ ok: false, error: "invalid" });
+});

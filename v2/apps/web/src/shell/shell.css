@@ -101,9 +101,14 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    :root[data-input="pointer"] .window-shell,
-    :root[data-input="pointer"] .window-shell > .shell-sidebar {
+    :root[data-input="pointer"]:not([data-motion="full"]) .window-shell,
+    :root[data-input="pointer"]:not([data-motion="full"]) .window-shell > .shell-sidebar {
       transition: opacity 90ms ease !important;
     }
+  }
+
+  :root[data-input="pointer"][data-motion="reduce"] .window-shell,
+  :root[data-input="pointer"][data-motion="reduce"] .window-shell > .shell-sidebar {
+    transition: opacity 90ms ease !important;
   }
 }

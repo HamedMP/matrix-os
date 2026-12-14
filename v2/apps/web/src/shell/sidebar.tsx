@@ -12,22 +12,20 @@ import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
 import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
-import { setSettingsScope, useSettingsScope } from "../settings-scope";
+import { SettingsSidebar } from "../settings/settings-sidebar";
 
 type SectionId = "computers" | "projects" | "spaces";
 
-export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) =>
-  useMatchRoute()({ to: "/files" }) === false ? (
-    <LibrarySidebar activeComputerId={activeComputerId} />
-  ) : (
-    <FilesSidebar />
-  );
+export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
+  const matchRoute = useMatchRoute();
+  if (matchRoute({ to: "/settings" }) !== false) return <SettingsSidebar />;
+  if (matchRoute({ to: "/files" }) !== false) return <FilesSidebar />;
+  return <LibrarySidebar activeComputerId={activeComputerId} />;
+};
 
 const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
   const world = useWorld();
   const bindings = useBindings();
-  const onSettings = useMatchRoute()({ to: "/settings" }) !== false;
-  const settingsScope = useSettingsScope();
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
   const toggle = (id: SectionId) =>
     setClosed((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
@@ -50,15 +48,8 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
               key={computer.id}
               icon={computerIcon(computer)}
               label={computer.name}
-              {...(onSettings
-                ? {
-                    selected: computer.id === settingsScope,
-                    onClick: () => setSettingsScope(computer.id === settingsScope ? null : computer.id),
-                  }
-                : {
-                    selected: computer.id === activeComputerId,
-                    render: <Link to="/computers/$computerId" params={{ computerId: computer.id }} />,
-                  })}
+              selected={computer.id === activeComputerId}
+              render={<Link to="/computers/$computerId" params={{ computerId: computer.id }} />}
               meta={
                 <>
                   <span className="contents hints-computer:hidden">

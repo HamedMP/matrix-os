@@ -2,6 +2,7 @@ import {
   LibraryCommand,
   type CommandError,
   type CommandResult,
+  type Computer,
   type ComputerId,
   type LibraryCommandInput,
   type Project,
@@ -164,6 +165,17 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
       return setLink(world, command.spaceId, command.projectId, false);
     case "undoDelete":
       return undoDelete(world);
+    case "updateComputer": {
+      const computer = world.computers.find((candidate) => candidate.id === command.id);
+      if (!computer) return fail(world, "not-found");
+      const next: Computer = {
+        ...computer,
+        name: command.name ?? computer.name,
+        icon: command.icon ?? computer.icon,
+        color: command.color ?? computer.color,
+      };
+      return done({ ...world, computers: world.computers.map((entry) => (entry.id === next.id ? next : entry)) });
+    }
   }
 };
 

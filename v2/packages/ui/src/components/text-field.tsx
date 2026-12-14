@@ -12,6 +12,7 @@ type TextFieldProps = {
   readonly autoFocus?: boolean;
   readonly maxLength?: number;
   readonly onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  readonly onBlur?: () => void;
 };
 
 const TextField = ({
@@ -24,6 +25,7 @@ const TextField = ({
   autoFocus,
   maxLength,
   onKeyDown,
+  onBlur,
 }: TextFieldProps) => (
   <Field.Root className="flex min-w-0 flex-col gap-1.5">
     <Field.Label className={hideLabel ? "sr-only" : "text-small font-medium text-foreground"}>{label}</Field.Label>
@@ -36,6 +38,7 @@ const TextField = ({
         autoFocus={autoFocus}
         maxLength={maxLength}
         onKeyDown={onKeyDown}
+        onBlur={onBlur}
         autoComplete="off"
         spellCheck={false}
         className={`h-9 w-full min-w-0 rounded-md border border-input bg-card text-body text-foreground outline-none placeholder:text-faint-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 ${icon === undefined ? "px-3" : "pr-3 pl-9"}`}

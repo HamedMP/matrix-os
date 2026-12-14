@@ -18,9 +18,9 @@
     background: var(--color-status-working-tint);
   }
   @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
+    :root:not([data-motion="full"]) *,
+    :root:not([data-motion="full"]) *::before,
+    :root:not([data-motion="full"]) *::after {
       transition-property: opacity, color, background-color !important;
     }
   }

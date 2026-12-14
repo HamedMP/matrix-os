@@ -1,24 +1,48 @@
 import { useSyncExternalStore } from "react";
+import { z } from "zod";
 
-export type Modifier = "⌘" | "⌥" | "⌃" | "⌘⌃" | "⌘⌥";
-export type BindingGroup = "place" | "computer";
+import {
+  assignModifier,
+  defaultBindings,
+  modifiers,
+  type BindingGroup,
+  type Bindings,
+  type Modifier,
+} from "./modifiers";
 
-const defaults: Record<BindingGroup, Modifier> = { place: "⌘", computer: "⌘⌃" };
+export type { BindingGroup, Modifier } from "./modifiers";
+
+const Stored = z.object({
+  place: z.enum(modifiers).default(defaultBindings.place),
+  computer: z.enum(modifiers).default(defaultBindings.computer),
+});
 
 const storageKey = "mos.keymap";
 const listeners = new Set<() => void>();
 
-const read = (): Record<BindingGroup, Modifier> => {
+const read = (): Bindings => {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "{}");
-    return typeof stored === "object" && stored !== null ? { ...defaults, ...stored } : defaults;
+    const parsed = Stored.safeParse(JSON.parse(window.localStorage.getItem(storageKey) ?? "{}"));
+    if (!parsed.success) return defaultBindings;
+    return parsed.data.place === parsed.data.computer ? defaultBindings : parsed.data;
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return defaults;
+    return defaultBindings;
   }
 };
 
 let bindings = read();
+
+const publish = (next: Bindings) => {
+  bindings = next;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    console.warn("Could not save keyboard shortcuts.");
+  }
+  for (const listener of listeners) listener();
+};
 
 export const modifierOf = (event: KeyboardEvent) =>
   `${event.metaKey ? "⌘" : ""}${event.ctrlKey ? "⌃" : ""}${event.altKey ? "⌥" : ""}${event.shiftKey ? "⇧" : ""}`;
@@ -26,10 +50,14 @@ export const modifierOf = (event: KeyboardEvent) =>
 export const binding = (group: BindingGroup) => bindings[group];
 
 export const setBinding = (group: BindingGroup, modifier: Modifier) => {
-  bindings = { ...bindings, [group]: modifier };
-  window.localStorage.setItem(storageKey, JSON.stringify(bindings));
-  for (const listener of listeners) listener();
+  const result = assignModifier(bindings, group, modifier);
+  publish(result.bindings);
+  return result.swapped;
 };
+
+export const resetBindings = () => publish(defaultBindings);
+
+export const macDesktop = window.matrixDesktop?.platform === "darwin";
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);

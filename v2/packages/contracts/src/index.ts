@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AccountId, ComputerId, ProjectId, SessionId } from "./ids.ts";
+import { ComputerIcon, LibraryColor } from "./library.ts";
 
 export * from "./ids.ts";
 export * from "./library.ts";
@@ -17,6 +18,8 @@ export const Computer = z.object({
   connection: Connection,
   reachability: Reachability,
   isThisComputer: z.boolean(),
+  icon: ComputerIcon.optional(),
+  color: LibraryColor.optional(),
 });
 export type Computer = z.infer<typeof Computer>;
 
