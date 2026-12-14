@@ -44,6 +44,7 @@ export const ShortcutsSheet = () => {
         <section className="flex flex-col">
           <h3 className="mb-1 text-small text-muted-foreground">Window</h3>
           <Row label="Toggle sidebar" keys="⌘B" />
+          <Row label="Studio / Desktop" keys="⌘⇧D" />
           <Row label="Settings" keys="⌘," />
           <Row label="Shortcuts" keys="?" />
         </section>

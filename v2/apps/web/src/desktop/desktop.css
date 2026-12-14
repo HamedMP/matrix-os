@@ -1,0 +1,38 @@
+@layer components {
+  .desktop-shell {
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--color-chrome);
+  }
+
+  .desktop-surface {
+    position: relative;
+    isolation: isolate;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background:
+      radial-gradient(
+        ellipse 62% 70% at 76% 84%,
+        color-mix(in oklab, var(--color-brand) 22%, transparent),
+        transparent 72%
+      ),
+      radial-gradient(
+        ellipse 42% 48% at 12% 14%,
+        color-mix(in oklab, var(--color-status-working) 8%, transparent),
+        transparent 72%
+      ),
+      var(--color-chrome);
+  }
+
+  .desktop-dock {
+    position: absolute;
+    bottom: calc(var(--spacing) * 2.5);
+    left: 50%;
+    z-index: 30;
+    translate: -50% 0;
+  }
+}

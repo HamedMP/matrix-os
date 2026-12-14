@@ -11,6 +11,8 @@ export const desktopCommands = [
   "appearance-system",
   "appearance-light",
   "appearance-dark",
+  "mode-studio",
+  "mode-desktop",
 ] as const;
 
 export type DesktopCommand = (typeof desktopCommands)[number];

@@ -1,13 +1,17 @@
 import { ComputerId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
+import { DesktopShell } from "./desktop/desktop-shell";
 import { currentPlaces, hasHistory } from "./keyboard/places";
+import { useMode } from "./mode";
 import { ComputerOverview } from "./screens/computer-overview";
 import { NothingOpen } from "./screens/nothing-open";
 import { SettingsScreen } from "./screens/settings";
 import { WindowShell } from "./shell/window-shell";
 
-const rootRoute = createRootRoute({ component: WindowShell });
+const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />);
+
+const rootRoute = createRootRoute({ component: Root });
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,

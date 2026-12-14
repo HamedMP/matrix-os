@@ -1,0 +1,104 @@
+import { WindowFrame } from "@mos/ui/components/window-frame";
+import { useLayoutEffect, useRef, type PointerEvent } from "react";
+
+import type { MatrixApp } from "../apps/registry";
+import { animateWindowIn, animateWindowOut } from "./motion";
+import {
+  clampPosition,
+  closeWindow,
+  consumeFresh,
+  focusWindow,
+  minimizeWindow,
+  moveWindow,
+  type Area,
+  type WindowRecord,
+} from "./windows";
+
+type Drag = { pointerId: number; offsetX: number; offsetY: number; x: number; y: number; moved: boolean };
+
+type DesktopWindowProps = {
+  readonly record: WindowRecord;
+  readonly app: MatrixApp;
+  readonly focused: boolean;
+  readonly layer: number;
+  readonly area: Area;
+};
+
+export const DesktopWindow = ({ record, app, focused, layer, area }: DesktopWindowProps) => {
+  const frame = useRef<HTMLElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const leaving = useRef(false);
+  const position = clampPosition(record, record.x, record.y, area);
+
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (record.minimized || !element || !consumeFresh(record.id)) return;
+    leaving.current = false;
+    element.focus({ preventScroll: true });
+    void animateWindowIn(element);
+  }, [record.id, record.minimized]);
+
+  const leave = async (origin: string, finish: () => void) => {
+    const element = frame.current;
+    if (!element || leaving.current) return;
+    leaving.current = true;
+    await animateWindowOut(element, origin);
+    finish();
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - position.x,
+      offsetY: event.clientY - position.y,
+      x: position.x,
+      y: position.y,
+      moved: false,
+    };
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    const element = frame.current;
+    if (!current || !element || current.pointerId !== event.pointerId) return;
+    const next = clampPosition(record, event.clientX - current.offsetX, event.clientY - current.offsetY, area);
+    drag.current = { ...current, ...next, moved: true };
+    element.style.translate = `${next.x}px ${next.y}px`;
+  };
+
+  const endDrag = (event: PointerEvent<HTMLElement>) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (current.moved) moveWindow(record.id, current.x, current.y);
+  };
+
+  const Content = app.component;
+
+  return (
+    <div className="contents" hidden={record.minimized}>
+      <WindowFrame
+        ref={frame}
+        title={app.name}
+        icon={app.icon}
+        focused={focused}
+        x={position.x}
+        y={position.y}
+        width={record.width}
+        height={record.height}
+        layer={layer}
+        onFocus={() => focusWindow(record.id)}
+        onClose={() => void leave("50% 50%", () => closeWindow(record.id))}
+        onMinimize={() => void leave("50% 100%", () => minimizeWindow(record.id))}
+        header={{ onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag }}
+      >
+        <Content windowId={record.id} />
+      </WindowFrame>
+    </div>
+  );
+};

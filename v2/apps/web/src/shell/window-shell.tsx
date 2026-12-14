@@ -9,6 +9,7 @@ import { Outlet, useMatchRoute, useParams, useRouter } from "@tanstack/react-rou
 import { ChevronLeft, ChevronRight, Layers, PanelLeft, Settings } from "lucide-react";
 import { useEffect } from "react";
 
+import { ModeSwitcher } from "../desktop/mode-switcher";
 import { goToPlace } from "../keyboard/navigation";
 import { closePlace, openPlace, placeKey, usePlaces, type Place } from "../keyboard/places";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
@@ -27,7 +28,7 @@ const ExpandedBrand = () => {
   const router = useRouter();
   return (
     <>
-      <span className="font-semibold">Matrix</span>
+      <ModeSwitcher trigger="brand" />
       <span className="flex-1" />
       <span className="flex items-center gap-1 app-no-drag">
         <IconButton size="sm" label="Back" icon={<ChevronLeft />} onClick={() => router.history.back()} />
@@ -66,7 +67,7 @@ export const WindowShell = () => {
       <header
         className={cn(
           "shell-brand flex items-center gap-2 app-drag",
-          collapsed ? "justify-center" : nativeMacFrame ? "pr-2 pl-21" : "pr-2 pl-3.5",
+          collapsed ? "justify-center" : nativeMacFrame ? "pr-2 pl-19" : "pr-2 pl-2",
         )}
       >
         {collapsed ? (

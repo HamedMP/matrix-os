@@ -149,6 +149,18 @@ const appearance = (label: string, command: DesktopCommand, source: "system" | "
   click: () => sendCommand(command),
 });
 
+let menuMode: DesktopCommand = "mode-studio";
+
+const viewMode = (label: string, command: "mode-studio" | "mode-desktop") => ({
+  label,
+  type: "radio" as const,
+  checked: menuMode === command,
+  click: () => {
+    menuMode = command;
+    sendCommand(command);
+  },
+});
+
 const installMenu = () =>
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -175,6 +187,10 @@ const installMenu = () =>
         label: "View",
         submenu: [
           { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => sendCommand("toggle-sidebar") },
+          { type: "separator" },
+          viewMode("Studio", "mode-studio"),
+          viewMode("Desktop", "mode-desktop"),
+          { type: "separator" },
           {
             label: "Appearance",
             submenu: [
