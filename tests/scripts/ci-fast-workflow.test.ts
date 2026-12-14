@@ -4,11 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 type Step = { name?: string; run?: string; uses?: string; if?: string; env?: Record<string, unknown>; with?: Record<string, unknown> };
-type Job = { 'timeout-minutes'?: number; needs?: string | string[]; 'runs-on': string; outputs?: Record<string, string>; strategy?: { matrix?: Record<string, unknown> }; steps: Step[] };
+type Job = { 'timeout-minutes'?: number; needs?: string | string[]; 'runs-on': string; outputs?: Record<string, string>; strategy?: { matrix?: Record<string, unknown> }; steps: Step[]; uses?: string };
 const source = readFileSync(join(process.cwd(), '.github/workflows/ci.yml'), 'utf8');
 const workflow = parse(source) as { concurrency: Record<string, unknown>; jobs: Record<string, Job> };
 const scripts = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).scripts;
 const runs = (job: Job) => job.steps.map(step => step.run ?? '').join('\n');
+// A job that calls a local reusable workflow (Mobile Tests) runs that workflow's steps, so policies check those.
+const stepsOf = (job: Job): Step[] => job.uses
+  ? Object.values((parse(readFileSync(join(process.cwd(), job.uses), 'utf8')) as { jobs: Record<string, Job> }).jobs).flatMap(stepsOf)
+  : job.steps;
 
 describe('fast CI preserves validation while removing serialized work', () => {
   it('routes the required archive journey to built Electron instead of the general web lane', () => {
@@ -28,7 +32,7 @@ describe('fast CI preserves validation while removing serialized work', () => {
     // image. The pool selector and its actual emitted fallback are exercised
     // by select-runner.test.ts; this checks every browser-install job is wired.
     const browserJobs = Object.values(workflow.jobs).filter(job =>
-      job.steps.some(step => step.run?.includes('playwright install')),
+      stepsOf(job).some(step => step.run?.includes('playwright install')),
     );
     expect(browserJobs).toContain(workflow.jobs.e2e);
     for (const job of browserJobs) expect(['ubuntu-22.04', 'ubuntu-24.04', '${{ needs.changes.outputs.browser_runner }}']).toContain(job['runs-on']);
@@ -36,7 +40,7 @@ describe('fast CI preserves validation while removing serialized work', () => {
 
   it('bootstraps every Bun lane with the exact qualified version without API tag discovery', () => {
     const setups = Object.values(workflow.jobs).flatMap(job =>
-      job.steps.filter(step => step.uses?.startsWith('oven-sh/setup-bun@')),
+      stepsOf(job).filter(step => step.uses?.startsWith('oven-sh/setup-bun@')),
     );
     expect(setups.length).toBeGreaterThan(0);
     for (const step of setups) {
@@ -169,7 +173,7 @@ describe('fast CI preserves validation while removing serialized work', () => {
   });
 
   it('saves caches only after a cache miss, from the run that produced them', () => {
-    const steps = Object.values(workflow.jobs).flatMap(job => job.steps);
+    const steps = Object.values(workflow.jobs).flatMap(stepsOf);
     expect(steps.some(s => s.uses?.startsWith('actions/cache@'))).toBe(false);
     const saves = steps.filter(s => s.uses?.startsWith('actions/cache/save@'));
     expect(saves).toHaveLength(2);
@@ -178,7 +182,7 @@ describe('fast CI preserves validation while removing serialized work', () => {
     expect(nodeCaches.length).toBeGreaterThan(0);
     for (const step of nodeCaches) expect(step.with?.cache).toBe('pnpm');
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      if (!job.steps.some(s => s.uses?.startsWith('actions/cache/save@') || s.with?.cache !== undefined)) continue;
+      if (!stepsOf(job).some(s => s.uses?.startsWith('actions/cache/save@') || s.with?.cache !== undefined)) continue;
       expect([job.needs].flat(), id).toContain('changes');
     }
   });
