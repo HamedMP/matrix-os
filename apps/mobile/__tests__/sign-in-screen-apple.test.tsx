@@ -182,7 +182,7 @@ describe("SignInScreen Sign in with Apple", () => {
       token: "apple.identity.token",
     });
     expect(mockSignUpCreate).not.toHaveBeenCalled();
-    expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+    expect(mockReplace).toHaveBeenCalledWith("/");
   });
 
   it("creates an account for a first-time Apple user without asking for anything else", async () => {
@@ -207,7 +207,7 @@ describe("SignInScreen Sign in with Apple", () => {
       firstName: "Thomas",
       lastName: "Anderson",
     });
-    expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+    expect(mockReplace).toHaveBeenCalledWith("/");
   });
 
   it("hands Apple's authorization code to the platform once the session is active", async () => {
@@ -235,7 +235,7 @@ describe("SignInScreen Sign in with Apple", () => {
     fireEvent.press(appleButton());
 
     await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+      expect(mockReplace).toHaveBeenCalledWith("/");
     });
     await waitFor(() => {
       expect(warn).toHaveBeenCalledWith(
@@ -253,7 +253,7 @@ describe("SignInScreen Sign in with Apple", () => {
     fireEvent.press(appleButton());
 
     await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+      expect(mockReplace).toHaveBeenCalledWith("/");
     });
     expect(mockRegisterAppleAuthorizationCode).not.toHaveBeenCalled();
   });
@@ -466,7 +466,7 @@ describe("SignInScreen first-time Google and GitHub accounts", () => {
       redirectUrl: "matrixos://sso-callback",
     });
     expect(mockSignUpUpdate).toHaveBeenCalledWith({ username: "thomas", legalAccepted: true });
-    expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+    expect(mockReplace).toHaveBeenCalledWith("/");
   });
 
   it("still signs a returning account in with the session the provider flow created", async () => {

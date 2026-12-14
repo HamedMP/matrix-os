@@ -48,7 +48,7 @@ export type SignInMethods = {
   emailCode: EmailCodeFactor | null;
 };
 
-const TOO_MANY_ATTEMPTS = "Too many attempts. Wait a few minutes, then try again.";
+export const TOO_MANY_ATTEMPTS = "Too many attempts. Wait a few minutes, then try again.";
 const INCOMPLETE_SIGN_IN = "Sign-in could not be completed on this device. Continue in the browser instead.";
 
 /** A message that is safe to render to the user. */
@@ -328,6 +328,6 @@ export async function submitEmailCode(
   return result.createdSessionId;
 }
 
-function stripCodeSpacing(code: string): string {
+export function stripCodeSpacing(code: string): string {
   return code.replace(/\s/g, "");
 }

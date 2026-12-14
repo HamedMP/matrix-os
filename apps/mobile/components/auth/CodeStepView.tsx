@@ -21,6 +21,8 @@ export interface CodeStepViewProps {
   onResend: () => void;
   onUseDifferentEmail: () => void;
   onBack: () => void;
+  /** "Check your email" unless told otherwise. */
+  title?: string;
   /** The primary action's label: "Verify and sign in" unless told otherwise. */
   verifyLabel?: string;
   testID?: string;
@@ -101,6 +103,7 @@ export function CodeStepView({
   onResend,
   onUseDifferentEmail,
   onBack,
+  title = "Check your email",
   verifyLabel = "Verify and sign in",
   testID = "sign-in-code",
 }: CodeStepViewProps) {
@@ -110,7 +113,7 @@ export function CodeStepView({
   return (
     <AuthFormScreen
       testID={testID}
-      title="Check your email"
+      title={title}
       subtitle={`We sent a ${CODE_LENGTH}-digit code to ${sentTo}.`}
       onBack={onBack}
     >

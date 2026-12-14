@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackHandler } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth, useSSO } from "@clerk/clerk-expo";
@@ -9,6 +9,7 @@ import { describeSignInFailure } from "@/lib/clerk-sign-in";
 import { AccountSetupError, completePendingSignUp, isSignUpsPausedError } from "@/lib/clerk-sign-up";
 import { useAppleSignIn } from "@/lib/use-apple-sign-in";
 import { SignInStepError, useEmailSignIn } from "@/lib/use-email-sign-in";
+import { useEmailSignUp, type SignUpBlocked } from "@/lib/use-email-sign-up";
 import {
   HOSTED_GATEWAY_URL,
   getSelectedGatewayConnection,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/storage";
 
 import { CodeStepView } from "./CodeStepView";
+import { CreateAccountView, EmailVerifiedView } from "./CreateAccountView";
 import { EmailStepView, PasswordStepView } from "./EmailSteps";
 import { FinishOnWebView, SignUpsPausedView } from "./SignUpBlockedViews";
 import { WelcomeView, type WelcomeProvider } from "./WelcomeView";
@@ -25,11 +27,15 @@ WebBrowser.maybeCompleteAuthSession();
 
 type OAuthStrategy = "oauth_google" | "oauth_github";
 
-/** Which screen of the sign-in flow is showing. The email steps live in `useEmailSignIn`. */
+/**
+ * Which screen of the flow is showing. The email steps live in
+ * `useEmailSignIn`, the create-account steps in `useEmailSignUp`.
+ */
 type SignInView =
   | { name: "welcome" }
   | { name: "email" }
-  | { name: "finish-on-web"; provider: string }
+  | { name: "create-account"; from: "welcome" | "email" }
+  | { name: "finish-on-web"; provider?: string }
   | { name: "sign-ups-paused" };
 
 const PROVIDER_NAMES: Record<WelcomeProvider, string> = { apple: "Apple", google: "Google", github: "GitHub" };
@@ -64,17 +70,20 @@ export function SignInScreen() {
     };
   }, []);
 
+  // A new session goes through the index route, not straight into the app:
+  // its setup check opens the app for an account with a ready computer and
+  // shows the setup screen to one without, such as an account made just now.
   useEffect(() => {
     if (isSignedIn && !redirectedRef.current) {
       redirectedRef.current = true;
-      router.replace("/(drawer)" as never);
+      router.replace("/" as never);
     }
   }, [isSignedIn, router]);
 
-  const goToApps = useCallback(() => {
+  const afterSignIn = useCallback(() => {
     setWelcomeError(null);
     redirectedRef.current = true;
-    router.replace("/(drawer)" as never);
+    router.replace("/" as never);
   }, [router]);
 
   // Persist the chosen computer before Clerk is involved, so a bad URL reports
@@ -125,7 +134,7 @@ export function SignInScreen() {
             : null);
         if (sessionId && setActive) {
           await setActive({ session: sessionId });
-          goToApps();
+          afterSignIn();
         }
       } catch (err: unknown) {
         console.warn(`[mobile] ${provider} sign-in failed:`, err);
@@ -134,37 +143,82 @@ export function SignInScreen() {
         setOAuthProvider(null);
       }
     },
-    [gatewayUrl, goToApps, showProviderFailure, startSSOFlow],
+    [afterSignIn, gatewayUrl, showProviderFailure, startSSOFlow],
   );
 
   const appleSignIn = useAppleSignIn({
     prepareGateway,
     onError: (message, error) => showProviderFailure("apple", message, error),
-    onSuccess: goToApps,
+    onSuccess: afterSignIn,
   });
 
-  const emailSignIn = useEmailSignIn({ prepareGateway, onSuccess: goToApps });
-  const { back: emailBack, changeEmail } = emailSignIn;
+  const emailSignIn = useEmailSignIn({ prepareGateway, onSuccess: afterSignIn });
+  const { back: emailBack, changeEmail, setEmail: setSignInEmail } = emailSignIn;
+
+  const showSignUpBlocked = useCallback((reason: SignUpBlocked) => {
+    setView(reason === "sign_ups_paused" ? { name: "sign-ups-paused" } : { name: "finish-on-web" });
+  }, []);
+
+  const emailSignUp = useEmailSignUp({ prepareGateway, onSuccess: afterSignIn, onBlocked: showSignUpBlocked });
+  const { start: startSignUp, step: signUpStep, editForm } = emailSignUp;
 
   const backToWelcome = useCallback(() => {
     changeEmail();
     setView({ name: "welcome" });
   }, [changeEmail]);
 
+  const openCreateAccount = useCallback(
+    (from: "welcome" | "email", email: string) => {
+      setWelcomeError(null);
+      startSignUp(email);
+      setView({ name: "create-account", from });
+    },
+    [startSignUp],
+  );
+
+  /** Signs in with the email typed on the create-account form. */
+  const signInInstead = useCallback(
+    (email: string) => {
+      changeEmail();
+      setSignInEmail(email);
+      setView({ name: "email" });
+    },
+    [changeEmail, setSignInEmail],
+  );
+
+  const leaveCreateAccount = useCallback(
+    (from: "welcome" | "email") => {
+      if (from === "email") setView({ name: "email" });
+      else backToWelcome();
+    },
+    [backToWelcome],
+  );
+
   // Android's back button steps back through the flow, then leaves the
   // welcome screen to the system.
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (view.name === "welcome") return false;
-      if (view.name === "email" && emailBack()) return true;
-      backToWelcome();
+  const onHardwareBack = useEffectEvent((): boolean => {
+    if (view.name === "welcome") return false;
+    if (view.name === "email" && emailBack()) return true;
+    if (view.name === "create-account") {
+      if (signUpStep === "code") editForm();
+      else leaveCreateAccount(view.from);
       return true;
-    });
+    }
+    backToWelcome();
+    return true;
+  });
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => onHardwareBack());
     return () => subscription.remove();
-  }, [backToWelcome, emailBack, view.name]);
+  }, []);
 
   if (isSignedIn) {
     return null;
+  }
+
+  if (view.name === "create-account") {
+    return <CreateAccountFlow signUp={emailSignUp} onSignIn={signInInstead} onLeave={() => leaveCreateAccount(view.from)} />;
   }
 
   if (view.name === "finish-on-web") {
@@ -188,6 +242,7 @@ export function SignInScreen() {
           setView({ name: "email" });
         }}
         onSelfHosted={() => router.push("/sign-in-computer" as never)}
+        onCreateAccount={() => openCreateAccount("welcome", "")}
       />
     );
   }
@@ -237,6 +292,57 @@ export function SignInScreen() {
       busy={emailSignIn.busy !== null}
       onContinue={() => void emailSignIn.submitEmail()}
       onBack={backToWelcome}
+      onCreateAccount={() => openCreateAccount("email", emailSignIn.email)}
+    />
+  );
+}
+
+type CreateAccountFlowProps = {
+  signUp: ReturnType<typeof useEmailSignUp>;
+  onSignIn: (email: string) => void;
+  onLeave: () => void;
+};
+
+/** 2.1 to 2.4: the create-account form, its emailed code, and a verified account that did not sign in. */
+function CreateAccountFlow({ signUp, onSignIn, onLeave }: CreateAccountFlowProps) {
+  if (signUp.step === "verified") {
+    return <EmailVerifiedView retrying={signUp.busy === "activating"} onRetry={() => void signUp.retrySignIn()} />;
+  }
+
+  if (signUp.step === "code") {
+    return (
+      <CodeStepView
+        testID="create-account-code"
+        title="Verify your email"
+        verifyLabel="Verify and create account"
+        sentTo={signUp.email.trim().toLowerCase()}
+        code={signUp.code}
+        onCodeChange={signUp.setCode}
+        error={signUp.codeError}
+        verifying={signUp.busy === "verifying"}
+        sending={signUp.busy === "sending"}
+        resendIn={signUp.resendIn}
+        onVerify={(code) => void signUp.verifyCode(code)}
+        onResend={() => void signUp.resendCode()}
+        onUseDifferentEmail={signUp.editForm}
+        onBack={signUp.editForm}
+      />
+    );
+  }
+
+  return (
+    <CreateAccountView
+      email={signUp.email}
+      onEmailChange={signUp.setEmail}
+      emailError={signUp.emailError}
+      username={signUp.username}
+      onUsernameChange={signUp.setUsername}
+      usernameError={signUp.usernameError}
+      formError={signUp.formError}
+      creating={signUp.busy === "creating"}
+      onCreate={() => void signUp.createAccount()}
+      onSignIn={() => onSignIn(signUp.email.trim())}
+      onBack={onLeave}
     />
   );
 }

@@ -152,7 +152,7 @@ describe("SignInScreen", () => {
 
       fireEvent.press(screen.getByLabelText("Continue with Google"));
 
-      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(drawer)"));
+      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/"));
       expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_google" });
     });
 
@@ -243,7 +243,7 @@ describe("SignInScreen", () => {
       fireEvent.changeText(screen.getByLabelText("Password"), "hunter2");
       fireEvent.press(screen.getByLabelText("Sign in"));
 
-      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(drawer)"));
+      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/"));
       expect(mockAttemptFirstFactor).toHaveBeenCalledWith({ strategy: "password", password: "hunter2" });
       expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_pw" });
     });
@@ -297,7 +297,7 @@ describe("SignInScreen", () => {
 
       fireEvent.changeText(screen.getByLabelText("Verification code"), "482615");
 
-      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(drawer)"));
+      await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/"));
       expect(mockAttemptFirstFactor).toHaveBeenCalledWith({ strategy: "email_code", code: "482615" });
       expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_code" });
     });
