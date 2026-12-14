@@ -21,7 +21,7 @@ export interface MobileActionTokensTable {
   approval_id: string;
   approval_revision: number;
   action_digest: string;
-  session_generation: number;
+  session_generation: string;
   allowed: string[];
   expires_at: Date;
   claimed_decision: string | null;
@@ -99,6 +99,16 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
       // A token used before this column existed reads as already decided (winner unknown).
       await sql`UPDATE mobile_action_tokens SET outcome = 'already_decided' WHERE consumed_at IS NOT NULL AND outcome IS NULL`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_outcome_with_use CHECK ((consumed_at IS NULL) = (outcome IS NULL))`.execute(trx);
+    },
+  },
+  {
+    // WS-4 session generations are opaque strings (spec 2782), not counters.
+    version: 3,
+    name: "session_generation_text",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens DROP CONSTRAINT IF EXISTS mobile_action_tokens_session_generation_check`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ALTER COLUMN session_generation TYPE TEXT USING session_generation::text`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_session_generation_text CHECK (char_length(session_generation) BETWEEN 1 AND 64)`.execute(trx);
     },
   },
 ];

@@ -13,8 +13,10 @@ import {
 } from "@/lib/studio/model";
 
 import { studioQueryKeys } from "@/lib/studio/cache-keys";
+import { summaryFailingSince } from "@matrix-os/contracts/mobile";
 
 export { studioQueryKeys };
+export { summaryFailingSince };
 
 const SUMMARY_REFRESH_MS = 5_000;
 const COMPUTERS_REFRESH_MS = 30_000;
@@ -31,20 +33,6 @@ export interface StudioComputersState {
 }
 
 /** Every computer with its summary; each computer loads and fails on its own (MB-S1, MB-S2). */
-/**
- * When a computer's summary started failing: one interval after its last
- * success, or, if it never answered, at its first failed refresh (each failed
- * cycle is one interval). Inventory refreshes never restart it.
- */
-export function summaryFailingSince(
-  query: { isError: boolean; dataUpdatedAt: number; errorUpdatedAt: number; errorUpdateCount: number },
-  intervalMs: number,
-): number | null {
-  if (!query.isError) return null;
-  if (query.dataUpdatedAt > 0) return query.dataUpdatedAt + intervalMs;
-  return query.errorUpdatedAt - Math.max(0, query.errorUpdateCount - 1) * intervalMs;
-}
-
 export function useStudioComputers(): StudioComputersState {
   const client = useMobileClient();
   const { userId } = useAuth();

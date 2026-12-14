@@ -31,15 +31,15 @@ function fakePort() {
         throw new Error("crash before apply");
       }
       if (decided) {
-        if (decided.clientRequestId === input.clientRequestId) return { outcome: "applied", replayed: true };
-        return { outcome: "stale", decision: decided.decision };
+        if (decided.clientRequestId === input.clientRequestId) return { outcome: decided.decision, revision: 2, decidedAt: "t", replayed: true };
+        throw Object.assign(new Error("stale_approval"), { code: "stale_approval", detail: { approval: { decision: decided.decision, state: "applied" } } });
       }
       decided = { decision: input.decision, clientRequestId: input.clientRequestId };
       applies.push(input.decision);
-      return { outcome: "applied", replayed: false };
+      return { outcome: input.decision, revision: 2, decidedAt: "t", replayed: false };
     },
   };
-  return { port, applies, failOnce: () => { failNext = true; }, decideInApp: (decision: ApprovalDecideInput["decision"]) => port.decide({ approvalId: "apr_1", revision: 3, decision, actionDigest: "d".repeat(64), sessionGeneration: 2, clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } }) };
+  return { port, applies, failOnce: () => { failNext = true; }, decideInApp: (decision: ApprovalDecideInput["decision"]) => port.decide({ approvalId: "apr_1", revision: 3, decision, actionDigest: "d".repeat(64), sessionGeneration: "2", clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } }) };
 }
 
 describe("POST /api/mobile/actions (spec 2794 §6)", () => {
@@ -90,7 +90,7 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     const decoration = await services.decoratePush({
       ownerId: "owner_a",
       pushToken: PUSH_TOKEN,
-      approval: { binding: { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: 2 }, diffLines, humanDecidable: true, expiresAt: clock + 120_000 },
+      approval: { binding: { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: "2" }, diffLines, humanDecidable: true, expiresAt: clock + 120_000 },
     });
     return decoration;
   }

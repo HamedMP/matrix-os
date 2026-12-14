@@ -18,7 +18,7 @@ import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
 import { Desktop } from "@/components/Desktop";
-import { MobileShell } from "@/components/mobile/MobileShell";
+import { MobileShellSwitch } from "@/components/mobile/studio/MobileShellSwitch";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
 import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
@@ -231,7 +231,7 @@ function ShellHomeBody({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
             {isMobile ? (
-              <MobileShell
+              <MobileShellSwitch
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
