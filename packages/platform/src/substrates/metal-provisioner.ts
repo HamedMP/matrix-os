@@ -11,6 +11,7 @@ import { DEFAULT_DEVELOPER_TOOLS, type DeveloperToolId } from '../developer-tool
 import {
   getActiveUserMachineByClerkId,
   getHostBundleRelease,
+  type HostBundleReleaseRecord,
   getUserMachine,
   lockUserMachineProvisioning,
   retireUserMachine,
@@ -78,9 +79,7 @@ export interface MetalProvisionerDeps {
   hosts: Pick<MetalHostsRepository, 'listActive'>;
   clientFor: (host: MetalHost) => HostdClient;
   /**
-   * Validated METAL_GOLDEN_VERSION from the metal substrate config: the host
-   * bundle version the golden disk was built from (build-golden-disk.sh names
-   * the LV golden-<bundle-version>), so it is also the bundle every VM runs.
+   * Bootstrap METAL_GOLDEN_VERSION for hosts without qualifying release evidence.
    */
   goldenVersion: string;
   config: CustomerVpsConfig;
@@ -189,7 +188,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   }
 
   /** `hosts`: every eligible host, best first (`host` is hosts[0]). */
-  type Placement = { host: MetalHost; hosts: MetalHost[] } | { error: 'busy' | 'unavailable' };
+  type Placement = { host: MetalHost; hosts: MetalHost[]; release: HostBundleReleaseRecord } | { error: 'busy' | 'unavailable' };
 
   const poolMaxDataPercent = deps.poolMaxDataPercent ?? METAL_POOL_MAX_DATA_PERCENT;
   const poolMaxMetadataPercent = deps.poolMaxMetadataPercent ?? METAL_POOL_MAX_METADATA_PERCENT;
@@ -204,6 +203,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     bootMiB: number,
     excluded: ReadonlySet<string> = new Set(),
     requiredHeadroomMiB = bootMiB,
+    pinnedRelease?: HostBundleReleaseRecord,
   ): Promise<Placement> {
     let hosts: MetalHost[];
     try {
@@ -231,6 +231,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         // Memory the host may still commit before it reaches its admission ceiling.
         headroomMiB: capacity.memoryAvailableMiB - (host.memoryCapacityMib - host.admissionCeilingMib),
         thinPool: capacity.thinPool,
+        golden: capacity.golden,
       }))
       .filter((c) => {
         if (c.headroomMiB < requiredHeadroomMiB || c.poolFreeBytes <= METAL_POOL_FREE_MIN_BYTES) return false;
@@ -247,7 +248,30 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       .sort((a, b) => b.headroomMiB - a.headroomMiB
         || (a.thinPool?.dataPercent ?? 100) - (b.thinPool?.dataPercent ?? 100)
         || a.runningVms - b.runningVms || a.host.name.localeCompare(b.host.name));
-    return candidates[0] ? { host: candidates[0].host, hosts: candidates.map((c) => c.host) } : { error: 'busy' };
+    if (!candidates.length) return { error: 'busy' };
+
+    // An alternate host must be able to clone the release already pinned to
+    // this machine. A legacy host only advertises the configured bootstrap.
+    const options = await mapBounded(candidates, CAPACITY_CONCURRENCY, async ({ host, golden }) => {
+      const version = golden?.version ?? deps.goldenVersion;
+      if (pinnedRelease && pinnedRelease.version !== version) return null;
+      const release = pinnedRelease ?? await getHostBundleRelease(db, version);
+      if (!release || !/^[a-f0-9]{64}$/.test(release.sha256) || release.sha256 === '0'.repeat(64)
+        || (golden && (release.sha256 !== golden.sha256 || release.sourcePr !== null))) {
+        log('golden_bundle_unpinned', { hostId: host.id, goldenVersion: version });
+        return null;
+      }
+      return { host, release, qualified: golden !== undefined };
+    });
+    const ready = options.filter((option) => option !== null)
+      .sort((a, b) => Number(b.qualified) - Number(a.qualified)
+        || Date.parse(b.release.buildTime) - Date.parse(a.release.buildTime));
+    const selected = ready[0];
+    if (!selected) return { error: pinnedRelease ? 'busy' : 'unavailable' };
+    return {
+      host: selected.host, release: selected.release,
+      hosts: ready.filter(({ release }) => release.version === selected.release.version).map(({ host }) => host),
+    };
   }
 
   async function renderUserData(input: {
@@ -258,18 +282,11 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     registration: RegistrationToken;
     developerTools: readonly DeveloperToolId[];
     provisioningClass: 'customer' | 'preview';
+    release: HostBundleReleaseRecord;
   }): Promise<{ userData: string; imageVersion: string; bundleSha256: string } | null> {
     try {
-      // A VM is a clone of the golden disk, so it runs the golden's bundle: pin
-      // that registered release instead of the update channel, which may point
-      // elsewhere or nowhere (a preview's empty dev channel).
-      const release = await getHostBundleRelease(db, deps.goldenVersion);
-      // Registration verifies the guest against this pin; a metal runtime never boots unpinned.
-      const bundleSha256 = release?.sha256;
-      if (!release || !bundleSha256 || !/^[a-f0-9]{64}$/.test(bundleSha256) || bundleSha256 === '0'.repeat(64)) {
-        log('golden_bundle_unpinned', { machineId: input.machineId, goldenVersion: deps.goldenVersion });
-        return null;
-      }
+      const { release } = input;
+      const bundleSha256 = release.sha256;
       const bundleRef = {
         imageVersion: release.version,
         hostBundleUrl: hostBundleUrlForImageVersion(config, release.version),
@@ -737,7 +754,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     const machineId = machineIdFactory();
     const registration = tokenFactory(at, config.registrationTokenTtlMs);
     const rendered = await renderUserData({
-      machineId, clerkUserId, handle, runtimeSlot, registration, developerTools, provisioningClass: profile.provisioningClass,
+      machineId, clerkUserId, handle, runtimeSlot, registration, developerTools,
+      provisioningClass: profile.provisioningClass, release: placement.release,
     });
     if (!rendered) return { error: 'unavailable' };
 
@@ -775,7 +793,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       maxMiB: shape.maxMiB,
       diskGiB: shape.diskGiB,
       userData: rendered.userData,
-      goldenVersion: deps.goldenVersion,
+      goldenVersion: rendered.imageVersion,
     };
     // A capacity refusal (thin pool too full) happens before hostd creates
     // anything: try the next host instead of failing the build.
@@ -791,7 +809,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         excluded.add(target.id);
       }
       const next = profile.retargetOnCapacity
-        ? await place(shape.bootMiB, excluded, profile.requiredHeadroomMiB)
+        ? await place(shape.bootMiB, excluded, profile.requiredHeadroomMiB, placement.release)
         : { error: 'busy' as const };
       if ('error' in next || !await retargetClaim(machineId, target.id, next.host.id)) {
         await releaseClaim(machineId, target.id);

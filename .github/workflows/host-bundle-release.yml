@@ -450,11 +450,12 @@ jobs:
           printf '%s\n' "$DEPLOY_RESPONSE" | jq .
           failed="$(printf '%s' "$DEPLOY_RESPONSE" | jq -r '.failed // 0')"
           triggered="$(printf '%s' "$DEPLOY_RESPONSE" | jq -r '.triggered // 0')"
-          if [ "$failed" -gt 0 ] || [ "$triggered" -eq 0 ]; then
-            echo "Exact-version VPS deploy did not update the fleet cleanly: triggered=$triggered failed=$failed" >&2
+          queued="$(printf '%s\n' "$DEPLOY_RESPONSE" | jq -r '.queued // 0')"
+          if [ "$failed" -gt 0 ] || [ "$((triggered + queued))" -eq 0 ]; then
+            echo "Exact-version VPS deploy did not accept the fleet cleanly: triggered=$triggered queued=$queued failed=$failed" >&2
             exit 1
           fi
-          echo "Deploy triggered successfully: triggered=$triggered failed=$failed"
+          echo "Deploy submitted: triggered=$triggered queued=$queued failed=$failed"
 
   targeted-deploy:
     name: Target one unhealthy customer computer

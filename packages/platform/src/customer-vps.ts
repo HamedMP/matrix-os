@@ -24,6 +24,7 @@ import { CustomerVpsError, genericProviderError, logCustomerVpsError, PreviewSna
 import { buildVpsMeta } from './customer-vps-r2.js';
 import { PreviewProvisionRequestSchema } from './customer-vps-schema.js';
 import { existingPreviewSubstrate, provisionMetalPreview } from './customer-vps-metal-preview.js';
+import { queueMetalCustomerUpdates } from './substrates/metal-customer-updates.js';
 import { runtimeHostChannel } from './substrates/runtime-host-channel.js';
 import { selectCustomerVpsDeployMachines } from './customer-vps-deploy-selection.js';
 import { activateCustomerVpsSpeechPage } from './customer-vps-speech-activation.js';
@@ -617,7 +618,8 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
           : { provisioningClass: 'customer' },
       );
       const machines = selectCustomerVpsDeployMachines(runningMachines, target);
-      const results: DeployResult['results'] = [];
+      const queued = await queueMetalCustomerUpdates(deps.db, target, now());
+      const results: DeployResult['results'] = [...queued.results];
       let triggered = 0;
       let failed = 0;
 
@@ -654,7 +656,7 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
         }
       }));
 
-      return { triggered, failed, results };
+      return { triggered, failed, results, ...(queued.count > 0 ? { queued: queued.count } : {}) };
     },
 
     async activateSpeech(target?: SpeechActivationTarget): Promise<SpeechFleetActivationPageResult> {

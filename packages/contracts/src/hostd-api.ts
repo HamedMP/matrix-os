@@ -99,6 +99,10 @@ export const HostdCapacityResponseSchema = z.object({
    * that predate it. Placement treats null or absent as no room (fail closed).
    */
   thinPool: z.object({ dataPercent: PercentSchema, metadataPercent: PercentSchema }).nullable().optional(),
+  golden: z.object({
+    version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  }).optional(),
   runningVms: z.int().nonnegative(),
   suspendedVms: z.int().nonnegative(),
 });

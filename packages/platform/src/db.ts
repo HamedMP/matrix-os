@@ -115,6 +115,10 @@ export interface UserMachinesTable {
   awake_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  metal_update_version: Generated<string | null>;
+  metal_update_generation: Generated<number | null>;
+  metal_update_request_id: Generated<string | null>;
+  metal_update_retry_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   wake_failures: Generated<number>;
   tls_spki_sha256: Generated<string | null>;
   tls_spki_next_sha256: Generated<string | null>;

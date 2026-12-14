@@ -1,0 +1,11 @@
+[Unit]
+Description=Build and qualify the promoted Matrix metal golden disk
+Wants=network-online.target
+Requires=matrix-hostd.service
+After=network-online.target matrix-hostd.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/matrix-hostd/golden-roll.env
+ExecStart=/bin/bash /opt/matrix-hostd/golden-tools/distro/metal-host/roll-golden-disk.sh
+TimeoutStartSec=125min

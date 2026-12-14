@@ -8,10 +8,12 @@ import { Hono } from 'hono';
 import { Agent } from 'undici';
 import { createCustomerVpsRoutes } from '../../packages/platform/src/customer-vps-routes.js';
 import { createPreviewTerminalRunRelay } from '../../packages/platform/src/customer-vps-preview-relay.js';
-import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
+import { insertUserMachine, promoteHostBundleChannel, upsertHostBundleRelease, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createCustomerVpsService } from '../../packages/platform/src/customer-vps.js';
 import { hashRegistrationToken } from '../../packages/platform/src/customer-vps-auth.js';
 import { createFleetRuntimeProbe, probeMetalPreviewRuntime } from '../../packages/platform/src/runtime-probes.js';
+import { reconcileMetalCustomerUpdates } from '../../packages/platform/src/substrates/metal-customer-updates.js';
+import { wakeOnDemandRuntime } from '../../packages/platform/src/substrates/substrate-wake.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { createMockCustomerVpsSystemStore, createMockHetznerClient } from './customer-vps-fixtures.js';
 import { createTestConfig } from './customer-vps-service-test-helper.js';
@@ -21,10 +23,8 @@ import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-d
 /**
  * Exact-version deploys to metal previews (spec 2712, ENG-629). A metal VM has
  * no public IPv4, so `/vps/deploy` must reach it through the host ingress, and
- * only when an operator targets a preview by handle. Faults detected: a
- * targeted preview deploy that fails with "no IP", a fleet-wide deploy that
- * updates free users' metal VMs (they keep the bundle they were created
- * with), and a deploy that wakes a sleeping VM.
+ * previews still require an explicit handle. Customer rollouts are queued
+ * durably and use the generation-fenced ingress when the customer VM runs.
  */
 
 const PREVIEW = 'pr-4400';
@@ -72,19 +72,61 @@ describe('customer VPS deploy to metal previews', () => {
     expect(updates[0]!.headers['x-matrix-vm-target']).toBe(`${VM_ID}:${GENERATION}`);
   });
 
-  it('never sends fleet-wide or channel deploys to metal VMs, so free VMs keep their bundle', async () => {
-    await insertUserMachine(db, {
-      machineId: 'metal-free-owner', clerkUserId: 'user_freeowner', handle: 'freeowner', status: 'running',
-      imageVersion: 'matrix-os-host-dev', provisionedAt: '2026-11-01T00:00:00.000Z', substrate: 'metal',
-      generation: 1, metalHostId: 'metal-1', metalVmId: 'vm_1111111111111111111111aa', publicIPv4: null,
-    });
+  it('queues an exact channel release for a suspended customer and uses the ingress after wake', async () => {
+    const customer = await createMetalWakeRig(db, { handle: 'freeowner', status: 'suspended' });
+    try {
+      const version = 'v2026.12.07-3935';
+      const now = new Date('2026-12-01T12:00:00.000Z');
+      await upsertHostBundleRelease(db, {
+        version, gitCommit: '1234567', buildTime: now.toISOString(),
+        bundleKey: `system-bundles/${version}/matrix-host-bundle.tar.gz`,
+        sha256: 'a'.repeat(64), size: 100,
+      });
+      await promoteHostBundleChannel(db, 'stable', version);
+      const scoped = await service().deploy({ handle: 'freeowner', version });
+      expect(scoped).toMatchObject({
+        queued: 1, results: [{ machineId: customer.machineId, handle: 'freeowner', status: 'queued' }],
+      });
+      const routes = createCustomerVpsRoutes({ service: service(), platformSecret: SECRET });
+      const result = await routes.request('/deploy', {
+        method: 'POST', headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ channel: 'stable' }),
+      });
+      expect(await result.json()).toMatchObject({
+        triggered: 0, queued: 1, failed: 0, results: [],
+      });
 
-    const fleet = await service().deploy({ version: VERSION });
-    const channel = await service().deploy({ channel: 'stable' });
-    const freeByHandle = await service().deploy({ handle: 'freeowner', version: VERSION });
+      const processUpdates = (at = now) => reconcileMetalCustomerUpdates({
+        db, platformSecret: SECRET, substrates: customer.substrates, now: at,
+      });
+      await processUpdates();
+      expect(customer.ingress.requests).toHaveLength(0);
+      expect(customer.resumeCalls()).toHaveLength(0);
+      expect(rig.ingress.requests).toHaveLength(0);
 
-    for (const result of [fleet, channel, freeByHandle]) expect(result).toEqual({ triggered: 0, failed: 0, results: [] });
-    expect(rig.ingress.requests).toHaveLength(0);
+      const lookup = customer.substrates.get('metal');
+      if (!lookup.ok) throw new Error('test metal substrate unavailable');
+      const { result: wake } = await wakeOnDemandRuntime(db, lookup.substrate, (await customer.machine())!, { now: () => now });
+      expect(wake.state).toBe('running');
+      let installed = 'v2026.11.27-2196';
+      customer.ingress.respond = ({ path }) => path === '/api/system/info'
+        ? { status: 200, body: { runningVersion: installed } }
+        : { status: 202, body: { status: 'updating' } };
+
+      await processUpdates();
+      await processUpdates();
+      const posts = () => customer.ingress.requests.filter(({ method }) => method === 'POST');
+      expect(posts()).toHaveLength(1);
+      expect(posts()[0]).toMatchObject({ path: '/api/system/update', body: JSON.stringify({ version }) });
+      installed = version;
+      await processUpdates(new Date(now.getTime() + 30 * 60_000));
+      await processUpdates(new Date(now.getTime() + 60 * 60_000));
+      expect(posts()).toHaveLength(1);
+      expect(customer.ingress.requests.filter(({ method }) => method === 'GET')).toHaveLength(2);
+      expect(customer.resumeCalls()).toHaveLength(1);
+    } finally {
+      await customer.close();
+    }
   });
 
   it('reports a sleeping metal preview as a failed deploy without waking it', async () => {

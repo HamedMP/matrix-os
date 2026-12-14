@@ -161,6 +161,44 @@ Use the authenticated staging platform at
 through the public entry point. The disposable host-only smoke VM does not
 register with the platform.
 
+## Follow stable releases
+
+Host provisioning installs `matrix-golden-roll.timer` and its build and
+smoke tools. After staging qualification and approval for a host, enable
+the timer on that host.
+
+```bash
+sudo systemctl enable --now matrix-golden-roll.timer
+sudo systemctl list-timers matrix-golden-roll.timer
+sudo journalctl -u matrix-golden-roll.service -n 100 --no-pager
+```
+
+The service reads the promoted stable manifest hourly, builds the exact
+version and digest, and smoke-tests a free VM, including support SSH and
+suspend/restore. When smoke passes and the release is still current, it
+atomically writes `/var/lib/matrix-hostd/active-golden.json`. Check the
+version and digest in the authenticated hostd capacity response. The
+platform prefers hosts advertising a registered, matching golden.
+`METAL_GOLDEN_VERSION` is the bootstrap image for hosts without qualified
+evidence. Routine stable promotions require no GitHub variable change.
+
+Review data and metadata space as golden LVs accumulate. Both previous
+and failed candidates may still occupy pool space. Keep the active and
+bootstrap images and verify dependent volumes before any operator
+cleanup. To pause new builds, stop and disable the timer. Existing guest
+disks and the qualified image keep their state.
+
+## Roll out existing guests
+
+The existing platform release rollout queues customer metal guests.
+`POST /vps/deploy` with an exact `version` and one customer `handle` returns
+a `queued` result for that guest. Fleet responses include the count of
+accepted metal requests. The metal worker picks up a queued guest after
+its normal wake marks it running, checks its running version over ingress,
+and uses the standard guest updater. Keep the original thin disk and
+snapshot. For live validation, check the installed and running versions,
+the gateway, shell and sync agent, and a fresh `matrix-support` SSH session.
+
 ## Enable in production
 
 The `Platform Cloud Run` workflow turns metal hosts and the free tier on
@@ -175,7 +213,7 @@ GitHub environment variables (`production`):
 | Variable | Format | Default |
 | --- | --- | --- |
 | `METAL_HOSTS_ENABLED` | `0` or `1` | `0` |
-| `METAL_GOLDEN_VERSION` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, required when metal is on | none |
+| `METAL_GOLDEN_VERSION` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, required bootstrap version when metal is on | none |
 | `MATRIX_FREE_TIER_ENABLED` | `0` or `1`; needs metal on | `0` |
 | `MATRIX_FREE_TIER_MAX_RUNTIMES` | integer 1-999999, required when the free tier is on | none |
 | `MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD` | positive integer, micro-USD; unset means no free funded AI | none |

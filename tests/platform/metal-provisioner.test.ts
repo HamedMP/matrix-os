@@ -261,6 +261,28 @@ describe('metal provisioner', () => {
       .toThrow('cloud-init template');
   });
 
+  it('uses the smoke-qualified release for the assigned host and rejects mismatched evidence', async () => {
+    const stale = await addHost('host-old', { memoryAvailableMiB: 95_000 });
+    const corrupt = await addHost('host-corrupt', {
+      memoryAvailableMiB: 115_000, golden: { version: BUNDLE_VERSION, sha256: 'f'.repeat(64) },
+    });
+    const qualified = await addHost('host-ready', {
+      memoryAvailableMiB: 80_000, golden: { version: BUNDLE_VERSION, sha256: BUNDLE_SHA },
+    });
+
+    await provisioner().provision({ clerkUserId: 'user_new', handle: 'new-owner', tier: 'free' });
+
+    expect(stale.createVm).not.toHaveBeenCalled();
+    expect(corrupt.createVm).not.toHaveBeenCalled();
+    expect(qualified.createVm).toHaveBeenCalledWith(expect.objectContaining({
+      goldenVersion: BUNDLE_VERSION,
+      userData: expect.stringContaining(`MATRIX_TARGET_BUNDLE_SHA256=${BUNDLE_SHA}`),
+    }));
+    expect(await getUserMachine(db, MACHINE_ID)).toMatchObject({
+      targetBundleVersion: BUNDLE_VERSION, targetBundleSha256: BUNDLE_SHA,
+    });
+  });
+
   it('places on the host with the most headroom', async () => {
     const tight = await addHost('host-a', { memoryAvailableMiB: 40_000 });
     const roomy = await addHost('host-b', { memoryAvailableMiB: 60_000 });

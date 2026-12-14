@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new Matrix metal golden disk release
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+Unit=matrix-golden-roll.service
+
+[Install]
+WantedBy=timers.target
