@@ -166,7 +166,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       });
       return {
         write: (data) => {
-          const bytes = encoder.encode(data);
+          const bytes = typeof data === "string" ? encoder.encode(data) : data;
           for (let at = 0; at < bytes.byteLength; at += maxInputBytes) {
             send({ kind: "input", data: bytes.slice(at, at + maxInputBytes) });
           }

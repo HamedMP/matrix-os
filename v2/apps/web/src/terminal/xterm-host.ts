@@ -24,6 +24,7 @@ export type PaneState =
 
 type HostEvents = {
   readonly onState: (state: PaneState) => void;
+  readonly onBell: () => void;
   readonly onTitle: (title: string) => void;
   readonly onCwd: (cwd: string) => void;
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
@@ -91,7 +92,8 @@ export class XtermHost {
     this.fit = new TerminalFit(this.term, element);
     const disposables = [
       this.term.onData((data) => this.connection?.write(data)),
-      this.term.onBinary((data) => this.connection?.write(data)),
+      this.term.onBinary((data) => this.connection?.write(Uint8Array.from(data, (byte) => byte.charCodeAt(0)))),
+      this.term.onBell(events.onBell),
       followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);

@@ -1,4 +1,6 @@
 import type { TerminalsPort } from "@mos/client";
+import { toast } from "@mos/ui/lib/toast";
+import { paneName } from "./facts";
 import type { TerminalLook } from "./looks";
 import { resumeFor } from "./agents";
 import { setPaneState } from "./runtime";
@@ -52,7 +54,19 @@ export const mountTerminal = (
     const root = document.createElement("div");
     root.className = "size-full";
     target.append(root);
+    let nextBell = 0;
     const host = new XtermHost(root, terminals, look, {
+      onBell: () => {
+        if (performance.now() < nextBell) return;
+        nextBell = performance.now() + 2000;
+        toast({
+          id: "terminal-bell",
+          title: "Terminal bell",
+          body: paneName(workspaceOf(key).panes[id]),
+          tone: "info",
+          durationMs: 2000,
+        });
+      },
       onState: (next) => setPaneState(id, next),
       onTitle: (title) => updatePane(key, id, { title }),
       onCwd: (cwd) => updatePane(key, id, { cwd }),
