@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig } from "../../packages/ui/src/studio/model/sidebar-config";
 import { buildSidebarModel, sidebarComputerSource, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL } from "../../packages/ui/src/studio/model/sidebar-v1";
 import { buildInboxModel, inboxHistoryItems } from "../../packages/ui/src/studio/model/inbox-model";
 import { attentionEntries, withAttention, ATTENTION_ITEMS_CAP } from "../../packages/ui/src/studio/model/attention-items";
 import { sidebarAgentsFromNodes } from "../../packages/ui/src/studio/model/sidebar-sources";
@@ -57,9 +58,8 @@ const refOf = (title: string): AttentionItemRef => {
 };
 const statesOf = (...list: AttentionState[]) => new Map(list.map((entry) => [attentionItemKey(entry.item), entry]));
 const liveTitles = (sources: SidebarSources) => {
-  const rows = buildSidebarModel(config, sources).rows;
-  const live = rows.findIndex((row) => row.type === "zone" && row.zone === "live");
-  return rows.slice(live + 1).flatMap((row: SidebarRow) => (row.type === "session" ? [row.session.title] : row.type === "chat" ? [row.chat.title] : []));
+  const { rows } = buildStudioSidebarV1(config, sources, STUDIO_SIDEBAR_ALL).browseSessions();
+  return rows.flatMap((row: SidebarRow) => (row.type === "session" ? [row.session.title] : row.type === "chat" ? [row.chat.title] : []));
 };
 
 describe("attention entries", () => {
