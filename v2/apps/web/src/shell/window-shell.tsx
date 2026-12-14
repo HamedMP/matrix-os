@@ -100,7 +100,7 @@ export const WindowShell = () => {
         <Sidebar activeComputerId={activeComputer?.id} />
       </div>
 
-      <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-t-lg border border-b-0 border-border bg-background">
+      <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
         <div role="tablist" aria-label="Places" className="flex h-10 shrink-0 items-center gap-1.5 px-2 app-drag">
           {collapsed ? (
             <span className="app-no-drag">
