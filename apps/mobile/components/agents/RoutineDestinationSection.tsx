@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Text, View } from "react-native";
 import { useAuth } from "@clerk/clerk-expo";
 import { StyleSheet } from "react-native-unistyles";
@@ -6,9 +6,12 @@ import { ROUTINE_DESTINATION_COPY as copy } from "@matrix-os/contracts/routine-d
 import { useRoutineDestination, type RoutineDestinationClient } from "@matrix-os/ui/routine-destination";
 import { requestRoutineDestination, RoutineDestinationRequestError } from "@/lib/requests/routine-destination";
 import { Button } from "@/components/ui";
+import { useLatestGetToken } from "@/lib/use-latest-get-token";
 import { DetailsSection } from "./DetailsSection";
 export function RoutineDestinationSection({ gatewayUrl, chatId, botId, eligible }: { gatewayUrl: string; chatId: string; botId: string; eligible: boolean }) {
-  const { getToken, userId, sessionId, isLoaded, isSignedIn } = useAuth();
+  const { userId, sessionId, isLoaded, isSignedIn } = useAuth();
+  // A new getter would mean a new client and a fresh read after every render.
+  const getToken = useLatestGetToken();
   const current = useRef<object | null>(null);
   const scoped = useMemo(() => {
     const identity = {};
@@ -23,7 +26,11 @@ export function RoutineDestinationSection({ gatewayUrl, chatId, botId, eligible 
     const client: RoutineDestinationClient = { get: signal => call("get", undefined, signal), remember: (input, signal) => call("remember", input, signal), reset: (input, signal) => call("reset", input, signal) };
     return { identity, client };
   }, [getToken, gatewayUrl, userId, sessionId, isLoaded, isSignedIn]);
-  current.current = scoped.identity;
+  // Before the section's load effect runs, so only this scope's requests go out.
+  useLayoutEffect(() => {
+    current.current = scoped.identity;
+    return () => { current.current = null; };
+  }, [scoped]);
   const state = useRoutineDestination({ client: scoped.client, botId, chatId, eligible });
   return <DetailsSection label={copy.title} error={state.error} testID="agent-routine-destination">
     <View style={styles.content}>

@@ -1,15 +1,14 @@
 import { ReadableStream } from "node:stream/web";
 import { TextEncoder } from "node:util";
-import { cleanup, render, screen } from "@testing-library/react-native";
+import { act, cleanup, render, screen } from "@testing-library/react-native";
 import { fetch as expoFetch } from "expo/fetch";
 import { ROUTINE_CHAT_ORIGIN_RESPONSE_MAX_BYTES, RoutineChatOriginViewSchema } from "@matrix-os/contracts";
 import { createOwnerBrowserJsonRequest, createRoutineOriginClient } from "@matrix-os/ui/routine-origin";
 import { NativeSourceChatRoutines } from "../components/chat/NativeSourceChatRoutines";
+import { mockClerkAuth } from "./clerk-auth-test-utils";
 
-const mockGetToken = jest.fn(async () => "fixture-token");
-jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ getToken: mockGetToken, userId: "owner", sessionId: "session" }),
-}));
+const mockAuth = { getToken: jest.fn(async () => "fixture-token"), userId: "owner", sessionId: "session" };
+jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockClerkAuth(mockAuth) }));
 jest.mock("expo/fetch", () => ({ fetch: jest.fn() }));
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
@@ -86,6 +85,18 @@ it.each([true, false])("renders 32 approvals from the real Native Mobile transpo
   expect(stream.cancel).not.toHaveBeenCalled();
 });
 
+it("reads the source Chat's schedules once while Clerk returns a new getToken every render", async () => {
+  const batch = largeSourceBatch();
+  const bytes = encoder.encode(JSON.stringify({ ...batch, pending: batch.pending.slice(0, 1), deliveries: [] }));
+  jest.mocked(expoFetch).mockImplementation(async () => streamedResponse(bytes).response as never);
+
+  render(<NativeSourceChatRoutines gatewayUrl={gatewayUrl} chatId={chatId} eligible />);
+  expect(await screen.findAllByRole("button", { name: "Review in browser" })).toHaveLength(1);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  expect(expoFetch).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole("button", { name: "Review in browser" })).toHaveLength(1);
+});
+
 it.each(["missing", "understated", "oversized"])("cancels over-budget responses with %s content length", async header => {
   // Valid JSON if consumed completely. The untrusted padding must never reach parsing.
   const bytes = new Uint8Array(ROUTINE_CHAT_ORIGIN_RESPONSE_MAX_BYTES + 1).fill(32);
@@ -105,7 +116,7 @@ it.each(["missing", "understated", "oversized"])("cancels over-budget responses 
 it("keeps the same bounded page available in the browser approval handoff", async () => {
   const page = largeSourceBatch();
   const stream = streamedResponse(encoder.encode(JSON.stringify(page)));
-  const request = createOwnerBrowserJsonRequest("", mockGetToken,
+  const request = createOwnerBrowserJsonRequest("", mockAuth.getToken,
     jest.fn(async () => stream.response), { cache: "no-store", allowRelative: true });
   const client = createRoutineOriginClient((path, method, body, options) => request({ path, method, body, signal: options?.signal }));
   await expect(client.get(chatId)).resolves.toEqual(page);
@@ -120,7 +131,7 @@ it.each([
 ] as const)("keeps the existing owner transport cap on $method $path", async ({ path, method }) => {
   const stream = streamedResponse(encoder.encode(JSON.stringify(largeSourceBatch())));
   const request = createOwnerBrowserJsonRequest("https://app.matrix-os.com/vm/fixture",
-    mockGetToken, jest.fn(async () => stream.response));
+    mockAuth.getToken, jest.fn(async () => stream.response));
   await expect(request({ path, method })).rejects.toThrow("Routine confirmation unavailable");
   expect(stream.cancel).toHaveBeenCalledTimes(1);
 });

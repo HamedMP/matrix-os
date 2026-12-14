@@ -9,6 +9,7 @@ import {
   routineOriginBrowserUrl, routineOriginExecutor, routineOriginHistoryStatus, useRoutineOrigin,
 } from "@matrix-os/ui/routine-origin";
 import { Button } from "@/components/ui";
+import { useLatestGetToken } from "@/lib/use-latest-get-token";
 import { RoutineApprovalCard } from "@/components/agents/interactions/RoutineApprovalCard";
 import type { TranscriptMessage } from "@/lib/canonical-chat-transcript";
 import type { MessageListProps } from "./MessageList";
@@ -26,7 +27,9 @@ export function NativeSourceChatRoutines({ gatewayUrl, chatId, eligible, message
   messages?: readonly TranscriptMessage[];
   children?: (slots: NativeSourceChatRoutineSlots) => ReactNode;
 }) {
-  const { getToken, userId, sessionId } = useAuth();
+  const { userId, sessionId } = useAuth();
+  // A new getter would mean a new client and a fresh read after every render.
+  const getToken = useLatestGetToken();
   const current = useRef<object | null>(null);
   const identityKey = JSON.stringify([userId, sessionId, chatId, eligible]);
   const scope = useMemo(() => {
