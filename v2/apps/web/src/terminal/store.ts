@@ -80,6 +80,8 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+export const useAllWorkspaces = () => useSyncExternalStore(subscribe, () => state);
+
 export const useWorkspace = (key: string) => useSyncExternalStore(subscribe, () => state[key] ?? empty);
 
 export const workspaceOf = (key: string) => state[key] ?? empty;

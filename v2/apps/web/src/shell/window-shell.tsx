@@ -18,7 +18,10 @@ import { useBindings } from "../keyboard/keymap";
 import { lastFilesPath } from "../files/paths";
 import { useKeyboard } from "../keyboard/use-keyboard";
 import { placeView } from "../library/place-view";
+import { workspaceKeyOf } from "../terminal/actions";
 import { TerminalKeys } from "../terminal/keys";
+import { useAllWorkspaces } from "../terminal/store";
+import { selectedTerminalTitle } from "../terminal/titles";
 import { useWorld } from "../world";
 import { Sidebar } from "./sidebar";
 import {
@@ -60,6 +63,8 @@ export const WindowShell = () => {
   const onSettings = current?.kind === "settings";
   const onFiles = current?.kind === "files" || current?.kind === "file";
   const places = usePlaces();
+  const terminalWorkspaces = useAllWorkspaces();
+  const terminalLabel = (computerId: string) => selectedTerminalTitle(terminalWorkspaces[workspaceKeyOf(computerId)]);
   const bindings = useBindings();
   const currentKey = current ? placeKey(current) : undefined;
   const currentExists = current !== undefined && placeView(current, world) !== undefined;
@@ -142,7 +147,7 @@ export const WindowShell = () => {
           ) : null}
           {places.map((place, index) => {
             const key = placeKey(place);
-            const view = placeView(place, world);
+            const view = placeView(place, world, terminalLabel);
             if (!view) return null;
             return (
               <span key={key} className="app-no-drag">

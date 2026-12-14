@@ -1,4 +1,4 @@
-import type { Pane } from "./store";
+import type { Pane, Workspace } from "./store";
 
 const shellPrompt = /^[^@\s]+@[^:\s]+:\s*(.+)$/;
 
@@ -17,4 +17,9 @@ export const paneDetail = (pane: Pane) => {
   if (pane.cwd) return home(pane.cwd);
   const path = promptPath(pane);
   return path && path !== "~" ? home(path) : undefined;
+};
+
+export const selectedTerminalTitle = (workspace: Workspace | undefined) => {
+  const tab = workspace?.tabs.find((entry) => entry.id === workspace.selected);
+  return tab && workspace ? paneTitle(workspace.panes[tab.focused]) : undefined;
 };
