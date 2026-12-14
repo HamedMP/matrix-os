@@ -77,14 +77,14 @@ const update = (key: string, change: (workspace: Workspace) => Workspace) => {
   for (const listener of listeners) listener();
 };
 
-const subscribe = (listener: () => void) => {
+export const subscribeWorkspaces = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
 
-export const useAllWorkspaces = () => useSyncExternalStore(subscribe, () => state);
+export const useAllWorkspaces = () => useSyncExternalStore(subscribeWorkspaces, () => state);
 
-export const useWorkspace = (key: string) => useSyncExternalStore(subscribe, () => state[key] ?? empty);
+export const useWorkspace = (key: string) => useSyncExternalStore(subscribeWorkspaces, () => state[key] ?? empty);
 
 export const workspaceOf = (key: string) => state[key] ?? empty;
 

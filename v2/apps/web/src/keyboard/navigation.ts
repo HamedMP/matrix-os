@@ -94,7 +94,7 @@ export const cyclePlace = (router: Router, step: 1 | -1) => {
   if (open.length === 0) return;
   const active = activePlace(router);
   const index = active ? open.findIndex((place) => placeKey(place) === placeKey(active)) : -1;
-  const next = open.at((index + step + open.length) % open.length);
+  const next = index < 0 ? open.at(step === 1 ? 0 : -1) : open.at((index + step + open.length) % open.length);
   if (next) void goToPlace(router, next);
 };
 

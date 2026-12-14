@@ -10,11 +10,11 @@ import { useActiveLook, type TerminalLook } from "./looks";
 import { PaneStateMark, SessionMark } from "./marks";
 import { PaneNotice } from "./pane-notice";
 import { renamePane } from "./rename";
-import { setPaneState, usePaneState } from "./runtime";
+import { usePaneState } from "./runtime";
 import { startSession } from "./sessions";
-import { isPaneShortcut } from "./shortcuts";
+import { mountTerminal } from "./hosts";
 import { closePane, focusPane, maxPanesPerTab, splitFocused, toggleZoom, updatePane, type Pane } from "./store";
-import { XtermHost } from "./xterm-host";
+import type { XtermHost } from "./xterm-host";
 
 type PaneViewProps = {
   readonly workspaceKey: string;
@@ -39,19 +39,11 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
     const target = element.current;
     const { pane: first, look: firstLook } = initial.current;
     if (!target || !firstLook) return;
-    const created = new XtermHost(target, terminals, firstLook, {
-      onState: (next) => setPaneState(first.id, next),
-      onTitle: (title) => updatePane(workspaceKey, first.id, { title }),
-      onCwd: (cwd) => updatePane(workspaceKey, first.id, { cwd }),
-      isAppShortcut: isPaneShortcut,
-    });
-    host.current = created;
-    if (first.sessionId) created.attach(first.sessionId);
-    else void created.start(first.cwd, (input) => startSession(terminals, workspaceKey, first.id, input));
+    const mounted = mountTerminal(target, terminals, firstLook, workspaceKey, first);
+    host.current = mounted.host;
     return () => {
+      mounted.unmount();
       host.current = null;
-      created.dispose();
-      setPaneState(first.id, null);
     };
   }, [terminals, workspaceKey]);
 

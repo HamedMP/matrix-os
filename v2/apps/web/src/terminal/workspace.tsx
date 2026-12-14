@@ -111,16 +111,7 @@ export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: st
     >
       <TerminalBreadcrumb computer={computer} pane={workspace.panes[tab.focused]} />
       <div className="relative mx-1 mb-1 min-h-0 flex-1">
-        {workspace.tabs.map((entry) => (
-          <TabLayer
-            key={entry.id}
-            workspaceKey={workspaceKey}
-            computer={computer}
-            workspace={workspace}
-            tab={entry}
-            active={entry.id === tab.id}
-          />
-        ))}
+        <TabLayer key={tab.id} workspaceKey={workspaceKey} computer={computer} workspace={workspace} tab={tab} active />
       </div>
     </div>
   );
