@@ -3,6 +3,7 @@ import type {
   DesktopBridge,
   DesktopCommand,
   DesktopFilesBridge,
+  DesktopNotification,
   DesktopPlatform,
   filesChannels,
   ThemePreference,
@@ -45,6 +46,14 @@ const bridge: DesktopBridge = Object.freeze({
     return () => ipcRenderer.removeListener("command", forward);
   },
   files,
+  notify: (notification: DesktopNotification) => ipcRenderer.send("notification:show", notification),
+  onNotificationClick: (listener: (tag: string) => void) => {
+    const forward = (_event: Electron.IpcRendererEvent, tag: unknown) => {
+      if (typeof tag === "string") listener(tag);
+    };
+    ipcRenderer.on("notification:click", forward);
+    return () => ipcRenderer.removeListener("notification:click", forward);
+  },
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

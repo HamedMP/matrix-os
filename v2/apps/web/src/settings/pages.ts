@@ -1,4 +1,4 @@
-export type SettingsPageId = "appearance" | "keyboard" | "agents" | "about";
+export type SettingsPageId = "appearance" | "keyboard" | "notifications" | "agents" | "about";
 export type SearchTarget = SettingsPageId | "computer";
 
 type Entry = { readonly id: string; readonly label: string; readonly keywords?: string };
@@ -11,7 +11,7 @@ export const settingsGroups: readonly {
   readonly pages: readonly SettingsPageId[];
 }[] = [
   { id: "ai", label: "AI", pages: ["agents"] },
-  { id: "interface", label: "Interface", pages: ["appearance", "keyboard"] },
+  { id: "interface", label: "Interface", pages: ["appearance", "keyboard", "notifications"] },
   { id: "advanced", label: "Advanced", pages: ["about"] },
 ];
 
@@ -38,6 +38,17 @@ export const settingsPages: Readonly<Record<SearchTarget, PageInfo>> = {
       { id: "navigation", label: "Navigation shortcuts", keywords: "back forward overview close go to search" },
       { id: "window", label: "Window shortcuts", keywords: "sidebar studio desktop shortcuts" },
       { id: "reset", label: "Reset shortcuts to defaults", keywords: "keymap restore" },
+    ],
+  },
+  notifications: {
+    title: "Notifications",
+    entries: [
+      { id: "needs-you", label: "An agent needs you", keywords: "approval question permission alert" },
+      { id: "finished", label: "An agent finishes", keywords: "done complete" },
+      { id: "failed", label: "An agent fails", keywords: "error crash" },
+      { id: "desktop", label: "Desktop notifications", keywords: "system banner browser permission" },
+      { id: "volume", label: "Notification volume", keywords: "sound loud quiet" },
+      { id: "do-not-disturb", label: "Do not disturb", keywords: "mute silence quiet sound" },
     ],
   },
   agents: {
@@ -74,7 +85,7 @@ export type SearchResult = {
   readonly page: string;
 };
 
-const searchOrder: readonly SearchTarget[] = ["computer", "agents", "appearance", "keyboard", "about"];
+const searchOrder: readonly SearchTarget[] = ["computer", "agents", "appearance", "keyboard", "notifications", "about"];
 
 const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 

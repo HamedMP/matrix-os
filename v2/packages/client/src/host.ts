@@ -22,6 +22,8 @@ export const desktopCommands = [
 
 export type DesktopCommand = (typeof desktopCommands)[number];
 
+export type DesktopNotification = { readonly title: string; readonly body: string; readonly tag: string };
+
 export type DesktopBridge = {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
@@ -30,6 +32,8 @@ export type DesktopBridge = {
   readonly closeWindow: () => void;
   readonly onCommand: (listener: (command: DesktopCommand) => void) => () => void;
   readonly files: DesktopFilesBridge;
+  readonly notify: (notification: DesktopNotification) => void;
+  readonly onNotificationClick: (listener: (tag: string) => void) => () => void;
 };
 
 export type Host = { readonly kind: "web" } | ({ readonly kind: "desktop" } & DesktopBridge);

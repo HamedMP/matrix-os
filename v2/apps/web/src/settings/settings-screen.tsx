@@ -8,6 +8,7 @@ import { AboutPage } from "./about-page";
 import { AgentsPage } from "./agents-page";
 import { AppearancePage } from "./appearance-page";
 import { ComputerPage } from "./computer-page";
+import { NotificationsSettings } from "../notifications/settings-page";
 import { KeyboardPage } from "./keyboard-page";
 import { closeSettings } from "./leave";
 import { settingsPages } from "./pages";
@@ -25,6 +26,8 @@ const useCurrentSettings = () => {
       <AppearancePage />
     ) : page === "keyboard" ? (
       <KeyboardPage />
+    ) : page === "notifications" ? (
+      <NotificationsSettings />
     ) : page === "agents" ? (
       <AgentsPage />
     ) : (

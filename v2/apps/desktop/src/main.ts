@@ -2,7 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { themePreferences, type DesktopCommand } from "@mos/client/host";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import { colors } from "@mos/ui/tokens";
 
 import { developmentCsp, productionCsp } from "./csp.ts";
@@ -12,6 +12,7 @@ import { createHome } from "./files/paths.ts";
 import { mediaScheme, serveMedia } from "./files/protocol.ts";
 import { isTrustedSender, type SenderEvent } from "./files/sender.ts";
 import { createMediaTokens } from "./files/tokens.ts";
+import { registerNotifications } from "./notifications.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -161,6 +162,27 @@ ipcMain.on("window:sidebar-collapsed", (event, collapsed: unknown) => {
   BrowserWindow.fromWebContents(event.sender)?.setWindowButtonVisibility(!collapsed);
 });
 
+registerNotifications({
+  ipc: ipcMain,
+  isTrusted: trustedSender,
+  isSupported: () => Notification.isSupported(),
+  create: (options) => {
+    const notification = new Notification(options);
+    return {
+      onClick: (listener) => notification.on("click", listener),
+      onClose: (listener) => notification.on("close", listener),
+      show: () => notification.show(),
+    };
+  },
+  focus: (sender) => {
+    const window = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents === sender);
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  },
+});
+
 ipcMain.on("window:close", (event) => {
   if (trustedSender(event)) BrowserWindow.fromWebContents(event.sender)?.close();
 });
@@ -279,6 +301,7 @@ const createWindow = (): void => {
       webSecurity: true,
       webviewTag: false,
       spellcheck: false,
+      autoplayPolicy: "no-user-gesture-required",
       additionalArguments: [`--mos-app-version=${app.getVersion()}`],
     },
   });

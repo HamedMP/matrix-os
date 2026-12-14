@@ -7,6 +7,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { trackInputModality } from "./input-modality";
+import { Notifications } from "./notifications/notifications";
 import { router } from "./router";
 import { QuitHint } from "./shell/quit-hint";
 import { followTheme } from "./theme";
@@ -24,6 +25,7 @@ createRoot(root).render(
       <TooltipProvider delay={400}>
         <RouterProvider router={router} />
         <QuitHint />
+        <Notifications />
       </TooltipProvider>
     </ClientProvider>
   </StrictMode>,
