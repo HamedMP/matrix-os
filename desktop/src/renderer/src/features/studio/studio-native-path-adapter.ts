@@ -1,8 +1,7 @@
 import { isStudioBuiltinPath, STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { BRAIN_BUILTIN_PATH } from "@matrix-os/ui/brain-studio";
 import { resolveTabSurface, tabSurfaces } from "@matrix-os/ui/studio";
-import { useConnection } from "../../stores/connection";
-import { useTabs, type Tab } from "../../stores/tabs";
+import { useConnection, useTabs, type Tab } from "../../lib/studio-terminal-host";
 
 /**
  * Saves and restores registered Studio surfaces (`__brain__`, `__team__`, …) in the Desktop/Canvas window

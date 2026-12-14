@@ -13,8 +13,7 @@ import type { SavedSshFolderBinding } from "../../../../shared/local-folder-list
 import type { StudioSavedSshProjectBinding } from "../../../../shared/project-checkout-ipc";
 import type { DesktopHostedFolderBrowser } from "../../lib/desktop-hosted-folder-browser";
 import { invoke } from "../../lib/operator";
-import { useConnection } from "../../stores/connection";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { useConnection, useStudioPaneTrees } from "../../lib/studio-terminal-host";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 
 type Project = { projectId: string; title: string; homeComputerId: string };

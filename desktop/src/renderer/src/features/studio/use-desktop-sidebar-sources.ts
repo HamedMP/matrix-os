@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { hostedSidebarProjection, parseSidebarHerdr, sidebarLiveFolder, sidebarSplitsFromPaneTabs, useSidebarAgents, type SidebarHerdrInventory, type SidebarSplitSource, type SidebarTerminalSource } from "@matrix-os/ui/studio";
 import { terminalFactsKey } from "@matrix-os/ui/terminal-agents";
 import type { SharedAgentsInbox } from "@matrix-os/ui/agents";
-import { readStudioHerdrInventory, useStudioPaneTrees } from "../../lib/studio-terminal-host";
-import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
+import { readStudioHerdrInventory, useStudioPaneTrees, useTerminalAgentEvents } from "../../lib/studio-terminal-host";
 
 /** Herdr rarely changes shape; a 404 (import off) stops polling. */
 const HERDR_REFRESH_MS = 30_000;

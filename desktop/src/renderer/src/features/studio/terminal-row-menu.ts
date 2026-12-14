@@ -7,9 +7,8 @@ import {
 } from "@matrix-os/ui/studio";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import {
-  activeStudioTab, activeStudioTabId, findStudioSession, readStudioResumeCommand, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
+  activeStudioTab, activeStudioTabId, findStudioSession, readStudioResumeCommand, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, useTerminalAgentEvents, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
-import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { openStudioRow } from "./studio-actions";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import { runningProgram } from "./EndTerminalDialog";

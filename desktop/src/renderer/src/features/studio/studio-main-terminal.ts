@@ -1,8 +1,6 @@
 import { create } from "zustand";
 import { balancedPaneTab, leaves } from "@matrix-os/ui/terminal-pane-tree";
-import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
-import { useTabs, type Tab } from "../../stores/tabs";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration, useStudioPaneTrees, useTabs, type Tab } from "../../lib/studio-terminal-host";
 
 interface StudioMainTerminal {
   tab: Tab;

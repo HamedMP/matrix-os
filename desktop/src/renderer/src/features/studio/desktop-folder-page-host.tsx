@@ -1,3 +1,4 @@
+import { studioFolderMetadataPath } from "@matrix-os/client";
 import { useMemo } from "react";
 import { toast } from "sonner";
 import { z } from "zod/v4";
@@ -7,11 +8,7 @@ import { FolderFilesTab, requestFilesLocation, useFolderItemCount, type FilesCom
 import { FolderAgentTaskAction, FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderAgentTaskActionProps, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../../../shared/app-error";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { useConnection } from "../../stores/connection";
-import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
-import { useTabs } from "../../stores/tabs";
-import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
+import { createStudioTerminalInFolder, useConnection, captureRuntimeGeneration, isCurrentRuntimeGeneration, useShellSessions, type ShellSessionSummary, useTabs } from "../../lib/studio-terminal-host";
 import type { ApiClient } from "../../lib/api";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import { useThisComputerFilesComputer } from "../files/this-computer-files";
@@ -57,7 +54,7 @@ export async function readDesktopFolderInfo(computerId: string, path: string, si
   const { api } = useConnection.getState();
   const slot = currentSlotFor(computerId);
   if (!api || !slot) throw new Error("Folder metadata is only readable on the current Matrix computer");
-  const body = await api.forRuntime(slot).get<unknown>(`/api/projects/folder-metadata?path=${encodeURIComponent(path)}`, { timeoutMs: READ_TIMEOUT_MS, signal });
+  const body = await api.forRuntime(slot).get<unknown>(studioFolderMetadataPath(path), { timeoutMs: READ_TIMEOUT_MS, signal });
   const parsed = FolderMetadataSchema.parse(body);
   return { hasMetadata: parsed.hasMetadata, git: parsed.tabs.includes("source-control") };
 }

@@ -77,7 +77,7 @@ import {
 } from "@matrix-os/ui/desktop";
 import { desktopIconsOutsideFolders } from "@matrix-os/contracts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { useRendererOverlayLease } from "./use-renderer-overlay-lease";
+import { useRendererOverlayLease } from "../../lib/use-renderer-overlay-lease";
 import { useNativeDesktopExtras } from "./use-native-desktop-extras";
 
 function currentViewport(): DesktopViewport {

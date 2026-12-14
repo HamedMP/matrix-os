@@ -6,7 +6,7 @@ import { IconButton, InfoTip } from "@matrix-os/ui/studio";
 import type { ApiClient } from "../../lib/api";
 import { invoke } from "../../lib/operator";
 import { useDesktopUpdate } from "../../stores/desktop-update";
-import { useRendererOverlayLease } from "../desktop-shell/use-renderer-overlay-lease";
+import { useRendererOverlayLease } from "../../lib/use-renderer-overlay-lease";
 import { readUpdateInventory } from "./studio-update-inventory";
 
 function Row({ label, status, connected }: { label: string; status: string; connected?: boolean }) {

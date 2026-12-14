@@ -4,7 +4,7 @@ import { presencePaneAction, StudioPaneHeader, StudioPaneHints, type StudioCompu
 import { useComputerBinding } from "@matrix-os/ui/computers";
 import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { useStudioPaneTrees } from "../../lib/studio-terminal-host";
 import { captureTerminalPaneClose, currentStudioTerminalTab, requestTerminalPaneClose, STUDIO_CAPTURE_TERMINAL_CLOSE, STUDIO_CLOSE_TERMINAL_PANE, type StudioCaptureTerminalClose, type StudioCloseRequest, type StudioPaneCloseOrigin } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";

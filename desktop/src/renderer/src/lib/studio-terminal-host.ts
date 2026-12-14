@@ -32,7 +32,11 @@ export function useStudioSessionsLoaded(): boolean {
 
 /** Studio-owned pane layout per terminal tab; components subscribe to it directly. */
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
-export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
+export { useLocalPaneThemes } from "../stores/studio/local-pane-themes";
+export { desktopTerminalFolderFor, useTerminalAgentEvents } from "../stores/terminal-agent-events";
+export { shellSessionForeground } from "../stores/shell-sessions";
+export { FILES_WORKSPACE_TAB_SPEC, type Tab } from "../stores/tabs";
+export { useConnection, useShellSessions, useTabs, captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
 
 const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };

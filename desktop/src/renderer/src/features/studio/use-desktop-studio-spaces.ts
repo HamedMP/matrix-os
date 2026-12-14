@@ -3,7 +3,7 @@ import type { LocalTerminalFact } from "../../../../shared/local-terminals";
 import { useMemo, useState } from "react";
 import { createStudioSpacesController, useStudioSpaces } from "@matrix-os/ui/studio";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
-import { useConnection } from "../../stores/connection";
+import { useConnection } from "../../lib/studio-terminal-host";
 
 /** One owner collection per Desktop Studio mount, authorized by the current native session. */
 export function useDesktopStudioSpaces() {
