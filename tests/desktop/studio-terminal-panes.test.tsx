@@ -4,11 +4,11 @@
 // detected: a Studio terminal had no pane host, so its split keys went to the computer's retired pane route
 // (or were disabled for This Mac / Herdr terminals) and nothing happened.
 import React from "react";
-import { browseSessionTree } from "../studio/browse-session-tree";
+import { librarySessions } from "./library-sessions-fixture";
+import { fillLibraryProject } from "./library-project-fixture";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
@@ -171,13 +171,11 @@ describe("Studio terminal panes", () => {
     try {
       const scopes = within(screen.getByRole("region", { name: "Sidebar scopes" }));
       fireEvent.click(await scopes.findByRole("button", { name: "This computer", exact: true }));
-      const projects = within(scopes.getByRole("region", { name: "Projects" }));
-      const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
-      await waitFor(() => expect(picker).toBeEnabled());
       expect(focusedSession()).toBe(origin);
-      fireEvent.click(picker);
-      await chooseCurrentLocalFolder("projects/delayed");
+      const project = await fillLibraryProject("~/projects/delayed", "Late Project");
+      fireEvent.click(project.getByRole("button", { name: "Open project" }));
       await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: checkout.projectId }));
+      fireEvent.click(sessionTabs().getByRole("tab", { name: /First pane/ }));
       const attachment = within(paneOf(sibling)).getByTestId("terminal");
       fireEvent.pointerDown(attachment);
       expect(focusedSession()).toBe(sibling);
@@ -208,11 +206,11 @@ describe("Studio terminal panes", () => {
     useTabs.setState({ tabs: stored ? [anchor] : [], activeTabId: stored ? anchor.id : null });
     useShellSessions.setState({ sessions: [first, second, third] });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^first, Idle/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /^first.*Idle/ }));
     await waitFor(() => expect(focusedSession()).toBe(first.name));
     const main = paneOf(first.name).closest<HTMLElement>("[data-terminal-pane-layout]")!;
     const original = within(main).getByTestId("terminal");
-    fireEvent.contextMenu(within(browseSessionTree()).getByRole("treeitem", { name: /^second, Idle/ }));
+    fireEvent.contextMenu(librarySessions().getByRole("button", { name: /^second.*Idle/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open to the side" }));
     await waitFor(() => expect(within(main).getAllByTestId("terminal")).toHaveLength(2));
     expect(within(main).getAllByTestId("terminal")[0]).toBe(original);
@@ -237,7 +235,7 @@ describe("Studio terminal panes", () => {
     });
     useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const row = (title: string) => within(browseSessionTree()).getByRole("treeitem", { name: new RegExp(`^${title}, Idle`) });
+    const row = (title: string) => librarySessions().getByRole("button", { name: new RegExp(`^${title}.*Idle`) });
     const cwd = (seq: number, path: string, version: string) => {
       act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(useTerminalAgentEvents.getState(), {
         type: "event", seq, event: { kind: "cwd", ref, currentFolder: { cwd: path, incarnation: version, updatedAt: new Date().toISOString() } },
@@ -247,13 +245,11 @@ describe("Studio terminal panes", () => {
       fireEvent.click(row("current-listed"));
       const attach = screen.getByTestId("terminal");
       cwd(2, "projects/scratchpad", incarnation);
-      expect(row("scratchpad")).toHaveAttribute("aria-selected", "true");
       expect(screen.getByRole("button", { name: "Find in scratchpad" })).toBeVisible();
       expect(screen.getByTestId("terminal")).toBe(attach);
-      fireEvent.click(within(row("scratchpad")).getByRole("button", { name: "Open scratchpad in a tab" }));
+      fireEvent.click(row("scratchpad"));
       expect(screen.getByRole("tab", { name: /scratchpad/ })).toHaveAttribute("aria-selected", "true");
       cwd(3, "projects/foreign", `ti_${hex(12)}`);
-      expect(row("current-listed")).toBeVisible();
       expect(screen.getByRole("button", { name: "Find in current-listed" })).toBeVisible();
       expect(screen.getByRole("tab", { name: /current-listed/ })).toHaveAttribute("aria-selected", "true");
       expect(paneOf(ORIGIN)).toHaveTextContent("projects/current-listed");
@@ -278,11 +274,11 @@ describe("Studio terminal panes", () => {
     useShellSessions.setState({ sessions: [first, second] });
     const view = render(<ComputerBindingContext.Provider value={store}><DesktopStudioRoot onViewChange={vi.fn()} /></ComputerBindingContext.Provider>);
     try {
-      fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^first, Idle/ }));
+      fireEvent.click(librarySessions().getByRole("button", { name: /^first.*Idle/ }));
       const original = await screen.findByTestId("terminal");
-      fireEvent.contextMenu(within(browseSessionTree()).getByRole("treeitem", { name: /^second, Idle/ }));
+      fireEvent.contextMenu(librarySessions().getByRole("button", { name: /^second.*Idle/ }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
-      await waitFor(() => expect(screen.queryByRole("treeitem", { name: /^second, Idle/ })).toBeNull());
+      await waitFor(() => expect(librarySessions().queryByRole("button", { name: /^second.*Idle/ })).toBeNull());
       expect(request).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs/${second.tabId}/end?expectedIncarnation=${second.incarnation}`, expect.objectContaining({ method: "DELETE" }));
       expect(screen.getByTestId("terminal")).toBe(original);
       expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name]);
@@ -342,7 +338,7 @@ describe("Studio terminal panes", () => {
       expect(sibling).toHaveAttribute("data-focused", "true");
       fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
       expect(useTabs.getState().activeTabId).toBe(foreground.id);
-      const row = within(browseSessionTree()).getAllByRole("treeitem", { name: /^first, Idle/ }).find((item) => !item.hasAttribute("aria-expanded"));
+      const row = librarySessions().getAllByRole("button", { name: /^first.*Idle/ }).find((item) => !item.hasAttribute("aria-expanded"));
       expect(row).toBeDefined();
       fireEvent.contextMenu(row!);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
@@ -364,7 +360,7 @@ describe("Studio terminal panes", () => {
     useTabs.setState({ tabs: [anchor], activeTabId: anchor.id });
     useShellSessions.setState({ sessions: [first] });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^first, Idle/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /^first.*Idle/ }));
     const original = await screen.findByTestId("terminal");
     fireEvent.click(screen.getByRole("button", { name: "Close Background" }));
     expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name]);
@@ -394,7 +390,7 @@ describe("Studio terminal panes", () => {
         else selectStudioRow(remote, "computer:primary");
       });
       expect(selectRuntime).toHaveBeenCalledWith("owned-7", expect.any(AbortSignal));
-      if (intent === "explicit") fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^first, Idle/ }));
+      if (intent === "explicit") fireEvent.click(librarySessions().getByRole("button", { name: /^first.*Idle/ }));
       else { view.unmount(); view = render(<DesktopStudioRoot onViewChange={vi.fn()} />); }
       await act(async () => { finishSwitch(); });
       expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual(intent === "explicit" ? [ORIGIN] : []);
@@ -442,7 +438,7 @@ describe("Studio terminal panes", () => {
           else openStudioRow(remote, "computer:primary");
         });
         await waitFor(() => expect(finishSwitch).toBeDefined());
-        if (intent === "select current") fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^current, Idle/ }));
+        if (intent === "select current") fireEvent.click(librarySessions().getByRole("button", { name: /^current.*Idle/ }));
         else fireEvent.click(screen.getByRole("button", { name: "Close Foreground" }));
         const canceled = vi.mocked(invoke).mock.calls.some(([channel]) => String(channel) === "runtime:cancel-selection");
         if (!canceled) await act(async () => { finishSwitch(); });
@@ -474,35 +470,33 @@ describe("Studio terminal panes", () => {
     useStudioMainTerminal.setState({ selection: null });
     useShellSessions.setState({ sessions: [first, second, third] });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^first, Idle/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /^first.*Idle/ }));
     await waitFor(() => expect(focusedSession()).toBe(first.name));
     expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name]);
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^second, Idle/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /^second.*Idle/ }));
     await waitFor(() => expect(focusedSession()).toBe(second.name));
     expect(activeSessions()).toEqual([second.name]);
     expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name, second.name]);
-    expect(within(browseSessionTree()).getByRole("treeitem", { name: /^second, Idle/ })).toHaveAttribute("aria-selected", "true");
+    expect(sessionTabs().getByRole("tab", { name: "second" })).toHaveAttribute("aria-selected", "true");
     const selected = useTabs.getState().tabs.find(t => t.id === useTabs.getState().activeTabId)!;
     const solo = singlePaneTab(second.name, () => crypto.randomUUID());
     const split = splitPane(solo, solo.focus, "right", first.name, () => crypto.randomUUID())!;
     act(() => useStudioPaneTrees.getState().save(selected.id, { origin: second.name, tab: split }));
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^third,/ }));
+    fireEvent.click(librarySessions().getByRole("button", { name: /^third/ }));
     await waitFor(() => expect(activeSessions()).toEqual([third.name]));
-    fireEvent.click(within(browseSessionTree()).getAllByRole("treeitem", { name: /^second,/ })[0]!);
+    fireEvent.click(librarySessions().getAllByRole("button", { name: /^second/ })[0]!);
     await waitFor(() => expect(activeSessions()).toEqual([second.name, first.name]));
     expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name, second.name, third.name]);
-    fireEvent.click(within(within(browseSessionTree()).getAllByRole("treeitem", { name: /^second,/ })[0]!)
-      .getByRole("button", { name: "Open second in a tab" }));
+    fireEvent.click(sessionTabs().getByRole("tab", { name: "second" }));
     expect(useTabs.getState().tabs.map(t => t.sessionName)).toEqual([first.name, second.name, third.name]);
     await waitFor(() => expect(activeSessions()).toEqual([second.name, first.name]));
     const explicit = sessionTabs().getByRole("tab", { selected: true });
     expect(explicit).toHaveTextContent("second");
-    expect(explicit.querySelectorAll("[data-herdr-agent]")).toHaveLength(1);
-    expect(explicit.querySelector(".st-computer-mark")).toBeNull();
+    expect(explicit.querySelector("svg.lucide-terminal")).toBeInTheDocument();
     expect(paneOf(second.name)).toHaveTextContent("This computer · projects/second");
-    fireEvent.click(within(browseSessionTree()).getByRole("treeitem", { name: /^third,/ }), { metaKey: true });
+    fireEvent.click(librarySessions().getByRole("button", { name: /^third/ }), { metaKey: true });
     expect(useTabs.getState().tabs.map((tab) => tab.sessionName)).toEqual([first.name, second.name, third.name]);
-    fireEvent.click(within(browseSessionTree()).getAllByRole("treeitem", { name: /^second,/ })[0]!);
+    fireEvent.click(librarySessions().getAllByRole("button", { name: /^second/ })[0]!);
     const tabs = sessionTabs();
     const reachable = tabs.getByRole("tab", { name: "second" });
     expect(reachable).toHaveAttribute("tabindex", "0");
@@ -813,26 +807,8 @@ describe("Studio terminal panes", () => {
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       const studio = within(screen.getByTestId("studio-root"));
-      const opener = studio.getByTestId("studio-new-menu");
-      await act(async () => { fireEvent.pointerDown(opener, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-      const menuId = opener.getAttribute("aria-controls");
-      expect(menuId).toBeTruthy();
-      const portal = document.getElementById(menuId!);
-      expect(portal).toBeVisible();
-      const newTerminal = within(portal!).getByTestId("studio-new-terminal");
-      expect(newTerminal).toHaveAttribute("role", "menuitem");
-      expect(newTerminal).not.toHaveAttribute("aria-disabled", "true");
-      await act(async () => { fireEvent.click(newTerminal); });
-      if (!machine) {
-        expect(creates).toBe(0);
-        const shell = await within(portal!).findByTestId("studio-terminal-shell");
-        expect(shell).toBeVisible();
-        expect(shell).not.toHaveAttribute("aria-disabled", "true");
-        await act(async () => { fireEvent.click(shell); });
-      } else {
-        expect(screen.queryByTestId("studio-terminal-shell")).toBeNull();
-      }
-      await waitFor(() => expect(sessionsShown()).toEqual([`local:${origin}`]));
+      const library = within(studio.getByRole("complementary", { name: "Library" }));
+      await act(async () => { fireEvent.click(library.getByRole("button", { name: /^New terminal/ })); });
       const source = terminals()[0]!;
       expect(source).toHaveAttribute("data-focused", "true");
       expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
