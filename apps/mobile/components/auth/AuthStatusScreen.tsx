@@ -59,6 +59,7 @@ export function AuthStatusScreen({
           {busy || !icon ? (
             <View
               testID={id("spinner")}
+              accessible
               accessibilityRole="progressbar"
               accessibilityLabel={title}
               style={styles.spinner}

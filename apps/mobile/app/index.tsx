@@ -1,6 +1,5 @@
 import "@/lib/hermes-polyfills";
-import { View, Text, Linking, Pressable } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { Linking } from "react-native";
 import { useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useState } from "react";
@@ -130,31 +129,19 @@ function SignedInJourneyGate() {
 
   // An account can exist without ever getting past this gate (no plan, a failed
   // build), and deletion has to be reachable from inside the app for every
-  // account (App Store Guideline 5.1.1(v)). The account API needs no computer.
-  const canDeleteAccount = result?.status === "ok" && result.journey.phase !== "account_required";
-
+  // account (App Store Guideline 5.1.1(v)): the gate's ··· menu offers it once
+  // the account is known. The account API needs no computer.
   return (
-    <View style={styles.gate}>
-      <JourneyGate
-        result={result}
-        working={working}
-        setupError={setupError}
-        onRetry={handleRetry}
-        onRefresh={reload}
-        onSignOut={handleSignOut}
-        onOpenUrl={(url) => { void Linking.openURL(url); }}
-      />
-      {canDeleteAccount ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Delete account"
-          onPress={() => router.push("/settings-detail/delete-account" as any)}
-          style={({ pressed }) => [styles.deleteAccount, pressed && styles.deleteAccountPressed]}
-        >
-          <Text style={styles.deleteAccountLabel}>Delete account</Text>
-        </Pressable>
-      ) : null}
-    </View>
+    <JourneyGate
+      result={result}
+      working={working}
+      setupError={setupError}
+      onRetry={handleRetry}
+      onRefresh={reload}
+      onSignOut={handleSignOut}
+      onDeleteAccount={() => router.push("/settings-detail/delete-account" as any)}
+      onOpenUrl={(url) => { void Linking.openURL(url); }}
+    />
   );
 }
 
@@ -194,30 +181,3 @@ export default function Index() {
 
   return <SignInScreen />;
 }
-
-const styles = StyleSheet.create((theme) => ({
-  // Same ground as JourneyGate, so the footer reads as part of the gate.
-  gate: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  // In flow below the gate rather than overlaid, so it cannot cover the gate's
-  // buttons on a short screen. The bottom padding clears the home indicator.
-  deleteAccount: {
-    alignSelf: "center",
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: theme.spacing.lg,
-    marginBottom: 40,
-  },
-  deleteAccountPressed: {
-    opacity: 0.6,
-  },
-  deleteAccountLabel: {
-    fontFamily: theme.fonts.sans,
-    fontSize: 14,
-    color: theme.v2.colors.textDefault,
-    opacity: 0.8,
-    textDecorationLine: "underline",
-  },
-}));

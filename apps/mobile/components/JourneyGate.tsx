@@ -1,13 +1,15 @@
-import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import type { ReactElement, ReactNode } from "react";
+import { Text } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
 
+import { AccountMenu } from "@/components/auth/AccountMenu";
+import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
+import { FreePlanIncludes } from "@/components/journey/FreePlanIncludes";
 import { StartupLoading } from "@/components/StartupScreen";
-import {
-  PROVISIONING_STAGE_LABEL,
-  type JourneyFetchResult,
-  type MobileJourneyState,
-} from "@/lib/journey";
+import { Button } from "@/components/ui/Button";
+import { AlertIcon, ClockIcon, ComputerIcon, GlobeIcon, LockIcon, TicketIcon, WifiOffIcon } from "@/components/ui/icons";
+import type { JourneyFetchResult } from "@/lib/journey";
+import { canDeleteAccountFrom, journeyScreen, type JourneyScreen } from "@/lib/journey-screen";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
 const SUPPORT_URL = "mailto:support@matrix-os.com";
@@ -15,218 +17,280 @@ const SUPPORT_URL = "mailto:support@matrix-os.com";
 interface JourneyGateProps {
   /** null while the first fetch is in flight. */
   result: JourneyFetchResult | null;
+  /** Start or retry the build. Never used to re-check a connection. */
   onRetry: () => void;
   onOpenUrl: (url: string) => void;
-  /** Re-fetch the journey (no side effects) — used as a manual poll fallback. */
+  /** Re-fetch the journey (no side effects). */
   onRefresh?: () => void;
   /** Clear the local Clerk session so the user can sign in again. */
   onSignOut?: () => void;
+  /** Open account deletion. Offered once the account is known. */
+  onDeleteAccount?: () => void;
   working?: boolean;
   /** Fixed copy explaining why the last build start was refused; never server text. */
   setupError?: string | null;
 }
 
-function Centered({ children, scrollable = false }: { children: React.ReactNode; scrollable?: boolean }) {
-  if (scrollable) {
-    return (
-      <ScrollView style={styles.scrollContainer} contentContainerStyle={styles.scrollContent} testID="journey-gate">
-        <View style={styles.card}>{children}</View>
-      </ScrollView>
-    );
-  }
-  return (
-    <View style={styles.container} testID="journey-gate">
-      <View style={styles.card}>{children}</View>
-    </View>
-  );
-}
-
-function Title({ children }: { children: React.ReactNode }) {
-  return <Text style={styles.title}>{children}</Text>;
-}
-
-function Body({ children }: { children: React.ReactNode }) {
-  return <Text style={styles.body}>{children}</Text>;
-}
-
-function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () => void; testID: string }) {
-  return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-    >
-      <Text style={styles.buttonLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
-interface PlanRequiredProps {
-  detail: string;
-  plansUrl?: string;
-  onOpenUrl: (url: string) => void;
+type GateContext = {
+  onRetry: () => void;
   onRefresh: () => void;
   onSignOut: () => void;
+  onContactSupport: () => void;
+  onOpenUrl: (url: string) => void;
+  working: boolean;
+  /** The ··· account menu for screens that show it. */
+  menu: ReactNode;
+};
+
+type ScreenOf<K extends JourneyScreen["kind"]> = Extract<JourneyScreen, { kind: K }>;
+type ScreenRenderers = { [K in JourneyScreen["kind"]]: (screen: ScreenOf<K>, gate: GateContext) => ReactElement };
+
+function SetupError({ message }: { message: string }) {
+  return (
+    <Text accessibilityRole="alert" testID="journey-setup-error" style={styles.error}>
+      {message}
+    </Text>
+  );
 }
 
-function PlanRequired({ detail, plansUrl, onOpenUrl, onRefresh, onSignOut }: PlanRequiredProps) {
-  if (!allowsExternalPurchaseLinks()) {
-    // Store builds: local, neutral copy only. The server detail and plans URL
-    // point at purchasing outside the app, so neither is shown here.
-    return (
-      <Centered scrollable>
-        <Title>No active plan</Title>
-        <Body>This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account.</Body>
-        <PrimaryButton label="Check again" testID="journey-refresh" onPress={onRefresh} />
-        <PrimaryButton label="Sign out" testID="journey-sign-out" onPress={onSignOut} />
-        <PrimaryButton label="Contact support" testID="journey-support" onPress={() => onOpenUrl(SUPPORT_URL)} />
-      </Centered>
-    );
-  }
-  return (
-    <Centered>
-      <Title>Choose your plan</Title>
-      <Body>{detail}</Body>
-      {plansUrl ? (
-        <PrimaryButton label="View plans" testID="journey-open-plans" onPress={() => onOpenUrl(plansUrl)} />
-      ) : null}
-      {/* Always offer a way forward — the user picks a plan elsewhere (web),
-          then taps to re-check, even when the server omits a URL. */}
-      <PrimaryButton label="Check again" testID="journey-refresh" onPress={onRefresh} />
-    </Centered>
-  );
+function Primary({ label, testID, onPress, loading }: { label: string; testID: string; onPress: () => void; loading?: boolean }) {
+  return <Button label={label} testID={testID} size="large" fullWidth loading={loading} onPress={onPress} />;
+}
+
+function Secondary({ label, testID, onPress }: { label: string; testID: string; onPress: () => void }) {
+  return <Button label={label} testID={testID} variant="outline" size="large" fullWidth onPress={onPress} />;
+}
+
+// Plan and purchase actions ("See paid plans", "Choose a paid plan") stay out
+// until in-app purchase ships (ENG-778); the designs keep a slot for them.
+const SCREENS: ScreenRenderers = {
+  "sign-in-again": (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-sign-in-again"
+      icon={LockIcon}
+      title="Please sign in again"
+      body="Your session ended. Your computer, chats and apps are safe."
+      actions={<Primary label="Sign in again" testID="journey-sign-in" onPress={gate.onSignOut} />}
+    />
+  ),
+  unreachable: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-unreachable"
+      icon={WifiOffIcon}
+      title="Can’t reach Matrix"
+      body="Check your internet connection, then try again."
+      menu={gate.menu}
+      actions={<Primary label="Try again" testID="journey-check-connection" onPress={gate.onRefresh} />}
+    />
+  ),
+  "invite-only": (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-invite-only"
+      icon={TicketIcon}
+      title="Free computers are invite-only for now"
+      body="Your account is ready. Check again later, or sign in with the account your invite was sent to."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+          <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
+        </>
+      }
+    />
+  ),
+  "no-plan": (_screen, gate) => (
+    // Store builds: local, neutral copy only, with nothing that points at
+    // paying outside the app.
+    <AuthStatusScreen
+      testID="journey-no-plan"
+      icon={ComputerIcon}
+      title="No active plan"
+      body="This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+          <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
+        </>
+      }
+    />
+  ),
+  "choose-plan": ({ plansUrl }, gate) => (
+    <AuthStatusScreen
+      testID="journey-choose-plan"
+      icon={ComputerIcon}
+      title="Choose your plan"
+      body="Choose a plan to create your Matrix computer, then check again here."
+      menu={gate.menu}
+      actions={
+        <>
+          {plansUrl ? <Primary label="View plans" testID="journey-open-plans" onPress={() => gate.onOpenUrl(plansUrl)} /> : null}
+          {/* Always a way forward: the user picks a plan, then re-checks. */}
+          <Secondary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+        </>
+      }
+    />
+  ),
+  settling: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-settling"
+      busy
+      title="Activating your subscription"
+      body="This usually takes a moment. Your computer starts building once it’s done."
+      menu={gate.menu}
+    />
+  ),
+  "settling-delayed": (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-settling-delayed"
+      icon={ClockIcon}
+      title="Taking longer than expected"
+      body="Your payment is taking longer than usual to confirm. Contact support if this doesn’t clear up soon."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Contact support" testID="journey-support" onPress={gate.onContactSupport} />
+          <Secondary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+        </>
+      }
+    />
+  ),
+  "set-up": ({ error }, gate) => (
+    <AuthStatusScreen
+      testID="journey-set-up"
+      icon={ComputerIcon}
+      title="Set up your free computer"
+      body="Your account is ready. No card needed."
+      menu={gate.menu}
+      actions={
+        <Primary
+          label={error ? "Try again" : "Set up"}
+          testID="journey-start"
+          loading={gate.working}
+          onPress={gate.onRetry}
+        />
+      }
+    >
+      <FreePlanIncludes />
+      {error ? <SetupError message={error} /> : null}
+    </AuthStatusScreen>
+  ),
+  capacity: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-capacity"
+      icon={ClockIcon}
+      title="Free computers are at capacity"
+      body="Your account is ready. Try again in a few minutes."
+      menu={gate.menu}
+      actions={<Primary label="Try again" testID="journey-start" loading={gate.working} onPress={gate.onRetry} />}
+    />
+  ),
+  "finish-on-web": (_screen, gate) => (
+    // A paid plan chooses what to install on its computer on the web. The app
+    // has no link out; the user comes back and checks again.
+    <AuthStatusScreen
+      testID="journey-finish-on-web"
+      icon={GlobeIcon}
+      title="Finish setup on the web"
+      body="Your plan is active. Choose what to install on your computer in Matrix on the web, then check again here."
+      menu={gate.menu}
+      actions={<Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />}
+    />
+  ),
+  building: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-building"
+      busy
+      title="Building your computer"
+      body="This can take a few minutes. It keeps building if you close the app, and opens here when it’s ready."
+      menu={gate.menu}
+    />
+  ),
+  "setup-failed": ({ error }, gate) => (
+    <AuthStatusScreen
+      testID="journey-setup-failed"
+      icon={AlertIcon}
+      tone="danger"
+      title="Setup didn’t finish"
+      body="Something went wrong while building your computer. Try again."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Try again" testID="journey-retry" loading={gate.working} onPress={gate.onRetry} />
+          <Secondary label="Contact support" testID="journey-support" onPress={gate.onContactSupport} />
+        </>
+      }
+    >
+      {error ? <SetupError message={error} /> : null}
+    </AuthStatusScreen>
+  ),
+  "needs-attention": (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-needs-attention"
+      icon={AlertIcon}
+      tone="danger"
+      title="Setup needs attention"
+      body="We couldn’t finish setting up your computer. Contact support so we can help."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Contact support" testID="journey-support" onPress={gate.onContactSupport} />
+          <Secondary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+        </>
+      }
+    />
+  ),
+  connecting: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-connecting"
+      busy
+      title="Connecting to your computer"
+      body="This only takes a few seconds."
+      menu={gate.menu}
+    />
+  ),
+};
+
+function renderScreen<K extends JourneyScreen["kind"]>(screen: ScreenOf<K>, gate: GateContext): ReactElement {
+  return (SCREENS[screen.kind] as (screen: ScreenOf<K>, gate: GateContext) => ReactElement)(screen, gate);
 }
 
 /**
- * Renders the user's onboarding phase on mobile (spec 092). Phase-appropriate
- * screens for plan selection, payment settling, machine build, and retry —
- * `first_run`/`ready` are handled by the caller (it hands off to the shell).
+ * Renders the user's onboarding phase on mobile (spec 092): setting up a free
+ * computer, waiting for it, and recovering when that fails. `first_run` and
+ * `ready` show "Connecting" while the caller hands off to the shell.
  */
-export function JourneyGate({ result, onRetry, onOpenUrl, onRefresh = () => {}, onSignOut = () => {}, working = false, setupError = null }: JourneyGateProps) {
-  const { theme } = useUnistyles();
+export function JourneyGate({
+  result,
+  onRetry,
+  onOpenUrl,
+  onRefresh = () => {},
+  onSignOut = () => {},
+  onDeleteAccount,
+  working = false,
+  setupError = null,
+}: JourneyGateProps) {
   // The first answer is still on its way: hold the startup screen rather than
   // switching to a loading layout of its own for a moment.
   if (!result) return <StartupLoading testID="journey-loading" />;
 
-  if (result.status === "unauthorized") {
-    return (
-      <Centered>
-        <Title>Please sign in again</Title>
-        <Body>Your session expired.</Body>
-        <PrimaryButton label="Sign in again" testID="journey-sign-in" onPress={onSignOut} />
-      </Centered>
-    );
-  }
-
-  if (result.status === "unreachable") {
-    return (
-      <Centered>
-        <Title>Can’t reach Matrix</Title>
-        <Body>We couldn’t reach Matrix right now.</Body>
-        <PrimaryButton label="Try again" onPress={onRetry} testID="journey-retry" />
-      </Centered>
-    );
-  }
-
-  const journey = result.journey;
-  switch (journey.phase) {
-    case "account_required":
-      // The local Clerk session no longer resolves to a platform account; the
-      // only way forward is to re-authenticate, not to wait on a spinner.
-      return (
-        <Centered>
-          <Title>Please sign in again</Title>
-          <Body>{journey.detail || "Your session needs to be refreshed to continue."}</Body>
-          <PrimaryButton label="Sign in again" testID="journey-sign-in" onPress={onSignOut} />
-        </Centered>
-      );
-    case "plan_required":
-      return <PlanRequired detail={journey.detail} plansUrl={journey.nextAction.url} onOpenUrl={onOpenUrl} onRefresh={onRefresh} onSignOut={onSignOut} />;
-    case "payment_settling":
-      return (
-        <Centered>
-          {journey.settling?.delayed ? null : <ActivityIndicator color={theme.v2.colors.textSubtle} testID="journey-loading" />}
-          <Title>{journey.settling?.delayed ? "Taking longer than expected" : "Activating your subscription"}</Title>
-          <Body>{journey.detail}</Body>
-          {journey.settling?.delayed ? (
-            <PrimaryButton label="Contact support" testID="journey-support" onPress={() => onOpenUrl(SUPPORT_URL)} />
-          ) : null}
-        </Centered>
-      );
-    case "install_choices_required":
-      return <InstallChoices journey={journey} working={working} error={setupError} onStart={onRetry} />;
-    case "provisioning":
-      return (
-        <Centered>
-          <ActivityIndicator color={theme.v2.colors.textSubtle} testID="journey-loading" />
-          <Title>Building your Matrix computer</Title>
-          <Body>{journey.progress ? (PROVISIONING_STAGE_LABEL[journey.progress.stage] ?? journey.detail) : journey.detail}</Body>
-        </Centered>
-      );
-    case "provisioning_failed":
-      return (
-        <Centered>
-          <Title>Setup needs attention</Title>
-          <Body>{journey.detail}</Body>
-          {setupError ? <SetupError message={setupError} /> : null}
-          {journey.failure?.retryable ? (
-            <PrimaryButton label={working ? "Retrying…" : "Retry setup"} testID="journey-retry" onPress={onRetry} />
-          ) : (
-            <>
-              <PrimaryButton label="Contact support" testID="journey-support" onPress={() => onOpenUrl(SUPPORT_URL)} />
-              <PrimaryButton label="Check again" testID="journey-refresh" onPress={onRefresh} />
-            </>
-          )}
-        </Centered>
-      );
-    default:
-      // first_run / ready — the caller redirects.
-      return <HandOff />;
-  }
-}
-
-/** The platform offers a direct start (free plan): no plans and no install choices. */
-function InstallChoices({ journey, working, error, onStart }: {
-  journey: MobileJourneyState; working: boolean; error: string | null; onStart: () => void;
-}) {
-  if (journey.nextAction.kind !== "start_provision") return <HandOff />;
-  const idleLabel = error ? "Try again" : "Set up";
-  return (
-    <Centered>
-      <Title>Set up your Matrix computer</Title>
-      <Body>{journey.detail}</Body>
-      {/* Same copy as the web install step (spec 2691): fixed preinstalls and the sleep rule. */}
-      <Body>{FREE_PLAN_COPY.preinstalls}</Body>
-      <Body>{FREE_PLAN_COPY.sleep}</Body>
-      {error ? <SetupError message={error} /> : null}
-      <PrimaryButton label={working ? "Starting…" : idleLabel} testID="journey-start" onPress={onStart} />
-    </Centered>
+  const screen = journeyScreen(result, { setupError, planLinks: allowsExternalPurchaseLinks() });
+  const onContactSupport = () => onOpenUrl(SUPPORT_URL);
+  const menu = (
+    <AccountMenu
+      onContactSupport={onContactSupport}
+      onSignOut={onSignOut}
+      onDeleteAccount={canDeleteAccountFrom(result) ? onDeleteAccount : undefined}
+    />
   );
-}
 
-function SetupError({ message }: { message: string }) {
-  return <Text accessibilityRole="alert" testID="journey-setup-error" style={styles.error}>{message}</Text>;
-}
-
-function HandOff() {
-  const { theme } = useUnistyles();
-  return (
-    <Centered>
-      <ActivityIndicator color={theme.v2.colors.textSubtle} testID="journey-loading" />
-      <Body>Opening your Matrix computer…</Body>
-    </Centered>
-  );
+  return renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu });
 }
 
 const styles = StyleSheet.create((theme) => ({
-  container: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.background, padding: theme.spacing.lg },
-  scrollContainer: { flex: 1, backgroundColor: theme.colors.background },
-  scrollContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: theme.spacing.lg },
-  card: { alignItems: "center", gap: theme.spacing.md, maxWidth: 360 },
-  title: { fontFamily: theme.fonts.sansSemiBold, fontSize: 20, color: theme.v2.colors.textDefault, textAlign: "center" },
-  body: { fontFamily: theme.fonts.sans, fontSize: 14, color: theme.v2.colors.textDefault, opacity: 0.8, textAlign: "center" },
-  button: { backgroundColor: theme.v2.colors.controlPrimary, paddingVertical: theme.spacing.sm, paddingHorizontal: theme.spacing.lg, borderRadius: theme.radius.md },
-  buttonPressed: { opacity: 0.85 },
-  error: { fontFamily: theme.fonts.sans, fontSize: 14, color: theme.v2.colors.danger, textAlign: "center" },
-  buttonLabel: { fontFamily: theme.fonts.sansSemiBold, fontSize: 15, color: theme.v2.colors.onControlPrimary },
+  error: {
+    ...theme.v2.text.caption,
+    color: theme.v2.colors.danger,
+    textAlign: "center",
+  },
 }));

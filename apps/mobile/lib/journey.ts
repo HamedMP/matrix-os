@@ -19,6 +19,12 @@ export interface MobileJourneyState {
   progress?: { stage: string; startedAt: string };
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
+  /**
+   * Whether this account can get a free computer. Sent by platforms that know;
+   * `invite_required` means free computers are invite-only and this account has
+   * no invite. Older platforms leave it out.
+   */
+  freePlan?: { status: string };
 }
 
 export type JourneyFetchResult =
@@ -60,13 +66,6 @@ export async function fetchMobileJourney(baseUrl: string, token: string | null):
 export function isConnectablePhase(phase: JourneyPhase): boolean {
   return phase === "first_run" || phase === "ready";
 }
-
-export const PROVISIONING_STAGE_LABEL: Record<string, string> = {
-  creating_server: "Creating your Matrix computer",
-  booting: "Booting your computer",
-  registering: "Connecting your computer",
-  finalizing: "Finishing setup",
-};
 
 /**
  * Fixed copy for a build start the platform did not accept. The server's

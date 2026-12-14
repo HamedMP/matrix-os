@@ -2,30 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { ReactNode } from "react";
 
 // iOS: the system menu. Its items are drawn as pressable rows so a test can read and press them.
-jest.mock("@expo/ui/swift-ui", () => {
-  const { Pressable, Text, View } = jest.requireActual<typeof import("react-native")>("react-native");
-  return {
-    Host: ({ children }: { children: ReactNode }) => <View testID="swift-ui-host">{children}</View>,
-    Menu: ({ label, children, modifiers }: { label: ReactNode; children: ReactNode; modifiers?: unknown[] }) => (
-      <View testID="ios-menu" {...{ menuModifiers: modifiers }}>
-        <View testID="ios-menu-label">{label}</View>
-        {children}
-      </View>
-    ),
-    Image: ({ systemName }: { systemName: string }) => <View testID={`sf-${systemName}`} />,
-    Button: ({ label, role, onPress }: { label: string; role?: string; onPress?: () => void }) => (
-      <Pressable accessibilityRole="menuitem" accessibilityLabel={label} onPress={onPress} {...{ menuRole: role }}>
-        <Text>{label}</Text>
-      </Pressable>
-    ),
-  };
-});
-jest.mock("@expo/ui/swift-ui/modifiers", () => ({
-  accessibilityLabel: (label: string) => ({ $type: "accessibilityLabel", label }),
-  frame: (params: unknown) => ({ $type: "frame", params }),
-  contentShape: (shape: unknown) => ({ $type: "contentShape", shape }),
-  shapes: { rectangle: () => ({ type: "rectangle" }) },
-}));
+jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
+jest.mock("@expo/ui/swift-ui/modifiers", () => require("./account-menu-test-utils").swiftUiModifiersMock());
 
 // Android: Compose's dropdown menu, open only while `expanded`.
 jest.mock("@expo/ui/jetpack-compose", () => {
@@ -88,6 +66,12 @@ describe("AccountMenu on iOS", () => {
     expect(itemLabels(screen.getByTestId("ios-menu"))).toEqual(["Contact support", "Sign out", "Delete account"]);
     expect(screen.getByLabelText("Delete account").props.menuRole).toBe("destructive");
     expect(screen.getByLabelText("Sign out").props.menuRole).toBeUndefined();
+  });
+
+  it("leaves Delete account out when the account cannot be deleted from here", () => {
+    render(<IosAccountMenu onContactSupport={jest.fn()} onSignOut={jest.fn()} />);
+
+    expect(itemLabels(screen.getByTestId("ios-menu"))).toEqual(["Contact support", "Sign out"]);
   });
 
   it("calls the matching action for each item", () => {
