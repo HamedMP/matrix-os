@@ -1,0 +1,24 @@
+{
+  "name": "@mos/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build": "vp pack",
+    "dev": "node ../../scripts/dev-desktop.ts",
+    "start": "electron .",
+    "start:dist": "electron . --dist",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@mos/client": "workspace:*",
+    "@mos/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "electron": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "productName": "Matrix"
+}

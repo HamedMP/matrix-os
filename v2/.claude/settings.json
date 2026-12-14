@@ -1,0 +1,16 @@
+{
+  "claudeMdExcludes": [
+    "**/matrix-os/CLAUDE.md",
+    "**/matrix-os-*/CLAUDE.md",
+    "**/matrix-os/AGENTS.md",
+    "**/matrix-os-*/AGENTS.md"
+  ],
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" && node scripts/check-file.ts --hook" }]
+      }
+    ]
+  }
+}

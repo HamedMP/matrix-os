@@ -1,0 +1,238 @@
+---
+version: alpha
+name: Matrix
+description: Calm, dense workspace for running agents, terminals and chats across many computers.
+colors:
+  light:
+    background: "#ffffff"
+    foreground: "#0a0a0a"
+    chrome: "#f5f5f5"
+    card: "#ffffff"
+    card-foreground: "#0a0a0a"
+    popover: "#ffffff"
+    popover-foreground: "#0a0a0a"
+    muted: "#fafafa"
+    muted-foreground: "#696969"
+    faint-foreground: "#a1a1a1"
+    accent: "#f5f5f5"
+    accent-foreground: "#0a0a0a"
+    sidebar-hover: "#ececec"
+    sidebar-selected: "#e5e5e5"
+    primary: "#171717"
+    primary-foreground: "#fafafa"
+    secondary: "#f5f5f5"
+    secondary-foreground: "#0a0a0a"
+    border: "#e5e5e5"
+    input: "#d4d4d4"
+    ring: "#a1a1a1"
+    destructive: "#dc2626"
+    status-working: "#3b82f6"
+    status-needs-you: "#ea580c"
+    status-done: "#10b981"
+    status-failed: "#dc2626"
+    status-idle: "#a3a3a3"
+    status-working-tint: "#3b82f61a"
+    status-needs-you-tint: "#f973161f"
+    status-done-tint: "#10b9811f"
+    status-failed-tint: "#dc26261a"
+    status-working-text: "#1d4ed8"
+    status-needs-you-text: "#c2410c"
+    status-done-text: "#047857"
+    status-failed-text: "#b91c1c"
+    brand: "#748e59"
+    brand-foreground: "#fafafa"
+    scrim: "#00000066"
+  dark:
+    background: "#0c0c0c"
+    foreground: "#f0f0f0"
+    chrome: "#161616"
+    card: "#1a1a1a"
+    card-foreground: "#f0f0f0"
+    popover: "#1a1a1a"
+    popover-foreground: "#f0f0f0"
+    muted: "#121212"
+    muted-foreground: "#acacac"
+    faint-foreground: "#6b6b6b"
+    accent: "#1f1f1f"
+    accent-foreground: "#f0f0f0"
+    sidebar-hover: "#222222"
+    sidebar-selected: "#2c2c2c"
+    primary: "#e5e5e5"
+    primary-foreground: "#171717"
+    secondary: "#262626"
+    secondary-foreground: "#f0f0f0"
+    border: "#ffffff14"
+    input: "#ffffff26"
+    ring: "#737373"
+    destructive: "#f87171"
+    status-working: "#60a5fa"
+    status-needs-you: "#fb923c"
+    status-done: "#34d399"
+    status-failed: "#f87171"
+    status-idle: "#737373"
+    status-working-tint: "#60a5fa2e"
+    status-needs-you-tint: "#f973162e"
+    status-done-tint: "#10b9812e"
+    status-failed-tint: "#f871712e"
+    status-working-text: "#93c5fd"
+    status-needs-you-text: "#fdba74"
+    status-done-text: "#6ee7b7"
+    status-failed-text: "#fca5a5"
+    brand: "#9ac059"
+    brand-foreground: "#171f0a"
+    scrim: "#0000009e"
+typography:
+  title:
+    fontFamily: Geist Variable
+    fontSize: 18px
+    fontWeight: 600
+    lineHeight: 24px
+    letterSpacing: -0.005em
+  heading:
+    fontFamily: Geist Variable
+    fontSize: 15px
+    fontWeight: 600
+    lineHeight: 20px
+    letterSpacing: 0em
+  chat:
+    fontFamily: Geist Variable
+    fontSize: 14px
+    fontWeight: 400
+    lineHeight: 22px
+    letterSpacing: 0em
+  body:
+    fontFamily: Geist Variable
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 18px
+    letterSpacing: 0.01em
+  small:
+    fontFamily: Geist Variable
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+    letterSpacing: 0.01em
+  caption:
+    fontFamily: Geist Variable
+    fontSize: 11px
+    fontWeight: 400
+    lineHeight: 14px
+    letterSpacing: 0.01em
+  mono:
+    fontFamily: Geist Mono Variable
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 18px
+    letterSpacing: 0em
+rounded:
+  sm: 6px
+  md: 8px
+  lg: 10px
+  xl: 14px
+  full: 999px
+spacing:
+  titlebar: 36px
+  rail: 40px
+  sidebar: 260px
+  side-column: 300px
+  status-bar: 24px
+  row: 29px
+  tab: 28px
+  control: 28px
+motion:
+  press:
+    duration: 160ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+  menu-in:
+    duration: 165ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+  menu-out:
+    duration: 145ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+  move:
+    duration: 240ms
+    timingFunction: cubic-bezier(0.77, 0, 0.175, 1)
+  drawer:
+    duration: 300ms
+    timingFunction: cubic-bezier(0.32, 0.72, 0, 1)
+---
+
+# Matrix design system
+
+Source of truth for every token. `pnpm ds:theme` turns the front matter into
+`packages/ui/src/styles/theme.css`; never edit that file. The Figma page "Matrix 2.0"
+holds the same values as variables; when they differ, this file wins and Figma gets fixed.
+
+## Overview
+
+A tool people keep open all day. Quiet neutrals, one status colour per state, colour only
+where it carries meaning. Dense (13 px body, 29 px rows) but never cramped. Light and dark
+are the same roles with different values; components never use `dark:`.
+
+## Colors
+
+Token names follow shadcn so components and models share one vocabulary. Matrix adds
+`chrome`, `faint-foreground`, `sidebar-*`, `status-*` and `brand`.
+
+- **background / foreground**: the workspace and its text.
+- **chrome**: window frame, sidebar, title bar and status bar. Use: anything outside the workspace inset.
+- **card / popover**: raised surfaces (cards, menus, dialogs).
+- **muted**: wells and inset areas. **muted-foreground**: metadata, secondary labels, icons (5.6:1 on white).
+- **faint-foreground**: counts, hints, keyboard hints. Avoid: anything a person must read; it is 2.6:1. Use `muted-foreground`.
+- **accent**: hovered rows and controls inside the workspace.
+- **sidebar-hover / sidebar-selected**: rows in `chrome`. Avoid on workspace rows; use `accent`.
+- **primary**: the one main action in a view. **secondary**: other filled buttons.
+- **border**: dividers and card edges. **input**: outlined controls. **ring**: keyboard focus.
+- **status-***: state of an agent or computer. `-tint` is a pill background, `-text` its label.
+  Avoid for anything that is not a state; use `brand` for brand moments.
+- **brand**: Matrix green. Use: onboarding, empty states, logo. Avoid: buttons and links.
+- **scrim**: dims the workspace behind a dialog.
+
+## Typography
+
+Geist for UI, Geist Mono for code and terminals. Seven sizes; use the class, never a raw size:
+`text-title` (page title), `text-heading` (card and section titles), `text-chat` (chat messages),
+`text-body` (default), `text-small` (secondary rows), `text-caption` (metadata), `text-mono`.
+Emphasis comes from weight (`font-medium`, `font-semibold`), not size. Numbers that change use
+`tabular-nums`.
+
+## Layout
+
+The window is chrome around one inset workspace. Fixed sizes come from tokens:
+`h-titlebar`, `w-rail`, `w-sidebar`, `w-side-column`, `h-status-bar`, `h-row`, `h-tab`, `h-control`.
+Everything else uses the default 4 px spacing scale. Transient panels overlay; they never push content.
+
+## Elevation & Depth
+
+Flat by default: borders, not shadows, separate surfaces. Menus and dialogs get one soft shadow
+(`shadow-md`) because they float over content.
+
+## Shapes
+
+`rounded-sm` (6) controls and rows, `rounded-md` (8) tabs and inputs, `rounded-lg` (10) cards,
+`rounded-xl` (14) dialogs, `rounded-full` pills and dots.
+
+## Motion & Micro-interaction
+
+- Keyboard actions are instant. Never animate something a shortcut opens.
+- Animate only `transform` and `opacity`. Press: `scale(0.97)` on pointer-down (`press`).
+- Menus scale from their trigger: from `scale(0.975)` and `opacity: 0`, `menu-in` / `menu-out`.
+- Moving things use `move`; sheets and drawers use `drawer`. Exits are faster than entrances.
+- Respect `prefers-reduced-motion`: cross-fade instead of moving.
+
+## Voice & Content Strategy
+
+Plain words, sentence case, no jargon. Name things for what they hold ("AI accounts", not
+"Integrations"). Empty states say what goes here and offer the one action that fills it.
+
+## Components
+
+Reusable components live in `packages/ui/src/components`. Each has a `<name>.meta.ts` with
+when not to use it, numeric limits and a canonical example. Screens compose these; they never
+restyle them (`shadcn/no-restyle`).
+
+## Do's and Don'ts
+
+- Do use role tokens (`bg-chrome`, `text-muted-foreground`). Don't use hex values or palette classes like `bg-neutral-100`.
+- Do use one `primary` button per view. Don't make every action a filled button.
+- Do show state with a status pill or dot. Don't colour text to show state.

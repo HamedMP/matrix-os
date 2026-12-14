@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "./theme.css";
+@import "./base.css";
+
+@source "..";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@utility app-drag {
+  app-region: drag;
+}
+
+@utility app-no-drag {
+  app-region: no-drag;
+}

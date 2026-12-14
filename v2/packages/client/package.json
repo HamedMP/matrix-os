@@ -1,0 +1,16 @@
+{
+  "name": "@mos/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./simulated": "./src/simulated/index.ts",
+    "./host": "./src/host.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@mos/contracts": "workspace:*"
+  }
+}

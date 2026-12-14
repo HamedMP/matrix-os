@@ -1,0 +1,29 @@
+{
+  "name": "mos",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp run --filter @mos/web dev",
+    "dev:desktop": "node scripts/dev-desktop.ts",
+    "build": "vp run -r build",
+    "typecheck": "vp run -r typecheck",
+    "lint": "vp lint",
+    "fmt": "vp fmt",
+    "test": "vp test run",
+    "check": "vp fmt --check && vp lint && node scripts/ds-theme.ts --check && node scripts/ds-validate.ts --ci && vp run -r typecheck && vp test run",
+    "check:file": "node scripts/check-file.ts",
+    "ds:theme": "node scripts/ds-theme.ts",
+    "ds:validate": "node scripts/ds-validate.ts"
+  },
+  "devDependencies": {
+    "@shadcn/lint": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:",
+    "yaml": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

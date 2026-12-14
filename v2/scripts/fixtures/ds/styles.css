@@ -1,0 +1,9 @@
+.example {
+  background: var(--background);
+  color: #3b82f6; /* // flag raw-color */
+  border-color: rgb(255, 255, 255); /* // flag raw-color */
+  outline-color: hsl(0 0% 100%); /* // flag raw-color */
+  fill: oklch(62.3% 0.198 259.8); /* // flag raw-color */
+  @apply bg-chrome h-row;
+  @apply gap-missing; /* // flag unknown-token */
+}
