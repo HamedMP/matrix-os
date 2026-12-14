@@ -23,6 +23,8 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     renameTerminal: async () => undefined,
     createTerminal: async () => "main:t1",
     terminalConnector: () => ({ connect: async () => null }),
+    inboxList: async () => ({ items: [], nextCursor: null }),
+    decideApproval: async () => ({ outcome: "applied" as const }),
     now: () => 5_000,
     ...over,
   };
@@ -140,5 +142,65 @@ describe("invalid session names (Greptile #4131)", () => {
     await client.computers.list();
     await expect(client.computer("alice:primary").sessions.rename({ id: "w:t", revision: 1 }, "sk-build")).rejects.toBeInstanceOf(SessionRefusedError);
     expect(renameTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("inbox paging (Greptile #4132)", () => {
+  it("follows the cursor so later approvals appear, and reports a list cut at the cap", async () => {
+    const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ id: `p${n}-${i}`, source: "agents", kind: "approval", state: "done", title: "t", actor: { name: "a" }, createdAt: 1, revision: 1 }));
+    const inboxList = jest.fn(async (_base: string, _token: unknown, cursor: string | null) => {
+      if (cursor === null) return { items: page(0), nextCursor: "c1" };
+      return { items: [{ ...page(1)[0]!, id: "late-approval", state: "needs_you" }], nextCursor: null };
+    });
+    const client = createMobileMatrixClient(deps({ inboxList } as Partial<MobileClientDeps>));
+    await client.computers.list();
+    const result = await client.computer("alice:primary").agents.inbox.list();
+    expect(inboxList).toHaveBeenCalledTimes(2);
+    expect(inboxList.mock.calls[1]?.[2]).toBe("c1");
+    expect(result.items.some((item) => item.id === "late-approval")).toBe(true);
+    expect(result.nextCursor).toBeNull();
+  });
+});
+
+describe("switching self-hosted gateways (Codex P1)", () => {
+  it("opens terminals through the new gateway, never the old connector", async () => {
+    let url = "https://a.example";
+    const terminalConnector = jest.fn((_baseUrl: string) => ({ connect: async () => null }));
+    const client = createMobileMatrixClient(deps({
+      isHosted: () => false,
+      getConnection: async () => ({ id: "self", url, name: "Box", addedAt: 0, token: "Basic x" }),
+      terminalConnector,
+    }));
+    await client.computers.list();
+    await client.computer("self:primary").terminals.connect({ sessionId: "w:t" } as never);
+    url = "https://b.example";
+    await client.computers.list();
+    await client.computer("self:primary").terminals.connect({ sessionId: "w:t" } as never);
+    expect(terminalConnector.mock.calls.map(([baseUrl]) => baseUrl)).toEqual(["https://a.example", "https://b.example"]);
+  });
+});
+
+describe("inbox reads share the request limit without holding a slot (Codex P1)", () => {
+  it("hands the limiter to each read instead of wrapping the whole inbox", async () => {
+    let active = 0;
+    let peak = 0;
+    const inboxList = jest.fn(async (_base: string, _token: unknown, _cursor: string | null, run: <T>(task: () => Promise<T>) => Promise<T>) => {
+      // Two nested reads per inbox (the list and a detail), each scheduled on its own.
+      for (let i = 0; i < 2; i += 1) {
+        await run(async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          active -= 1;
+        });
+      }
+      return { items: [], nextCursor: null };
+    });
+    const many = { ...inventory, items: Array.from({ length: 10 }, (_, i) => ({ ...inventory.items[0]!, handle: `u${i}`, gatewayPath: `/vm/u${i}` })) };
+    const client = createMobileMatrixClient(deps({ inboxList, listInventory: async () => many } as Partial<MobileClientDeps>));
+    const computers = await client.computers.list();
+    await Promise.all(computers.map((computer) => client.computer(computer.id).agents.inbox.list()));
+    expect(inboxList).toHaveBeenCalledTimes(10);
+    expect(peak).toBeLessThanOrEqual(6);
   });
 });

@@ -9,6 +9,7 @@ jest.mock("expo-router", () => {
   return { Stack, Redirect: ({ href }: { href: string }) => { mockRedirect(href); return null; } };
 });
 jest.mock("../../app/_layout", () => ({ useGateway: () => ({ gateway: null }) }));
+jest.mock("../../lib/inbox/inbox-context", () => ({ InboxProvider: ({ children }: { children: unknown }) => children }));
 jest.mock("../../lib/client", () => ({ MobileClientProvider: ({ children }: { children: unknown }) => children }));
 
 import StudioLayout from "../../app/(studio)/_layout";
