@@ -24,7 +24,9 @@ it.each(["event-first", "fd-first"] as const)("%s actual Pi source/owned extensi
   expect(source.revoked_at).not.toBeNull();
   const frames = await f.frames(); expect(frames.filter(frame => frame.prompt)).toHaveLength(1);
   if (order === "fd-first") expect(frames.find(frame => frame.fdStarted)).toMatchObject({ observationAcknowledged: true });
-  expect(frames.find(frame => frame.prompt).tools).toBe("read,ask_user,matrix_routines");
+  expect(frames.find(frame => frame.prompt)).toMatchObject({
+    tools: "read,ask_user,bash,edit,write,matrix_routines", unattendedWriteAllowed: false,
+  });
   expect(JSON.stringify(frames)).not.toMatch(/rcli_|fixture-owner-credential|native_[a-f0-9]{48}/);
 }, 15000);
 
@@ -51,7 +53,8 @@ it.each(["owner", "Chat", "run", "turn", "provider"])("validates canonical %s fr
 
 it.each(["0.99.2", "1.0.1", "latest"])("ordinary Pi %s continues without new routine authority", async version => {
   f = await piFixture({ operation: { operation: "list" }, version });
-  await f.start("chat_pi_unsupported"); await f.f.canonical.drain();
+  await f.start("chat_pi_unsupported", { permission: "supervised", interaction: "review" });
+  await f.f.canonical.drain();
   expect(f.httpCalls()).toBe(0); expect((await f.frames()).find(frame => frame.prompt).tools).toBe("read,ask_user");
   expect(await f.data.db.selectFrom("routine_cli_sources").selectAll().execute()).toEqual([]);
 }, 10000);

@@ -1,10 +1,11 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open } from "node:fs/promises";
-import { join, resolve, relative } from "node:path";
+import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TerminalScrollLineSchema, TerminalScrollStateSchema, type TerminalScrollState } from "@matrix-os/contracts";
 
-export const NATIVE_SCROLL_PLUGIN = fileURLToPath(new URL("../assets/scroll-v1.wasm", import.meta.url));
+// Keep this a filesystem path when renderer test bundlers also load the Node adapter.
+export const NATIVE_SCROLL_PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), "../assets/scroll-v1.wasm");
 
 /** Append one OS plugin grant without replacing the owner's other grants. */
 export async function prepareNativeScrollPlugin(homePath: string, env: Record<string, string>, pluginPath = NATIVE_SCROLL_PLUGIN): Promise<void> {
