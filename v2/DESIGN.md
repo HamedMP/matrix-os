@@ -18,6 +18,14 @@ colors:
     accent-foreground: "#171717"
     sidebar-hover: "#ececec"
     sidebar-selected: "#e5e5e5"
+    sidebar-soft: "#0000000b"
+    sidebar-place-selected: "#e6e6e6"
+    sidebar-line: "#0000001a"
+    sidebar-action-foreground: "#555555"
+    sidebar-key-foreground: "#646464"
+    sidebar-online: "#13b887"
+    sidebar-connecting: "#4383eb"
+    sidebar-offline: "#aaaaaa"
     primary: "#171717"
     primary-foreground: "#fafafa"
     secondary: "#f5f5f5"
@@ -92,6 +100,14 @@ colors:
     accent-foreground: "#f0f0f0"
     sidebar-hover: "#222222"
     sidebar-selected: "#2c2c2c"
+    sidebar-soft: "#222222"
+    sidebar-place-selected: "#2c2c2c"
+    sidebar-line: "#ffffff1a"
+    sidebar-action-foreground: "#acacac"
+    sidebar-key-foreground: "#acacac"
+    sidebar-online: "#34d399"
+    sidebar-connecting: "#60a5fa"
+    sidebar-offline: "#737373"
     primary: "#e5e5e5"
     primary-foreground: "#171717"
     secondary: "#262626"
@@ -212,7 +228,46 @@ typography:
     fontWeight: 400
     lineHeight: 18px
     letterSpacing: 0em
+  sidebar-place:
+    fontFamily: Geist Variable
+    fontSize: var(--text-body)
+    fontWeight: 450
+    lineHeight: 1.4
+    letterSpacing: normal
+  sidebar-section:
+    fontFamily: Geist Variable
+    fontSize: var(--text-small)
+    fontWeight: 500
+    lineHeight: 1.4
+    letterSpacing: normal
+  sidebar-meta:
+    fontFamily: Geist Variable
+    fontSize: var(--text-caption)
+    fontWeight: 400
+    lineHeight: 1.4
+    letterSpacing: normal
+  sidebar-owner:
+    fontFamily: Geist Variable
+    fontSize: var(--text-small)
+    fontWeight: 550
+    lineHeight: 18px
+    letterSpacing: normal
+  sidebar-action:
+    fontFamily: Geist Variable
+    fontSize: 11.5px
+    fontWeight: 460
+    lineHeight: 16px
+    letterSpacing: normal
+  sidebar-key:
+    fontFamily: Geist Variable
+    fontSize: 10.5px
+    fontWeight: 500
+    lineHeight: 15px
+    letterSpacing: normal
 rounded:
+  sidebar: 7px
+  sidebar-key: 5px
+  sidebar-tile: 4px
   sm: 6px
   md: 8px
   lg: 10px
@@ -222,7 +277,12 @@ rounded:
 spacing:
   titlebar: 36px
   rail: 40px
-  sidebar: 260px
+  sidebar: 292px
+  sidebar-inset: 10px
+  sidebar-heading: 30px
+  sidebar-action: 26px
+  sidebar-icon: 15px
+  sidebar-compact: 25px
   side-column: 300px
   status-bar: 24px
   row: 29px
@@ -315,6 +375,11 @@ Emphasis comes from weight (`font-medium`, `font-semibold`), not size. Numbers t
 The window is chrome around one inset workspace. Fixed sizes come from tokens:
 `h-titlebar`, `w-rail`, `w-sidebar`, `w-side-column`, `h-status-bar`, `h-row`, `h-tab`, `h-control`.
 Everything else uses the default 4 px spacing scale. Transient panels overlay; they never push content.
+
+The Library sidebar uses 10 px insets, contiguous rows and 7 px corners. Place names use
+`text-sidebar-place` with medium weight on selection. Counts use `text-sidebar-meta` in
+muted foreground. At 740 px high and below, section buttons shrink to 26 px
+and place rows keep at least 25 px plus room for larger type.
 
 ## Elevation & Depth
 

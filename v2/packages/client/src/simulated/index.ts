@@ -1,4 +1,4 @@
-import { ComputerId } from "@mos/contracts";
+import { ComputerId, defaultDesktopPreferences } from "@mos/contracts";
 
 import { hostChats } from "../chat/index.ts";
 import { hostFiles } from "../files/index.ts";
@@ -8,6 +8,7 @@ import { hostTerminals } from "../local/index.ts";
 import type { TerminalsPort } from "../local/port.ts";
 import { defaultApps, simulatedApps } from "./apps.ts";
 import { applyCommand } from "./commands.ts";
+import { browserDesktopStorage, createDesktopPreferences } from "./desktop.ts";
 import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
 
 export type { WorldStorage } from "./storage.ts";
@@ -15,6 +16,7 @@ export type { WorldStorage } from "./storage.ts";
 const cmp = (slug: string) => ComputerId.parse(`cmp_${slug}`);
 
 const emptyWorld: WorldSnapshot = {
+  desktop: defaultDesktopPreferences,
   computers: [
     { id: cmp("this"), name: "This computer", connection: "local", reachability: "online", isThisComputer: true },
   ],
@@ -31,6 +33,7 @@ export const freshInstallWorld: WorldSnapshot = { ...emptyWorld, appInstallation
 type SimulatedOptions = {
   readonly seed?: WorldSnapshot;
   readonly storage?: WorldStorage | null;
+  readonly desktopStorage?: WorldStorage | null;
   readonly files?: FilesPort;
   readonly terminals?: TerminalsPort;
 };
@@ -38,12 +41,18 @@ type SimulatedOptions = {
 export const createSimulatedClient = ({
   seed = freshInstallWorld,
   storage,
+  desktopStorage = storage === null ? null : undefined,
   files = hostFiles(),
   terminals = hostTerminals(),
 }: SimulatedOptions = {}): MatrixClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
-  let world = loadWorld(store, seed);
+  const desktop = createDesktopPreferences(
+    desktopStorage === null ? undefined : (desktopStorage ?? browserDesktopStorage()),
+  );
+  const loaded = loadWorld(store, seed);
+  const preferences = desktop.snapshot();
+  let world: WorldSnapshot = loaded.desktop === preferences ? loaded : { ...loaded, desktop: preferences };
   if (!world.appInstallations) world = { ...world, appInstallations: defaultApps(world) };
   const publish = (next: WorldSnapshot) => {
     world = next;
@@ -66,6 +75,14 @@ export const createSimulatedClient = ({
       return () => listeners.delete(onChange);
     },
     dispatch: (command) => {
+      if (command.type === "updateDesktopPreferences" || command.type === "undoDesktopPreferences") {
+        const result = desktop.dispatch(command);
+        if (result.ok) {
+          world = { ...world, desktop: desktop.snapshot() };
+          for (const listener of listeners) listener();
+        }
+        return result;
+      }
       const outcome = applyCommand(world, command);
       if (outcome.world !== world) publish(outcome.world);
       return outcome.result;

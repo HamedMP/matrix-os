@@ -79,7 +79,11 @@ pub fn fact(terminal: &Value) -> Option<Value> {
         json!({"name": clip(name, 64), "argv": argv})
     });
     let status = &terminal["status"];
-    let agent = status["app"].as_str().and_then(harness).map(|harness| {
+    let app = status["app"]
+        .as_str()
+        .and_then(harness)
+        .or_else(|| crate::link::agents::detect(foreground));
+    let agent = app.map(|harness| {
         let detail = status["msg"].as_str().map(|m| clip(m, 200)).filter(|m| !m.is_empty());
         json!({"harness": harness, "state": state(status["state"].as_str().unwrap_or("idle")), "detail": detail})
     });

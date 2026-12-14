@@ -34,6 +34,8 @@ impl Display {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Start {
     pub computer_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<super::agents::Launch>,
     pub cwd: Option<String>,
     pub cols: u16,
     pub rows: u16,

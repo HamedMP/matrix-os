@@ -45,6 +45,7 @@ export type LiveEdited = z.infer<typeof LiveEdited>;
 export const ControlMethod = z.enum([
   "live.edit",
   "terminals.start",
+  "terminals.image",
   "terminals.rename",
   "terminals.end",
   "layout.read",

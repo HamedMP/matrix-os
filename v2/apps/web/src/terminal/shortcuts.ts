@@ -1,5 +1,6 @@
 import { binding, modifierOf } from "../keyboard/keymap";
 
+import { toward, balance, moveToTab } from "./dock";
 import { requestClose } from "./end-terminal";
 import { moveFocus, nudgeSplit, selectedTab, splitFocused, toggleZoom, workspaceOf } from "./store";
 
@@ -31,6 +32,16 @@ const paneActions: Readonly<Record<string, (key: string) => void>> = {
 };
 
 const focusActions: Readonly<Record<string, (key: string) => void>> = {
+  "⌘⇧KeyT": moveToTab,
+  "⌘⇧Equal": balance,
+  "⌘⇧ArrowLeft": (key) => toward(key, "left", true),
+  "⌘⇧ArrowRight": (key) => toward(key, "right", true),
+  "⌘⇧ArrowUp": (key) => toward(key, "up", true),
+  "⌘⇧ArrowDown": (key) => toward(key, "down", true),
+  "⌘⌥⇧ArrowLeft": (key) => toward(key, "left", false),
+  "⌘⌥⇧ArrowRight": (key) => toward(key, "right", false),
+  "⌘⌥⇧ArrowUp": (key) => toward(key, "up", false),
+  "⌘⌥⇧ArrowDown": (key) => toward(key, "down", false),
   "⌘BracketLeft": (key) => moveFocus(key, -1),
   "⌘BracketRight": (key) => moveFocus(key, 1),
 };

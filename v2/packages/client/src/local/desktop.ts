@@ -1,5 +1,8 @@
 import {
   AttachMessage,
+  imageChunkBytes,
+  ImageSaved,
+  maxImageBytes,
   ControlMessage,
   LiveEdited,
   maxInputBytes,
@@ -32,6 +35,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
   let facts: readonly TerminalFacts[] = [];
   let control: MessagePort | null = null;
   let nextId = 1;
+  let saving = false;
 
   window.addEventListener("message", (event) => {
     const data: unknown = event.data;
@@ -128,6 +132,22 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
       return reply.sessionId;
     },
     ...(remote ? { editLive: async (edit) => LiveEdited.parse(await call("live.edit", edit)) } : {}),
+    saveImage: async (sessionId, image) => {
+      if (saving || image.size > maxImageBytes || image.size === 0) throw new TerminalsError("rejected");
+      saving = true;
+      const transfer = "img_" + randomId();
+      try {
+        for (let offset = 0; offset < image.size; offset += imageChunkBytes) {
+          const data = new Uint8Array(await image.slice(offset, offset + imageChunkBytes).arrayBuffer());
+          const done = offset + data.length === image.size;
+          const { path } = ImageSaved.parse(await call("terminals.image", { sessionId, transfer, offset, data, done }));
+          if (done && path) return path;
+        }
+        throw new TerminalsError("rejected");
+      } finally {
+        saving = false;
+      }
+    },
     rename: async (sessionId, title) => {
       await call("terminals.rename", { sessionId, title });
     },

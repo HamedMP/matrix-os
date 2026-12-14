@@ -1,4 +1,5 @@
 import type {
+  AgentLaunch,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -13,6 +14,7 @@ import type {
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
 export type NewTerminal = {
+  readonly agent?: AgentLaunch;
   readonly cwd: string | null;
   readonly cols: number;
   readonly rows: number;
@@ -47,6 +49,7 @@ export type TerminalsPort = {
   readonly subscribe: (onChange: () => void) => () => void;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
   readonly editLive?: (edit: LiveEdit) => Promise<LiveEdited>;
+  readonly saveImage: (sessionId: SessionId, image: Blob) => Promise<string>;
   readonly rename: (sessionId: SessionId, title: string) => Promise<void>;
   readonly end: (sessionId: SessionId) => Promise<void>;
   readonly attach: (params: AttachTerminal, handlers: AttachHandlers) => TerminalConnection;

@@ -1,6 +1,6 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal" | "files" | "chat";
+export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "confirm" | "files" | "chat";
 
 export type Shortcut = {
   readonly id: string;
@@ -98,6 +98,13 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     description: "Panes in the open terminal tab.",
     modifierGroup: null,
     shortcuts: [
+      { id: "terminal-confirm", label: "Confirm end terminal", keys: ["⌘", "↵"], scope: "confirm" },
+      { id: "terminal-cancel", label: "Cancel end terminal", keys: ["Esc"], scope: "confirm" },
+      { id: "terminal-resume", label: "Restart agent in ended pane", keys: ["⌘", "⇧", "R"], scope: "terminal" },
+      { id: "terminal-restart", label: "New shell in ended pane", keys: ["⌘", "⇧", "N"], scope: "terminal" },
+      { id: "terminal-find", label: "Find in terminal", keys: ["⌘", "F"], scope: "terminal" },
+      { id: "terminal-copy", label: "Keyboard copy mode", keys: ["⌘", "⇧", "Y"], scope: "terminal" },
+      { id: "terminal-paste", label: "Paste text or image", keys: ["⌘", "V"], scope: "terminal" },
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },
       { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"], scope: "terminal" },
@@ -116,7 +123,37 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
         scope: "terminal",
         ...shadowing(bindings, "⌘"),
       },
+      { id: "terminal-balance", label: "Equalize panes", keys: ["⌘", "⇧", "="], scope: "terminal" },
+      { id: "terminal-move", label: "Move pane to a new tab", keys: ["⌘", "⇧", "T"], scope: "terminal" },
+      { id: "terminal-swap", label: "Swap with adjacent pane", keys: ["⌘", "⇧", "← → ↑ ↓"], scope: "terminal" },
+      { id: "terminal-adjacent", label: "Focus adjacent pane", keys: ["⌘", "⌥", "⇧", "← → ↑ ↓"], scope: "terminal" },
       { id: "terminal-resize", label: "Resize the focused split", keys: ["⌘", "⌃", "← → ↑ ↓"], scope: "terminal" },
+    ],
+  },
+  {
+    id: "copy",
+    title: "Terminal copy and find",
+    description: "While selecting terminal history.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "copy-move", label: "Move by cell", keys: ["h j k l"], scope: "copy" },
+      { id: "copy-word", label: "Move by word", keys: ["w b e"], scope: "copy" },
+      { id: "copy-bigword", label: "Move by space-separated word", keys: ["⇧", "W B E"], scope: "copy" },
+      { id: "copy-para", label: "Move by paragraph", keys: ["{ }"], scope: "copy" },
+      { id: "copy-last", label: "Last line", keys: ["⇧", "G"], scope: "copy" },
+      { id: "copy-reverse", label: "Reverse search direction", keys: ["⇧", "N"], scope: "copy" },
+      { id: "copy-row", label: "Select whole lines", keys: ["⇧", "V"], scope: "copy" },
+      { id: "copy-page", label: "Full or half page", keys: ["⌃", "B F U D"], scope: "copy" },
+      { id: "copy-line", label: "Start or end of line", keys: ["0 $"], scope: "copy" },
+      { id: "copy-end", label: "First line", keys: ["g"], scope: "copy" },
+      { id: "copy-select", label: "Select text", keys: ["v Space"], scope: "copy" },
+      { id: "copy-find", label: "Search both ways", keys: ["/ ?"], scope: "copy", shadows: "shortcuts" },
+      { id: "copy-repeat", label: "Repeat search", keys: ["n"], scope: "copy" },
+      { id: "copy-yank", label: "Copy selection", keys: ["y ↵"], scope: "copy" },
+      { id: "copy-exit", label: "Leave copy mode", keys: ["q Esc"], scope: "copy" },
+      { id: "find-next", label: "Previous match", keys: ["↵"], scope: "find" },
+      { id: "find-prev", label: "Next match", keys: ["⇧", "↵"], scope: "find" },
+      { id: "find-exit", label: "Leave find", keys: ["Esc"], scope: "find" },
     ],
   },
   {

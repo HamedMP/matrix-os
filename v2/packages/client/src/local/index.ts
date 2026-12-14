@@ -12,6 +12,7 @@ export const webTerminals: TerminalsPort = {
   facts: () => noFacts,
   subscribe: () => () => undefined,
   start: () => Promise.reject(new TerminalsError("unavailable")),
+  saveImage: () => Promise.reject(new TerminalsError("unavailable")),
   rename: () => Promise.reject(new TerminalsError("unavailable")),
   end: () => Promise.reject(new TerminalsError("unavailable")),
   attach: (_params, handlers) => {

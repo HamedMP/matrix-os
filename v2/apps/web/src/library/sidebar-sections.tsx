@@ -1,7 +1,8 @@
 import { isLiveSpaceId } from "@mos/client";
 import { ContextMenu } from "@mos/ui/components/context-menu";
 import { IconButton } from "@mos/ui/components/icon-button";
-import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
+import { SidebarSection } from "@mos/ui/components/sidebar-section";
+import { SidebarRow } from "@mos/ui/components/sidebar-row";
 import { Link, useRouter } from "@tanstack/react-router";
 import { ArrowUpRight, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
 import { useRef, useState, type ReactElement, cloneElement, type ComponentProps } from "react";
@@ -26,24 +27,22 @@ const SectionActions = ({ noun, all, onCreate }: SectionActionsProps) => {
   const router = useRouter();
   const create = useRef<HTMLSpanElement>(null);
   return (
-    <span className="flex items-center gap-1">
+    <>
       <IconButton
-        size="sm"
-        label={`All ${noun}s`}
+        label={`All ${noun}s · Enter`}
         icon={<ArrowUpRight />}
         onClick={() => void router.navigate({ to: all })}
       />
       <span ref={create} className="flex">
         <IconButton
-          size="sm"
-          label={`New ${noun}`}
+          label={`New ${noun} · Enter`}
           icon={<Plus />}
           onClick={() => {
             if (create.current) onCreate(create.current);
           }}
         />
       </span>
-    </span>
+    </>
   );
 };
 
@@ -109,7 +108,7 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
       : world.projects;
   return (
     <>
-      <SectionHeader
+      <SidebarSection
         label="Projects"
         hint="⌥P"
         count={projects.length}
@@ -122,32 +121,32 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
             onCreate={() => void router.navigate({ to: "/projects/new" })}
           />
         }
-      />
-      {expanded && projects.length === 0 ? (
-        <SidebarRow icon={<Plus />} label="New project" render={<Link to="/projects/new" />} />
-      ) : null}
-      {expanded
-        ? projects.map((project) => {
-            const count = items.filter((item) => item.projectId === project.id).length;
-            return (
-              <Editable
-                key={project.id}
-                edit={{ kind: "project", id: project.id }}
-                target={{ kind: "project", item: project }}
-                remove={{ kind: "project", id: project.id }}
-                actions={actions}
-              >
-                <SidebarRow
-                  icon={libraryIcon(project)}
-                  label={project.name}
-                  selected={scope.kind === "project" && scope.projectId === project.id}
-                  render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
-                  {...(count > 0 ? { meta: count } : {})}
-                />
-              </Editable>
-            );
-          })
-        : null}
+      >
+        {projects.length === 0 ? (
+          <SidebarRow icon={<Plus />} label="New project" render={<Link to="/projects/new" />} />
+        ) : null}
+        {projects.map((project) => {
+          const count = items.filter((item) => item.projectId === project.id).length;
+          return (
+            <Editable
+              key={project.id}
+              edit={{ kind: "project", id: project.id }}
+              target={{ kind: "project", item: project }}
+              remove={{ kind: "project", id: project.id }}
+              actions={actions}
+            >
+              <SidebarRow
+                icon={libraryIcon(project)}
+                label={project.name}
+                title={project.name}
+                selected={scope.kind === "project" && scope.projectId === project.id}
+                render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
+                meta={count}
+              />
+            </Editable>
+          );
+        })}
+      </SidebarSection>
       {actions.ui}
     </>
   );
@@ -174,44 +173,44 @@ export const SpacesSection = ({ expanded, onToggle }: SectionProps) => {
     actions.edit({ kind: "new-space" }, anchor, { side: "right", align: "start" });
   return (
     <>
-      <SectionHeader
+      <SidebarSection
         label="Spaces"
         hint="⌥S"
         count={spaces.length}
         expanded={expanded}
         onToggle={onToggle}
         actions={<SectionActions noun="Space" all="/spaces" onCreate={createSpace} />}
-      />
-      {expanded && spaces.length === 0 ? (
-        <SidebarRow icon={<Plus />} label="New Space" onClick={(event) => createSpace(event.currentTarget)} />
-      ) : null}
-      {expanded
-        ? spaces.map((space) => {
-            const count = items.filter((item) => itemInScope(world, { kind: "space", spaceId: space.id }, item)).length;
-            const row = (
-              <SidebarRow
-                key={space.id}
-                icon={libraryIcon(space)}
-                label={space.name}
-                selected={scope.kind === "space" && scope.spaceId === space.id}
-                render={<Link to="/spaces/$spaceId" params={{ spaceId: space.id }} search={{ view: "overview" }} />}
-                {...(count > 0 ? { meta: count } : {})}
-              />
-            );
-            if (isLiveSpaceId(space.id)) return row;
-            return (
-              <Editable
-                key={space.id}
-                edit={{ kind: "space", id: space.id }}
-                target={{ kind: "space", item: space }}
-                remove={{ kind: "space", id: space.id }}
-                actions={actions}
-              >
-                {row}
-              </Editable>
-            );
-          })
-        : null}
+      >
+        {spaces.length === 0 ? (
+          <SidebarRow icon={<Plus />} label="New Space" onClick={(event) => createSpace(event.currentTarget)} />
+        ) : null}
+        {spaces.map((space) => {
+          const count = items.filter((item) => itemInScope(world, { kind: "space", spaceId: space.id }, item)).length;
+          const row = (
+            <SidebarRow
+              key={space.id}
+              icon={libraryIcon(space)}
+              label={space.name}
+              title={space.name}
+              selected={scope.kind === "space" && scope.spaceId === space.id}
+              render={<Link to="/spaces/$spaceId" params={{ spaceId: space.id }} search={{ view: "overview" }} />}
+              meta={count}
+            />
+          );
+          if (isLiveSpaceId(space.id)) return row;
+          return (
+            <Editable
+              key={space.id}
+              edit={{ kind: "space", id: space.id }}
+              target={{ kind: "space", item: space }}
+              remove={{ kind: "space", id: space.id }}
+              actions={actions}
+            >
+              {row}
+            </Editable>
+          );
+        })}
+      </SidebarSection>
       {actions.ui}
     </>
   );

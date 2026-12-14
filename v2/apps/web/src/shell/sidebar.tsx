@@ -1,15 +1,18 @@
 import { IconButton } from "@mos/ui/components/icon-button";
 import { Kbd } from "@mos/ui/components/kbd";
 import { SearchField } from "@mos/ui/components/search-field";
-import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
+import { ResizeDivider } from "@mos/ui/components/resize-divider";
+import { ScrollArea } from "@mos/ui/components/scroll-area";
+import { SidebarSection } from "@mos/ui/components/sidebar-section";
+import { SidebarRow } from "@mos/ui/components/sidebar-row";
 import { StatusDot } from "@mos/ui/components/status";
 import { Link, useMatchRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { ArrowUpRight, Layers, LayoutList, Plus } from "lucide-react";
-import { useState } from "react";
 
 import { computerIcon, computerMeta, computerStatus } from "../labels";
 import { Finder, setFinderOpen } from "../library/finder";
 import { useAllItems, useEffectiveScope } from "../library/live";
+import { scopeKey } from "../library/scope";
 import { ScopedTabs } from "../library/scoped-tabs";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
 import { ChatSidebar } from "../chat/chat-sidebar";
@@ -18,8 +21,7 @@ import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
 import { SettingsSidebar } from "../settings/settings-sidebar";
 import { QuickStarts } from "../terminal/sidebar-footer";
-
-type SectionId = "computers" | "projects" | "spaces";
+import { useSidebarLayout } from "./sidebar-state";
 
 export const Sidebar = () => {
   const matchRoute = useMatchRoute();
@@ -37,10 +39,7 @@ const LibrarySidebar = () => {
   const bindings = useBindings();
   const scope = useEffectiveScope();
   const items = useAllItems();
-  const [closed, setClosed] = useState<readonly SectionId[]>([]);
-  const toggle = (id: SectionId) =>
-    setClosed((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
-  const isOpen = (id: SectionId) => !closed.includes(id);
+  const { height, setHeight, isOpen, toggle } = useSidebarLayout();
   const running = (computerId?: string) =>
     items.filter((item) => item.status === "working" && (computerId === undefined || item.computerId === computerId))
       .length;
@@ -49,48 +48,40 @@ const LibrarySidebar = () => {
       state.location.pathname === "/computers" && Reflect.get(state.location.search, "view") === "work",
   });
 
-  return (
-    <nav aria-label="Library" className="flex min-h-0 w-full flex-col pt-0.5 pb-2">
-      <div className="shrink-0 px-2 pb-2" data-finder-anchor="">
-        <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => setFinderOpen(true)} />
-      </div>
-      {/* Rows keep their height; only this middle part scrolls, so a long Tabs list never squeezes the rest. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-2 *:shrink-0">
-        <SidebarRow
-          icon={<LayoutList />}
-          label="All sessions"
-          selected={allSessions}
-          meta={items.length}
-          render={
-            <Link to="/computers" search={{ view: "work" }} activeOptions={{ exact: true, includeSearch: true }} />
-          }
-        />
-        <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
-        <SectionHeader
-          label="Computers"
-          count={world.computers.length}
-          expanded={isOpen("computers")}
-          onToggle={() => toggle("computers")}
-          hint="⌥C"
-          actions={
-            <span className="flex items-center gap-1">
-              <IconButton
-                size="sm"
-                label="All computers"
-                icon={<ArrowUpRight />}
-                onClick={() => void router.navigate({ to: "/computers", search: { view: "overview" } })}
-              />
-              <IconButton
-                size="sm"
-                label="Add computer"
-                icon={<Plus />}
-                onClick={() => void router.navigate({ to: "/computers/add" })}
-              />
-            </span>
-          }
-        />
-        {isOpen("computers") ? (
-          <>
+  const places = (
+    <div className="flex min-h-18 flex-col" style={{ height: height ?? "auto" }}>
+      <ScrollArea label="Places">
+        <div className="library-places flex flex-col px-sidebar-inset">
+          <SidebarRow
+            icon={<LayoutList />}
+            label="All sessions"
+            selected={allSessions}
+            meta={items.length}
+            render={
+              <Link to="/computers" search={{ view: "work" }} activeOptions={{ exact: true, includeSearch: true }} />
+            }
+          />
+          <SidebarSection
+            label="Computers"
+            count={world.computers.length}
+            expanded={isOpen("computers")}
+            onToggle={() => toggle("computers")}
+            hint="⌥C"
+            actions={
+              <>
+                <IconButton
+                  label="All computers · ⌥0"
+                  icon={<ArrowUpRight />}
+                  onClick={() => void router.navigate({ to: "/computers", search: { view: "overview" } })}
+                />
+                <IconButton
+                  label="Add computer · Enter"
+                  icon={<Plus />}
+                  onClick={() => void router.navigate({ to: "/computers/add" })}
+                />
+              </>
+            }
+          >
             <SidebarRow
               icon={<Layers />}
               label="All computers"
@@ -145,16 +136,29 @@ const LibrarySidebar = () => {
                 />
               );
             })}
-          </>
-        ) : null}
-        <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
-        <ProjectsSection expanded={isOpen("projects")} onToggle={() => toggle("projects")} />
-        <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
-        <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
-        <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
-        <ScopedTabs />
+          </SidebarSection>
+          <ProjectsSection expanded={isOpen("projects")} onToggle={() => toggle("projects")} />
+          <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
+        </div>
+      </ScrollArea>
+    </div>
+  );
+
+  return (
+    <nav aria-label="Library" className="library-sidebar flex min-h-0 w-full flex-col pt-0.5 pb-1.5">
+      <div className="shrink-0 px-sidebar-inset pb-1" data-finder-anchor="">
+        <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => setFinderOpen(true)} />
       </div>
-      <div className="shrink-0 px-2">
+      {places}
+      <ResizeDivider label="Resize places" onCommit={setHeight} />
+      <div className="library-tabs flex flex-1 flex-col">
+        <ScrollArea key={scopeKey(scope)} label="Tabs">
+          <div className="library-sessions px-sidebar-inset">
+            <ScopedTabs />
+          </div>
+        </ScrollArea>
+      </div>
+      <div className="shrink-0 px-sidebar-inset">
         <QuickStarts />
       </div>
       <Finder />

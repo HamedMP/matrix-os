@@ -65,3 +65,77 @@
     translate: -50% 0;
   }
 }
+
+@layer components {
+  .desktop-surface[data-wallpaper]::before,
+  .desktop-surface[data-wallpaper]::after {
+    display: none;
+  }
+
+  .desktop-wallpaper,
+  .desktop-grid,
+  .desktop-background {
+    position: absolute;
+    inset: 0;
+  }
+
+  .desktop-wallpaper {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .desktop-grid {
+    overflow: auto;
+    touch-action: none;
+  }
+
+  .desktop-item,
+  .desktop-selection,
+  .desktop-item-panel {
+    position: absolute;
+  }
+
+  .desktop-item[data-moving] {
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .desktop-item[data-cut] {
+    opacity: 0.55;
+  }
+
+  .desktop-selection {
+    z-index: 2;
+    pointer-events: none;
+    border: 1px solid var(--color-ring);
+    background-color: var(--color-status-info-tint);
+  }
+
+  .desktop-item-panel {
+    z-index: 3;
+  }
+
+  .desktop-photo-label {
+    color: light-dark(var(--color-primary-foreground), var(--color-primary));
+    background: var(--color-scrim);
+    text-shadow: 0 1px 2px var(--color-shadow-window);
+  }
+
+  .desktop-calm-preview {
+    background:
+      radial-gradient(
+        ellipse at 100% 100%,
+        color-mix(in oklab, var(--color-wallpaper-glow) 28%, transparent),
+        transparent 68%
+      ),
+      radial-gradient(
+        ellipse at 0% 0%,
+        color-mix(in oklab, var(--color-wallpaper-glow-cool) 12%, transparent),
+        transparent 55%
+      ),
+      var(--color-chrome);
+  }
+}

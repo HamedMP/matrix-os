@@ -1,13 +1,16 @@
 import "@xterm/xterm/css/xterm.css";
 
+import { TerminalsError } from "@mos/client";
 import type { NewTerminal, TerminalConnection, TerminalsPort } from "@mos/client";
 import type { SessionId, TerminalEnd } from "@mos/contracts";
-import { FitAddon } from "@xterm/addon-fit";
+import { TerminalFit } from "./fit";
+import { freshScreen } from "./startup";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 
+import { receiveImages, quotePath } from "./paste";
+import { enableAcceleration, followTitle } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
 
@@ -26,29 +29,27 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-const historyLines = 3000;
+const historyLines = 10_000;
 const reconnectMs = 1000;
-const resizeSettleMs = 160;
 
 const cwdOf = (data: string) => {
   try {
     const url = new URL(data);
     return url.protocol === "file:" ? decodeURIComponent(url.pathname) : null;
   } catch (error) {
-    if (error instanceof TypeError) return null;
+    if (error instanceof TypeError || error instanceof URIError) return null;
     throw error;
   }
 };
 
 export class XtermHost {
   private readonly term: Terminal;
-  private readonly fit = new FitAddon();
+  private readonly fit: TerminalFit;
   private connection: TerminalConnection | null = null;
   private sessionId: SessionId | null = null;
   private disposed = false;
   private retryTimer = 0;
-  private resizeTimer = 0;
-  private frame = 0;
+
   private retryStart: (() => void) | null = null;
   private readonly cleanups: (() => void)[] = [];
 
@@ -64,29 +65,32 @@ export class XtermHost {
       fontFamily: fontStacks[terminalFont().family],
       fontSize: terminalFont().size,
       lineHeight: 1.25,
-      scrollback: 10_000,
+      scrollback: historyLines,
       macOptionIsMeta: true,
       theme: xtermTheme(look),
     });
-    this.term.loadAddon(this.fit);
+
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = "11";
     this.term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
     this.term.open(element);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      this.term.loadAddon(webgl);
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      console.warn("terminal: WebGL unavailable, using the DOM renderer");
-    }
-    this.fit.fit();
+    this.cleanups.push(
+      receiveImages(element, async (file) => {
+        const { connection, sessionId } = this;
+        if (!connection || !sessionId) throw new Error("Terminal disconnected");
+        this.term.focus();
+        const path = await terminals.saveImage(sessionId, file);
+        if (this.connection !== connection || this.sessionId !== sessionId) throw new Error("Terminal changed");
+        this.term.paste(quotePath(path));
+      }),
+    );
+    enableAcceleration(this.term);
+    this.fit = new TerminalFit(this.term, element);
     const disposables = [
       this.term.onData((data) => this.connection?.write(data)),
       this.term.onBinary((data) => this.connection?.write(data)),
-      this.term.onTitleChange((title) => events.onTitle(title.slice(0, 120))),
+      followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);
         if (cwd) events.onCwd(cwd.slice(0, 4096));
@@ -96,9 +100,6 @@ export class XtermHost {
     this.cleanups.push(() => {
       for (const disposable of disposables) disposable.dispose();
     });
-    const observer = new ResizeObserver(() => this.scheduleFit());
-    observer.observe(element);
-    this.cleanups.push(() => observer.disconnect());
     const onFocus = () => this.connection?.focus(true);
     const onBlur = () => this.connection?.focus(false);
     element.addEventListener("focusin", onFocus);
@@ -115,6 +116,8 @@ export class XtermHost {
     this.events.onState({ kind: "starting" });
     this.retryStart = null;
     try {
+      await this.fit.settle();
+      if (this.disposed) return;
       const sessionId = await begin({
         cwd,
         cols: this.term.cols,
@@ -125,6 +128,10 @@ export class XtermHost {
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (this.disposed) return;
+      if (error instanceof TerminalsError && error.reason === "rejected") {
+        this.events.onState({ kind: "ended", end: { reason: "lost", exitCode: null } });
+        return;
+      }
       this.retryStart = () => void this.start(cwd, begin);
       this.events.onState({ kind: this.terminals.status().state === "unavailable" ? "unavailable" : "reconnecting" });
       this.scheduleReconnect();
@@ -136,32 +143,33 @@ export class XtermHost {
     if (this.terminals.availability === "needs-desktop") return this.events.onState({ kind: "needs-desktop" });
     this.connection?.detach();
     this.connection = null;
-    void this.settle().then(() => {
+    this.fit.disconnected();
+    void this.fit.settle().then(() => {
       if (!this.disposed && this.sessionId === sessionId && !this.connection) this.connect(sessionId);
     });
   }
 
-  private async settle() {
-    await document.fonts.ready;
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    if (this.disposed || this.element.clientWidth === 0 || this.element.clientHeight === 0) return;
-    this.fit.fit();
-  }
-
   private connect(sessionId: SessionId) {
+    this.fit.attaching();
     this.term.reset();
+    const startup = freshScreen();
     const connection = this.terminals.attach(
       { sessionId, cols: this.term.cols, rows: this.term.rows, history: historyLines, display: this.facts() },
       {
-        onAttached: () => this.events.onState({ kind: "live" }),
-        onData: (bytes, done) => this.term.write(bytes, done),
+        onAttached: () => {
+          this.fit.attached(connection);
+          this.events.onState({ kind: "live" });
+        },
+        onData: (bytes, done) => this.term.write(startup(bytes, this.term.rows), done),
         onEnd: (end) => {
           this.connection = null;
+          this.fit.disconnected();
           this.sessionId = null;
           this.events.onState({ kind: "ended", end });
         },
         onFailed: (reason) => {
           this.connection = null;
+          this.fit.disconnected();
           if (reason === "not-found") {
             this.sessionId = null;
             return this.events.onState({ kind: "ended", end: { reason: "lost", exitCode: null } });
@@ -187,8 +195,12 @@ export class XtermHost {
     if (this.term.options.fontFamily === family && this.term.options.fontSize === font.size) return;
     this.term.options.fontFamily = family;
     this.term.options.fontSize = font.size;
-    this.scheduleFit();
+    this.fit.schedule();
     this.connection?.facts(this.facts());
+  }
+
+  terminal() {
+    return this.term;
   }
 
   focus() {
@@ -198,10 +210,10 @@ export class XtermHost {
   dispose() {
     this.disposed = true;
     window.clearTimeout(this.retryTimer);
-    window.clearTimeout(this.resizeTimer);
-    cancelAnimationFrame(this.frame);
+    this.fit.dispose();
     this.connection?.detach();
     this.connection = null;
+    this.fit.disconnected();
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     this.term.dispose();
   }
@@ -210,25 +222,6 @@ export class XtermHost {
     const width = this.element.clientWidth / Math.max(1, this.term.cols);
     const height = this.element.clientHeight / Math.max(1, this.term.rows);
     return displayFacts(this.look, [width, height]);
-  }
-
-  private scheduleFit() {
-    cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => {
-      if (this.disposed || this.element.clientWidth === 0 || this.element.clientHeight === 0) return;
-      const { cols, rows } = this.term;
-      this.fit.fit();
-      if (this.term.cols !== cols || this.term.rows !== rows) this.scheduleResize();
-    });
-  }
-
-  private scheduleResize() {
-    window.clearTimeout(this.resizeTimer);
-    this.resizeTimer = window.setTimeout(() => {
-      if (this.disposed) return;
-      if (this.element.closest("[data-resizing]")) return this.scheduleResize();
-      this.connection?.resize(this.term.cols, this.term.rows);
-    }, resizeSettleMs);
   }
 
   private scheduleReconnect() {

@@ -6,6 +6,7 @@ import { ComputerIcon, LibraryColor } from "./library.ts";
 
 export * from "./ids.ts";
 export * from "./library.ts";
+export * from "./desktop.ts";
 
 export const Connection = z.enum(["local", "ssh", "cloud", "relay"]);
 export type Connection = z.infer<typeof Connection>;

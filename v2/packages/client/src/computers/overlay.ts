@@ -44,6 +44,8 @@ export const withComputers = (client: MatrixClient, computers: ComputersPort): M
       };
     },
     dispatch: (command) => {
+      if (command.type === "updateDesktopPreferences" || command.type === "undoDesktopPreferences")
+        return client.dispatch(command);
       if (targetsLiveSpace(command)) return notFound;
       if (command.type === "updateComputer") {
         const remote = computers.snapshot().computers.some((computer) => computer.id === command.id);
