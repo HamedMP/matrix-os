@@ -109,7 +109,9 @@ describe("createGateway Chat terminal production wiring", () => {
     const routeSource = readFileSync(join(process.cwd(), "packages/gateway/src/server/terminal-ws-routes.ts"), "utf8");
     const shellRouteSource = readFileSync(join(process.cwd(), "packages/gateway/src/server/shell-terminal-routes.ts"), "utf8");
     const socketSource = readFileSync(join(process.cwd(), "packages/gateway/src/server/terminal-sockets.ts"), "utf8");
-    expect(source).toContain("new TerminalRuntimeSocketClient({");
+    const workspaceRuntime = readFileSync(join(process.cwd(), "packages/gateway/src/terminal-agent/credentialed-runtime.ts"), "utf8");
+    expect(source).toContain("new CredentialedTerminalRuntimeClient({");
+    expect(workspaceRuntime).toContain("class CredentialedTerminalRuntimeClient extends TerminalRuntimeSocketClient");
     expect(source).toContain("registerTerminalSockets({");
     expect(socketSource).toContain("registerTerminalWebSocketRoutes({");
     expect(routeSource).toContain('"/ws/terminal/tab"');
