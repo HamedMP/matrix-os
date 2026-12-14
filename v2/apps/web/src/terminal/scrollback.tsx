@@ -84,11 +84,10 @@ export const Scrollback = ({ host }: { host: RefObject<XtermHost | null> }) => {
       }
       if (key === "n" || key === "N") return find(key === "n" ? reverse.current : !reverse.current);
       if (key === "y" || key === "Enter") {
-        const text = term.getSelection();
-        if (text)
-          void navigator.clipboard
-            .writeText(text)
-            .then(close, () => toast({ title: "Couldn’t copy selection", tone: "failed" }));
+        if (!term.hasSelection()) return;
+        // The desktop denies async clipboard access. Native copy uses xterm's selection handler.
+        if (document.execCommand("copy")) close();
+        else toast({ title: "Couldn’t copy selection", tone: "failed" });
         return;
       }
       if (key === "v" || key === "V" || key === " " || key === "Escape") {
