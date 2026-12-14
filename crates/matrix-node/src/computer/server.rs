@@ -4,6 +4,7 @@
 //! the node's private directory, and every accepted connection is checked
 //! against the kernel's record of who is on the other end.
 
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -28,13 +29,33 @@ const REQUEST_WAIT: Duration = Duration::from_secs(30);
 const WRITE_WAIT: Duration = Duration::from_secs(5);
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 
+const SOCKET_NAME: &str = "computer.sock";
+
+fn socket_dir(paths: &NodePaths) -> PathBuf {
+    // sun_path has room for 104 bytes on Darwin or 108 on Linux, including NUL.
+    let capacity = if cfg!(target_os = "macos") { 104 } else { 108 };
+    if paths.config_dir.as_os_str().len() + 1 + SOCKET_NAME.len() < capacity {
+        return paths.config_dir.clone();
+    }
+
+    // Desktop profiles can live deep under Application Support. Hash the
+    // config path so each profile keeps a distinct socket, even for one UID.
+    let digest: String = Sha256::digest(paths.config_dir.as_os_str().as_encoded_bytes())
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    PathBuf::from(format!("/tmp/matrix-node-{}-{digest}", crate::privilege::current_uid()))
+}
+
 pub fn socket_path(paths: &NodePaths) -> PathBuf {
-    paths.config_dir.join("computer.sock")
+    socket_dir(paths).join(SOCKET_NAME)
 }
 
 /// The listening socket. Dropping it stops answering and removes the socket.
 pub struct Server {
     path: PathBuf,
+    short_dir: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -51,6 +72,9 @@ impl Drop for Server {
         }
         // Best effort: a socket left behind is refused and replaced at the next start.
         let _ = fsutil::remove_file_if_exists(&self.path);
+        if let Some(dir) = &self.short_dir {
+            let _ = std::fs::remove_dir(dir);
+        }
     }
 }
 
@@ -58,7 +82,12 @@ impl Drop for Server {
 /// each request, so an answer is never older than the request.
 pub fn start(paths: &NodePaths, live: impl Fn() -> Binding + Send + Sync + 'static) -> Result<Server> {
     fsutil::ensure_private_dir(&paths.config_dir)?;
-    let path = socket_path(paths);
+    let dir = socket_dir(paths);
+    let path = dir.join(SOCKET_NAME);
+    let short_dir = (dir != paths.config_dir).then_some(dir);
+    if let Some(dir) = &short_dir {
+        fsutil::ensure_private_dir(dir)?;
+    }
     clear_stale(&path)?;
     let listener = UnixListener::bind(&path).map_err(|err| Error::io("listen on", &path, err))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
@@ -72,7 +101,7 @@ pub fn start(paths: &NodePaths, live: impl Fn() -> Binding + Send + Sync + 'stat
         .name("computer-socket".into())
         .spawn(move || accept_loop(&listener, &stopping, uid, &live))
         .map_err(|err| Error::local(format!("Could not start the computer socket thread: {err}")))?;
-    Ok(Server { path, stop, thread: Some(thread) })
+    Ok(Server { path, short_dir, stop, thread: Some(thread) })
 }
 
 pub(crate) fn start_for_node(paths: &NodePaths, live: super::profile::Live) -> Result<Server> {
@@ -297,6 +326,38 @@ mod tests {
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
         line
+    }
+
+    #[test]
+    fn long_desktop_profiles_get_separate_private_binding_sockets() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Users/firstname.lastname.contractor/Library/Application Support");
+        let profiles = ["Matrix OS", "Matrix OS Canary"].map(|profile| NodePaths {
+            config_dir: support.join(profile).join("matrix-node/config"),
+            state_dir: support.join(profile).join("matrix-node/state"),
+            bin_dir: support.join(profile).join("matrix-node/bin"),
+        });
+
+        let stable = start(&profiles[0], unpaired).unwrap();
+        let canary =
+            start(&profiles[1], || Binding { owner_id: Some("canary".into()), ..unpaired() }).unwrap();
+        for profile in &profiles {
+            let socket = socket_path(profile);
+            assert!(socket.as_os_str().len() < 104, "{socket:?}");
+            let mode = |path| std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(socket.parent().unwrap()), 0o700);
+            assert_eq!(mode(socket.as_path()), 0o600);
+            assert!(profile.config_dir.is_dir());
+        }
+        assert_ne!(socket_path(&profiles[0]), socket_path(&profiles[1]));
+        assert_eq!(read_status(&profiles[0]).unwrap().owner_id, None);
+        assert_eq!(read_status(&profiles[1]).unwrap().owner_id.as_deref(), Some("canary"));
+
+        drop(canary);
+        assert!(!socket_path(&profiles[1]).exists());
+        assert!(read_status(&profiles[0]).is_some());
+        drop(stable);
+        assert!(!socket_path(&profiles[0]).exists());
     }
 
     #[test]
