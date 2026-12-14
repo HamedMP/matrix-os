@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { SessionTreeFields } from "./agents.ts";
 import { ComputerId, SessionId } from "./ids.ts";
 
 export const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
@@ -127,6 +128,9 @@ export const TerminalProcess = z.strictObject({
 export type TerminalProcess = z.infer<typeof TerminalProcess>;
 
 export const TerminalFacts = z.strictObject({
+  parentId: SessionTreeFields.parentId,
+  childKind: SessionTreeFields.childKind,
+  startedAt: SessionTreeFields.startedAt,
   sessionId: SessionId,
   title: z.string().max(240),
   name: z.string().max(120).nullable(),

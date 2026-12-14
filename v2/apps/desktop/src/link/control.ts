@@ -4,6 +4,8 @@ import {
   ControlRequest,
   EndTerminal,
   LayoutWrite,
+  LiveEdit,
+  ListAgents,
   RenameTerminal,
   StartTerminal,
   TerminalImage,
@@ -15,6 +17,8 @@ import { z } from "zod";
 import { RpcError, type CoreLink } from "./core-link.ts";
 
 const paramsOf: Record<ControlMethod, z.ZodType> = {
+  "agents.list": ListAgents,
+  "live.edit": LiveEdit,
   "terminals.start": StartTerminal,
   "terminals.image": TerminalImage.transform(({ data, ...part }) => ({
     ...part,

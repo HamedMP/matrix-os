@@ -35,17 +35,20 @@ must remain distinct from a local address with the same suffix. A display name a
   The Tabs page shows agent marks, turn, location, cwd and collapsible terminal descendants. Selecting
   a child reuses the owning Space and focuses the exact pane.
 - Tab rename uses the existing terminal rename route. The engine edits the versioned document, preserves
-  unrelated fields and updates location labels on that tab and its unplaced descendants. The Space page
-  confirms End inline. The separate pane and sidebar close paths still need live routing and confirmation.
+  unrelated fields and updates location labels on that tab and its unplaced descendants. The Space page,
+  sidebar and pane route live actions through the owning computer. End requires inline confirmation and
+  waits for the engine before dismissing a mounted live terminal.
 - The world watcher owns live attention events. Each observed transition to needs-you is delivered immediately
   through the existing notification preferences. Identical snapshots and the terminal facts watcher stay quiet.
   The polling interval can still miss a transition that begins and ends between two snapshots.
-- The engine and UI support a dedicated live edit operation for Space rename and new tabs. These controls
-  remain hidden until the shared link and terminal port expose it. The document API treats layout JSON
-  as opaque. The new tab shape is verified by reading it back through Matrix, pending a second UI check.
-- The shared live schema must retain the adapter's machineId, machines, hiddenFinished and details fields.
-  Peer links require a unique permanent ID and an independent Matrix connection. The adapter sends no SSH
-  command or target. The current schema drops these additions. Agent turns are also visible in status detail.
-- The session list exposes parentId, childKind, turn and depth. The sidebar must consume the ordered list in
-  one pass. Its current separate mounted and saved lists can move a child ahead of its parent. Matrix-started
-  child panes require the facts producer and contract to supply a routable session ID and parentId.
+- Space rename and new tabs use the versioned live edit operation on a remote link. ⌘T waits for the
+  returned address to appear in the same Space before attaching. A timeout leaves the document intact
+  so the user can check it before retrying.
+- The snapshot retains machine IDs, peer states, hidden finished counts and per-terminal details.
+  Peer links require a unique permanent ID and an independent Matrix connection.
+- A single sidebar tree filters by place and expanded parent before publishing numbered shortcuts.
+  A saved entry with no running terminal can be unlinked from just that Space. Membership in a linked
+  project does not add a session to a Space.
+- Native descendants with their own terminals get IDs derived from the Matrix parent session, terminal
+  address and creation time. Attach, rename and End resolve the ID again against the current engine list.
+  A changed address owner cannot inherit an old child ID.

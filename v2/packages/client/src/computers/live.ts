@@ -112,6 +112,13 @@ const sessionsOf = (computer: RemoteComputer, world: LiveWorld, updatedAt: strin
     return [
       {
         id: terminal.sessionId,
+        name: terminal.name,
+        startedAt: terminal.startedAt,
+        parentId:
+          world.details?.[terminal.address]?.parentId ??
+          world.terminals.find((entry) => entry.address === terminal.parent)?.sessionId ??
+          null,
+        childKind: world.details?.[terminal.address]?.childKind,
         computerId: computer.id,
         projectId: null,
         kind: terminal.agent ? "agent" : "terminal",

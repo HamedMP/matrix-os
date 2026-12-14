@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** The inner pages of a place's overview, as in the prototype: one set per kind of place. */
-const View = z.enum(["overview", "work", "projects", "spaces", "accounts", "checkouts", "tabs", "computers"]);
+const View = z.enum(["overview", "work", "projects", "spaces", "accounts", "checkouts", "tabs", "computers", "docs"]);
 export type View = z.infer<typeof View>;
 
 export const viewSearch = (search: Record<string, unknown>): { view?: View | undefined } => {
@@ -29,6 +29,7 @@ export const pagesOf: Readonly<Record<PlaceKind, readonly { readonly value: View
   project: [
     { value: "overview", label: "Overview" },
     { value: "work", label: "Work" },
+    { value: "docs", label: "Docs" },
     { value: "checkouts", label: "Checkouts" },
   ],
   space: [

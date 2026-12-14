@@ -1,4 +1,5 @@
 import type {
+  AgentInstallation,
   AiAccount,
   CommandResult,
   Computer,
@@ -18,6 +19,7 @@ import type { FilesPort } from "./files/port.ts";
 import type { AppsPort, InstalledApp } from "./apps/index.ts";
 
 export * from "./apps/index.ts";
+export { listPortAgents } from "./agent-list.ts";
 export type { FilesAvailability, FilesPort } from "./files/port.ts";
 export { filesChannels, hostFiles, unavailableFiles } from "./files/index.ts";
 
@@ -63,6 +65,7 @@ export type MatrixClient = {
   readonly files: FilesPort;
   readonly terminals: TerminalsPort;
   readonly apps: AppsPort;
+  readonly listAgents: (computerId: ComputerId) => Promise<readonly AgentInstallation[]>;
 };
 
 export const sessionsOn = (world: WorldSnapshot, computerId: ComputerId) =>

@@ -1,20 +1,7 @@
 import { terminalLabel, type ComputersState } from "@mos/client";
-import type { LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
+import type { SessionChildKind, LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
 
-export type ChildKind = "agent" | "shell" | "process";
-type Detail = {
-  readonly turn: number;
-  readonly program: string | null;
-  readonly childKind: ChildKind;
-  readonly parentId: SessionId | null;
-};
-
-type Snapshot = LiveWorld & {
-  readonly details?: Readonly<Record<string, Detail>>;
-  readonly hiddenFinished?: number;
-};
-
-export const liveDetail = (world: Snapshot, terminal: LiveTerminal) => {
+export const liveDetail = (world: LiveWorld, terminal: LiveTerminal) => {
   const reported = world.details?.[terminal.address];
   const turn = reported?.turn ?? Number(/^Turn (\d+)/u.exec(terminal.agent?.detail ?? "")?.[1] ?? 0);
   const title = terminal.title ?? "";
@@ -39,9 +26,12 @@ export const liveFacts = (state: ComputersState, computerId?: string) => {
     );
     for (const terminal of world.terminals) {
       if (!terminal.sessionId) continue;
-      const { turn, program } = liveDetail(world, terminal);
+      const { turn, program, childKind, parentId } = liveDetail(world, terminal);
       facts.set(terminal.sessionId, {
         sessionId: terminal.sessionId,
+        startedAt: terminal.startedAt,
+        parentId,
+        childKind,
         name: names.get(terminal.address) ?? terminal.name,
         title: terminalLabel(terminal),
         agent: terminal.agent,
@@ -56,7 +46,7 @@ export const liveFacts = (state: ComputersState, computerId?: string) => {
 
 export type Lineage = {
   readonly parentId?: SessionId | null;
-  readonly childKind?: ChildKind;
+  readonly childKind?: SessionChildKind;
   readonly turn?: number;
   readonly depth?: number;
 };
@@ -64,7 +54,9 @@ export type Lineage = {
 type Item = Lineage & { readonly computerId?: string; readonly sessionIds: readonly SessionId[] };
 
 export const orderedTree = <T extends Item>(items: readonly T[], state: ComputersState): (T & Lineage)[] => {
-  const bySession = new Map(items.flatMap((item) => item.sessionIds.map((id) => [id, item] as const)));
+  const key = (item: Item, id: SessionId) => `${item.computerId ?? ""}:${id}`;
+  const bySession = new Map(items.flatMap((item) => item.sessionIds.map((id) => [key(item, id), item] as const)));
+  const live = new Map(items.flatMap((item) => item.sessionIds.map((id) => [id, item] as const)));
   const lineage = new Map<SessionId, Lineage>();
   const order = new Set<T>();
   for (const { world } of Object.values(state.live)) {
@@ -82,7 +74,7 @@ export const orderedTree = <T extends Item>(items: readonly T[], state: Computer
       for (const tab of space.tabs)
         for (const address of tab.terminals) {
           const sessionId = ids.get(address);
-          const item = sessionId && bySession.get(sessionId);
+          const item = sessionId && live.get(sessionId);
           if (item) order.add(item);
         }
   }
@@ -92,7 +84,7 @@ export const orderedTree = <T extends Item>(items: readonly T[], state: Computer
   for (const item of items) order.add(item);
   for (const item of order) {
     const id = info(item)?.parentId ?? item.parentId;
-    const parent = id && bySession.get(id);
+    const parent = id && bySession.get(key(item, id));
     if (!parent || item === parent || parent.computerId !== item.computerId) roots.push(item);
     else {
       const group = children.get(parent) ?? [];

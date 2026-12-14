@@ -1,3 +1,7 @@
+mod lineage;
+#[cfg(test)]
+mod tests;
+
 use crate::{Error, Paths, Result, engine, link::contracts, log, wire};
 use serde_json::{Value, json};
 use std::{future::pending, time::Duration};
@@ -91,7 +95,7 @@ pub fn fact(terminal: &Value) -> Option<Value> {
         .as_str()
         .map(|n| clip(n, 120))
         .filter(|n| !n.trim().is_empty());
-    Some(json!({
+    let mut result = json!({
         "sessionId": session,
         "title": title(terminal["title"].as_str().unwrap_or_default()),
         "name": name,
@@ -99,7 +103,29 @@ pub fn fact(terminal: &Value) -> Option<Value> {
         "cwd": cwd(&foreground["cwd"]).or_else(|| cwd(&terminal["cwd"])),
         "agent": agent,
         "turn": terminal["turn"].as_u64().unwrap_or(0).min(1 << 53),
-    }))
+    });
+    if let Some(created) = terminal["created_ms"]
+        .as_u64()
+        .filter(|ms| *ms <= 253402300799999)
+    {
+        result["startedAt"] = json!(created);
+    }
+    if let Some(parent) = terminal["parentId"].as_str() {
+        result["parentId"] = json!(parent);
+        result["childKind"] = json!(child_kind(terminal, &result["agent"]));
+        if result["title"] == "" {
+            result["title"] = json!(clip(
+                terminal["name"]
+                    .as_str()
+                    .or_else(|| terminal["argv"][0]
+                        .as_str()
+                        .and_then(|s| s.rsplit('/').next()))
+                    .unwrap_or_default(),
+                120
+            ));
+        }
+    }
+    Some(result)
 }
 
 pub fn list(reply: &Value) -> Value {
@@ -113,29 +139,47 @@ pub fn list(reply: &Value) -> Value {
     json!({ "terminals": terminals })
 }
 
-fn ours(terminal: &Value) -> Option<&str> {
-    let session = terminal["labels"]["matrix.session"].as_str()?;
-    let address = terminal["address"].as_str()?;
-    let valid = contracts::id(session, "ses_")
-        && terminal["state"] == "live"
-        && address.len() <= 64
-        && address.starts_with('t')
-        && address.bytes().all(|b| b.is_ascii_alphanumeric());
-    valid.then_some(address)
+pub fn child_address<'a>(list: &'a Value, session: &str) -> Option<&'a str> {
+    lineage::routes(list)
+        .into_iter()
+        .find(|r| r.session == session)
+        .map(|r| r.address)
+}
+
+fn child_kind(t: &Value, agent: &Value) -> &'static str {
+    if !agent.is_null() {
+        return "agent";
+    }
+    let command = t["foreground"]["name"]
+        .as_str()
+        .or_else(|| t["argv"][0].as_str());
+    match command
+        .and_then(|s| s.rsplit('/').next())
+        .map(|s| s.trim_start_matches('-'))
+    {
+        None
+        | Some(
+            "sh" | "bash" | "fish" | "zsh" | "dash" | "ksh" | "tcsh" | "csh" | "nu" | "login"
+            | "xonsh" | "elvish",
+        ) => "shell",
+        _ => "process",
+    }
 }
 
 async fn publish(engine: &mut UnixStream, facts: &watch::Sender<Value>) -> Result<bool> {
     let listed = wire::call(engine, "terminal.list", json!({})).await?;
     let mut detailed = Vec::new();
-    for terminal in listed["terminals"].as_array().into_iter().flatten() {
-        let Some(address) = ours(terminal) else {
-            continue;
-        };
-        if detailed.len() == MAX_TERMINALS {
-            break;
-        }
+    for route in lineage::routes(&listed).into_iter().take(MAX_TERMINALS) {
+        let address = route.address;
         match wire::call(engine, "terminal.get", json!({"terminal": address})).await {
-            Ok(full) => detailed.push(full),
+            Ok(mut full) => {
+                if full["address"] != address || full["created_ms"] != *route.created {
+                    continue;
+                }
+                full["labels"]["matrix.session"] = json!(route.session);
+                full["parentId"] = json!(route.parent);
+                detailed.push(full);
+            }
             Err(Error::Invalid("request rejected")) => continue,
             Err(e) => return Err(e),
         }
@@ -228,69 +272,5 @@ pub async fn watch(
             _ = stop.changed() => return,
             () = sleep(RETRY) => (),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn facts_follow_the_contract_and_skip_foreign_terminals() {
-        let reply = json!({"terminals": [
-            {"labels": {"matrix.session": "ses_0f3a9c2e7b1d4e8a"}, "state": "live", "title": "✳ Fix the flaky test",
-             "foreground": {"name": "claude", "argv": ["claude", "--model", "haiku"], "cwd": "/home/ada/projects/matrix", "pid": 4},
-             "cwd": "/home/ada", "status": {"app": "claude-code", "state": "working"}, "turn": 3},
-            {"labels": {"matrix.session": "ses_77aa01b2c3d4e5f6", "matrix.title": "dev server"}, "state": "live",
-             "title": "", "foreground": null, "cwd": "relative", "status": null, "turn": 0},
-            {"labels": {}, "state": "live", "title": "someone else's"},
-            {"labels": {"matrix.session": "ses_done"}, "state": "finished"},
-            {"labels": {"matrix.session": "t7"}, "state": "live"}
-        ]});
-        let fixture: Value =
-            serde_json::from_str(include_str!("../fixtures/TerminalFactsList.json")).unwrap();
-        assert_eq!(list(&reply), fixture);
-    }
-
-    #[test]
-    fn agent_words_map_to_states_and_bad_harnesses_are_dropped() {
-        let base = json!({"labels": {"matrix.session": "ses_a"}, "state": "live", "turn": 1});
-        let with = |status: Value| {
-            let mut t = base.clone();
-            t["status"] = status;
-            fact(&t).unwrap()["agent"].clone()
-        };
-        assert_eq!(
-            with(json!({"app": "codex", "state": "blocked", "msg": "run tests?"}))["state"],
-            "needs-you"
-        );
-        assert_eq!(
-            with(json!({"app": "codex", "state": "blocked", "msg": "run tests?"}))["detail"],
-            "run tests?"
-        );
-        assert_eq!(
-            with(json!({"app": "pi", "state": "error"}))["state"],
-            "failed"
-        );
-        assert_eq!(
-            with(json!({"app": "pi", "state": "mystery"}))["state"],
-            "idle"
-        );
-        assert_eq!(
-            with(json!({"app": "Claude Code", "state": "done"})),
-            Value::Null
-        );
-        assert_eq!(
-            with(json!({"app": "OpenCode", "state": "done"}))["harness"],
-            "opencode"
-        );
-    }
-
-    #[test]
-    fn titles_drop_spinners_and_stay_within_limits() {
-        assert_eq!(title("⠋ building"), "building");
-        assert_eq!(title("✻ Task"), "Task");
-        assert_eq!(title("vim\u{7}x"), "vimx");
-        assert_eq!(title(&"😀".repeat(200)).encode_utf16().count(), 240);
     }
 }

@@ -12,12 +12,13 @@ import { paneState } from "./runtime";
 import { closePane, workspaceOf, type Pane } from "./store";
 
 type Pending = {
-  key: string;
   panes: readonly Pane[];
+  slot?: string;
+  action: "End" | "Remove";
+  run: () => Promise<void>;
   title: string;
   detail: string;
   ending: boolean;
-  quit?: () => Promise<void>;
 };
 
 let pending: Pending | null = null;
@@ -33,14 +34,16 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-const portFor = (key: string): TerminalsPort | null => {
+export const portFor = (key: string): TerminalsPort | null => {
   const computers = computersPort();
   if (key.startsWith("space:")) {
     const live = findLiveSpace(computers.snapshot(), key.slice(6));
     return live ? computers.terminals(live.computer.id) : null;
   }
   const id = ComputerId.safeParse(key.replace(/^computer:/, ""));
-  return (id.success ? computers.terminals(id.data) : null) ?? hostTerminals();
+  if (!id.success) return null;
+  if (id.data === "cmp_this" || id.data === hostTerminals().status().computerId) return hostTerminals();
+  return computers.terminals(id.data);
 };
 
 const inFlight = new Set<string>();
@@ -73,8 +76,10 @@ const confirm = async (target: Pending) => {
   if (target.ending || pending !== target) return;
   setPending({ ...target, ending: true });
   try {
-    if (target.quit) await target.quit();
-    else await Promise.all(target.panes.map((pane) => end(target.key, pane)));
+    await target.run();
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    toast({ title: "Couldn’t complete this action", body: "Check the session and try again.", tone: "failed" });
   } finally {
     setPending(null);
   }
@@ -83,16 +88,20 @@ const confirm = async (target: Pending) => {
 export const confirmQuit = (quit: () => Promise<void>) => {
   if (pending) return;
   setPending({
-    key: "",
     panes: [],
+    action: "End",
+    run: quit,
     title: "local terminals and quit Matrix",
     detail: "This stops local commands and clears their history. Remote terminals keep running.",
     ending: false,
-    quit,
   });
 };
 
-export const requestClose = (key: string, ids: readonly string[], ask = true) => {
+export const requestRowAction = (request: Pick<Pending, "title" | "action" | "detail" | "run"> & { slot: string }) => {
+  if (!pending) setPending({ ...request, panes: [], ending: false });
+};
+
+export const requestClose = (key: string, ids: readonly string[], ask = true, slot?: string) => {
   if (pending) return;
   const facts = portFor(key)?.facts() ?? [];
   const panes = ids.flatMap((id) => workspaceOf(key).panes[id] ?? []);
@@ -100,7 +109,7 @@ export const requestClose = (key: string, ids: readonly string[], ask = true) =>
     if (!pane.sessionId || paneState(pane.id)?.kind === "ended") return [];
     const info = factsFor(facts, pane.sessionId);
     if (pane.sessionId.startsWith("ses_live-") || !info?.process) return [paneName(pane, info)];
-    return busyProgram(info) ?? [paneName(pane, info)];
+    return busyProgram(info) ?? [];
   });
   const first = panes[0];
   if (!first) return;
@@ -111,7 +120,11 @@ export const requestClose = (key: string, ids: readonly string[], ask = true) =>
   const title = panes.length === 1 ? paneName(first, factsFor(facts, first.sessionId)) : `${panes.length} terminals`;
   const live = panes.some((pane) => pane.sessionId?.startsWith("ses_live-"));
   setPending({
-    key,
+    action: "End",
+    ...(slot ? { slot } : {}),
+    run: async () => {
+      await Promise.all(panes.map((pane) => end(key, pane)));
+    },
     panes,
     title,
     ending: false,
@@ -123,12 +136,21 @@ export const requestClose = (key: string, ids: readonly string[], ask = true) =>
 
 export const CloseTerminalStrip = () => {
   const current = useSyncExternalStore(subscribe, () => pending);
+  const row = current?.slot ? document.querySelector(`[data-session-slot="${CSS.escape(current.slot)}"]`) : null;
+  useEffect(() => {
+    if (!current || current.ending || !row) return;
+    const observer = new MutationObserver(() => {
+      if (!row.isConnected && pending === current) setPending(null);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [current, row]);
   useEffect(() => {
     if (!current) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.repeat || event.defaultPrevented) return;
       if (event.key === "Escape" && !current.ending) setPending(null);
-      else if (event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.key === "Enter")
+      else if (event.metaKey !== event.ctrlKey && !event.shiftKey && !event.altKey && event.key === "Enter")
         void confirm(current);
       else return;
       event.stopPropagation();
@@ -138,24 +160,28 @@ export const CloseTerminalStrip = () => {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [current]);
   if (!current) return null;
-  const target = current.panes
-    .map((pane) => document.querySelector(`[data-pane-id="${CSS.escape(pane.id)}"] [data-end-slot]`))
-    .find((slot) => slot?.getClientRects().length);
+  const target =
+    row ??
+    current.panes
+      .map((pane) => document.querySelector(`[data-pane-id="${CSS.escape(pane.id)}"] [data-end-slot]`))
+      .find((slot) => slot?.getClientRects().length);
   const strip = (
     <div
       role="alert"
       className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-popover p-2 text-small shadow-md"
     >
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">End {current.title}?</div>
+      <div className={current.slot ? "w-full" : "min-w-0 flex-1"}>
+        <div className="font-medium wrap-anywhere">
+          {current.action} {current.title}?
+        </div>
         <div className="text-pretty wrap-anywhere text-muted-foreground">{current.detail}</div>
       </div>
-      <Button disabled={current.ending} onClick={() => setPending(null)}>
+      <Button autoFocus disabled={current.ending} onClick={() => setPending(null)}>
         Cancel Esc
       </Button>
       <Button disabled={current.ending} onClick={() => void confirm(current)}>
         <OctagonX className="text-destructive" />
-        {current.ending ? "Ending…" : "End ⌘↵"}
+        {current.ending ? (current.action === "End" ? "Ending…" : "Removing…") : `${current.action} ⌘↵`}
       </Button>
     </div>
   );

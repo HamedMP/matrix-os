@@ -9,7 +9,9 @@ export type ShortcutScope =
   | "files"
   | "chat"
   | "folder-picker"
-  | "new-project";
+  | "new-project"
+  | "new-session-menu"
+  | "session-tree";
 
 export type Shortcut = {
   readonly id: string;
@@ -163,6 +165,42 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "find-next", label: "Previous match", keys: ["↵"], scope: "find" },
       { id: "find-prev", label: "Next match", keys: ["⇧", "↵"], scope: "find" },
       { id: "find-exit", label: "Leave find", keys: ["Esc"], scope: "find" },
+    ],
+  },
+  {
+    id: "new-session-menu",
+    title: "New session menu",
+    description: "While the New session menu is open.",
+    modifierGroup: null,
+    shortcuts: [
+      {
+        id: "new-menu-terminal",
+        label: "New terminal",
+        keys: ["⌘", "T"],
+        scope: "new-session-menu",
+        shadows: "terminal-new",
+      },
+      { id: "new-menu-agent", label: "Start an installed agent", keys: ["1–9"], scope: "new-session-menu" },
+      { id: "new-menu-space", label: "New space", keys: ["⌘", "N"], scope: "new-session-menu", shadows: "chat-new" },
+    ],
+  },
+  {
+    id: "session-tree",
+    title: "Session tree",
+    description: "On a focused session in the sidebar.",
+    modifierGroup: null,
+    shortcuts: [
+      {
+        id: "session-remove",
+        label: "End, archive or remove the focused row",
+        keys: ["Delete"],
+        scope: "session-tree",
+      },
+      { id: "session-rename", label: "Rename terminal", keys: ["F2"], scope: "session-tree" },
+      { id: "session-pin", label: "Pin or unpin tab", keys: ["P"], scope: "session-tree" },
+      { id: "session-move", label: "Move tab", keys: ["⇧", "↑ ↓"], scope: "session-tree" },
+      { id: "session-collapse", label: "Collapse children", keys: ["←"], scope: "session-tree" },
+      { id: "session-expand", label: "Expand children", keys: ["→"], scope: "session-tree" },
     ],
   },
   {

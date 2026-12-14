@@ -1,9 +1,11 @@
 import {
+  AgentInstallations,
   AttachMessage,
   imageChunkBytes,
   ImageSaved,
   maxImageBytes,
   ControlMessage,
+  LiveEdited,
   maxInputBytes,
   StartedTerminal,
   terminalPortMessage,
@@ -26,7 +28,7 @@ const callTimeoutMs = 15_000;
 
 const randomId = () => crypto.randomUUID();
 
-export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort => {
+export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false): TerminalsPort => {
   const waiters = new Map<string, Waiter>();
   const pending = new Map<number, Pending>();
   const listeners = new Set<() => void>();
@@ -78,8 +80,24 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
     port.start();
   });
 
-  const call = (method: ControlMethod, params: Record<string, unknown>) =>
-    new Promise<unknown>((resolve, reject) => {
+  const waitForLink = () =>
+    new Promise<void>((resolve, reject) => {
+      const ready = () => {
+        if (status.state === "connecting") return;
+        clearTimeout(timer);
+        listeners.delete(ready);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        listeners.delete(ready);
+        reject(new TerminalsError("unavailable"));
+      }, 5000);
+      listeners.add(ready);
+    });
+
+  const call = async (method: ControlMethod, params: Record<string, unknown>) => {
+    if (remote && status.state === "connecting") await waitForLink();
+    return new Promise<unknown>((resolve, reject) => {
       if (!control || status.state !== "ready") return reject(new TerminalsError("unavailable"));
       const id = nextId++;
       const timer = setTimeout(() => {
@@ -98,6 +116,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       });
       control.postMessage({ id, method, params }, []);
     });
+  };
 
   return {
     availability: "desktop",
@@ -107,12 +126,19 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
+    listAgents: async (id) => {
+      if (status.state === "connecting") await waitForLink();
+      const computerId = status.computerId;
+      if (!computerId || (remote && computerId !== id)) throw new TerminalsError("unavailable");
+      return AgentInstallations.parse(await call("agents.list", { computerId }));
+    },
     start: async (input) => {
       const computerId = status.computerId;
       if (!computerId) throw new TerminalsError("unavailable");
       const reply = StartedTerminal.parse(await call("terminals.start", { ...input, computerId }));
       return reply.sessionId;
     },
+    ...(remote ? { editLive: async (edit) => LiveEdited.parse(await call("live.edit", edit)) } : {}),
     saveImage: async (sessionId, image) => {
       if (saving || image.size > maxImageBytes || image.size === 0) throw new TerminalsError("rejected");
       saving = true;

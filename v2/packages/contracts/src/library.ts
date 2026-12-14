@@ -33,6 +33,15 @@ export const ProjectLocation = z.object({
   computerId: ComputerId,
   path: Path,
   branch: z.string().trim().min(1).max(120).nullable().default(null),
+  git: z
+    .object({
+      kind: z.enum(["root", "worktree"]),
+      baseBranch: z.string().trim().min(1).max(120).optional(),
+      ahead: z.int().nonnegative().optional(),
+      behind: z.int().nonnegative().optional(),
+      changed: z.int().nonnegative().optional(),
+    })
+    .optional(),
 });
 export type ProjectLocation = z.infer<typeof ProjectLocation>;
 
@@ -98,6 +107,7 @@ export const LibraryCommand = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("deleteSpace"), id: SpaceId }),
   z.object({ type: z.literal("linkProject"), spaceId: SpaceId, projectId: ProjectId }),
+  z.strictObject({ type: z.literal("unlinkSession"), spaceId: SpaceId, sessionId: SessionId }),
   z.object({ type: z.literal("unlinkProject"), spaceId: SpaceId, projectId: ProjectId }),
   z.object({ type: z.literal("undoDelete") }),
   z.object({

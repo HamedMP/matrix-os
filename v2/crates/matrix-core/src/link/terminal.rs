@@ -7,6 +7,12 @@ pub async fn address(s: &mut UnixStream, session: &str) -> Result<String> {
     if !contracts::id(session, "ses_") {
         return Err(Error::Params);
     }
+    if session.starts_with("ses_child-") {
+        let list = wire::call(s, "terminal.list", json!({})).await?;
+        return crate::facts::child_address(&list, session)
+            .map(str::to_owned)
+            .ok_or(Error::Missing);
+    }
     let list = wire::call(
         s,
         "terminal.list",

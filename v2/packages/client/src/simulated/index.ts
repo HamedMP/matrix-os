@@ -1,6 +1,11 @@
-import { ComputerId, defaultDesktopPreferences } from "@mos/contracts";
-
+import {
+  ComputerId,
+  defaultDesktopPreferences,
+  type AgentInstallation,
+  type ComputerId as ComputerKey,
+} from "@mos/contracts";
 import { hostChats } from "../chat/index.ts";
+import { listPortAgents } from "../agent-list.ts";
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
 import type { WorldSnapshot } from "../index.ts";
@@ -36,6 +41,7 @@ type SimulatedOptions = {
   readonly desktopStorage?: WorldStorage | null;
   readonly files?: FilesPort;
   readonly terminals?: TerminalsPort;
+  readonly agentInstallations?: Readonly<Partial<Record<ComputerKey, readonly AgentInstallation[]>>>;
 };
 
 export const createSimulatedClient = ({
@@ -44,6 +50,7 @@ export const createSimulatedClient = ({
   desktopStorage = storage === null ? null : undefined,
   files = hostFiles(),
   terminals = hostTerminals(),
+  agentInstallations,
 }: SimulatedOptions = {}): LibraryClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
@@ -69,6 +76,7 @@ export const createSimulatedClient = ({
       files,
       terminals,
     ),
+    listAgents: async (computerId) => agentInstallations?.[computerId] ?? listPortAgents(terminals, computerId),
     snapshot: () => world,
     subscribe: (onChange) => {
       listeners.add(onChange);

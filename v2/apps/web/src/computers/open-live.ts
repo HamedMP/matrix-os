@@ -1,6 +1,7 @@
 import { liveSpaces, terminalLabel, terminalsByAddress, type ComputersState } from "@mos/client";
 import type { ComputerId, LiveLayout, LiveTab, LiveTerminal, LiveWorld, Session, SessionId } from "@mos/contracts";
 
+import { toast } from "@mos/ui/lib/toast";
 import type { useRouter } from "@tanstack/react-router";
 import { focusPane, openTab, maxPanesPerTab, openTree, selectTab, workspaceOf, type Pane } from "../terminal/store";
 import { leaf, panesOf, type PaneNode } from "../terminal/tree";
@@ -120,6 +121,9 @@ export const openChildPane = (
   const key = `computer:${computerId}`;
   const pane = Object.values(workspaceOf(key).panes).find((p) => p.sessionId === sessionId);
   if (pane) focusPane(key, pane.id);
-  else openTab(key, { id: `pane-${crypto.randomUUID()}`, sessionId, title: title.slice(0, 120), cwd: null });
+  else if (workspaceOf(key).tabs.length >= 32) {
+    toast({ title: "Close a terminal tab before opening another", tone: "failed" });
+    return;
+  } else openTab(key, { id: `pane-${crypto.randomUUID()}`, sessionId, title: title.slice(0, 120), cwd: null });
   void router.navigate({ to: "/computers/$computerId", params: { computerId }, search: {} });
 };

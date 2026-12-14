@@ -4,8 +4,8 @@ import { IconButton } from "@mos/ui/components/icon-button";
 import { SidebarSection } from "@mos/ui/components/sidebar-section";
 import { SidebarRow } from "@mos/ui/components/sidebar-row";
 import { Link, useRouter } from "@tanstack/react-router";
-import { ArrowUpRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { ArrowUpRight, Pencil, Plus, Settings2, Trash2 } from "lucide-react";
+import { useRef, useState, type ReactElement, cloneElement, type ComponentProps } from "react";
 
 import { useWorld } from "../world";
 import type { EditTarget } from "./edit-sheet";
@@ -13,6 +13,7 @@ import { libraryIcon } from "./icons";
 import { useLibraryActions } from "./library-actions";
 import { itemInScope, useAllItems, useEffectiveScope } from "./live";
 import type { DeleteTarget } from "./removal";
+import { InlineRename, renameKey, renameShortcut, type RenameTarget } from "./place-rename";
 
 type SectionProps = { readonly expanded: boolean; readonly onToggle: () => void };
 
@@ -48,25 +49,51 @@ const SectionActions = ({ noun, all, onCreate }: SectionActionsProps) => {
 type EditableProps = {
   readonly edit: EditTarget;
   readonly remove: DeleteTarget;
+  readonly target: RenameTarget;
   readonly actions: ReturnType<typeof useLibraryActions>;
-  readonly children: ReactNode;
+  readonly children: ReactElement<ComponentProps<typeof SidebarRow>>;
 };
 
-const Editable = ({ edit, remove, actions, children }: EditableProps) => (
-  <ContextMenu
-    actions={[
-      {
-        id: "edit",
-        label: "Edit…",
-        icon: <Pencil />,
-        onSelect: (row) => actions.edit(edit, row, { side: "right", align: "start" }),
-      },
-      { id: "delete", label: "Delete…", icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove(remove) },
-    ]}
-  >
-    {children}
-  </ContextMenu>
-);
+const Editable = ({ edit, remove, target, actions, children }: EditableProps) => {
+  const [renaming, setRenaming] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const start = () => setRenaming(true);
+  if (renaming)
+    return (
+      <div className="flex min-h-9 items-center gap-2.5 px-2">
+        {children.props.icon}
+        <InlineRename
+          target={target}
+          onDone={() => {
+            setRenaming(false);
+            requestAnimationFrame(() => row.current?.querySelector<HTMLElement>("a, button")?.focus());
+          }}
+        />
+      </div>
+    );
+  return (
+    <div ref={row}>
+      <ContextMenu
+        actions={[
+          { id: "rename", label: "Rename", shortcut: renameShortcut, icon: <Pencil />, onSelect: start },
+          {
+            id: "edit",
+            label: edit.kind === "project" ? "Edit project" : "Edit Space",
+            icon: <Settings2 />,
+            onSelect: (anchor) => actions.edit(edit, anchor, { side: "right", align: "start" }),
+          },
+          { id: "delete", label: "Delete…", icon: <Trash2 />, tone: "danger", onSelect: () => actions.remove(remove) },
+        ]}
+      >
+        {cloneElement(children, {
+          onDoubleClick: start,
+          onKeyDown: (event) => renameKey(event, start),
+          "aria-keyshortcuts": renameShortcut,
+        })}
+      </ContextMenu>
+    </div>
+  );
+};
 
 /** Projects with a folder on the selected computer, or every project when no computer is selected. */
 export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
@@ -104,6 +131,7 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
             <Editable
               key={project.id}
               edit={{ kind: "project", id: project.id }}
+              target={{ kind: "project", item: project }}
               remove={{ kind: "project", id: project.id }}
               actions={actions}
             >
@@ -174,6 +202,7 @@ export const SpacesSection = ({ expanded, onToggle }: SectionProps) => {
             <Editable
               key={space.id}
               edit={{ kind: "space", id: space.id }}
+              target={{ kind: "space", item: space }}
               remove={{ kind: "space", id: space.id }}
               actions={actions}
             >

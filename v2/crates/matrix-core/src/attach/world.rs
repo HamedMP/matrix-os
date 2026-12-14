@@ -87,6 +87,7 @@ fn terminal(t: &Value, tag: &str, session: &str) -> Option<Value> {
         "where": text(&t["labels"]["where"], 240),
         "cwd": path(&t["foreground"]["cwd"]).or_else(|| path(&t["cwd"])),
         "parent": parent,
+        "startedAt": t["created_ms"].as_u64().filter(|ms| *ms <= 253402300799999),
         "agent": agent,
     }))
 }

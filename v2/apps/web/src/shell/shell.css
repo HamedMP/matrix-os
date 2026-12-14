@@ -176,7 +176,7 @@
     margin: 4px 0;
   }
   .library-places .h-row > .tabular-nums,
-  .library-sessions button[aria-expanded] span:last-child {
+  .library-sessions [data-slot="sidebar-section"] > :first-child button[aria-expanded] span:last-child {
     @apply text-sidebar-meta text-muted-foreground;
   }
   .library-places .h-row[aria-current="page"] {
@@ -208,29 +208,29 @@
   .library-tabs [role="region"] {
     scroll-padding-top: 36px;
   }
-  .library-sessions > :first-child {
+  .library-sessions > [data-slot="sidebar-section"] > :first-child {
     @apply sticky top-0 z-1 h-auto gap-1.5 bg-chrome pt-1.25 pr-0 pb-0.75 pl-2 text-sidebar-section;
   }
-  .library-sessions button[aria-expanded] {
+  .library-sessions [data-slot="sidebar-section"] > :first-child button[aria-expanded] {
     @apply h-sidebar-action gap-1 py-1 text-sidebar-owner;
   }
-  .library-sessions button[aria-expanded] span:last-child {
+  .library-sessions [data-slot="sidebar-section"] > :first-child button[aria-expanded] span:last-child {
     margin-left: 2px;
     letter-spacing: calc(var(--text-body) * 0.005);
   }
-  .library-sessions button[aria-expanded] svg {
+  .library-sessions [data-slot="sidebar-section"] > :first-child button[aria-expanded] svg {
     @apply h-3.25 w-sidebar-icon shrink-0;
   }
-  .library-sessions [data-slot="button"] {
+  .library-sessions [data-slot="sidebar-section"] > :first-child [data-slot="button"] {
     @apply size-control border-0;
   }
-  .library-sessions [data-slot="button"]::before {
+  .library-sessions [data-slot="sidebar-section"] > :first-child [data-slot="button"]::before {
     content: none;
   }
   .library-sessions button:not([aria-expanded]) svg {
     @apply size-4;
   }
-  .library-sessions [data-slot="button"] svg {
+  .library-sessions [data-slot="sidebar-section"] > :first-child [data-slot="button"] svg {
     @apply h-3.25;
   }
   .library-sessions [role="button"] {
@@ -256,7 +256,7 @@
   @media (hover: hover) and (pointer: fine) {
     :is(
         .library-places .h-row,
-        .library-sessions button,
+        .library-sessions [data-slot="sidebar-section"] > :first-child button,
         .library-sessions [role="button"],
         [role="group"] button
       ):hover:not([aria-current="page"], :disabled, [aria-disabled="true"]) {

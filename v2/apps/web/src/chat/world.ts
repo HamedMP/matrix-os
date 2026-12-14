@@ -5,7 +5,15 @@ import { currentScope } from "../library/scope";
 import { placeOfMatch } from "../keyboard/navigation";
 import { router } from "../router";
 import { chats } from "./live";
-import { adoptSessions, chatTab, chatTabs, setDraftPlace, subscribeChatTabs, type ChatTab } from "./tabs";
+import {
+  adoptSessions,
+  chatTab,
+  chatTabs,
+  setDraftPlace,
+  subscribeChatTabs,
+  unlinkSavedChat,
+  type ChatTab,
+} from "./tabs";
 
 const localAccount = AccountId.parse("acc_local");
 
@@ -128,6 +136,12 @@ export const withChats = (client: MatrixClient): MatrixClient => {
   };
   return {
     ...client,
+    dispatch: (command) => {
+      if (command.type !== "unlinkSession") return client.dispatch(command);
+      const result = client.dispatch(command);
+      if (!result.ok && result.error !== "not-found") return result;
+      return unlinkSavedChat(command.sessionId, command.spaceId) ? { ok: true } : result;
+    },
     snapshot,
     subscribe: (onChange) => {
       if (observers++ === 0) stop = observePlaces(client);

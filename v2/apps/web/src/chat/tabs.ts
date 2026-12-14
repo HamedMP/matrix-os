@@ -226,6 +226,13 @@ export const closeChatTab = (id: string) => {
   else patch(id, (current) => ({ ...current, open: false }));
 };
 
+export const unlinkSavedChat = (id: string, spaceId: string) => {
+  const tab = tabs.find((candidate) => candidate.sessionId === id);
+  if (!tab || tab.open || tab.spaceId !== spaceId) return false;
+  patch(tab.id, (current) => ({ ...current, spaceId: null }));
+  return true;
+};
+
 export const reopenChatTab = (id: string) => patch(id, (tab) => ({ ...tab, open: true }));
 
 export const chatTabs = () => tabs;
