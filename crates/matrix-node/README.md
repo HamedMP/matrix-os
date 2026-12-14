@@ -112,3 +112,26 @@ static, and runs each one.
 (`live_adopt`), sleep and lid inhibitors, the enterprise device-policy file,
 and the built-in user-space Tailscale node are specified in 2798 and are not
 part of this crate yet.
+
+### Standalone Linux distribution
+
+The Matrix Node Release Artifacts workflow prepares per-target binaries and
+their SHA-256 files. A reviewed `node-v<version>` release can serve those
+exact bytes. For a first install, obtain a trusted checksum for your
+architecture from the release operator, or obtain their Ed25519 public key
+as a PEM file for detached-signature verification. Download and verify the
+installer itself using the checksum shown in Studio before running it.
+
+```sh
+MATRIX_NODE_SHA256="$reviewed_binary_sha256" sh ./install.sh --join --pair XXXX-XXXX
+```
+
+With a signed checksum asset, use `MATRIX_NODE_RELEASE_VERIFY_KEY=/path/to/release-public.pem`
+in place of `MATRIX_NODE_SHA256`. `MATRIX_NODE_VERSION` selects an exact
+published version. Approve the enrollment in Matrix. The installer then
+registers a service for the current user. Add `--dry-run` to see the target
+and planned actions before making changes.
+
+Use Desktop to link a Mac. Desktop installs Matrix Node with the app and
+updates it through the app’s signed update flow. Standalone self-update
+requires a release binary built with the operator’s trusted update key.
