@@ -81,19 +81,16 @@ export async function stageDesktopMatrixNode(options: {
   await writeAtomic(store, current, bytes, 0o700);
   await verifyMac?.(current);
   const marker = join(store, "active");
-  let previousDigest: string | undefined;
-  try {
-    previousDigest = (await readFileBounded(marker, 64)).toString("ascii");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  const activation = await readActivation(marker);
   let previous: string | undefined;
-  if (previousDigest && digestPattern.test(previousDigest) && previousDigest !== digest) {
-    const candidate = join(store, `matrix-node-${previousDigest}`);
+  for (const priorDigest of [activation?.active, activation?.previous]) {
+    if (!priorDigest || priorDigest === digest) continue;
+    const candidate = join(store, `matrix-node-${priorDigest}`);
     try {
-      if (checksum(await readFileBounded(candidate, binaryLimit)) === previousDigest) {
+      if (checksum(await readFileBounded(candidate, binaryLimit)) === priorDigest) {
         await verifyMac?.(candidate);
         previous = candidate;
+        break;
       }
     } catch (error) {
       console.warn("[matrix-node] previous version unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -104,7 +101,11 @@ export async function stageDesktopMatrixNode(options: {
     previous,
     async activated(path: string) {
       if (path !== current && path !== previous) throw new Error("Invalid Matrix Node activation");
-      await writeAtomic(store, marker, basename(path).slice("matrix-node-".length), 0o600);
+      const active = basename(path).slice("matrix-node-".length);
+      // Keep the earlier good build across relaunches. After rollback, the
+      // candidate that failed is still staged but is no longer a fallback.
+      const prior = path === current && previous ? basename(previous).slice("matrix-node-".length) : undefined;
+      await writeAtomic(store, marker, JSON.stringify({ active, previous: prior }), 0o600);
       const artifacts = await readdir(store);
       for (const artifact of artifacts) {
         if (!binaryPattern.test(artifact) || artifact === basename(current) || (previous && artifact === basename(previous))) continue;
@@ -112,4 +113,25 @@ export async function stageDesktopMatrixNode(options: {
       }
     },
   };
+}
+
+async function readActivation(marker: string): Promise<{ active: string; previous?: string } | undefined> {
+  let contents: string;
+  try {
+    contents = (await readFileBounded(marker, 512)).toString("utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (digestPattern.test(contents)) return { active: contents };
+  const receipt: unknown = JSON.parse(contents);
+  if (!receipt || typeof receipt !== "object" || !("active" in receipt) ||
+      typeof receipt.active !== "string" || !digestPattern.test(receipt.active)) {
+    throw new Error("Invalid Matrix Node activation receipt");
+  }
+  const previous = "previous" in receipt ? receipt.previous : undefined;
+  if (previous !== undefined && (typeof previous !== "string" || !digestPattern.test(previous))) {
+    throw new Error("Invalid Matrix Node rollback digest");
+  }
+  return { active: receipt.active, previous };
 }
