@@ -1,0 +1,179 @@
+mod attach;
+pub mod contracts;
+mod terminal;
+
+use crate::{Core, Error, Result, wire};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::{io::AsyncReadExt, net::UnixStream, time::timeout};
+
+const METHODS: &[&str] = &[
+    "layout.read",
+    "layout.write",
+    "core.status",
+    "core.info",
+    "core.stop",
+    "terminals.attach",
+    "terminals.start",
+    "terminals.rename",
+    "terminals.end",
+];
+
+fn failure(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+fn valid(req: &Value) -> bool {
+    req["jsonrpc"] == "2.0"
+        && req["method"].is_string()
+        && (req["id"].is_i64() || req["id"].as_str().is_some_and(|s| s.len() <= 128))
+        && req.get("params").is_none_or(Value::is_object)
+}
+
+async fn hello(s: &mut UnixStream, computer: &str) -> Result<bool> {
+    let hello = wire::read_line(s).await?;
+    let id = &hello["id"];
+    if !valid(&hello)
+        || hello["method"] != "hello"
+        || hello["params"]["framed"] != true
+        || hello["params"]["generation"] != wire::GENERATION
+    {
+        wire::line(s, failure(id, -32602, "expected framed generation 1")).await?;
+        return Err(Error::Params);
+    }
+    wire::line(
+        s,
+        json!({"jsonrpc":"2.0","id":id,"result":{
+            "generation":wire::GENERATION,"computerId":computer,"framed":true,
+            "methods":METHODS,"features":["core.status"],"version":env!("CARGO_PKG_VERSION")
+        }}),
+    )
+    .await?;
+    Ok(hello["params"]["features"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v == "core.status")))
+}
+
+pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
+    wire::check_peer(&stream, wire::uid())?;
+    let mut stopping = core.stop.subscribe();
+    if *stopping.borrow() {
+        return Ok(());
+    }
+    let mut events = timeout(wire::DEADLINE, hello(&mut stream, &core.computer)).await??;
+    let mut status = core.status.clone();
+    status.mark_changed();
+    let mut buf = Vec::new();
+    let mut channels = attach::Channels::default();
+    loop {
+        tokio::select! {
+            _ = stopping.changed() => {
+                return timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await?;
+            }
+            changed = status.changed(), if events => {
+                if changed.is_err() {
+                    events = false;
+                    continue;
+                }
+                let message = json!({
+                    "jsonrpc": "2.0", "method": "core.status", "params": *status.borrow_and_update()
+                });
+                timeout(wire::DEADLINE, wire::control(&mut stream, message)).await??;
+            }
+            next = channels.first() => {
+                if let Ok(first) = next {
+                    timeout(wire::DEADLINE, channels.forward(first, &mut stream)).await??;
+                } else {
+                    timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await??;
+                }
+            }
+            first = stream.read_u8() => {
+                let (channel, kind) = timeout(wire::DEADLINE, wire::rest(&mut stream, first?, &mut buf)).await??;
+                if channel != 0 {
+                    timeout(wire::DEADLINE, channels.input(channel, kind, &buf)).await??;
+                    continue;
+                }
+                if kind != 0 {
+                    return Err(Error::Params);
+                }
+                let (reply, stop) = dispatch(&core, &mut channels, &mut stream, &buf).await;
+                timeout(wire::DEADLINE, wire::control(&mut stream, reply)).await??;
+                if stop {
+                    core.stop.send_replace(true);
+                    return timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await?;
+                }
+            }
+        }
+    }
+}
+
+async fn dispatch(
+    core: &Core,
+    channels: &mut attach::Channels,
+    stream: &mut UnixStream,
+    buf: &[u8],
+) -> (Value, bool) {
+    let mut req: Value = match serde_json::from_slice(buf) {
+        Ok(req) if valid(&req) => req,
+        Err(_) => return (failure(&Value::Null, -32700, "parse error"), false),
+        Ok(_) => return (failure(&Value::Null, -32600, "invalid request"), false),
+    };
+    let params = req["params"].take();
+    let method = req["method"].as_str().unwrap_or_default();
+    let id = &req["id"];
+    let result = match method {
+        "core.info" => Ok(json!({
+            "engine": *core.status.borrow(), "running": true, "pid": std::process::id(),
+            "computerId": core.computer, "socket": core.paths.socket
+        })),
+        "layout.read" | "layout.write" => {
+            crate::layout::rpc(core.paths.clone(), method, params).await
+        }
+        "core.status" => Ok(json!(*core.status.borrow())),
+        "core.stop" => Ok(json!({})),
+        "terminals.attach" => channels.open(&core.paths, stream, params).await,
+        "terminals.start" | "terminals.rename" | "terminals.end" => {
+            terminal::run(core, method, params).await
+        }
+        _ => Err(Error::Method),
+    };
+    let reply = match result {
+        Ok(value) => json!({"jsonrpc":"2.0","id":id,"result":value}),
+        Err(Error::Params) => failure(id, -32602, "invalid params"),
+        Err(Error::Method) => failure(id, -32601, "method not found"),
+        Err(Error::Missing) => failure(id, -32004, "session not found"),
+        Err(Error::Conflict) => failure(id, -32009, "conflict"),
+        Err(_) => failure(id, -32000, "unavailable"),
+    };
+    (reply, method == "core.stop")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn rejects_other_uid_and_wrong_generation_before_dispatch() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        assert!(wire::check_peer(&server, wire::uid() + 1).is_err());
+        wire::line(
+            &mut client,
+            wire::request(7, "hello", json!({"generation":2,"framed":true})),
+        )
+        .await
+        .unwrap();
+        assert!(hello(&mut server, "cmp_demo").await.is_err());
+        let reply = wire::read_line(&mut client).await.unwrap();
+        assert_eq!(reply["error"]["code"], -32602);
+        assert!(reply.get("result").is_none());
+    }
+    #[tokio::test]
+    async fn rejects_oversized_header_before_allocation() {
+        let mut buf = vec![];
+        assert!(
+            wire::read(&mut &[0, 0, 0, 0, 0, 255, 255, 255, 255][..], &mut buf)
+                .await
+                .is_err()
+        );
+        assert_eq!(buf.capacity(), 0);
+    }
+}

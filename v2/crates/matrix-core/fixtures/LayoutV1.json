@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "revision": 0,
+  "places": [
+    {
+      "kind": "computer",
+      "computerId": "cmp_local"
+    },
+    {
+      "kind": "project",
+      "projectId": "prj_demo"
+    },
+    {
+      "kind": "space",
+      "spaceId": "spc_demo"
+    },
+    {
+      "kind": "settings"
+    }
+  ]
+}

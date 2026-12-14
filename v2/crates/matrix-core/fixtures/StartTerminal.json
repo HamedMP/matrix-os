@@ -1,0 +1,15 @@
+{
+  "computerId": "cmp_local",
+  "cwd": null,
+  "cols": 80,
+  "rows": 24,
+  "display": {
+    "fg": "#eeeeee",
+    "bg": "#121212",
+    "cursor": "#33bbff",
+    "cell": [
+      9,
+      18
+    ]
+  }
+}
