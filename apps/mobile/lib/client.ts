@@ -38,6 +38,7 @@ import {
   MobileBrowserRunSchema,
   MobileBrowserRunsListSchema,
   MobileBrowserRunStepsSchema,
+  mobileBrowserRunControlPath,
   MobileCapacitySchema,
   MobileJobComputerQuoteSchema,
   reclaimRequestFor,
@@ -544,7 +545,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
         control: async (run, action) => {
           const entry = await entryOf();
-          return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/v1/browser.runs.${action}`, { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, (value) => MobileBrowserRunSchema.parse(value));
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, mobileBrowserRunControlPath(action), { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, (value) => MobileBrowserRunSchema.parse(value));
         },
       },
       academy: {

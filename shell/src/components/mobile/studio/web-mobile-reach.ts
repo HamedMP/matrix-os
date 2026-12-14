@@ -4,6 +4,7 @@ import {
   MobileBrowserRunSchema,
   MobileBrowserRunsListSchema,
   MobileBrowserRunStepsSchema,
+  mobileBrowserRunControlPath,
   MobileCapacitySchema,
   MobileJobComputerQuoteSchema,
   reclaimRequestFor,
@@ -205,7 +206,7 @@ export async function decideBrowserStep(computer: StudioComputer, runId: string,
 
 /** M16.3 take control, hand back, or stop: revision-checked writes. */
 export async function controlBrowserRun(computer: StudioComputer, run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop", fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun> {
-  return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, `/api/v1/browser.runs.${action}`), { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, fetchImpl));
+  return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, mobileBrowserRunControlPath(action)), { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, fetchImpl));
 }
 
 // swarm-stub: Academy (`academy.*`, cloud-86 draft #4266), served as `POST /api/v1/<operation>`.

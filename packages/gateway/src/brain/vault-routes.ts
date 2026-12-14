@@ -174,12 +174,14 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     return service;
   };
   app.get("/settings", async (c) => c.json(await settings().get()));
-  for (const [path, paused] of [["/pause", true], ["/resume", false]] as const) {
+  function registerPauseAction(path: "/pause" | "/resume", paused: boolean): void {
     app.post(path, bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
       const input = BrainPauseRequestSchema.parse(await c.req.json());
       return c.json(await settings().setPaused(paused, input.baseRevision));
     });
   }
+  registerPauseAction("/pause", true);
+  registerPauseAction("/resume", false);
   app.get("/privacy", async (c) => {
     const started = runtime();
     const route = started.answer ? await started.answer.describe(AbortSignal.timeout(5_000)) : null;

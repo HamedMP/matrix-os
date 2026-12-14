@@ -402,7 +402,7 @@ describe("App OS route coverage", () => {
     const routes = onlyGatewayRoutes(collected);
     expect(findUnservedRoutes(routes, registrations, sockets)).toEqual([]);
     // Found by how clients open them. A reader that finds nothing must not pass quietly.
-    expect([...sockets]).toEqual(expect.arrayContaining(["/ws", "/ws/coding-agents/thread/:p", "/ws/terminal/herdr", "/ws/terminal/tab", "/ws/vocal"]));
+    expect([...sockets]).toEqual(expect.arrayContaining(["/ws", "/ws/agents/stream", "/ws/coding-agents/thread/:p", "/ws/terminal/herdr", "/ws/terminal/tab"]));
     // The terminal's socket stops being an upgrade while clients still open it.
     const path = "/ws/terminal/tab";
     expect(routes.has(path)).toBe(true);
