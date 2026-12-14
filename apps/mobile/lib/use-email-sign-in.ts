@@ -46,6 +46,8 @@ export type EmailSignIn = {
   setCode: (value: string) => void;
   /** The address the code went to, as Clerk masks it. */
   codeSentTo: string | null;
+  /** The account signs in with a password, so the password step sits under the code step. */
+  hasPassword: boolean;
   emailError: string | null;
   passwordError: string | null;
   codeError: CodeError | null;
@@ -80,6 +82,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
   const [password, setPasswordValue] = useState("");
   const [code, setCodeValue] = useState("");
   const [codeSentTo, setCodeSentTo] = useState<string | null>(null);
+  const [hasPassword, setHasPassword] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<CodeError | null>(null);
@@ -89,7 +92,6 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
   // Only read inside the handlers, so refs keep them out of the render path.
   const attemptRef = useRef<SignInAttemptLike | null>(null);
   const emailCodeRef = useRef<EmailCodeFactor | null>(null);
-  const hasPasswordRef = useRef(false);
   // State updates are async, so a disabled button is not enough to stop a second
   // keyboard submit from starting an overlapping Clerk attempt.
   const inFlightRef = useRef(false);
@@ -141,7 +143,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
           const { attempt, methods } = await startEmailSignIn(signIn, email);
           attemptRef.current = attempt;
           emailCodeRef.current = methods.emailCode;
-          hasPasswordRef.current = methods.password;
+          setHasPassword(methods.password);
           setPasswordValue("");
           setPasswordError(null);
           if (methods.password) {
@@ -258,7 +260,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
   const changeEmail = useCallback(() => {
     attemptRef.current = null;
     emailCodeRef.current = null;
-    hasPasswordRef.current = false;
+    setHasPassword(false);
     setCodeSentTo(null);
     setCodeValue("");
     setCodeError(null);
@@ -270,7 +272,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
 
   const back = useCallback(() => {
     if (step === "email") return false;
-    if (step === "code" && hasPasswordRef.current) {
+    if (step === "code" && hasPassword) {
       setCodeValue("");
       setCodeError(null);
       setStep("password");
@@ -278,7 +280,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
     }
     changeEmail();
     return true;
-  }, [changeEmail, step]);
+  }, [changeEmail, hasPassword, step]);
 
   return {
     step,
@@ -289,6 +291,7 @@ export function useEmailSignIn({ prepareGateway, onSuccess }: EmailSignInOptions
     code,
     setCode,
     codeSentTo,
+    hasPassword,
     emailError,
     passwordError,
     codeError,

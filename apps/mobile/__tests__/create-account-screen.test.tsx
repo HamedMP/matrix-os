@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, configure, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { BackHandler } from "react-native";
 
 const mockReplace = jest.fn();
@@ -78,6 +78,13 @@ async function reachCode() {
   await screen.findByLabelText("Verification code");
 }
 
+/** Swipes the top step away from the left edge, as iOS reports it once the swipe lands. */
+function swipeBack() {
+  const top = screen.getAllByTestId(/^sign-in-step-/).at(-1);
+  if (!top) throw new Error("No step is showing");
+  fireEvent(top, "dismissed", { nativeEvent: { dismissCount: 1 } });
+}
+
 function pressBack() {
   const handler = jest.mocked(BackHandler.addEventListener).mock.calls.at(-1)?.[1];
   if (!handler) throw new Error("No back handler was registered");
@@ -86,6 +93,11 @@ function pressBack() {
 
 describe("Create account", () => {
   let warn: jest.SpyInstance;
+
+  // The steps under the one showing stay mounted on the native stack, hidden
+  // from screen readers. Query what the user can reach, as a screen reader would.
+  beforeAll(() => configure({ defaultIncludeHiddenElements: false }));
+  afterAll(() => configure({ defaultIncludeHiddenElements: true }));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -306,5 +318,27 @@ describe("Create account", () => {
       expect(pressBack()).toBe(true);
     });
     expect(screen.getByText("Sign in or create an account.")).toBeTruthy();
+  });
+
+  it("swipes from the code back to the form, then back to the welcome screen", async () => {
+    await reachCode();
+
+    act(() => swipeBack());
+    expect(screen.getByRole("header", { name: "Create your account" })).toBeTruthy();
+    expect(screen.getByLabelText("Email").props.value).toBe("alex.lee@example.com");
+    act(() => swipeBack());
+    expect(screen.getAllByTestId(/^sign-in-step-/).map((step) => step.props.testID)).toEqual(["sign-in-step-welcome"]);
+  });
+
+  it("offers no swipe back from a verified account that is still signing in", async () => {
+    mockSetActive.mockImplementationOnce(() => Promise.reject(new Error("network")));
+    await reachCode();
+
+    fireEvent.changeText(screen.getByLabelText("Verification code"), "482615");
+    await screen.findByText("Your email is verified");
+
+    const verified = screen.getAllByTestId(/^sign-in-step-/).at(-1);
+    expect(verified?.props.testID).toBe("sign-in-step-email-verified");
+    expect(verified?.props.gestureEnabled).toBe(false);
   });
 });
