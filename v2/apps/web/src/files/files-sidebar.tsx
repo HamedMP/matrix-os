@@ -14,7 +14,8 @@ type SectionId = "computers" | "favorites" | "projects";
 export const FilesSidebar = () => {
   const world = useWorld();
   const navigate = useNavigate();
-  const { path = homePath } = useSearch({ from: "/files" });
+  const search: { path?: string } = useSearch({ strict: false });
+  const path = search.path ?? homePath;
   const { favorites, projects, selected } = useFilePlaces(path);
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
   const toggle = (id: SectionId) =>
