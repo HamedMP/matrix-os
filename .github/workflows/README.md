@@ -40,8 +40,10 @@ Docs-only changes still run targeted docs contract tests through `Docs Contract 
 Source-only jobs (including the unit-test matrix) are skipped before runner allocation for docs-only changes. Documentation and OS-view parity jobs run only when their respective path planners select them; `CI Results` accepts intentional skips and still fails on a selected check's failure.
 Expensive jobs remain path-aware.
 
-Mobile-only changes (every source file under `apps/mobile/`; docs may come
-along) skip the web, gateway, Postgres and E2E lanes, which cannot test them.
+Mobile-only changes (every changed file under `apps/mobile/`, apart from
+Markdown under `docs/` or `specs/`) skip the web, gateway, Postgres and E2E
+lanes, which cannot test them. Other Markdown, such as agent prompts and skills,
+is product input and keeps every lane.
 `Mobile Tests` runs the app's tests, native guard and bundle check from the
 shared `mobile-tests.yml` whenever their inputs change (`apps/mobile/`,
 `packages/contracts/`, `pnpm-lock.yaml`, the guard and the mobile

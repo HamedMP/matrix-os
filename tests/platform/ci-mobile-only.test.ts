@@ -174,7 +174,7 @@ const MOBILE_FILES = ['apps/mobile/app/index.tsx', 'apps/mobile/lib/canonical-ch
 describe('mobile-only CI', () => {
   it('classifies a change confined to apps/mobile as mobile-only, docs alongside included', () => {
     expect(classify(MOBILE_FILES)).toMatchObject({ should_run: 'true', mobile_only: 'true', mobile_tests: 'true' });
-    expect(classify([...MOBILE_FILES, 'docs/dev/mobile-shell.md'])).toMatchObject({
+    expect(classify([...MOBILE_FILES, 'docs/dev/mobile-shell.md', 'specs/554-mobile/spec.md', 'apps/mobile/README.md'])).toMatchObject({
       should_run: 'true',
       docs_contract_tests: 'true',
       mobile_only: 'true',
@@ -187,6 +187,11 @@ describe('mobile-only CI', () => {
     ['another package', 'packages/ui/src/button.tsx'],
     ['a workflow', '.github/workflows/mobile-ota-update.yml'],
     ['the shell', 'shell/src/components/Desktop.tsx'],
+    // Markdown outside docs/ and specs/ can be product or test input, not documentation.
+    ['the agent system prompt', 'home/agents/system-prompt.md'],
+    ['a Matrix skill', 'skills/matrix/matrix-apps/SKILL.md'],
+    ['a workflow skill', '.agents/skills/wrap-up/SKILL.md'],
+    ['the repository guide', 'AGENTS.md'],
   ])('never treats a mobile change that also touches %s as mobile-only', (_name, file) => {
     expect(classify([...MOBILE_FILES, file])).toMatchObject({ should_run: 'true', mobile_only: 'false', mobile_tests: 'true' });
   });
@@ -246,6 +251,12 @@ describe('mobile-only CI', () => {
     expect(simulateCi(files, { fail: ['mobile-tests'] }).status).not.toBe(0);
     expect(simulateCi(files, { skip: ['unit'] }).status).not.toBe(0);
     expect(simulateCi(files, { skip: ['funded-postgres'] }).status).not.toBe(0);
+  });
+
+  it('runs the kernel prompt suites when a mobile change also edits the agent system prompt', () => {
+    const run = simulateCi([...MOBILE_FILES, 'home/agents/system-prompt.md']);
+    expect(run.ran).toEqual(expect.arrayContaining([...SOURCE_LANES, 'mobile-tests']));
+    expect(simulateCi([...MOBILE_FILES, 'home/agents/system-prompt.md'], { skip: ['unit'] }).status).not.toBe(0);
   });
 
   it('keeps web-only pull requests off the mobile lanes', () => {
