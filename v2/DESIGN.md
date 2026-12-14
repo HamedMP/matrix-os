@@ -57,6 +57,14 @@ colors:
     tag-blue: "#2f6fe4"
     tag-purple: "#8b5cf6"
     tag-pink: "#d6407f"
+    status-info: "#3b82f6"
+    status-info-tint: "#3b82f61a"
+    status-info-text: "#1d4ed8"
+    diff-add-bg: "#10b9811f"
+    diff-del-bg: "#ef44441a"
+    diff-add-fg: "#047857"
+    diff-del-fg: "#b91c1c"
+    chat-user-bubble: "#f4f4f5"
   dark:
     background: "#0c0c0c"
     foreground: "#f0f0f0"
@@ -111,6 +119,14 @@ colors:
     tag-blue: "#6ea3f7"
     tag-purple: "#a98bfa"
     tag-pink: "#f07ab0"
+    status-info: "#60a5fa"
+    status-info-tint: "#60a5fa2e"
+    status-info-text: "#93c5fd"
+    diff-add-bg: "#10b98129"
+    diff-del-bg: "#ef444429"
+    diff-add-fg: "#6ee7b7"
+    diff-del-fg: "#fca5a5"
+    chat-user-bubble: "#1f1f1f"
 typography:
   title:
     fontFamily: Geist Variable
@@ -148,6 +164,18 @@ typography:
     fontWeight: 400
     lineHeight: 14px
     letterSpacing: 0.01em
+  overline:
+    fontFamily: Geist Variable
+    fontSize: 11px
+    fontWeight: 500
+    lineHeight: 14px
+    letterSpacing: 0.06em
+  metric:
+    fontFamily: Geist Variable
+    fontSize: 24px
+    fontWeight: 600
+    lineHeight: 32px
+    letterSpacing: 0em
   mono:
     fontFamily: Geist Mono Variable
     fontSize: 12px
@@ -225,6 +253,8 @@ Token names follow shadcn so components and models share one vocabulary. Matrix 
 - **border**: dividers and card edges. **input**: outlined controls. **ring**: keyboard focus.
 - **status-***: state of an agent or computer. `-tint` is a pill background, `-text` its label.
   Avoid for anything that is not a state; use `brand` for brand moments.
+- **status-info**: neutral information (a hint, a notice), never an agent state.
+- **diff-***: added and removed lines in diffs. **chat-user-bubble**: the person's own messages in a chat.
 - **brand**: Matrix green. Use: onboarding, empty states, logo. Avoid: buttons and links.
 - **scrim**: dims the workspace behind a dialog.
 - **window-close / window-minimize / window-zoom**: the three lights of a Desktop window, from the Figma
@@ -242,7 +272,8 @@ Token names follow shadcn so components and models share one vocabulary. Matrix 
 
 Geist for UI, Geist Mono for code and terminals. Seven sizes; use the class, never a raw size:
 `text-title` (page title), `text-heading` (card and section titles), `text-chat` (chat messages),
-`text-body` (default), `text-small` (secondary rows), `text-caption` (metadata), `text-mono`.
+`text-body` (default), `text-small` (secondary rows), `text-caption` (metadata), `text-mono`,
+`text-overline` (uppercase group labels), `text-metric` (big numbers in stat cards).
 Emphasis comes from weight (`font-medium`, `font-semibold`), not size. Numbers that change use
 `tabular-nums`.
 

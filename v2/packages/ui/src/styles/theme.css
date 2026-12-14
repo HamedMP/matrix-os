@@ -55,6 +55,14 @@
   --tag-blue: #2f6fe4;
   --tag-purple: #8b5cf6;
   --tag-pink: #d6407f;
+  --status-info: #3b82f6;
+  --status-info-tint: #3b82f61a;
+  --status-info-text: #1d4ed8;
+  --diff-add-bg: #10b9811f;
+  --diff-del-bg: #ef44441a;
+  --diff-add-fg: #047857;
+  --diff-del-fg: #b91c1c;
+  --chat-user-bubble: #f4f4f5;
   --duration-press: 160ms;
   --duration-menu-in: 165ms;
   --duration-menu-out: 145ms;
@@ -120,6 +128,14 @@
   --tag-blue: #6ea3f7;
   --tag-purple: #a98bfa;
   --tag-pink: #f07ab0;
+  --status-info: #60a5fa;
+  --status-info-tint: #60a5fa2e;
+  --status-info-text: #93c5fd;
+  --diff-add-bg: #10b98129;
+  --diff-del-bg: #ef444429;
+  --diff-add-fg: #6ee7b7;
+  --diff-del-fg: #fca5a5;
+  --chat-user-bubble: #1f1f1f;
 }
 
 @theme inline {
@@ -176,6 +192,14 @@
   --color-tag-blue: var(--tag-blue);
   --color-tag-purple: var(--tag-purple);
   --color-tag-pink: var(--tag-pink);
+  --color-status-info: var(--status-info);
+  --color-status-info-tint: var(--status-info-tint);
+  --color-status-info-text: var(--status-info-text);
+  --color-diff-add-bg: var(--diff-add-bg);
+  --color-diff-del-bg: var(--diff-del-bg);
+  --color-diff-add-fg: var(--diff-add-fg);
+  --color-diff-del-fg: var(--diff-del-fg);
+  --color-chat-user-bubble: var(--chat-user-bubble);
 }
 
 @theme static {
@@ -205,6 +229,14 @@
   --text-caption--line-height: 14px;
   --text-caption--letter-spacing: 0.01em;
   --text-caption--font-weight: 400;
+  --text-overline: 11px;
+  --text-overline--line-height: 14px;
+  --text-overline--letter-spacing: 0.06em;
+  --text-overline--font-weight: 500;
+  --text-metric: 24px;
+  --text-metric--line-height: 32px;
+  --text-metric--letter-spacing: 0em;
+  --text-metric--font-weight: 600;
   --text-mono: 12px;
   --text-mono--line-height: 18px;
   --text-mono--letter-spacing: 0em;

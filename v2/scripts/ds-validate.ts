@@ -338,7 +338,7 @@ export function isSource(file: string) {
 }
 
 export function isUiFile(file: string) {
-  return /^(apps|packages)\/[^/]+\/src\//.test(file) && isSource(file);
+  return /^(apps\/(web|desktop)|packages\/ui)\/src\//.test(file) && isSource(file);
 }
 
 export function relativeFile(path: string) {

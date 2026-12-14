@@ -53,7 +53,15 @@ export const colors = {
     "tag-green": "#2f9e5f",
     "tag-blue": "#2f6fe4",
     "tag-purple": "#8b5cf6",
-    "tag-pink": "#d6407f"
+    "tag-pink": "#d6407f",
+    "status-info": "#3b82f6",
+    "status-info-tint": "#3b82f61a",
+    "status-info-text": "#1d4ed8",
+    "diff-add-bg": "#10b9811f",
+    "diff-del-bg": "#ef44441a",
+    "diff-add-fg": "#047857",
+    "diff-del-fg": "#b91c1c",
+    "chat-user-bubble": "#f4f4f5"
   },
   "dark": {
     "background": "#0c0c0c",
@@ -108,6 +116,14 @@ export const colors = {
     "tag-green": "#5cc98c",
     "tag-blue": "#6ea3f7",
     "tag-purple": "#a98bfa",
-    "tag-pink": "#f07ab0"
+    "tag-pink": "#f07ab0",
+    "status-info": "#60a5fa",
+    "status-info-tint": "#60a5fa2e",
+    "status-info-text": "#93c5fd",
+    "diff-add-bg": "#10b98129",
+    "diff-del-bg": "#ef444429",
+    "diff-add-fg": "#6ee7b7",
+    "diff-del-fg": "#fca5a5",
+    "chat-user-bubble": "#1f1f1f"
   }
 } as const;
