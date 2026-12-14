@@ -102,6 +102,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "terminal-cancel", label: "Cancel end terminal", keys: ["Esc"], scope: "confirm" },
       { id: "terminal-resume", label: "Restart agent in ended pane", keys: ["⌘", "⇧", "R"], scope: "terminal" },
       { id: "terminal-restart", label: "New shell in ended pane", keys: ["⌘", "⇧", "N"], scope: "terminal" },
+      { id: "terminal-edit", label: "Open scrollback in $EDITOR", keys: ["⌘", "⇧", "E"], scope: "terminal" },
       { id: "terminal-find", label: "Find in terminal", keys: ["⌘", "F"], scope: "terminal" },
       { id: "terminal-copy", label: "Keyboard copy mode", keys: ["⌘", "⇧", "Y"], scope: "terminal" },
       { id: "terminal-select-copy", label: "Toggle copy on select", keys: ["⌘", "⇧", "C"], scope: "terminal" },

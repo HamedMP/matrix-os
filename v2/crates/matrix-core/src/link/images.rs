@@ -8,6 +8,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+const HISTORY: usize = 32 * 1024 * 1024;
 const MAX: usize = 8 * 1024 * 1024;
 const CHUNK: usize = 256 * 1024;
 const TTL: Duration = Duration::from_secs(24 * 3600);
@@ -29,13 +30,15 @@ pub struct Upload {
 
 impl Upload {
     fn append(&mut self, part: Part) -> Result<Option<(String, Vec<u8>)>> {
+        let text = contracts::id(&part.transfer, "txt_");
+        let limit = if text { HISTORY } else { MAX };
         if !contracts::id(&part.session_id, "ses_")
-            || !contracts::id(&part.transfer, "img_")
+            || !(text || contracts::id(&part.transfer, "img_"))
             || part.data.is_empty()
             || part.data.len() > 2 * CHUNK
             || !part.data.len().is_multiple_of(2)
             || !part.data.is_ascii()
-            || part.offset > MAX - part.data.len() / 2
+            || part.offset > limit - part.data.len() / 2
         {
             return Err(Error::Params);
         }
@@ -59,13 +62,23 @@ impl Upload {
         }
     }
 
-    pub async fn receive(&mut self, paths: &Paths, params: Value) -> Result<Value> {
-        let part = serde_json::from_value(params).map_err(|_| Error::Params)?;
+    pub async fn receive(&mut self, paths: &Paths, params: Value, text: bool) -> Result<Value> {
+        let part: Part = serde_json::from_value(params).map_err(|_| Error::Params)?;
+        if text != part.transfer.starts_with("txt_") {
+            return Err(Error::Params);
+        }
         let Some((id, bytes)) = self.append(part)? else {
             return Ok(json!({"path":null}));
         };
         let root = paths.state.join("files");
-        let path = tokio::task::spawn_blocking(move || save(&root, &id, &bytes)).await??;
+        let path = tokio::task::spawn_blocking(move || {
+            if text {
+                save_text(&root, &id, &bytes)
+            } else {
+                save(&root, &id, &bytes)
+            }
+        })
+        .await??;
         Ok(json!({"path":path}))
     }
 }
@@ -109,7 +122,17 @@ fn sweep(root: &Path, now: SystemTime) -> Result<()> {
 }
 
 fn save(root: &Path, id: &str, bytes: &[u8]) -> Result<String> {
-    let ext = extension(bytes)?;
+    store(root, id, bytes, extension(bytes)?)
+}
+
+fn save_text(root: &Path, id: &str, bytes: &[u8]) -> Result<String> {
+    if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
+        return Err(Error::Params);
+    }
+    store(root, id, bytes, "txt")
+}
+
+fn store(root: &Path, id: &str, bytes: &[u8], ext: &str) -> Result<String> {
     files::private_dir(root)?;
     let _guard = files::try_lock(&root.join(".lock"))?.ok_or(Error::Conflict)?;
     let now = SystemTime::now();

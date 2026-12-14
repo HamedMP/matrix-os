@@ -9,6 +9,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { terminalLinks, activateLink } from "./links";
 import { Terminal } from "@xterm/xterm";
 
+import { editScrollback } from "./edit-scrollback";
 import { terminalGraphics } from "./graphics";
 import { terminalKeyboard } from "./keyboard";
 import { terminalClipboard } from "./clipboard";
@@ -92,6 +93,7 @@ export class XtermHost {
     this.graphics = terminalGraphics(this.term, (data) => this.connection?.write(data));
     this.cleanups.push(this.graphics.dispose);
     this.cleanups.push(
+      editScrollback(this.term, terminals, () => this.sessionId, events.onFile),
       terminalClipboard(
         this.term,
         () => terminals.status().computerId,

@@ -20,6 +20,7 @@ const METHODS: &[&str] = &[
     "terminals.attach",
     "terminals.start",
     "terminals.image",
+    "terminals.history",
     "terminals.rename",
     "terminals.end",
     "live.world",
@@ -187,7 +188,7 @@ async fn dispatch(
         "layout.read" | "layout.write" => {
             crate::layout::rpc(core.paths.clone(), method, params).await
         }
-        "terminals.image" => planes.upload.receive(&core.paths, params).await,
+        "terminals.image" | "terminals.history" => planes.upload.receive(&core.paths, params, method == "terminals.history").await,
         "core.status" => Ok(json!(*core.status.borrow())),
         "core.stop" => Ok(json!({})),
         "terminals.attach" if crate::attach::claims(&params) => {

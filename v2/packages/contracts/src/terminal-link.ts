@@ -18,6 +18,7 @@ export type LinkStatus = z.infer<typeof LinkStatus>;
 export const ControlMethod = z.enum([
   "terminals.start",
   "terminals.image",
+  "terminals.history",
   "terminals.rename",
   "terminals.end",
   "layout.read",

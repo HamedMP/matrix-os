@@ -3,6 +3,8 @@ import {
   imageChunkBytes,
   ImageSaved,
   maxImageBytes,
+  maxHistoryBytes,
+  type SessionId,
   ControlMessage,
   maxInputBytes,
   StartedTerminal,
@@ -99,6 +101,25 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       control.postMessage({ id, method, params }, []);
     });
 
+  const save = async (sessionId: SessionId, image: Blob, history: boolean) => {
+    if (saving || image.size > (history ? maxHistoryBytes : maxImageBytes) || image.size === 0)
+      throw new TerminalsError("rejected");
+    saving = true;
+    const transfer = (history ? "txt_" : "img_") + randomId();
+    try {
+      for (let offset = 0; offset < image.size; offset += imageChunkBytes) {
+        const data = new Uint8Array(await image.slice(offset, offset + imageChunkBytes).arrayBuffer());
+        const done = offset + data.length === image.size;
+        const { path } = ImageSaved.parse(
+          await call(history ? "terminals.history" : "terminals.image", { sessionId, transfer, offset, data, done }),
+        );
+        if (done && path) return path;
+      }
+      throw new TerminalsError("rejected");
+    } finally {
+      saving = false;
+    }
+  };
   return {
     availability: "desktop",
     status: () => status,
@@ -113,22 +134,8 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       const reply = StartedTerminal.parse(await call("terminals.start", { ...input, computerId }));
       return reply.sessionId;
     },
-    saveImage: async (sessionId, image) => {
-      if (saving || image.size > maxImageBytes || image.size === 0) throw new TerminalsError("rejected");
-      saving = true;
-      const transfer = "img_" + randomId();
-      try {
-        for (let offset = 0; offset < image.size; offset += imageChunkBytes) {
-          const data = new Uint8Array(await image.slice(offset, offset + imageChunkBytes).arrayBuffer());
-          const done = offset + data.length === image.size;
-          const { path } = ImageSaved.parse(await call("terminals.image", { sessionId, transfer, offset, data, done }));
-          if (done && path) return path;
-        }
-        throw new TerminalsError("rejected");
-      } finally {
-        saving = false;
-      }
-    },
+    saveImage: (id, image) => save(id, image, false),
+    saveHistory: (id, text) => save(id, text, true),
     rename: async (sessionId, title) => {
       await call("terminals.rename", { sessionId, title });
     },

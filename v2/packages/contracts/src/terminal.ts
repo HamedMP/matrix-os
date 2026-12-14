@@ -168,18 +168,22 @@ export const creditWindow = 256 * 1024;
 
 export const maxImageBytes = 8 * 1024 * 1024;
 export const imageChunkBytes = 256 * 1024;
-export const TerminalImage = z
-  .strictObject({
-    sessionId: SessionId,
-    transfer: z.string().regex(/^img_[a-z0-9-]{1,64}$/),
-    offset: z
-      .int()
-      .min(0)
-      .max(maxImageBytes - 1),
-    data: z.instanceof(Uint8Array).refine((value) => value.length > 0 && value.length <= imageChunkBytes),
-    done: z.boolean(),
-  })
-  .refine(({ offset, data }) => offset + data.length <= maxImageBytes);
+export const maxHistoryBytes = 32 * 1024 * 1024;
+const upload = (max: number, transfer: z.ZodString) =>
+  z
+    .strictObject({
+      sessionId: SessionId,
+      transfer,
+      offset: z
+        .int()
+        .min(0)
+        .max(max - 1),
+      data: z.instanceof(Uint8Array).refine((value) => value.length > 0 && value.length <= imageChunkBytes),
+      done: z.boolean(),
+    })
+    .refine(({ offset, data }) => offset + data.length <= max);
+export const TerminalImage = upload(maxImageBytes, z.string().regex(/^img_[a-z0-9-]{1,64}$/));
+export const TerminalHistory = upload(maxHistoryBytes, z.string().regex(/^txt_[a-z0-9-]{1,64}$/));
 export const ImageSaved = z.strictObject({
   path: z
     .string()
