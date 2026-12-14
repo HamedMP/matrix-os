@@ -14,8 +14,9 @@ type SessionTabRowProps = {
   readonly numberHint?: string;
   readonly closeHint?: string;
   readonly onSelect: () => void;
-  readonly onClose: () => void;
-  readonly closeLabel: string;
+  /** Leave out for a saved session that is not open: the row then has no close button. */
+  readonly onClose?: () => void;
+  readonly closeLabel?: string;
   readonly onRename?: (name: string) => void;
   readonly renameLabel?: string;
   readonly nested?: boolean;
@@ -127,18 +128,20 @@ const SessionTabRow = ({
           ) : null}
         </div>
         <span className="relative grid size-7 shrink-0 place-items-center">
-          <button
-            type="button"
-            aria-label={closeLabel}
-            title={closeHint ? `${closeLabel} · ${closeHint}` : closeLabel}
-            onClick={onClose}
-            className={cn(
-              "grid size-7 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-sidebar-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              closeHint && "hints-session:invisible",
-            )}
-          >
-            <X className="size-3.5" />
-          </button>
+          {onClose ? (
+            <button
+              type="button"
+              aria-label={closeLabel}
+              title={closeHint ? `${closeLabel} · ${closeHint}` : closeLabel}
+              onClick={onClose}
+              className={cn(
+                "grid size-7 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-sidebar-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                closeHint && "hints-session:invisible",
+              )}
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
           {closeHint ? (
             <Kbd tone="hint" className="absolute right-0 hidden hints-session:inline-flex">
               {closeHint}

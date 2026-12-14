@@ -24,7 +24,15 @@ import { closeSessionTab, openSessionTab, publishVisibleTabs, type SessionTab } 
 import { canMoveTab, focusPane, moveTab, pinTab, useAllWorkspaces, type Pane, type Tab } from "../terminal/store";
 import { panesOf } from "../terminal/tree";
 import { useTerminals, useWorld } from "../world";
-import { itemInScope, useEffectiveScope, useFactsByComputer, useOpenItems, type LiveItem } from "./live";
+import {
+  itemInScope,
+  openItem,
+  useAllItems,
+  useEffectiveScope,
+  useFactsByComputer,
+  useOpenItems,
+  type LiveItem,
+} from "./live";
 import type { Scope } from "./scope";
 
 export const scopeName = (world: WorldSnapshot, scope: Scope) => {
@@ -70,7 +78,14 @@ export const ScopedTabs = () => {
   const viewedChat = useViewedChatTab();
   const shown = useShownTab();
   const [expanded, setExpanded] = useState(true);
-  const items = useOpenItems().filter((item) => itemInScope(world, scope, item));
+  const open = useOpenItems().filter((item) => itemInScope(world, scope, item));
+  const everything = useAllItems();
+  // A Space's tabs are its saved sessions too, open or not, as in the prototype.
+  const saved =
+    scope.kind === "space"
+      ? everything.filter((item) => item.tab === undefined && itemInScope(world, scope, item))
+      : [];
+  const items = [...open, ...saved];
   const tabs = items.flatMap((item) => (item.tab ? [item.tab] : []));
   const left = bindings.session;
   const tagged = scope.kind !== "computer";
@@ -121,7 +136,24 @@ export const ScopedTabs = () => {
 
   const row = (item: LiveItem, index: number) => {
     const entry = item.tab;
-    if (!entry) return null;
+    if (!entry)
+      return (
+        <SessionTabRow
+          key={item.id}
+          icon={item.mark}
+          label={item.title}
+          meta={
+            <>
+              {item.status === "working" || item.status === "needs-you" || item.status === "failed" ? (
+                <StatusDot status={item.status} />
+              ) : null}
+              {tag(item)}
+            </>
+          }
+          selected={false}
+          onSelect={() => openItem(router, item)}
+        />
+      );
     const selected = selectedOf(entry);
     const hints = {
       ...(index < 9 ? { numberHint: `${left}${index + 1}` } : {}),
@@ -208,7 +240,7 @@ export const ScopedTabs = () => {
     <>
       <SectionHeader
         label={`Tabs · ${name}`}
-        count={tabs.length}
+        count={items.length}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
         actions={
