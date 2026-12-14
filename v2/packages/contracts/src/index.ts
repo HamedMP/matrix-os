@@ -54,3 +54,4 @@ export type AiAccount = z.infer<typeof AiAccount>;
 export * from "./theme.ts";
 export * from "./files.ts";
 export * from "./notifications.ts";
+export * from "./chat.ts";

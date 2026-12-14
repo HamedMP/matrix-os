@@ -1,0 +1,171 @@
+import { randomUUID } from "node:crypto";
+import { ItemId, RequestId, type Approval, type ChatSession, type Turn, type ToolCall, type Item } from "../chat.ts";
+import type { ProviderSession, ProviderAdapter, Terminal } from "../provider/ProviderAdapter.ts";
+import { failure as providerFailure } from "../provider/ProviderAdapter.ts";
+import { binaryPath } from "../provider/probe.ts";
+import type { EventSink } from "./EventSink.ts";
+import { sessionUpdate, turnUpdate, itemUpdate } from "./EventSink.ts";
+
+export function itemBase(turn: Turn) {
+  return { id: ItemId.parse("itm_" + randomUUID()), sessionId: turn.sessionId, turnId: turn.id };
+}
+export function statusUpdates(turn: Turn, session: ChatSession) {
+  const status =
+    turn.status === "waiting"
+      ? "needs-you"
+      : turn.status === "completed"
+        ? "done"
+        : turn.status === "failed"
+          ? "failed"
+          : turn.status === "interrupted"
+            ? "idle"
+            : "working";
+  return [turnUpdate(turn), sessionUpdate({ ...session, status, updatedAt: new Date().toISOString() })];
+}
+export function terminalChanges(sink: EventSink, turn: Turn, result: Terminal) {
+  const changes = sink.items(turn.id).flatMap((item) => {
+    if (item.type === "approval" && item.state === "pending") return [itemUpdate({ ...item, state: "cancelled" })];
+    if (item.type === "tool_call" && item.status === "running")
+      return [itemUpdate({ ...item, status: result.status === "failed" ? "failed" : "cancelled" })];
+    return [];
+  });
+  const failure = result.status === "failed" ? result.failure : null;
+  if (failure) changes.push(itemUpdate({ ...itemBase(turn), type: "error", failure }));
+  const settled = {
+    ...turn,
+    status: result.status,
+    failure,
+    usage: result.usage ?? null,
+    endedAt: new Date().toISOString(),
+  };
+  return [...changes, ...statusUpdates(settled, sink.session(turn.sessionId))];
+}
+
+export class EffectWorker {
+  private sink: EventSink;
+  readonly turn: Turn;
+  private controller = new AbortController();
+  private pending = new Map<RequestId, { item: Approval; resolve: (allow: boolean) => void }>();
+  private blocks = new Map<string, Extract<Item, { type: "assistant_message" | "reasoning" }>>();
+  private tools = new Map<string, ToolCall>();
+  private settled = false;
+  constructor(sink: EventSink, turn: Turn) {
+    this.sink = sink;
+    this.turn = turn;
+  }
+  private status(status: Turn["status"]) {
+    return statusUpdates({ ...this.turn, status }, this.sink.session(this.turn.sessionId));
+  }
+  answer(
+    id: RequestId,
+    decision: "approve" | "deny" | "cancel",
+    receipt?: { id: string; digest: string; body: string },
+  ) {
+    const request = this.pending.get(id);
+    if (!request) throw new Error("Unknown approval");
+    const state = decision === "approve" ? "approved" : decision === "deny" ? "denied" : "cancelled";
+    this.sink.commit(
+      this.turn.sessionId,
+      [itemUpdate({ ...request.item, state }), ...this.status(this.pending.size > 1 ? "waiting" : "running")],
+      { receipt },
+    );
+    this.pending.delete(id);
+    request.resolve(decision === "approve");
+  }
+  private approve: ProviderSession["approve"] = async (command, signal) => {
+    if (this.settled || signal.aborted || command.length > 131072 || !command.trim() || this.pending.size >= 32)
+      return false;
+    const requestId = RequestId.parse("req_" + randomUUID());
+    const item: Approval = { ...itemBase(this.turn), type: "approval", requestId, command, state: "pending" };
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.sink.commit(this.turn.sessionId, [itemUpdate(item), ...this.status("waiting")]);
+    this.pending.set(requestId, { item, resolve });
+    const cancel = () => {
+      if (this.pending.has(requestId)) this.answer(requestId, "cancel");
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await promise;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  };
+  private delta: ProviderSession["delta"] = (key, type, text, final) => {
+    if (this.settled || !text) return;
+    const previous = this.blocks.get(key);
+    const item = previous ?? { ...itemBase(this.turn), type, text: "" };
+    if (final && !text.startsWith(item.text)) {
+      this.sink.commit(this.turn.sessionId, [itemUpdate({ ...item, text })]);
+      item.text = text;
+    } else {
+      const chunk = final ? text.slice(item.text.length) : text;
+      if (!chunk) return;
+      this.sink.commit(this.turn.sessionId, [
+        ...(previous ? [] : [itemUpdate(item)]),
+        { kind: "text-delta", itemId: item.id, offset: item.text.length, chunk },
+      ]);
+      item.text += chunk;
+    }
+    this.blocks.set(key, item);
+  };
+  private tool: ProviderSession["tool"] = (key, update) => {
+    if (this.settled) return;
+    const tool: ToolCall = {
+      ...(this.tools.get(key) ?? {
+        ...itemBase(this.turn),
+        type: "tool_call",
+        status: "running",
+        name: "Tool",
+        title: "Tool",
+        inputPreview: "",
+        outputBytes: 0,
+      }),
+      ...update,
+    };
+    tool.inputPreview = tool.inputPreview.slice(0, 4096);
+    tool.name = tool.name.slice(0, 256);
+    tool.title = tool.title.slice(0, 512);
+    this.sink.commit(this.turn.sessionId, [itemUpdate(tool)]);
+    this.tools.set(key, tool);
+  };
+  finish(result: Terminal, receipt?: { id: string; digest: string; body: string }) {
+    if (this.settled) return;
+    this.sink.commit(this.turn.sessionId, terminalChanges(this.sink, this.turn, result), { receipt });
+    this.settled = true;
+    for (const request of this.pending.values()) request.resolve(false);
+    this.pending.clear();
+    this.controller.abort();
+  }
+  async run(adapter: ProviderAdapter, text: string) {
+    if (this.settled) return;
+    try {
+      const selection = this.turn.selection;
+      const binary = await binaryPath(selection.harness);
+      if (this.settled) return;
+      if (!binary) throw new Error("Harness unavailable");
+      const sessionId = this.turn.sessionId;
+      const result = await adapter({
+        binary,
+        text,
+        selection,
+        nativeThreadId: this.sink.native(sessionId),
+        signal: this.controller.signal,
+        started: (native) => {
+          if (!this.settled) this.sink.commit(sessionId, this.status("running"), { native });
+        },
+        delta: this.delta,
+        tool: this.tool,
+        approve: this.approve,
+      });
+      this.finish(result);
+    } catch (error) {
+      this.finish({
+        status: "failed",
+        failure:
+          error instanceof Error
+            ? providerFailure(error)
+            : { class: "unknown", message: "The turn failed.", retryable: true, resetAt: null },
+      });
+    }
+  }
+}
