@@ -53,7 +53,8 @@ const call =
   async (input: Input): Promise<FileResult<Value>> => {
     const parsed = request.safeParse(input);
     if (!parsed.success) return { ok: false, error: "invalid" };
-    if (remote(parsed.data)) return { ok: false, error: "unavailable" };
+    const routesByComputer = method === "list" || (method === "create" && field(parsed.data, "kind") === "folder");
+    if (!routesByComputer && remote(parsed.data)) return { ok: false, error: "unavailable" };
     try {
       return parseFileResult(await bridge[method](parsed.data), value);
     } catch (error) {
