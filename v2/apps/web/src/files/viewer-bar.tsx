@@ -6,6 +6,7 @@ import { ExternalLink, FolderOpen, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { EntryIcon, formatSize, kindLabel } from "./format";
+import { computerOf } from "./paths";
 import { useFiles } from "./use-files";
 
 export const defaultAppShortcut = "⇧⌘O";
@@ -37,6 +38,7 @@ export const OpenInDefaultApp = ({
     setBusy(false);
     if (!result.ok) setProblem(openProblem(result.error));
   };
+  if (computerOf(entry.path)) return null;
   if (compact) {
     return (
       <IconButton

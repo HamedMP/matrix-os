@@ -1,3 +1,4 @@
+import { computerOf } from "./paths";
 import type { FileEntry } from "@mos/contracts";
 import type { FileMenuItem } from "@mos/ui/components/file-context-menu";
 import {
@@ -177,5 +178,13 @@ const folderGroups = (folder: FileEntry, actions: MenuActions): FileMenuItem[][]
   ],
 ];
 
-export const menuGroups = (target: FileEntry | null, folder: FileEntry, actions: MenuActions) =>
-  target === null || target.path === folder.path ? folderGroups(folder, actions) : entryGroups(target, actions);
+export const menuGroups = (target: FileEntry | null, folder: FileEntry, actions: MenuActions) => {
+  const groups =
+    target === null || target.path === folder.path ? folderGroups(folder, actions) : entryGroups(target, actions);
+  if (!computerOf(folder.path)) return groups;
+  return groups.map((group) =>
+    group.filter(
+      (item) => item.id !== "system" && item.id !== "reveal" && (item.id !== "download" || target?.kind === "file"),
+    ),
+  );
+};

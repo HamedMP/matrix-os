@@ -11,6 +11,7 @@ export const filesLimits = {
   editableBytes: 1024 * 1024,
   cursorChars: 16,
   urlChars: 512,
+  remoteBytes: 448 * 1024,
   uploadBytes: 100 * 1024 * 1024,
   batchPaths: 500,
 } as const;

@@ -3,7 +3,7 @@ import { filesLimits, type FileEntry, type FileErrorCode } from "@mos/contracts"
 import { toast } from "@mos/ui/lib/toast";
 
 import { opProblem } from "./op-copy";
-import { homePath, parentOf } from "./paths";
+import { computerOf, plainPath, homePath, parentOf } from "./paths";
 import { forgetPaths, invalidate } from "./query-cache";
 import { listKey, statKey } from "./use-files";
 
@@ -90,6 +90,10 @@ export const transferEntries = async (
   mode: TransferMode,
   undoable = true,
 ): Promise<readonly FileEntry[]> => {
+  if (paths.some((path) => computerOf(path) !== computerOf(folder))) {
+    fail("Choose a folder on the same computer", "not-allowed", folder);
+    return [];
+  }
   const moving = paths.filter((path) => mode === "copy" || folderOf(path) !== folder);
   if (moving.length === 0) return [];
   const result = await files.transfer({ paths: moving, folder, mode });
@@ -124,6 +128,14 @@ export const transferEntries = async (
 export const uploadFiles = async (files: FilesPort, folder: string, picked: readonly File[]) => {
   const added: FileEntry[] = [];
   for (const file of picked.slice(0, filesLimits.batchPaths)) {
+    if (computerOf(folder) && file.size > filesLimits.remoteBytes) {
+      toast({
+        title: `Couldn’t add “${file.name}”`,
+        body: `Remote files can be up to ${filesLimits.remoteBytes / 1024} KiB.`,
+        tone: "failed",
+      });
+      continue;
+    }
     if (file.size > filesLimits.uploadBytes) {
       fail(`Couldn't add “${file.name}”`, "too-large", file.name);
       continue;
@@ -151,8 +163,8 @@ export const revealEntry = async (files: FilesPort, entry: FileEntry) => {
 
 export const copyPath = async (entry: FileEntry) => {
   try {
-    await navigator.clipboard.writeText(entry.path);
-    toast({ title: "Copied the path", body: entry.path, tone: "done", durationMs: 2500 });
+    await navigator.clipboard.writeText(plainPath(entry.path));
+    toast({ title: "Copied the path", body: plainPath(entry.path), tone: "done", durationMs: 2500 });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     toast({ title: "Couldn't copy the path", body: "The clipboard isn't available.", tone: "failed" });

@@ -11,9 +11,9 @@ export const opProblem = (code: FileErrorCode, subject: string) => {
     case "invalid":
       return "That isn't a valid name, or a folder can't go inside itself.";
     case "too-large":
-      return "That file is larger than 100 MB.";
+      return "This file exceeds the transfer limit for this computer.";
     case "unavailable":
-      return "Files on this computer need the desktop app.";
+      return "Check the connection to this computer and try again.";
     case "not-a-folder":
     case "not-a-file":
     case "not-text":

@@ -5,10 +5,10 @@ import { cn } from "@mos/ui/lib/utils";
 import { FolderOpen, PanelRightOpen } from "lucide-react";
 import { useState } from "react";
 
-import { useWorld } from "../world";
+import { useFileComputer } from "./computer";
 import { FilePreview, type Dimensions } from "./content";
 import { detailedKind, formatFullDate, formatSize, kindLabel } from "./format";
-import { crumbsFor, homePath, parentOf } from "./paths";
+import { computerOf, plainPath, crumbsFor, homePath, parentOf } from "./paths";
 import { OpenInDefaultApp } from "./viewer-bar";
 
 type PreviewPaneProps = {
@@ -18,16 +18,11 @@ type PreviewPaneProps = {
   readonly fill?: boolean;
 };
 
-const useComputerName = () => {
-  const world = useWorld();
-  return world.computers.find((computer) => computer.isThisComputer)?.name ?? "This computer";
-};
-
 const whereOf = (path: string, computer: string) => {
   const parent = parentOf(path);
   if (parent === null) return computer;
   return crumbsFor(parent)
-    .map((crumb) => (crumb.path === homePath ? computer : crumb.label))
+    .map((crumb) => (plainPath(crumb.path) === homePath ? computer : crumb.label))
     .join(" › ");
 };
 
@@ -39,10 +34,10 @@ const InfoRow = ({ label, value }: { readonly label: string; readonly value: str
 );
 
 export const PreviewPane = ({ subject, summary, onOpen, fill = false }: PreviewPaneProps) => {
-  const computer = useComputerName();
+  const computer = useFileComputer(subject.path)?.name ?? "Unavailable computer";
   const [dimensions, setDimensions] = useState<Dimensions | null>(null);
   const file = subject.kind === "file";
-  const name = subject.path === homePath ? computer : subject.name;
+  const name = plainPath(subject.path) === homePath ? computer : subject.name;
   const meta = summary ?? [kindLabel(subject), ...(file ? [formatSize(subject)] : []), computer].join(" · ");
 
   return (
@@ -78,7 +73,11 @@ export const PreviewPane = ({ subject, summary, onOpen, fill = false }: PreviewP
         </div>
       ) : null}
       {subject.kind === "symlink" ? (
-        <p className="text-small text-muted-foreground">This link points outside your home folder.</p>
+        <p className="text-small text-muted-foreground">
+          {computerOf(subject.path)
+            ? "Matrix doesn’t follow remote symbolic links."
+            : "This link points outside your home folder."}
+        </p>
       ) : null}
     </aside>
   );

@@ -1,21 +1,26 @@
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
-import { StatusDot } from "@mos/ui/components/status";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Folder } from "lucide-react";
 import { useState } from "react";
 
-import { computerIcon, computerMeta, computerStatus } from "../labels";
-import { useWorld } from "../world";
-import { homePath, rememberFilesPath } from "./paths";
+import { ComputerPicker, FilesScope } from "./computer";
+import { computerOf, homePath, rememberFilesPath } from "./paths";
 import { useFilePlaces } from "./places";
 
-type SectionId = "computers" | "favorites" | "projects";
+type SectionId = "favorites" | "projects";
 
 export const FilesSidebar = () => {
-  const world = useWorld();
-  const navigate = useNavigate();
   const search: { path?: string } = useSearch({ strict: false });
   const path = search.path ?? homePath;
+  return (
+    <FilesScope value={computerOf(path)}>
+      <Sidebar path={path} />
+    </FilesScope>
+  );
+};
+
+const Sidebar = ({ path }: { readonly path: string }) => {
+  const navigate = useNavigate();
   const { favorites, projects, selected } = useFilePlaces(path);
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
   const toggle = (id: SectionId) =>
@@ -28,29 +33,7 @@ export const FilesSidebar = () => {
 
   return (
     <nav aria-label="Files" className="flex w-full flex-col gap-0.5 overflow-y-auto px-2 pt-0.5 pb-2">
-      <SectionHeader
-        label="Computers"
-        count={world.computers.length}
-        expanded={isOpen("computers")}
-        onToggle={() => toggle("computers")}
-      />
-      {isOpen("computers")
-        ? world.computers.map((computer) => (
-            <SidebarRow
-              key={computer.id}
-              icon={computerIcon(computer)}
-              label={computer.name}
-              selected={computer.isThisComputer}
-              disabled={!computer.isThisComputer}
-              meta={
-                <>
-                  <StatusDot status={computerStatus(computer)} />
-                  {computer.isThisComputer ? computerMeta(computer) : "Soon"}
-                </>
-              }
-            />
-          ))
-        : null}
+      <ComputerPicker path={path} onOpen={open} />
       <SectionHeader label="Favorites" expanded={isOpen("favorites")} onToggle={() => toggle("favorites")} />
       {isOpen("favorites")
         ? favorites.map((favorite) => (

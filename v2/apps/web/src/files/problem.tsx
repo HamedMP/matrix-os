@@ -1,18 +1,20 @@
-import type { FileErrorCode } from "@mos/contracts";
+import { filesLimits, type FileErrorCode } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { StateMessage, type StateTone } from "@mos/ui/components/state-message";
 import { FileQuestion, FileWarning, FolderSearch, HardDrive, Lock, RotateCw, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
+
+import { FilesScope } from "./computer";
 
 type Copy = { readonly icon: ReactNode; readonly tone: StateTone; readonly title: string; readonly body: string };
 
-const copy = (code: FileErrorCode, subject: "folder" | "file"): Copy => {
+const copy = (code: FileErrorCode, subject: "folder" | "file", remote: boolean): Copy => {
   switch (code) {
     case "unavailable":
       return {
         icon: <HardDrive />,
         tone: "neutral",
-        title: "Files need the desktop app",
+        title: window.matrixDesktop ? "This computer is unavailable" : "Files need the desktop app",
         body: "Open Matrix on this computer, or connect it to matrix-core, to browse its files.",
       };
     case "not-found":
@@ -34,14 +36,16 @@ const copy = (code: FileErrorCode, subject: "folder" | "file"): Copy => {
         icon: <FileWarning />,
         tone: "warning",
         title: "This file is too large to open here",
-        body: "Open it in its default app instead.",
+        body: remote
+          ? `Matrix can open remote files up to ${filesLimits.remoteBytes / 1024} KiB.`
+          : "Open it in its default app instead.",
       };
     case "not-text":
       return {
         icon: <FileQuestion />,
         tone: "neutral",
         title: "This file isn't text",
-        body: "Open it in its default app to see what's inside.",
+        body: remote ? "Save a copy to open it on this computer." : "Open it in its default app to see what’s inside.",
       };
     case "not-a-folder":
     case "not-a-file":
@@ -66,9 +70,9 @@ type FileProblemProps = {
 };
 
 export const FileProblem = ({ code, subject, onRetry, action }: FileProblemProps) => {
-  const { icon, tone, title, body } = copy(code, subject);
+  const { icon, tone, title, body } = copy(code, subject, use(FilesScope) !== undefined);
   const retry =
-    onRetry !== undefined && (code === "failed" || code === "not-found") ? (
+    onRetry !== undefined && (code === "failed" || code === "not-found" || code === "unavailable") ? (
       <Button onClick={onRetry}>
         <RotateCw />
         Try again
@@ -100,6 +104,6 @@ export const errorText = (code: FileErrorCode) => {
   if (code === "conflict") return "This file changed on disk since you opened it.";
   if (code === "too-large") return "This file is too large to save here.";
   if (code === "not-allowed") return "You don't have permission to change this file.";
-  if (code === "unavailable") return "Files need the desktop app.";
+  if (code === "unavailable") return "Check the connection to this computer and try again.";
   return "Couldn't save this file. Try again.";
 };

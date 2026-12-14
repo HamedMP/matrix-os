@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { filesChannels } from "@mos/client/host";
 import {
+  filesLimits,
   FileEntry,
   FileVersion,
   ListFilesResult,
@@ -28,7 +29,7 @@ export type RemoteCall = (
   params: unknown,
 ) => Promise<unknown>;
 
-const maxBytes = 448 * 1024;
+const maxBytes = filesLimits.remoteBytes;
 const entry = FileEntry.omit({ modifiedAt: true, mime: true })
   .extend({ mtimeMs: z.int().min(0).max(253402300799999) })
   .transform(({ mtimeMs, ...item }) => ({
@@ -110,7 +111,15 @@ export const remoteFiles = async (
         return { ok: true, value: { url: mediaUrlFor(token, name), expiresAt: new Date(expiresAt).toISOString() } };
       }
       const target = await deps.chooseSaveTarget(name);
-      if (target !== null) await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
+      if (target !== null) {
+        try {
+          await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "EEXIST")
+            return { ok: false, error: "exists" };
+          throw error;
+        }
+      }
       return { ok: true, value: { saved: target !== null } };
     }
     default:
