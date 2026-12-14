@@ -3,6 +3,11 @@ name: Matrix Node Release Artifacts
 on:
   workflow_dispatch:
   workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/matrix-node-release.yml"
+      - "scripts/release/stage-matrix-node.mjs"
+      - "tests/scripts/matrix-node-distribution.test.mjs"
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
