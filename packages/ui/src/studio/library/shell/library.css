@@ -117,7 +117,6 @@
 .st-lib-warren .st-lib-cut { flex: 1; }
 .st-lib-warren-avatars { display: flex; padding-inline-end: 4px; }
 .st-lib-warren-avatars > * + * { margin-inline-start: -8px; }
-.st-lib-warren[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
 .st-lib-warren-members { padding-inline-start: 10px; }
 .st-lib-rabbit-editor { width: min(460px, calc(100vw - 24px)); }
 .st-lib-rabbit-details { flex: 0 0 min(34%, 380px); min-width: 0; overflow: auto; border-inline-start: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); }

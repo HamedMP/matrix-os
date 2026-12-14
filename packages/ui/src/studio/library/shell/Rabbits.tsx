@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, LayoutGrid, Plus, Search } from "lucide-react";
+import { LayoutGrid, Plus, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BotRoutineCenterItem, ChatAgent } from "@matrix-os/contracts";
 import { rabbitAvatarDot, type RabbitSummary } from "@matrix-os/contracts/rabbits";
@@ -10,7 +10,7 @@ import { ChatAgentsWorkspace } from "../../../chat-agents/ChatAgentsNavigation";
 import { useAgentRailLibrary } from "../../../chat-agents/bots/use-agent-rail-library";
 import { useBotRailStatuses } from "../../../chat-agents/bots/use-bot-rail-statuses";
 import type { ChatAgentClient } from "../../../chat-agents/client";
-import { RabbitFlatAvatar } from "../../../rabbits/RabbitFlatAvatar";
+import { RabbitAvatar } from "../../../rabbits/RabbitAvatar";
 import { formatRabbitToday, RABBIT_STATE_LABEL } from "../../../rabbits/rabbit-format";
 import { useRabbits, type RabbitComputerSource } from "../../../rabbits/use-rabbits";
 import { useWarrens } from "../../../rabbits/use-warrens";
@@ -26,7 +26,7 @@ export interface OpenLibraryRabbit {
 const EMPTY: readonly ChatAgent[] = [];
 
 function LibraryRabbitAvatar({ rabbit, profile }: { rabbit: ChatAgent; profile?: RabbitSummary }) {
-  return profile ? <RabbitFlatAvatar look={profile.look} size={24} surface="light" />
+  return profile ? <RabbitAvatar look={profile.look} size={24} surface="light" />
     : <AgentAvatar id={rabbit.id} name={rabbit.name} size="small" />;
 }
 
@@ -160,10 +160,12 @@ export function LibraryRabbitSidebar({ client, computer, source, current, onOpen
         if (!members.length) return null;
         const expanded = warren.warrenId === expandedWarren;
         return <div key={warren.warrenId}>
-          <Row className="st-lib-warren" aria-expanded={expanded} onClick={() => setExpandedWarren(expanded ? undefined : warren.warrenId)}>
+          <Row className="st-lib-warren" aria-expanded={expanded}
+            aria-label={`${warren.name}, ${members.length} ${members.length === 1 ? "Rabbit" : "Rabbits"}`}
+            onClick={() => setExpandedWarren(expanded ? undefined : warren.warrenId)}>
             <span className="st-lib-warren-avatars" aria-hidden>{members.slice(0, 3).map(rabbit =>
               <LibraryRabbitAvatar key={rabbit.id} rabbit={rabbit} profile={profiles.get(rabbit.id)} />)}</span>
-            <Cut>{warren.name}</Cut><small>{`${members.length} ${members.length === 1 ? "Rabbit" : "Rabbits"}`}</small><ChevronRight aria-hidden />
+            <Cut>{warren.name}</Cut><small aria-hidden>{members.length}</small>
           </Row>
           {expanded && <div className="st-lib-warren-members">{members.map(rabbitRow)}</div>}
         </div>;

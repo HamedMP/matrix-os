@@ -1011,8 +1011,7 @@ describe("Electron Studio root", () => {
       expect(personal.queryByRole("button", { name: /Org Dot/ })).toBeNull();
       expect(within(sidebar.getByRole("region", { name: "Org Rabbits" })).getByRole("button", { name: /Org Dot/ })).toBeVisible();
       const warren = within(sidebar.getByRole("region", { name: "Warrens" }));
-      const group = await warren.findByRole("button", { name: /Research/ });
-      expect(group).toHaveTextContent("1 Rabbit");
+      const group = await warren.findByRole("button", { name: "Research, 1 Rabbit" });
       fireEvent.click(group);
       expect(warren.getByRole("button", { name: /Grok bot/ })).toBeVisible();
       expect(sidebar.queryByRole("button", { name: /Unlinked Rabbit/ })).toBeNull();
