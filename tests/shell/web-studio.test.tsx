@@ -1412,7 +1412,7 @@ describe("Web Studio", () => {
         document.cookie = "step12_route=other; path=/";
         window.history.replaceState(null, "", destination);
         startup.settled = true;
-        view = render(presenter(gatewayPath));
+        view = renderInStudio(presenter(gatewayPath));
         await waitFor(() => expect(window.location.search).toBe("?runtime=primary"));
         expect(window.sessionStorage.getItem("matrix:studio:created-folder")).toBeNull();
         if (wrongMachine) {
@@ -1912,8 +1912,12 @@ describe("Web Studio", () => {
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
+    useWebStudioShell.setState({ layout: useWebStudioShell.getInitialState().layout });
     localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
     await useWebStudioShell.persist.rehydrate();
-    expect(useWebStudioShell.getState().active).toBe(false);
+    render(<WebViewHost />);
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    expect(useWebStudioShell.getState().layout).toEqual(useWebStudioShell.getInitialState().layout);
   });
 });
