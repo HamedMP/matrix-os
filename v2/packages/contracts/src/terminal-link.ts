@@ -54,7 +54,19 @@ export const TerminalCopy = z.strictObject({
     .refine((text) => !text.includes("\0")),
 });
 
+export const TerminalBrowse = z.strictObject({
+  kind: z.literal("browse"),
+  url: z
+    .string()
+    .max(4096)
+    .refine((value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+    }),
+});
 export const AttachRequest = z.discriminatedUnion("kind", [
+  TerminalBrowse,
   TerminalCopy,
   z.strictObject({ kind: z.literal("attach"), params: AttachTerminal }),
   z.strictObject({

@@ -101,9 +101,10 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
       return;
     }
     if (request.kind === "detach") return finish();
-    if (request.kind === "clipboard") {
-      const parent = process.parentPort;
-      if (attached()) parent.postMessage(request);
+    if (request.kind === "clipboard" || request.kind === "browse") {
+      const upstream = process.parentPort;
+      // eslint-disable-next-line unicorn/require-post-message-target-origin -- Electron ParentPort only takes the message
+      if (attached()) upstream.postMessage(request);
       return;
     }
     if (request.kind === "input") return frame(frameKind.data, request.data);

@@ -6,7 +6,7 @@ import type { SessionId, TerminalEnd } from "@mos/contracts";
 import { TerminalFit } from "./fit";
 import { freshScreen } from "./startup";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { WebLinksAddon } from "@xterm/addon-web-links";
+import { terminalLinks, activateLink } from "./links";
 import { Terminal } from "@xterm/xterm";
 
 import { terminalClipboard } from "./clipboard";
@@ -24,6 +24,7 @@ export type PaneState =
   | { readonly kind: "needs-desktop" };
 
 type HostEvents = {
+  readonly onFile: (editor: NonNullable<NewTerminal["editor"]>) => void;
   readonly onState: (state: PaneState) => void;
   readonly onBell: () => void;
   readonly onTitle: (title: string) => void;
@@ -62,7 +63,12 @@ export class XtermHost {
     private look: TerminalLook,
     private readonly events: HostEvents,
   ) {
+    const open = (target: URL | NonNullable<NewTerminal["editor"]>) => {
+      if (target instanceof URL) this.connection?.browse?.(target.href);
+      else events.onFile(target);
+    };
     this.term = new Terminal({
+      linkHandler: { activate: activateLink(open), allowNonHttpProtocols: true },
       allowProposedApi: true,
       cursorBlink: false,
       fontFamily: fontStacks[terminalFont().family],
@@ -75,7 +81,8 @@ export class XtermHost {
 
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = "11";
-    this.term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
+    const links = terminalLinks(this.term, open);
+    this.cleanups.push(() => links.dispose());
     this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
     this.term.open(element);
     this.cleanups.push(
@@ -229,7 +236,7 @@ export class XtermHost {
     this.term.dispose();
   }
 
-  private facts() {
+  facts() {
     const width = this.element.clientWidth / Math.max(1, this.term.cols);
     const height = this.element.clientHeight / Math.max(1, this.term.rows);
     return displayFacts(this.look, [width, height]);

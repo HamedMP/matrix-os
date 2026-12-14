@@ -111,6 +111,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
         keys: ["⌘", "⌥", "⇧", "C"],
         scope: "terminal",
       },
+      { id: "terminal-link", label: "Open URL or file in editor", keys: ["⌘", "Click"], scope: "terminal" },
       { id: "terminal-paste", label: "Paste text or image", keys: ["⌘", "V"], scope: "terminal" },
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },

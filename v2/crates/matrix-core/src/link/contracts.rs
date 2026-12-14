@@ -36,6 +36,8 @@ pub struct Start {
     pub computer_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<super::agents::Launch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor: Option<super::editor::Location>,
     pub cwd: Option<String>,
     pub cols: u16,
     pub rows: u16,

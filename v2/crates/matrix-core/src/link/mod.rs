@@ -1,6 +1,7 @@
 pub(crate) mod agents;
 mod attach;
 pub mod contracts;
+mod editor;
 mod images;
 mod shell;
 mod terminal;

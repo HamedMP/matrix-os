@@ -1,5 +1,6 @@
 import type {
   AgentLaunch,
+  StartTerminal,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -12,6 +13,7 @@ import type {
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
 export type NewTerminal = {
+  readonly editor?: NonNullable<StartTerminal["editor"]>;
   readonly agent?: AgentLaunch;
   readonly cwd: string | null;
   readonly cols: number;
@@ -27,6 +29,7 @@ export type AttachHandlers = {
 };
 
 export type TerminalConnection = {
+  readonly browse?: (url: string) => void;
   readonly copy?: (text: string) => void;
   readonly write: (data: string | Uint8Array) => void;
   readonly resize: (cols: number, rows: number) => void;

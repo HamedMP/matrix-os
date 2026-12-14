@@ -68,6 +68,17 @@ export type AgentLaunch = z.infer<typeof AgentLaunch>;
 export const StartTerminal = z.strictObject({
   computerId: ComputerId,
   agent: AgentLaunch.optional(),
+  editor: z
+    .strictObject({
+      path: z
+        .string()
+        .min(1)
+        .max(4096)
+        .refine((value) => !/\p{Cc}/u.test(value)),
+      line: z.int().min(1).max(99_999_999),
+      column: z.int().min(1).max(99_999_999),
+    })
+    .optional(),
   cwd: Cwd.nullable(),
   cols: Cols,
   rows: Rows,
