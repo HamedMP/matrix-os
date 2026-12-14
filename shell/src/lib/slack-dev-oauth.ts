@@ -1,3 +1,4 @@
+import { MatrixComputerListSchema } from '@matrix-os/contracts';
 import {
   SLACK_DEV_OAUTH_CONFIG_PATH,
   SLACK_DEV_OAUTH_FINISH_PATH,
@@ -5,6 +6,7 @@ import {
   SlackDevHandleSchema,
   SlackDevOAuthBrowserConfigSchema,
   SlackDevOAuthTicketSchema,
+  slackDevOAuthCompletionPath,
   type SlackDevOAuthBrowserConfig,
 } from '@matrix-os/contracts/slack-bridge';
 import {
@@ -46,6 +48,27 @@ export async function loadSlackDevOAuthConfig(handle: string,
     return parsed.success && parsed.data.handle === handle ? parsed.data : null;
   } catch (error: unknown) {
     console.warn('[slack-dev] setup unavailable', error instanceof Error ? error.name : 'UnknownError');
+    return null;
+  }
+}
+
+/** Discover only the signed-in owner's existing Dev connection. Never select a computer or start OAuth. */
+export async function findSlackDevSetupPath(signal: AbortSignal): Promise<string | null> {
+  try {
+    const response = await fetch('/api/auth/computers', {
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    });
+    if (!response.ok) return null;
+    const inventory = MatrixComputerListSchema.safeParse(await response.json());
+    // The schema rejects duplicate runtime slots and invalid handle / gateway pairs.
+    if (signal.aborted || !inventory.success || inventory.data.hasMore) return null;
+    const dev = inventory.data.items.find(item => item.runtimeSlot === 'dev');
+    if (!dev || dev.kind !== 'customer' || dev.availability !== 'available') return null;
+    const config = await loadSlackDevOAuthConfig(dev.handle);
+    return config && !signal.aborted ? slackDevOAuthCompletionPath(config.handle) : null;
+  } catch (error: unknown) {
+    if (!signal.aborted) console.warn('[slack-dev] inventory unavailable', error instanceof Error ? error.name : 'UnknownError');
     return null;
   }
 }

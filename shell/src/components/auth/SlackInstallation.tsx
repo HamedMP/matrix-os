@@ -1,9 +1,12 @@
 "use client";
 import { OrganizationSwitcher, SignIn, useAuth, useOrganization } from '@clerk/nextjs';
 import { palette } from '@matrix-os/brand';
+import { isPrivatePreviewHandle } from '@matrix-os/contracts';
 import { AddToSlack } from '@matrix-os/ui/messaging';
-import { useEffect, useRef, useState } from 'react';
-import { SLACK_INSTALL_PATH } from '@matrix-os/contracts/slack-bridge';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { SLACK_DEV_OAUTH_BROWSER_ORIGIN, SLACK_INSTALL_PATH } from '@matrix-os/contracts/slack-bridge';
+import { Button } from '@/components/ui/button';
+import { findSlackDevSetupPath } from '@/lib/slack-dev-oauth';
 import { startSlackInstallation, type SlackInstallResult } from '@/lib/slack-install';
 import { AuthLayout } from './AuthLayout';
 
@@ -13,7 +16,53 @@ const messages: Record<Exclude<SlackInstallResult['status'],'ready'>,string>={
   forbidden:'Ask a Matrix organization administrator to install the app, or choose an organization you administer.',
   unavailable:'Unable to start installation. Please try again in a moment.',
 };
-export function SlackInstallation() {
+const subscribe = () => () => {};
+const isHostedEntry = () => window.location.pathname === SLACK_INSTALL_PATH;
+
+function installEntry() {
+  if (isHostedEntry()) return 'hosted';
+  const {origin, pathname} = window.location;
+  const handle = /^\/vm\/([^/]+)\/slack\/install$/.exec(pathname)?.[1];
+  return origin === SLACK_DEV_OAUTH_BROWSER_ORIGIN && handle && isPrivatePreviewHandle(handle)
+    ? 'preview' : 'unsupported';
+}
+
+function UnavailablePreview() {
+  return <>
+    <p role="status">Slack installation is unavailable in this preview.</p>
+    <AddToSlack disabled />
+  </>;
+}
+
+function DevSetupLink() {
+  const [path, setPath] = useState<string | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void findSlackDevSetupPath(controller.signal).then(target => {
+      if (!controller.signal.aborted) setPath(target);
+    });
+    return () => controller.abort();
+  }, []);
+  if (path === undefined) return <p role="status">Checking your Dev Slack setup…</p>;
+  if (!path || installEntry() !== 'preview') return <UnavailablePreview />;
+  return <>
+    <h2 className="text-xl font-semibold">Connect Slack on Dev</h2>
+    <p className="text-sm leading-6" style={{color:palette.subtle}}>Review read-only Slack access for your Dev computer only. This won’t connect this preview or install an app for your company.</p>
+    <Button asChild className="h-auto w-full rounded-xl px-5 py-3 font-semibold"
+      style={{backgroundColor:palette.deep, color:palette.card}}>
+      <a href={path} referrerPolicy="no-referrer">Continue on Dev</a>
+    </Button>
+  </>;
+}
+
+function PreviewInstallation() {
+  const { isLoaded, isSignedIn, userId, sessionId } = useAuth();
+  if (!isLoaded) return <p role="status">Checking your Matrix account…</p>;
+  if (!isSignedIn || !userId || !sessionId) return <UnavailablePreview />;
+  return <DevSetupLink key={JSON.stringify([userId, sessionId])} />;
+}
+
+function HostedInstallation() {
   const auth=useAuth();
   const organizationState=useOrganization();
   const identity=[auth.userId,auth.sessionId,organizationState.organization?.id,auth.isSignedIn].join(':');
@@ -31,7 +80,7 @@ function SlackInstallationForIdentity({auth,organizationState}: {
   const currentAttempt=useRef(0);
   useEffect(()=>()=>{currentAttempt.current+=1;},[]);
   const install=async()=>{
-    if(busy || !organization) return;
+    if(busy || !organization || !isHostedEntry()) return;
     const selectedOrganization=organization.id;
     const attempt=++currentAttempt.current;
     setBusy(true);setResult(null);
@@ -46,16 +95,7 @@ function SlackInstallationForIdentity({auth,organizationState}: {
     if(next.status==='ready') {window.location.assign(next.url);return;}
     setResult(next);
   };
-  return <AuthLayout featureContent={<div className="space-y-5">
-    <p className="text-sm font-semibold uppercase tracking-widest" style={{color:palette.ember}}>Slack + Matrix</p>
-    <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Your Matrix.<br />Now in Slack.</h1>
-    <p className="max-w-lg leading-7" style={{color:palette.subtle}}>Bring your personal assistant and your team’s shared knowledge into the conversations you already have.</p>
-    <ol className="space-y-3 text-sm leading-6" style={{color:palette.subtle}}>
-      <li>1. Sign in and choose your Matrix organization.</li>
-      <li>2. Add Matrix to your Slack workspace.</li>
-      <li>3. Send <strong>connect</strong> to Matrix in Slack to link your own assistant.</li>
-    </ol>
-  </div>} formContent={<div className="space-y-5">
+  return <>
     {!isLoaded ? <p role="status">Checking your Matrix account…</p> : !isSignedIn ? <SignIn
       routing="hash"
       forceRedirectUrl={SLACK_INSTALL_PATH}
@@ -71,5 +111,26 @@ function SlackInstallationForIdentity({auth,organizationState}: {
         <AddToSlack onClick={()=>void install()} busy={busy} disabled={!organization} />
         <p className="text-xs leading-5" style={{color:palette.subtle}}>Installation needs Matrix organization administrator access and permission to add apps to your Slack workspace. Installing does not connect everyone’s personal account.</p>
       </>}
+  </>;
+}
+
+export function SlackInstallation() {
+  // The shell upstream sees /slack/install even on /vm/... . Wait for the
+  // browser path before mounting any sign-in, organization or OAuth controls.
+  const entry = useSyncExternalStore(subscribe, installEntry, () => null);
+  return <AuthLayout featureContent={<div className="space-y-5">
+    <p className="text-sm font-semibold uppercase tracking-widest" style={{color:palette.ember}}>Slack + Matrix</p>
+    <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Your Matrix.<br />Now in Slack.</h1>
+    {entry === 'hosted' && <><p className="max-w-lg leading-7" style={{color:palette.subtle}}>Bring your personal assistant and your team’s shared knowledge into the conversations you already have.</p>
+    <ol className="space-y-3 text-sm leading-6" style={{color:palette.subtle}}>
+      <li>1. Sign in and choose your Matrix organization.</li>
+      <li>2. Add Matrix to your Slack workspace.</li>
+      <li>3. Send <strong>connect</strong> to Matrix in Slack to link your own assistant.</li>
+    </ol></>}
+  </div>} formContent={<div className="space-y-5">
+    {entry === null ? <p role="status">Checking installation…</p>
+      : entry === 'hosted' ? <HostedInstallation />
+      : entry === 'preview' ? <PreviewInstallation />
+      : <UnavailablePreview />}
   </div>} />;
 }

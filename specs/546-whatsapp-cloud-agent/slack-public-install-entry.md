@@ -2,7 +2,7 @@
 
 Slack public distribution is enabled, but its share button does not create Matrix's actor/organization-bound OAuth state. A bare share URL reaches the callback with empty state and fails authorization.
 
-All installation CTAs point to https://app.matrix-os.com/slack/install. The entry allows sign-in without provisioning a computer, selects a Clerk organization, refreshes the user's session, and calls the existing authenticated POST installation endpoint. Only the server creates OAuth state. Before redirecting, the client validates Slack's exact consent origin/path, nonce and same-origin callback. Invalid browser callbacks drop their code and redirect to a new installation. API authorization remains unchanged.
+Hosted installation CTAs point to https://app.matrix-os.com/slack/install. The entry allows sign-in without provisioning a computer, selects a Clerk organization, refreshes the user's session, and calls the existing authenticated POST installation endpoint. Only the server creates OAuth state. Before redirecting, the client validates Slack's exact consent origin/path, nonce and same-origin callback. Invalid browser callbacks drop their code and redirect to a new installation. API authorization remains unchanged.
 
 Signed-out visitors retain the exact local `/slack/install` destination through sign-in, sign-up and toggling between those pages. Existing account sign-in preserves exact local tokenized employee links. Switching to sign-up discards the employee challenge, and a direct sign-up request with that link returns to the app home. Malformed and repeated return targets fall back to the app home. The existing Clerk satellite allowlist still applies. Return navigation grants no installation authority.
 
@@ -15,6 +15,14 @@ The platform owns the exact `/slack/install` and `/slack/oauth/complete` shell p
 | GET /api/slack/oauth/callback | Actor-bound nonce and revalidated organization admin | No; browser refresh/restart handoff only |
 
 Web Canvas, Web Desktop, Web Mobile and Electron Desktop show the same Messaging panel and Add to Slack component. Electron opens the fixed hosted entry in the system browser. No installed or AI-ready status is inferred from a link. After installation, every employee sends connect in a private DM and links their own Matrix account. Organization channels remain an explicit administrator action.
+
+## Private Preview and Dev
+
+A Web Private Preview may ship before the hosted installer. Settings opens the installer inside the active preview at `/vm/<preview-handle>/slack/install`. The preview cannot issue OAuth state or authorize a company installation. The user must explicitly choose **Continue on Dev** to leave it.
+
+On the trusted Matrix web origin, check the signed-in owner's computer inventory and the existing Dev OAuth configuration. Show the link only for one available customer Dev slot with a matching handle and machine-bound callback. Reject incomplete or invalid inventories, unsupported origins, and stale sessions. Carry no query, fragment, personal credential or organization selection to Dev. The Dev page performs its own owner check and starts its read-only flow only on confirmation. A successful Dev installation does not establish employee linking or shared workspace subscription delivery.
+
+## Distribution
 
 Public website deliverable: separate site PR adds the entry component to landing, desktop download page, footer, docs sidebar and customer Slack/channel guides. Publish its buttons only after the production platform endpoint/page are live. Distribution is distinct from a Slack Marketplace listing.
 

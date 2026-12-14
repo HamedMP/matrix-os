@@ -13,7 +13,21 @@ beforeEach(() => {
  stylesheet.textContent = sharedStyles;
  document.head.appendChild(stylesheet);
 });
-afterEach(() => { cleanup(); stylesheet.remove(); });
+afterEach(() => { cleanup(); stylesheet.remove(); window.history.replaceState(null, '', '/'); });
+it.each([
+ ['/vm/pv-2275-abcdef01', 'https://app.matrix-os.com'],
+ ['/vm/pv-2275-abcdef01-extra', window.location.origin],
+])('never routes an untrusted preview to a hosted install or to an arbitrary computer (%s)', (path, origin) => {
+ window.history.replaceState(null, '', path);
+ render(<SlackInstallPanel platformOrigin={origin} allowDevelopmentOrigin />);
+ expect(screen.queryByRole('link', { name: 'Add to Slack' })).toBeNull();
+ expect(screen.getByRole('button', { name: 'Add to Slack' }).hasAttribute('disabled')).toBe(true);
+});
+it('keeps an ordinary Dev computer on the hosted installation page', () => {
+ window.history.replaceState(null, '', '/vm/alex-dev');
+ render(<SlackInstallPanel />);
+ expect(screen.getByRole('link', { name: 'Add to Slack' }).getAttribute('href')).toBe('https://app.matrix-os.com/slack/install');
+});
 function interactionRules(control: HTMLElement, state: 'hover' | 'focus-visible') {
  return Array.from(stylesheet.sheet?.cssRules ?? []).filter((rule): rule is CSSStyleRule => {
   if (!('selectorText' in rule)) return false;

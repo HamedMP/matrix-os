@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { messagingPlatformUrl } from '@matrix-os/contracts';
+import { isPrivatePreviewHandle, messagingPlatformUrl } from '@matrix-os/contracts';
 import { Button } from '../Button.js';
 
 const style: CSSProperties = {display:'inline-flex',alignItems:'center',justifyContent:'center',gap:10,minHeight:44,padding:'10px 18px',border:'1px solid var(--matrix-border, var(--border-subtle, var(--border)))',borderRadius:'var(--matrix-radius-md, 10px)',color:'var(--matrix-fg, var(--text-primary, var(--foreground)))',fontWeight:600,textDecoration:'none',fontSize:14,maxWidth:'100%',cursor:'pointer'};
@@ -14,15 +14,32 @@ export function SlackMark() {
     <rect x="15" y="15" width="4" height="4" rx="2"/><rect x="5" y="15" width="4" height="4" rx="2"/>
   </svg>;
 }
+export function browserPreviewCandidate(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return /^\/vm\/(pv-[^/]*)(?:\/|$)/.exec(window.location.pathname)?.[1];
+}
+
+// The installed Preview shell may have a newer installer page than the hosted
+// shell. Carry only the verified handle into the page URL, never OAuth data.
+function browserInstallUrl(hostedUrl: string | null): string | null {
+  const handle = browserPreviewCandidate();
+  if (!hostedUrl || !handle) return hostedUrl;
+  const url = new URL(hostedUrl);
+  if (!isPrivatePreviewHandle(handle) || window.location.origin !== url.origin) return null;
+  url.pathname = `/vm/${handle}${url.pathname}`;
+  return url.href;
+}
+
 /** Every install entry goes through Matrix; never a stateless Slack share URL. */
 export function AddToSlack({onClick,onOpen,busy=false,disabled=false,platformOrigin,allowDevelopmentOrigin=false}:{onClick?:()=>void;onOpen?:(url:string)=>void;busy?:boolean;disabled?:boolean;platformOrigin?:string|null;allowDevelopmentOrigin?:boolean}) {
-  const url=messagingPlatformUrl('/slack/install',platformOrigin,allowDevelopmentOrigin);
+  const hostedUrl=messagingPlatformUrl('/slack/install',platformOrigin,allowDevelopmentOrigin);
+  const url=onOpen || onClick ? hostedUrl : browserInstallUrl(hostedUrl);
   const contents=<><SlackMark />{busy ? 'Opening Slack…' : 'Add to Slack'}</>;
   if (!url) {
     return <Button className="matrix-add-to-slack" variant="secondary" disabled
       style={{ ...buttonStyle, cursor: 'not-allowed' }}>Add to Slack</Button>;
   }
-  if (onClick) {
+  if (onClick || disabled || busy) {
     const inactive = disabled || busy;
     return <Button className="matrix-add-to-slack" variant="secondary" onClick={onClick}
       disabled={inactive} aria-busy={busy}
