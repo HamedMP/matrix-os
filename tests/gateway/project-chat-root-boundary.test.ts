@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -32,15 +32,17 @@ describe("project Chat Git metadata stays within its execution root", () => {
     await bootstrapChatDatabase(fixture.db);
     homePath = await mkdtemp(join(tmpdir(), "matrix-chat-git-boundary-"));
     await git(homePath, "init", "-b", "private-parent");
+    const projectPath = "workspaces/nested";
+    await mkdir(join(homePath, projectPath), { recursive: true });
     const projects = createProjectManager({ homePath });
-    const created = await projects.createProject({ mode: "scratch", name: "Scratch", slug: "scratch",
-      ownerScope: { type: "user", id: OWNER } });
+    const created = await projects.createProject({ mode: "folder", name: "Nested", slug: "nested",
+      path: projectPath, ownerScope: { type: "user", id: OWNER } });
     if (!created.ok) throw new Error("Fixture project creation failed");
     root = created.project.localPath;
     projectId = created.project.id;
     await fixture.db.insertInto("chats").values({
       id: CHAT, owner_type: "personal", owner_id: OWNER, create_request_id: "req_git_boundary",
-      project_id: projectId, title: "Scratch", lifecycle: "active", attention: "none",
+      project_id: projectId, title: "Nested", lifecycle: "active", attention: "none",
       collaboration: null, user_state: null, shell_state: null, fork_provenance: null,
       last_message_preview: null, current_selection: null, bound_driver_kind: null,
       bound_instance_id: null, bound_at_turn_id: null, created_at: NOW, updated_at: NOW,
@@ -56,7 +58,7 @@ describe("project Chat Git metadata stays within its execution root", () => {
     if (homePath) await rm(homePath, { recursive: true, force: true });
   });
 
-  it("does not report the parent repository's branch or dirty state for a scratch project", async () => {
+  it("does not report the parent repository's branch or dirty state for a nested project folder", async () => {
     await writeFile(join(homePath, "private-parent-file.txt"), "outside the shared project\n");
     const [item] = await read();
     expect(item).toMatchObject({ chatId: CHAT, readiness: "ready", executionRoot: { kind: "project", projectId } });
@@ -65,7 +67,7 @@ describe("project Chat Git metadata stays within its execution root", () => {
     expect(item?.blocker).toBeUndefined();
   });
 
-  it("keeps scratch sharing ready when a large parent repository exceeds the Git output cap", async () => {
+  it("keeps nested folder sharing ready when a large parent repository exceeds the Git output cap", async () => {
     for (let index = 0; index < 600; index++) {
       await writeFile(join(homePath, `private-${index}-${"x".repeat(115)}.txt`), "outside\n");
     }
