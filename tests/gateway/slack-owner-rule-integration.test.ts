@@ -407,6 +407,7 @@ type DraftFixture = (snapshot: BotCreationSnapshot, prompt: string) => BotCreati
 async function createEng85AgentRoutes({ fixture, ownerId, homePath, draftPatch = () => supportPatch, ask }:
   RouteFixture & { draftPatch?: DraftFixture; ask?: (snapshot: BotCreationSnapshot, prompt: string) => Pick<BotSetupQuestion, "question" | "suggestedReplies"> | undefined }) {
   const repository = new ChatRepository(fixture.db as unknown as Kysely<ChatDatabase>);
+  await bootstrapChatSharing(repository.kysely);
   const agents = new ChatAgentStore({ homePath, db: repository.kysely });
   await agents.bootstrap();
   const skillsRoot = join(homePath, "skills/matrix");
