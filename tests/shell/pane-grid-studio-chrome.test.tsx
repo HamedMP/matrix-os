@@ -67,7 +67,7 @@ describe("PaneGrid in Studio", () => {
     const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "permission" as const, activity: "Apply patch to src/app.ts?" } : null);
     render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
-    expect(within(first).getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    expect(within(first).getByRole("img", { name: "Claude Code" })).toBeInTheDocument();
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
     // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
     expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");

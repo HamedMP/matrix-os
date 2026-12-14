@@ -706,7 +706,7 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    const fetchMock = vi.spyOn(globalThis, "fetch")
+    const fetchBillingStatus = vi.fn()
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ access: { runtimeProxyAllowed: false } }), {
           status: 200,
@@ -719,6 +719,10 @@ describe("BillingGate", () => {
           headers: { "content-type": "application/json" },
         }),
       );
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (input === "/billing/status?trialOfferVersion=2") return fetchBillingStatus();
+      return new Response(null, { status: 503 });
+    });
     vi.resetModules();
 
     const { BillingGate } = await loadBillingGate();
@@ -730,7 +734,7 @@ describe("BillingGate", () => {
     );
 
     await screen.findByRole("button", { name: "Continue to pay" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchBillingStatus).toHaveBeenCalledTimes(1);
 
     cleanup();
     window.history.replaceState({}, "", "/?checkout=success");
@@ -742,7 +746,7 @@ describe("BillingGate", () => {
       </BillingGate>,
     );
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchBillingStatus).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("Matrix workspace")).toBeTruthy();
     expect(navigationState.replace).not.toHaveBeenCalled();
   });

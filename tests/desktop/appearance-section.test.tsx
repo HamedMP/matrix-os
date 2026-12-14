@@ -116,7 +116,7 @@ describe("AppearanceSection", () => {
     expect(document.documentElement.getAttribute("data-theme-id")).toBe("dracula");
     expect(invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "dracula", zoom: 1 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "dracula", translucentSidebar: true, zoom: 1 },
     });
   });
 
