@@ -1,7 +1,7 @@
 "use client";
 
 import { Bell, ChevronLeft, ChevronRight, GitBranch, List, MessageSquare, PanelLeft, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../model/sidebar-v1";
 import type { SidebarRow } from "../../model/session-tree";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS } from "../../icon-map";
@@ -26,7 +26,7 @@ import "./library.css";
 type SessionRow = Extract<SidebarRow, { type: "session" | "chat" }>;
 type FlyoutKind = "new" | "agent" | "find";
 type PlaceDialog =
-  | { kind: "edit"; row: PlaceRow; anchor: HTMLElement }
+  | { kind: "edit"; row?: PlaceRow; anchor: HTMLElement }
   | { kind: "membership"; resource: "project"; place: PlaceRow; anchor: HTMLElement }
   | { kind: "membership"; resource: "tab"; tab: SessionRow; anchor: HTMLElement };
 export interface LibraryRenderState {
@@ -59,6 +59,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   onDetach?: (place: PlaceRow) => void;
   focusedPlace?: string;
   chatDraft?: { id: string; placement: DraftPlacement; render(state: LibraryDraftState): ReactNode };
+  wrapSessionRow?: (row: SessionRow, content: ReactElement) => ReactElement;
   renderPage?: (state: LibraryRenderState) => ReactNode;
   renderDialogs?: (state: LibraryRenderState) => ReactNode;
 }
@@ -431,6 +432,7 @@ function LibraryRoot(host: LibraryShellProps) {
   function create(directory: Directory, anchor: HTMLElement) {
     dropTransient();
     if (directory === "Projects" && host.renderPage) navigate({ kind: "new-project" });
+    else if (directory === "Spaces" && host.renderDialogs) onDialog({ kind: "edit", anchor });
     else host.create?.[directory]?.();
     if (!anchor.isConnected) search.current?.focus();
   }
@@ -454,7 +456,9 @@ function LibraryRoot(host: LibraryShellProps) {
     });
   }
   const slots: LibraryRenderState = { route, place, lib, dialog, onDialog, onRoute: navigate, onSearch };
-  const page = route.kind === "sessions" ? <LibrarySessionsPage key={mode?.name} lib={{ ...lib, onNewSession: anchor => showFlyout("new", anchor) }} />
+  const page = route.kind === "sessions" ? <LibrarySessionsPage key={mode?.name} lib={{ ...lib,
+    wrapRow: host.wrapSessionRow, onNewSession: anchor => showFlyout("new", anchor),
+  }} />
     : host.renderPage?.(slots) ?? (route.kind === "directory" ? <div className="st-lib-empty"><h2>{route.directory}</h2></div> : null);
   const openNew = (anchor: HTMLElement) => showFlyout("new", anchor);
   const agentChooser = host.newMenu?.flatMap(section => section.items).find(entry => entry.id === "new-terminal")?.panel;
@@ -527,3 +531,6 @@ function LibraryRoot(host: LibraryShellProps) {
     {host.renderDialogs?.(slots)}
   </LibraryContext.Provider>;
 }
+
+export { libraryPageSlots, useLibraryAgentLaunch } from "./PageSlots";
+export { LibrarySessionRowMenu } from "./SessionRowMenu";

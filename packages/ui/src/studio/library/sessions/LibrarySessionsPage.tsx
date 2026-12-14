@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUpDown, ChevronDown, ChevronRight, Layers, ListFilter, Plus, Search } from "lucide-react";
-import { useLayoutEffect, useMemo, useState, type Key } from "react";
+import { Fragment, useLayoutEffect, useMemo, useState, type Key, type ReactElement } from "react";
 import { studioSidebarV1ScopeKey, type StudioSidebarV1Scope } from "../../model/sidebar-v1.js";
 import { Choice, ContextMenu, Cut, Icon, Menu, Row, State } from "../ui/index.js";
 import type { MenuSection } from "../../shell/Menu.js";
@@ -24,6 +24,7 @@ export interface SessionPageHost extends InventorySource {
   quick?: boolean;
   jump?: { current: Array<() => void> };
   rowMenu?(row: SessionRow): readonly MenuSection[];
+  wrapRow?(row: SessionRow, content: ReactElement): ReactElement;
 }
 
 function sessionLine({ entry, number, onOpen, metered, key }: {
@@ -138,6 +139,7 @@ export function LibrarySessionsPage({ lib }: { lib: SessionPageHost }) {
           {expanded && entries.map(entry => {
             const index = numbered.indexOf(entry);
             const line = sessionLine({ entry, key: entry.row.key, onOpen: () => open(entry), metered, number: index < 0 ? undefined : index + 1 });
+            if (lib.wrapRow) return <Fragment key={entry.row.key}>{lib.wrapRow(entry.row, line)}</Fragment>;
             const menu = lib.rowMenu?.(entry.row);
             return menu?.length
               ? <ContextMenu key={entry.row.key} label={entry.title} sections={menu}>{line}</ContextMenu>

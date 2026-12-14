@@ -1,4 +1,5 @@
-import { LibraryShell, saveDraftSpace, type LibraryDraftState } from "../../../../../../packages/ui/src/studio/library/shell";
+import { LibrarySessionRowMenu, LibraryShell, libraryPageSlots, saveDraftSpace, useLibraryAgentLaunch, type LibraryDraftState } from "../../../../../../packages/ui/src/studio/library/shell";
+import { readLibraryStart, type LaunchKind, type PageLaunchTarget } from "../../../../../../packages/ui/src/studio/library/pages";
 import type { StudioSpacesController } from "../../../../../../packages/ui/src/studio/shell/studio-spaces";
 import { LibraryChat } from "../../../../../../packages/ui/src/studio/library/sessions";
 import { useChatProviderCatalog } from "../chat/chat-provider-catalog";
@@ -49,7 +50,7 @@ import { openWorkProjectDraft } from "../work/work-navigation";
 import { createDesktopFolderPageHost, readDesktopProjectRoot } from "./desktop-folder-page-host";
 import { createCanonicalChatAdmissionTracker, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { ProjectIdSchema } from "@matrix-os/contracts";
-import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectIdSchema, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { approvalShortcutHint } from "@matrix-os/ui/agents";
@@ -102,7 +103,8 @@ import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
 import { useDesktopHostShortcuts } from "../../lib/desktop-host-shortcuts";
-import { useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
+import { localTerminalChooserSource, useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
+import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
@@ -240,7 +242,7 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
   tracker: ReturnType<typeof createCanonicalChatAdmissionTracker>;
   scope: string;
   projectIdFor: (id: string) => string | undefined;
-  onStarted: (chatId: string, title: string) => void;
+  onStarted: (chatId: string, title: string, projectId: string | null) => void;
   onTerminal: () => void;
   spaces: { controller: StudioSpacesController; computers: SidebarOwnerSpaces["computers"] };
 }) {
@@ -257,9 +259,9 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
       if (!authorized() || submitted.placement.computerId !== computerId) throw new Error("Chat computer is unavailable");
       const preferred = submitted.placement.projectId;
       const projectId = preferred ? ProjectIdSchema.parse(projectIdFor(preferred)) : null;
+      const { interactionMode, permissionMode, ...selection } = submitted.selection;
       const admitted = await admitDesktopChatTurn({ client, tracker, identity: scope, scope: submitted.id,
-        input: { selection: submitted.selection, interactionMode: submitted.selection.interactionMode,
-          permissionMode: submitted.selection.permissionMode, parts: [{ type: "text", text: submitted.text },
+        input: { selection, interactionMode, permissionMode, parts: [{ type: "text", text: submitted.text },
           ...submitted.attachments.map(text => ({ type: "text" as const, text }))] },
         title: submitted.text.slice(0, 80), projectId, detail: null, selectedChatId: null,
         current: () => null, onSnapshot: () => undefined,
@@ -272,7 +274,7 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
         .catch(() => { if (authorized()) toast.error("Could not add this chat to the Space."); });
       return { chatId };
     }}
-    onStarted={(chatId, submitted) => onStarted(chatId, submitted.text.slice(0, 80))} />;
+    onStarted={(chatId, submitted) => onStarted(chatId, submitted.text.slice(0, 80), submitted.placement.projectId)} />;
 }
 
 export interface DesktopStudioRootProps {
@@ -711,17 +713,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ? sidebarComputers.find(c => c.id === launch.computerId)?.projects.find(p => p.folder === launch.folder)?.id : undefined;
   const libraryProject = projectId && launch?.computerId === computerId
     ? data.projects.find(p => (p.slug === projectId || p.id === projectId) && !p.archivedAt) : undefined;
+  const projectForChat = (id: string) => data.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id));
+  const openLibraryChat = useCallback((projectSlug?: string) => {
+    const id = useTabs.getState().openTabInstance({ kind: "work", title: "Chat", workRoute: "chat", projectSlug, chatView: "draft" });
+    activateStudioTab(id);
+  }, []);
   const newChat = useCallback(() => {
-    if (libraryProject) openWorkProjectDraft(libraryProject);
+    if (libraryProject) openLibraryChat(libraryProject.slug);
     else if (sidebarScope.kind === "project" || launch?.folder) {
       toast.error("Open this project on its computer to start a chat.");
       return;
     } else if (launch?.computerId !== computerId) {
       toast.error("Chat needs a connected Matrix computer. Select one to start a chat.");
       return;
-    } else useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" });
-    showActiveTab();
-  }, [libraryProject, sidebarScope.kind, launch?.folder, launch?.computerId, computerId]);
+    } else openLibraryChat();
+  }, [libraryProject, sidebarScope.kind, launch?.folder, launch?.computerId, computerId, openLibraryChat]);
   function newTerminal() { startHere(); }
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
@@ -876,6 +882,58 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
+  const pageAgent = useLibraryAgentLaunch(message => toast.error(message));
+  function launchLibraryPage(kind: LaunchKind, target: PageLaunchTarget) {
+    const id = target.computerId ?? target.checkout?.computerId;
+    const folder = target.path ?? target.checkout?.path;
+    const place = target.row.scope;
+    if (!id || target.newWorktree) {
+      toast.error(target.newWorktree ? "Create a worktree on this computer first." : "Choose a connected computer.");
+      return;
+    }
+    if (kind === "chat") {
+      const path = folder && safeHomeRelativeFolder(folder);
+      const project = place.kind === "project" ? projectForChat(place.id)
+        : path ? data.projects.find(project => !project.archivedAt && project.localPath && safeHomeRelativeFolder(project.localPath) === path) : undefined;
+      if (id !== computerId || (place.kind === "project" || folder !== undefined) && !project) {
+        toast.error("Chat is unavailable in this folder.");
+        return;
+      }
+      openLibraryChat(project?.slug);
+      return;
+    }
+    if (kind === "agent") {
+      if (folder && id === STUDIO_LOCAL_COMPUTER_ID && folder.startsWith("/")) {
+        pageAgent.open(localTerminalChooserSource({ id, name: "This computer", kind: "local", connection: "connected" }, {
+          agents: () => invoke("local-terminal:agents", {}),
+          open: (machine, options) => openLocalTerminalTab(machine, { ...options, checkoutPath: folder }),
+        }));
+      } else if (!folder) pageAgent.open(rowTerminalChooser(id)?.source() ?? null);
+      else toast.error("This computer can start a terminal in the folder.");
+      return;
+    }
+    const created = place.kind === "space" ? linkTerminal(place.id, id) : undefined;
+    if (!folder || id === STUDIO_LOCAL_COMPUTER_ID && folder.startsWith("/")) {
+      void openNewStudioTerminal(id, folder || undefined, created);
+      return;
+    }
+    const path = safeHomeRelativeFolder(folder);
+    if (id === computerId && path !== null) void folderHost.openTerminal?.(id, path, created);
+    else toast.error("Open the folder on its computer to start a terminal.");
+  }
+  const pageSlots = libraryPageSlots({
+    spaces: { controller: spacesController, computers: ownerSpaces.computers, facts: spaceItems },
+    lastComputerId: launch?.computerId ?? computerId,
+    projectFor(row) {
+      if (row.scope.kind !== "project") return null;
+      if (nativeProjectFor(row.scope)) return { id: row.scope.id, host: nativeProjectPage };
+      if (row.scope.computerId !== hostedFolders?.computerId) return null;
+      const id = StudioProjectIdSchema.safeParse(projectForChat(row.scope.id)?.id ?? row.scope.id).data;
+      return id ? { id, host: hostedProjectPage } : null;
+    },
+    onLaunch: launchLibraryPage,
+    onProjectComplete: refreshFleet,
+  });
   const newSpace = spacesAuthorityKey && spacesSnapshot.status==="ready" ? () => {
     setLayout({ sidebarCollapsed:false });
     const target = launch?.computerId ?? computerId;
@@ -890,6 +948,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       }})});
   } : undefined;
   function startHere() {
+    const row = [...sidebarV1.sections.flatMap(section => section.rows), ...(sidebarV1.spaces ?? [])]
+      .find(row => studioSidebarV1ScopeKey(row.scope) === studioSidebarV1ScopeKey(sidebarScope));
+    const preferred = row && readLibraryStart(growthUser, row, spacesSnapshot.temporary);
+    if (row && preferred) { launchLibraryPage("terminal", { row, ...preferred }); return; }
     if (!launch) { toast.error("Reconnect this place’s computer to start a terminal."); return; }
     if(sidebarScope.kind==="project"){
       const target=rowFolderFor(sidebarScope);
@@ -1048,6 +1110,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <LibraryShell
+        {...pageSlots}
         account={growthUser}
         model={sidebarV1}
         selection={sidebarScope}
@@ -1060,13 +1123,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onNewChat={newChat}
         chatDraft={api && activeTabEntry?.chatView === "draft" ? {
           id: activeTabEntry.id,
-          placement: { computerId, projectId: libraryProject?.id ?? activeTabEntry.projectSlug ?? null,
+          placement: { computerId, projectId: activeTabEntry.projectSlug ?? null,
             spaceId: sidebarScope.kind === "space" ? sidebarScope.id : null },
           render: state => <DesktopLibraryDraft key={state.draft.id} state={state} api={api} computerId={computerId}
             tracker={libraryAdmissions} scope={growthScope}
             spaces={{ controller: spacesController, computers: ownerSpaces.computers }}
-            projectIdFor={id => data.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id))?.id}
-            onStarted={(chatId, title) => useTabs.getState().updateChatRoute(activeTabEntry.id, { chatId, chatView: "conversation", title })}
+            projectIdFor={id => projectForChat(id)?.id}
+            onStarted={(chatId, title, id) => {
+              const projectSlug = id ? projectForChat(id)?.slug : undefined;
+              useTabs.setState(current => ({
+                tabs: current.tabs.map(tab => tab.id === activeTabEntry.id
+                  ? { ...tab, chatId, chatView: "conversation", chatTitle: title, projectSlug } : tab),
+              }));
+            }}
             onTerminal={startHere} />,
         } : undefined}
         newMenu={newMenu}
@@ -1078,7 +1147,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
-        overlay={<StudioPalette
+        overlay={<>{pageAgent.overlay}<StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         recent={[...paletteInventory.recent, ...restoredPaletteItems].slice(0, 3)}
@@ -1092,7 +1161,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           runInTerminal: () => { void openNewStudioTerminal(); },
           askMatrix: newChat,
         }}
-        />}
+        /></>}
         onSearchStudio={() => setPaletteOpen(true)}
         isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.kind === "apps" || (tab.studioRef?.kind === "builtin" && tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH)))}
         sessionKey={sessionKey}
@@ -1103,6 +1172,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           return [...all.rows, ...all.terminalRows];
         }}
         rowMenu={spaceActions.sections}
+        wrapSessionRow={(row, content) => <LibrarySessionRowMenu row={row} flags={isFlagOn} folderFor={rowFolderFor}
+          sections={spaceActions.sections(row)}>{content}</LibrarySessionRowMenu>}
         scopeMenu={spaceRowMenu}
         collapsed={layout.sidebarCollapsed}
         nativeLights={desktopTrafficLights() === "native"}

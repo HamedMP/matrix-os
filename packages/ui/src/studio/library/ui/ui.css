@@ -91,3 +91,4 @@
 .st-lib-strip[data-hints][data-axis="horizontal"] .st-lib-tab[data-active] { min-width: 135px; }
 .st-lib-strip[data-hints][data-axis="horizontal"] .st-lib-tab[data-active] .st-lib-tab-number { right: 14px; }
 .st-lib-strip[data-hints][data-axis="vertical"] .st-lib-tab[data-active] .st-lib-tab-number { right: 14px; }
+.st-lib-menu-trigger { display: contents; }

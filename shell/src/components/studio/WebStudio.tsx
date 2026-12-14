@@ -1,6 +1,10 @@
 "use client";
 
-import { LibraryShell, saveDraftSpace, type LibraryDraftState } from "../../../../packages/ui/src/studio/library/shell";
+import { LibrarySessionRowMenu, LibraryShell, libraryPageSlots, saveDraftSpace, useLibraryAgentLaunch, type LibraryDraftState } from "../../../../packages/ui/src/studio/library/shell";
+import { readLibraryStart, type LaunchKind, type PageLaunchTarget } from "../../../../packages/ui/src/studio/library/pages";
+import { StudioProjectCheckoutError, StudioProjectIdSchema } from "@matrix-os/contracts/studio";
+import { readWebHostedProject } from "./web-hosted-project-readback";
+import { studioSidebarV1ScopeKey } from "@matrix-os/ui/studio/model";
 import type { StudioSpacesController } from "../../../../packages/ui/src/studio/shell/studio-spaces";
 import { useWebStudioComputerLabel } from "./use-web-studio-computer";
 import { LibraryChat } from "../../../../packages/ui/src/studio/library/sessions";
@@ -696,18 +700,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
   const launch = libraryLaunch(sidebarV1.selection, ownerSpaces, COMPUTER_ID);
+  const projectForChat = (id: string) => terminals.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id));
+  const openLibraryChat = (projectId?: string) => {
+    void chat?.newChat(projectId);
+    setLibraryDraftId(crypto.randomUUID());
+    open("Chat", "__chat__");
+  };
   const newChat = () => {
     const scope = sidebarV1.selection;
     if (launch?.computerId !== COMPUTER_ID) { toast.error("Open this computer to start a chat."); return; }
     const projectId = scope.kind === "project" ? scope.id : launch.folder
       ? sidebarComputers.find(c => c.id === COMPUTER_ID)?.projects.find(p => p.folder === launch.folder)?.id : undefined;
-    const project = projectId
-      ? terminals.projects.find(p => (p.slug === projectId || p.id === projectId) && !p.archivedAt) : undefined;
-    if (project) void chat?.newChat(project.id ?? project.slug);
+    const project = projectId ? projectForChat(projectId) : undefined;
+    if (project) openLibraryChat(project.id ?? project.slug);
     else if (scope.kind === "project" || launch.folder) { toast.error("Open this project on its computer to start a chat."); return; }
-    else void chat?.newChat();
-    setLibraryDraftId(crypto.randomUUID());
-    open("Chat", "__chat__");
+    else openLibraryChat();
   };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
@@ -812,7 +819,74 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
+  const pageAgent = useLibraryAgentLaunch(message => toast.error(message));
+  function launchLibraryPage(kind: LaunchKind, target: PageLaunchTarget) {
+    const id = target.computerId ?? target.checkout?.computerId;
+    const path = target.path ?? target.checkout?.path;
+    const place = target.row.scope;
+    const currentBinding = terminalBinding && !terminalBinding.signal.aborted
+      && terminalBinding.documentGatewayUrl === getGatewayUrl();
+    if ((id !== COMPUTER_ID && (id !== terminalBinding?.computerId || !currentBinding)) || (bindingRequired && !currentBinding)) {
+      toast.error("Open the folder on its computer to start a session.");
+      return;
+    }
+    if (target.newWorktree) { toast.error("Create a worktree on this computer first."); return; }
+    if (kind === "chat") {
+      const projectId = place.kind === "project" ? place.id
+        : sidebarComputers.find(entry => entry.id === COMPUTER_ID)?.projects.find(entry => entry.folder === path)?.id;
+      const project = projectId ? projectForChat(projectId) : undefined;
+      if ((place.kind === "project" || path) && !project) { toast.error("Chat is unavailable in this folder."); return; }
+      openLibraryChat(project?.id ?? project?.slug);
+      return;
+    }
+    if (kind === "agent") {
+      if (!path) pageAgent.open(rowTerminalChooser(id ?? COMPUTER_ID)?.source() ?? null);
+      else toast.error("This computer can start a terminal in the folder.");
+      return;
+    }
+    const created = place.kind === "space" ? linkTerminal(place.id, COMPUTER_ID) : undefined;
+    if (path === undefined && !created) { newTerminal(); return; }
+    if (path && !isHomeRelativeFolderPath(path)) { toast.error("Open this checkout on its computer first."); return; }
+    void openWebTerminalInFolder(path ?? "", "", created).then(opened => {
+      if (!opened) toast.error("Could not start a terminal here.");
+    }).catch((error: unknown) => {
+      console.warn("[studio] Folder terminal failed", error instanceof Error ? error.name : "UnknownError");
+      toast.error("Could not start a terminal here.");
+    });
+  }
+  const pageSlots = libraryPageSlots({
+    spaces: { controller: spacesController, computers: ownerSpaces.computers, facts: spaceItems },
+    lastComputerId: COMPUTER_ID,
+    projectFor(row) {
+      if (!terminalBinding || terminalBinding.signal.aborted || row.scope.kind !== "project") return null;
+      const { computerId, signal, generation } = terminalBinding;
+      if (row.scope.computerId !== COMPUTER_ID && row.scope.computerId !== computerId) return null;
+      const id = StudioProjectIdSchema.safeParse(projectForChat(row.scope.id)?.id ?? row.scope.id).data;
+      if (!id) return null;
+      return { id, host: {
+        catalog: { key: JSON.stringify([spaceOwnerId, computerId, generation]), computerId, signal,
+          readProject(projectId, request) {
+            if (projectId !== id) return Promise.reject(new StudioProjectCheckoutError("wrong_target"));
+            return readWebHostedProject(terminalBinding, { computerId, projectId }, request);
+          },
+        },
+        computerFor: value => value === computerId ? { name: computerLabel } : null,
+        cloneBindingFor: () => null,
+        openCheckout: (checkout, request) => {
+          if (!request?.aborted && !signal.aborted && checkout.computerId === computerId) {
+            openFolderPage({ computerId: COMPUTER_ID, path: checkout.path });
+          }
+        },
+      } };
+    },
+    onLaunch: launchLibraryPage,
+    onProjectComplete: refreshTerminals,
+  });
   const startHere = () => {
+    const row = [...sidebarV1.model.sections.flatMap(section => section.rows), ...(sidebarV1.model.spaces ?? [])]
+      .find(row => studioSidebarV1ScopeKey(row.scope) === studioSidebarV1ScopeKey(sidebarV1.selection));
+    const preferred = row && readLibraryStart(spaceOwnerId, row, spacesSnapshot.temporary);
+    if (row && preferred) { launchLibraryPage("terminal", { row, ...preferred }); return; }
     if (launch?.computerId !== COMPUTER_ID) { toast.error("Open this computer to start a terminal."); return; }
     const scope = sidebarV1.selection;
     if (scope.kind === "project") {
@@ -928,6 +1002,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <LibraryShell
+        {...pageSlots}
         browser
         account={spaceOwnerId}
         model={sidebarV1.model}
@@ -945,7 +1020,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             spaceId: sidebarV1.selection.kind === "space" ? sidebarV1.selection.id : null },
           render: state => <WebLibraryDraft key={state.draft.id} state={state} chat={chat} computerId={COMPUTER_ID}
             spaces={{ controller: spacesController, computers: ownerSpaces.computers }}
-            projectIdFor={id => terminals.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id))?.id}
+            projectIdFor={id => projectForChat(id)?.id}
             onStarted={() => setLibraryDraftId(current => current === libraryDraftId ? undefined : current)} onTerminal={startHere} />,
         } : undefined}
         newMenu={newMenu}
@@ -957,7 +1032,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
-        overlay={<StudioPalette
+        overlay={<>{pageAgent.overlay}<StudioPalette
         open={paletteOpen && !folderBrowserOpen}
         onOpenChange={setPaletteOpen}
         recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
@@ -971,7 +1046,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         places={palettePlaces}
         computerLabel={computerLabel}
         fallback={{ terminalContext: computerLabel, runInTerminal: newTerminal, askMatrix: newChat }}
-        />}
+        /></>}
         onSearchStudio={() => { if (!folderBrowserOpen) setPaletteOpen(true); }}
         isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
         tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
@@ -992,6 +1067,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           return [...all.rows, ...all.terminalRows];
         }}
         rowMenu={spaceActions.sections}
+        wrapSessionRow={(row, content) => <LibrarySessionRowMenu row={row} flags={shellFlagLookup} folderFor={rowFolderFor}
+          sections={spaceActions.sections(row)}>{content}</LibrarySessionRowMenu>}
         scopeMenu={spaceRowMenu}
         collapsed={layout.sidebarCollapsed}
         sidebarWidth={layout.sidebarWidth}
