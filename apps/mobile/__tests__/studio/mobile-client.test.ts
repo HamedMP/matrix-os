@@ -1,0 +1,107 @@
+import type { MatrixComputerList } from "@matrix-os/contracts";
+
+import { createMobileMatrixClient, type MobileClientDeps } from "../../lib/client";
+
+const inventory: MatrixComputerList = {
+  items: [
+    { handle: "alice", runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer", gatewayPath: "/vm/alice", capabilities: [] },
+    { handle: "alice", runtimeSlot: "mac", label: "This Mac", availability: "unavailable", kind: "owned", gatewayPath: "/vm/alice?runtime=mac", capabilities: [] },
+  ],
+  hasMore: false,
+  limit: 20,
+  selectedSlot: "primary",
+};
+
+function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
+  return {
+    getToken: async () => "clerk-token",
+    getConnection: async () => ({ id: "hosted", url: "https://app.matrix-os.com", name: "Matrix OS Cloud", addedAt: 0 }),
+    isHosted: () => true,
+    hostedUrl: "https://app.matrix-os.com",
+    listInventory: async () => inventory,
+    listTerminals: async () => [],
+    now: () => 5_000,
+    ...over,
+  };
+}
+
+describe("mobile Matrix client adapter", () => {
+  it("lists hosted computers in inventory order with absolute gateway URLs", async () => {
+    const client = createMobileMatrixClient(deps());
+    const computers = await client.computers.list();
+    expect(computers.map((c) => [c.id, c.label, c.availability, c.baseUrl])).toEqual([
+      ["alice:primary", "Main Computer", "available", "https://app.matrix-os.com/vm/alice"],
+      ["alice:mac", "This Mac", "unavailable", "https://app.matrix-os.com/vm/alice?runtime=mac"],
+    ]);
+  });
+
+  it("lists a self-hosted gateway as one computer and never calls the hosted inventory", async () => {
+    const listInventory = jest.fn();
+    const client = createMobileMatrixClient(deps({
+      isHosted: () => false,
+      getConnection: async () => ({ id: "self", url: "https://box.example.com", name: "Home server", addedAt: 0, token: "Basic abc" }),
+      listInventory,
+    }));
+    const computers = await client.computers.list();
+    expect(listInventory).not.toHaveBeenCalled();
+    expect(computers).toEqual([expect.objectContaining({ id: "self:primary", label: "Home server", kind: "self_hosted", baseUrl: "https://box.example.com" })]);
+  });
+
+  it("summarizes a computer from its terminal tabs", async () => {
+    const listTerminals = jest.fn(async () => [
+      { id: "w:1", workspaceId: "w", tabId: "1", revision: 2, name: "fix-ci", cwd: "projects/matrix-os", status: "active" as const, visualStatus: "running" as const, agent: "claude" as const, projectId: "matrix-os" },
+      { id: "w:2", workspaceId: "w", tabId: "2", revision: 1, name: "dev server", cwd: "projects", status: "active" as const, visualStatus: "idle" as const },
+      { id: "w:3", workspaceId: "w", tabId: "3", revision: 1, name: "old", cwd: "projects", status: "exited" as const, visualStatus: "idle" as const },
+    ]);
+    const client = createMobileMatrixClient(deps({ listTerminals }));
+    const [main] = await client.computers.list();
+    const summary = await client.computer(main!.id).studio.computerSummary();
+    expect(listTerminals).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.anything());
+    expect(summary).toMatchObject({ computerId: "alice:primary", running: 1, needsYou: 0, asOf: 5_000 });
+    expect(summary.sessions.map((s) => [s.id, s.status, s.agent, s.project])).toEqual([
+      ["w:1", "working", "claude", "matrix-os"],
+      ["w:2", "idle", undefined, undefined],
+      ["w:3", "done", undefined, undefined],
+    ]);
+  });
+
+  it("rejects a summary for a computer it does not know", async () => {
+    const client = createMobileMatrixClient(deps());
+    await expect(client.computer("nobody:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable");
+  });
+
+  it("keeps at most 6 summary requests in flight across callers", async () => {
+    const many: MatrixComputerList = {
+      ...inventory,
+      selectedSlot: null,
+      items: Array.from({ length: 12 }, (_, index) => ({
+        handle: "alice", runtimeSlot: index === 0 ? "primary" : `s${index}`, label: "Additional Computer" as const,
+        availability: "available" as const, kind: "customer" as const,
+        gatewayPath: index === 0 ? "/vm/alice" : `/vm/alice?runtime=s${index}`, capabilities: [],
+      })),
+    };
+    let inFlight = 0;
+    let peak = 0;
+    const listTerminals = async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return [];
+    };
+    const client = createMobileMatrixClient(deps({ listInventory: async () => many, listTerminals }));
+    const computers = await client.computers.list();
+    await Promise.all(computers.map((c) => client.computer(c.id).studio.computerSummary()));
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(peak).toBeGreaterThan(1);
+  });
+});
+
+describe("self-hosted credential (Greptile #4130)", () => {
+  it("uses the live gateway connection, which holds the Basic Auth value storage never keeps", async () => {
+    const { defaultMobileClientDeps } = require("../../lib/client");
+    const live = { id: "custom", url: "https://box.example.com", name: "Self-hosted Matrix OS", addedAt: 0, token: "Basic abc" };
+    const deps = defaultMobileClientDeps(async () => null, () => live);
+    await expect(deps.getConnection()).resolves.toEqual(live);
+  });
+});
