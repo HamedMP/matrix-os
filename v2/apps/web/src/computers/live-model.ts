@@ -61,7 +61,7 @@ export type Lineage = {
   readonly depth?: number;
 };
 
-type Item = Lineage & { readonly sessionIds: readonly SessionId[] };
+type Item = Lineage & { readonly computerId?: string; readonly sessionIds: readonly SessionId[] };
 
 export const orderedTree = <T extends Item>(items: readonly T[], state: ComputersState): (T & Lineage)[] => {
   const bySession = new Map(items.flatMap((item) => item.sessionIds.map((id) => [id, item] as const)));
@@ -93,7 +93,7 @@ export const orderedTree = <T extends Item>(items: readonly T[], state: Computer
   for (const item of order) {
     const id = info(item)?.parentId ?? item.parentId;
     const parent = id && bySession.get(id);
-    if (!parent || item === parent) roots.push(item);
+    if (!parent || item === parent || parent.computerId !== item.computerId) roots.push(item);
     else {
       const group = children.get(parent) ?? [];
       group.push(item);

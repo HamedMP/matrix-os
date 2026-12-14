@@ -16,8 +16,9 @@ import { MessageSquare, Terminal } from "lucide-react";
 import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import { useChatTabs } from "../chat/tabs";
-import { orderedTree, type Lineage } from "../computers/live-model";
-import { openLiveSession } from "../computers/open-live";
+import { withChildren } from "../computers/child-items";
+import type { Lineage } from "../computers/live-model";
+import { openLiveSession, openChildPane } from "../computers/open-live";
 import { computersPort, useComputers } from "../computers/use-computers";
 
 import { factsFor, harnessOf, home, paneAgent, paneCwd, paneName, withSessionAgents } from "../terminal/facts";
@@ -45,7 +46,6 @@ const snapshotOf = (ports: readonly Port[]): FactsMap => {
 
 const noFacts: readonly TerminalFacts[] = [];
 
-/** Where a workspace's terminals run: `computer:<id>` or a live Space from another computer. */
 const workspaceComputer = (key: string, remote: ComputersState) => {
   if (key.startsWith("computer:"))
     return { computerId: key.slice("computer:".length), spaceId: undefined as SpaceId | undefined };
@@ -55,7 +55,6 @@ const workspaceComputer = (key: string, remote: ComputersState) => {
   return ref ? { computerId: ref.computer.id, spaceId: ref.id } : undefined;
 };
 
-/** Terminal facts for every computer that has open terminals, keyed by computer id. */
 export const useFactsByComputer = () => {
   const world = useWorld();
   const local = useTerminals();
@@ -93,7 +92,6 @@ export const useFactsByComputer = () => {
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 
-/** The project whose checkout on this computer holds the folder, deepest checkout first. */
 export const projectAt = (world: WorldSnapshot, computerId: string, cwd: string | undefined): Project | undefined => {
   if (!cwd) return undefined;
   const here = trimSlash(home(cwd));
@@ -109,7 +107,6 @@ export const projectAt = (world: WorldSnapshot, computerId: string, cwd: string 
   return best?.project;
 };
 
-/** One session the user can see: an open tab (terminal or chat) or a session running on a computer. */
 export type LiveItem = Lineage & {
   readonly id: string;
   readonly kind: "terminal" | "agent" | "chat";
@@ -130,7 +127,6 @@ export type LiveItem = Lineage & {
 export const kindLabel = (item: LiveItem) =>
   item.kind === "chat" ? "Chat" : item.kind === "agent" && item.harness ? harnessNames[item.harness] : "Terminal";
 
-/** This computer first, then the rest in library order. */
 export const orderedComputers = (computers: readonly Computer[]) => [
   ...computers.filter((computer) => computer.isThisComputer),
   ...computers.filter((computer) => !computer.isThisComputer),
@@ -166,13 +162,11 @@ const terminalItems = (
     };
   });
 
-/** Every open tab: terminals on every computer (this one first), then chats. Sidebar order. */
-const useMountedItems = (): readonly LiveItem[] => {
+const useMountedItems = (factsOf: ReturnType<typeof useFactsByComputer>): readonly LiveItem[] => {
   const world = useWorld();
   const remote = useComputers();
   const workspaces = useAllWorkspaces();
   const chats = useChatTabs();
-  const factsOf = useFactsByComputer();
 
   const order = orderedComputers(world.computers).map((computer) => computer.id);
   const terminals = Object.entries(workspaces)
@@ -236,10 +230,10 @@ const sessionItem = (session: Session, spaceIds: readonly string[]): LiveItem =>
   };
 };
 
-/** Open tabs plus every other session the computers report, without duplicates. */
 export const useAllItems = (): readonly LiveItem[] => {
   const world = useWorld();
-  const open = useMountedItems();
+  const factsOf = useFactsByComputer();
+  const open = useMountedItems(factsOf);
   const remote = useComputers();
   const seen = new Set(open.flatMap((item) => item.sessionIds));
   const rest = world.sessions
@@ -250,17 +244,16 @@ export const useAllItems = (): readonly LiveItem[] => {
         world.spaces.filter((space) => space.sessionIds.includes(session.id)).map((space) => space.id),
       ),
     );
-  return orderedTree([...open, ...rest], remote);
+  return withChildren([...open, ...rest], world, remote, factsOf);
 };
 
 export const useOpenItems = () => {
   const scope = useEffectiveScope();
   return useAllItems().filter(
-    (item) => item.tab || (scope.kind !== "space" && item.session?.id.startsWith("ses_live-")),
+    (item) => item.tab || (scope.kind !== "space" && (item.parentId || item.session?.id.startsWith("ses_live-"))),
   );
 };
 
-/** Whether an item belongs to the place the sidebar is scoped to. */
 export const itemInScope = (world: WorldSnapshot, scope: Scope, item: LiveItem) => {
   switch (scope.kind) {
     case "all":
@@ -284,9 +277,10 @@ export const useEffectiveScope = () => resolveScope(useWorld(), useScope());
 export const isRunning = (item: LiveItem) => item.status === "working";
 export const needsAttention = (item: LiveItem) => item.status === "needs-you" || item.status === "failed";
 
-/** Opens an item: its tab if it has one, otherwise attaches the running session. */
 export const openItem = (router: Router, item: LiveItem) => {
   if (item.tab) return openSessionTab(router, item.tab);
+  if (item.parentId && item.childKind && item.sessionIds[0] && !item.sessionIds[0].startsWith("ses_live-"))
+    return openChildPane(router, item.computerId, item.sessionIds[0], item.title);
   const session = item.session;
   if (!session) return;
   openLiveSession(router, computersPort().snapshot(), session);
