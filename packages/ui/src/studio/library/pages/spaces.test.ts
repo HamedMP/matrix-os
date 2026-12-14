@@ -21,7 +21,7 @@ test("a project intake Space follows the project across computers and an explici
 });
 
 test("unrelated Spaces stay separate", () => {
-  expect(fileSession([{ ...first, tabs: ["old-chat"] }], { id: "chat", kind: "chat", computerId: "used" }, undefined, ["used"]))
+  expect(fileSession([{ ...first, tabs: ["old-chat"] }], { kind: "chat", computerId: "used" }, undefined, ["used"]))
     .toEqual({ kind: "ignore" });
 });
 
