@@ -1,96 +1,35 @@
-import { spacesWith } from "@mos/client";
+import { isLiveSpaceId, spacesWith } from "@mos/client";
 import type { Project } from "@mos/contracts";
 import { ActionMenu } from "@mos/ui/components/action-menu";
 import { Button } from "@mos/ui/components/button";
-import { Card } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { useNavigate, useParams, useRouter, useSearch } from "@tanstack/react-router";
-import { Folder, GitBranch, Layers, MessageSquare, Pencil, SquareTerminal, Trash2 } from "lucide-react";
-import { useRef } from "react";
+import { Layers, MessageSquare, SquareTerminal, Trash2 } from "lucide-react";
 
 import { openNewChat } from "../chat/open";
-import { computerIcon, computerMeta, plural } from "../labels";
-import { workspaceKeyOf } from "../terminal/actions";
+import { computerIcon, plural } from "../labels";
 import { runNewTerminal } from "../terminal/keys";
-import { openTab } from "../terminal/store";
-import { useDispatch, useWorld } from "../world";
-import { projectSummary, spaceSummary } from "./describe";
+import { useWorld } from "../world";
+import { projectSummary } from "./describe";
 import { Gone } from "./gone";
 import { libraryIcon } from "./icons";
 import { useLibraryActions } from "./library-actions";
-import { useAllItems } from "./live";
-import { linkTo, PanelCard, Quiet, ResourceRow } from "./place-lists";
+import { linkTo, PanelCard, ResourceRow, SpaceRows } from "./place-lists";
 import { PlaceOverview } from "./place-overview";
+import { PlaceName } from "./place-rename";
 
-const Checkouts = ({ project }: { readonly project: Project }) => {
-  const world = useWorld();
-  const router = useRouter();
-  const items = useAllItems().filter((item) => item.projectId === project.id);
-  const computers = world.computers.filter((computer) =>
-    project.locations.some((location) => location.computerId === computer.id),
-  );
-  return computers.map((computer) => {
-    const online = computer.isThisComputer || computer.reachability === "online";
-    return (
-      <Card key={computer.id} title={computer.name}>
-        {project.locations
-          .filter((location) => location.computerId === computer.id)
-          .map((location) => {
-            const count = items.filter((item) => item.computerId === computer.id).length;
-            return (
-              <div
-                key={location.path}
-                className="flex min-h-12 items-center gap-2.5 border-t border-border px-2 first:border-t-0"
-              >
-                <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex items-center gap-2 text-body">
-                    Project root
-                    {location.branch ? (
-                      <span className="flex items-center gap-1 text-small text-muted-foreground [&>svg]:size-3.5">
-                        <GitBranch aria-hidden="true" />
-                        {location.branch}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="truncate text-caption text-muted-foreground">{location.path}</span>
-                </span>
-                <span className="text-small text-muted-foreground tabular-nums">
-                  {online ? plural(count, "session") : computerMeta(computer)}
-                </span>
-                {online ? (
-                  <IconButton
-                    size="sm"
-                    label={`New terminal in ${location.path}`}
-                    icon={<SquareTerminal />}
-                    onClick={() => {
-                      openTab(workspaceKeyOf(computer.id), {
-                        id: `pane-${crypto.randomUUID()}`,
-                        sessionId: null,
-                        title: "",
-                        cwd: location.path,
-                      });
-                      void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
-                    }}
-                  />
-                ) : null}
-              </div>
-            );
-          })}
-      </Card>
-    );
-  });
-};
+import { Checkouts } from "./checkouts";
+import { ProjectDocs } from "./project-docs";
+import { useSavePlace } from "./save-place";
 
 const ProjectPage = ({ project }: { readonly project: Project }) => {
   const world = useWorld();
   const router = useRouter();
-  const dispatch = useDispatch();
+  const save = useSavePlace();
   const actions = useLibraryActions();
   const { view } = useSearch({ from: "/projects/$projectId" });
   const navigate = useNavigate({ from: "/projects/$projectId" });
-  const pencil = useRef<HTMLSpanElement>(null);
-  const addable = world.spaces.filter((space) => !space.projectIds.includes(project.id));
+  const addable = world.spaces.filter((space) => !isLiveSpaceId(space.id) && !space.projectIds.includes(project.id));
   const spaces = spacesWith(world, project);
 
   return (
@@ -101,21 +40,7 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
         onView={(next) => void navigate({ search: { view: next } })}
         header={{
           icon: libraryIcon(project, "lg"),
-          title: (
-            <>
-              <h1 className="truncate text-title">{project.name}</h1>
-              <span ref={pencil} className="flex">
-                <IconButton
-                  size="sm"
-                  label="Edit project"
-                  icon={<Pencil />}
-                  onClick={() => {
-                    if (pencil.current) actions.edit({ kind: "project", id: project.id }, pencil.current);
-                  }}
-                />
-              </span>
-            </>
-          ),
+          title: <PlaceName key={project.id} target={{ kind: "project", item: project }} />,
           caption: projectSummary(world, project),
           actions: (
             <>
@@ -128,12 +53,16 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
                 label="Add to Space"
                 icon={<Layers />}
                 heading="Spaces"
-                empty={world.spaces.length === 0 ? "You have no Spaces yet." : "This project is in every Space."}
+                empty="No other Spaces are available."
                 actions={addable.map((space) => ({
                   id: space.id,
                   label: space.name,
                   icon: libraryIcon(space),
-                  onSelect: () => dispatch({ type: "linkProject", spaceId: space.id, projectId: project.id }),
+                  onSelect: () =>
+                    save(
+                      { type: "linkProject", spaceId: space.id, projectId: project.id },
+                      "Could not add project to Space",
+                    ),
                 }))}
               />
               <Button title="New chat · ⌘N" onClick={() => openNewChat(router, world)}>
@@ -147,39 +76,35 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
             </>
           ),
         }}
-        pages={{ checkouts: <Checkouts project={project} /> }}
+        pages={{ checkouts: <Checkouts project={project} />, docs: <ProjectDocs project={project} /> }}
         side={
           <>
             <PanelCard title="Checkouts" jump={{ label: "Checkouts", view: "checkouts" }}>
-              {project.locations.map((location) => {
-                const computer = world.computers.find((candidate) => candidate.id === location.computerId);
+              {[...Map.groupBy(project.locations, (location) => location.computerId)].map(([computerId, locations]) => {
+                const location = locations.find((entry) => entry.git?.kind !== "worktree") ?? locations[0];
+                if (!location) return null;
+                const computer = world.computers.find((candidate) => candidate.id === computerId);
                 if (!computer) return null;
                 return (
                   <ResourceRow
                     key={`${location.computerId}:${location.path}`}
                     icon={computerIcon(computer)}
                     label={computer.name}
-                    detail={[location.branch ?? "No branch yet", location.path].join(" · ")}
+                    detail={[
+                      location.branch,
+                      plural(locations.filter((entry) => entry.git?.kind === "worktree").length, "worktree"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                     link={linkTo({ kind: "computer", computer })}
                   />
                 );
               })}
             </PanelCard>
             <PanelCard title="Spaces">
-              {spaces.length === 0 ? (
-                <Quiet>Not in a Space yet. Use Add to Space to group it with related work.</Quiet>
-              ) : (
-                spaces.map((space) => (
-                  <ResourceRow
-                    key={space.id}
-                    icon={libraryIcon(space)}
-                    label={space.name}
-                    detail={spaceSummary(world, space)}
-                    link={{ to: "/spaces/$spaceId", params: { spaceId: space.id } }}
-                  />
-                ))
-              )}
+              <SpaceRows spaces={spaces} world={world} />
             </PanelCard>
+            <ProjectDocs project={project} preview />
           </>
         }
       />

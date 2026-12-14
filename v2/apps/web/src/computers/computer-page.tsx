@@ -1,13 +1,14 @@
 import type { Computer } from "@mos/contracts";
-import { AlertDialog } from "@mos/ui/components/alert-dialog";
 import { Button } from "@mos/ui/components/button";
 import { IconButton } from "@mos/ui/components/icon-button";
+import { Kbd } from "@mos/ui/components/kbd";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { Layers, MessageSquare, RotateCw, SquareTerminal, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { openNewChat } from "../chat/open";
 import { computerIcon, computerMeta } from "../labels";
+import { PlaceName } from "../library/place-rename";
 import { PlaceOverview } from "../library/place-overview";
 import { runNewTerminal } from "../terminal/keys";
 import { useWorld } from "../world";
@@ -71,11 +72,24 @@ export const ComputerPage = ({ computer }: { readonly computer: Computer }) => {
   const remote = useComputers();
   const record = remote.computers.find((entry) => entry.id === computer.id);
   const problem = remote.tunnels[computer.id]?.problem;
-  const [removing, setRemoving] = useState(false);
+  const [removal, setRemoval] = useState<"closed" | "confirm" | "pending" | "failed">("closed");
+  const trigger = useRef<HTMLSpanElement>(null);
 
   const remove = async () => {
-    await computersPort().remove(computer.id);
-    void router.navigate({ to: "/computers" });
+    if (removal !== "confirm" && removal !== "failed") return;
+    setRemoval("pending");
+    try {
+      await computersPort().remove(computer.id);
+      await router.navigate({ to: "/computers" });
+    } catch (error) {
+      console.warn("computers: could not remove computer", error);
+      setRemoval("failed");
+    }
+  };
+  const cancel = () => {
+    if (removal === "pending") return;
+    setRemoval("closed");
+    trigger.current?.querySelector("button")?.focus();
   };
 
   return (
@@ -86,12 +100,20 @@ export const ComputerPage = ({ computer }: { readonly computer: Computer }) => {
         onView={(next) => void navigate({ search: { view: next } })}
         header={{
           icon: computerIcon(computer),
-          title: <Title>{computer.name}</Title>,
+          title: <PlaceName key={computer.id} target={{ kind: "computer", item: computer }} />,
           caption: [stateCaption(computer), record?.host].filter(Boolean).join(" · "),
           actions: (
             <>
               {record ? (
-                <IconButton label="Remove computer…" icon={<Trash2 />} onClick={() => setRemoving(true)} />
+                <span ref={trigger}>
+                  <IconButton
+                    label="Remove computer…"
+                    icon={<Trash2 />}
+                    onClick={() => {
+                      if (removal === "closed") setRemoval("confirm");
+                    }}
+                  />
+                </span>
               ) : null}
               {online(computer) ? (
                 <StartButtons chat={computer.isThisComputer} />
@@ -104,15 +126,48 @@ export const ComputerPage = ({ computer }: { readonly computer: Computer }) => {
             </>
           ),
         }}
-        lead={problem ? <p className="text-small text-status-failed-text">{problem}</p> : undefined}
-      />
-      <AlertDialog
-        open={removing}
-        onOpenChange={setRemoving}
-        title={`Remove ${computer.name}?`}
-        description="Matrix stops connecting to it. Everything running there keeps running, and matrix-core stays installed. You can add it again later."
-        confirmLabel="Remove computer"
-        onConfirm={() => void remove()}
+        notice={
+          removal !== "closed" ? (
+            <section
+              aria-label={`Remove ${computer.name}`}
+              className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancel();
+                } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  void remove();
+                }
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">Remove {computer.name}?</p>
+                <p className="text-small text-muted-foreground">
+                  Matrix stops connecting to this computer. Its agents and terminals keep running.
+                </p>
+                {removal === "failed" ? (
+                  <p role="alert" className="text-small text-destructive">
+                    Could not remove the computer.
+                  </p>
+                ) : null}
+              </div>
+              <Button autoFocus disabled={removal === "pending"} onClick={cancel}>
+                Cancel <Kbd>Esc</Kbd>
+              </Button>
+              <Button disabled={removal === "pending"} onClick={() => void remove()}>
+                <span className="text-destructive">
+                  {removal === "pending" ? "Removing…" : removal === "failed" ? "Retry removal" : "Remove computer"}
+                </span>
+                <Kbd>⌘↵</Kbd>
+              </Button>
+            </section>
+          ) : problem ? (
+            <p role="status" className="text-small text-status-failed-text">
+              Matrix could not connect to this computer.
+            </p>
+          ) : undefined
+        }
       />
     </>
   );

@@ -1,4 +1,4 @@
-import { newSpaceId, type ProjectId, type SpaceId } from "@mos/contracts";
+import { newSpaceId, type ProjectId, type SpaceId, type SpaceStart } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { SheetFooter, SheetPopover, type Anchor } from "@mos/ui/components/sheet-popover";
 import { useRouter } from "@tanstack/react-router";
@@ -8,6 +8,7 @@ import { useDispatch, useWorld } from "../world";
 import { nameProblem, type Draft } from "./edit-rules";
 import { presetColor } from "./icons";
 import { MarkFields } from "./mark-fields";
+import { SpaceStartFields } from "./space-start";
 
 export type EditTarget =
   | { readonly kind: "project"; readonly id: ProjectId }
@@ -43,13 +44,15 @@ const EditForm = ({ target, inputRef, onDone }: EditFormProps) => {
     target.kind === "project"
       ? world.projects.find((project) => project.id === target.id)
       : target.kind === "space"
-        ? world.spaces.find((space) => space.id === target.id)
+        ? world.spaces.find((candidate) => candidate.id === target.id)
         : undefined;
   const [draft, setDraft] = useState<Draft>(() =>
     item
       ? { name: item.name, icon: item.icon, color: item.color }
       : { name: "", icon: "layers", color: presetColor(world.spaces.length) },
   );
+  const space = target.kind === "space" ? world.spaces.find((candidate) => candidate.id === target.id) : undefined;
+  const [start, setStart] = useState<SpaceStart | null>(() => space?.startIn ?? null);
   const [failed, setFailed] = useState(false);
   const problem = nameProblem(draft.name, target.kind === "project" ? world.projects : [], item?.id);
 
@@ -73,7 +76,7 @@ const EditForm = ({ target, inputRef, onDone }: EditFormProps) => {
     const result =
       target.kind === "project"
         ? dispatch({ type: "updateProject", id: target.id, ...fields })
-        : dispatch({ type: "updateSpace", id: target.id, ...fields });
+        : dispatch({ type: "updateSpace", id: target.id, ...fields, startIn: start });
     setFailed(!result.ok);
     if (result.ok) onDone();
   };
@@ -96,16 +99,17 @@ const EditForm = ({ target, inputRef, onDone }: EditFormProps) => {
         problem={problem}
         inputRef={inputRef}
       />
+      {space ? <SpaceStartFields world={world} space={space} start={start} onChange={setStart} stacked /> : null}
       {failed ? (
         <p role="alert" className="text-small text-destructive">
           Matrix could not save these changes. Try again.
         </p>
       ) : null}
       <SheetFooter>
-        <Button variant="ghost" size="md" onClick={onDone}>
+        <Button variant="ghost" size="md" onClick={onDone} title="Cancel · Esc">
           Cancel
         </Button>
-        <Button variant="primary" size="md" type="submit" disabled={problem !== null}>
+        <Button variant="primary" size="md" type="submit" title="Save · Enter" disabled={problem !== null}>
           {target.kind === "new-space" ? "Create Space" : "Save changes"}
         </Button>
       </SheetFooter>

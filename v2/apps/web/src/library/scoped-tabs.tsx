@@ -6,9 +6,8 @@ import { IconButton } from "@mos/ui/components/icon-button";
 import { SessionTabRow } from "@mos/ui/components/session-tab-row";
 import { SectionHeader } from "@mos/ui/components/sidebar-row";
 import { StateMark } from "@mos/ui/components/state-mark";
-import { StatusDot } from "@mos/ui/components/status";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, Pin, PinOff, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GitBranch, Pin, PinOff, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useViewedChatTab } from "../chat/tabs-section";
@@ -24,15 +23,7 @@ import { closeSessionTab, openSessionTab, publishVisibleTabs, type SessionTab } 
 import { canMoveTab, focusPane, moveTab, pinTab, useAllWorkspaces, type Pane, type Tab } from "../terminal/store";
 import { panesOf } from "../terminal/tree";
 import { useTerminals, useWorld } from "../world";
-import {
-  itemInScope,
-  openItem,
-  useAllItems,
-  useEffectiveScope,
-  useFactsByComputer,
-  useOpenItems,
-  type LiveItem,
-} from "./live";
+import { itemInScope, openItem, useAllItems, useEffectiveScope, useFactsByComputer, type LiveItem } from "./live";
 import type { Scope } from "./scope";
 
 export const scopeName = (world: WorldSnapshot, scope: Scope) => {
@@ -78,13 +69,10 @@ export const ScopedTabs = () => {
   const viewedChat = useViewedChatTab();
   const shown = useShownTab();
   const [expanded, setExpanded] = useState(true);
-  const open = useOpenItems().filter((item) => itemInScope(world, scope, item));
-  const everything = useAllItems();
+  const scoped = useAllItems().filter((item) => itemInScope(world, scope, item));
+  const open = scoped.filter((item) => item.tab !== undefined);
   // A Space's tabs are its saved sessions too, open or not, as in the prototype.
-  const saved =
-    scope.kind === "space"
-      ? everything.filter((item) => item.tab === undefined && itemInScope(world, scope, item))
-      : [];
+  const saved = scope.kind === "space" ? scoped.filter((item) => item.tab === undefined) : [];
   const items = [...open, ...saved];
   const tabs = items.flatMap((item) => (item.tab ? [item.tab] : []));
   const left = bindings.session;
@@ -136,16 +124,23 @@ export const ScopedTabs = () => {
 
   const row = (item: LiveItem, index: number) => {
     const entry = item.tab;
+    const detail = item.branch ? (
+      <>
+        <GitBranch />
+        <span className="truncate">{item.branch}</span>
+      </>
+    ) : null;
     if (!entry)
       return (
         <SessionTabRow
           key={item.id}
           icon={item.mark}
           label={item.title}
+          detail={detail}
           meta={
             <>
               {item.status === "working" || item.status === "needs-you" || item.status === "failed" ? (
-                <StatusDot status={item.status} />
+                <StateMark status={item.status} />
               ) : null}
               {tag(item)}
             </>
@@ -166,10 +161,11 @@ export const ScopedTabs = () => {
           key={item.id}
           icon={item.mark}
           label={item.title}
+          detail={detail}
           meta={
             <>
               {status === "working" || status === "needs-you" || status === "failed" ? (
-                <StatusDot status={status} />
+                <StateMark status={status} />
               ) : null}
               {tag(item)}
             </>
@@ -193,6 +189,7 @@ export const ScopedTabs = () => {
         <SessionTabRow
           icon={item.mark}
           label={item.title}
+          detail={detail}
           meta={
             <>
               <AgentState facts={factsOfPane(workspace.panes[tab.focused])} />

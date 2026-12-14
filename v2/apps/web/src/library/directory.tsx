@@ -64,6 +64,9 @@ type DirectoryProps = {
   readonly onDismiss: () => void;
   readonly create: ReactNode;
   readonly empty: ReactNode;
+  readonly tools?: ReactNode;
+  readonly emptyResults?: ReactNode;
+  readonly total?: number;
   readonly children?: ReactNode;
 };
 
@@ -76,6 +79,9 @@ export const Directory = ({
   onDismiss,
   create,
   empty,
+  tools,
+  emptyResults,
+  total = rows.length,
   children,
 }: DirectoryProps) => {
   const items = [...rows];
@@ -83,20 +89,22 @@ export const Directory = ({
     const node = <DeletedRow name={deleted.name} onUndo={onUndo} onDismiss={onDismiss} />;
     items.splice(Math.min(deleted.index, items.length), 0, { key: "deleted", node });
   }
-  const isEmpty = rows.length === 0 && !deleted;
+  const isEmpty = total === 0 && !deleted;
   return (
-    <div className="flex min-h-full flex-col px-6 pt-8 pb-12">
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5">
+    <div className={`flex min-h-full flex-col px-6 pb-12 ${tools === undefined ? "pt-8" : "pt-5"}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col ${tools === undefined ? "max-w-4xl gap-5" : "gap-4"}`}>
         <header className="flex h-control items-center gap-2.5">
           <h1 className="text-title text-balance">{title}</h1>
-          {isEmpty ? null : <span className="text-small text-faint-foreground tabular-nums">{rows.length}</span>}
+          {isEmpty ? null : <span className="text-small text-muted-foreground tabular-nums">{total}</span>}
           <span className="flex-1" />
           {isEmpty ? null : create}
         </header>
+        {tools}
         {isEmpty ? (
           <div className="flex flex-1 items-center justify-center pb-24">{empty}</div>
         ) : (
           <DirectoryList label={title} columns={columns}>
+            {items.length === 0 ? emptyResults : null}
             {items.map((item) => (
               <Fragment key={item.key}>{item.node}</Fragment>
             ))}
