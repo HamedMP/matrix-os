@@ -241,7 +241,8 @@ describe('platform/customer-vps', () => {
     });
   });
 
-  it('counts a billing-suspended computer against the retained runtime-slot limit', async () => {
+  // App Store plans pay for one computer, capped like a support override (spec 2796).
+  it.each(['override', 'app_store'] as const)('counts a billing-suspended computer against the retained runtime-slot limit (%s)', async (source) => {
     let nextId = 0;
     const ids = [
       '9f05824c-8d0a-4d83-9cb4-b312d43ff112',
@@ -250,7 +251,7 @@ describe('platform/customer-vps', () => {
     const { service, hetzner } = createService({
       machineIdFactory: () => ids[nextId++] ?? ids[1]!,
       resolveBillingEntitlement: vi.fn().mockResolvedValue(activeEntitlement({
-        source: 'override',
+        source,
         maxRuntimeSlots: 1,
       })),
     });

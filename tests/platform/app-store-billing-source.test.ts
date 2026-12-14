@@ -586,7 +586,7 @@ describe('App Store billing source', () => {
         .select('table_name' as never).where('table_name' as never, 'like', 'app_store_%' as never).execute();
       expect((tables as Array<{ table_name: string }>).map((table) => table.table_name).sort()).toEqual([
         'app_store_accounts', 'app_store_notifications', 'app_store_purchase_intents',
-        'app_store_subscriptions', 'app_store_transactions',
+        'app_store_request_windows', 'app_store_subscriptions', 'app_store_transactions',
       ]);
     });
   });
