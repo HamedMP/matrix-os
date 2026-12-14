@@ -86,7 +86,6 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/chat-account-switch-joint.test.ts',
   'tests/gateway/chat-navigation-last-failure.test.ts',
   'tests/gateway/chat-navigation-last-reply.test.ts',
-  'tests/gateway/collaboration-chat-scope-stop-postgres.test.ts',
   'tests/gateway/qa-fake-harness-preflight.test.ts',
   'tests/gateway/studio-computer-defaults.test.ts',
   'tests/gateway/studio-owner-preferences.test.ts',
