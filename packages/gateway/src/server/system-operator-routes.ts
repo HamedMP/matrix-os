@@ -193,13 +193,14 @@ export function registerSystemOperatorRoutes(options: SystemOperatorRouteOptions
     });
     const request = PinnedHostUpdateDispatchSchema.safeParse(body);
     if (!request.success) return c.json({ error: "Invalid request" }, 400);
-    const { rollbackProof, ...pin } = request.data;
-    if (pin.allowRollback !== (rollbackProof !== undefined)) return c.json({ error: "Forbidden" }, 403);
+    const pin = request.data;
+    if (pin.allowRollback !== (pin.rollbackProof !== undefined)
+      || pin.allowRollback !== (pin.rollbackAttemptId !== undefined)) return c.json({ error: "Forbidden" }, 403);
     try {
       if (pin.allowRollback) {
         const operatorTransport = !c.req.header("x-platform-user-id")
           && timingSafeStringEquals(c.req.header("authorization"), `Bearer ${process.env.UPGRADE_TOKEN}`);
-        if (!operatorTransport || !await verifyPinnedHostRollback(pin, rollbackProof)) {
+        if (!operatorTransport || !await verifyPinnedHostRollback(pin)) {
           return c.json({ error: "Forbidden" }, 403);
         }
       }

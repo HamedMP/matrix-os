@@ -1,8 +1,11 @@
 import { createHmac } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -216,6 +219,101 @@ describe('queued metal customer updates', () => {
     expect(rollbackProof).toMatch(/^[a-f0-9]{64}$/);
     expect((await request(update)).status).toBe(202);
     expect(enqueue).toHaveBeenCalledExactlyOnceWith(update);
+
+    await expectSingleAgentAdmission(platform, bearer, update);
+    expect((await request(update)).status).toBe(403);
+
+    const admission = (payload: object) => platform.request('/vps/managed-update/rollback/consume', {
+      method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...payload, machineId: guest.machineId, handle: 'freeowner' }),
+    });
+    managedUpdate = 'idle';
+    await processUpdates(new Date(dispatchAt.getTime() + 120_000));
+    const retryAt = new Date(dispatchAt.getTime() + 1_020_000);
+    vi.spyOn(Date, 'now').mockReturnValue(retryAt.getTime());
+    await processUpdates(retryAt);
+    const retry = JSON.parse(posts(guest)[1]!.body);
+    expect(retry.rollbackAttemptId).not.toBe(update.rollbackAttemptId);
+    expect((await admission({ ...retry, rollbackProof })).status).toBe(403);
+    expect((await admission({ ...retry, rollbackAttemptId: update.rollbackAttemptId })).status).toBe(403);
+    const admissions = await Promise.all([admission(retry), admission(retry)]);
+    expect(admissions.map(({ status }) => status).sort()).toEqual([204, 403]);
+    expect((await admission(retry)).status).toBe(403);
+  });
+
+  it('settles an apply after a post-stop phase failure and admits a second guest on the host', async () => {
+    const other = await createMetalWakeRig(db, { handle: 'otherowner', clerkUserId: 'user_other', status: 'running' });
+    const root = mkdtempSync(join(tmpdir(), 'metal-apply-fault-'));
+    try {
+      other.ingress.respond = ({ method }) => method === 'POST'
+        ? { status: 202, body: { status: 'started' } }
+        : { status: 200, body: { managedUpdate: posts(other).length ? 'busy' : 'idle', runningVersion: OLD,
+          release: { version: OLD }, build: { sha: '7654321' } } };
+      const both = {
+        resolveUpstream: (...args: Parameters<typeof guest.substrates.resolveUpstream>) =>
+          (args[0].machineId === guest.machineId ? guest : other).substrates.resolveUpstream(...args),
+      };
+      await service().deploy({ handle: 'freeowner', version: VERSION });
+      await processUpdates();
+      expect(posts(guest)).toHaveLength(1);
+      const apply = runApplyWithPhaseFault(root, 'terminal-runtime', OLD, VERSION);
+      expect(apply.status, apply.stderr).toBe(1);
+      expect(apply.stdout).toContain('phase fault: terminal-runtime');
+      guest.ingress.respond = (): { status: number; body: object } => existsSync(join(root, 'services-stopped'))
+        ? { status: 503, body: {} }
+        : { status: 200, body: { managedUpdate: 'idle', runningVersion: OLD, release: { version: OLD }, build: { sha: commit } } };
+      await service().deploy({ handle: 'otherowner', version: NEW });
+      for (const minutes of [2, 32, 120]) {
+        await processUpdates(after(minutes), both);
+        expect.soft((await row()).metal_update_apply_generation, `apply fence at ${minutes} minutes`).toBeNull();
+        expect.soft(posts(other), `second guest at ${minutes} minutes`).toHaveLength(1);
+      }
+      expect(existsSync(join(root, 'services-stopped'))).toBe(false);
+      expect(existsSync(join(root, 'shell-stopped'))).toBe(false);
+      const stop = vi.fn(async () => ({ state: 'stopping' as const }));
+      const sleeper = createMetalSleeper({ db, readLifecycle: async () => ({ ok: IDLE.ok, status: { ...IDLE.status, busyReasons: [] } }),
+        substrate: { kind: 'metal', startsOnDemand: true, resolveUpstream: () => null, stop,
+          isSuspended: async () => true, ensureRunning: async () => ({ state: 'running' }) } });
+      await sleeper.sleepTick(after(120));
+      expect(stop).toHaveBeenCalledOnce();
+      expect((await row()).status).toBe('suspended');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      await other.close();
+    }
+  });
+
+  it.each(['stop', 'app-install', 'app-swap', 'host-bin', 'health', 'rollback-restore'])('restores the previous app and services after a %s fault', (failure) => {
+    const root = mkdtempSync(join(tmpdir(), 'metal-apply-fault-'));
+    try {
+      const apply = runApplyWithPhaseFault(root, failure, OLD, VERSION);
+      expect(apply.status, apply.stderr).toBe(1);
+      expect(apply.stdout).toContain(`phase fault: ${failure}`);
+      expect(existsSync(join(root, 'services-stopped'))).toBe(false);
+      expect(existsSync(join(root, 'shell-stopped'))).toBe(false);
+      expect(readFileSync(join(root, 'app/BUNDLE_VERSION'), 'utf8').trim()).toBe(OLD);
+      expect(existsSync(join(root, 'app/.update-error.json'))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('releases a persistently unreachable apply as failed at the settlement deadline', async () => {
+    await service().deploy({ handle: 'freeowner', version: VERSION });
+    await processUpdates();
+    expect(posts(guest)).toHaveLength(1);
+    guest.ingress.respond = () => ({ status: 503, body: {} });
+    for (const minutes of [2, 32]) {
+      await processUpdates(after(minutes));
+      expect((await row()).metal_update_apply_generation).toBe(GENERATION);
+    }
+    await processUpdates(after(120));
+    expect(await row()).toMatchObject({
+      metal_update_apply_generation: null,
+      metal_update_failure: 'settlement_timeout',
+      metal_update_retry_at: after(135),
+      metal_update_version: VERSION,
+    });
   });
 
   it('refuses a legacy rollback before it can hold the suspend fence and host slot indefinitely', async () => {
@@ -401,3 +499,167 @@ stage_release_metadata "$1/release.json" "$2" "$3" pinned
     }
   });
 });
+
+async function expectSingleAgentAdmission(platform: Hono, bearer: string, update: object) {
+  const directory = mkdtempSync(join(tmpdir(), 'metal-rollback-admission-'));
+  const request = join(directory, 'pinned-update.json');
+  const server = createServer(async (req, res) => {
+    try {
+      req.setEncoding('utf8');
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const result = await platform.request(req.url!, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: req.headers.authorization ?? '' }, body,
+      });
+      res.writeHead(result.status).end();
+    } catch (error) {
+      res.writeHead(500).end(error instanceof Error ? error.message : 'Fixture failed');
+    }
+  });
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Loopback fixture did not bind');
+    writeFileSync(join(directory, 'fixture.json'), JSON.stringify(update));
+    const runAgent = (attempts: number) => promisify(execFile)('bash', ['-euc', `
+PINNED_UPDATE_REQUEST="$1/pinned-update.json"
+fixture_port="$2"
+source distro/customer-vps/host-bin/matrix-update-manifest
+log() { printf '%s\n' "$*" >&2; }
+curl() {
+  test "\${@: -1}" = https://platform.example.test/vps/managed-update/rollback/consume || return 1
+  # Relay just the local fixture request to the production handler.
+  command curl --disable --silent --max-time 3 --output /dev/null --write-out '%{http_code}' \
+    --header "Authorization: Bearer $UPGRADE_TOKEN" --header 'Content-Type: application/json' --data-binary @- \
+    "http://127.0.0.1:$fixture_port/vps/managed-update/rollback/consume"
+}
+run_apply_update() { printf 'admitted\n'; return 1; }
+for ((index=0; index<$3; index++)); do
+  cp "$1/fixture.json" "$PINNED_UPDATE_REQUEST"
+  process_pinned_host_update
+  test ! -e "$PINNED_UPDATE_REQUEST"
+done
+`, 'fixture', directory, String(address.port), String(attempts)], {
+      env: { ...process.env, UPGRADE_TOKEN: bearer }, timeout: 5000,
+    });
+    const running = await runAgent(2);
+    expect(running.stdout, running.stderr).toBe('admitted\n');
+    expect(running.stderr).toContain('Pinned rollback authorization was refused');
+    expect(existsSync(request)).toBe(false);
+    const restarted = await runAgent(1);
+    expect(restarted.stdout).toBe('');
+    expect(restarted.stderr).toContain('Pinned rollback authorization was refused');
+    expect(existsSync(request)).toBe(false);
+  } finally {
+    server.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function runApplyWithPhaseFault(root: string, phase: string, previous: string, candidate: string) {
+  const agent = readFileSync('distro/customer-vps/host-bin/matrix-sync-agent', 'utf8');
+  const stop = agent.slice(agent.indexOf('stop_runtime_services()'), agent.indexOf('\n}', agent.indexOf('stop_runtime_services()')) + 2);
+  const apply = agent.slice(agent.indexOf('apply_update()'), agent.indexOf('# ── Recovery and rollback'));
+  return spawnSync('bash', ['-c', `
+set -euo pipefail
+${stop}
+${apply}
+source distro/customer-vps/host-bin/matrix-sync-agent-recovery
+APP_DIR="$1/app"
+STAGING_DIR="$1"
+BIN_DIR="$1/bin"
+VERSION_FILE="$APP_DIR/BUNDLE_VERSION"
+UPDATE_MARKER="$APP_DIR/.update-available.json"
+UPDATE_ERROR_MARKER="$APP_DIR/.update-error.json"
+UPDATE_PHASE_MARKER="$1/update-phase"
+UPDATE_TRANSACTION_DIR="$1/transaction"
+UPDATE_TRANSACTION_STATE="$UPDATE_TRANSACTION_DIR/state"
+RELEASE_FILE="$1/release.json"
+TERMINAL_RUNTIME_GENERATION_FILE=TERMINAL_RUNTIME_GENERATION
+HEALTH_URL=http://fixture.invalid
+export ROOT="$1" FAILURE="$2" PREVIOUS="$3" CANDIDATE="$4"
+mkdir -p "$APP_DIR" "$APP_DIR.rollback" "$STAGING_DIR/fixture/app" "$STAGING_DIR/fixture/bin" "$UPDATE_TRANSACTION_DIR"
+printf '%s\n' "$PREVIOUS" > "$VERSION_FILE"
+printf 'v2026.01.01-1\n' > "$APP_DIR.rollback/BUNDLE_VERSION"
+printf '{"version":"%s"}\n' "$PREVIOUS" > "$RELEASE_FILE"
+cp "$RELEASE_FILE" "$UPDATE_TRANSACTION_DIR/release-metadata"
+tar -czf "$ROOT/fixture.tar.gz" -C "$ROOT/fixture" app bin
+log() { echo "$*"; }
+json_field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$2" <<< "$1"; }
+current_version() { cat "$VERSION_FILE"; }
+load_trusted_apply_manifest() {
+  printf '{"version":"%s","sha256":"%s","size":100,"url":"https://fixture.invalid"}' "$CANDIDATE" "$(sha256sum "$ROOT/fixture.tar.gz" | cut -d' ' -f1)"
+}
+update_request_identity() { echo fixture; }
+pinned_update_can_apply() { :; }
+write_prepared_update_marker() { echo "$1" > "$UPDATE_MARKER"; }
+ensure_update_headroom() { :; }
+write_update_phase() {
+  if [ "$1" = "$FAILURE" ]; then echo "phase fault: $1"; return 1; fi
+  if [ "$1" = health ] && [ "$FAILURE" = rollback-restore ]; then return 1; fi
+  echo "$1" > "$UPDATE_PHASE_MARKER"
+}
+write_update_error() { echo "$1" > "$UPDATE_ERROR_MARKER"; }
+download_bundle() { cp "$ROOT/fixture.tar.gz" "$5"; }
+stage_release_metadata() { :; }
+prepare_legacy_r2_migration() { :; }
+prepare_update_transaction() {
+  printf 'matrix-gateway.service:active\nmatrix-shell.service:active\n' > "$UPDATE_TRANSACTION_DIR/systemd.activity"
+}
+seal_update_transaction() { echo mutating > "$UPDATE_TRANSACTION_STATE"; }
+cleanup_update_transaction() { rm -rf "$UPDATE_TRANSACTION_DIR"; }
+cleanup_staged_release_metadata() { :; }
+cleanup_staged_update_artifacts() { :; }
+install_terminal_runtime_bootstrap_helpers() { :; }
+install_terminal_runtime_payload() { :; }
+install_host_bin_payload() { :; }
+update_payload_name_was_added() { return 1; }
+resume_symphony_after_update() { :; }
+terminal_runtime_is_healthy() { :; }
+running_gateway_version() { [ ! -e "$ROOT/services-stopped" ] && current_version; }
+restore_update_transaction() {
+  if [ "$FAILURE" = rollback-restore ]; then echo "phase fault: rollback-restore"; return 1; fi
+  resume_update_transaction_services
+}
+restore_retired_symphony_after_rollback() { :; }
+clear_retired_symphony_rollback_after_rollback() { :; }
+cleanup_terminal_runtime_generations() { :; }
+curl() { [ ! -e "$ROOT/services-stopped" ]; }
+sudo() {
+  case "$1" in
+    /usr/bin/test) return 1 ;;
+    /usr/bin/timeout) return 0 ;;
+    chown) return 0 ;;
+    mv)
+      if [ "$FAILURE" = app-swap ] && [ "$2" = "$STAGING_DIR/bundle-$CANDIDATE/app" ]; then
+        echo 'phase fault: app-swap'; return 1
+      fi
+      command "$@"
+      ;;
+    systemctl)
+      case "$2" in
+        cat) return 1 ;;
+        is-active)
+          case "$*" in
+            *matrix-gateway*) [ ! -e "$ROOT/services-stopped" ] ;;
+            *matrix-shell*) [ ! -e "$ROOT/shell-stopped" ] ;;
+            *) return 1 ;;
+          esac ;;
+        stop)
+          touch "$ROOT/services-stopped" "$ROOT/shell-stopped"
+          if [ "$FAILURE" = stop ]; then echo 'phase fault: stop'; return 1; fi
+          ;;
+        show) echo inactive ;;
+        start)
+          if [[ "$*" == *matrix-gateway* ]]; then rm -f "$ROOT/services-stopped"; fi
+          if [[ "$*" == *matrix-shell* ]]; then rm -f "$ROOT/shell-stopped"; fi
+          ;;
+        *) return 1 ;;
+      esac ;;
+    *) command "$@" ;;
+  esac
+}
+run_apply_update pinned "$CANDIDATE" unused false
+`, 'fixture', root, phase, previous, candidate], { encoding: 'utf8', timeout: 5000 });
+}

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { MATRIX_TELEMETRY_EVENTS } from '@matrix-os/observability';
-import { VerifyHostRollbackSchema, VERIFY_HOST_ROLLBACK_PATH } from '@matrix-os/contracts/pinned-host-update';
+import { CONSUME_HOST_ROLLBACK_PATH, VerifyHostRollbackSchema, VERIFY_HOST_ROLLBACK_PATH } from '@matrix-os/contracts/pinned-host-update';
 import {
   CustomerVpsError,
   PreviewSnapshotUnavailableError,
@@ -462,21 +462,23 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
     }
   });
 
-  app.post(VERIFY_HOST_ROLLBACK_PATH.slice('/vps'.length), bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
-    try {
-      const request = VerifyHostRollbackSchema.safeParse(await readJson(c));
-      if (!request.success) return c.json({ error: 'Invalid request' }, 400);
-      if (!deps.platformSecret || !deps.db) return c.json({ error: 'Verification unavailable' }, 503);
-      const runtimeToken = buildPlatformVerificationToken(request.data.handle, deps.platformSecret);
-      if (!bearerTokenMatches(c.req.header('authorization'), runtimeToken)
-        || !await verifyMetalRollback(deps.db, deps.platformSecret, request.data)) {
-        return c.json({ error: 'Forbidden' }, 403);
+  for (const path of [VERIFY_HOST_ROLLBACK_PATH, CONSUME_HOST_ROLLBACK_PATH]) {
+    app.post(path.slice('/vps'.length), bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
+      try {
+        const request = VerifyHostRollbackSchema.safeParse(await readJson(c));
+        if (!request.success) return c.json({ error: 'Invalid request' }, 400);
+        if (!deps.platformSecret || !deps.db) return c.json({ error: 'Verification unavailable' }, 503);
+        const runtimeToken = buildPlatformVerificationToken(request.data.handle, deps.platformSecret);
+        if (!bearerTokenMatches(c.req.header('authorization'), runtimeToken)
+          || !await verifyMetalRollback(deps.db, deps.platformSecret, request.data, path === CONSUME_HOST_ROLLBACK_PATH)) {
+          return c.json({ error: 'Forbidden' }, 403);
+        }
+        return c.body(null, 204);
+      } catch (error: unknown) {
+        return jsonError(c, error, 'Authorize managed rollback');
       }
-      return c.body(null, 204);
-    } catch (error: unknown) {
-      return jsonError(c, error, 'Verify managed rollback');
-    }
-  });
+    });
+  }
 
   app.post('/managed-features/activate', bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
     const authError = requirePlatformAuth(c);

@@ -12,15 +12,18 @@ export const PinnedHostUpdateSchema = z.strictObject({
 
 export const PINNED_HOST_UPDATE_WINDOW_MS = 60_000;
 export const VERIFY_HOST_ROLLBACK_PATH = "/vps/managed-update/rollback/verify";
+export const CONSUME_HOST_ROLLBACK_PATH = "/vps/managed-update/rollback/consume";
 const RollbackProofSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
 export const PinnedHostUpdateDispatchSchema = PinnedHostUpdateSchema.extend({
   rollbackProof: RollbackProofSchema.optional(),
+  rollbackAttemptId: z.uuid().optional(),
 });
 
 export const VerifyHostRollbackSchema = PinnedHostUpdateSchema.extend({
   allowRollback: z.literal(true),
   rollbackProof: RollbackProofSchema,
+  rollbackAttemptId: z.uuid(),
   machineId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
   handle: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
 });

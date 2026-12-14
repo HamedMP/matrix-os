@@ -119,6 +119,9 @@ export interface UserMachinesTable {
   metal_update_apply_generation: Generated<number | null>;
   metal_update_apply_request_id: Generated<string | null>;
   metal_update_apply_check_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  metal_update_apply_deadline_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  metal_update_rollback_attempt_id: Generated<string | null>;
+  metal_update_failure: Generated<'apply_failed' | 'settlement_timeout' | null>;
   metal_update_intent: Generated<string | null>;
   metal_update_allow_rollback: Generated<boolean>;
   metal_update_sha256: Generated<string | null>;

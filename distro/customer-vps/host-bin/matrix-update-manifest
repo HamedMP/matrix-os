@@ -76,16 +76,16 @@ print(json.dumps(payload, separators=(",", ":")))
   fi
 }
 
-verify_pinned_host_rollback() {
-  local version="$1" digest="$2" expires="$3" proof="$4" status
+consume_pinned_host_rollback() {
+  local version="$1" digest="$2" expires="$3" proof="$4" attempt="$5" status
   local machine_id="${MATRIX_MACHINE_ID:-}" handle="${MATRIX_HANDLE:-}"
   [[ "$machine_id" =~ ^[a-zA-Z0-9_-]{1,128}$ && "$handle" =~ ^[a-z0-9][a-z0-9-]{0,62}$ \
     && -n "${UPGRADE_TOKEN:-}" && -n "${PLATFORM_INTERNAL_URL:-}" ]] || return 1
-  status="$(printf '{"version":"%s","expectedSha256":"%s","allowRollback":true,"expiresAt":%s,"rollbackProof":"%s","machineId":"%s","handle":"%s"}' \
-    "$version" "$digest" "$expires" "$proof" "$machine_id" "$handle" |
+  status="$(printf '{"version":"%s","expectedSha256":"%s","allowRollback":true,"expiresAt":%s,"rollbackProof":"%s","rollbackAttemptId":"%s","machineId":"%s","handle":"%s"}' \
+    "$version" "$digest" "$expires" "$proof" "$attempt" "$machine_id" "$handle" |
     curl --disable --silent --show-error --proto '=https' --max-time 5 --output /dev/null --write-out '%{http_code}' \
       --header "Authorization: Bearer $UPGRADE_TOKEN" --header 'Content-Type: application/json' --data-binary @- \
-      "${PLATFORM_INTERNAL_URL%/}/vps/managed-update/rollback/verify")" || return 1
+      "${PLATFORM_INTERNAL_URL%/}/vps/managed-update/rollback/consume")" || return 1
   [ "$status" = 204 ]
 }
 
@@ -93,7 +93,7 @@ verify_pinned_host_rollback() {
 # cannot interpret a pinned request as an unguarded manual update.
 process_pinned_host_update() {
   if [ ! -e "$PINNED_UPDATE_REQUEST" ] && [ ! -L "$PINNED_UPDATE_REQUEST" ]; then return 0; fi
-  local target version sha256 allow_rollback expires proof applied=false
+  local target version sha256 allow_rollback expires proof attempt applied=false
   if target="$(python3 - "$PINNED_UPDATE_REQUEST" <<'PY'
 import json
 import os
@@ -114,17 +114,23 @@ if len(raw) > 1024:
 payload = json.loads(raw)
 version, digest, rollback, expires = (payload[k] for k in ("version", "expectedSha256", "allowRollback", "expiresAt"))
 proof = payload.get("rollbackProof")
+attempt = payload.get("rollbackAttemptId")
+valid_authority = (
+    type(proof) is str and re.fullmatch(r"[a-f0-9]{64}", proof)
+    and type(attempt) is str and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", attempt)
+) if rollback else proof is None and attempt is None
 if not (type(version) is str and re.fullmatch(r"(?:v[0-9]|main-[A-Za-z0-9])[A-Za-z0-9._-]{0,126}", version)
         and type(digest) is str and re.fullmatch(r"[a-f0-9]{64}", digest) and digest != "0"*64
         and type(rollback) is bool and type(expires) is int and 0 < expires - int(time.time()*1000) <= 60000
-        and (type(proof) is str and re.fullmatch(r"[a-f0-9]{64}", proof) if rollback else proof is None)):
+        and valid_authority):
     sys.exit(1)
-print(version, digest, str(rollback).lower(), expires, proof or "")
+print(version, digest, str(rollback).lower(), expires, proof or "", attempt or "")
 PY
   )"; then
-    read -r version sha256 allow_rollback expires proof <<< "$target"
-    # Staging is writable by the runtime user. Recheck proof before applying.
-    if [ "$allow_rollback" = true ] && ! verify_pinned_host_rollback "$version" "$sha256" "$expires" "$proof"; then
+    read -r version sha256 allow_rollback expires proof attempt <<< "$target"
+    # Staging is writable by the runtime user. Consume authority on the platform
+    # before doing any apply work so removing this file cannot reset it.
+    if [ "$allow_rollback" = true ] && ! consume_pinned_host_rollback "$version" "$sha256" "$expires" "$proof" "$attempt"; then
       log "Pinned rollback authorization was refused"
     elif run_apply_update pinned "$version" "$sha256" "$allow_rollback"; then
       applied=true

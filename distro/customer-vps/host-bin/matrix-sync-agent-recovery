@@ -206,8 +206,61 @@ nginx_https_is_healthy() {
   [ ! -f "$UPDATE_TRANSACTION_DIR/nginx-https" ] || nginx_serves_https
 }
 
+active_update_services() {
+  local service
+  for service in matrix-terminal-runtime matrix-scope-runtime matrix-gateway matrix-shell matrix-symphony matrix-browser-runtime; do
+    if sudo systemctl is-active --quiet "$service"; then
+      printf '%s\n' "$service"
+    fi
+  done
+}
+
+resume_stopped_runtime_services() {
+  [ "$#" -gt 0 ] || return 0
+  # A partial restore may leave the app or its protected environment unusable.
+  # Keep the transaction evidence for recovery in that case.
+  release_metadata_matches_app "$APP_DIR" "$RELEASE_FILE" || return 1
+  if sudo /usr/bin/test -f /var/lib/matrix-funded-host-config/applied.json; then
+    funded_host_bootstrap recovery-preflight >/dev/null || return 1
+  fi
+  local service failed=false
+  for service in "$@"; do
+    if ! sudo systemctl start --no-block "$service"; then
+      log "ERROR: could not resume $service after a failed update"
+      failed=true
+    fi
+  done
+  [ "$failed" = false ]
+}
+
+recover_failed_apply() {
+  local status="$1" recovery="$2" rollback_app="$3" version="$4" extract_dir="$5" bundle_file="$6"
+  shift 6
+  [ "$status" -ne 0 ] && [ "$recovery" != none ] || return 0
+  trap '' HUP INT TERM
+  case "$recovery" in
+    resume) resume_unmutated_update_transaction || log "ERROR: unchanged runtime recovery did not complete" ;;
+    rollback)
+      if ! do_rollback false "$rollback_app"; then
+        write_update_error "post_install_rollback_failed" "The previous release could not be fully restored." "$version" || true
+      fi
+      ;;
+  esac
+  resume_stopped_runtime_services "$@" || log "ERROR: runtime restoration deferred; retaining recovery evidence"
+  cleanup_staged_release_metadata
+  cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+}
+
+recover_failed_rollback() {
+  [ "$1" -ne 0 ] || return 0
+  shift
+  trap '' HUP INT TERM
+  resume_stopped_runtime_services "$@" || log "ERROR: rollback service restoration deferred; retaining recovery evidence"
+}
+
 do_rollback() {
-  local restore_release_metadata="${1:-true}" has_app_rollback=false funded_target="" failed_dir
+(
+  local restore_release_metadata="${1:-true}" rollback_app="${2:-auto}" has_app_rollback=false funded_target="" failed_dir
   if sudo /usr/bin/test -f /var/lib/matrix-funded-host-config/applied.json; then
     # Check the original argument, before legacy metadata fallback can change it.
     # The protected proof admits only an actual uncommitted candidate restoring
@@ -221,6 +274,11 @@ do_rollback() {
   fi
   if [ "$funded_target" = current ]; then
     : # Pre-swap failure or an interrupted recovery already restored the app.
+  elif [ "$restore_release_metadata" = false ] && [ -f "$UPDATE_TRANSACTION_STATE" ] &&
+    release_metadata_matches_app "$APP_DIR" "$UPDATE_TRANSACTION_DIR/release-metadata" &&
+    cmp -s -- "$RELEASE_FILE" "$UPDATE_TRANSACTION_DIR/release-metadata" &&
+    { [ "$rollback_app" = current ] || ! release_metadata_matches_app "$APP_DIR.rollback" "$RELEASE_FILE"; }; then
+    : # The current app still matches the pre-update snapshot.
   elif [ -d "$APP_DIR.rollback" ] && [ ! -L "$APP_DIR.rollback" ]; then
     has_app_rollback=true
   elif [ ! -f "$UPDATE_TRANSACTION_STATE" ] || [ -L "$UPDATE_TRANSACTION_STATE" ]; then
@@ -243,6 +301,10 @@ do_rollback() {
     fi
   fi
   log "Rolling back..."
+  local -a previously_active=()
+  mapfile -t previously_active < <(active_update_services)
+  trap 'recover_failed_rollback "$?" "${previously_active[@]}"' EXIT
+  trap 'exit 1' HUP INT TERM
   if ! stop_runtime_services; then
     log "ERROR: rollback could not stop the runtime services safely"
     return 1
@@ -325,6 +387,7 @@ do_rollback() {
     log "ERROR: rollback health check failed — services may be down"
     return 1
   fi
+)
 }
 
 # These finalizers are reached only by unchanged pre-stop artifact checks or a

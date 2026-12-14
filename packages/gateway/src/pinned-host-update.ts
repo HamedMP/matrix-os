@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { z } from "zod/v4";
 import {
   PINNED_HOST_UPDATE_WINDOW_MS, VERIFY_HOST_ROLLBACK_PATH, VerifyHostRollbackSchema,
-  type PinnedHostUpdateDispatchSchema, type PinnedHostUpdateSchema,
+  type PinnedHostUpdateDispatchSchema,
 } from "@matrix-os/contracts/pinned-host-update";
 
 const STAGING_DIR = "/opt/matrix/staging";
@@ -16,10 +16,10 @@ function hasCode(error: unknown, code: string): boolean {
 }
 
 export async function verifyPinnedHostRollback(
-  pin: z.infer<typeof PinnedHostUpdateSchema>, rollbackProof: string | undefined,
+  pin: z.infer<typeof PinnedHostUpdateDispatchSchema>,
 ): Promise<boolean> {
   const request = VerifyHostRollbackSchema.safeParse({
-    ...pin, rollbackProof, machineId: process.env.MATRIX_MACHINE_ID, handle: process.env.MATRIX_HANDLE,
+    ...pin, machineId: process.env.MATRIX_MACHINE_ID, handle: process.env.MATRIX_HANDLE,
   });
   const remaining = pin.expiresAt - Date.now();
   const platform = URL.parse(process.env.PLATFORM_INTERNAL_URL ?? "");

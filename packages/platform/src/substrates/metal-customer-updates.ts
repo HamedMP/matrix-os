@@ -21,6 +21,7 @@ import { runtimeHostChannel, type RuntimeHostSend } from './runtime-host-channel
 const ELIGIBLE_STATUSES = ['running', 'suspending', 'suspended', 'resuming'] as const;
 const RETRY_DELAY_MS = 15 * 60_000;
 const APPLY_CHECK_MS = 2 * 60_000;
+const APPLY_SETTLEMENT_LIMIT_MS = 120 * 60_000;
 const UPDATE_BATCH_SIZE = 3;
 const UpdateInfoSchema = z.object({
   managedUpdate: ManagedHostUpdateStateSchema,
@@ -84,6 +85,7 @@ export async function queueMetalCustomerUpdates(
         metal_update_generation: eb.ref('generation'),
         metal_update_request_id: eb.case().when(sameRequest).then(eb.ref('metal_update_request_id')).else(requestId).end(),
         metal_update_retry_at: eb.case().when(sameRequest).then(eb.ref('metal_update_retry_at')).else(now).end(),
+        metal_update_failure: eb.case().when(sameRequest).then(eb.ref('metal_update_failure')).else(null).end(),
       };
     })
     .where('machine_id', 'in', scope)
@@ -119,20 +121,20 @@ type UpdateWorker = {
   now?: Date;
 };
 
-function signRollback(secret: string, vm: ApplyIdentity, pin: z.infer<typeof PinnedHostUpdateSchema>): string {
+function signRollback(secret: string, vm: ApplyIdentity, pin: z.infer<typeof PinnedHostUpdateSchema>, attemptId: string): string {
   const { version, expectedSha256, allowRollback, expiresAt } = pin;
   return createHmac('sha256', secret).update(JSON.stringify([
-    'matrix-metal-rollback-v1', vm.machine_id, vm.generation, vm.metal_vm_id, vm.metal_update_request_id,
-    version, expectedSha256, allowRollback, expiresAt,
+    'matrix-metal-rollback-v2', vm.machine_id, vm.generation, vm.metal_vm_id, vm.metal_update_request_id,
+    attemptId, version, expectedSha256, allowRollback, expiresAt,
   ])).digest('hex');
 }
 
 export async function verifyMetalRollback(
-  db: PlatformDB, platformSecret: string, request: z.infer<typeof VerifyHostRollbackSchema>,
+  db: PlatformDB, platformSecret: string, request: z.infer<typeof VerifyHostRollbackSchema>, consume: boolean,
 ): Promise<boolean> {
   const remaining = request.expiresAt - Date.now();
   if (remaining <= 0 || remaining > PINNED_HOST_UPDATE_WINDOW_MS) return false;
-  const claim = await db.executor.selectFrom('user_machines')
+  const liveClaim = (store: PlatformDB) => store.executor.selectFrom('user_machines')
     .select(['machine_id', 'generation', 'metal_vm_id', 'metal_update_request_id'])
     .where('machine_id', '=', request.machineId).where('handle', '=', request.handle)
     .where('substrate', '=', 'metal').where('provisioning_class', '=', 'customer')
@@ -140,17 +142,27 @@ export async function verifyMetalRollback(
     .whereRef('metal_update_generation', '=', 'generation')
     .whereRef('metal_update_apply_generation', '=', 'generation')
     .whereRef('metal_update_apply_request_id', '=', 'metal_update_request_id')
+    .where('metal_update_rollback_attempt_id', '=', request.rollbackAttemptId)
     .where('metal_update_allow_rollback', '=', true)
     .where('metal_update_version', '=', request.version)
-    .where('metal_update_sha256', '=', request.expectedSha256)
-    .executeTakeFirst();
-  return Boolean(claim && timingSafeTokenEquals(request.rollbackProof, signRollback(platformSecret, claim, request)));
+    .where('metal_update_sha256', '=', request.expectedSha256);
+  const matches = (claim: ApplyIdentity | undefined) => claim !== undefined && request.expiresAt > Date.now()
+    && timingSafeTokenEquals(request.rollbackProof, signRollback(platformSecret, claim, request, request.rollbackAttemptId));
+  if (!consume) return matches(await liveClaim(db).executeTakeFirst());
+  return db.transaction(async (trx) => {
+    const claim = await liveClaim(trx).forUpdate().executeTakeFirst();
+    if (!matches(claim)) return false;
+    const consumed = await trx.executor.updateTable('user_machines').where('machine_id', '=', request.machineId)
+      .where('metal_update_rollback_attempt_id', '=', request.rollbackAttemptId)
+      .set({ metal_update_rollback_attempt_id: null }).returning('machine_id').executeTakeFirst();
+    return consumed !== undefined;
+  });
 }
 
 const clearedRequest = {
   metal_update_intent: null, metal_update_allow_rollback: false,
   metal_update_version: null, metal_update_sha256: null, metal_update_request_id: null,
-  metal_update_generation: null, metal_update_retry_at: null,
+  metal_update_generation: null, metal_update_retry_at: null, metal_update_failure: null,
 };
 
 function machineUpdate(db: PlatformDB, row: Machine) {
@@ -183,6 +195,7 @@ function isInstalled(info: UpdateInfo, version: string, sha256: string, commit: 
 
 const clearedApply = {
   metal_update_apply_generation: null, metal_update_apply_request_id: null, metal_update_apply_check_at: null,
+  metal_update_apply_deadline_at: null, metal_update_rollback_attempt_id: null,
 };
 
 async function hostHasUpdateHeadroom(input: UpdateWorker, hostId: string, size: number): Promise<boolean> {
@@ -192,7 +205,7 @@ async function hostHasUpdateHeadroom(input: UpdateWorker, hostId: string, size: 
     && capacity.thinPool.metadataPercent < (input.poolMaxMetadataPercent ?? METAL_POOL_MAX_METADATA_PERCENT));
 }
 
-async function reserveApply(input: UpdateWorker, row: Machine, hostId: string, now: Date): Promise<boolean> {
+async function reserveApply(input: UpdateWorker, row: Machine, hostId: string, now: Date, rollbackAttemptId: string | null): Promise<boolean> {
   // Serialize host admission across worker processes. Each host admits one outstanding apply.
   return input.db.transaction(async (trx) => {
     const host = await trx.executor.selectFrom('metal_hosts').select('id').where('id', '=', hostId).forUpdate()
@@ -208,6 +221,8 @@ async function reserveApply(input: UpdateWorker, row: Machine, hostId: string, n
       .set({
         metal_update_apply_generation: row.generation, metal_update_apply_request_id: row.metal_update_request_id,
         metal_update_apply_check_at: new Date(now.getTime() + APPLY_CHECK_MS),
+        metal_update_apply_deadline_at: new Date(now.getTime() + APPLY_SETTLEMENT_LIMIT_MS),
+        metal_update_rollback_attempt_id: rollbackAttemptId,
       })
       .returning('machine_id').executeTakeFirst();
     return claimed !== undefined;
@@ -216,18 +231,29 @@ async function reserveApply(input: UpdateWorker, row: Machine, hostId: string, n
 
 async function reconcileApply(input: UpdateWorker, row: Machine, now: Date): Promise<void> {
   // A bounded poll lease lets another worker recover a failed probe. The host
-  // reservation belongs to this generation until a terminal guest response.
+  // reservation belongs to this generation until the guest settles or the
+  // gateway remains unreachable at the persisted deadline.
   const nextCheck = new Date(now.getTime() + APPLY_CHECK_MS);
   const active = machineUpdate(input.db, row).whereRef('metal_update_apply_generation', '=', 'generation');
   const claimed = await active.where('metal_update_apply_check_at', '<=', now)
-    .set({ metal_update_apply_check_at: nextCheck }).returningAll().executeTakeFirst();
+    .set((eb) => ({
+      metal_update_apply_check_at: nextCheck,
+      metal_update_apply_deadline_at: eb.fn.coalesce('metal_update_apply_deadline_at', eb.val(new Date(now.getTime() + APPLY_SETTLEMENT_LIMIT_MS))),
+    })).returningAll().executeTakeFirst();
   if (!claimed) return;
-  const send = runtimeHostChannel(input, mapUserMachine(claimed));
-  const info = send ? await readGuest(send) : null;
-  if (info?.managedUpdate !== 'idle') return;
+  let info: UpdateInfo | null = null;
+  try {
+    const send = runtimeHostChannel(input, mapUserMachine(claimed));
+    if (send) info = await readGuest(send);
+  } catch (error: unknown) {
+    logCustomerVpsError(`metal update settlement probe failed machineId=${row.machine_id}`, error);
+  }
+  const timedOut = !info && claimed.metal_update_apply_deadline_at !== null && claimed.metal_update_apply_deadline_at <= now;
+  if (info?.managedUpdate !== 'idle' && !timedOut) return;
 
-  const release = claimed.metal_update_version ? await getHostBundleRelease(input.db, claimed.metal_update_version) : null;
-  const complete = release && claimed.metal_update_sha256 && isInstalled(info, release.version, claimed.metal_update_sha256, release.gitCommit);
+  const release = info && claimed.metal_update_version ? await getHostBundleRelease(input.db, claimed.metal_update_version) : null;
+  const complete = info && release && claimed.metal_update_sha256
+    && isInstalled(info, release.version, claimed.metal_update_sha256, release.gitCommit);
   // A newer deploy may have replaced the request while the old apply ran.
   // Clear a completed target only if it is still the desired request.
   await input.db.transaction(async (trx) => {
@@ -237,7 +263,10 @@ async function reconcileApply(input: UpdateWorker, row: Machine, now: Date): Pro
     if (!released || !claimed.metal_update_request_id) return;
     if (complete) await pendingRequest(trx, claimed).set(clearedRequest).execute();
     else if (claimed.metal_update_request_id === claimed.metal_update_apply_request_id) {
-      await pendingRequest(trx, claimed).set({ metal_update_retry_at: new Date(now.getTime() + RETRY_DELAY_MS) }).execute();
+      await pendingRequest(trx, claimed).set({
+        metal_update_retry_at: new Date(now.getTime() + RETRY_DELAY_MS),
+        metal_update_failure: timedOut ? 'settlement_timeout' : 'apply_failed',
+      }).execute();
     }
   });
 }
@@ -267,7 +296,8 @@ async function dispatchUpdate(input: UpdateWorker, row: Machine, now: Date): Pro
   const pinned = await pending.set({ metal_update_version: version, metal_update_sha256: sha256 })
     .returning('machine_id').executeTakeFirst();
   const hostId = claimed.metal_host_id;
-  if (!pinned || !hostId || !await reserveApply(input, claimed, hostId, now)) return;
+  const rollbackAttemptId = claimed.metal_update_allow_rollback ? randomUUID() : null;
+  if (!pinned || !hostId || !await reserveApply(input, claimed, hostId, now, rollbackAttemptId)) return;
   let admitted = false;
   try {
     admitted = await hostHasUpdateHeadroom(input, hostId, size);
@@ -280,10 +310,12 @@ async function dispatchUpdate(input: UpdateWorker, row: Machine, now: Date): Pro
   if (!admitted) return;
   const pin = { version, expectedSha256: sha256, allowRollback: claimed.metal_update_allow_rollback,
     expiresAt: now.getTime() + PINNED_HOST_UPDATE_WINDOW_MS };
-  const rollbackProof = pin.allowRollback ? signRollback(input.platformSecret, claimed, pin) : undefined;
+  const rollback = rollbackAttemptId
+    ? { rollbackAttemptId, rollbackProof: signRollback(input.platformSecret, claimed, pin, rollbackAttemptId) }
+    : undefined;
   const result = await send({
     method: 'POST', path: '/api/system/update/pinned', timeoutMs: 10_000,
-    body: JSON.stringify({ ...pin, rollbackProof }),
+    body: JSON.stringify({ ...pin, ...rollback }),
   });
   if (result.asleep) return;
   await result.response.body?.cancel();

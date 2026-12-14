@@ -76,7 +76,8 @@ it.each([
 ])('rechecks staged rollback authority before applying ($verification, applied=$applied)', async ({ proof, verification, applied }) => {
   const root = mkdtempSync(join(tmpdir(), 'metal-rollback-agent-'));
   const pin = { version: 'v2026.12.07-3935', expectedSha256: 'a'.repeat(64),
-    allowRollback: true, expiresAt: Date.now() + 55_000, rollbackProof: proof };
+    allowRollback: true, expiresAt: Date.now() + 55_000, rollbackProof: proof,
+    rollbackAttemptId: '4d19aa8f-43dd-45ff-bbd8-bdbf5bf27beb' };
   const machineId = 'c0d0e01c-d34a-4464-b31a-e680ac093929';
   const handle = 'freeowner';
   try {
@@ -87,7 +88,7 @@ PINNED_UPDATE_REQUEST="$1/pinned-update.json"
 source distro/customer-vps/host-bin/matrix-update-manifest
 log() { :; }
 curl() {
-  test "\${@: -1}" = https://platform.example.test/vps/managed-update/rollback/verify || return 1
+  test "\${@: -1}" = https://platform.example.test/vps/managed-update/rollback/consume || return 1
   cat > "$PINNED_UPDATE_REQUEST.verification"
   printf '%s' "$VERIFICATION"
 }

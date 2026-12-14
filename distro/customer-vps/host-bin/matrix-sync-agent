@@ -1296,6 +1296,7 @@ prepare_triggered_update() {
 
 # ── Apply update ─────────────────────────────────────────────────────
 apply_update() {
+(
   local trigger_source="${1:-other}" pinned_version="${2:-}" pinned_sha="${3:-}" allow_rollback="${4:-false}"
   if [ -z "$pinned_version" ] && [ ! -f "$UPDATE_MARKER" ]; then
     log "No update available — nothing to apply"; return 1
@@ -1442,50 +1443,50 @@ apply_update() {
     return 1
   fi
   log "Stopping services..."
+  # The subshell keeps the recovery traps local to this apply.
+  local recovery=resume rollback_app=current
+  local -a previously_active=()
+  mapfile -t previously_active < <(active_update_services)
+  trap 'recover_failed_apply "$?" "$recovery" "$rollback_app" "$version" "$extract_dir" "$bundle_file" "${previously_active[@]}"' EXIT
+  trap 'exit 1' HUP INT TERM
   if ! stop_runtime_services; then
     log "ERROR: runtime services did not stop; aborting before app replacement"
     write_update_error "pre_install_service_stop_failed" "The running services could not be stopped safely, so the update was not installed." "$version"
-    cleanup_staged_release_metadata
-    resume_unmutated_update_transaction || log "ERROR: pre-stop runtime restoration deferred; retaining recovery evidence"
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
     return 1
   fi
+  recovery=rollback
   if ! install_terminal_runtime_bootstrap_helpers "$extract_dir/bin"; then
     log "ERROR: Terminal runtime helper bootstrap failed — rolling back"
-    if do_rollback false; then
+    if do_rollback false current; then
       write_update_error "terminal_runtime_helper_install_failed" "The terminal runtime verification helpers could not be installed and the previous runtime was restored." "$version"
     else
       write_update_error "post_install_rollback_failed" "The terminal runtime helpers failed and rollback did not complete." "$version"
     fi
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    recovery=resume-only
     return 1
   fi
   write_update_phase terminal-runtime || return 1
   if ! install_terminal_runtime_payload "$extract_dir"; then
     log "ERROR: Terminal runtime installation failed — rolling back"
-    if do_rollback false; then
+    if do_rollback false current; then
       write_update_error "terminal_runtime_install_failed" "The terminal runtime assets could not be installed and the previous runtime was restored." "$version"
     else
       write_update_error "post_install_rollback_failed" "The terminal runtime installation failed and rollback did not complete." "$version"
     fi
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    recovery=resume-only
     return 1
   fi
 
-  if ! write_update_phase app-install; then
-    cleanup_staged_release_metadata
-    return 1
-  fi
-  sudo rm -rf "$APP_DIR.rollback"
+  write_update_phase app-install || return 1
+  sudo rm -rf "$APP_DIR.rollback" || return 1
+  rollback_app=auto
   if [ -d "$APP_DIR" ]; then
-    sudo mv "$APP_DIR" "$APP_DIR.rollback"
+    sudo mv "$APP_DIR" "$APP_DIR.rollback" || return 1
     log "Backed up current app to $APP_DIR.rollback"
   fi
-  sudo mv "$extract_dir/app" "$APP_DIR"
-  sudo chown -R matrix:matrix "$APP_DIR"
-  echo "$version" | sudo tee "$VERSION_FILE" >/dev/null
+  sudo mv "$extract_dir/app" "$APP_DIR" || return 1
+  sudo chown -R matrix:matrix "$APP_DIR" || return 1
+  echo "$version" | sudo tee "$VERSION_FILE" >/dev/null || return 1
   log "Installed app $version"
   if [ -d "$extract_dir/bin" ]; then
     if ! write_update_phase host-bin \
@@ -1497,16 +1498,16 @@ apply_update() {
       else
         write_update_error "post_install_rollback_failed" "The host update helpers could not be installed and rollback did not complete." "$version"
       fi
-      cleanup_staged_release_metadata
-      cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+      recovery=resume-only
       return 1
     fi
     log "Updated bin scripts"
   fi
   if [ -d "$extract_dir/systemd" ]; then
-    sudo install -d -o root -g root -m 0755 /etc/systemd/system
-    sudo find "$extract_dir/systemd" -maxdepth 1 -name 'matrix-*.service' -exec install -o root -g root -m 0644 {} /etc/systemd/system/ \;
-    sudo systemctl daemon-reload
+    sudo install -d -o root -g root -m 0755 /etc/systemd/system || return 1
+    sudo find "$extract_dir/systemd" -maxdepth 1 -name 'matrix-*.service' \
+      -exec install -o root -g root -m 0644 -t /etc/systemd/system {} + || return 1
+    sudo systemctl daemon-reload || return 1
     log "Installed systemd units"
     if [ -f "$extract_dir/systemd/matrix-sync-agent.service" ]; then
       if sudo systemctl enable matrix-sync-agent.service; then
@@ -1520,11 +1521,11 @@ apply_update() {
       # Existing roots and owner data retain their modes and contents.
       for workload_root in /home/matrix/home/bots /home/matrix/home/agent-workspaces /home/matrix/home/projects /home/matrix/home/worktrees; do
         if [ ! -d "$workload_root" ]; then
-          sudo install -d -o matrix -g matrix -m 0750 "$workload_root"
+          sudo install -d -o matrix -g matrix -m 0750 "$workload_root" || return 1
         fi
       done
-      sudo systemctl enable matrix-scope-runtime.service
-      sudo systemctl start matrix-scope-runtime.service
+      sudo systemctl enable matrix-scope-runtime.service || return 1
+      sudo systemctl start matrix-scope-runtime.service || return 1
       log "Collaboration scope runtime service enabled"
     fi
     if [ -f "$extract_dir/systemd/matrix-code-server.service" ]; then
@@ -1573,8 +1574,7 @@ apply_update() {
     else
       write_update_error "post_install_rollback_failed" "The updated terminal runtime failed to start and rollback did not complete." "$version"
     fi
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    recovery=resume-only
     return 1
   fi
   if ! sudo systemctl start matrix-gateway matrix-shell; then
@@ -1584,8 +1584,7 @@ apply_update() {
     else
       write_update_error "post_install_rollback_failed" "The updated services failed to start and rollback did not complete." "$version"
     fi
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    recovery=resume-only
     return 1
   fi
   sudo systemctl start --no-block matrix-vps-registration.service || true
@@ -1608,6 +1607,7 @@ apply_update() {
   done
   if [ "$healthy" = true ]; then
     if commit_release_metadata; then
+      recovery=none
       log "Updated release metadata"
       # Browser lives outside app rollback. Schedule only after core health commits.
       if [ -f /etc/systemd/system/matrix-browser-runtime.service ]; then
@@ -1652,8 +1652,7 @@ apply_update() {
       else
         write_update_error "post_install_rollback_failed" "The release metadata could not be committed and rollback did not complete." "$version"
       fi
-      cleanup_staged_release_metadata
-      cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+      recovery=resume-only
       return 1
     fi
   else
@@ -1680,8 +1679,7 @@ apply_update() {
     else
       write_update_error "post_install_rollback_failed" "The updated gateway failed its health check and rollback did not complete." "$version"
     fi
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    recovery=resume-only
     return 1
   fi
   rm -f -- "$UPDATE_PHASE_MARKER"
@@ -1693,6 +1691,7 @@ apply_update() {
   cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
   clean_staging || true
   if [ "$trigger_source" != pinned ]; then restart_sync_agent_after_update; fi
+)
 }
 
 run_apply_update() {

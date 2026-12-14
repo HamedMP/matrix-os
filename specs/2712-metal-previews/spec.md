@@ -4,8 +4,6 @@
 - Builds on: [2691 runtime substrates](../2691-runtime-substrates-free-tier/spec.md), [093 preview environments](../093-preview-environments/), [docs/dev/preview-environments.md](../../docs/dev/preview-environments.md)
 - Status: draft
 
-Customer metal release updates now follow [spec 2797](../2797-metal-host-bundle-updates/spec.md). This spec records the original preview rollout.
-
 ## Goal
 
 A `preview-vps` PR preview runs as a VM on a Matrix-operated metal host instead of
