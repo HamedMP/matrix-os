@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const projects = [
   ['packages/observability', 'tsconfig.json', true],
   ['packages/integrations-mcp', 'tsconfig.json', true],
-  ['packages/gateway', 'tsconfig.json', true],
+  ['packages/gateway', 'tsconfig.json', false],
   ['packages/platform', 'tsconfig.typecheck.json', true],
   ['packages/proxy', 'tsconfig.json', true],
   ['packages/hostd', 'tsconfig.json', true],

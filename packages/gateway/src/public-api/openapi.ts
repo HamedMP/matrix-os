@@ -9,7 +9,7 @@ export const OPENAPI_PATH = `${PUBLIC_API_PREFIX}/openapi.json`;
 export interface ExtraApiRoute { operation: AppOsOperationName; method: "get" | "post" | "put" | "patch" | "delete"; path: string }
 
 type JsonSchema = Record<string, unknown>;
-const schemaOf = (schema: z.ZodType, io: "input" | "output"): JsonSchema => {
+const schemaOf = (schema: z.core.$ZodType, io: "input" | "output"): JsonSchema => {
   const json = z.toJSONSchema(schema, { io, unrepresentable: "any", target: "draft-2020-12" }) as JsonSchema;
   delete json.$schema;
   return json;

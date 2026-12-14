@@ -24,6 +24,10 @@ import {
   ViewUninstallResultSchema,
 } from "#view-registry";
 
+// Registry consumers validate payloads and generate JSON Schema. The concrete
+// entries retain their inferred schema types for named SDK operations.
+type AppOsSchema = z.core.$ZodType & Pick<z.ZodType, "safeParse">;
+
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
  * may be added, anything else needs a new operation name. `input` and `send`
@@ -43,11 +47,11 @@ interface AppOsOperationBase {
    * input names one. `requiredAppOsScope` decides each request.
    */
   scope: AppOsScope | null;
-  input: z.ZodType;
+  input: AppOsSchema;
 }
 export type AppOsOperation =
-  | (AppOsOperationBase & { kind: "call"; output: z.ZodType })
-  | (AppOsOperationBase & { kind: "subscribe"; event: z.ZodType; send?: z.ZodType });
+  | (AppOsOperationBase & { kind: "call"; output: AppOsSchema })
+  | (AppOsOperationBase & { kind: "subscribe"; event: AppOsSchema; send?: AppOsSchema });
 
 const NonNegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -375,7 +379,9 @@ const coreOperations = {
 const operations = { ...coreOperations, ...DOMAIN_OPERATIONS };
 type Operations = typeof operations;
 export type AppOsOperationName = keyof Operations;
-export const APP_OS_OPERATIONS: Operations & Record<AppOsOperationName, AppOsOperation> = operations;
+// Core and domain entries already validate against AppOsOperation. Intersecting
+// the merged table with that record re-instantiates every concrete Zod schema.
+export const APP_OS_OPERATIONS = operations;
 
 export type AppOsCallName = { [N in AppOsOperationName]: Operations[N]["kind"] extends "call" ? N : never }[AppOsOperationName];
 export type AppOsSubscribeName = Exclude<AppOsOperationName, AppOsCallName>;

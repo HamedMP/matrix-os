@@ -23,8 +23,8 @@ const snapshot = z.strictObject({
   icons: z.array(OsViewDesktopIconSchema).max(512), windows: z.array(OsViewWindowGeometrySchema).max(512),
   apps: z.array(OsViewAppStateSchema).max(512), canControl: z.boolean(),
 });
-const call = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ ...employeeRead, input, output });
-const manage = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ ...call(input, output), scope: "rabbits.employees_manage" as const });
+const call = <I extends z.core.$ZodType, O extends z.core.$ZodType>(input: I, output: O) => ({ ...employeeRead, input, output });
+const manage = <I extends z.core.$ZodType, O extends z.core.$ZodType>(input: I, output: O) => ({ ...call(input, output), scope: "rabbits.employees_manage" as const });
 export const OPERATIONS = {
   "rabbits.employees.assign": manage(z.strictObject({ ...subject, baseRevision: z.number().int().positive(), confirmed: z.literal(true) }), z.strictObject({ assigned: z.literal(true) })),
   "rabbits.employees.computer.resolve": call(z.strictObject(subject), z.strictObject({ computerId: RabbitComputerIdSchema.nullable(),

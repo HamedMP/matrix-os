@@ -21,7 +21,7 @@ export const SCOPES = {
   },
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
-function call<Scope extends keyof typeof SCOPES, Input extends z.ZodType, Output extends z.ZodType>(
+function call<Scope extends keyof typeof SCOPES, Input extends z.core.$ZodType, Output extends z.core.$ZodType>(
   scope: Scope, input: Input, output: Output,
 ) {
   return { since: 1, kind: "call", target: "gateway", surfaces: "all", scope, input, output } as const;

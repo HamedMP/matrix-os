@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import { APP_OS_OPERATIONS, type AppOsOperation, type AppOsOperationName } from '@matrix-os/contracts/app-os';
 import { PUBLIC_API_BINDINGS, PUBLIC_API_VERSION, type PublicApiBinding } from '@matrix-os/contracts/public-api';
 
-const schemaOf = (schema: z.ZodType, io: 'input' | 'output') => {
+const schemaOf = (schema: z.core.$ZodType, io: 'input' | 'output') => {
   const json = z.toJSONSchema(schema, { io, unrepresentable: 'any', target: 'draft-2020-12' }) as Record<string, unknown>;
   delete json.$schema;
   return json;
