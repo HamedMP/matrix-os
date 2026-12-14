@@ -7,7 +7,7 @@ import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
 import { Outlet, useRouter } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight, Layers, PanelLeft, Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderOpen, Layers, PanelLeft, Settings } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { ModeSwitcher } from "../desktop/mode-switcher";
@@ -15,6 +15,7 @@ import { goToPlace, useCurrentPlace } from "../keyboard/navigation";
 import { closePlace, openPlace, placeKey, usePlaces } from "../keyboard/places";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
 import { useBindings } from "../keyboard/keymap";
+import { lastFilesPath } from "../files/paths";
 import { useKeyboard } from "../keyboard/use-keyboard";
 import { placeView } from "../library/place-view";
 import { useWorld } from "../world";
@@ -56,6 +57,7 @@ export const WindowShell = () => {
   useKeyboard();
   const current = useCurrentPlace();
   const onSettings = current?.kind === "settings";
+  const onFiles = current?.kind === "files";
   const places = usePlaces();
   const bindings = useBindings();
   const currentKey = current ? placeKey(current) : undefined;
@@ -92,9 +94,16 @@ export const WindowShell = () => {
         <IconButton
           label="Library"
           icon={<Layers />}
-          active={!onSettings}
+          active={!onSettings && !onFiles}
           tooltipSide="right"
           onClick={() => void router.navigate({ to: "/" })}
+        />
+        <IconButton
+          label="Files"
+          icon={<FolderOpen />}
+          active={onFiles}
+          tooltipSide="right"
+          onClick={() => void router.navigate({ to: "/files", search: { path: lastFilesPath() } })}
         />
         <span className="flex-1" />
         <IconButton
