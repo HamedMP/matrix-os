@@ -40,20 +40,22 @@ side-panel feature of the agent GUI we used before, for all 24 agents in `docs/a
 
 ## In progress
 
-Nothing is mid-merge. A prototype UX inventory (`prototype/UX-INVENTORY.md`, private planning repo) is being written
-as the checklist for the next polish round.
+Nothing is mid-merge. Last session (2026-12-14 night) shipped the place scope, the place pages, one motion for
+keyboard and pointer, ⌘R reload, fixed-height sidebar rows, and Claude icons on Herdr terminals opened in Matrix.
 
 ## Next, in order
 
-1. Work the prototype UX inventory and the polish audit (private planning repo) top to bottom.
-2. Terminals: prompt-aware resize via shell integration (OSC 133); keep terminals alive across place switches too;
-   Claude Code starting at the top of the screen like other terminals. Chats: close archives (verify).
-3. Computers from Figma 70: grouped/filtered tabs, ⌘T on the focused computer, "New on…", connection states, Add
-   computer as a page, inline confirmations (no modals). Remote End, live Spaces without Edit/Delete.
-4. Agents parity: chat drivers for every agent in `docs/agents.md` (dedicated + ACP), icons for all 24, resume
-   commands, Settings › Agents rows.
-5. Motion: sidebar open/close and tab open/close (pointer only; keyboard instant), origin-aware popovers.
-6. Polish pass from the UI audit; every menu option shows its shortcut.
+1. Place scope follow-ups (Figma "10 · Library · Electron captures"): All sessions as the Figma table (Harness,
+   Active time, Tokens, group/sort/filter); Checkouts with worktrees, ahead/behind and Chat/Agent/Terminal launchers;
+   subagent rows nested under their parent; ⌘T under All computers asks which computer; New chat on a remote
+   computer. Check "needs you" notifications now that Herdr agents report through the live world.
+2. Work the prototype UX inventory (re-check against HEAD first) and the polish audit, top to bottom.
+3. Terminals: prompt-aware resize (OSC 133); keep terminals alive across place switches; Claude Code starting at
+   the top of the screen.
+4. Computers from Figma 70: "New on…", connection states, Add computer as a page, inline confirmations (no modals),
+   remote End.
+5. Agents parity: chat drivers for every agent in `docs/agents.md`, icons for all 24, resume commands.
+6. Motion: tab open/close; same motion for keyboard and pointer (decided); origin-aware popovers.
 7. Onboarding 2 in code; then VPS/cloud computers; then apps and app-building skills.
 
 ## Checklists for the next agent (private planning repo)
