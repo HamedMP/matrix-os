@@ -2,7 +2,7 @@
 //! tested without a process.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 
 use serde::Serialize;
 use serde_json::json;
@@ -30,7 +30,7 @@ matrix-node: lightweight Matrix OS compute node
 Usage: matrix-node [--allow-root] <command> [options]
 
 Commands:
-  pair [--pair CODE] [--qr] [--tailscale] [--matrix-network] [--json]
+  pair [--pair CODE | --pair-stdin] [--qr] [--tailscale] [--matrix-network] [--json]
                     Add this machine to your Matrix (alias: join).
                     --matrix-network also asks to join Matrix's private
                     network, so it is reachable without a Tailscale account
@@ -143,6 +143,7 @@ pub enum Command {
     Update(UpdateOptions),
     Rollback,
     Pair(PairOptions),
+    PairFromStdin(PairOptions),
     Disconnect {
         local: bool,
     },
@@ -178,6 +179,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let (mut auth_key_stdin, mut own_account, mut matrix_network) = (false, false, false);
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
+    let mut pair_stdin = false;
 
     while let Some(arg) = parser.next().map_err(|err| Error::usage(err.to_string()))? {
         let command = name.as_deref();
@@ -216,6 +218,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
             Long("matrix-network") if command == Some("pair") => matrix_network = true,
+            Long("pair-stdin") if command == Some("pair") && !pair_stdin => pair_stdin = true,
             Long("pair") if command == Some("pair") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
                 let code = raw.to_str().and_then(validate::normalize_user_code).ok_or_else(|| {
@@ -353,14 +356,23 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                  Run `matrix-node uninstall --yes` to confirm.",
             ));
         }
-        Some("pair") => Command::Pair(PairOptions {
-            pair_code,
-            qr,
-            json,
-            transport: if tailscale || matrix_network { Transport::Tailscale } else { Transport::Ssh },
-            // Joining a network needs a network transport.
-            matrix_network,
-        }),
+        Some("pair") => {
+            if pair_stdin && pair_code.is_some() {
+                return Err(Error::usage("Use one pairing code source."));
+            }
+            let options = PairOptions {
+                pair_code,
+                qr,
+                json,
+                transport: if tailscale || matrix_network { Transport::Tailscale } else { Transport::Ssh },
+                matrix_network,
+            };
+            if pair_stdin {
+                Command::PairFromStdin(options)
+            } else {
+                Command::Pair(options)
+            }
+        }
         Some("disconnect") if yes => Command::Disconnect { local },
         Some("disconnect") => {
             return Err(Error::usage(
@@ -380,7 +392,21 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut (dyn Write + Send),
 ) -> u8 {
-    let outcome = parse(args).and_then(|invocation| {
+    let outcome = parse(args).and_then(|mut invocation| {
+        if let Command::PairFromStdin(mut options) = invocation.command {
+            let mut input = String::new();
+            std::io::stdin()
+                .lock()
+                .take(11)
+                .read_to_string(&mut input)
+                .map_err(|_| Error::usage("Could not read the pairing code from stdin."))?;
+            let code = input.strip_suffix('\n').unwrap_or(&input);
+            if !validate::is_user_code(code) {
+                return Err(Error::usage("The pairing code on stdin should look like K7M4-P9Q2."));
+            }
+            options.pair_code = Some(code.to_owned());
+            invocation.command = Command::Pair(options);
+        }
         // The long-running loop logs its lifecycle by default; one-shot
         // commands stay quiet unless asked.
         let level = match (env("MATRIX_NODE_LOG"), &invocation.command) {
@@ -482,6 +508,7 @@ fn execute(
         Command::Pair(options) => {
             pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
         }
+        Command::PairFromStdin(_) => Err(Error::usage("Read the pairing code before enrollment.")),
         Command::Disconnect { local } => {
             let _no_node_runs = install::stop_before_disconnect(&ctx)?;
             pairing::disconnect(&ctx, local, stdout)
@@ -577,6 +604,8 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paired_at: Option<String>,
@@ -613,6 +642,7 @@ impl Status {
                 .as_ref()
                 .map_or_else(|| ctx.config.platform_url.clone(), |n| n.platform_url.clone()),
             node_id: node.as_ref().map(|n| n.node_id.clone()),
+            owner_id: node.as_ref().map(|n| n.owner_id.clone()),
             display_name: node.as_ref().map(|n| n.display_name.clone()),
             paired_at: node.map(|n| n.paired_at),
             channel: ctx.config.channel.as_str(),

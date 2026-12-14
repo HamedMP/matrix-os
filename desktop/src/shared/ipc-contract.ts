@@ -1,3 +1,4 @@
+import { MATRIX_NODE_SETUP_CHANNEL, MATRIX_NODE_SETUP_REQUEST, MATRIX_NODE_SETUP_RESPONSE } from "./matrix-node";
 import {
   NotificationDeviceIdSchema, NotificationDevicePatchSchema, NotificationDeviceSchema, NotificationPreferencesSchema,
   NotificationPreferencesWriteResultSchema, NotificationTestResultSchema,
@@ -169,6 +170,7 @@ const BoundedJsonValue = z.unknown().refine(
 );
 
 export const INVOKE_CHANNELS = {
+  [MATRIX_NODE_SETUP_CHANNEL]: { request: MATRIX_NODE_SETUP_REQUEST, response: MATRIX_NODE_SETUP_RESPONSE },
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,

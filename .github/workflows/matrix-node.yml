@@ -10,6 +10,14 @@ on:
       - "packages/contracts/src/compute-nodes/**"
       - "tests/contracts/compute-nodes.test.ts"
       - ".github/workflows/matrix-node.yml"
+      - ".github/workflows/matrix-node-release.yml"
+      - ".github/workflows/desktop-build.yml"
+      - "desktop/src/main/matrix-node/**"
+      - "desktop/src/shared/matrix-node.ts"
+      - "scripts/install.sh"
+      - "scripts/release/stage-matrix-node.mjs"
+      - "tests/desktop/matrix-node-*.test.mjs"
+      - "tests/scripts/matrix-node-*.test.mjs"
   push:
     branches: [main]
     paths:
@@ -17,6 +25,14 @@ on:
       - "packages/contracts/src/compute-nodes/**"
       - "tests/contracts/compute-nodes.test.ts"
       - ".github/workflows/matrix-node.yml"
+      - ".github/workflows/matrix-node-release.yml"
+      - ".github/workflows/desktop-build.yml"
+      - "desktop/src/main/matrix-node/**"
+      - "desktop/src/shared/matrix-node.ts"
+      - "scripts/install.sh"
+      - "scripts/release/stage-matrix-node.mjs"
+      - "tests/desktop/matrix-node-*.test.mjs"
+      - "tests/scripts/matrix-node-*.test.mjs"
 
 permissions:
   contents: read
@@ -35,6 +51,22 @@ env:
   ZIGLANG_VERSION: "0.17.1"
 
 jobs:
+  distribution:
+    name: Distribution and local pairing contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node --test tests/desktop/matrix-node-*.test.mjs tests/scripts/matrix-node-*.test.mjs
+
   test:
     name: Test (${{ matrix.os }})
     strategy:

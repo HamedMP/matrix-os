@@ -1,3 +1,5 @@
+import { createDesktopMatrixNode } from "./matrix-node/runtime";
+import { MATRIX_NODE_SETUP_CHANNEL, MATRIX_NODE_SETUP_REQUEST } from "../shared/matrix-node";
 import "./install-stdio-guard";
 import { claimPreviewProfile } from "./preview-pair-profile-lease";
 import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack";
@@ -172,6 +174,9 @@ let navigationCache: ReturnType<typeof createNavigationCache> | null = null;
 let chatgptPlan: ReturnType<typeof createNativeChatgptPlanService> | null = null;
 let navigationCacheDrained = false;
 let drainingNavigationCache = false;
+let desktopMatrixNode: ReturnType<typeof createDesktopMatrixNode> | undefined;
+let matrixNodeDraining: Promise<void> | undefined;
+let matrixNodeDrained = false;
 let cancelDesktopPairing: (() => void) | undefined;
 let disposeDesktopPairing: (() => void) | undefined;
 let macActivityQuit: ReturnType<typeof createMacActivityQuit> | undefined;
@@ -420,6 +425,7 @@ if (!gotLock) {
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
           cancelDesktopPairing?.();
+          void desktopMatrixNode?.authChanged().catch((error: unknown) => logMainError("Matrix Node auth change failed", error));
           invalidateAppCapabilities?.();
           nativeAppChatNavigation?.cancelAll();
           navigationCache?.observe(status);
@@ -748,6 +754,29 @@ if (!gotLock) {
         terminalUrl: terminalRendererUrl,
       };
       const authorizeSender = createSenderPolicy(windowSenders);
+      if (app.isPackaged && !previewContext && (process.platform === "darwin" || process.platform === "linux")) {
+        desktopMatrixNode = createDesktopMatrixNode({
+          platform: process.platform,
+          resources: process.resourcesPath,
+          nodeData: join(app.getPath("appData"), "Matrix Node"),
+          binaryData: join(userData, "matrix-node-versions"),
+          home: app.getPath("home"),
+          origin: platformHost,
+          session: () => {
+            const status = auth.getStatus();
+            const token = auth.getToken();
+            return status.signedIn && token ? { owner: status.userId, generation: status.authGeneration, token } : null;
+          },
+        });
+        void desktopMatrixNode.resume();
+      }
+      ipcMain.handle(MATRIX_NODE_SETUP_CHANNEL, async (event, payload: unknown) => {
+        if (senderRole(windowSenders, event) !== "main" || macActivityQuit?.isFenced() ||
+            !MATRIX_NODE_SETUP_REQUEST.safeParse(payload).success || !desktopMatrixNode) {
+          return { status: "unavailable" };
+        }
+        return desktopMatrixNode.setup();
+      });
       const macVerificationAllowed = process.platform === "darwin" && !previewContext;
       const macDeveloperBuild = macVerificationAllowed && !app.isPackaged;
       const previewCheckout = process.env.MATRIX_ELECTRON_PREVIEW_CHECKOUT;
@@ -1170,6 +1199,13 @@ if (!gotLock) {
         void fileDownloads.dispose().catch((error: unknown) => logMainError("download cleanup failed", error))
           .finally(() => { downloadsDrained = true; app.quit(); });
       }
+      return;
+    }
+    if (desktopMatrixNode && !matrixNodeDrained) {
+      event.preventDefault();
+      matrixNodeDraining ??= desktopMatrixNode.stop()
+        .catch((error: unknown) => logMainError("Matrix Node shutdown failed", error))
+        .finally(() => { matrixNodeDrained = true; app.quit(); });
       return;
     }
     handleUpdateBeforeQuit?.(event);
