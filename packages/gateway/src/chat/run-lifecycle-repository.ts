@@ -109,13 +109,14 @@ export class ChatRunLifecycleRepository {
     runId: string;
     driverKind: string;
     instanceId: string;
-  }): Promise<{ schemaVersion: number; state: unknown } | null> {
+    includeFollowUpFiltering?: true;
+  }): Promise<{ schemaVersion: number; state: unknown; followUpFiltering?: boolean } | null> {
     const owner = validateOwner(ownerInput);
     [input.runId, input.driverKind, input.instanceId].forEach(requireSafeRef);
     const row = await this.kysely.selectFrom("chat_run_adapter_state")
       .innerJoin("chat_runs", "chat_runs.id", "chat_run_adapter_state.run_id")
       .innerJoin("chats", "chats.id", "chat_runs.chat_id")
-      .select(["chat_run_adapter_state.schema_version", "chat_run_adapter_state.state"])
+      .select(["chat_run_adapter_state.schema_version", "chat_run_adapter_state.state", "chat_runs.follow_up_filtering"])
       .where("chats.owner_type", "=", owner.type)
       .where("chats.owner_id", "=", owner.ownerId)
       .where("chat_run_adapter_state.run_id", "=", input.runId)
@@ -126,6 +127,7 @@ export class ChatRunLifecycleRepository {
     return {
       schemaVersion: row.schema_version,
       state: typeof row.state === "string" ? JSON.parse(row.state) : row.state,
+      ...(input.includeFollowUpFiltering ? { followUpFiltering: row.follow_up_filtering } : {}),
     };
   }
 
@@ -256,6 +258,7 @@ export class ChatRunLifecycleRepository {
     chatId: string;
     runId: string;
     startedAt: string;
+    followUpFiltering?: true;
   }): Promise<CanonicalChatRun> {
     const owner = validateOwner(ownerInput);
     const startedAt = new Date(input.startedAt).toISOString();
@@ -277,6 +280,8 @@ export class ChatRunLifecycleRepository {
         status: "running",
         started_at: startedAt,
         updated_at: startedAt,
+        // Recovery must use the same projection as the initial dispatch.
+        ...(input.followUpFiltering ? { follow_up_filtering: true } : {}),
       }).where("id", "=", input.runId)
         .where("status", "=", "accepted")
         .returningAll()

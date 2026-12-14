@@ -77,6 +77,12 @@ jobs:
                 and .status == "running" and .healthy == true and .deletedAt == null)]
               | if length == 1 then .[0] else {} end
             ' <<<"$fleet")"
+            if jq -e --arg handle "$HANDLE" 'any(.machines[]; .handle == $handle and .runtimeSlot == $handle
+                and .deletedAt == null and .substrate == "metal")' <<<"$fleet" >/dev/null; then
+              echo "This preview runs on a metal VM, which has no public IPv4 for this acceptance (spec 2712)." >&2
+              echo "Tear it down (preview-vps.yml teardown_preview=true), keep the acceptance label or add preview-hetzner, and redeploy." >&2
+              exit 1
+            fi
             machine_id="$(jq -r '.machineId // ""' <<<"$machine")"
             version="$(jq -r '.runtimeVersion // ""' <<<"$machine")"
             address="$(jq -r '.publicIPv4 // ""' <<<"$machine")"

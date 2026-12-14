@@ -14,6 +14,8 @@ export type MetalSubstrateConfig =
     enabled: true; apiToken: string; ingressToken: string; goldenVersion: string; caPem?: string;
     /** Thin-pool usage above which placement skips a host (defaults in the provisioner: 85 / 80). */
     poolMaxDataPercent?: number; poolMaxMetadataPercent?: number;
+    /** Metal preview capacity (spec 2712; defaults in the provisioner: 8 previews, 128 GiB reserve). */
+    previewMaxActive?: number; previewHeadroomReserveMiB?: number;
   };
 
 const MAX_PEM_BYTES = 64 * 1024;
@@ -38,6 +40,9 @@ const CaPemSchema = z.string().max(MAX_PEM_BYTES)
 
 const PercentEnvSchema = z.string().regex(/^\d{1,3}$/).transform(Number).pipe(z.number().int().min(1).max(100));
 
+const PreviewMaxActiveEnvSchema = z.string().regex(/^\d{1,2}$/).transform(Number).pipe(z.number().int().min(0).max(32));
+const ReserveMiBEnvSchema = z.string().regex(/^\d{1,7}$/).transform(Number).pipe(z.number().int().min(0).max(1_048_576));
+
 const MetalEnvSchema = z.object({
   METAL_HOSTD_API_TOKEN: TokenSchema,
   METAL_HOSTD_INGRESS_TOKEN: TokenSchema,
@@ -45,6 +50,8 @@ const MetalEnvSchema = z.object({
   METAL_GOLDEN_VERSION: GoldenVersionSchema,
   METAL_POOL_MAX_DATA_PERCENT: PercentEnvSchema.optional(),
   METAL_POOL_MAX_METADATA_PERCENT: PercentEnvSchema.optional(),
+  METAL_PREVIEW_MAX_ACTIVE: PreviewMaxActiveEnvSchema.optional(),
+  METAL_PREVIEW_HEADROOM_RESERVE_MIB: ReserveMiBEnvSchema.optional(),
 });
 
 export function loadMetalSubstrateConfig(env: NodeJS.ProcessEnv): MetalSubstrateConfig {
@@ -59,6 +66,8 @@ export function loadMetalSubstrateConfig(env: NodeJS.ProcessEnv): MetalSubstrate
     METAL_GOLDEN_VERSION: env.METAL_GOLDEN_VERSION?.trim(),
     METAL_POOL_MAX_DATA_PERCENT: env.METAL_POOL_MAX_DATA_PERCENT?.trim() || undefined,
     METAL_POOL_MAX_METADATA_PERCENT: env.METAL_POOL_MAX_METADATA_PERCENT?.trim() || undefined,
+    METAL_PREVIEW_MAX_ACTIVE: env.METAL_PREVIEW_MAX_ACTIVE?.trim() || undefined,
+    METAL_PREVIEW_HEADROOM_RESERVE_MIB: env.METAL_PREVIEW_HEADROOM_RESERVE_MIB?.trim() || undefined,
   });
   if (!parsed.success) {
     // Names only: issue messages could echo values.
@@ -73,11 +82,15 @@ export function loadMetalSubstrateConfig(env: NodeJS.ProcessEnv): MetalSubstrate
     METAL_GOLDEN_VERSION: goldenVersion,
     METAL_POOL_MAX_DATA_PERCENT: poolMaxDataPercent,
     METAL_POOL_MAX_METADATA_PERCENT: poolMaxMetadataPercent,
+    METAL_PREVIEW_MAX_ACTIVE: previewMaxActive,
+    METAL_PREVIEW_HEADROOM_RESERVE_MIB: previewHeadroomReserveMiB,
   } = parsed.data;
   return {
     enabled: true, apiToken, ingressToken, goldenVersion,
     ...(pem ? { caPem: pem } : {}),
     ...(poolMaxDataPercent !== undefined ? { poolMaxDataPercent } : {}),
     ...(poolMaxMetadataPercent !== undefined ? { poolMaxMetadataPercent } : {}),
+    ...(previewMaxActive !== undefined ? { previewMaxActive } : {}),
+    ...(previewHeadroomReserveMiB !== undefined ? { previewHeadroomReserveMiB } : {}),
   };
 }

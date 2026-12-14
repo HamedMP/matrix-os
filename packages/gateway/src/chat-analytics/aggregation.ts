@@ -8,7 +8,8 @@ export const withoutCrossChatContext = () => sql<boolean>`NOT EXISTS (
   SELECT 1 FROM chat_runs source_run
   WHERE source_run.chat_id=r.chat_id AND source_run.history_boundary_seq<=r.history_boundary_seq
     AND source_run.context_snapshot IS NOT NULL
-    AND source_run.context_snapshot->'chats' IS DISTINCT FROM '[]'::jsonb)`;
+    AND (source_run.context_snapshot ? 'botChatSources'
+      OR source_run.context_snapshot->'chats' IS DISTINCT FROM '[]'::jsonb))`;
 
 /** Same positive saved-history boundary, expressed as a bounded relational filter. */
 export const ordinaryGenerationFilter = () => sql<boolean>`EXISTS (SELECT 1 FROM chats c

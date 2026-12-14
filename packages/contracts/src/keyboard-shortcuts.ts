@@ -5,7 +5,7 @@ import { normalizeTerminalShortcut, terminalBindings, type TerminalKeyboardPrefe
 // No DOM, React or Node imports.
 
 export type ShortcutPlatform = "mac" | "other";
-export type ShortcutGroup = "apps" | "navigation" | "tabs" | "chat" | "terminal" | "terminal-window";
+export type ShortcutGroup = "apps" | "navigation" | "tabs" | "chat" | "voice" | "terminal" | "terminal-window";
 /**
  * Where an action's keys apply. The Terminal window's actions run only while
  * that window has focus, so they may share keys with main-window actions; a
@@ -22,6 +22,8 @@ export const SHORTCUT_ACTION_IDS = [
   "nav.palette", "nav.quick-open", "nav.settings",
   "tabs.new-context", "tabs.new", "tabs.close",
   "chat.new-thread", "chat.open",
+  // Studio v2 (spec 2780 Q41/D9): the Matrix agent overlay, voice and Brain capture.
+  "agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate",
   "terminal.focus", "terminal.window",
   // The Terminal window's own commands (spec 2706).
   "terminal-window.new", "terminal-window.close-pane", "terminal-window.hide-pane", "terminal-window.close-window",
@@ -40,6 +42,10 @@ export interface ShortcutActionDefinition {
   description: string;
   group: ShortcutGroup;
   defaults: Record<ShortcutPlatform, readonly string[]>;
+  /** Hold actions: the matcher also reports the key's release (push-to-talk, hold-to-dictate). */
+  keyUp?: true;
+  /** Runs before the page with focus anywhere, terminals included, like the Apps group. */
+  anywhere?: true;
 }
 
 export const MAX_BINDINGS_PER_ACTION = 4;
@@ -52,8 +58,9 @@ function action(
   description: string,
   mac: readonly string[],
   other: readonly string[],
+  flags: { keyUp?: true; anywhere?: true } = {},
 ): ShortcutActionDefinition {
-  return { id, group, label, description, defaults: { mac, other } };
+  return { id, group, label, description, defaults: { mac, other }, ...flags };
 }
 
 // Same keys on every platform, as in Rectangle.
@@ -171,8 +178,15 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("tabs.new-context", "tabs", "New", "Create something new in the current app.", ...mod("N")),
   action("tabs.new", "tabs", "New tab", "Open a new tab in the current app.", ...mod("T")),
   action("tabs.close", "tabs", "Close tab", "Close the current tab.", ...mod("W")),
-  action("chat.new-thread", "chat", "New agent thread", "Start a new thread with an agent.", ...mod("J")),
+  action("chat.new-thread", "chat", "New agent thread", "Start a new thread with an agent.", ...mod("Shift+J")),
   action("chat.open", "chat", "Open Chat", "Open or focus the chat with Matrix.", ...mod("Shift+O")),
+  action("agent.toggle", "chat", "Matrix agent", "Open or close the Matrix agent overlay.", ...mod("J"), { anywhere: true }),
+  action("agent.side-panel", "chat", "Matrix agent side panel", "Dock the Matrix agent as a side panel in Studio.", ["Cmd+Alt+J"], ["Ctrl+Alt+J"]),
+  action("brain.capture", "chat", "Quick capture", "Capture a thought into your Brain.", ...mod("Shift+C")),
+  action("voice.talk", "voice", "Talk to Matrix", "Tap to start or end a conversation; hold to talk and release to send.", ["Cmd+Shift+Space"], ["Ctrl+Shift+Space"], { keyUp: true, anywhere: true }),
+  // Unbound until dictation-anywhere ships (spec 2791 C1): a reserved key with no handler would take
+  // Cmd+E from every app. It will be Cmd+E on macOS and Ctrl+Alt+E elsewhere (Ctrl+E is readline end-of-line).
+  action("voice.dictate", "voice", "Dictate", "Type by voice into the focused field.", [], [], { keyUp: true, anywhere: true }),
   action("terminal.focus", "terminal", "Terminal", "Open or focus the Terminal.", ["Cmd+Alt+T"], ["Ctrl+Alt+T"]),
   action("terminal.window", "terminal", "Terminal window", "Open the Terminal in its own window.", ["Cmd+Alt+Shift+T"], ["Ctrl+Alt+Shift+T"]),
   ...TERMINAL_WINDOW_ACTIONS,

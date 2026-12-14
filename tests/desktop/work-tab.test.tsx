@@ -265,6 +265,23 @@ function activeWorkTab() {
   return useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId);
 }
 
+const competitorRecipe = { recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" };
+
+function recipeFixture(path: string) {
+  if (path === "/api/chat-agents/bot-recipes") return { recipes: [competitorRecipe] };
+  if (path === "/api/chat-agents/bot-recipes/competitor-watch/1/setup-context") return {
+    ...competitorRecipe, instructions: "Track changes to competitor pages.", capabilities: [], skills: [], integrations: [], mcpServers: [],
+  };
+  return undefined;
+}
+
+async function openCompetitorRecipeModel() {
+  fireEvent.click(await screen.findByRole("button", { name: "Use Competitor Watch" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review configuration" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit configuration" }));
+  return screen.getByRole("combobox", { name: "Bot model" });
+}
+
 describe("WorkTab rail integration", () => {
   it("creates a recipe bot from the warm catalog after its background refresh fails", async () => {
     const api = useConnection.getState().api!;
@@ -274,19 +291,12 @@ describe("WorkTab rail integration", () => {
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return providerCatalog;
       if (path === canonicalChatProviderCatalogPath(true)) return discovery;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_bot_created", operation: "created", agent: { id: "bot_competitor1", name: "Competitor Watch", avatarSeed: "a".repeat(16), revision: 1, status: "active" } })) as typeof api.post;
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    const create = within(recipe).getByRole("button", { name: "Use Competitor Watch" });
-    expect((create as HTMLButtonElement).disabled).toBe(false);
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(create);
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(canonicalChatProviderCatalogPath(true),
       expect.objectContaining({ timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs })));
     // A routine refresh must not hide the last trusted model catalogue or block creation.
@@ -312,18 +322,13 @@ describe("WorkTab rail integration", () => {
     const discovery = new Promise<never>((_resolve, reject) => { failDiscovery = reject; });
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return discovery;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_must_not_exist" })) as typeof api.post;
 
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(within(recipe).getByRole("button", { name: "Use Competitor Watch" }));
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(canonicalChatProviderCatalogPath(),
       expect.objectContaining({ timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs })));
     expect((model as HTMLSelectElement).disabled).toBe(true);
@@ -346,18 +351,13 @@ describe("WorkTab rail integration", () => {
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return providerCatalog;
       if (path === canonicalChatProviderCatalogPath(true)) return pendingRefresh;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_must_not_exist" })) as typeof api.post;
 
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(within(recipe).getByRole("button", { name: "Use Competitor Watch" }));
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect((model as HTMLSelectElement).disabled).toBe(false));
 
     act(() => useConnection.setState({ providerCatalogGeneration: 1 }));
@@ -435,6 +435,11 @@ describe("WorkTab rail integration", () => {
       api: {
         baseUrl: "https://matrix.test",
         get,
+        // A project chat looks up its board ticket; these chats have none.
+        forSession: () => ({
+          fetchGateway: vi.fn(async (url: string) => new URL(url).pathname.endsWith("/tasks")
+            ? Response.json({ tasks: [], nextCursor: null }) : new Response("{}", { status: 404 })),
+        }),
         post: vi.fn(async (path: string) => {
           if (path === "/api/chats?readStateVersion=1&importSourceVersion=1") return chat("chat_draft_terminal", "New chat");
           throw new Error("Unexpected WorkTab test request");
@@ -664,10 +669,9 @@ describe("WorkTab rail integration", () => {
       chatId: undefined,
       chatView: "draft",
     });
-    expect(useProjectView.getState().viewFor("alpha")).toBe("chats");
 
     expect(screen.queryByRole("button", { name: "Open Alpha board" })).toBeNull();
-    expect(useProjectView.getState().viewFor("alpha")).toBe("chats");
+    expect(screen.queryByRole("group", { name: "Project view" })).toBeNull();
   });
 
   it("selects Global and Project Chats in the retained Work route", async () => {
@@ -694,7 +698,6 @@ describe("WorkTab rail integration", () => {
       chatId: "chat_alpha",
       chatView: "conversation",
     }));
-    expect(useProjectView.getState().viewFor("alpha")).toBe("chats");
     expect(useTabs.getState().tabs).toHaveLength(1);
   });
 
@@ -811,7 +814,7 @@ describe("WorkTab rail integration", () => {
     if (inspectorRemainsMounted) expect(inspectorProps.active.at(-1)).toBe(false);
   });
 
-  it("keeps the Project on canonical Chat even when a legacy Board preference is restored", async () => {
+  it("keeps an open Project Chat in front of the remembered Board", async () => {
     useProjectView.getState().setView("alpha", "board");
     render(
       <WorkTab route="project" projectSlug="alpha" active initialChatId="chat_alpha" initialChatView="conversation" />,
@@ -819,7 +822,7 @@ describe("WorkTab rail integration", () => {
     await screen.findByRole("button", { name: "Alpha" });
     expect(screen.getByText("Project center")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Board" })).toBeNull();
-    expect(useProjectView.getState().viewFor("alpha")).toBe("chats");
+    expect(useProjectView.getState().viewFor("alpha")).toBe("board");
   });
 
   it("keeps the Chat sidebar fixed while the inspector remains keyboard-resizable", async () => {

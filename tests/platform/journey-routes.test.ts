@@ -19,6 +19,7 @@ import {
   markPrebillingPreparationFailed,
 } from '../../packages/platform/src/prebilling-provisioning-store.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
+import { ensureGuardianState, getGuardianState } from '../../packages/platform/src/database/onboarding-guardian.js';
 
 const SECRET = 'test-platform-jwt-secret-at-least-32-chars-long';
 const APP_ORIGIN = 'https://app.matrix-os.com';
@@ -95,8 +96,8 @@ describe('platform/journey-routes', () => {
       expect((await res.json()).error).toBe('journey_unavailable');
     });
 
-    it('returns the identical contract for a sync-JWT bearer caller (CLI / native macOS path)', async () => {
-      // The native macOS app and CLI present a platform sync JWT, not a Clerk
+    it('returns the identical contract for a sync-JWT bearer caller (CLI / native desktop path)', async () => {
+      // The desktop app and CLI present a platform sync JWT, not a Clerk
       // session. The resolver must resolve it to the same clerkUserId, yielding
       // an identical journey contract.
       const { token } = await issueSyncJwt({
@@ -285,6 +286,79 @@ describe('platform/journey-routes', () => {
       });
       expect(res.status).toBe(403);
       expect(await getOnboardingFirstRun(db, 'user_victim')).toBeUndefined();
+    });
+  });
+
+  describe('POST /internal/guardian/milestone', () => {
+    const validBody = { handle: 'alice', clerkUserId: 'user_123', milestone: 'first_chat_ok', at: '2026-06-11T11:30:00.000Z' };
+    const send = (app: ReturnType<typeof routes>, body: unknown, handle = 'alice') => app.request('/internal/guardian/milestone', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer token-for-alice', 'x-matrix-handle': handle },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+
+    it('204 and records first_chat_ok for the handle owner', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      const res = await send(routes(), validBody);
+      expect(res.status).toBe(204);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T11:30:00.000Z');
+    });
+
+    it('stores server time for a reported time far in the future', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T12:05:01.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:00:00.000Z');
+    });
+
+    it('stores server time for a reported time before the window started', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T09:59:59.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:00:00.000Z');
+    });
+
+    it('accepts a reported time within the 5 minute skew', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      expect((await send(routes(), { ...validBody, at: '2026-06-11T12:04:00.000Z' })).status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T12:04:00.000Z');
+    });
+
+    it('204 no-op for an owner the guardian does not track', async () => {
+      const res = await send(routes(), validBody);
+      expect(res.status).toBe(204);
+      expect(await getGuardianState(db, 'user_123')).toBeUndefined();
+    });
+
+    it('401 without a valid per-handle token', async () => {
+      const res = await routes().request('/internal/guardian/milestone', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(validBody),
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it('403 when the clerkUserId is not the handle owner', async () => {
+      await ensureGuardianState(db, { clerkUserId: 'user_victim', now: new Date('2026-06-11T10:00:00.000Z') });
+      const res = await send(routes(), { ...validBody, clerkUserId: 'user_victim' });
+      expect(res.status).toBe(403);
+      expect((await getGuardianState(db, 'user_victim'))?.firstChatOkAt).toBeNull();
+    });
+
+    it('422 on an unknown milestone, a handle mismatch or a non-Clerk user id', async () => {
+      expect((await send(routes(), { ...validBody, milestone: 'paid' })).status).toBe(422);
+      expect((await send(routes(), { ...validBody, handle: 'someone-else' })).status).toBe(422);
+      expect((await send(routes({ resolveHandleOwner: async () => 'not-a-clerk-id' }), { ...validBody, clerkUserId: 'not-a-clerk-id' })).status).toBe(422);
+    });
+
+    it('413 for a body over 4 KB', async () => {
+      const res = await send(routes(), JSON.stringify({ ...validBody, pad: 'x'.repeat(4096) }));
+      expect(res.status).toBe(413);
+    });
+
+    it('503 with a generic error when the store fails', async () => {
+      const broken = { ...db, executor: new Proxy({}, { get() { throw new Error('connection refused at /secret/path'); } }) };
+      const res = await send(routes({ db: broken as PlatformDB }), validBody);
+      expect(res.status).toBe(503);
+      expect(JSON.stringify(await res.json())).not.toContain('secret');
     });
   });
 });

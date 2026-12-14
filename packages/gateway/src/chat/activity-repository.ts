@@ -1,9 +1,11 @@
+import { assertBotDraftProposalAuthority, SLACK_REVIEW_PROPOSAL_MARKER } from "./activity-persistence.js";
+import { canProposeBotSettings } from "./bot-settings-authority.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { CanonicalChatIdSchema, CanonicalChatRunActivitySchema, CanonicalOwnerScopeSchema, type CanonicalChatRunActivity } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { assertInputClaim, getChatInputState, pendingInputTransition } from "./input-submission.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError } from "./errors.js";
-import { jsonb, type ChatOwner } from "./records.js";
+import { jsonb, toRun, type ChatOwner } from "./records.js";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor as Executor } from "./assistant-delta-repository.js";
 import type { ChatActivityWriteHook } from "./activity-write-hook.js";
 export interface ActivityWriteDependencies extends Omit<AssistantDeltaDependencies, 'hook'> { hook?: ChatActivityWriteHook }
@@ -47,6 +49,14 @@ function canTransitionAgentActivity(
   if (current.activityId !== next.activityId || current.kind !== next.kind || current.label !== next.label) return false;
   if (current.status === "running") return true;
   if (current.status === "partial") {
+    if (next.status === "running") {
+      // A delegated child can report its status again after temporarily losing it.
+      const previousChild = current.subagent;
+      const nextChild = next.subagent;
+      return current.kind === "delegation" && previousChild?.status === "unknown"
+        && (nextChild?.status === "running" || nextChild?.status === "waiting")
+        && nextChild.agentId === previousChild.agentId && nextChild.parentAgentId === previousChild.parentAgentId;
+    }
     return ["partial", "completed", "failed", "cancelled"].includes(next.status);
   }
   return current.status === next.status;
@@ -79,6 +89,29 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
       if (existingRun && !run) throw new ChatRunNotActiveError(chatId, runId);
       if (!run) throw new ChatNotFoundError(chatId);
       await assertPrivateRoutineRun(trx, owner, chatId, runId);
+      const proposals = activities.filter(activity => activity.type === "bot.draft.proposed"
+        || activity.type === "bot.setup.question" || activity.type === "bot.connection.requested");
+      if (proposals.length) {
+        if (owner.type !== "personal" || current.collaboration || current.project_id || current.lifecycle !== "active"
+          || new Set(proposals.map(proposal => proposal.id)).size !== 1
+          || new Set(proposals.map(proposal => proposal.proposalId)).size !== 1) throw new ChatConflictError(chatId, Number(current.revision));
+        const saved = await trx.selectFrom("chat_runs").selectAll().where("id", "=", runId).where("chat_id", "=", chatId).executeTakeFirstOrThrow();
+        if (saved.driver_kind === "matrix_bot" && !await canProposeBotSettings(trx, owner, chatId, runId, proposals[0]!.sessionId)) {
+          throw new ChatConflictError(chatId, Number(current.revision));
+        }
+        for (const proposal of proposals) assertBotDraftProposalAuthority(toRun(saved), {
+          type: proposal.type, proposalId: proposal.proposalId, sessionId: proposal.sessionId,
+          baseDraftRevision: proposal.baseDraftRevision,
+          ...(proposal.type === "bot.connection.requested" ? { resource: proposal.resource }
+            : "patch" in proposal ? { patch: proposal.patch } : { question: proposal.question, suggestedReplies: proposal.suggestedReplies }),
+        });
+        const previous = await trx.selectFrom("chat_run_events").select("id").where("run_id", "=", runId)
+          .where(eb => eb.or([
+            eb(sql<string>`event->>'type'`, "in", ["bot.draft.proposed", "bot.setup.question", "bot.connection.requested"]),
+            eb("slack_review_proposal", "is not", null),
+          ])).limit(1).executeTakeFirst();
+        if (previous && previous.id !== proposals[0]!.id) throw new ChatConflictError(chatId, Number(current.revision));
+      }
       if (expectedInputClaim) {
         const state = await getChatInputState(trx, owner, { chatId, runId, requestId: expectedInputClaim.requestId });
         if (state.resolved || state.submitted?.id !== expectedInputClaim.submissionId) throw new ChatConflictError(chatId, Number(current.revision));
@@ -135,12 +168,20 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
           ...activity,
           sequence: nextSequence,
         });
+        const reviewProposal = sequenced.type === "bot.draft.proposed" && "slackReviewPolicy" in sequenced.patch ? sequenced : undefined;
+        // Keep the event parseable by older runtimes while this owner-only proposal is pending.
+        const durableEvent = reviewProposal ? {
+          id: sequenced.id, chatId, runId, sequence: nextSequence, occurredAt: sequenced.occurredAt,
+          type: "agent.activity", activityId: SLACK_REVIEW_PROPOSAL_MARKER, kind: "phase",
+          status: "completed", label: "Agent settings suggested",
+        } : sequenced;
         const row = await trx.insertInto("chat_run_events").values({
           id: sequenced.id,
           chat_id: chatId,
           run_id: runId,
           run_seq: nextSequence,
-          event: jsonb(sequenced),
+          event: jsonb(durableEvent),
+          ...(reviewProposal ? { slack_review_proposal: jsonb(reviewProposal) } : {}),
           occurred_at: sequenced.occurredAt,
         }).onConflict((oc) => oc.column("id").doNothing()).returning("id").executeTakeFirst();
         if (row) {

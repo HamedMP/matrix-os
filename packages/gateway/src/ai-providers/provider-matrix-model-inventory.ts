@@ -1,4 +1,5 @@
-import type { AiProviderSnapshotV3, FundedAiEffectivePolicy, ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isEffectiveBedrockModel, type AiProviderSnapshotV3, type FundedAiEffectivePolicy, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { managedModelDisplayName } from "./model-catalog.js";
 
 /** Only caller-validated platform policy can offer models. Health remains separate. */
 export function projectMatrixModelInventory(
@@ -13,7 +14,11 @@ export function projectMatrixModelInventory(
       && model.status !== "retired" && model.status !== "unavailable"
       && model.eligibleAccessSourceIds.includes(source.id)
       && (allowed.has(model.id) || allowed.has(`${model.vendor}/${model.id}`)))
-      .map(model => ({ id: model.id, providerId: source.vendor, accessSourceId: source.id,
-        displayName: model.displayName, enabled: true, capabilities: [...model.capabilities] }));
+      .map(model => ({
+        id: model.id, providerId: source.vendor, accessSourceId: source.id,
+        displayName: managedModelDisplayName(model.displayName, canonical.upstreamPreference,
+          canonical.upstreamPreference !== undefined && isEffectiveBedrockModel(canonical, source.id, model.id)),
+        enabled: true, capabilities: [...model.capabilities],
+      }));
   }).slice(0, 256);
 }

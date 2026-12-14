@@ -1,0 +1,36 @@
+[Unit]
+Description=Matrix OS onboarding guardian log watcher
+After=network-online.target matrix-restore.service
+Wants=network-online.target
+ConditionPathExists=/opt/matrix/bin/matrix-guardian
+ConditionPathExists=/opt/matrix/app/packages/gateway/dist/guardian/watcher/main.js
+ConditionPathIsDirectory=/home/matrix/home/system
+# Stop restarting after a persistent startup failure.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=matrix
+Group=matrix
+# Reads PLATFORM_INTERNAL_URL, MATRIX_HANDLE, MATRIX_CLERK_USER_ID and UPGRADE_TOKEN.
+EnvironmentFile=/opt/matrix/env/host.env
+Environment=MATRIX_HOME=/home/matrix/home
+# Reads journald for the watched units without root.
+SupplementaryGroups=systemd-journal
+# window.json is the only file the watcher writes. Its directory is created as
+# matrix, never as root, so a planted symlink cannot redirect a root chown/chmod.
+ExecStartPre=+/usr/bin/setpriv --reuid=matrix --regid=matrix --init-groups /usr/bin/install -d -m 0750 /home/matrix/home/system/guardian
+ExecStart=/opt/matrix/bin/matrix-guardian
+# Exit 0 means the onboarding window is over; it is not restarted.
+Restart=on-failure
+RestartSec=30
+Nice=10
+MemoryMax=96M
+CPUQuota=5%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/home/matrix/home/system/guardian
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

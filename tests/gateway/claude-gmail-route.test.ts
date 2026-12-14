@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLAUDE_GMAIL_HARNESS_ID, CLAUDE_GMAIL_HARNESS_REVISION, createClaudeGmailRunRoute, observeClaudeGmailRoute } from '../../packages/gateway/src/chat/claude-gmail-route.js';
+import { CLAUDE_GMAIL_HARNESS_ID, createClaudeGmailRunRoute, observeClaudeGmailRoute } from '../../packages/gateway/src/chat/claude-gmail-route.js';
 import { createChatGmailConsentPrompter } from '../../packages/gateway/src/chat/chat-gmail-consent.js';
 import { createChatRunRouteRegistry } from '../../packages/gateway/src/google-data/runtime/chat-run-routes.js';
 
@@ -29,38 +29,47 @@ const notice = { disclosure: { ...disclosure, dataKinds: [...disclosure.dataKind
 describe('Claude Code Gmail route observation', () => {
   it('binds a Claude subscription to the stable account UUID, never a token', async () => {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
-    const route = await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5-20251101', qualified: true });
+    const route = await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5-20251101', harnessVersion: '2.1.334' });
     expect(route).toEqual({ accessSourceId: 'owner_claude_profile', routeLabel: 'Claude Code (claude-opus-4-5-20251101) · Claude subscription',
       identity: { endpoint: 'https://api.anthropic.com/v1/messages?beta=true', api: 'anthropic-messages', modelId: 'claude-opus-4-5-20251101',
-        harnessVersion: CLAUDE_GMAIL_HARNESS_REVISION, harnessId: CLAUDE_GMAIL_HARNESS_ID,
+        harnessVersion: 'claude-code-2.1.334', harnessId: CLAUDE_GMAIL_HARNESS_ID,
         credential: { kind: 'subscription', fingerprint: createHash('sha256').update(accountUuid).digest('hex'), generation: accountUuid } } });
+  });
+
+  it.each(['2.1.317', '2.1.334'])('records the observed CLI build %s in the route identity', async version => {
+    const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
+    const route = await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5-20251101', harnessVersion: version });
+    expect(route?.identity.harnessVersion).toBe(`claude-code-${version}`);
   });
 
   it('binds the owner Anthropic key route to its stored generation', async () => {
     const homePath = await home({ key: { apiKey: 'synthetic-owner-key', credentialGeneration: generation } });
-    const route = await observeClaudeGmailRoute({ homePath, env: { ANTHROPIC_API_KEY: 'synthetic-owner-key' }, modelId: 'claude-sonnet-4-5', qualified: true });
+    const route = await observeClaudeGmailRoute({ homePath, env: { ANTHROPIC_API_KEY: 'synthetic-owner-key' }, modelId: 'claude-sonnet-4-5', harnessVersion: '2.1.334' });
     expect(route).toMatchObject({ accessSourceId: 'owner_anthropic_key', identity: { credential: { kind: 'api_key', generation,
       fingerprint: createHash('sha256').update('synthetic-owner-key').digest('hex') } } });
     expect(JSON.stringify(route)).not.toContain('synthetic-owner-key');
   });
 
   it.each([
-    ['an unqualified CLI', { qualified: false }],
+    ['an unprobed CLI', { harnessVersion: undefined }],
+    ['a CLI below the reviewed floor', { harnessVersion: '2.1.316' }],
+    ['a CLI outside the reviewed family', { harnessVersion: '2.2.0' }],
+    ['a malformed CLI version', { harnessVersion: '2.1.334 (Claude Code)' }],
     ['a custom endpoint', { env: { ANTHROPIC_BASE_URL: 'https://relay.example.invalid' } }],
     ['a relay auth token', { env: { ANTHROPIC_AUTH_TOKEN: 'relay-token' } }],
     ['an unpinned model', { modelId: undefined }],
     ['a key that is not the owner key', { env: { ANTHROPIC_API_KEY: 'other-key' } }],
   ])('yields no route for %s', async (_name, overrides) => {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } }, key: { apiKey: 'synthetic-owner-key', credentialGeneration: generation } });
-    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', qualified: true, ...overrides })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', harnessVersion: '2.1.334', ...overrides })).toBeNull();
   });
 
   it('refuses a symlinked or non-UUID Claude profile', async () => {
     const target = await home({ profile: { oauthAccount: { accountUuid } } });
     const homePath = await home(); await symlink(join(target, '.claude.json'), join(homePath, '.claude.json'));
-    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath }, modelId: 'claude-opus-4-5', harnessVersion: '2.1.334' })).toBeNull();
     const bad = await home({ profile: { oauthAccount: { accountUuid: 'not-a-uuid' } } });
-    expect(await observeClaudeGmailRoute({ homePath: bad, env: { HOME: bad }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath: bad, env: { HOME: bad }, modelId: 'claude-opus-4-5', harnessVersion: '2.1.334' })).toBeNull();
   });
 });
 
@@ -74,7 +83,7 @@ describe('Claude Code run registration', () => {
   }
 
   it('registers the exact model the CLI reports, then denies after a model change', async () => {
-    const f = await setup(); f.run.prepare({ HOME: f.homePath });
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.334');
     f.run.observeModel('claude-opus-4-5-20251101');
     await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
     const { binding, entry } = f.routes.lookup('user_owner', 'run_one')!;
@@ -87,12 +96,43 @@ describe('Claude Code run registration', () => {
     expect(f.routes.lookup('user_owner', 'run_one')).toBeNull();
   });
 
+  it('registers the probed CLI build and ends the run when the live init line reports another build', async () => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
+    f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
+    await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.334');
+    f.run.observeHarnessVersion('2.1.335');
+    expect(await f.routes.resolveIdentity(f.routes.lookup('user_owner', 'run_one')!.binding, new AbortController().signal)).toBeNull();
+  });
+
+  it('registers the build a retained child reports, not the newer executable on disk', async () => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
+    f.run.observeHarnessVersion('2.1.317'); f.run.observeModel('claude-opus-4-5-20251101');
+    await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.317');
+  });
+
+  it.each([['an unqualified', '2.1.316'], ['a missing', undefined]])('never registers when the init line reports %s build', async (_name, reported) => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.334');
+    if (reported) f.run.observeHarnessVersion(reported);
+    f.run.observeModel('claude-opus-4-5-20251101');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(f.routes.size).toBe(0);
+  });
+
+  it('never registers when the executable probe is unqualified', async () => {
+    const f = await setup(); f.run.prepare({ HOME: f.homePath }, '2.1.316');
+    f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(f.routes.size).toBe(0);
+  });
+
   it('never registers organization chats or runs without the call capability', async () => {
     const org = await setup({ type: 'organization' as never, ownerId: 'org_one' });
-    org.run.prepare({ HOME: org.homePath }); org.run.observeModel('claude-opus-4-5');
+    org.run.prepare({ HOME: org.homePath }, '2.1.334'); org.run.observeHarnessVersion('2.1.334'); org.run.observeModel('claude-opus-4-5');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(org.routes.size).toBe(0);
-    const f = await setup(); f.run.observeModel('claude-opus-4-5');
+    const f = await setup(); f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(f.routes.size).toBe(0);
   });
@@ -130,6 +170,7 @@ describe('chat Gmail consent card', () => {
 
 describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () => {
   const claim = { ownerId: 'user_owner', runId: 'run_one' } as never;
+  const probe = async () => '2.1.334';
   async function setup(state: 'ordinary' | 'gmail' | 'unavailable', model = 'claude-opus-4-5-20251101') {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
     const routes = createChatRunRouteRegistry(); const onViolation = vi.fn(); const lifetime = new AbortController();
@@ -141,25 +182,43 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   }
   it('lets an ordinary chat start without registering a route', async () => {
     const f = await setup('ordinary');
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('allowed');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, undefined, probe)).toBe('allowed');
     expect(f.routes.size).toBe(0); expect(f.continuation.admitContinuation).not.toHaveBeenCalled();
   });
   it.each(['unavailable'] as const)('denies a chat whose Gmail context is %s', async state => {
     const f = await setup(state);
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, undefined, probe)).toBe('denied');
   });
   it('denies a Gmail-bearing chat on a moving model alias', async () => {
     const f = await setup('gmail', 'opus');
-    expect(await f.run.admitContinuation({ HOME: f.homePath })).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, undefined, probe)).toBe('denied');
     expect(f.continuation.admitContinuation).not.toHaveBeenCalled();
+  });
+  it('re-authorizes on the probed CLI build and denies when the CLI cannot be qualified', async () => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('allowed');
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.334');
+    for (const unqualified of [async () => undefined, async () => '2.1.316', async () => { throw new Error('probe failed'); }]) {
+      const g = await setup('gmail');
+      expect(await g.run.admitContinuation({ HOME: g.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, unqualified)).toBe('denied');
+      expect(g.continuation.admitContinuation).not.toHaveBeenCalled();
+    }
+  });
+  it('continues on a retained child build that differs from the upgraded executable', async () => {
+    const f = await setup('gmail');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, async () => '2.1.317')).toBe('allowed');
+    f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.317');
+    expect(f.onViolation).not.toHaveBeenCalled();
+    expect(f.routes.lookup('user_owner', 'run_one')!.entry.identity.harnessVersion).toBe('claude-code-2.1.317');
+    f.run.observeHarnessVersion('2.1.334'); expect(f.onViolation).toHaveBeenCalledOnce();
   });
   it('denies when saved Gmail sources are not authorized for this route', async () => {
     const f = await setup('gmail'); f.continuation.admitContinuation.mockRejectedValueOnce(new Error('route_not_approved'));
-    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('denied');
   });
   it('continues only in the already-recorded native session, recorded before launch', async () => {
     const f = await setup('gmail');
-    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('allowed');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('allowed');
     expect(f.continuation.recordSession).toHaveBeenCalledWith({ ownerId: 'user_owner', chatId: 'chat_one', sessionId: '923e4567-e89b-42d3-a456-426614174000' });
     f.run.observeSession('923e4567-e89b-42d3-a456-426614174000'); expect(f.onViolation).not.toHaveBeenCalled();
     f.run.observeSession('a23e4567-e89b-42d3-a456-426614174000'); expect(f.onViolation).toHaveBeenCalledOnce();
@@ -170,16 +229,16 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
     ['a non-UUID session', { sessionId: 'synthetic_session' }],
   ])('denies a Gmail-bearing chat with %s', async (_name, resumeState) => {
     const f = await setup('gmail');
-    expect(await f.run.admitContinuation({ HOME: f.homePath }, resumeState)).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, resumeState, probe)).toBe('denied');
     expect(f.continuation.recordSession).not.toHaveBeenCalled();
   });
   it('denies when the session cannot be recorded before launch', async () => {
     const f = await setup('gmail'); f.continuation.recordSession.mockRejectedValueOnce(new Error('full'));
-    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('denied');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('denied');
   });
   it('records the session before a tool read releases Gmail data, and refuses without one', async () => {
     const f = await setup('ordinary');
-    f.run.prepare({ HOME: f.homePath }); f.run.observeModel('claude-opus-4-5-20251101');
+    f.run.prepare({ HOME: f.homePath }, '2.1.334'); f.run.observeHarnessVersion('2.1.334'); f.run.observeModel('claude-opus-4-5-20251101');
     await vi.waitFor(() => expect(f.routes.lookup('user_owner', 'run_one')).not.toBeNull());
     const entry = f.routes.lookup('user_owner', 'run_one')!.entry;
     await expect(entry.beforeRelease!()).rejects.toThrow();
@@ -190,7 +249,7 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
   });
   it('re-authorizes before launch and ends the run on a later model change', async () => {
     const f = await setup('gmail');
-    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' })).toBe('allowed');
+    expect(await f.run.admitContinuation({ HOME: f.homePath }, { sessionId: '923e4567-e89b-42d3-a456-426614174000' }, probe)).toBe('allowed');
     expect(f.continuation.admitContinuation).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'user_owner', runId: 'run_one' }));
     expect(f.routes.lookup('user_owner', 'run_one')?.binding.route.modelId).toBe('claude-opus-4-5-20251101');
     f.run.observeModel('claude-opus-4-5-20251101'); expect(f.onViolation).not.toHaveBeenCalled();
@@ -201,7 +260,7 @@ describe('Claude Code Gmail continuation (saved Gmail data in later turns)', () 
 describe('Claude transcript location is the one purge erases', () => {
   it('refuses a custom Claude config directory or a foreign HOME', async () => {
     const homePath = await home({ profile: { oauthAccount: { accountUuid } } });
-    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath, CLAUDE_CONFIG_DIR: '/elsewhere' }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
-    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: '/home/someone-else' }, modelId: 'claude-opus-4-5', qualified: true })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: homePath, CLAUDE_CONFIG_DIR: '/elsewhere' }, modelId: 'claude-opus-4-5', harnessVersion: '2.1.334' })).toBeNull();
+    expect(await observeClaudeGmailRoute({ homePath, env: { HOME: '/home/someone-else' }, modelId: 'claude-opus-4-5', harnessVersion: '2.1.334' })).toBeNull();
   });
 });

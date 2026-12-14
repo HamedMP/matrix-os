@@ -1,4 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { createAccountDeletionRoutes } from '../../packages/platform/src/account-deletion/routes.js';
+import { ensureGuardianState, getGuardianState } from '../../packages/platform/src/database/onboarding-guardian.js';
 import {
   backfillClerkUsersToPlatformDb,
   buildPlatformUserFromClerkUser,
@@ -232,5 +235,108 @@ describe('clerk user sync', () => {
       displayName: 'Renamed Neo',
       email: 'new-neo@example.com',
     });
+  });
+});
+
+describe('Clerk user.created starts the onboarding guardian window', () => {
+  let db: PlatformDB;
+  const secret = Buffer.from('s'.repeat(32));
+  const owner = 'user_guardianNew';
+
+  beforeEach(async () => {
+    ({ db } = await createTestPlatformDb());
+  });
+
+  afterEach(async () => {
+    await destroyTestPlatformDb(db);
+  });
+
+  function app(onUserCreated: (id: string, now: Date) => Promise<void>, withDeletionService = true) {
+    const service = { schedule: vi.fn(), get: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(), isBlocked: vi.fn() };
+    return createAccountDeletionRoutes({
+      service: withDeletionService ? service as never : undefined,
+      verify: async () => null,
+      webhookSecret: 'whsec_' + secret.toString('base64'),
+      newRequestsEnabled: true,
+      onUserCreated,
+    });
+  }
+
+  function deliver(target: ReturnType<typeof app>, eventId: string, signature?: string,
+    payload: unknown = { type: 'user.created', data: { id: owner, object: 'user' } }) {
+    const body = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const sig = signature ?? createHmac('sha256', secret).update(`${eventId}.${timestamp}.${body}`).digest('base64');
+    return target.request('/webhooks/clerk/users', {
+      method: 'POST',
+      headers: { 'svix-id': eventId, 'svix-timestamp': timestamp, 'svix-signature': 'v1,' + sig },
+      body,
+    });
+  }
+
+  it('creates the guardian row and keeps the window on redelivery', async () => {
+    const clock = [new Date('2026-12-01T10:00:00.000Z'), new Date('2026-12-02T10:00:00.000Z')];
+    const target = app((id) => ensureGuardianState(db, { clerkUserId: id, now: clock.shift()! }));
+
+    const first = await deliver(target, 'evt_created_1');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: true });
+    const created = await getGuardianState(db, owner);
+    expect(created?.windowStartedAt).toBe('2026-12-01T10:00:00.000Z');
+
+    expect((await deliver(target, 'evt_created_1')).status).toBe(200);
+    expect((await getGuardianState(db, owner))?.windowEndsAt).toBe(created?.windowEndsAt);
+  });
+
+  it('starts the window at Clerk created_at when a replay arrives late', async () => {
+    const createdAt = Date.now() - 3 * 86_400_000;
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }));
+    const res = await deliver(target, 'evt_created_late', undefined,
+      { type: 'user.created', data: { id: owner, object: 'user', created_at: createdAt } });
+    expect(res.status).toBe(200);
+    expect((await getGuardianState(db, owner))?.windowEndsAt).toBe(new Date(createdAt + 14 * 86_400_000).toISOString());
+  });
+
+  it('falls back to receipt time for a future or invalid created_at', async () => {
+    const seen: Date[] = [];
+    const target = app(async (_id, now) => { seen.push(now); });
+    const before = Date.now();
+    await deliver(target, 'evt_created_future', undefined,
+      { type: 'user.created', data: { id: owner, created_at: Date.now() + 86_400_000 } });
+    await deliver(target, 'evt_created_bad', undefined,
+      { type: 'user.created', data: { id: owner, created_at: 'yesterday' } });
+    expect(seen).toHaveLength(2);
+    for (const now of seen) expect(Math.abs(now.getTime() - before)).toBeLessThan(5_000);
+  });
+
+  it('rejects a malformed user.created payload without creating state', async () => {
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }));
+    const res = await deliver(target, 'evt_created_bad_id', undefined,
+      { type: 'user.created', data: { id: 'not-a-clerk-id' } });
+    expect(res.status).toBe(422);
+    expect(await db.executor.selectFrom('onboarding_guardian_state').selectAll().execute()).toEqual([]);
+  });
+
+  it('rejects a bad signature without creating state', async () => {
+    const onUserCreated = vi.fn(async () => {});
+    const res = await deliver(app(onUserCreated), 'evt_created_2', Buffer.from('forged').toString('base64'));
+    expect(res.status).toBe(401);
+    expect(onUserCreated).not.toHaveBeenCalled();
+  });
+
+  it('starts the window when account deletion is not configured', async () => {
+    const target = app((id, now) => ensureGuardianState(db, { clerkUserId: id, now }), false);
+    const res = await deliver(target, 'evt_created_no_deletion');
+    expect(res.status).toBe(200);
+    expect(await getGuardianState(db, owner)).toBeDefined();
+    // Deletion events still need the deletion service, so Clerk keeps retrying them.
+    const deleted = await deliver(target, 'evt_deleted_no_deletion', undefined,
+      { type: 'user.deleted', data: { id: owner, deleted: true } });
+    expect(deleted.status).toBe(503);
+  });
+
+  it('returns 503 so Clerk retries when the guardian store fails', async () => {
+    const res = await deliver(app(async () => { throw new Error('db down'); }), 'evt_created_3');
+    expect(res.status).toBe(503);
   });
 });

@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, createReadStream, type BigIntStats } from "node:fs";
+import { lstat, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname, posix } from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
@@ -14,8 +14,17 @@ import {
 } from "./path-security.js";
 import { createFileDownloadStream, parseByteRange, type FileDownloadStreamOptions } from "./file-download-stream.js";
 import { isDirectChatAttachmentPath } from "./chat/attachment-cleanup.js";
+import { lstatOrNull } from "./app-files/paths.js";
+import { OwnerFileLockBusyError, withOwnerFilePublishLock } from "./owner-file-mutations.js";
 
 const FILE_BLOB_BODY_LIMIT = 10 * 1024 * 1024;
+const FILE_BLOB_ETAG = /^"[0-9a-f]{64}"$/;
+const FILE_BLOB_CACHE_CONTROL = "private, no-store, no-transform";
+
+function blobRevision(info: BigIntStats): string {
+  const identity = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  return '"' + createHash("sha256").update(identity).digest("hex") + '"';
+}
 
 const BoolQuerySchema = z
   .enum(["true", "false"])
@@ -94,16 +103,32 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     const resolved = resolveExistingFileApiPath(deps.homePath, parsed.path);
     if (!resolved) return c.json({ error: "not_found" }, 404);
 
-    const stats = await stat(resolved);
-    if (!stats.isFile()) return c.json({ error: "not_file" }, 400);
-    if (stats.size > FILE_BLOB_BODY_LIMIT) return c.json({ error: "payload_too_large" }, 413);
+    const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const before = await handle.stat({ bigint: true });
+      if (!before.isFile()) return c.json({ error: "not_file" }, 400);
+      if (before.size > BigInt(FILE_BLOB_BODY_LIMIT)) return c.json({ error: "payload_too_large" }, 413);
 
-    const body = await readFile(resolved);
-    return c.body(body, 200, {
-      "Content-Type": getMimeType(extname(basename(resolved))),
-      "Content-Length": String(stats.size),
-      "Cache-Control": "private, no-store",
-    });
+      const body = Buffer.alloc(Number(before.size) + 1);
+      let total = 0;
+      while (total < body.length) {
+        const { bytesRead } = await handle.read(body, total, body.length - total, total);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      const revision = blobRevision(before);
+      if (BigInt(total) !== before.size || blobRevision(await handle.stat({ bigint: true })) !== revision) {
+        return c.json({ error: "file_changed" }, 409);
+      }
+      return c.body(body.subarray(0, total), 200, {
+        "Content-Type": getMimeType(extname(basename(resolved))),
+        "Content-Length": String(total),
+        "Cache-Control": FILE_BLOB_CACHE_CONTROL,
+        ETag: revision,
+      });
+    } finally {
+      await handle.close();
+    }
   });
 
   app.on("HEAD", "/media", async (c) => {
@@ -157,6 +182,11 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     const parsed = parseQuery(c);
     if (!parsed) return invalidPath(c);
 
+    const expectedRevision = c.req.header("if-match");
+    if (expectedRevision !== undefined && (!FILE_BLOB_ETAG.test(expectedRevision) || parsed.force || parsed.filename)) {
+      return c.json({ error: "invalid_file_revision" }, 400);
+    }
+    const conflict = () => c.json({ error: "file_changed" }, 412);
     let destinationPath = parsed.path;
     let resolved = resolveWritableFileApiPath(deps.homePath, destinationPath);
     if (!resolved) return invalidPath(c);
@@ -164,6 +194,7 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     try {
       const existing = await lstat(resolved);
       if (existing.isDirectory()) {
+        if (expectedRevision !== undefined) return conflict();
         if (!parsed.filename) return c.json({ error: "not_file" }, 400);
         destinationPath = posix.join(destinationPath, parsed.filename);
         resolved = resolveWritableFileApiPath(deps.homePath, destinationPath);
@@ -187,35 +218,46 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     if (!resolved || isDeniedFileApiMutationPath(deps.homePath, destinationPath)) return invalidPath(c);
     const uploadPath = resolved;
     const operation = async (): Promise<Response> => {
-      let mode = parsed.secret ? 0o600 : 0o644;
-      try {
-        const existing = await lstat(uploadPath);
-        if (existing.isDirectory()) return c.json({ error: "not_file" }, 400);
-        if (!parsed.force) return c.json({ error: "file_exists" }, 409);
-        // A replacement must retain any restrictions on the original file.
-        if (existing.isFile()) mode = existing.mode & (parsed.secret ? 0o600 : 0o777);
-      } catch (error: unknown) {
-        if (!isMissingFileError(error)) throw error;
-      }
-
       const body = Buffer.from(await c.req.arrayBuffer());
       const parent = dirname(uploadPath);
       const tmpPath = `${uploadPath}.matrix-upload-${randomUUID()}.tmp`;
 
       try {
-        await mkdir(parent, { recursive: true, mode: 0o700 });
-        await writeFile(tmpPath, body, { flag: "wx", mode });
-        await rename(tmpPath, uploadPath);
-        return c.json({ ok: true, path: destinationPath, size: body.byteLength });
-      } catch (err: unknown) {
-        await safeUnlink(tmpPath);
-        if (
-          err instanceof Error &&
-          "code" in err &&
-          (err as NodeJS.ErrnoException).code === "ENOENT"
-        ) {
-          return invalidPath(c);
+        if (expectedRevision === undefined) await mkdir(parent, { recursive: true, mode: 0o700 });
+        const temp = await open(tmpPath, "wx", 0o600);
+        let published = false;
+        try {
+          await temp.writeFile(body);
+          return await withOwnerFilePublishLock(deps.homePath, uploadPath, async lock => {
+            if (resolveWritableFileApiPath(deps.homePath, destinationPath) !== uploadPath
+              || isDeniedFileApiMutationPath(deps.homePath, destinationPath)) return invalidPath(c);
+            const current = await lstatOrNull(uploadPath, true);
+            if (expectedRevision !== undefined) {
+              if (!current?.isFile() || blobRevision(current) !== expectedRevision) return conflict();
+            } else {
+              if (current?.isDirectory()) return c.json({ error: "not_file" }, 400);
+              if (current && !parsed.force) return c.json({ error: "file_exists" }, 409);
+            }
+            // Keep the staged bytes private until the lock confirms the target's current mode.
+            const mode = current?.isFile() ? Number(current.mode) & (parsed.secret ? 0o600 : 0o777)
+              : parsed.secret ? 0o600 : 0o644;
+            await temp.chmod(mode & ~process.umask());
+            await lock.assertHeld();
+            await rename(tmpPath, uploadPath);
+            published = true;
+            const written = await temp.stat({ bigint: true });
+            return c.json({ ok: true, path: destinationPath, size: body.byteLength }, 200, {
+              "Cache-Control": FILE_BLOB_CACHE_CONTROL,
+              ETag: blobRevision(written),
+            });
+          });
+        } finally {
+          try { await temp.close(); }
+          finally { if (!published) await safeUnlink(tmpPath); }
         }
+      } catch (err: unknown) {
+        if (err instanceof OwnerFileLockBusyError) return c.json({ error: "file_service_unavailable" }, 503);
+        if (isMissingFileError(err)) return expectedRevision === undefined ? invalidPath(c) : conflict();
         console.error("[file-blob] upload failed:", err instanceof Error ? err.message : String(err));
         return c.json({ error: "write_failed" }, 500);
       }

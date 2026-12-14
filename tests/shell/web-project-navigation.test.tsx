@@ -275,35 +275,49 @@ it("keeps the owner's projects visible when the account is also an organization 
 });
 
 it("shows an empty state and a retryable error without making project records disappear", async () => {
-  const response = vi.fn()
-    .mockResolvedValueOnce(Response.json({ projects: [], nextCursor: null }))
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ projects: [{ id: "proj_france", slug: "france", name: "France" }], nextCursor: null }));
-  vi.stubGlobal("fetch", response);
   const props = { gatewayUrl: "https://example.test/vm/main", scopeKey: "owner/main", chats: [], onSelectChat: vi.fn() };
+  const url = `${props.gatewayUrl}/api/workspace/projects`;
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ projects: [] }));
+  vi.stubGlobal("fetch", ((input, init) => String(input) === url
+    ? request(input, init)
+    : Promise.resolve(new Response(null, { status: 404 }))) satisfies typeof fetch);
   const view = render(<Nav {...props} />);
   expect(await screen.findByText("No projects on this computer yet.")).toBeTruthy();
+
+  request.mockImplementation(async () => new Response(null, { status: 503 }));
   view.rerender(<Nav {...props} scopeKey="owner/main/reloaded" />);
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Projects could not be loaded.");
+
+  request.mockImplementation(async () => Response.json({ projects: [{ id: "proj_france", slug: "france", name: "France" }] }));
   fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
   expect(await screen.findByRole("button", { name: "Expand France chats" })).toBeTruthy();
-  expect(response).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it("drops prior computer projects immediately and ignores their late response", async () => {
   let finishOld!: (response: Response) => void;
   const oldRequest = new Promise<Response>(resolve => { finishOld = resolve; });
-  const response = vi.fn(async (url: string) => url.includes("/vm/old/")
+  const oldGateway = "https://example.test/vm/old";
+  const newGateway = "https://example.test/vm/new";
+  const oldUrl = `${oldGateway}/api/workspace/projects`;
+  const newUrl = `${newGateway}/api/workspace/projects`;
+  const request = vi.fn<typeof fetch>(async (input) => String(input) === oldUrl
     ? oldRequest
-    : Response.json({ projects: [{ id: "proj_new", slug: "new", name: "New computer" }], nextCursor: null }));
-  vi.stubGlobal("fetch", response);
+    : Response.json({ projects: [{ id: "proj_new", slug: "new", name: "New computer" }] }));
+  vi.stubGlobal("fetch", ((input, init) => [oldUrl, newUrl].includes(String(input))
+    ? request(input, init)
+    : Promise.resolve(new Response(null, { status: 404 }))) satisfies typeof fetch);
   const props = { scopeKey: "owner", chats: [], onSelectChat: vi.fn() };
-  const view = render(<Nav {...props} gatewayUrl="https://example.test/vm/old" />);
-  view.rerender(<Nav {...props} gatewayUrl="https://example.test/vm/new" />);
+  const view = render(<Nav {...props} gatewayUrl={oldGateway} />);
+  expect(request).toHaveBeenCalledExactlyOnceWith(oldUrl, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  view.rerender(<Nav {...props} gatewayUrl={newGateway} />);
   expect(await screen.findByRole("button", { name: "Expand New computer chats" })).toBeTruthy();
-  finishOld(Response.json({ projects: [{ id: "proj_old", slug: "old", name: "Old computer" }], nextCursor: null }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Expand Old computer chats" })).toBeNull());
-  expect(response).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    finishOld(Response.json({ projects: [{ id: "proj_old", slug: "old", name: "Old computer" }] }));
+  });
+  expect(screen.queryByRole("button", { name: "Expand Old computer chats" })).toBeNull();
+  expect(request.mock.calls.map(([input]) => input)).toEqual([oldUrl, newUrl]);
+  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });
 
 it("does not show one account's projects when the account changes on the same computer", async () => {
@@ -732,14 +746,21 @@ it("lays out projects like the other rail sections and older chats like ordinary
 });
 
 it("continues paging older project chats beyond 1,000 rows with a bounded window", async () => {
-  let page = 0;
-  const request = vi.fn(async (url: string) => {
+  const requestPage = vi.fn(async (projectId: string, cursor: string | null) => {
+    const page = cursor === null ? 1 : Number(cursor.slice("chatcur_page_".length));
     // Every page is full and claims more, as a very large project would.
-    const batch = url.includes("projectId=france") ? `s${page}` : `i${++page}`;
+    const batch = `${projectId === "france" ? "s" : "i"}${page}`;
     return Response.json({ items: Array.from({ length: 100 }, (_, index) => ({ chat: { id: `chat_${batch}_${index}`, title: `Older ${batch} ${index}` } })),
-      nextCursor: "chatcur_more" });
+      nextCursor: `chatcur_page_${page + 1}` });
   });
-  vi.stubGlobal("fetch", request);
+  vi.stubGlobal("fetch", async (url: string) => {
+    const { pathname, searchParams } = new URL(url);
+    const projectId = searchParams.get("projectId");
+    if (pathname !== "/vm/main/api/chats" || (projectId !== "proj_france" && projectId !== "france")) {
+      return new Response(null, { status: 404 });
+    }
+    return requestPage(projectId, searchParams.get("cursor"));
+  });
   const { result } = renderHook(() => usePagedProjectChats({ id: "proj_france", slug: "france", name: "France" }, "https://example.test/vm/main", false, true));
   for (let loads = 0; loads < 10; loads += 1) {
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -749,9 +770,10 @@ it("continues paging older project chats beyond 1,000 rows with a bounded window
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.fetched).toHaveLength(500);
   expect(result.current.fetched.some(row => row.id === "chat_i11_99")).toBe(true);
+  expect(result.current.fetched.some(row => row.id === "chat_s11_99")).toBe(true);
   expect(result.current.capped).toBe(false);
   expect(result.current.hasMore).toBe(true);
-  expect(request).toHaveBeenCalledTimes(22);
+  expect(requestPage).toHaveBeenCalledTimes(22);
 });
 it("refreshes an expanded server-paged project when a new live chat joins it", async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({projects:[{id:"proj_new",slug:"proj_new",name:"New project"}]})));

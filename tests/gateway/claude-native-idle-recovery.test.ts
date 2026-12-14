@@ -224,9 +224,23 @@ describe("private native Claude idle recovery", () => {
     }
   });
 
-  it("stops an adjacent native version even if it acknowledges hooks and MCP", async () => {
+  it.each(["2.1.334", "2.1.400"])("restores an idle session on later reviewed-family build %s", async version => {
     const f = fixture();
-    f.child.version = "2.1.316";
+    f.child.version = version;
+    try {
+      await f.pool.restoreIdle(f.restore);
+      f.child.prompt("due", tickId, prompt);
+      await ready();
+      expect(f.child.kill).not.toHaveBeenCalled();
+      expect(f.admitRecoveredPhase).toHaveBeenCalledOnce();
+    } finally {
+      await f.pool.close();
+    }
+  });
+
+  it.each(["2.1.316", "2.2.0", "garbage"])("stops native version %s even if it acknowledges hooks and MCP", async version => {
+    const f = fixture();
+    f.child.version = version;
     try {
       await expect(f.pool.restoreIdle(f.restore)).rejects.toThrow();
       expect(f.child.kill).toHaveBeenCalledWith("SIGTERM");

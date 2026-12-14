@@ -2,6 +2,7 @@ import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-s
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
 import { bootstrapChatDriveProjects } from "./drive-project-database.js";
+import { bootstrapChatExecutionDefaults } from "./execution-defaults.js";
 import { bootstrapChatImports, type ChatImportDatabase } from "./import-database.js";
 export type { ChatImportJobsTable, ChatImportMessagesTable } from "./import-database.js";
 import { bootstrapChatMetadata } from "./metadata-schema.js";
@@ -42,6 +43,7 @@ export interface ChatsTable {
   revision: ColumnType<number, number | undefined, number>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
+  slack_private_source: Generated<boolean>;
   user_state: JsonValue | null;
   shell_state: JsonValue | null;
   fork_provenance: JsonValue | null;
@@ -86,6 +88,7 @@ export interface ChatMessagesTable {
   run_id: string | null;
   actor_id: string | null;
   parts: JsonValue;
+  follow_up_suggestion: ColumnType<string | null, string | null | undefined, string | null>;
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
@@ -138,6 +141,8 @@ export interface ChatAttachmentsTable {
 }
 
 export interface ChatTurnsTable {
+  /** Server-only original-input provenance; never projected into public Turn JSON. */
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
@@ -168,12 +173,14 @@ export interface ChatRunsTable {
   history_boundary_seq: number;
   context_snapshot: Generated<unknown>;
   request_hash: Generated<string | null>;
+  follow_up_filtering: Generated<boolean>;
   capability_snapshot: JsonValue;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
 
 export interface ChatQueuedTurnsTable {
+  owner_http_input: Generated<boolean>;
   id: string;
   chat_id: string;
   client_request_id: string;
@@ -228,6 +235,7 @@ export interface ChatRunEventsTable {
   run_id: string;
   run_seq: Generated<number | null>;
   event: JsonValue;
+  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -353,6 +361,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       revision BIGINT NOT NULL DEFAULT 0,
       message_count BIGINT NOT NULL DEFAULT 0,
       collaboration JSONB,
+      slack_private_source BOOLEAN NOT NULL DEFAULT FALSE,
       user_state JSONB,
       shell_state JSONB,
       fork_provenance JSONB,
@@ -367,6 +376,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
     )
   `.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS slack_private_source BOOLEAN NOT NULL DEFAULT FALSE`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_side_threads (
       id TEXT PRIMARY KEY,
@@ -507,6 +517,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_credentials_chat_message ON chat_credentials(chat_id, message_id)`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
+  await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS follow_up_filtering BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`
     ALTER TABLE chat_runs
     ADD COLUMN IF NOT EXISTS execution_root_fingerprint TEXT
@@ -569,6 +580,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       UNIQUE (chat_id, client_request_id)
     )
   `.execute(db);
+  await sql`ALTER TABLE chat_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS owner_http_input BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS actor_request_id TEXT`.execute(db);
@@ -687,7 +700,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
+    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
   `.execute(db);
   await sql`
     WITH existing_max AS (
@@ -770,6 +784,27 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  // Pre-release previews wrote draft parts into messages and captured outbox
+  // content. Remove those optional drafts once, keeping the reply and cursor.
+  // The column and cleanup commit together so a failed upgrade can retry.
+  await sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'chat_messages'::regclass AND attname = 'follow_up_suggestion' AND NOT attisdropped
+      ) THEN
+        ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS follow_up_suggestion TEXT
+          CHECK (char_length(follow_up_suggestion) BETWEEN 1 AND 360);
+        UPDATE chat_messages
+        SET parts = jsonb_path_query_array(parts, '$[*] ? (@.type != "follow_up_suggestion")')
+        WHERE parts @> '[{"type":"follow_up_suggestion"}]'::jsonb;
+        UPDATE chat_outbox
+        SET payload = payload - 'streamContent'
+        WHERE payload @? '$.streamContent.messages[*].parts[*] ? (@.type == "follow_up_suggestion")';
+      END IF;
+    END $$;
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_deletions (
       owner_type TEXT NOT NULL CHECK (owner_type IN ('personal', 'organization')),
@@ -832,6 +867,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_owner_cursor ON chat_outbox(owner_type, owner_id, cursor)`.execute(db);
   await bootstrapChatReadState(db);
   await bootstrapChatDriveProjects(db);
+  await bootstrapChatExecutionDefaults(db);
   await bootstrapCompanyDriveSharingIndexes(db);
   await bootstrapBrowserApprovalMetadata(db);
 }

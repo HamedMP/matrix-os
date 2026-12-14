@@ -72,6 +72,18 @@ function createDeps(overrides: Partial<Parameters<typeof createIpcHandler>[0]> =
 
 describe("createIpcHandler", () => {
   describe("status", () => {
+    it("reports a startup failure while the daemon is still running", async () => {
+      const { deps } = createDeps({
+        startupFailed: () => true,
+        connectionState: () => "connecting",
+        syncState: { ...baseState(), conflicts: {} },
+      });
+      const handle = createIpcHandler(deps);
+      expect(await handle("status", {})).toMatchObject({
+        service: "running", status: "error",
+      });
+      expect(await handle("getConfig", {})).toMatchObject({ startupFailed: true });
+    });
     it("does not report synced while failed work remains", async () => {
       const { deps } = createDeps({ syncState: { ...baseState(), conflicts: {} }, connectionState: () => "online", pendingFailureCount: () => 1 });
       expect(await createIpcHandler(deps)("status", {})).toMatchObject({ status: "error", pendingFailureCount: 1 });

@@ -72,6 +72,7 @@ export function statusResponse(row: UserMachineRecord): StatusResponse {
     runtimeSlot: row.runtimeSlot,
     runtimeTokenEpoch: row.runtimeTokenEpoch,
     provisioningClass: row.provisioningClass,
+    substrate: row.substrate,
     activationState: row.activationState,
     status: row.status as CustomerVpsStatus,
     imageVersion: row.imageVersion,

@@ -11,7 +11,7 @@ import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopR
 interface WebRequestLike {
   onBeforeSendHeaders(
     listener: (
-      details: { url: string; method?: string; requestHeaders: Record<string, string> },
+      details: { url: string; method?: string; requestHeaders: Record<string, string>; webContentsId?: number },
       callback: (response: { requestHeaders: Record<string, string>; cancel?: boolean }) => void,
     ) => void,
   ): void;
@@ -176,6 +176,25 @@ export function buildRendererCsp(gatewayOrigin: string | null, rendererOrigin: s
   ].join("; ");
 }
 
+const APP_LAUNCH_TOKEN_PATH = /^\/api\/apps\/[^/]+\/session-token$/;
+
+/**
+ * The main process's own request for an app launch token. It has no web
+ * contents, so no page made it, and it goes without an Origin: the gateway
+ * records a native app session only then.
+ */
+function isAppLaunchTokenRequest(requestUrl: string, method: string | undefined, gatewayOrigin: string | null): boolean {
+  return shouldInjectAuth(requestUrl, gatewayOrigin)
+    && (method ?? "GET").toUpperCase() === "POST"
+    && APP_LAUNCH_TOKEN_PATH.test(new URL(requestUrl).pathname);
+}
+
+function deleteOrigin(headers: Record<string, string>): void {
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === "origin") delete headers[name];
+  }
+}
+
 export function installHeaderInjection(
   rendererSession: SessionLike,
   getToken: () => string | null,
@@ -199,7 +218,11 @@ export function installHeaderInjection(
     if (token && shouldInjectAuth(details.url, gatewayOrigin)) {
       details.requestHeaders["Authorization"] = `Bearer ${token}`;
     }
-    setGatewayRequestOrigin(details.url, details.method, gatewayOrigin, details.requestHeaders);
+    if (details.webContentsId === undefined && isAppLaunchTokenRequest(details.url, details.method, gatewayOrigin)) {
+      deleteOrigin(details.requestHeaders);
+    } else {
+      setGatewayRequestOrigin(details.url, details.method, gatewayOrigin, details.requestHeaders);
+    }
     if (rendererOrigin === "null" && shouldInjectAuth(details.url, gatewayOrigin)) {
       // shouldInjectAuth has already parsed and validated this URL against the
       // active gateway origin, so constructing it here cannot fail.

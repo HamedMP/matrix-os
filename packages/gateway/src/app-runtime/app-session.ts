@@ -8,6 +8,8 @@ export const AppSessionPayload = z.object({
   scope: z.literal("personal"),
   iat: z.number().int().positive(),
   exp: z.number().int().positive(),
+  /** A native client created this session. Absent on browser-created and older cookies. */
+  native: z.literal(true).optional(),
 });
 
 export type AppSessionPayloadType = z.infer<typeof AppSessionPayload>;

@@ -1,5 +1,6 @@
 /** Self-host private network settings, written to host.env by install-server.sh (spec 2701). */
-export type PrivateNetworkAccessMode = "tailscale" | "headscale" | "public";
+/** `tunnel`: a connected public install, reached only through the owner's Matrix account (spec 2707). */
+export type PrivateNetworkAccessMode = "tailscale" | "headscale" | "public" | "tunnel";
 
 export interface PrivateNetworkConfig {
   selfHosted: boolean;
@@ -16,7 +17,7 @@ export interface PrivateNetworkConfig {
   tailnetScheme: "http" | "https" | null;
 }
 
-const ACCESS_MODES = new Set<PrivateNetworkAccessMode>(["tailscale", "headscale", "public"]);
+const ACCESS_MODES = new Set<PrivateNetworkAccessMode>(["tailscale", "headscale", "public", "tunnel"]);
 
 // Same path characters the installer accepts for --login-server; the value is
 // also printed into the join command, so nothing shell-sensitive gets through.

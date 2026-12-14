@@ -1,11 +1,12 @@
-import { assertPrivateRoutineRequest } from "./private-routine-authority.js";
+import { hasOwnerHttpInput } from "./owner-http-input.js";
+import { assertPrivateChatAdmission, hasNonPrivateChatScope } from "./private-routine-authority.js";
 import { createHash } from "node:crypto";
 import { verifyClaudeNativeRecoveryGeneration, type ClaudeNativeRecoveryAdmissionFence } from "./claude-native-recovery-store.js";
 import { NATIVE_SCHEDULED_INPUT_TEXT, nativeScheduledRequestHash, nativeScheduledRequestId, NativeScheduledSourceSchema, readNativeScheduledSource, sameNativeScheduledRun, type NativeScheduledSource } from "./native-scheduled-source.js";
 import { associateAdmittedDriveChat } from "./drive-project-database.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import {
-  CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
+  chatMessageContentParts, CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
   CanonicalChatTurnSchema, CanonicalOwnerScopeSchema,
   type CanonicalChatMessage, type CanonicalChatTurn,
 } from "@matrix-os/contracts";
@@ -89,9 +90,9 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         const accepted = await deps.hydrateAdmission(trx, owner, toTurn(duplicate));
         const original = await trx.selectFrom("chat_runs").selectAll()
           .where("turn_id", "=", duplicate.id).orderBy("attempt", "asc").executeTakeFirstOrThrow();
-        const requestHash = input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts });
+        const requestHash = input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: chatMessageContentParts(message.parts) });
         if ((original.request_hash ?? accepted.run.context?.requestHash
-          ?? chatContextRequestHash({ ...accepted.run, parts: accepted.message.parts })) !== requestHash) {
+          ?? chatContextRequestHash({ ...accepted.run, parts: chatMessageContentParts(accepted.message.parts) })) !== requestHash) {
           throw new ChatConflictError(input.chatId, Number(current.revision));
         }
         return accepted;
@@ -99,7 +100,10 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
       if (current.lifecycle !== "active") {
         throw new ChatConflictError(input.chatId, Number(current.revision));
       }
-      await assertPrivateRoutineRequest(trx, owner, input.chatId, turn.clientRequestId);
+      if (run.context?.botCreation && (current.project_id || await hasNonPrivateChatScope(trx, owner, input.chatId))) {
+        throw new ChatConflictError(input.chatId, Number(current.revision));
+      }
+      await assertPrivateChatAdmission(trx, owner, input.chatId, turn.clientRequestId, run.context?.botCreation, Boolean(run.context?.botChatSources));
       if (current.collaboration !== null) {
         throw new ChatConflictError(input.chatId, Number(current.revision));
       }
@@ -147,6 +151,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         }).execute();
       }
       await trx.insertInto("chat_turns").values({
+        owner_http_input: !source && hasOwnerHttpInput(owner, input, message.actorId),
         id: turn.id,
         chat_id: input.chatId,
         client_request_id: turn.clientRequestId,
@@ -175,7 +180,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         completed_at: run.completedAt ?? null,
         history_boundary_seq: run.historyBoundarySeq,
         context_snapshot: run.context ? jsonb(run.context) : null,
-        request_hash: input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts }),
+        request_hash: input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: chatMessageContentParts(message.parts) }),
         capability_snapshot: jsonb(run.capabilitySnapshot),
         created_at: run.createdAt,
         updated_at: run.updatedAt,

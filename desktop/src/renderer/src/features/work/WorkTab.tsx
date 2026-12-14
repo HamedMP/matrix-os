@@ -4,7 +4,7 @@ import { chatImportSourceVersionUrl } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
 import { mergeCanonicalChatRecord } from "@matrix-os/ui";
 import type { StartAgentChat } from "@matrix-os/ui";
-import { chatEventVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { chatEventVersionUrl, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import { ChatAgentsWorkspace, ChatAgentsContent, useChatAgentsNavigation } from "@matrix-os/ui";
 import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
@@ -31,12 +31,12 @@ import {
 import { useBoard, type Project } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
-import { useProjectView } from "../../stores/project-view";
 import type { WorkRoute } from "../../stores/tabs";
 import { useTabs } from "../../stores/tabs";
 import { useUi } from "../../stores/ui";
 import ChatTab from "../chat/ChatTab";
 import { WorkChatTitle } from "./WorkChatTitle";
+import { openAgentResourceSettings } from "../settings/open-provider-settings";
 import { ProjectLanding } from "../project/ProjectLanding";
 import ProjectChatsView from "../project/ProjectChatsView";
 import ProjectsIndex from "../project/ProjectsIndex";
@@ -236,12 +236,12 @@ function WorkTabContent({
   const maxInspectorWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, surfaceWidth - navigationSpace - MIN_CHAT_WIDTH));
   const inspectorWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(maxInspectorWidth,
     Number.isFinite(requestedInspectorWidth) ? requestedInspectorWidth : DEFAULT_INSPECTOR_WIDTH));
-  const localClient = useMemo(() => api ? createCanonicalChatClient(api, { sideChatSession: { authGeneration, runtimeSlot } }) : null, [api, authGeneration, runtimeSlot]);
+  const localClient = useMemo(() => api ? createCanonicalChatClient(api, { sideChatSession: { authGeneration, runtimeSlot }, followUpSuggestions: true }) : null, [api, authGeneration, runtimeSlot]);
   const localEventSource = useMemo<CanonicalChatEventSource | null>(() => {
     if (hostedRuntime || !api || !visible) return null;
     return createCanonicalChatEventSource({
       openStream({ cursor, signal }) {
-        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl("/api/chats/events", true)))), {
+        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))))), {
           accept: "text/event-stream",
           signal,
           timeoutMs: 5 * 60 * 1000,
@@ -310,11 +310,6 @@ function WorkTabContent({
     setRenamingChatTitle(false);
     setRenameChatError(null);
   }, [initialChatId, client]);
-
-  useLayoutEffect(() => {
-    if (!active || route !== "project" || !projectSlug) return;
-    useProjectView.getState().setView(projectSlug, "chats");
-  }, [active, projectSlug, route]);
 
   useLayoutEffect(() => {
     if (responsive.narrowPaneRouteKey === null || responsive.narrowPaneRouteKey === routeKey) return;
@@ -678,7 +673,7 @@ function WorkTabContent({
   const projectChats = projectSlug ? <ProjectChatsView projectId={projectSlug} active={active} visible={visible} initialChatId={initialChatId} initialView={initialChatView} eventSource={eventSource ?? undefined} externalNavigation renderInspector={canonicalInspector} inspectorExclusive={inspectorExclusive} allowLegacyFallback={false}
     sharedHeaderContainer={sharedHeaderContainer} onSharedChatMetadata={updateSharedChatMetadata} /> : null;
   const projectCenter = selectedProject
-    ? <ProjectSetupLaunchProvider key={`${selectedProject.id}:${api?.baseUrl}:${runtimeSlot}:${authGeneration}`}><ProjectLanding project={selectedProject} client={client ?? undefined} eventSource={eventSource ?? undefined} active={active} onSelectChat={record => selectRailChat(record, selectedProject)} showMetadata={!initialChatId && initialChatView !== "draft"}>{projectChats}</ProjectLanding></ProjectSetupLaunchProvider>
+    ? <ProjectSetupLaunchProvider key={`${selectedProject.id}:${api?.baseUrl}:${runtimeSlot}:${authGeneration}`}><ProjectLanding project={selectedProject} client={client ?? undefined} eventSource={eventSource ?? undefined} active={active} onSelectChat={record => selectRailChat(record, selectedProject)} showMetadata={!initialChatId && initialChatView !== "draft"} chatId={initialChatId}>{projectChats}</ProjectLanding></ProjectSetupLaunchProvider>
     : projectChats;
   const content = route === "chat"
     ? <ChatTab tabId={tabId} active={active} visible={visible} initialChatId={initialChatId} initialView={initialChatView}
@@ -793,7 +788,7 @@ function WorkTabContent({
     <div
       ref={workRef}
       data-chat-notification-host={!hostedChrome || undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&:not(:has([data-slot=chat-ticket-bar]))_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
       style={{ paddingTop: hostedChrome && agentsOpen ? "3rem" : undefined }}
       data-chat-header-reserved={hostedChrome && (hasInspector || agentsOpen) || undefined}
       data-layout={layout}
@@ -876,7 +871,7 @@ function WorkTabContent({
         >
           <BotHeaderBindingContext.Provider value={sharedScopeId ? null : reportContentBinding}>
           <BotHeaderContext.Provider value={!agentsOpen && headerAgentId ? botHeaderContainer : null}>
-          <ChatAgentsContent hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
+          <ChatAgentsContent onOpenResourceSettings={openAgentResourceSettings} hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
             onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog}>
             <WorkArchiveOutlet client={client} projects={projects}>{content}{draftInspector}</WorkArchiveOutlet>
           </ChatAgentsContent>

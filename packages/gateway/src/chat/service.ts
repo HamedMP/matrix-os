@@ -7,7 +7,9 @@ import { CanonicalUpdateChatReadStateRequestSchema } from "@matrix-os/contracts"
 import { CanonicalSubmitChatInputRequestSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  WorktreeIdSchema,
   CanonicalChatApiCursorSchema,
+  CANONICAL_CHAT_DETAIL_TURN_LIMIT,
   CanonicalChatDetailResponseSchema,
   CanonicalChatIdSchema,
   CanonicalChatListResponseSchema,
@@ -192,14 +194,23 @@ export function createCanonicalChatService(
   return {
     navigation: createChatNavigationService({ navigation: options.navigation }),
     ...(options.navigation ? { navigationPage: (owner, input) => options.navigation!.page(owner, input) } : {}),
-    async create(owner: ChatOwner, input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord> {
+    /** `server` carries gateway-only settings that no client request can supply. */
+    async create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string; ticket?: unknown }): Promise<CanonicalChatRecord> {
       const request = CanonicalCreateChatRequestSchema.parse(input);
+      const defaultWorktreeId = server?.defaultWorktreeId === undefined ? undefined : WorktreeIdSchema.parse(server.defaultWorktreeId);
+      if (defaultWorktreeId !== undefined && request.projectId === undefined) {
+        throw new CanonicalChatOrchestrationError(CanonicalChatSafeErrorSchema.parse({
+          code: "project_required", safeMessage: "A worktree Chat needs a Project.", retryable: false,
+        }), 400);
+      }
       const create = (target: Pick<ChatRepository, "create">) => target.create(owner, {
         id: CanonicalChatIdSchema.parse(`chat_${randomUUID().replaceAll("-", "")}`),
         clientRequestId: request.clientRequestId,
         title: request.title ?? "New chat",
         ...(request.projectId === undefined ? {} : { projectId: request.projectId }),
         ...(request.currentSelection === undefined ? {} : { currentSelection: request.currentSelection }),
+        ...(defaultWorktreeId === undefined ? {} : { defaultWorktreeId }),
+        ...(server?.ticket === undefined ? {} : { ticket: server.ticket }),
       });
       const created = options.projectAssignments
         ? await options.projectAssignments.run(owner, create)
@@ -357,6 +368,7 @@ export function createCanonicalChatService(
       await options.orchestrator?.reconcileActiveRuns(owner);
       const page = await repository.getDetailPage(owner, parsedChatId, {
         limit: input.limit,
+        turnLimit: CANONICAL_CHAT_DETAIL_TURN_LIMIT,
         ...(input.cursor === undefined ? {} : {
           beforeSeq: decodeMessageCursor(input.cursor, parsedChatId),
         }),

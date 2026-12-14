@@ -452,6 +452,26 @@ class BrowserRuntimeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.runtime.environment()
 
+    def test_connected_self_host_computer_keeps_browser_with_its_enrolled_identity(self):
+        # Spec 2707: connecting a self-hosted computer replaces the self-host ids with its
+        # platform machine id, Clerk owner and owned-* slot; Browser stays on the self-host site.
+        owned = ('MATRIX_SELF_HOSTED=1\nMATRIX_SUBSTRATE=owned\nMATRIX_MACHINE_ID=12345678-1234-1234-1234-123456789abc\n'
+                 'MATRIX_HANDLE=owner-handle\nMATRIX_RUNTIME_SLOT=owned-0a1b2c3d\nMATRIX_CLERK_USER_ID=user_owner\n'
+                 'MATRIX_USER_ID=user_owner\n')
+        self.env.write_text(owned)
+        _, values = self.runtime.environment()
+        self.assertEqual(values['MATRIX_CLERK_USER_ID'], 'user_owner')
+        self.assertEqual(self.runtime.nginx_site(), self.root / 'etc/nginx/sites-available/matrix-self-host')
+        for old, new in [('MATRIX_SUBSTRATE=owned\n', ''), ('MATRIX_SUBSTRATE=owned', 'MATRIX_SUBSTRATE=vps'),
+                         ('MATRIX_RUNTIME_SLOT=owned-0a1b2c3d', 'MATRIX_RUNTIME_SLOT=primary'),
+                         ('MATRIX_RUNTIME_SLOT=owned-0a1b2c3d', 'MATRIX_RUNTIME_SLOT=owned-../x'),
+                         ('MATRIX_USER_ID=user_owner', 'MATRIX_USER_ID=user_other'),
+                         ('MATRIX_CLERK_USER_ID=user_owner', 'MATRIX_CLERK_USER_ID=self-host-matrix'),
+                         ('12345678-1234-1234-1234-123456789abc', 'self-host-matrix')]:
+            self.env.write_text(owned.replace(old, new))
+            with self.assertRaises(ValueError, msg=new):
+                self.runtime.environment()
+
     def test_managed_hosts_keep_the_managed_nginx_site(self):
         self.assertEqual(self.runtime.nginx_site(), self.root / 'etc/nginx/sites-available/matrix')
         self.env.write_text(self.env.read_text() + 'MATRIX_SELF_HOSTED=1\n')
@@ -569,6 +589,35 @@ class BrowserRuntimeTest(unittest.TestCase):
                 patch.object(module.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 1024})()), \
                 self.assertRaisesRegex(ValueError, '^Browser requires 2 GiB free storage$'):
             self.runtime.preflight()
+
+    def test_preflight_accepts_only_supported_ubuntu_releases(self):
+        (self.root / 'proc').mkdir()
+        (self.root / 'proc/meminfo').write_text('MemTotal: 4194304 kB\n')
+        system = type('System', (), {'machine': 'x86_64'})()
+        for version, supported in (('24.04', True), ('26.04', True), ('25.10', False), ('22.04', False)):
+            (self.root / 'etc/os-release').write_text(f'ID=ubuntu\nVERSION_ID="{version}"\n')
+            with self.subTest(version), patch.object(module.os, 'uname', return_value=system), \
+                    patch.object(module.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 8 * 1024 ** 3})()):
+                if supported:
+                    self.runtime.preflight()
+                else:
+                    with self.assertRaisesRegex(ValueError, '^Browser requires Ubuntu 24.04 or 26.04 x86_64$'):
+                        self.runtime.preflight()
+
+    def test_dependencies_install_the_viewer_built_for_the_running_release(self):
+        self.runtime.prepare()
+        for version, package in (('24.04', 'noble_1.5.0'), ('26.04', 'resolute_1.5.2')):
+            (self.root / 'etc/os-release').write_text(f'ID=ubuntu\nVERSION_ID="{version}"\n')
+            (self.runtime.prefix / 'dependencies-v1').unlink(missing_ok=True)
+            downloads = []
+            def download(url, target, checksum=None):
+                downloads.append((url, checksum))
+                target.write_bytes(b'deb')
+            with self.subTest(version), patch.object(self.runtime, 'run', return_value=''), \
+                    patch.object(self.runtime, 'download', side_effect=download):
+                self.runtime.dependencies()
+            self.assertIn(package, downloads[0][0])
+            self.assertRegex(downloads[0][1], '^[0-9a-f]{64}$')
 
     def test_failure_reason_is_specific_but_never_leaks_values_or_paths(self):
         import errno

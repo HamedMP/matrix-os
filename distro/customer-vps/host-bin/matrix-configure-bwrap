@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Ubuntu 26.04 confines /usr/bin/bwrap and strips capabilities from sandboxed
+# programs, which breaks the Claude and nested sandboxes. Keep that restriction
+# and give only the matrix group a separate copy with its own AppArmor profile.
+# Safe to rerun: host setup, every Gateway start and the apt hook below use it.
+set -euo pipefail
+
+root="${MATRIX_HOST_PREREQUISITES_ROOT:-/}"
+root="${root%/}"
+system_bwrap="$root/usr/bin/bwrap"
+sandbox_dir="$root/usr/local/libexec/matrix-sandbox"
+profiles="$root/etc/apparmor.d"
+link="$root/usr/local/bin/bwrap"
+
+if [ ! -x "$system_bwrap" ]; then
+  # Without the package the copy would never receive a security update.
+  rm -f -- "$sandbox_dir/bwrap"
+  echo "matrix-configure-bwrap: bubblewrap is not installed" >&2
+  exit 1
+fi
+
+getent group matrix >/dev/null || groupadd --system matrix
+install -d -o root -g root -m 0755 "$root/usr/local/libexec" "$sandbox_dir" "$profiles" \
+  "$root/etc/apt/apt.conf.d" "$root/usr/local/bin"
+incoming="$(mktemp "$sandbox_dir/.incoming.XXXXXX")"
+trap 'rm -f -- "$incoming"' EXIT
+
+load_profile() {
+  if systemctl is-active --quiet apparmor; then
+    apparmor_parser -r "$1"
+  fi
+}
+
+cat >"$incoming" <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile matrix-bwrap /usr/local/libexec/matrix-sandbox/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/matrix-bwrap>
+}
+EOF
+chmod 0644 "$incoming"
+mv -Tf -- "$incoming" "$profiles/matrix-bwrap"
+load_profile "$profiles/matrix-bwrap"
+
+# Older Matrix installers replaced Ubuntu's "bwrap" profile with this one.
+if grep -qsF 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' "$profiles/bwrap"; then
+  rm -f -- "$profiles/bwrap"
+  [ ! -f "$profiles/bwrap-userns-restrict" ] || load_profile "$profiles/bwrap-userns-restrict"
+fi
+
+install -o root -g matrix -m 0750 -- "$system_bwrap" "$incoming"
+mv -Tf -- "$incoming" "$sandbox_dir/bwrap"
+
+# Claude and Codex find bwrap through PATH, where /usr/local/bin comes first.
+# Accounts outside the matrix group cannot execute it and reach /usr/bin/bwrap.
+if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+  ln -s /usr/local/libexec/matrix-sandbox/bwrap "$link"
+elif [ "$(readlink -- "$link")" != /usr/local/libexec/matrix-sandbox/bwrap ]; then
+  echo "matrix-configure-bwrap: keeping the existing /usr/local/bin/bwrap; agent sandboxes may not start" >&2
+fi
+
+# Refresh the copy when apt or unattended-upgrades updates bubblewrap.
+cat >"$incoming" <<'EOF'
+DPkg::Post-Invoke { "if [ -x /opt/matrix/bin/matrix-configure-bwrap ]; then /opt/matrix/bin/matrix-configure-bwrap || true; fi"; };
+EOF
+chmod 0644 "$incoming"
+mv -Tf -- "$incoming" "$root/etc/apt/apt.conf.d/99matrix-bwrap"

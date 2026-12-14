@@ -84,6 +84,11 @@ describe('production deletion composition',()=>{
      const app=createApp({db,env,platformSecret:'account-deletion-site-test-platform-secret',
        orchestrator:stubOrchestrator(),accountDeletion:runtime,
        clerkAuth:{verify:async(token:string)=>({authenticated:token==='valid',userId:'user_wiring'}),extractToken:()=>null} as never});
+     const created=JSON.stringify({type:'user.created',data:{id:'user_wiring'}});
+     const createdAt=String(Math.floor(Date.now()/1000));
+     const createdSig=createHmac('sha256',key).update('evt_wiring_created.'+createdAt+'.'+created).digest('base64');
+     expect((await app.request('/webhooks/clerk/users',{method:'POST',headers:{'svix-id':'evt_wiring_created','svix-timestamp':createdAt,'svix-signature':'v1,'+createdSig},body:created})).status).toBe(200);
+     expect(await db.executor.selectFrom('onboarding_guardian_state').select('clerk_user_id').where('clerk_user_id','=','user_wiring').execute()).toHaveLength(1);
      const scheduled=await app.request('/api/account/delete',{method:'POST',headers:{authorization:'Bearer valid','content-type':'application/json'},body:JSON.stringify({confirm:true})});
      expect(scheduled.status).toBe(202);
      expect(await scheduled.json()).toMatchObject({status:'scheduled',billingStopped:true});
@@ -109,6 +114,7 @@ describe('production deletion composition',()=>{
      const job=await db.executor.selectFrom('account_deletion_jobs').selectAll().executeTakeFirstOrThrow();
      expect(job.encrypted_context).toBeNull();
      expect(store.listObjects).toHaveBeenCalledWith('matrixos-sync/user_wiring/');
+     expect(await db.executor.selectFrom('onboarding_guardian_state').select('clerk_user_id').where('clerk_user_id','=','user_wiring').execute()).toEqual([]);
      expect((await app.request('/api/account/delete/export/platform',{headers:{authorization:'Bearer valid'}})).status).toBe(409);
    }finally{runtime?.stop();await runtime?.drain();runtime?.close();await db.destroy();}
  });

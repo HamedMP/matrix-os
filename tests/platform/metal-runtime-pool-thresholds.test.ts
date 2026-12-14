@@ -45,4 +45,15 @@ describe('metal runtime thin-pool thresholds', () => {
     await configured?.shutdown();
     await defaults?.shutdown();
   });
+
+  it('passes configured metal preview limits to the provisioner (spec 2712)', async () => {
+    captured.deps.length = 0;
+    const configured = createConfiguredMetalRuntime({
+      db, env: { ...env, METAL_PREVIEW_MAX_ACTIVE: '3', METAL_PREVIEW_HEADROOM_RESERVE_MIB: '0' },
+      customerVps: { config: createTestConfig(), cloudInitTemplate: '#cloud-config\n' }, backgroundWorkersEnabled: false, log: () => {},
+    });
+
+    expect(captured.deps[0]).toMatchObject({ previewMaxActive: 3, previewHeadroomReserveMiB: 0 });
+    await configured?.shutdown();
+  });
 });

@@ -1,3 +1,4 @@
+import "./install-stdio-guard";
 import { claimPreviewProfile } from "./preview-pair-profile-lease";
 import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack";
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
@@ -6,10 +7,13 @@ import { initializeDesktopPreview } from "./preview-pair-startup";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { createDesktopNotificationRuntime } from "./notification-runtime";
+import { createDesktopNotificationLinks, registerDesktopNotificationIpc } from "./notification-links";
 import { createFileDownloadService } from "./files/file-download-service";
 import { createOrganizationDriveTransferService } from "./files/organization-drive-transfer";
 import { readDriveUploadFile, saveDriveDownloadFile } from "./files/organization-drive-file-io";
 import { registerTerminalClipboardIpc } from "./files/terminal-clipboard";
+import { showDesktopNotification } from "./notifications";
 import { pathToFileURL } from "node:url";
 import { createNativeChatgptPlanService } from "./chatgpt-plan/service";
 import { fetchNativePlan } from "./chatgpt-plan/transport";
@@ -45,7 +49,6 @@ import {
   fetchCodingAgentFileBrowse,
   fetchCodingAgentFileContent,
   fetchCodingAgentFileSearch,
-  fetchCodingAgentNotificationPreferences,
   fetchCodingAgentProjectWorkspace,
   fetchCodingAgentThreadSnapshot,
   fetchCodingAgentReviewSnapshot,
@@ -55,7 +58,6 @@ import {
   saveCodingAgentFileContent,
   submitCodingAgentApprovalDecision,
   submitCodingAgentInputAnswer,
-  updateCodingAgentNotificationPreferences,
 } from "./coding-agents/runtime-summary-client";
 import { createCodingAgentThreadEventStreamer } from "./coding-agents/thread-event-stream";
 import {
@@ -80,7 +82,7 @@ import { createMacActivityQuit } from "./mac-activity/quit";
 import { fetchDesktopSupportIdentity } from "./support/support-identity-client";
 import { createLocalStore } from "./persistence/local-store";
 import { installShortcuts } from "./shortcuts/install-shortcuts";
-import { installAppMenu, runShortcut } from "./platform/menu";
+import { installAppMenu, releaseShortcut, runShortcut } from "./platform/menu";
 import { registerWindowsProtocolClients } from "./platform/protocol-registration";
 import { installMainRendererMediaPermissions } from "./media-permissions";
 import {
@@ -99,8 +101,14 @@ import { createNativeAppOpenResolver } from "./embeds/native-app-open";
 import { installBrowserProductSessionCookie } from "./embeds/browser-product-session";
 import { createNativeAppChatNavigationBroker, registerNativeAppChatCompletionIpc } from "./embeds/native-app-chat-navigation";
 import { configureDesktopIdentity } from "./desktop-identity";
-import { isDesktopDeepLink, resolveDesktopChannelIdentity } from "../shared/channel-identity";
-import { createDesktopDeepLinkHandler, createSharedAppDeepLinks, registerSharedAppDeepLinkIpc } from "./shared-app-deep-link";
+import { resolveDesktopChannelIdentity } from "../shared/channel-identity";
+import { registerSharedAppDeepLinkIpc } from "./shared-app-deep-link";
+import { createDesktopDeepLinkRouter } from "./deep-links/router";
+import { launcherLinkPath, retargetLauncherLink } from "./installed-apps/launcher-command";
+import { installInstalledApps } from "./installed-apps/wiring";
+import { createMainWindowActionGate } from "./installed-apps/main-window-actions";
+import { registerInstalledAppsIpc } from "./installed-apps/install-ipc";
+import { createInstallControl } from "./installed-apps/install-control";
 import { createSenderPolicy, senderRole } from "./ipc/sender-policy";
 import { createTerminalWindowController } from "./terminal-window/controller";
 import { createTerminalBrowserWindow } from "./terminal-window/window";
@@ -182,14 +190,15 @@ let drainingImports=false;
 let organizationDriveTransfers: ReturnType<typeof createOrganizationDriveTransferService> | null = null;
 let downloadsDrained = false;
 let drainingDownloads = false;
+let installedApps: ReturnType<typeof installInstalledApps> | null = null;
+let disposeMainWindowActions: (() => void) | null = null;
+let installedAppsDrained = false;
+let drainingInstalledApps = false;
+let disposeNotifications: (() => void) | null = null;
 let closeCodingAgentThreadEvents: (() => void) | null = null;
 let handleUpdateBeforeQuit: ((event: { preventDefault(): void }) => void) | null = null;
 let handleAnalyticsBeforeQuit: ((event: { preventDefault(): void }) => boolean) | null = null;
 let completePendingAnalyticsFlush: (() => void) | null = null;
-
-function isMatrixOsDeepLink(value: string): boolean {
-  return isDesktopDeepLink(value, channelIdentity);
-}
 
 function focusMainWindow(to?: "settings"): void {
   // Never fall back to "any window": the Terminal window is not the main one.
@@ -202,33 +211,37 @@ function focusMainWindow(to?: "settings"): void {
   if (to === "settings") sendEvent("shortcut:action", { id: "nav.settings" });
 }
 
-// Org-link hand-off (spec 2693): `matrixos://shared-app/<scopeId>`; other links only focus.
-const sharedAppDeepLinks = createSharedAppDeepLinks({
+/** Set once the app is ready: reopens the main window through the single-flight path. */
+let restoreMainWindowForDeepLink: (() => void) | null = null;
+
+const notificationLinks = createDesktopNotificationLinks({
   schemes: channelIdentity.deepLinkSchemes,
-  send: (link) => {
+  send(link) {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    sendEvent("notification:clicked", link);
+    return true;
+  },
+});
+function openNotificationWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow();
+  else restoreMainWindowForDeepLink?.();
+}
+
+const deepLinks = createDesktopDeepLinkRouter({
+  identity: channelIdentity,
+  hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
+  focusMainWindow,
+  // Before the app is ready the startup path opens the main window itself.
+  reopenMainWindow: () => restoreMainWindowForDeepLink?.(),
+  handleNotificationLink: notificationLinks.handle,
+  sendSharedAppLink: (link) => {
     const win = mainWindow;
     if (!win || win.isDestroyed()) return false;
     sendEvent("deeplink:shared-app", link);
     return true;
   },
 });
-{
-  // Windows/Linux cold start passes the link in argv; the renderer takes it once it listens.
-  const coldStartLink = process.argv.find(isMatrixOsDeepLink);
-  if (coldStartLink) sharedAppDeepLinks.handle(coldStartLink);
-}
-
-/** Set once the app is ready: reopens the main window through the single-flight path. */
-let restoreMainWindowForDeepLink: (() => void) | null = null;
-
-const handleDeepLink = createDesktopDeepLinkHandler({
-  isDeepLink: isMatrixOsDeepLink,
-  hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
-  focusMainWindow,
-  // Before the app is ready the startup path opens the main window itself.
-  reopenMainWindow: () => restoreMainWindowForDeepLink?.(),
-  links: sharedAppDeepLinks,
-});
+deepLinks.coldStart(process.argv);
 
 function sendEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
   const parsed = EVENT_CHANNELS[channel].safeParse(payload);
@@ -339,17 +352,12 @@ if (!gotLock) {
         }).catch((error: unknown) => logMainError("preview reopen refused", error));
       return;
     }
-    const deepLink = argv.find(isMatrixOsDeepLink);
-    if (deepLink) {
-      handleDeepLink(deepLink);
-      return;
-    }
-    focusMainWindow();
+    if (!deepLinks.routeArgv(argv)) focusMainWindow();
   });
 
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    handleDeepLink(url);
+    deepLinks.route(url);
   });
 
   void app
@@ -377,7 +385,7 @@ if (!gotLock) {
 
       const userData = app.getPath("userData");
       const store = createLocalStore({ dir: userData });
-      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut,
+      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut, release: releaseShortcut,
         mainWindow: () => mainWindow, terminalWindow: () => terminalWindows?.current() ?? null });
       shortcutWiring = shortcuts;
       const credentialStore = createCredentialStore({ dir: userData, safeStorage });
@@ -394,6 +402,7 @@ if (!gotLock) {
       let cancelChatElectronPreview: (() => Promise<void>) | undefined;
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
+      let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -404,6 +413,9 @@ if (!gotLock) {
         saveProfile: (profile) => store.set("profile", profile),
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
+          installedApps?.authChanged(status);
+          notificationLinks.authChanged();
+          notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
@@ -427,6 +439,13 @@ if (!gotLock) {
         },
       });
       await auth.init();
+      const desktopNotifications = await createDesktopNotificationRuntime({ store, auth, appVersion: app.getVersion(),
+        window: () => mainWindow,
+        open: link => { notificationLinks.open(link); openNotificationWindow(); },
+        setBadge: count => { app.setBadgeCount(count); },
+      });
+      notifications = desktopNotifications;
+      disposeNotifications = desktopNotifications.dispose;
       const desktopPairing = process.platform === "darwin"
         ? createDesktopPairing({ auth, safeStorage, userData, window: () => mainWindow })
         : null;
@@ -510,30 +529,39 @@ if (!gotLock) {
       const nativeAppQuery = createNativeAppQueryRequester({
         getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
       });
+      // Installed app windows can outlive the main window; reopen it before delivering their actions.
+      const mainWindowActions = createMainWindowActionGate({
+        hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
+        authority: () => {
+          const status = auth.getStatus();
+          return status.signedIn ? { runtimeSlot: status.runtimeSlot, authGeneration: status.authGeneration } : null;
+        },
+        reopenMainWindow: () => reopenMainWindow?.() ?? Promise.reject(new Error("main window unavailable")),
+        showMainWindow: () => restoreMainWindowForDeepLink?.(),
+      });
+      disposeMainWindowActions = mainWindowActions.dispose;
+      // Each action is delivered under the session captured before any wait for the main window.
       const nativeAppBridge = new NativeAppBridge({
         getSenderLifecycle: (senderId) => webContents.fromId(senderId) ?? undefined,
         resolveApp: createNativeAppOpenResolver({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken() }),
-        openApp: (app) => {
-          const status = auth.getStatus();
-          if (!status.signedIn || !mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
-          sendEvent("app:open", { ...app, runtimeSlot: status.runtimeSlot, authGeneration: status.authGeneration });
+        openApp: async (app, isCurrent) => {
+          const authority = await mainWindowActions.ensure("App launch is unavailable", isCurrent);
+          if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
+          sendEvent("app:open", { ...app, ...authority });
         },
-        openChat: async (request, signal) => {
-          const status = auth.getStatus();
-          if (!status.signedIn || !mainWindow || mainWindow.isDestroyed() || !nativeAppChatNavigation) {
+        openChat: async (request, signal, isCurrent) => {
+          const authority = await mainWindowActions.ensure("Chat navigation is unavailable", isCurrent);
+          if (!mainWindow || mainWindow.isDestroyed() || !nativeAppChatNavigation) {
             throw new Error("Chat navigation is unavailable");
           }
           focusMainWindow();
-          await nativeAppChatNavigation.request(request, {
-            runtimeSlot: status.runtimeSlot,
-            authGeneration: status.authGeneration,
-          }, signal);
+          await nativeAppChatNavigation.request(request, authority, signal);
         },
         authGeneration: () => auth.getStatus().authGeneration,
-        generate: (app, context) => {
-          const status = auth.getStatus();
-          if (!status.signedIn || !mainWindow || mainWindow.isDestroyed()) throw new Error("App task is unavailable");
-          sendEvent("app:generate", { app, context, runtimeSlot: status.runtimeSlot, authGeneration: status.authGeneration });
+        generate: async (app, context, isCurrent) => {
+          const authority = await mainWindowActions.ensure("App task is unavailable", isCurrent);
+          if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App task is unavailable");
+          sendEvent("app:generate", { app, context, ...authority });
         },
         // Capabilities, AI, and the app file bridge (files.* and open requests).
         ...createNativeAppOwnerRequesters({
@@ -587,13 +615,12 @@ if (!gotLock) {
           ...release,
           shown: false,
         }),
+        onAppImageRenamed: (path) => retargetLauncherLink(launcherLinkPath(userData, channelIdentity.deepLinkSchemes[0] ?? "matrixos"), path),
         onReady: (version) => {
-          if (!Notification.isSupported()) return;
-          new Notification({
+          showDesktopNotification(Notification, {
             title: "Matrix OS update ready",
             body: `Use Update in the sidebar to restart and install version ${version}.`,
-            silent: false,
-          }).show();
+          });
         },
       }, { previewContext: previewContext ?? undefined });
       handleUpdateBeforeQuit = createUpdateAwareBeforeQuit({
@@ -812,9 +839,22 @@ if (!gotLock) {
         clipboard,
         isTrustedSender: (event) => senderRole(windowSenders, event) !== null,
       });
+      // Registered before the main window loads with the control object itself;
+      // installInstalledApps wires it later, and it reports "unavailable" until then.
+      const installs = createInstallControl();
+      registerInstalledAppsIpc(ipcMain, {
+        isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
+        control: installs.control,
+      });
       registerSharedAppDeepLinkIpc(ipcMain, {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
-        take: () => sharedAppDeepLinks.take(),
+        take: () => deepLinks.sharedApps.take(),
+      });
+      registerDesktopNotificationIpc(ipcMain, {
+        isMainWindowSender: event => senderRole(windowSenders, event) === "main",
+        setView: desktopNotifications.setView,
+        settingsAuth: auth,
+        take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
         authorizeSender,
@@ -836,20 +876,11 @@ if (!gotLock) {
         shortcuts: shortcuts.service,
         embeds,
         openExternal: openExternalHttpUrl,
-        setBadgeCount: (count) => {
-          app.setBadgeCount(count);
-        },
-        notify: ({ threadId, title, body }) => {
-          if (!Notification.isSupported()) return;
-          const notification = new Notification({ title, body, silent: false });
-          notification.on("click", () => {
-            mainWindow?.show();
-            mainWindow?.focus();
-            sendEvent("notification:clicked", { threadId });
-          });
-          notification.show();
-        },
+        setBadgeCount: desktopNotifications.setRendererBadge,
+        notify: desktopNotifications.legacy,
         onRuntimeChanged: (slot) => {
+          notificationLinks.authChanged();
+          desktopNotifications.refreshConnection();
           cancelDesktopPairing?.();
           void cancelChatElectronPreview?.();
           void cancelChatMacTerminal?.();
@@ -864,6 +895,7 @@ if (!gotLock) {
           // Switching runtime invalidates embed cookies/tokens; tear them down so
           // they re-handshake against the new slot (Integration Wiring rule).
           embeds.closeAll();
+          installedApps?.authChanged(auth.getStatus());
           codingAgentThreadEvents.closeAll();
           sendEvent("runtime:changed", { slot });
         },
@@ -873,6 +905,7 @@ if (!gotLock) {
         },
         getUpdateSnapshot: () => updater.snapshot(),
         installUpdate: () => updater.install(),
+        nativeActionsReady: () => mainWindowActions.rendererReady(),
         toggleWindowMaximize: () => {
           if (!mainWindow || mainWindow.isDestroyed()) return;
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
@@ -907,8 +940,6 @@ if (!gotLock) {
         fetchSupportIdentity: () => fetchDesktopSupportIdentity(auth),
         fetchRuntimeSummary: () => fetchCodingAgentRuntimeSummary(auth),
         fetchProjectWorkspace: (request) => fetchCodingAgentProjectWorkspace(auth, request),
-        fetchNotificationPreferences: () => fetchCodingAgentNotificationPreferences(auth),
-        updateNotificationPreferences: (request) => updateCodingAgentNotificationPreferences(auth, request),
         fetchHermesConfiguration: () => fetchHermesConfiguration(auth),
         fetchHermesEnvironment: () => fetchHermesEnvironment(auth),
         updateHermesConfiguration: (request) => updateHermesConfiguration(auth, request),
@@ -969,11 +1000,25 @@ if (!gotLock) {
         });
         mainWindow = createWindow(fitWindowBoundsToWorkArea(requestedBounds, display.workArea));
         // A reloaded or crashed renderer must take held org links again before they are sent.
+        const resetRendererLinks = () => {
+          deepLinks.sharedApps.rendererReset();
+          notificationLinks.rendererReset();
+          desktopNotifications.clearView();
+        };
         const releaseRenderer = () => {
-          sharedAppDeepLinks.rendererReset();
+          resetRendererLinks();
+          mainWindowActions.rendererReset();
           chatElectronPreview.clearFullAccessSelection();
         };
-        mainWindow.webContents.on("did-start-loading", () => sharedAppDeepLinks.rendererReset());
+        mainWindow.webContents.on("did-start-loading", resetRendererLinks);
+        mainWindowActions.followRenderer(mainWindow.webContents);
+        const reportNotificationPresence = () => desktopNotifications.reportPresence();
+        mainWindow.on("show", reportNotificationPresence);
+        mainWindow.on("hide", reportNotificationPresence);
+        mainWindow.on("focus", reportNotificationPresence);
+        mainWindow.on("blur", reportNotificationPresence);
+        mainWindow.on("minimize", reportNotificationPresence);
+        mainWindow.on("restore", reportNotificationPresence);
         mainWindow.webContents.on("did-start-navigation", (details) => {
           if (details.isMainFrame && !details.isSameDocument) chatElectronPreview.clearFullAccessSelection();
         });
@@ -982,7 +1027,8 @@ if (!gotLock) {
         mainWindow.on("move", persistBounds);
         mainWindow.on("closed", () => {
           if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
-          embeds.closeAll();
+          // Installed app windows outlive the main window and keep their bridge senders.
+          embeds.closeAll({ appBridge: "own" });
           codingAgentThreadEvents.closeAll();
           nativeAppChatNavigation?.cancelAll();
           mainWindow = null;
@@ -1002,13 +1048,20 @@ if (!gotLock) {
       restoreMainWindowForDeepLink = () => {
         void reopenMainWindow?.().catch((error: unknown) => logMainError("window restore failed", error));
       };
+      installedApps = installInstalledApps({
+        userData, store, auth, appBridge: nativeAppBridge, preloadPath: join(__dirname, "../preload/index.cjs"),
+        focusMain: () => restoreMainWindowForDeepLink?.(), deepLinks: deepLinks.installedApps,
+        openUrl: (url) => deepLinks.route(url), channel: channelIdentity.channel, previewHandle: previewContext?.handle,
+        scheme: channelIdentity.deepLinkSchemes[0] ?? "matrixos",
+        onChanged: () => sendEvent("installed-apps:changed", {}), installs,
+      });
       if (previewContext) reopenPreviewWindow = createPreviewWindowReopener({
         current: () => mainWindow, open: openMainWindow, focus: focusMainWindow,
       });
       terminalMenu = installAppMenu({
         sendTerminalCommand: (command) => sendTerminalWindowEvent("terminal-window:command", command),
         mainWindow: () => mainWindow,
-        terminalWindow: () => terminalWindowController.current(),
+        terminalWindow: () => terminalWindowController.current(), appWindow: () => installedApps?.focusedWindow() ?? null,
         thirdPartyNoticesPath: localRuntime.noticesPath, shortcuts: shortcuts.service,
         focusMain: focusMainWindow,
         restoreMain: () => {
@@ -1066,6 +1119,15 @@ if (!gotLock) {
     // Fence Mac activity before waiting for the renderer analytics flush.
     if (macActivityQuit?.beforeQuit(event)) return;
     if (handleAnalyticsBeforeQuit?.(event)) return;
+    if (!installedAppsDrained && installedApps) {
+      event.preventDefault();
+      if (!drainingInstalledApps) {
+        drainingInstalledApps = true;
+        void installedApps.dispose().catch((error: unknown) => logMainError("installed app cleanup failed", error))
+          .finally(() => { installedAppsDrained = true; app.quit(); });
+      }
+      return;
+    }
     if (!navigationCacheDrained && navigationCache) {
       event.preventDefault();
       if (!drainingNavigationCache) {
@@ -1115,6 +1177,8 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    disposeNotifications?.();
+    disposeNotifications = null;
     disposeDesktopPairing?.();
     macActivityQuit?.finish();
     if (updateCheckTimer) {
@@ -1124,6 +1188,7 @@ if (!gotLock) {
     closeCodingAgentThreadEvents?.();
     closeCodingAgentThreadEvents = null;
     terminalWindows?.dispose();
+    disposeMainWindowActions?.();
     terminalWindows = null;
     shortcutWiring?.dispose();
     shortcutWiring = null;

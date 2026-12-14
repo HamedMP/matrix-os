@@ -1,0 +1,15 @@
+[Unit]
+Description=Repair an interrupted Matrix OS TLS certificate replacement
+Before=nginx.service
+ConditionPathExists=/usr/local/libexec/matrix-tls-identity
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/matrix-tls-identity repair
+SuccessExitStatus=75
+TimeoutStartSec=20
+
+[Install]
+WantedBy=nginx.service

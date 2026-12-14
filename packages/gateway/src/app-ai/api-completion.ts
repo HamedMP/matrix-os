@@ -5,6 +5,12 @@ import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-man
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import { readOwnerAnthropicKey } from "../ai-providers/owner-anthropic-key.js";
 const MAX_RESPONSE_BYTES = 256000;
+function fundedBackgroundOrigin(raw: string): string {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash
+        || !["/", "/v1", "/v1/"].includes(url.pathname)) throw new Error("Funded background relay unavailable");
+    return url.origin;
+}
 const AnthropicResult = z.object({ stop_reason: z.literal("end_turn"), content: z.array(z.object({ type: z.literal("text"), text: z.string().max(64000) })).max(32) });
 const OpenAiResult = z.object({ choices: z.array(z.object({ finish_reason: z.literal("stop"), message: z.object({ content: z.string().max(64000), tool_calls: z.array(z.never()).max(0).optional() }) })).length(1) });
 async function readResult(response: Response, signal: AbortSignal): Promise<unknown> {
@@ -60,22 +66,41 @@ export async function generateApiAppText(options: {
     fundedCredentialProvider?: MatrixFundedCredentialProvider;
     fundedAdmission?: FundedAdmissionQueue;
     fetchImpl?: typeof fetch;
+    /** Internal callers only. Browser App AI requests cannot select this lane. */
+    fundedBackground?: { relayBaseUrl: string; claimKey: string; system: string };
 }): Promise<AppAiResult> {
     const signal = AbortSignal.any([options.signal, AbortSignal.timeout(30000)]);
     signal.throwIfAborted();
     const funded = options.route.accessSourceId === "matrix_cloudflare" || options.route.accessSourceId === "matrix_included";
     const anthropic = options.route.accessSourceId !== "matrix_cloudflare";
+    const background = options.fundedBackground;
+    if (background && options.route.accessSourceId !== "matrix_cloudflare")
+        throw new Error("Funded background source unavailable");
+    const requestClass = background ? "background" : "interactive";
+    const pinnedRelay = background ? fundedBackgroundOrigin(background.relayBaseUrl) : undefined;
     const headers = new Headers({ "content-type": "application/json", "accept": "application/json" });
     let base = "https://api.anthropic.com";
+    let leaseExpiresAt = Infinity;
     if (funded) {
         if (!options.fundedCredentialProvider?.enabled)
             throw new Error("App AI funded access unavailable");
-        const lease = await options.fundedCredentialProvider.getCredential({ requestClass: "interactive", signal });
+        if (background && !await options.revalidate())
+            throw new Error("App AI access revoked");
+        const lease = await options.fundedCredentialProvider.getCredential({ requestClass, signal });
         if (!lease.token || !lease.relayBaseUrl)
             throw new Error("App AI funded access unavailable");
         base = lease.relayBaseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
         headers.set("authorization", `Bearer ${lease.token}`);
-        headers.set("x-matrix-funded-claim-key", `app-${randomUUID()}`);
+        if (pinnedRelay) {
+            leaseExpiresAt = Date.parse(lease.expiresAt);
+            if (fundedBackgroundOrigin(lease.relayBaseUrl) !== pinnedRelay || lease.requestClass !== requestClass
+                || !(leaseExpiresAt > Date.now())) throw new Error("Funded background access unavailable");
+            base = pinnedRelay;
+            headers.set("cf-aig-collect-log-payload", "false");
+            headers.set("cf-aig-skip-cache", "true");
+            headers.set("cf-aig-zdr", "true");
+        }
+        headers.set("x-matrix-funded-claim-key", background?.claimKey ?? `app-${randomUUID()}`);
     }
     else {
         if (options.route.accessSourceId !== "owner_anthropic_key")
@@ -85,9 +110,9 @@ export async function generateApiAppText(options: {
             throw new Error("App AI credentials unavailable");
         headers.set("x-api-key", key.key);
     }
-    const system = "Answer using only the supplied text. You have no tools or access to files.";
+    const system = background?.system ?? "Answer using only the supplied text. You have no tools or access to files.";
     const body = anthropic ? { model: options.route.modelId, max_tokens: 8192, stream: false, system, messages: [{ role: "user", content: options.prompt }] } :
-        { model: options.route.modelId, max_tokens: 8192, stream: false, tool_choice: "none", store: false, messages: [{ role: "system", content: system }, { role: "user", content: options.prompt }] };
+        { model: options.route.modelId, max_tokens: background ? 512 : 8192, stream: false, ...(background ? {} : { tool_choice: "none" }), store: false, messages: [{ role: "system", content: system }, { role: "user", content: options.prompt }] };
     if (anthropic)
         headers.set("anthropic-version", "2023-06-01");
     const send = async () => {
@@ -95,9 +120,10 @@ export async function generateApiAppText(options: {
         if (!await options.revalidate())
             throw new Error("App AI access revoked");
         signal.throwIfAborted();
+        if (leaseExpiresAt <= Date.now()) throw new Error("Funded background access unavailable");
         return (options.fetchImpl ?? fetch)(`${base}/v1/${anthropic ? "messages" : "chat/completions"}`, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal });
     };
-    const response = funded && options.fundedAdmission ? await options.fundedAdmission.run<Response>({ requestClass: "interactive", signal }, async () => {
+    const response = funded && options.fundedAdmission ? await options.fundedAdmission.run<Response>({ requestClass, signal }, async () => {
         const result = await send();
         if (result.status === 429 && result.headers.has("x-matrix-funded-reason")) {
             await result.body?.cancel();

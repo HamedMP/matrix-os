@@ -53,9 +53,13 @@ beforeEach(async () => {
 afterEach(async () => { vi.unstubAllEnvs(); try { await destroy(); } finally { vi.resetAllMocks(); vi.restoreAllMocks(); } });
 
 function setup(options: {
+  selectedChatReader?: Parameters<typeof createBotTaskOrchestrator>[0]["selectedChatReader"];
+  slackSummaries?: Parameters<typeof createBotTaskOrchestrator>[0]["slackSummaries"];
   homePath?: string;
+  settingsProposals?: Parameters<typeof createBotTaskOrchestrator>[0]["settingsProposals"];
   routineTools?: boolean;
   inputHistory?: Parameters<typeof createBotTaskOrchestrator>[0]["inputHistory"];
+  slackThreadContext?: Parameters<typeof createBotTaskOrchestrator>[0]["slackThreadContext"];
   resolveGroupRoute?: Parameters<typeof createBotTaskOrchestrator>[0]["resolveGroupRoute"];
   worker?: (input: RunBotInput, context: { publish(seq: number, event: Record<string, unknown>): Promise<void> }) => Promise<unknown>;
   resolveRoute?: (selection?: CanonicalChatModelSelection) => Promise<import("../../../packages/gateway/src/bots/route-resolver.js").ResolvedBotRoute>;
@@ -113,9 +117,12 @@ function setup(options: {
   const transact = options.transact?.(baseTransact) ?? baseTransact;
   const interactions = createBotInteractionService({ transact });
   orchestrator = createBotTaskOrchestrator({
-    homePath: options.homePath, expectedOwnerId: OWNER, routineTools: options.routineTools,
+    homePath: options.homePath, expectedOwnerId: OWNER, routineTools: options.routineTools, settingsProposals: options.settingsProposals,
     assertSource: options.assertSource,
     inputHistory: options.inputHistory,
+    selectedChatReader: options.selectedChatReader,
+    slackThreadContext: options.slackThreadContext,
+    slackSummaries: options.slackSummaries,
     bindings: createBotBindingsRepository(db),
     transact,
     interactions: options.answerWithMessage ? { answerWithMessage: options.answerWithMessage } : interactions,
@@ -167,6 +174,43 @@ async function tasks() {
 }
 
 describe("bot turns through the matrix_bot adapter", () => {
+  it.each([
+    { tool: "propose_agent_settings", args: { patch: { instructions: "Read only this repository's approved patch." } },
+      event: "bot.draft.proposed", marker: "bot_settings_proposal", label: "Suggested changes", inferenceCalls: 1 },
+    { tool: "propose_agent_settings", args: { patch: { slackReviewPolicy: "Use linked Slack threads to find PRs and review privately." } },
+      event: "bot.draft.proposed", marker: "bot_settings_proposal", label: "Suggested changes", inferenceCalls: 1 },
+    { tool: "show_connection_setup", args: { resource: { kind: "integration", service: "slack" } },
+      event: "bot.connection.requested", marker: "bot_connection_request", label: "Connection setup", inferenceCalls: 2 },
+  ] as const)("publishes $event through the existing private Bot turn without changing access", async fixture => {
+    const { createBotToolDispatcher } = await import("../../../packages/gateway/src/bots/tool-dispatcher.js");
+    const provider = fauxProvider({ models: [{ id: "fixture", input: ["text"], contextWindow: 128_000, maxTokens: 8192 }] });
+    provider.setResponses([
+      fauxAssistantMessage(fauxToolCall(fixture.tool, fixture.args, { id: "edit_settings" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxText("Continue in Settings.")),
+    ]);
+    const inference = vi.spyOn(provider.provider, "streamSimple");
+    const context = setup({ settingsProposals: async () => true, worker: async (input, events) => {
+      const binding = context.registry.lookupRun({ ...input, runId: input.command.runId })!;
+      const dispatcher = createBotToolDispatcher({ homePath: "/unused", proposeSettings: context.orchestrator.proposeSettings });
+      const command = runCommandFromSpec(input.command.runId, await context.orchestrator.runSource.loadRunSpec(binding), []);
+      return runBotTurn({ command, bridgeOrigin: "http://127.0.0.1:41000", route: { provider: provider.provider, model: provider.getModel() }, broker: {
+        loadSession: async () => ({ revision: 1, needsRecompaction: false, messages: [] }),
+        saveSession: async () => ({ revision: 2 }),
+        event: async event => { await events.publish(event.seq, event.event); },
+        tool: async (request, signal) => {
+          const result = await dispatcher.dispatch(binding, request, signal ?? new AbortController().signal);
+          await expect(dispatcher.dispatch(binding, request, signal ?? new AbortController().signal)).rejects.toThrow();
+          return result.result;
+        },
+      } });
+    } });
+    const events = await collect(context.adapter.start(turn()));
+    expect(inference).toHaveBeenCalledTimes(fixture.inferenceCalls);
+    expect(events.filter(e => e.type === fixture.event)).toEqual([expect.objectContaining({ sessionId: BOT, baseDraftRevision: AGENT.revision, ...fixture.args })]);
+    expect(events).toContainEqual(expect.objectContaining({ type: "agent.activity", kind: "phase", activityId: fixture.marker, label: fixture.label, status: "completed" }));
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", outcome: "completed" });
+  });
+
   it("enforces the trusted runtime generation ceiling through normal canonical Bot admission", async () => {
     vi.stubEnv("MATRIX_BOT_MAX_INFERENCE_CALLS", "12");
     const provider = fauxProvider({ models: [{ id: "faux-budget", input: ["text"], contextWindow: 128_000, maxTokens: 8192 }] });
@@ -303,6 +347,47 @@ describe("bot turns through the matrix_bot adapter", () => {
     const { adapter, admission, commands } = setup({ executorReady: async () => { throw new Error("Revoked"); } });
     await collect(adapter.start(turn())); expect(admission.admit).not.toHaveBeenCalled(); expect(commands).toEqual([]);
     expect(await tasks()).toEqual([expect.objectContaining({ status: "blocked", blocked_reason: "policy_denied" })]);
+  });
+
+  it("delivers a selected prior Chat only to the bound direct worker and rechecks binding removal before inference", async () => {
+    const selected = { botId: BOT, sources: [{ chatId: "chat_prior", throughSeq: 1, digest: "d".repeat(64) }] };
+    const read = fixtureMock(async () => "Current private excerpt");
+    const { adapter, orchestrator, registry, commands } = setup({
+      selectedChatReader: { prepare: async () => selected, read },
+      worker: async input => {
+        const binding = registry.lookupRun({ ...input, runId: input.command.runId })!;
+        const spec = await orchestrator.runSource.loadRunSpec(binding);
+        expect(spec.selectedChatReference).toBe("Current private excerpt");
+        expect(JSON.stringify(spec.turn)).not.toContain("Current private excerpt");
+        await createBotBindingsRepository(db).remove({ ownerId: OWNER, botId: BOT, chatId: CHAT, now: AGENT.createdAt });
+        await expect(orchestrator.selectedChatReference(binding)).rejects.toThrow();
+        return { runId: input.command.runId, status: "completed", toolActions: 0, sessionRevision: 1 };
+      },
+    });
+    const events = await collect(adapter.start({ ...turn(), parts: [...turn().parts, { type: "resource_reference", resource: { kind: "chat", id: "chat_prior", label: "Prior Chat" } }], context: {
+      version: 1, requestHash: "f".repeat(64), chats: [], botChatSources: selected,
+    } }));
+    expect(events.at(-1)).toEqual({ type: "run.completed", outcome: "completed" });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(commands)).not.toContain("Current private excerpt");
+  });
+
+  it("loads the selected private bot’s current Slack reference only when the worker requests its spec", async () => {
+    const slackThreadContext = fixtureMock(async (): Promise<string | undefined> => undefined)
+      .mockResolvedValueOnce("Slack reference fixture");
+    const { adapter, orchestrator, registry } = setup({ slackThreadContext, worker: async input => {
+      expect(slackThreadContext).not.toHaveBeenCalled();
+      const binding = registry.lookupRun({ ...input, runId: input.command.runId })!;
+      const spec = await orchestrator.runSource.loadRunSpec(binding);
+      expect(spec.slackThreadReference).toBe("Slack reference fixture");
+      expect(JSON.stringify(spec.turn)).not.toContain("Slack reference fixture");
+      expect((await orchestrator.runSource.loadRunSpec(binding)).slackThreadReference).toBeUndefined();
+      return { runId: input.command.runId, status: "completed", toolActions: 0, sessionRevision: 1 };
+    } });
+    const events = await collect(adapter.start(turn()));
+    expect(events.at(-1)).toEqual({ type: "run.completed", outcome: "completed" });
+    expect(slackThreadContext).toHaveBeenCalledTimes(2);
+    expect(slackThreadContext).toHaveBeenNthCalledWith(1, { ownerId: OWNER, botId: BOT, chatId: CHAT, signal: expect.any(AbortSignal) });
   });
 
   it("runs one turn in the bot workload and projects its events onto Chat", async () => {
@@ -1037,7 +1122,11 @@ describe("group Pi run isolation", () => {
     const admitted = vi.fn(async () => ["PRIVATE OWNER FACT"]);
     const executorReady = vi.fn(async () => true);
     let orchestrator: ReturnType<typeof createBotTaskOrchestrator>;
-    const service = setup({ admitted, executorReady, routineTools: true,
+    const privateOutput = "Report to the private payroll account.";
+    const addon = { skills: [], integrations: [{ service: "slack", accountLabel: "Payroll" }], output: privateOutput };
+    const service = setup({ admitted, executorReady, routineTools: true, agent: { ...AGENT, recipe: addon },
+      resolveProcedure: async () => ({ ...createBotRecipeCatalog().resolve(AGENT.recipeRef),
+        instructions: "Use the Payroll account.", output: privateOutput }),
       authorizeGroup: async () => ({ scopeId: "scope-company", actorId: "user_member", ownerId: OWNER, resourceId: "chat_company1", resourceKind: "chat", organizationId: "org_company", membershipScopeId: "scope-company", authEpoch: 4, authorityGeneration: 1, authorityRuntimeId: "owner-runtime", capability: "request_ai", role: "editor" }),
       resolveGroupRun: async () => ({ scopeId: "scope-company", actorId: "user_member", executionRoot: { kind: "project", projectId: "project_company" }, executionRootFingerprint: "f".repeat(64), sessionGeneration: "1" }),
       worker: async (input) => {
@@ -1045,6 +1134,8 @@ describe("group Pi run isolation", () => {
         expect(binding).toBeDefined();
         const spec = await orchestrator.runSource.loadRunSpec(binding!);
         expect(spec.systemPrompt).not.toContain("PRIVATE OWNER FACT");
+        expect(spec.systemPrompt).not.toContain("Payroll");
+        expect(spec.systemPrompt).not.toContain(privateOutput);
         expect(spec.systemPrompt).toContain("shared company thread");
         expect(spec.capabilities).toEqual([]);
         return { runId: input.command.runId, status: "completed", toolActions: 0, sessionRevision: 1 };
@@ -1150,4 +1241,31 @@ it("refuses a group background task before authority routing, task mutation or w
   expect(context.admission.admit).not.toHaveBeenCalled();
   expect(context.commands).toEqual([]);
   expect(await db.selectFrom("bot_tasks").selectAll().orderBy("task_id").execute()).toEqual(before);
+});
+
+it("makes receipt-proved Slack summaries tool-free and excludes memory, history, personality and steering",async()=>{
+ const taskStore=createBotTasksRepository(db);
+ const waiting=await taskStore.create({ownerId:OWNER,botId:BOT,chatId:CHAT,now:AGENT.createdAt});
+ const running=await taskStore.transition({ownerId:OWNER,taskId:waiting.taskId,baseRevision:waiting.revision,to:"running",runId:"run_previous",now:AGENT.createdAt});
+ await taskStore.transition({ownerId:OWNER,taskId:waiting.taskId,baseRevision:running.revision,to:"waiting_person",now:AGENT.createdAt});
+ const history=vi.fn();const admitted=vi.fn(async()=>["PRIVATE MEMORY"]);
+ let actual:import("@matrix-os/contracts").BotRunSpec|undefined;
+ let app:ReturnType<typeof setup>;
+ app=setup({inputHistory:history as never,admitted,routineTools:true,executorReady:async()=>true,
+  agent: { ...AGENT, recipe: { skills: ["retired-skill"], integrations: [], output: "Private setup" } },
+  resolveProcedure: async () => { throw new Error("The private supplemental Skill was removed"); },
+  slackSummaries:{assertAuthorized:async()=>true,prompt:async()=>"Untrusted source from #tech"},
+  worker:async input=>{const binding=app.registry.lookupRun({...input,runId:input.command.runId})!;actual=await app.orchestrator.runSource.loadRunSpec(binding);
+   expect(binding.capabilities).toEqual([]);expect(binding.readonlySummary).toBe(true);
+   expect(await app.orchestrator.steer(input.command.runId,"Do something else")).toBe(false);
+   return {runId:input.command.runId,status:"completed",toolActions:0,sessionRevision:1};},
+ });
+ const handle=app.orchestrator.start({ownerId:OWNER,chatId:CHAT,runId:"run_summary",text:"Summarize",signal:new AbortController().signal,readonlySummary:true});
+ expect((await handle.result).status).toBe("completed");
+ expect(actual?.capabilities).toEqual([]);expect(actual?.limits.maxInferenceCalls).toBe(1);
+ expect(actual?.route.maxOutputTokens).toBeLessThanOrEqual(2048);
+ expect(actual?.slackThreadReference).toContain("#tech");
+ expect(actual?.systemPrompt).not.toContain("PRIVATE MEMORY");expect(admitted).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled();
+ expect((await taskStore.get({ownerId:OWNER,taskId:waiting.taskId}))?.status).toBe("waiting_person");
+ expect(await db.selectFrom("bot_tasks").select("task_id").execute()).toHaveLength(2);
 });

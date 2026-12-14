@@ -1,4 +1,6 @@
-import { Agent } from "undici";
+import { TLSSocket } from "node:tls";
+import { Agent, buildConnector } from "undici";
+import { verifyCustomerVpsPeer, type CustomerVpsTlsPolicy } from "./customer-vps-tls.js";
 
 /**
  * Outbound connection pool for platform -> customer VPS traffic (shell proxy,
@@ -19,14 +21,36 @@ export const CUSTOMER_VPS_KEEP_ALIVE_MAX_TIMEOUT_MS = 30_000;
 /** Per-origin (per-VPS) socket cap; idle origins are dropped once their sockets close. */
 export const CUSTOMER_VPS_MAX_CONNECTIONS_PER_ORIGIN = 64;
 
-export function createCustomerVpsProxyDispatcher(options: { verifyTls: boolean }): Agent {
+export function createCustomerVpsProxyDispatcher(options: { tls: CustomerVpsTlsPolicy }): Agent {
+  // Pinned modes disable session resumption so every connection presents its certificate.
+  const connector = buildConnector({
+    rejectUnauthorized: options.tls.mode === "ca",
+    ...(options.tls.mode === "ca" ? {} : { maxCachedSessions: 0 }),
+  });
   return new Agent({
     // undici treats pipelining 0 as "no keep-alive"; 1 is one in-flight request per reused socket.
     pipelining: 1,
     keepAliveTimeout: CUSTOMER_VPS_KEEP_ALIVE_TIMEOUT_MS,
     keepAliveMaxTimeout: CUSTOMER_VPS_KEEP_ALIVE_MAX_TIMEOUT_MS,
     connections: CUSTOMER_VPS_MAX_CONNECTIONS_PER_ORIGIN,
-    connect: { rejectUnauthorized: options.verifyTls },
+    // undici writes the request only after this callback, so a refused peer receives nothing.
+    connect: (target, callback) => connector(target, (error, socket) => {
+      if (error) { callback(error, null); return; }
+      if (!(socket instanceof TLSSocket)) {
+        if (options.tls.mode !== "enforce") { callback(null, socket); return; }
+        // Plaintext cannot prove a key, for example after a redirect to http.
+        socket.destroy();
+        callback(new Error("customer VPS connection must use TLS"), null);
+        return;
+      }
+      verifyCustomerVpsPeer(socket, target.hostname, options.tls).then(() => {
+        if (socket.destroyed) callback(new Error("customer VPS connection closed during identity check"), null);
+        else callback(null, socket);
+      }, (reason: unknown) => {
+        socket.destroy();
+        callback(reason instanceof Error ? reason : new Error("customer VPS identity check failed"), null);
+      });
+    }),
   });
 }
 

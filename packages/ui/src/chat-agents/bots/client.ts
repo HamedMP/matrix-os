@@ -6,11 +6,13 @@ import {createBotConnectionClient, type BotConnectionClient} from "./provider-co
 import {
   BotChatBindingResponseSchema, BotAuthorityViewSchema, BotDirectChatResponseSchema, BotGrantIdSchema, BotInteractionIdSchema, BotInteractionSchema,
   BotMemoryItemIdSchema, BotMemoryMutationRequestSchema, BotMemoryMutationResponseSchema,
-  BotRecipeListResponseSchema, BotTaskListResponseSchema, CanonicalChatIdSchema, ChatAgentIdSchema,
+  BotResourceGrantCreateResponseSchema, BotResourceGrantCreateSchema, BotResourceGrantIdSchema,
+  BotResourceGrantListSchema, BotResourceGrantRevokeResponseSchema, BotResourceGrantRevokeSchema,
+  BotRecipeRefSchema, BotRecipeSetupContextSchema, BotRecipeListResponseSchema, BotTaskListResponseSchema, CanonicalChatIdSchema, ChatAgentIdSchema,
   InstantiateBotRequestSchema, InstantiateBotResponseSchema, ResolveBotInteractionRequestSchema,
   ResolveBotInteractionResponseSchema, RevokeBotGrantResponseSchema,
   type BotAuthorityView, type BotInteraction, type BotMemoryMutationRequest,
-  type BotRecipeSummary, type BotTaskSummary, type InstantiateBotRequest, type InstantiateBotResponse,
+  type BotRecipeRef, type BotRecipeSetupContext, type BotRecipeSummary, type BotTaskSummary, type InstantiateBotRequest, type InstantiateBotResponse,
   type ResolveBotInteractionRequest, type ResolveBotInteractionResponse,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -18,6 +20,7 @@ import { safeHttpStatus } from "../safe-http-status.js";
 import { botCreationFailureReason, type BotCreationFailureReason } from "../creation-error.js";
 
 import { createBotRoutineClient, type BotRoutineClient } from "./routine-client.js";
+import type { BotResourceGrantsClient } from "./BotResourceGrantsPanel.js";
 
 type BotRequest = (path: string, method: "GET" | "POST" | "DELETE", body?: unknown, options?: RoutineOriginRequestOptions) => Promise<unknown>;
 
@@ -50,10 +53,12 @@ export interface BotClient extends Partial<BotConnectionClient> {
   routineOrigin?: RoutineOriginClient;
   routines?: BotRoutineClient;
   routineDestination?: RoutineDestinationClient;
+  resourceGrants?: BotResourceGrantsClient;
   ensureDirectChat(agentId: string): Promise<string | null>;
   directChat(agentId: string): Promise<string | null>;
   directBot(chatId: string): Promise<string | null>;
   recipes(): Promise<BotRecipeSummary[]>;
+  recipeSetupContext?(ref: BotRecipeRef): Promise<BotRecipeSetupContext>;
   createCustom?(input: CreateManagedCustomBotRequest): Promise<InstantiateBotResponse>;
   recoverManagedCustom?(agentId: string, input: { baseRevision: number }): Promise<InstantiateBotResponse>;
   instantiate(input: InstantiateBotRequest): Promise<InstantiateBotResponse>;
@@ -75,6 +80,7 @@ export function createBotClient(request: BotRequest): BotClient {
     }
   };
   const agentPath = (agentId: string) => `/api/chat-agents/${encodeURIComponent(ChatAgentIdSchema.parse(agentId))}`;
+  const resourcePath = (agentId: string) => `${agentPath(agentId)}/resource-grants`;
   const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
   return {
     routineOrigin: createRoutineOriginClient(request),
@@ -84,11 +90,25 @@ export function createBotClient(request: BotRequest): BotClient {
       reset: (input, signal) => call(`${ROUTINE_DESTINATION_PATH}/reset`, "POST", RoutineDestinationViewSchema, RoutineCliResetTargetSchema.parse(input), signal),
     },
     ...createBotConnectionClient((path, method, body) => request(path, method, body)),
+    resourceGrants: {
+      list: (agentId) => call(`${resourcePath(agentId)}?pilotReview=1`, "GET", BotResourceGrantListSchema),
+      grant: (agentId, candidateId) => call(resourcePath(agentId), "POST", BotResourceGrantCreateResponseSchema,
+        BotResourceGrantCreateSchema.parse({ candidateId })),
+      revoke: (agentId, grantId, baseRevision) => call(
+        `${resourcePath(agentId)}/${encodeURIComponent(BotResourceGrantIdSchema.parse(grantId))}`,
+        "DELETE", BotResourceGrantRevokeResponseSchema, BotResourceGrantRevokeSchema.parse({ baseRevision })),
+    },
     routines: createBotRoutineClient((path, method, body) => call(path, method, z.unknown(), body)),
     ensureDirectChat: async (agentId) => (await call(`${agentPath(agentId)}/direct-chat`, "POST", BotChatBindingResponseSchema, {})).chatId,
     directChat: async (agentId) => (await call(`${agentPath(agentId)}/direct-chat`, "GET", BotChatBindingResponseSchema)).chatId,
     directBot: async (chatId) => (await call(`${chatPath(chatId)}/bot`, "GET", BotDirectChatResponseSchema)).agentId,
     recipes: async () => (await call("/api/chat-agents/bot-recipes", "GET", BotRecipeListResponseSchema)).recipes,
+    recipeSetupContext: async (ref) => {
+      const { recipeId, version } = BotRecipeRefSchema.parse(ref);
+      const context = await call(`/api/chat-agents/bot-recipes/${encodeURIComponent(recipeId)}/${encodeURIComponent(version)}/setup-context`, "GET", BotRecipeSetupContextSchema);
+      if (context.recipeId !== recipeId || context.version !== version) throw new BotClientError(null, fallbackMessage);
+      return context;
+    },
     createCustom: (input) => call("/api/chat-agents/managed-custom", "POST", InstantiateBotResponseSchema, CreateManagedCustomBotRequestSchema.parse(input)),
     recoverManagedCustom: (agentId, input) => call(`${agentPath(agentId)}/recover-managed-custom`, "POST", InstantiateBotResponseSchema, RecoverManagedCustomBotRequestSchema.parse(input)),
     instantiate: (input) => call("/api/chat-agents/instantiate", "POST", InstantiateBotResponseSchema, InstantiateBotRequestSchema.parse(input)),

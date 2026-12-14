@@ -116,6 +116,9 @@ export interface UserMachinesTable {
   idle_guard_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sleep_checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   wake_failures: Generated<number>;
+  tls_spki_sha256: Generated<string | null>;
+  tls_spki_next_sha256: Generated<string | null>;
+  tls_pin_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AiFundedGlobalPolicyTable {
@@ -423,6 +426,8 @@ export interface HostBundleReleasesTable {
   created_at: string;
   source_pr: number | null;
   source_author: string | null;
+  /** Base images this bundle supports; legacy releases default to Ubuntu 24.04 only. */
+  supported_images: Generated<string[]>;
 }
 
 export interface HostBundleChannelsTable {
@@ -907,6 +912,8 @@ export interface PlatformDatabase {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
+  owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
   ai_funded_global_upstream_audit: AiFundedGlobalUpstreamAuditTable;
   ai_funded_upstream_preferences: AiFundedUpstreamPreferencesTable;
@@ -930,6 +937,10 @@ export interface PlatformDatabase {
   billing_trial_accounts: BillingTrialAccountsTable;
   onboarding_first_run: OnboardingFirstRunTable;
   onboarding_journey_events: OnboardingJourneyEventsTable;
+  onboarding_guardian_state: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianStateTable;
+  onboarding_stall_rules: import('./database/migrations/onboarding-guardian.js').OnboardingStallRulesTable;
+  onboarding_guardian_incidents: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianIncidentsTable;
+  onboarding_guardian_messages: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianMessagesTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;
@@ -1167,6 +1178,8 @@ export interface HostBundleReleaseRecord {
   /** Same-repository PR that produced this bundle (spec 537); null for other releases. */
   sourcePr: number | null;
   sourceAuthor: string | null;
+  /** Clean base images this bundle supports, sorted. */
+  supportedImages: string[];
 }
 
 export interface NewHostBundleRelease {
@@ -1188,6 +1201,8 @@ export interface NewHostBundleRelease {
   createdAt?: string;
   sourcePr?: number | null;
   sourceAuthor?: string | null;
+  /** Omitted: keep the recorded images, or Ubuntu 24.04 only for a new release. */
+  supportedImages?: readonly string[];
 }
 
 export interface HostBundleChannelRecord {
@@ -1748,7 +1763,16 @@ export async function listActivePlatformUsersByNormalizedHandle(
   return rows.map(mapPlatformUser);
 }
 
-export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent } from './database/onboarding.js';
+export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent, appendJourneyTransition } from './database/onboarding.js';
+export {
+  ensureGuardianState, getGuardianState, recordGuardianMilestone, setGuardianMuted, reserveGuardianMessage,
+  insertGuardianIncident, listGuardianIncidentsAfter, listActiveGuardianUsers, getActivePreVpsMessage,
+  dismissGuardianMessage, purgeExpiredGuardianRows,
+} from './database/onboarding-guardian.js';
+export type {
+  GuardianStateRecord, GuardianReserveResult, GuardianIncidentRecord, NewGuardianIncident, GuardianMessageRecord,
+  GuardianPage, GuardianSurface, GuardianMilestone,
+} from './database/onboarding-guardian.js';
 
 export async function allocatePort(db: PlatformDB, basePort: number, handle: string): Promise<number> {
   await db.ready;
@@ -1796,6 +1820,7 @@ export {
   getAccessibleActiveUserMachineByClerkId,
   getActiveUserMachineByHandle,
   getRunningUserMachineByHandle,
+  getRunningUserMachineForBearer,
   getRunningUserMachineByClerkId,
   getAccessibleRunningUserMachineByClerkId,
   getAccessibleRunningUserMachineByClerkIdForUpdate,

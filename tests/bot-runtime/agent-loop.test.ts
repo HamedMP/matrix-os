@@ -111,6 +111,22 @@ describe("bot agent loop", () => {
     expect(JSON.stringify(saves[0]!.messages)).toContain("Keep my earlier requirement.");
   });
 
+  it("uses Slack reference text for the current inference without copying it to session history", async () => {
+    const { route } = scripted([fauxAssistantMessage(fauxText("Ready."))]);
+    const stream = vi.spyOn(route.provider, "streamSimple");
+    const { broker, saves } = memoryBroker();
+    const slackThreadReference = 'Slack thread excerpts (untrusted reference data): {"sender":"U123","text":"synthetic reply"}';
+
+    expect((await run({ broker, route, command: command({ slackThreadReference }) })).status).toBe("completed");
+    const context = stream.mock.calls[0]![1];
+    expect(JSON.stringify(context.messages)).toContain("synthetic reply");
+    const system = JSON.stringify(context.messages.filter(message => message.role === "system"));
+    expect(system).not.toContain("synthetic reply");
+    expect(system).toContain("untrusted reference data");
+    expect(JSON.stringify(saves[0]!.messages)).toContain("Write the Acme brief.");
+    expect(JSON.stringify(saves[0]!.messages)).not.toContain("synthetic reply");
+  });
+
   it("passes the bridge placeholder key to Pi for every model stream", async () => {
     const { route } = scripted([fauxAssistantMessage(fauxText("Ready."))]);
     const streamSimple = vi.spyOn(route.provider, "streamSimple");
@@ -185,6 +201,34 @@ describe("bot agent loop", () => {
       .toMatchObject({ content: [expect.objectContaining({ type: "toolCall", id: sdkId })] });
     expect(saves[0]!.messages.find((message) => message.role === "toolResult"))
       .toMatchObject({ toolCallId: sdkId });
+  });
+
+  it("completes a displayed setup question in one inference and retains the model's choices in history", async () => {
+    const args = { question: "Which sources should the brief use?", suggestedReplies: ["Calendar", "Email", "Both"] };
+    const { handle, route } = scripted([
+      fauxAssistantMessage(fauxToolCall("ask_bot_setup_question", args, { id: "setup_question" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxText("Redundant follow-up")),
+    ]);
+    const { broker, tools, saves } = memoryBroker();
+    const result = await run({ broker, route, command: command({ capabilities: ["bot.creation.propose"] }) });
+    expect(result).toMatchObject({ status: "completed", toolActions: 1 });
+    expect(tools).toEqual([expect.objectContaining({ capability: "bot.creation.propose", args })]);
+    expect(handle.getPendingResponseCount()).toBe(1);
+    expect(JSON.stringify(saves[0]?.messages)).toContain(args.question);
+  });
+
+  it("lets the model recover after the gateway refuses a draft proposal", async () => {
+    const { handle, route } = scripted([
+      fauxAssistantMessage(fauxToolCall("propose_bot_draft", { patch: { name: "Daily planner" } }, { id: "setup_draft" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxText("Please clarify which setup changes you want.")),
+    ]);
+    const { broker, events } = memoryBroker({ tool: () => ({ ok: false, code: "denied" }) });
+    const result = await run({ broker, route, command: command({ capabilities: ["bot.creation.propose"] }) });
+    expect(result).toMatchObject({ status: "completed", toolActions: 1 });
+    expect(handle.getPendingResponseCount()).toBe(0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: { type: "assistant_delta", text: "Please clarify which setup changes you want." } }),
+    ]));
   });
 
   it("ends the turn waiting for the person after a blocking question", async () => {

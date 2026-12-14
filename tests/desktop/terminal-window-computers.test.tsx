@@ -149,6 +149,17 @@ describe("Terminal window computers", () => {
   });
 
   // Hamed, 2026-11-22 (navigation model): Ctrl+1…9 switch space in the sidebar's order, Ctrl+0 is All.
+  // Fault detected (Greptile, #3641): Ctrl+1…9 kept the unfiltered order after a kind was hidden.
+  it("numbers the spaces for Ctrl+digits as the filtered Spaces show them", async () => {
+    window.localStorage.setItem("matrix.terminal-window.sidebar.v1", JSON.stringify({ hiddenSpaceGroups: ["this"] }));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "build")]);
+    await stream("extra", [tabFacts(TAB_2, "deploy")]);
+    const chip = () => screen.queryByRole("button", { name: /Show all machines/ })?.getAttribute("aria-label");
+    act(() => emit("terminal-window:command", { command: "space", index: 1 }));
+    await waitFor(() => expect(chip()).toBe("Show all machines (now neo)"));
+  });
+
   it("switches the active space with Ctrl+digits and back to All with Ctrl+0", async () => {
     render(<TerminalWindowApp />);
     await stream("primary", [tabFacts(TAB_1, "build"), { ...tabFacts(`tt_${"3".repeat(32)}`, "site"), projectId: "web" }]);
@@ -444,7 +455,7 @@ describe("Terminal window computers", () => {
     await stream("primary", [tabFacts(TAB_1, "build", { agentStatus: "working" }), tabFacts(TAB_2, "old", { state: "finished", exitCode: 0 })]);
     fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
     act(() => emit("terminal-window:command", { command: "close-terminal" }));
-    const dialog = await screen.findByRole("dialog", { name: "End terminal" });
+    const dialog = await screen.findByRole("alertdialog", { name: /^End “/ });
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "End terminal" }));
     await waitFor(() => expect(requests()).toEqual([`DELETE ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`]));

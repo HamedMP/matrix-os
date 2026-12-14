@@ -5,7 +5,7 @@ import { useAuth } from "@clerk/clerk-expo";
 import { combineAbortSignals } from "@matrix-os/contracts/runtime-lifecycle";
 
 import {
-  beginNotificationScope, capturePresentedNotifications, commitOpenNotifications, SELF_HOSTED_NOTIFICATION_OWNER,
+  beginNotificationScope, capturePresentedNotifications, commitOpenNotifications, notificationBadgeRevision, SELF_HOSTED_NOTIFICATION_OWNER,
 } from "@/lib/notifications/native-state";
 import { fetchOpenNotifications } from "@/lib/notifications/requests";
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
@@ -54,10 +54,11 @@ export function NativeNotificationSync() {
         if (signal.aborted || isNotificationSignOutInProgress(ownerId) || !token) return;
         // Capture before asking the gateway so an alert that arrives while the
         // pages load cannot be declared absent by this reconciliation.
+        const badgeRevision = notificationBadgeRevision();
         const snapshot = expectedRuntime ? await capturePresented() : [];
         const open = await fetchOpenNotifications({ token, gatewayUrl: url, expectedRuntime, signal });
         if (!open || isNotificationSignOutInProgress(ownerId)) return;
-        await commitOpenNotifications({ ...open, version: target.version, signal, snapshot });
+        await commitOpenNotifications({ ...open, version: target.version, signal, snapshot, badgeRevision });
       } catch (error: unknown) {
         if (signal.aborted) return;
         console.warn("[mobile] Notification reconciliation unavailable", error instanceof Error ? error.name : "UnknownError");

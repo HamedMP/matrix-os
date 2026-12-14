@@ -55,6 +55,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     supervisedBrowserRuntime: service("browser approvals"),
     managedFeatureRestart: service("managed feature restart"),
     githubDeveloperSetup: service("GitHub developer setup"),
+    studioV2: service("Studio v2"),
     jevInboxRuntime: null, chatDriveContext: service("drive"), matrixMcpCapabilities: service("mcp"),
     workspaceStartupRecoveryController: service("recovery"), terminalPasteAssetCleanup: service("paste"),
     chatIdleReaper: null, chatAttachmentCleanup: service("attachments"),
@@ -71,6 +72,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     agentRuntimeServices: { controller: service("controller") }, aiProviderService: service("providers"),
     fundedAdmission: service("funded admission"), fundedCredentialProvider: service("funded credentials"), jevRuntime: null,
     codingAgentTurnLifecycle: service("turns"), codexEventBridge: null, codingAgentThreadStream: null,
+    notificationPresence: service("notification presence"),
     closeChannels: channels.closeChannels, codingAgentSessionStopReconciler: service("reconciler"),
     drainReconnectableAbortEntries: vi.fn(), reconnectableAbortControllers: new Map(), canvasCleanupTimer: null, canvasSubscriptionHub: null,
     ownerDatabaseServices: { backgroundRepairs: service("background repairs") },
@@ -107,8 +109,9 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   expect(shutdown.logBestEffortFailure).toHaveBeenCalledWith("App AI adapter shutdown failed", failure);
   expect(shutdown.calls).toEqual(expect.arrayContaining([
     "anthropic.close", "openai.close", "Slack.close", "chats.close", "bots.close", "company bots.close", "providers.close", "Chat database.release",
-    "app database.destroy", "platform database.destroy", "telemetry.shutdown", "browser lab.close", "shared browser.close", "browser approvals.close", "HTTP.close",
+    "app database.destroy", "platform database.destroy", "telemetry.shutdown", "browser lab.close", "shared browser.close", "browser approvals.close", "notification presence.close", "HTTP.close",
   ]));
+  expect(shutdown.calls.indexOf("notification presence.close")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   expect(shutdown.calls.indexOf("browser approvals.close")).toBeLessThan(shutdown.calls.indexOf("platform database.destroy"));
   // A background repair writes through the Chat repository; it stops first.
   expect(shutdown.calls.indexOf("background repairs.stop")).toBeGreaterThanOrEqual(0);

@@ -401,8 +401,17 @@ def production_bedrock_candidate_bindings():
     if not registry:
         pricing_names.update(MANAGED_PRICING_ENV)
         pricing_names.update(OPTIONAL_WORKERS_ENV & set(env))
-    require(set(env) == set(expected) | pricing_names | set(RELAY_SECRET_ENV_NAMES.values()) |
-            ({REGISTRY_ENV} if registry else set()), "Unexpected serving Relay settings")
+    expected_names = (set(expected) | pricing_names | set(RELAY_SECRET_ENV_NAMES.values()) |
+                      ({REGISTRY_ENV} if registry else set()))
+    bedrock_names = {name for name, _, _ in BEDROCK_SECRETS.values()}
+    require(set(env) in (expected_names, expected_names | bedrock_names), "Unexpected serving Relay settings")
+    for name, secret, _ in BEDROCK_SECRETS.values():
+        if name in env:
+            version = env[name].get("valueFrom", {}).get("secretKeyRef", {}).get("key")
+            ref = {"name": secret, "key": version}
+            require(matches(r"[1-9]\d{0,9}", version) and
+                    env[name] == {"name": name, "valueFrom": {"secretKeyRef": ref}},
+                    "Expected pinned serving Bedrock secret")
     pricing = {name: env[name]["value"] for name in sorted(pricing_names)}
     for name, value in pricing.items():
         require(env[name] == {"name": name, "value": value}, "Expected literal Relay pricing binding")

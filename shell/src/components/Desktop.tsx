@@ -1,6 +1,8 @@
 "use client";
 
+import { useWebWindowPresentation } from "@/components/desktop/useWebWindowPresentation";
 import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import type { AgentSetupResource } from "@matrix-os/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { appKeys, appsQueryOptions, hydrateAppIconUrls, type ApiAppEntry } from "@/api/apps";
 import { useCatalogAppShortcuts } from "@/hooks/useCatalogAppShortcuts";
@@ -91,12 +93,14 @@ import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext"
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
 import {
   WebDesktopControls,
-  type WebDesktopSettingsSection,
+  type WebDesktopSettingsSection as WebDesktopControlsSettingsSection,
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
 
 const GATEWAY_URL = getGatewayUrl();
+
+type WebDesktopSettingsSection = WebDesktopControlsSettingsSection | "skills";
 
 interface DesktopProps {
   launchAppPath?: string | null;
@@ -104,10 +108,14 @@ interface DesktopProps {
   onOpenCommandPalette?: () => void;
   chat?: import("@/hooks/useChatState").ChatState;
   cacheScope?: ShellSnapshotScope | null;
+  sessionId?: string | null;
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, vocalMounted, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
-export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope }: DesktopProps) {
+export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId }: DesktopProps) {
+  const {
+    fullscreenWindowId, desktopMaximizedWindowIds, isDesktopWindowHidden,
+  } = useWebWindowPresentation();
   useCanvasTransformPersistence(GATEWAY_URL);
   const windows = useWindowManager((s) => s.windows);
   const wmCloseWindow = useWindowManager((s) => s.closeWindow);
@@ -119,9 +127,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const wmReconcileWindowsToViewport = useWindowManager((s) => s.reconcileWindowsToViewport);
   const wmGetWindow = useWindowManager((s) => s.getWindow);
   const wmSetWindows = useWindowManager((s) => s.setWindows);
-  const fullscreenWindowId = useWindowManager((s) => s.fullscreenWindowId);
   const wmToggleFullscreen = useWindowManager((s) => s.toggleFullscreen);
-  const wmExitFullscreen = useWindowManager((s) => s.exitFullscreen);
   const queryClient = useQueryClient();
   const cachedApps = useMemo(() => {
     const bootstrap = loadShellSnapshot(cacheScope)?.bootstrap;
@@ -492,7 +498,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     return { success: false };
   };
 
-  const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, getGatewayUrl()]);
+  const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, sessionId ?? null, getGatewayUrl()]);
   const { loadModules, settled, navigationChangedRef } = useDesktopBootstrap({
     cacheScope, entryKey, openWindow,
   });
@@ -823,15 +829,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
 
-  useEffect(() => {
-    if (!fullscreenWindowId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) wmExitFullscreen();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreenWindowId, wmExitFullscreen]);
-
   const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
     openSettings(section);
     setTaskBoardOpen(false);
@@ -841,6 +838,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     openFiles: () => openAppOrFocus("__file-browser__", "Files"),
     openPreview: () => openAppOrFocus("__preview-window__", "Preview"),
     openMcpSettings: () => openWebSettings("integrations"),
+    openSkillsSettings: () => openWebSettings("skills"),
+    openAgentResourceSettings: (resource: AgentSetupResource) => openWebSettings(resource === "skills" ? "skills" : "integrations"),
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);
@@ -1281,6 +1280,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               apps={apps}
               windows={windows}
               fullscreenWindowId={fullscreenWindowId}
+              desktopMaximizedWindowIds={desktopMaximizedWindowIds}
               launcherOpen={taskBoardOpen}
               onOpenApp={openAppOrFocus}
               onOpenLauncher={() => {
@@ -1298,7 +1298,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onOpenSettings={openWebSettings}
               onActivateWindow={(id) => wmRestoreAndFocusWindow(id)}
               onCloseWindow={wmCloseWindow}
-              onShowDesktop={() => showWebDesktop(animateMinimize)}
+              onShowDesktop={showWebDesktop}
               onToggleFullscreen={wmToggleFullscreen}
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}
@@ -1363,6 +1363,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               chat={chat}
               dockPosition={desktopMode === "desktop" ? "bottom" : dock.position}
               fullscreenWindowId={fullscreenWindowId}
+              workspaceHidden={isDesktopWindowHidden(win.id)}
               interacting={interacting}
               minimizingIds={minimizingIds}
               onAnimateMinimize={animateMinimize}

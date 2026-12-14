@@ -393,3 +393,30 @@ describe("formatBinding", () => {
     expect(formatBinding("Ctrl+Space", "other")).toEqual(["Ctrl", "Space"]);
   });
 });
+
+// Studio v2 shortcut contract (spec 2780 open questions Q41 and D9).
+describe("Studio v2 agent, voice and capture shortcuts", () => {
+  it("binds the agent, voice and capture actions with the accepted keys", () => {
+    const mac = resolveShortcuts(null, "mac");
+    const other = resolveShortcuts(null, "other");
+    expect({ toggle: mac["agent.toggle"], panel: mac["agent.side-panel"], talk: mac["voice.talk"], dictate: mac["voice.dictate"], capture: mac["brain.capture"], thread: mac["chat.new-thread"] }).toEqual({
+      toggle: ["Cmd+J"], panel: ["Cmd+Alt+J"], talk: ["Cmd+Shift+Space"], dictate: [], capture: ["Cmd+Shift+C"], thread: ["Cmd+Shift+J"],
+    });
+    // Dictation stays unbound until dictation-anywhere ships, so Cmd+E / Ctrl+Alt+E stay with apps.
+    expect({ toggle: other["agent.toggle"], panel: other["agent.side-panel"], talk: other["voice.talk"], dictate: other["voice.dictate"], capture: other["brain.capture"], thread: other["chat.new-thread"] }).toEqual({
+      toggle: ["Ctrl+J"], panel: ["Ctrl+Alt+J"], talk: ["Ctrl+Shift+Space"], dictate: [], capture: ["Ctrl+Shift+C"], thread: ["Ctrl+Shift+J"],
+    });
+  });
+
+  it("puts talk and dictation in the voice group and marks only the hold actions for key-up", () => {
+    const byId = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));
+    expect(byId.get("voice.talk")?.group).toBe("voice");
+    expect(byId.get("voice.dictate")?.group).toBe("voice");
+    expect(SHORTCUT_ACTIONS.filter((action) => action.keyUp).map((action) => action.id)).toEqual(["voice.talk", "voice.dictate"]);
+  });
+
+  it("runs talk, dictation and the agent toggle with focus anywhere", () => {
+    expect(SHORTCUT_ACTIONS.filter((action) => action.anywhere).map((action) => action.id).sort()).toEqual(["agent.toggle", "voice.dictate", "voice.talk"]);
+    expect(shortcutScope("voice.talk")).toBe("main");
+  });
+});

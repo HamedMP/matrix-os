@@ -56,8 +56,13 @@ realDescribe("owner Chat foundation bootstrap ownership (PostgreSQL)", () => {
     if (services) await teardownOwnerDatabaseServices(services);
     services = null;
     if (admin) {
-      if (databaseName) await admin.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
-      await admin.end();
+      try {
+        // Pool.end() can resolve before idle sockets disconnect. Let PostgreSQL
+        // wait for those closes and reject a database with leaked connections.
+        if (databaseName) await admin.query(`DROP DATABASE "${databaseName}"`);
+      } finally {
+        await admin.end();
+      }
     }
     if (homePath) await rm(homePath, { recursive: true, force: true });
     vi.restoreAllMocks();

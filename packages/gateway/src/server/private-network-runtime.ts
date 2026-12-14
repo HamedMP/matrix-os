@@ -35,7 +35,7 @@ export async function createPrivateNetworkRuntime(input: {
   });
   const joinCodes = new JoinCodeRegistry();
   let store: PairingStore | null = null;
-  if (config.selfHosted && input.db && config.accessMode !== "public") {
+  if (config.selfHosted && input.db && (config.accessMode === "tailscale" || config.accessMode === "headscale")) {
     const db = input.db as unknown as Kysely<PrivateNetworkDatabase>;
     try {
       await bootstrapPrivateNetworkDatabase(db);

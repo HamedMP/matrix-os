@@ -48,6 +48,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 # below 2 GiB (a 2048 MiB Cloud Hypervisor guest, the free metal shape, reports
 # about 1.9 GiB and grows through virtio-mem under pressure). Refuse only
 # machines clearly smaller than 2 GiB.
+# KasmVNC links against the distribution's libraries, so each release has its own package.
+KASM_PACKAGES = {
+    '24.04': ('v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e'),
+    '26.04': ('v1.5.2/kasmvncserver_ubuntu_resolute_1.5.2_amd64.deb', 'caaae8b563570cabed436914187b961f7b563f9e4473e3bb3b09d99e0fd3348d'),
+}
 MIN_MEMORY_KB = 1792 * 1024
 # Our own ValueError messages are fixed sentences; library ValueErrors can carry
 # input values, so only messages of this shape are logged.
@@ -242,7 +247,7 @@ class Runtime:
         for line in text.splitlines():
             if line.startswith(('MATRIX_MACHINE_ID=', 'MATRIX_HANDLE=', 'MATRIX_RUNTIME_SLOT=', 'MATRIX_CLERK_USER_ID=',
                                 'MATRIX_USER_ID=', 'MATRIX_BROWSER_LAB=', 'MATRIX_BROWSER_LAB_VIEWER_AUTH=', 'MATRIX_BROWSER_DEV_SETUP=',
-                                'MATRIX_SELF_HOSTED=', 'MATRIX_BROWSER_ACCOUNT=')):
+                                'MATRIX_SELF_HOSTED=', 'MATRIX_BROWSER_ACCOUNT=', 'MATRIX_SUBSTRATE=')):
                 key, value = line.split('=', 1)
                 if key in values:
                     raise ValueError('Duplicate Browser host configuration')
@@ -254,9 +259,17 @@ class Runtime:
         # Self-host (spec 2701) has no Clerk or platform machine id; the installer writes
         # self-host-<handle> for both. The flag must be exact and the Clerk shape is then refused.
         self_hosted = 'MATRIX_SELF_HOSTED' in values
-        machine_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if self_hosted else r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
-        owner_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if self_hosted else r'user_[A-Za-z0-9]{1,128}'
-        if ((self_hosted and (values['MATRIX_SELF_HOSTED'] != '1' or slot != 'primary'))
+        # Spec 2707: a connected self-hosted computer carries its platform machine id, Clerk
+        # owner and owned-<8 hex> slot instead, and only with the exact owned substrate.
+        connected = self_hosted and values.get('MATRIX_SUBSTRATE') == 'owned'
+        if values.get('MATRIX_SUBSTRATE') == 'owned' and not connected:
+            raise ValueError('Customer Browser requires bound owner identity')
+        standalone = self_hosted and not connected
+        machine_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if standalone else r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+        owner_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if standalone else r'user_[A-Za-z0-9]{1,128}'
+        if connected:
+            eligible_slot = re.fullmatch(r'owned-[0-9a-f]{8}', slot or '') is not None
+        if ((self_hosted and (values['MATRIX_SELF_HOSTED'] != '1' or (standalone and slot != 'primary')))
             or not re.fullmatch(machine_pattern, values.get('MATRIX_MACHINE_ID', ''))
             or not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', values.get('MATRIX_HANDLE', ''))
             or values['MATRIX_HANDLE'].startswith(('pv-', 'pr-')) or not eligible_slot
@@ -398,7 +411,8 @@ class Runtime:
             self.run(['/usr/bin/apt-get', 'update', '-qq'], timeout=300)
             self.run(['/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'openbox', 'dbus-x11', 'xauth', 'x11-utils', 'xfonts-base', 'fonts-liberation', 'libnss3', 'libsecret-1-0', 'ca-certificates', 'curl', 'wmctrl', 'thunar', 'xfce4-terminal', 'xfdesktop4', 'tint2'], timeout=900)
             kasm = temporary / 'kasm.deb'
-            self.download('https://github.com/kasmtech/KasmVNC/releases/download/v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', kasm, 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e')
+            package, checksum = KASM_PACKAGES[self.ubuntu_version()]
+            self.download('https://github.com/kasmtech/KasmVNC/releases/download/' + package, kasm, checksum)
             chrome = temporary / 'chrome.deb'
             self.download('https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb', chrome)
             self.run(['/usr/bin/apt-get', 'install', '-y', str(kasm), str(chrome)], timeout=900)
@@ -476,6 +490,11 @@ class Runtime:
         return self.path('/etc/nginx/sites-available/matrix-self-host' if 'MATRIX_SELF_HOSTED' in values
                          else '/etc/nginx/sites-available/matrix')
 
+    def test_nginx(self):
+        # Present only while matrix-nginx-switch has nginx.service run it (ENG-694).
+        bundled = self.path('/usr/local/libexec/matrix-nginx/nginx')
+        self.run([str(bundled) if bundled.exists() else '/usr/sbin/nginx', '-t'], timeout=10)
+
     def destination(self, name):
         if name == 'nginx':
             return self.nginx_site()
@@ -524,7 +543,7 @@ class Runtime:
             else:
                 self.write(destination, base64.b64decode(value, validate=True))
         if 'nginx' in state['files']:
-            self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+            self.test_nginx()
             self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
         self.run(['/usr/bin/systemctl', 'daemon-reload'])
         if state['hadApp']:
@@ -556,7 +575,7 @@ class Runtime:
             for name, content in files.items():
                 self.write(self.destination(name), content)
             if 'nginx' in files:
-                self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+                self.test_nginx()
                 self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
             self.run(['/usr/bin/systemctl', 'daemon-reload'])
             self.run(['/usr/bin/systemctl', 'enable', '--now', *self.service_names])
@@ -587,10 +606,15 @@ class Runtime:
             shutil.rmtree(previous)
             self.sync_directory(self.prefix)
 
-    def preflight(self):
+    def ubuntu_version(self):
         release = self.path('/etc/os-release').read_text()
-        if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release or os.uname().machine != 'x86_64':
-            raise ValueError('Browser requires Ubuntu 24.04 x86_64')
+        if 'ID=ubuntu\n' not in release:
+            return None
+        return next((version for version in KASM_PACKAGES if f'VERSION_ID="{version}"' in release), None)
+
+    def preflight(self):
+        if self.ubuntu_version() is None or os.uname().machine != 'x86_64':
+            raise ValueError('Browser requires Ubuntu 24.04 or 26.04 x86_64')
         memory = self.path('/proc/meminfo').read_text()
         match = re.search(r'^MemTotal:\s+(\d+) kB$', memory, re.M)
         if not match or int(match.group(1)) < MIN_MEMORY_KB:

@@ -58,7 +58,7 @@ function corsSession() {
 }
 
 type BeforeSendHeadersListener = (
-  details: { url: string; method?: string; requestHeaders: Record<string, string> },
+  details: { url: string; method?: string; requestHeaders: Record<string, string>; webContentsId?: number },
   callback: (response: { requestHeaders: Record<string, string> }) => void,
 ) => void;
 
@@ -74,9 +74,9 @@ function headerSession() {
   };
   return {
     session,
-    fire(url: string, requestHeaders: Record<string, string> = {}, method = "GET") {
+    fire(url: string, requestHeaders: Record<string, string> = {}, method = "GET", webContentsId?: number) {
       const cb = vi.fn();
-      listener?.({ url, method, requestHeaders }, cb);
+      listener?.({ url, method, requestHeaders, ...(webContentsId === undefined ? {} : { webContentsId }) }, cb);
       return cb.mock.calls[0]?.[0]?.requestHeaders ?? {};
     },
   };
@@ -241,6 +241,22 @@ describe("gateway WebSocket Origin", () => {
         Origin: tailnet,
       });
     }
+  });
+
+  // The gateway records an app session as native only when the launch token
+  // request carries no Origin (#3935). The main process asks for that token
+  // itself; a request with no web contents cannot come from a page.
+  it("sends no Origin on the main process's own app launch token request", () => {
+    const { session, fire } = headerSession();
+    installHeaderInjection(session, () => "matrix-token", () => GATEWAY, "null");
+    const launch = `${GATEWAY}/api/apps/notes/session-token`;
+    expect(fire(launch, {}, "POST")).toEqual({ Authorization: "Bearer matrix-token" });
+    expect(fire(launch, { Origin: "null" }, "POST").Origin).toBeUndefined();
+    // A page in a renderer that asks for the same token still names the gateway.
+    expect(fire(launch, { Origin: "null" }, "POST", 7).Origin).toBe(GATEWAY);
+    // Other writes from the main process keep the gateway's Origin.
+    expect(fire(`${GATEWAY}/api/apps/notes/install`, {}, "POST").Origin).toBe(GATEWAY);
+    expect(fire(`${GATEWAY}/api/apps/notes/session-token/extra`, {}, "POST").Origin).toBe(GATEWAY);
   });
 
   it("leaves reads and other hosts' requests with the renderer's own Origin", () => {

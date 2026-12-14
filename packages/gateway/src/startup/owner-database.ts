@@ -38,11 +38,14 @@ import { createPushTokenStore, type PushTokenStore } from "../notifications/push
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../notifications/schema.js";
 import { registerNativeAppStorage } from "../native-app-storage.js";
 import { OsViewStateRepository } from "../os-view-state/repository.js";
+import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../project-tasks/database.js";
+import { ProjectTaskRepository } from "../project-tasks/repository.js";
 import type { createProjectManager } from "../project-manager.js";
 import type { createWorktreeManager } from "../worktree-manager.js";
 import { constructOwnerCollaboration } from "./collaboration.js";
 import { createOwnerChatHistoryRepository } from "./chat-history.js";
 import { startCodexImageBackfill, type BackgroundRepairHandle } from "../chat/codex-image-backfill.js";
+import { applyOwnerIdentityRekey } from "./owner-identity-rekey.js";
 
 export interface OwnerDatabaseBootstrapOptions {
   databaseUrl?: string;
@@ -76,6 +79,7 @@ export async function bootOwnerDatabaseWithFallback(
 }
 
 export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
+  notificationPresence?: import("../notifications/presence-registry.js").NotificationPresenceRegistry;
   notificationRouter?: ReturnType<typeof import("../notifications/router.js").createNotificationRouter>;
   appDb: AppDb | null;
   queryEngine: QueryEngine | null;
@@ -97,6 +101,7 @@ export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   pushTokens: PushTokenStore | null;
   /** Aborts one-time background repairs, such as recovering Codex images, on shutdown. */
   backgroundRepairs: BackgroundRepairHandle | null;
+  projectTaskRepository: ProjectTaskRepository | null;
 }
 
 export interface InitializeOwnerDatabaseOptions {
@@ -133,7 +138,7 @@ export async function initializeOwnerDatabaseServices(
     canvasService: null, canvasSubscriptionHub: null, canvasCleanupTimer: null,
     chatRepository: null, chatEventStream: null, chatExecutionRoots: null,
     chatCollaborationGuard: null, collaboration: null, messagingRepository: null,
-    pushTokens: null, backgroundRepairs: null,
+    pushTokens: null, backgroundRepairs: null, projectTaskRepository: null,
   };
   let failClosedReason = options.initialFailureReason;
   const result = await bootOwnerDatabaseWithFallback({
@@ -144,6 +149,9 @@ export async function initializeOwnerDatabaseServices(
       services.appDb = db;
       services.kyselyInstance = kysely;
       await db.bootstrap();
+      // Before any repository reads owner rows: a computer just connected to a
+      // Matrix account moves its standalone owner's records to the account (spec 2707).
+      await applyOwnerIdentityRekey(kysely as Kysely<any>);
       services.queryEngine = createQueryEngine(db);
       const kvStore = createKvStore(kysely);
       services.kvStore = kvStore;
@@ -176,6 +184,9 @@ export async function initializeOwnerDatabaseServices(
       services.chatExecutionRoots = ownerChatExecutionRoots;
       services.chatCollaborationGuard = createDiscussionOnlyChatExecutionGuard(chatRepository.kysely as Kysely<any>);
       await bootstrapChatSharing(chatRepository.kysely);
+      // Project boards after Chat and sharing; the board owns its own versioned schema.
+      await bootstrapProjectTaskDatabase(kysely as Kysely<ProjectTaskDatabase>);
+      services.projectTaskRepository = new ProjectTaskRepository(kysely as Kysely<ProjectTaskDatabase>);
       if (options.collaborationConfig) {
         const construction = await constructOwnerCollaboration({
           createCollaboration,

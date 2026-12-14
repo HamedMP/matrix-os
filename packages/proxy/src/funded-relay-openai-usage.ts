@@ -9,13 +9,15 @@ const Usage = z.object({
   prompt_tokens_details: z.object({
     cached_tokens: Tokens.optional(),
     cache_write_5m_tokens: Tokens.optional(),
+    cache_write_30m_tokens: Tokens.optional(),
     cache_write_1h_tokens: Tokens.optional(),
   }).optional(),
   completion_tokens_details: z.unknown().optional(),
 }).superRefine((value, ctx) => {
   const details = value.prompt_tokens_details;
   const classifiedInput = (details?.cached_tokens ?? 0)
-    + (details?.cache_write_5m_tokens ?? 0) + (details?.cache_write_1h_tokens ?? 0);
+    + (details?.cache_write_5m_tokens ?? 0) + (details?.cache_write_30m_tokens ?? 0)
+    + (details?.cache_write_1h_tokens ?? 0);
   if (classifiedInput > value.prompt_tokens) {
     ctx.addIssue({ code: "custom", message: "Inconsistent token usage" });
   }
@@ -83,10 +85,11 @@ export function createFundedOpenAiUsageTracker(options: {
       const details = event.usage.prompt_tokens_details;
       const cached = details?.cached_tokens ?? 0;
       const cacheWrite5m = options.priceUsage ? details?.cache_write_5m_tokens ?? 0 : 0;
+      const cacheWrite30m = options.priceUsage ? details?.cache_write_30m_tokens ?? 0 : 0;
       const cacheWrite1h = options.priceUsage ? details?.cache_write_1h_tokens ?? 0 : 0;
-      const next = { inputTokens: event.usage.prompt_tokens - cached - cacheWrite5m - cacheWrite1h,
+      const next = { inputTokens: event.usage.prompt_tokens - cached - cacheWrite5m - cacheWrite30m - cacheWrite1h,
         outputTokens, cacheReadTokens: cached,
-        cacheWrite5mTokens: cacheWrite5m, cacheWrite1hTokens: cacheWrite1h };
+        cacheWrite5mTokens: cacheWrite5m, cacheWrite30mTokens: cacheWrite30m, cacheWrite1hTokens: cacheWrite1h };
       // Duplicate final usage events are harmless; differing totals are not.
       if (usage !== null && JSON.stringify(usage) !== JSON.stringify(next)) invalid = true;
       usage = next;

@@ -6,6 +6,7 @@ import execContract from "../../packages/gateway/src/coding-agents/codex-exec-co
 import appServerContract from "../../packages/gateway/src/coding-agents/codex-app-server-contract.json" with { type: "json" };
 import { codexContractStatus } from "../../packages/gateway/src/coding-agents/codex-contract-version.js";
 import { codexProtocolDefinitionDigest, codexProtocolMethodDigest, verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
+import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
 
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
 const schemaBytes = gunzipSync(readFileSync(new URL("../fixtures/codex-0169/app-server-schema-0169.json.gz", import.meta.url)));
@@ -21,7 +22,8 @@ const changed = {
 // 0.169.0 is a retained exact record; later releases moved the latest pin and consumed digests.
 const historicalExecContract = { ...execContract, latestVerifiedVersion: "0.169.0" };
 const historicalAppServerContract = { ...appServerContract, latestVerifiedVersion: "0.169.0",
-  requiredServerProtocolSchemaDigests: { ...appServerContract.requiredServerProtocolSchemaDigests, ...changed,
+  requiredServerProtocolSchemaDigests: { ...appServerContract.requiredServerProtocolSchemaDigests,
+    "item/tool/call": codex0172ServerDigests["item/tool/call"], ...changed,
     "mcpServer/elicitation/request": "d164b1519690cfb0b5f353c8e6eb37087f720e7dcd81df4c145bc964f9416d05" } };
 
 describe("published Codex 0.169.0 qualification", () => {
@@ -40,7 +42,7 @@ describe("published Codex 0.169.0 qualification", () => {
       expect(codexProtocolDefinitionDigest(schema, definition)).toBe(digest);
     }
     expect(codexProtocolMethodDigest(schema, "ServerRequest", "item/tool/call"))
-      .toBe(appServerContract.requiredServerProtocolSchemaDigests["item/tool/call"]);
+      .toBe(codex0172ServerDigests["item/tool/call"]);
   });
   it("accounts for the complete schema delta against retained 0.167 bytes", () => {
     const normalized = structuredClone(schema);

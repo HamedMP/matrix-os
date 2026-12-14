@@ -4,7 +4,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Monitor, PanelLeft } from "lucide-react";
-import DesktopTab from "../../desktop/src/renderer/src/features/desktop-shell/DesktopTab";
+import { DesktopTab } from "@matrix-os/ui";
 
 describe("DesktopTab", () => {
   it("renders an icon-only tab with 14px icon sizing and vertical borders", () => {
@@ -20,7 +20,7 @@ describe("DesktopTab", () => {
 
     const tab = screen.getByRole("tab", { name: "Desktop" });
     const icon = tab.querySelector("svg");
-    expect(tab.style.height).toBe("var(--titlebar-height)");
+    expect(tab.style.height).toBe("var(--titlebar-height, 38px)");
     expect(tab.className).toContain("border-l");
     expect(tab.className).toContain("p-3");
     expect(icon?.getAttribute("width")).toBe("14");
@@ -52,7 +52,7 @@ describe("DesktopTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Files" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(screen.getByRole("tab", { name: "Files" }).parentElement?.style.height)
-      .toBe("var(--titlebar-height)");
+      .toBe("var(--titlebar-height, 38px)");
     expect(screen.queryByRole("button", { name: "Close Settings" })).toBeNull();
   });
 });

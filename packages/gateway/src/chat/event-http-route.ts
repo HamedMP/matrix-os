@@ -1,3 +1,4 @@
+import { acceptsBotSlackReviewPolicy, ChatBotCreationWireVersionSchema, projectChatBotCreationFrame } from "@matrix-os/contracts";
 import { projectChatRecipeSources } from "./recipe-source-wire.js";
 import { ChatMetadataVersionSchema, projectChatMetadata, ChatImportSourceVersionSchema, projectChatImportSource } from "./metadata-wire.js";
 import { projectChatFundingErrors } from "./funding-error-wire.js";
@@ -11,12 +12,13 @@ import {
   ChatInputWireVersionSchema,
   ChatMessageWireVersionSchema,
   ChatRoutineReceiptWireVersionSchema,
+  ChatFollowUpSuggestionsVersionSchema,
   projectChatEventFrame,
   projectChatMessageFrame,
 } from "@matrix-os/contracts";
 import { CanonicalChatEventCursorSchema, type CanonicalChatTransportFrame } from "@matrix-os/contracts";
 import { type Context, type Hono } from "hono";
-import type { RequestPrincipal } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import type {
   CanonicalChatEventStreamSession,
   createCanonicalChatEventStream,
@@ -80,6 +82,10 @@ export function registerCanonicalChatEventHttpRoute(options: {
     if (!routineReceiptVersion.success || (context.req.queries("routineReceiptVersion")?.length ?? 0) > 1) {
       return context.json({ error: "Unsupported routine receipt version" }, 400);
     }
+    const followUp = ChatFollowUpSuggestionsVersionSchema.safeParse(context.req.query("followUpSuggestions"));
+    if (!followUp.success || (context.req.queries("followUpSuggestions")?.length ?? 0) > 1) {
+      return context.json({ error: "Unsupported follow-up suggestions version" }, 400);
+    }
     const messageVersion = ChatMessageWireVersionSchema.safeParse(context.req.query("messageVersion"));
     if (!messageVersion.success) return context.json({ error: "Unsupported message version" }, 400);
     const inputVersion = ChatInputWireVersionSchema.safeParse(context.req.query("inputVersion"));
@@ -96,8 +102,12 @@ export function registerCanonicalChatEventHttpRoute(options: {
     if (!readStateVersion.success) return context.json({ error: "Unsupported read-state version" }, 400);
     const eventVersion = ChatEventWireVersionSchema.safeParse(context.req.query("eventVersion"));
     if (!eventVersion.success) return context.json({ error: "Unsupported event version" }, 400);
+    const botCreationVersion = ChatBotCreationWireVersionSchema.safeParse(context.req.query("botCreationVersion"));
+    if (!botCreationVersion.success || (context.req.queries("botCreationVersion")?.length ?? 0) > 1) return context.json({ error: "Unsupported Bot drafting version" }, 400);
+    const includeSlackReviewPolicy = acceptsBotSlackReviewPolicy(context.req.header("Accept"));
     const encoder = new TextEncoder();
     const principal = options.getPrincipal(context);
+    const followUpSuggestions = isInteractiveOwnerPrincipal(context, principal) ? followUp.data : undefined;
     const protocol = context.req.header("x-matrix-chat-protocol");
     if (protocol !== undefined && protocol !== "1" && protocol !== "2") return context.json({ error: "Unsupported stream protocol" }, 400);
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -135,10 +145,11 @@ export function registerCanonicalChatEventHttpRoute(options: {
       send(frame: CanonicalChatTransportFrame): boolean {
         if (closed || (controller.desiredSize ?? 0) <= 0) return false;
         try {
-          const projected = projectChatMessageFrame(
+          const projected = projectChatBotCreationFrame(projectChatMessageFrame(
             projectChatEventFrame(frame, eventVersion.data),
             messageVersion.data, inputVersion.data, commandPreviewVersion.data, assistantTextVersion.data, questionDescriptionVersion.data, routineReceiptVersion.data,
-          );
+            followUpSuggestions,
+          ), botCreationVersion.data, includeSlackReviewPolicy);
           const readProjected = projected.type === "chat.content" ? {
             ...projected, content: projectChatReadStateResponse(projected.content, readStateVersion.data),
           } : projected;

@@ -98,6 +98,8 @@ export function createWebContentsView(options: {
   allowPublicNavigation?: boolean;
   onState: (state: "loading" | "ready" | "failed") => void;
   denyPermissions?: boolean;
+  /** Installed app windows run beside Matrix; they must not keep the machine awake. */
+  disableWakeLocks?: boolean;
   sharedAppAuth?: {
     target: CollaborativeAppDirectoryItem;
     getGatewayOrigin: () => string;
@@ -111,13 +113,14 @@ export function createWebContentsView(options: {
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
-}): EmbedViewLike {
+}): EmbedViewLike & { getScale(): number } {
   const view = new WebContentsView({
     webPreferences: {
       partition: options.partition,
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      ...(options.disableWakeLocks ? { disableWakeLocks: true } : {}),
       ...(options.appBridge ? {
         preload: options.appBridge.preloadPath,
         additionalArguments: [
@@ -331,6 +334,7 @@ export function createWebContentsView(options: {
       // their rectangle because even rounded cutouts still capture clicks.
       view.setBorderRadius(cornerRadius);
     },
+    getScale: () => contents.getZoomFactor(),
     setScale(factor: number) {
       contents.setZoomFactor(factor);
     },

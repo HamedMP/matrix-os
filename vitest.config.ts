@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import postgresOnlyFiles from "./scripts/ci/remaining-postgres-only-files.json";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
 
 export default defineConfig({
@@ -63,6 +64,7 @@ export default defineConfig({
       "@matrix-os/brand/tokens": path.resolve(__dirname, "packages/brand/src/tokens.ts"),
       "@matrix-os/brand/marks": path.resolve(__dirname, "packages/brand/src/marks.ts"),
       "@matrix-os/brand": path.resolve(__dirname, "packages/brand/src/index.ts"),
+      "@matrix-os/contracts/notifications": path.resolve(__dirname, "packages/contracts/src/notifications.ts"),
       "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
       "@matrix-os/contracts/command-preview-policy": path.resolve(__dirname, "packages/contracts/src/command-preview-policy.mjs"),
       "@matrix-os/contracts/integration-marketplace": path.resolve(__dirname, "packages/contracts/src/integration-marketplace.ts"),
@@ -85,6 +87,7 @@ export default defineConfig({
       "@matrix-os/contracts/herdr-terminals": path.resolve(__dirname, "packages/contracts/src/herdr-terminals.ts"),
       "@matrix-os/contracts/runtime-lifecycle": path.resolve(__dirname, "packages/contracts/src/runtime-lifecycle.ts"),
       "@matrix-os/contracts/free-plan-copy": path.resolve(__dirname, "packages/contracts/src/free-plan-copy.ts"),
+      "@matrix-os/contracts/onboarding-guardian": path.resolve(__dirname, "packages/contracts/src/onboarding-guardian.ts"),
       "@matrix-os/contracts/routine-cli": path.resolve(__dirname, "packages/contracts/src/routine-cli.ts"),
       "@matrix-os/contracts/bots": path.resolve(__dirname, "packages/contracts/src/bots/index.ts"),
       "@matrix-os/contracts/keyboard-shortcuts": path.resolve(__dirname, "packages/contracts/src/keyboard-shortcuts.ts"),
@@ -99,12 +102,16 @@ export default defineConfig({
       "@matrix-os/herdr-core-client": path.resolve(__dirname, "packages/herdr-core-client/src/index.ts"),
       "@matrix-os/contracts/preview-pair-artifact": path.resolve(__dirname, "packages/contracts/src/preview-pair-artifact.ts"),
       "@matrix-os/contracts/preview-pair-launch": path.resolve(__dirname, "packages/contracts/src/preview-pair-launch.ts"),
+      "@matrix-os/contracts/project-task-client": path.resolve(__dirname, "packages/contracts/src/project-task-client.ts"),
       "@matrix-os/contracts/preview-pair-control": path.resolve(__dirname, "packages/contracts/src/preview-pair-control.ts"),
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
+      "@matrix-os/contracts/app-os": path.resolve(__dirname, "packages/contracts/src/app-os/index.ts"),
+      "@matrix-os/contracts/app-data": path.resolve(__dirname, "packages/contracts/src/app-data.ts"),
       "@matrix-os/contracts/owner-file-lock": path.resolve(__dirname, "packages/contracts/src/owner-file-lock.ts"),
       "@matrix-os/contracts/office-open-with": path.resolve(__dirname, "packages/contracts/src/office-open-with.ts"),
       "@matrix-os/contracts/office-documents": path.resolve(__dirname, "packages/contracts/src/office-documents.ts"),
+      "@matrix-os/contracts/project-tasks": path.resolve(__dirname, "packages/contracts/src/project-tasks.ts"),
       "@matrix-os/contracts": path.resolve(__dirname, "packages/contracts/src/index.ts"),
       "@matrix-os/observability/postgres": path.resolve(__dirname, "packages/observability/src/postgres.ts"),
       "@matrix-os/observability/client": path.resolve(
@@ -174,6 +181,8 @@ export default defineConfig({
     // desktop suites there launch Electron, which fails on headless unit
     // runners when the unit glob accidentally collects them.
     exclude: ["tests/**/*.integration.ts", "tests/e2e/**", "node_modules", "dist", ".next",
+      // The funded PostgreSQL lane runs every assertion in these suites via remaining-postgres.mjs.
+      ...(!process.env.MATRIX_TEST_POSTGRES_URL ? postgresOnlyFiles : []),
       // Mandatory Collaboration PostgreSQL lane owns the archive-delete lock race.
       ...(!process.env.MATRIX_TEST_POSTGRES_URL ? ["tests/gateway/chat-archive-delete-postgres.test.ts"] : []),
       // These real-driver suites run in the mandatory disposable PostgreSQL lane.

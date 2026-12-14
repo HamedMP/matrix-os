@@ -3,10 +3,10 @@ import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { matrixOpenAiSelectionBinding } from "@matrix-os/contracts";
 import { isChatAgentDriver, isManagedCustomBot, jevHermesRoute, matrixAnthropicSelectionBinding, sameMatrixAnthropicSelectionBinding, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_ANTHROPIC_API_INSTANCE_ID } from "@matrix-os/contracts";
 import {
-  ChatAgentIdSchema, ChatAgentSchema, ChatAgentListResponseSchema, ChatMentionSearchResponseSchema,
+  acceptsBotSlackReviewPolicy, ChatAgentIdSchema, ChatAgentSchema, ChatAgentListResponseSchema, ChatMentionSearchResponseSchema,
   ChatAgentRecipeCatalogSchema,
   ChatContextSnapshotSchema, CreateChatAgentRequestSchema, UpdateChatAgentRequestSchema,
-  CanonicalChatIdSchema, CanonicalChatResourceReferenceSchema, type CanonicalChatModelSelection,
+  CanonicalChatIdSchema, CanonicalChatResourceReferenceSchema, type CanonicalChatModelSelection, type ChatAgent,
 } from "@matrix-os/contracts";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -21,7 +21,8 @@ import { revokeHermesJevCapabilitiesForAgent } from "./hermes-integration-capabi
 import type { ChatRepository } from "./repository.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { ManagedCustomRecovery } from "../bots/managed-custom-recovery.js";
-import { ManagedCustomDefinitionError, resolveManagedCustomDefinition } from "../bots/custom-definition.js";
+import { configuredCatalogProcedure, ManagedCustomDefinitionError, resolveManagedCustomDefinition } from "../bots/custom-definition.js";
+import type { BotRecipeCatalog } from "../bots/recipe-catalog.js";
 
 const ListSchema = z.object({ includeManagedCustomRecoveries: z.literal("true").optional() }).strict();
 
@@ -35,12 +36,19 @@ function selectionIdentity(selection: CanonicalChatModelSelection) {
     options: [...(selection.options ?? [])].sort((a, b) => a.id.localeCompare(b.id)) };
 }
 
+function projectAgent(agent: ChatAgent, includeSlackReviewPolicy: boolean) {
+  if (includeSlackReviewPolicy || agent.slackReviewPolicy === undefined) return agent;
+  const { slackReviewPolicy: _policy, ...legacy } = agent;
+  return legacy;
+}
+
 export function createChatAgentRoutes(options: {
   agents?: ChatAgentStore;
   recovery?: Pick<ManagedCustomRecovery, "projectUnfinished">;
   repository?: ChatRepository;
   context?: ChatAgentContext;
   recipes?: ChatAgentRecipeResolver;
+  botRecipes?: BotRecipeCatalog;
   enabled(): boolean;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   getPrincipal(context: Context): RequestPrincipal;
@@ -109,7 +117,9 @@ export function createChatAgentRoutes(options: {
     const { agents } = requireServices();
     const listed = await agents.list(scope);
     const projection = query.includeManagedCustomRecoveries && options.recovery ? { managedCustomRecoveries: await options.recovery.projectUnfinished(scope.ownerId, listed) } : {};
-    return c.json(ChatAgentListResponseSchema.parse({ enabled: true, agents: listed, ...projection }));
+    c.header("Vary", "Accept", { append: true });
+    const includeSlackReviewPolicy = acceptsBotSlackReviewPolicy(c.req.header("Accept"));
+    return c.json(ChatAgentListResponseSchema.parse({ enabled: true, agents: listed.map(agent => projectAgent(agent, includeSlackReviewPolicy)), ...projection }));
   });
   routes.get("/api/chat-agents/recipe-catalog", async (c) => {
     owner(c);
@@ -125,7 +135,7 @@ export function createChatAgentRoutes(options: {
     const input = CreateChatAgentRequestSchema.parse(await c.req.json());
     const scope = { type: "personal" as const, ownerId: principal.userId };
     const existing = await agents.findCreated(scope, input);
-    if (existing) return c.json(ChatAgentSchema.parse(existing), 201);
+    if (existing) return c.json(ChatAgentSchema.parse(projectAgent(existing, false)), 201);
     if ([MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, "matrix_pi_openai_api"].includes(input.selection.instanceId)) return c.json({ error: "Choose an available Agent model." }, 400);
     if (["matrix_chatgpt_plan", MATRIX_ANTHROPIC_API_INSTANCE_ID, "matrix_openai_api"].includes(input.selection.instanceId)) return c.json({ error: "Choose a Matrix Bot for this connection." }, 400);
     if (!await validSelection(principal, input.selection, isJevInboxRecipe(input.recipe))) return c.json({ error: "Choose an available Agent model." }, 400);
@@ -136,10 +146,10 @@ export function createChatAgentRoutes(options: {
     } catch (error: unknown) {
       // A concurrent identical create can commit while inventory is failing.
       const saved = await agents.findCreated(scope, input);
-      if (saved) return c.json(ChatAgentSchema.parse(saved), 201);
+      if (saved) return c.json(ChatAgentSchema.parse(projectAgent(saved, false)), 201);
       throw error;
     }
-    return c.json(ChatAgentSchema.parse(await agents.create(scope, input, recipe)), 201);
+    return c.json(ChatAgentSchema.parse(projectAgent(await agents.create(scope, input, recipe), false)), 201);
   });
   routes.patch("/api/chat-agents/:agentId", limit, async (c) => {
     const principal = options.getPrincipal(c);
@@ -163,6 +173,13 @@ export function createChatAgentRoutes(options: {
       await resolveManagedCustomDefinition({ ...current, ...input,
         recipe: input.recipe === null ? undefined : input.recipe ?? current.recipe }, options.recipes);
     }
+    // Save uses the runtime prompt budget even when the draft has no supplemental resources.
+    const instructionsChanged = input.instructions !== undefined && input.instructions !== current.instructions;
+    if (!managed && current.recipeRef && (input.recipe || instructionsChanged)) {
+      if (!options.botRecipes) throw new Error("Bot recipe catalog unavailable");
+      await configuredCatalogProcedure(options.botRecipes.resolve(current.recipeRef), { ...current, ...input,
+        recipe: input.recipe === null ? undefined : input.recipe ?? current.recipe }, options.recipes);
+    }
     if (input.selection && [MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, "matrix_pi_openai_api"].includes(input.selection.instanceId)) return c.json({ error: "Choose an available Agent model." }, 400);
     if (input.selection && ["matrix_chatgpt_plan", MATRIX_ANTHROPIC_API_INSTANCE_ID, "matrix_openai_api"].includes(input.selection.instanceId) && !current.recipeRef) return c.json({ error: "Choose a Matrix Bot for this connection." }, 400);
     const automatic = input.selection?.instanceId === "matrix_bot_default" && input.selection.model === "auto"
@@ -177,7 +194,8 @@ export function createChatAgentRoutes(options: {
       listGmailAccounts: options.listGmailAccounts }) : undefined;
     const updated = await agents.update({ type: "personal", ownerId: principal.userId }, id, input, recipe);
     revokeHermesJevCapabilitiesForAgent(principal.userId, id);
-    return c.json(ChatAgentSchema.parse(updated));
+    c.header("Vary", "Accept", { append: true });
+    return c.json(ChatAgentSchema.parse(projectAgent(updated, acceptsBotSlackReviewPolicy(c.req.header("Accept")))));
   });
   routes.get("/api/chat-mentions", async (c) => {
     const scope = owner(c);

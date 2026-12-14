@@ -30,6 +30,7 @@ import {
 } from './db.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
+import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
 const DEVICE_BODY_LIMIT = 4096;
@@ -146,7 +147,7 @@ function verifiedNativeRedirectUri(
 }
 
 function isTrustedNativeDesktopClient(clientId: unknown): boolean {
-  return clientId === 'matrix-os-macos' || clientId === 'matrix-os-desktop';
+  return clientId === 'matrix-os-desktop';
 }
 
 function normalizeNativeRedirectUri(value: unknown): string | null {
@@ -236,7 +237,13 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
         clerkUserId,
         runtimeSlot,
       );
-      return machine ? { handle: machine.handle, runtimeSlot: machine.runtimeSlot } : null;
+      if (!machine) return null;
+      // Spec 2707 G1: a CLI token is bound only to an owned computer that is online now.
+      if (machine.substrate === 'owned' && !(machine.privateAddress
+        && isOwnedHeartbeatFresh(machine.lastSeenAt ? new Date(machine.lastSeenAt) : null, new Date()))) {
+        return null;
+      }
+      return { handle: machine.handle, runtimeSlot: machine.runtimeSlot };
     },
     issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle }) => {
       assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, clerkUserId);

@@ -17,6 +17,7 @@ import {
   type BotEvent,
   type BotImageChunk,
   type BotImageChunkRequest,
+  type BotReviewBatchResult,
   type BotRunSpec,
   type BotToolErrorCode,
   type BotToolRequest,
@@ -57,8 +58,9 @@ export class BotBrokerToolEffectUnknownError extends Error {
 
 /** The run the gateway admitted, and its input images. Implemented by the orchestrator (L8). */
 export interface BotRunSource {
-  loadRunSpec(binding: PiRuntimeBinding): Promise<BotRunSpec>;
+  loadRunSpec(binding: PiRuntimeBinding, reviewBatch?: number): Promise<BotRunSpec>;
   readImageChunk(binding: PiRuntimeBinding, request: BotImageChunkRequest): Promise<BotImageChunk>;
+  saveReviewResult?(binding: PiRuntimeBinding, result: BotReviewBatchResult): Promise<boolean>;
 }
 
 /** Receives ordered events for projection into canonical Chat (L8). */
@@ -181,7 +183,7 @@ export function createBotBrokerActions(deps: {
   }
 
   async function reauthorize(binding: PiRuntimeBinding, childSignal?: AbortSignal, finalDelivery = false): Promise<void> {
-    if (!isManagedPiBinding(binding) && binding.requestClass === "background") {
+    if (!isManagedPiBinding(binding) && (binding.requestClass === "background" || binding.readonlySummary)) {
       const signal = AbortSignal.any([deps.inference.lifetime, AbortSignal.timeout(AUTHORIZATION_TIMEOUT_MS), ...(childSignal ? [childSignal] : [])]);
       if (signal.aborted || !deps.inference.revalidateBinding
         || !await untilAborted(Promise.resolve(deps.inference.revalidateBinding(binding)), signal)) {
@@ -321,6 +323,9 @@ export function createBotBrokerActions(deps: {
       const request = parsed.data;
       const binding = deps.registry.lookupRun(request);
       if (!binding) return refusal(request.requestId, "stale_generation");
+      if (binding.readonlyReviewBatched && request.action !== "bot.run.load" && request.action !== "bot.review.result") {
+        return refusal(request.requestId, "denied");
+      }
       const setupDraft = isManagedPiBinding(binding) && binding.projectSetupDraft !== undefined;
       const sessions = isManagedPiBinding(binding) ? deps.managedSessions : deps.sessions;
       if (!sessions && !setupDraft) return refusal(request.requestId, "not_granted");
@@ -329,15 +334,30 @@ export function createBotBrokerActions(deps: {
       const key = { ownerId: binding.ownerId, ...(!isManagedPiBinding(binding) ? { botId: binding.botId } : {}), chatId: binding.chatId,
         ...(binding.group ? { contextRunId: binding.runId, contextGeneration: createHash("sha256").update(`group:${binding.group.scopeId}:${binding.group.sessionGeneration}:${binding.rootFingerprint}:${binding.runId}`).digest("hex") } : {}) };
       if (binding.group && !binding.group.sessionGeneration && ["bot.session.load", "bot.session.save"].includes(request.action)) return refusal(request.requestId, "denied");
+      const reviewActive = () => !transportSignal?.aborted && deps.registry.inferenceSignal(binding)?.aborted === false;
       try {
         await reauthorize(binding, undefined, request.action === "bot.event" || request.action === "bot.session.save");
         switch (request.action) {
-          case "bot.run.load":
-            return success(request.requestId, BotRunSpecSchema.parse(await deps.runs.loadRunSpec(binding)));
+          case "bot.run.load": {
+            if (request.reviewBatch !== undefined && !binding.readonlyReviewBatched) return refusal(request.requestId, "denied");
+            if (binding.readonlyReviewBatched && !reviewActive()) return refusal(request.requestId, "stale_generation");
+            const spec = BotRunSpecSchema.parse(await deps.runs.loadRunSpec(binding, request.reviewBatch));
+            if (binding.readonlyReviewBatched) {
+              if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+              if (spec.slackReviewBatch?.index !== (request.reviewBatch ?? 0)) return refusal(request.requestId, "denied");
+            } else if (spec.slackReviewBatch) return refusal(request.requestId, "denied");
+            return success(request.requestId, spec);
+          }
+          case "bot.review.result":
+            if (!binding.readonlyReviewBatched || !deps.runs.saveReviewResult) return refusal(request.requestId, "denied");
+            if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+            if (!await deps.runs.saveReviewResult(binding, request.reviewResult)) return refusal(request.requestId, "denied");
+            if (!reviewActive()) return refusal(request.requestId, "stale_generation");
+            return success(request.requestId, { accepted: true });
           case "bot.input.image":
             return success(request.requestId, BotImageChunkSchema.parse(await deps.runs.readImageChunk(binding, request.image)));
           case "bot.session.load": {
-            if (setupDraft) return success(request.requestId, { revision: 0, messages: [], needsRecompaction: false });
+            if (setupDraft || binding.readonlySummary) return success(request.requestId, { revision: 0, messages: [], needsRecompaction: false });
             const snapshot = isManagedPiBinding(binding) ? await deps.managedSessions!.load(key) : await deps.sessions.load({ ...key, botId: binding.botId });
             return success(request.requestId, { revision: snapshot.revision, messages: snapshot.messages, needsRecompaction: snapshot.needsRecompaction });
           }
@@ -349,6 +369,7 @@ export function createBotBrokerActions(deps: {
               if (request.session.compactedThroughSeq !== undefined || request.session.recompactionHandled) return refusal(request.requestId, "invalid_arguments");
               return success(request.requestId, { revision: 1 });
             }
+            if (binding.readonlySummary) return success(request.requestId, { revision: request.session.baseRevision + 1 });
             const fields = {
               ...key,
               baseRevision: request.session.baseRevision,

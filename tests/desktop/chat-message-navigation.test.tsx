@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessageResponse } from "@desktop/renderer/src/components/conversation/message";
 import { ConversationTranscript } from "@desktop/renderer/src/components/conversation/transcript";
-import { resolveChatMessageLink } from "@matrix-os/contracts";
+import { messagePresentation } from "@desktop/renderer/src/features/chat/canonical-chat-message-presentation";
+import { CanonicalChatMessageSchema, resolveChatMessageLink } from "@matrix-os/contracts";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -39,6 +40,23 @@ it("hands off a remote Markdown image to the browser through the existing native
   fireEvent.click(screen.getByRole("button", { name: "Open image Remote image" }));
   fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
   expect(invoke).toHaveBeenCalledWith("shell:open-external", { url: "https://example.com/chart.png" });
+});
+
+it("opens an automatic summary's exact Slack reply and preserves its thread context", () => {
+  const openWebLink = vi.fn(() => true);
+  const url = "https://app.slack.com/client/T123/C456/thread/C456-1795161601.000001/1795161602.000001";
+  const message = CanonicalChatMessageSchema.parse({
+    id: "msg_slack_summary", chatId: "chat_agent", seq: 2, role: "assistant", state: "committed",
+    turnId: "cturn_slack_summary", runId: "run_slack_summary", createdAt: "2026-11-20T08:00:03.000Z",
+    parts: [{ type: "text", text: "The release notes are ready." }, { type: "text", text: `\n\n[View Slack message](${url})` }],
+  });
+  render(<ConversationTranscript callbacks={{ copyText: vi.fn(), openWebLink }} turns={[{
+    id: "cturn_slack_summary", startedAt: 1, endedAt: 2, active: false, work: [], final: messagePresentation(message, "final"),
+  }]} />);
+  const link = screen.getByRole("link", { name: "View Slack message" });
+  expect(link.getAttribute("href")).toBe(url);
+  fireEvent.click(link);
+  expect(openWebLink).toHaveBeenCalledExactlyOnceWith(url);
 });
 
 it("turns a local Markdown image into File Preview navigation instead of a broken image", () => {
@@ -193,4 +211,52 @@ it("preserves a bot workspace root when resolving and opening its app artifact",
   fireEvent.click(screen.getByRole("button", { name: "Open app Bot Chart" }));
   expect(resolveApp).toHaveBeenCalledWith("apps/chart", root);
   expect(openApp).toHaveBeenCalledWith("apps/chart", root);
+});
+
+it("opens bare file names listed under the directory that introduces them", () => {
+  const openFile = vi.fn(() => true);
+  render(<MessageResponse copyText={vi.fn()} openFile={openFile}>
+    {"Files are in `specs/2709-actor-bound-execution/`:\n\n- `spec.md`\n- **`research.md`**: findings\n- `plan.md` and `tasks.md`"}
+  </MessageResponse>);
+  fireEvent.click(screen.getByRole("button", { name: "Open spec.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("specs/2709-actor-bound-execution/spec.md");
+  fireEvent.click(screen.getByRole("button", { name: "Open research.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("specs/2709-actor-bound-execution/research.md");
+  fireEvent.click(screen.getByRole("button", { name: "Open plan.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("specs/2709-actor-bound-execution/plan.md");
+  // Only the name that leads an item is a listing entry; later mentions stay prose.
+  expect(screen.queryByRole("button", { name: "Open tasks.md" })).toBeNull();
+});
+
+it("resolves listed file names against a home directory and a nested list's own directory", () => {
+  const openFile = vi.fn(() => true);
+  render(<MessageResponse copyText={vi.fn()} openFile={openFile}>
+    {"Moved from `old/notes/` to `~/dev/demo/specs`:\n\n- `plan.md`\n- `packages/ui/`:\n  - `SharedAppViewer.tsx`"}
+  </MessageResponse>);
+  fireEvent.click(screen.getByRole("button", { name: "Open plan.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("~/dev/demo/specs/plan.md");
+  fireEvent.click(screen.getByRole("button", { name: "Open SharedAppViewer.tsx" }));
+  expect(openFile).toHaveBeenLastCalledWith("packages/ui/SharedAppViewer.tsx");
+});
+
+it("keeps listed names as plain code when no directory introduces the list", () => {
+  const openFile = vi.fn(() => true);
+  render(<MessageResponse copyText={vi.fn()} openFile={openFile}>
+    {"Dependencies:\n\n- `chess.js`\n- `MatrixOS.db`\n\nSee `src/`.\n\nUnrelated paragraph.\n\n- `notes.md`"}
+  </MessageResponse>);
+  for (const name of ["chess.js", "MatrixOS.db", "notes.md"]) {
+    expect(screen.queryByRole("button", { name: `Open ${name}` })).toBeNull();
+    expect(screen.getByText(name).tagName).toBe("CODE");
+  }
+});
+
+it("treats a trailing slash as a directory, even with a dot or a single segment", () => {
+  const openFile = vi.fn(() => true);
+  render(<MessageResponse copyText={vi.fn()} openFile={openFile}>
+    {"Compare `docs/` with `releases/v1.2/`:\n\n- `plan.md`\n\nSettings live in `system/`:\n\n- `theme.json`"}
+  </MessageResponse>);
+  fireEvent.click(screen.getByRole("button", { name: "Open plan.md" }));
+  expect(openFile).toHaveBeenLastCalledWith("releases/v1.2/plan.md");
+  fireEvent.click(screen.getByRole("button", { name: "Open theme.json" }));
+  expect(openFile).toHaveBeenLastCalledWith("system/theme.json");
 });

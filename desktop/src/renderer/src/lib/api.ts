@@ -34,6 +34,8 @@ export interface ApiClientOptions {
   fetchFn?: FetchFn;
   /** Immutable account/credential generation and runtime for private follow-up requests. */
   session?: DesktopRequestSession;
+  /** Shared with this client's session-bound copies, which reach the same computer. */
+  computer?: object;
   // Invoked once when the gateway rejects the request with 401 (token expired
   // or revoked), so the app can drop the stale session and prompt re-auth.
   onUnauthorized?: () => void;
@@ -81,16 +83,26 @@ export interface ApiClient {
   putBytes<T>(path: string, body: Blob, headers: Record<string, string>, options?: RequestTimeoutOptions): Promise<T>;
   delete<T>(path: string, body?: unknown, options?: JsonRequestOptions): Promise<T>;
   putText<T>(path: string, body: string, options?: JsonRequestOptions): Promise<T>;
+  /**
+   * Sends a request to a full gateway URL (one under `baseUrl`) for clients
+   * that read error bodies themselves, such as the shared project board. The
+   * runtime slot and expired-session handling still apply; the response is
+   * returned as is. The caller supplies its own timeout signal.
+   */
+  fetchGateway(url: string, init?: RequestInit): Promise<Response>;
   /** Returns a client whose requests remain bound to one runtime slot. */
   forRuntime(runtimeSlot: string): ApiClient;
   /** The trusted core cancels this client's requests after an account/runtime switch. */
   forSession(session: DesktopRequestSession): ApiClient;
   baseUrl: string;
+  /** The same object for this client and its session-bound copies: per-computer caches key on it. */
+  readonly computer?: object;
 }
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchFn: FetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
   const sessionScope = options.session ? { ...options.session } : undefined;
+  const computer = options.computer ?? {};
 
   function signalWithTimeout(signal: AbortSignal | null | undefined, timeoutMs: number): AbortSignal {
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -235,14 +247,32 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
   }
 
+  async function fetchGateway(url: string, init?: RequestInit): Promise<Response> {
+    const base = options.baseUrl.replace(/\/+$/, "");
+    const path = url.startsWith(`${base}/`) ? url.slice(base.length) : null;
+    if (path === null) throw new TypeError("not a gateway URL");
+    // A session-bound client keeps the same fence as send(), so a queued write cannot follow a computer switch.
+    const response = await fetchFn(buildGatewayUrl(base, path, sessionScope?.runtimeSlot ?? options.getRuntimeSlot()), sessionScope ? {
+      ...init,
+      redirect: "error",
+      headers: { ...Object.fromEntries(new Headers(init?.headers)), [DESKTOP_REQUEST_SESSION_HEADER]: desktopRequestSessionKey(sessionScope) },
+    } : init);
+    if (response.status === 401) options.onUnauthorized?.();
+    return response;
+  }
+
   return {
     baseUrl: options.baseUrl,
+    computer,
+    fetchGateway,
+    // Another runtime is another computer, so it gets its own cache key.
     forRuntime: (runtimeSlot) => createApiClient({
       ...options,
+      computer: undefined,
       getRuntimeSlot: () => runtimeSlot,
       session: sessionScope ? { ...sessionScope, runtimeSlot } : undefined,
     }),
-    forSession: (session) => createApiClient({ ...options, session }),
+    forSession: (session) => createApiClient({ ...options, computer, session }),
     get: (path, requestOptions) => request(path, { method: "GET", ...(requestOptions?.cache ? { cache: requestOptions.cache } : {}) }, requestOptions),
     getText: (path, boundedOptions) => requestText(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),
     getBlob: (path, boundedOptions) => requestBlob(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),

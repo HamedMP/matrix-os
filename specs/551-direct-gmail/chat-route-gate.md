@@ -78,9 +78,25 @@ instance, never an implicit model change.
   run-scoped capability's `runId` and verified owner. Tool calls without a
   registered route get `gmail_route_not_eligible`, never a legacy fallback.
 - **Route binding**: profile matching stays exact (provider, provider account,
-  credential kind, credential reference/generation, endpoint, harness id/revision,
-  model, recipient chain). New credential kinds: `subscription` (stable vendor
+  credential kind, credential reference/generation, endpoint, harness id, model,
+  recipient chain). The harness revision is exact for every harness except the
+  Claude Code CLI (see below). New credential kinds: `subscription` (stable vendor
   account reference, never a rotating token) and `harness_profile`.
+- **Claude Code version family**: the route identity records the build the native
+  child actually runs (`claude-code-<version>`): its `system/init` line, or, for a
+  Gmail-bearing continuation, the build of the retained child that will serve the
+  turn. A retained child can outlive an in-place CLI upgrade, so the executable probe
+  (`claude --version`) only qualifies a launch; it never names a reused child's build.
+  An unqualified or missing build never registers; a build change within a run ends a
+  run that may hold Gmail data. A reviewed profile for
+  `claude-code-cli` at revision `claude-code-2.1.N` covers that build and every later
+  2.1 build (`2.1.M`, M ≥ N); it never covers an older build, another minor or major
+  line, a pre-release suffix or a malformed version. Endpoint, model pin and
+  credential binding stay exact. Qualification uses the shared policy in
+  `packages/gateway/src/chat/claude-code-version.ts`: a 2.1 build at or above
+  2.1.317, plus a live initialize handshake that ACKs the host hooks
+  (`hooks_applied: true`). Builds probed live on 2026-12-02: 2.1.317 and
+  2.1.325–2.1.334.
 - **Refusal reasons**: platform authorize returns `403 route_not_approved` only when no
   reviewed profile covers the exact route; ambiguity and storage failures stay 503.
 - **Consent timing**: harness tool calls have ~30 s deadlines, shorter than the
@@ -141,6 +157,9 @@ native session. Claude transcript session ids are kept in a deletion-safe table,
 erases them after the chat is deleted. A fresh session or canonical-history replay is refused with a
 start-new-chat message.
 
-Residual risks recorded for profile review: subprocess harnesses are attested at launch and on
+Residual risks recorded for profile review: a Claude Code profile covers later 2.1
+builds that were not individually reviewed, on the basis that the 2.1 line keeps the
+same transport, endpoint and transcript behavior; a new minor line needs a new review.
+Other residual risks: subprocess harnesses are attested at launch and on
 each stream init line, not per inference request; a purge of a chat with an active Claude run
 retries until the run ends.

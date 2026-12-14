@@ -278,6 +278,9 @@ export async function createScopeRuntimeController(options: {
     if (request.workload === "bot_agent" && !request.sandbox) {
       return runtimeFailure(request.requestId, "invalid_request");
     }
+    if (request.sandbox?.registeredProject && request.profileId !== SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID) {
+      return runtimeFailure(request.requestId, "invalid_request");
+    }
     if (request.sandbox && request.sandbox.scopeHandle !== request.scopeHandle) {
       return runtimeFailure(request.requestId, "invalid_request");
     }

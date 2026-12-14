@@ -1,4 +1,5 @@
 import type { Selectable, Transaction } from "kysely";
+import { hasPrivateSlackChatMaterial } from "../chat/drive-sharing-guard.js";
 import type { OwnerCollaborationDatabase, CollaborationScopesTable } from "./database.js";
 import { CollaborationAuthorizationError, type AuthorizedCollaborationContext } from "./authority.js";
 import { isActivationCurrent } from "./capability-evaluator.js";
@@ -123,6 +124,10 @@ export async function fenceSharedChatAuthority(
   if (Number(scope.auth_epoch) !== (context.resourceAuthEpoch ?? context.authEpoch)
     || Number(membershipScope.auth_epoch) !== (context.membershipAuthEpoch ?? context.authEpoch)) {
     throw new CollaborationAuthorizationError("unavailable", "Shared Chat authority changed");
+  }
+  // Old scopes may have been published before Slack source protection existed.
+  if (actorId !== scope.owner_id && await hasPrivateSlackChatMaterial(trx, scope.resource_id)) {
+    throw new CollaborationAuthorizationError("forbidden", "Shared Chat authority changed");
   }
   return context.role;
 }

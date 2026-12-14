@@ -395,6 +395,20 @@ describe('metal idle sleeper', () => {
     expect(await machine(paid)).toMatchObject({ status: 'running' });
   });
 
+  it('never sleeps a metal PR preview (spec 2712), even one whose owner holds a free entitlement', async () => {
+    const preview = await seedMachine({ overrides: {
+      handle: 'pr-4500', runtimeSlot: 'pr-4500', provisioningClass: 'preview',
+      awakeSince: ago(10 * HOUR), lastActivityAt: ago(10 * HOUR),
+    } });
+    const { sleeper: s, stop, readLifecycle } = sleeper();
+
+    await s.tick(NOW);
+
+    expect(readLifecycle).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(await machine(preview)).toMatchObject({ status: 'running', idleGuardAt: null });
+  });
+
   it('wakes early enough that a scan just missing the wake time still leaves the wake pass and a resume before the job', async () => {
     const scheduledAt = new Date(NOW.getTime() + HOUR);
     const id = await seedMachine();

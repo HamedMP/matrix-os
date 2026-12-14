@@ -1,6 +1,10 @@
+import { admittedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
+import { SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
+import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
+import { withFirstTurnBrief } from "./first-turn-brief.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -17,6 +21,7 @@ import { ChatBusyError, ChatNotFoundError } from "./errors.js";
 import { dispatchAdmissionKey } from "./dispatch-ownership.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { CanonicalChatProviderRegistry, CanonicalChatProviderAdapter } from "./provider-adapter.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver, ResolvedChatExecutionRoot } from "./execution-root.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, requirementsFor } from "./orchestration-input.js";
 import { loadChatResumeState } from "./resume-checkpoint.js";
@@ -27,7 +32,8 @@ import { chatSendTimingsEnabled, createChatSendTimer, type ChatSendTimer } from 
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 
 export interface TurnAdmissionOptions {
-  repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">;
+  repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
+    & Partial<Pick<ChatRepository, "getExecutionDefault" | "prepareFirstTurn">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: CanonicalChatProviderRegistry;
   executionRoots?: ChatExecutionRootResolver;
@@ -47,20 +53,22 @@ export interface TurnAdmissionOptions {
   beforeRoutineFullAccessDispatch?: (input: RoutineFullAccessTurnAdmission) => Promise<void | (() => void)>;
   startDispatch(owner: ChatOwner, message: CanonicalChatMessage, run: CanonicalChatRun,
     adapter: CanonicalChatProviderAdapter, root?: ResolvedChatExecutionRoot, resumeState?: unknown,
-    promptOverride?: string, admissionKey?: string): Promise<void>;
+    promptOverride?: ChatProviderPromptOverride, admissionKey?: string): Promise<void>;
 }
 
 export const PROJECT_SETUP_DRAFTING = Symbol("project-setup-drafting");
 
-export interface CanonicalTurnProvenance {
+export interface CanonicalTurnProvenance extends OwnerHttpInputProvenance {
   [PROJECT_SETUP_DRAFTING]?: { revision: number; mode?: never } | {
     revision: number; mode: "interview"; prompt: string;
     withheldMarkdown: ProjectSetupMarkdownKind[];
   };
+  [SLACK_SUMMARY_DISPATCH]?: true;
   [ROUTINE_DIRECT_DISPATCH]?: RoutineDirectDispatch;
   routineCreationProof?: string;
   previewTurnProof?: string;
   routineFullAccessProof?: string;
+  followUpSuggestions?: boolean;
 }
 
 /** Process-private admission port. The proof never reaches provider input or persisted records. */
@@ -108,6 +116,9 @@ async function admitTimedTurn(
       || !interview.prompt.trim() || Buffer.byteLength(interview.prompt) > 60 * 1024)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Project setup is unavailable."), 400);
     }
+    if (input.botCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
+      throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Agent setup is private to its owner."), 400);
+    }
     if (input.routineCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Persistent task selection is unavailable."), 400);
     }
@@ -130,9 +141,12 @@ async function admitTimedTurn(
     }
     const record = await deps.repository.get(owner, chatId);
     if (!record || (interview && (!record.projectId || record.chat.collaboration))) return mapRepositoryError(new ChatNotFoundError(chatId));
+    const ownerInput = admittedOwnerHttpInput(principal, owner, provenance);
     let prepared;
-    try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input); }
+    try { prepared = interview ? undefined : await deps.agentContext?.prepare(owner, chatId, input, ownerInput); }
     catch (error: unknown) { return mapRepositoryError(error); }
+    if (input.botCreation && !prepared?.context?.botCreation) throw new CanonicalChatOrchestrationError(
+      safeError("capability_mismatch", "Bot drafting is unavailable in this Chat."), 400);
     const effective = { ...input, ...prepared };
     timer?.mark("admission_pre_catalog", phaseStartedAt);
     const catalogStartedAt = timer ? performance.now() : 0;
@@ -176,8 +190,28 @@ async function admitTimedTurn(
         400,
       );
     }
-    const rootRef = input.executionRoot
-      ?? (record.projectId ? { kind: "project" as const, projectId: record.projectId } : undefined);
+    // A board task's chat gets its worktree here, before its first turn picks a root, and the agent gets the task's brief.
+    let brief: string | null = null;
+    if (!setup && record.projectId && record.chat.messageCount === 0 && deps.repository.prepareFirstTurn) {
+      try {
+        brief = await deps.repository.prepareFirstTurn(owner, chatId, {
+          worktree: !input.executionRoot && validated.instance.supports.worktrees !== "none",
+        });
+      } catch (error: unknown) {
+        // Nothing is admitted, so the chat is still empty and sending again prepares it again.
+        console.warn("[chat/orchestrator] First turn preparation failed:", error instanceof Error ? error.name : "UnknownError");
+        throw new CanonicalChatOrchestrationError(
+          safeError("project_unavailable", "The task's worktree could not be prepared. Try again.", true, ["retry"]),
+          503,
+        );
+      }
+    }
+    // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
+    const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
+      record,
+      record.projectId && deps.repository.getExecutionDefault ? await deps.repository.getExecutionDefault(owner, chatId) : null,
+      validated.instance.supports,
+    );
     if (input.executionRoot && record.projectId
       && canonicalExecutionRootProjectId(input.executionRoot) !== record.projectId) {
       throw new CanonicalChatOrchestrationError(
@@ -200,7 +234,7 @@ async function admitTimedTurn(
         );
       }
       try {
-        resolvedRoot = await deps.executionRoots.resolve(owner, rootRef);
+        resolvedRoot = await resolveChatTurnRoot(deps.executionRoots, owner, rootRef, input.executionRoot === undefined);
       } catch (error: unknown) {
         console.warn("[chat/orchestrator] Execution root resolution failed:", error instanceof Error ? error.name : "UnknownError");
         throw new CanonicalChatOrchestrationError(
@@ -210,7 +244,7 @@ async function admitTimedTurn(
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const resumeState = prepared?.context?.agent || setup ? undefined : await loadChatResumeState({
+    const resumeState = prepared?.context?.agent || prepared?.context?.botCreation || setup ? undefined : await loadChatResumeState({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
       instanceId: validated.instance.id,
@@ -248,7 +282,8 @@ async function admitTimedTurn(
       actorId: principal.userId,
       purpose: "ai_request",
       turnId,
-      parts: input.parts,
+      // The brief is its own part, ahead of what the person typed, shortened to the room their parts leave.
+      parts: withFirstTurnBrief(input.parts, brief),
       createdAt: timestamp,
     });
     const turn = CanonicalChatTurnSchema.parse({
@@ -303,6 +338,7 @@ async function admitTimedTurn(
       timer?.mark("admission_post_catalog", phaseStartedAt);
       const repositoryStartedAt = timer ? performance.now() : 0;
       admitted = await deps.repository.admitTurn(owner, {
+        ...ownerInput,
         chatId,
         baseRevision: input.baseRevision,
         requestHash,
@@ -388,6 +424,8 @@ async function admitTimedTurn(
           });
           throw error;
         }
+        const followUpPrompt = provenance?.followUpSuggestions && !provenance.previewTurnProof && !provenance.routineFullAccessProof
+          ? chatFollowUpPromptOverride(admitted) : undefined;
         const completion = deps.startDispatch(
           owner,
           admitted.message,
@@ -395,7 +433,7 @@ async function admitTimedTurn(
           adapter,
           resolvedRoot,
           resumeState,
-          interview?.prompt,
+          interview?.prompt ?? followUpPrompt,
           admissionKey,
         );
         // Startup may fail before a provider issues the capability. Disposal

@@ -28,7 +28,7 @@ const EXPECTED_BOT_PROFILE_ID = "scope-runtime-bot-v1";
 // busy-unit lifetime and BindsTo/After the watchdog-protected supervisor.
 const EXPECTED_BOT_PROFILE_DIGEST = "a1edb17cbb6df8cc52f3d15f137dfaa616045cade2198bcd65ae2c258d94e14b";
 const EXPECTED_MANAGED_PI_PROFILE_ID = "scope-runtime-managed-pi-v1";
-const EXPECTED_MANAGED_PI_PROFILE_DIGEST = "0002759f9c6bb5f010abdf336be8bbe6721cbcb23ad7af18f1abcd3e212d051a";
+const EXPECTED_MANAGED_PI_PROFILE_DIGEST = "70d097ab70e1a26c2887feabf380ad0d32f1a85fd1c14ba5ba8e6adb804e684b";
 const EXPECTED_BOT_HARNESS_VERSION = "1.0.0";
 const MAX_FRAME_BYTES = 64 * 1024;
 const SUPERVISOR_QUERY_TIMEOUT_MS = 5_000;
@@ -231,7 +231,7 @@ function validateCapability(response) {
     }
     const managed = response.profiles.find((entry) => entry.profileId === EXPECTED_MANAGED_PI_PROFILE_ID);
     if (managed !== undefined) {
-      assert(managed.profileVersion === 2 && managed.profileDigest === EXPECTED_MANAGED_PI_PROFILE_DIGEST
+      assert(managed.profileVersion === 3 && managed.profileDigest === EXPECTED_MANAGED_PI_PROFILE_DIGEST
         && managed.executionGeneration === profile.executionGeneration, "managed_pi_profile_invalid");
       assert(managed.adapters?.length === 1 && managed.adapters[0]?.adapterId === "matrix-bot"
         && managed.adapters[0]?.harnessVersion === EXPECTED_BOT_HARNESS_VERSION

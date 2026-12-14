@@ -13,14 +13,12 @@ import {
   REMOTE_BROWSER_PATHS,
 } from "@matrix-os/contracts";
 
-/** Reveal the desktop without discarding open apps or their saved geometry. */
-export function showWebDesktop(minimizeWindow: (id: string) => void = useWindowManager.getState().minimizeWindow): void {
-  const state = useWindowManager.getState();
-  useDesktopMode.getState().setMode("desktop");
-  state.exitFullscreen();
-  for (const windowRecord of state.windows) {
-    if (!windowRecord.minimized) minimizeWindow(windowRecord.id);
-  }
+/** Enter Web Desktop from Canvas, then toggle its temporary window visibility. */
+export function showWebDesktop(): void {
+  const mode = useDesktopMode.getState();
+  const enteringDesktop = mode.mode !== "desktop";
+  if (enteringDesktop) mode.setMode("desktop");
+  useWindowManager.getState().toggleShowDesktop({ revealOnly: enteringDesktop });
 }
 
 /** Canonical window-manager opening reveals the destination in one state change. */
@@ -45,7 +43,7 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
     return { kind: "external-code" };
   }
   if (path === "__editor__") {
-    return { kind: "app", name: "Files", path: "__file-browser__" };
+    return { kind: "app", name: "Editor", path: "__editor__" };
   }
   if (path === OS_VIEW_DESTINATION_PATHS.canvas) {
     return { kind: "os-view", mode: "canvas" };

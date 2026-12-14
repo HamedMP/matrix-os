@@ -51,9 +51,13 @@ export function SharedWithMeNav({ active, onOpen }: { active: boolean; onOpen():
     return () => { current = false; unsubscribe(); };
   }, [api, loadPendingCount]);
   if (organizationStatus === "none" || !api) return null;
+  return <SharedWithMeRow active={active} pending={pending} onOpen={onOpen} />;
+}
+
+export function SharedWithMeRow({ active, pending, onOpen }: { active: boolean; pending: number; onOpen(): void }) {
   return <button type="button" aria-current={active ? "page" : undefined} onClick={onOpen}
-    className="mx-2 mb-1 flex min-h-10 w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-2.5 text-left text-xs hover:bg-accent aria-[current=page]:bg-accent">
-    <MessageSquareIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+    className="mx-2 mb-1 flex min-h-10 w-[calc(100%-1rem)] items-center gap-2.5 rounded-lg px-2.5 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent">
+    <MessageSquareIcon className="size-[15px] shrink-0 text-muted-foreground" aria-hidden="true" />
     <span className="min-w-0 flex-1 truncate">Shared with me</span>
     {pending > 0 ? <span aria-label={`${pending} pending invitation${pending === 1 ? "" : "s"}`}
       className="min-w-5 rounded-full bg-primary px-1.5 py-0.5 text-center text-[10px] font-semibold text-primary-foreground">

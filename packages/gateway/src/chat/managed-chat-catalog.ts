@@ -1,5 +1,5 @@
 import { resolveManagedPiRoute, MANAGED_PI_INSTANCE_ID, BotRouteError } from "../bots/route-resolver.js";
-import { FUNDED_PREVIEW_CHAT_ROUTES } from "../ai-providers/model-catalog.js";
+import { FUNDED_PREVIEW_CHAT_ROUTES, managedModelDisplayName } from "../ai-providers/model-catalog.js";
 import {
   isEffectiveBedrockModel,
   MATRIX_BEDROCK_SOURCE_ID,
@@ -52,7 +52,8 @@ export function managedChatInstances(
       availability: available ? "available" as const : "unavailable" as const,
       workspaceRequirement: "none" as const,
       models: discoverable.map((model) => ({
-        id: model.id, displayName: model.displayName, availability: available ? "available" as const : "unavailable" as const,
+        id: model.id, displayName: managedModelDisplayName(model.displayName, snapshot.upstreamPreference, false),
+        availability: available ? "available" as const : "unavailable" as const,
         capabilities: model.capabilities,
         supportsVision: model.capabilities.includes("vision"),
         supportsToolUse: model.capabilities.includes("tools"),
@@ -115,7 +116,7 @@ export function managedPiChatInstances(snapshot: AiProviderSnapshotV3 | undefine
       : model.capabilities;
     return {
       id: model.id,
-      displayName: model.displayName,
+      displayName: managedModelDisplayName(model.displayName, snapshot.upstreamPreference, bedrock),
       availability,
       capabilities,
       supportsVision: capabilities.includes("vision"),

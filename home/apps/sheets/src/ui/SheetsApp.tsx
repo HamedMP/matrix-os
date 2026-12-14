@@ -71,7 +71,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   // The host answers only apps the owner allowed: ask before offering the assistant.
   const aiAccess = useAiAccess(bridge, undefined, logFailure);
   const hostState = useHostState(host);
-  const flow = useDocumentFlow(host, recents, download);
+  const flow = useDocumentFlow(host, recents, download, bridge.files);
   const { run, openFromComputer, requestSaveAs } = flow;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);

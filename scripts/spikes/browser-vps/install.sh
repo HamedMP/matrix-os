@@ -19,7 +19,9 @@ test -d "$LAB_SOURCE/lab/dist"
 test -f "$LAB_SOURCE/supervisor.mjs"
 # Full-browser WS is scoped to this test app. Ordinary /apps/ proxy lacks upgrades.
 "$LAB_NODE" "$LAB_SOURCE/nginx-viewer.mjs"
-nginx -t
+LAB_NGINX=/usr/local/libexec/matrix-nginx/nginx
+[ -x "$LAB_NGINX" ] || LAB_NGINX=/usr/sbin/nginx
+"$LAB_NGINX" -t
 systemctl reload nginx
 install -d -m 0755 "$LAB_PREFIX/app" "$LAB_PREFIX/bin"
 LAB_TEMP="$(mktemp -d /tmp/matrix-browser-install.XXXXXX)"

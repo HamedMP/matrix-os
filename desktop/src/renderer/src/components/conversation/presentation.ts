@@ -35,6 +35,7 @@ export interface ConversationMessagePresentation {
 
 export type ConversationActionPresentation =
   | { kind: "retry"; turnId: string; label: string }
+  | { kind: "recovery"; recovery: Exclude<import("@matrix-os/contracts").CanonicalChatFailureActionKind, "retry">; label: string }
   | { kind: "approval"; browserChoice?: BrowserPermissionChoice; requestId: string; decision: "approve" | "approve_for_session" | "decline" | "cancel"; label: string }
   | { kind: "input"; requestId: string; label: string };
 
@@ -83,6 +84,7 @@ export interface ConversationNoticePresentation {
   failureCode?: import("@matrix-os/contracts").CanonicalChatSafeError["code"];
   tone: "neutral" | "info" | "success" | "warning" | "stopped" | "failed";
   label: string;
+  bodyFormat?: "plain";
   markdown: string;
   timestamp: number;
   actions?: ConversationActionPresentation[];
@@ -126,6 +128,10 @@ export type ConversationTurnTimelinePresentation =
   | { kind: "user-followup"; message: ConversationMessagePresentation };
 
 export interface ConversationTurnPresentation {
+  /** A committed reply to a verified automatic Slack summary input. */
+  automaticSlackSummary?: true;
+  /** This compact notice does not need a work receipt. */
+  skipWorkReceipt?: true;
   /** Persisted request identity; paired with a durable occurrence for display only. */
   routineRequestId?: string;
   /** A real persisted source message, grouped for layout only; never a canonical Turn/Run. */

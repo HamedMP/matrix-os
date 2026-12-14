@@ -1,5 +1,6 @@
 export const mobileQueryKeys = {
   activeComputer: (userId: string) => ["mobile", "computers", "active", userId] as const,
+  computers: (userId: string) => ["mobile", "computers", "list", userId] as const,
   canonicalChats: (userId: string, computerKey: string) => [
     "mobile",
     "chats",

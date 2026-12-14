@@ -1,3 +1,6 @@
+import { CanonicalChatModelSelectionSchema } from "#canonical-chat-selection";
+export { CanonicalChatModelSelectionSchema } from "#canonical-chat-selection";
+import { BotSetupQuestionSchema, BotProposalActivitySchema, BotConnectionRequestedSchema } from "#bot-creation-draft";
 import { RoutineChatReceiptPartSchema } from "#routine-chat-receipt";
 import { BrowserApprovalLifecycleSchema, BrowserGrantViewSchema } from "#browser-chat-approval";
 import { CanonicalChatCommandPreviewSchema } from "#command-preview";
@@ -66,20 +69,6 @@ export const CanonicalChatAttentionSchema = z.enum([
   "input_required",
   "failed",
 ]);
-
-export const CanonicalChatModelSelectionSchema = z.object({
-  instanceId: CanonicalProviderInstanceIdSchema,
-  model: CanonicalChatModelReferenceSchema,
-  options: z.array(z.object({
-    id: canonicalReferenceId(80),
-    value: z.union([canonicalReferenceId(160), z.boolean()]),
-  }).strict()).max(32).optional(),
-}).strict().superRefine((selection, ctx) => {
-  const ids = selection.options?.map((option) => option.id) ?? [];
-  if (new Set(ids).size !== ids.length) {
-    ctx.addIssue({ code: "custom", path: ["options"], message: "Duplicate option selection" });
-  }
-});
 
 export const CanonicalChatInvocationSchema = z.object({
   kind: z.enum(["skill", "command"]),
@@ -359,6 +348,26 @@ export const CanonicalChatStoredMessagePartSchema = z.union([
   CanonicalChatMessagePartSchema, CanonicalChatAssistantTextPartSchema,
 ]);
 
+export const CHAT_FOLLOW_UP_MAX_LENGTH = 360;
+
+const suggestionText = z.string().trim().min(1).max(CHAT_FOLLOW_UP_MAX_LENGTH)
+  .refine(text => !/^[/@]/.test(text) && !/[<>\u0000-\u0008\u000b-\u001f\u007f]/u.test(text));
+
+export const ChatFollowUpSuggestionPartSchema = z.object({
+  type: z.literal("follow_up_suggestion"),
+  text: suggestionText,
+  // Gateway projection only. HTTP and SSE omit the marker from client responses.
+  grounded: z.literal(true).optional(),
+}).strict();
+
+const CanonicalChatResponseMessagePartSchema = z.union([
+  CanonicalChatStoredMessagePartSchema, ChatFollowUpSuggestionPartSchema,
+]);
+
+export function chatMessageContentParts(parts: CanonicalChatMessage["parts"]): CanonicalChatMessagePart[] {
+  return parts.filter(part => part.type !== "follow_up_suggestion");
+}
+
 export const CanonicalChatMessageSchema = z.object({
   id: CanonicalChatMessageIdSchema,
   chatId: CanonicalChatIdSchema,
@@ -369,7 +378,7 @@ export const CanonicalChatMessageSchema = z.object({
   purpose: z.enum(["discussion", "ai_request", "assistant", "system"]).optional(),
   turnId: CanonicalChatTurnIdSchema.optional(),
   runId: CanonicalChatRunIdSchema.optional(),
-  parts: z.array(CanonicalChatStoredMessagePartSchema).min(1).max(64),
+  parts: z.array(CanonicalChatResponseMessagePartSchema).min(1).max(64),
   createdAt: IsoTimestampSchema,
 }).strict().superRefine((message, ctx) => {
   if (canonicalEncodedByteLength(message) > 128 * 1024) {
@@ -377,6 +386,11 @@ export const CanonicalChatMessageSchema = z.object({
   }
   if (message.parts.some(part => part.type === "routine_receipt") && (message.role !== "system" || message.state !== "committed" || message.runId !== undefined || message.turnId !== undefined)) {
     ctx.addIssue({ code: "custom", path: ["parts"], message: "Routine receipts require a committed server system message" });
+  }
+  const suggestions = message.parts.filter(part => part.type === "follow_up_suggestion");
+  if (suggestions.length && (suggestions.length > 1 || message.role !== "assistant" || message.state !== "committed"
+    || !message.runId || !message.turnId || !message.parts.some(part => part.type === "text" && part.text.trim()))) {
+    ctx.addIssue({ code: "custom", path: ["parts"], message: "A follow-up draft requires a committed assistant reply" });
   }
   if (message.role === "user") {
     message.parts.forEach((part, index) => {
@@ -519,6 +533,9 @@ export const CanonicalChatAgentActivityPayloadSchema = z.object({
 export const CanonicalChatToolOutputTextSchema = canonicalSafeErrorText(4_000, 16 * 1024);
 
 export const CanonicalChatRunActivitySchema = z.discriminatedUnion("type", [
+  CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.draft.proposed"), ...BotProposalActivitySchema.shape }).strict(),
+  CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.setup.question"), ...BotSetupQuestionSchema.shape }).strict(),
+  CanonicalChatRunActivityBaseSchema.extend({ type: z.literal("bot.connection.requested"), ...BotConnectionRequestedSchema.shape }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({
     type: z.literal("run.status"),
     status: z.enum([

@@ -2,8 +2,9 @@
 import { sql } from 'kysely';
 import { initializeCustomerFundedStarterPolicy, lockCustomerFundedStarterActivation } from './customer-funded-starter-policy.js';
 import { completeUserMachineRegistration, getUserMachine, runInPlatformTransaction } from './db.js';
+import { replaceMachineTlsPin } from './database/user-machine-tls.js';
 import { registrationTokenMatches } from './customer-vps-auth.js';
-import { CustomerVpsError, logCustomerVpsError } from './customer-vps-errors.js';
+import { CustomerVpsError, customerVpsLogOwner, logCustomerVpsError } from './customer-vps-errors.js';
 import { buildVpsMeta } from './customer-vps-r2.js';
 import { PublicIPv4Schema, type RegisterRequest } from './customer-vps-schema.js';
 import {
@@ -200,6 +201,7 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
         }
         throw new CustomerVpsError(409, 'invalid_state', 'Machine cannot register');
       }
+      await replaceMachineTlsPin(trx, input.machineId, input.tlsSpkiSha256 ?? null);
       if (row.prebillingIntentId) {
         const markedReady = await markPrebillingIntentReady(trx, {
           intentId: row.prebillingIntentId,
@@ -245,7 +247,7 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
     try {
       deps.onRegistered?.(updated, new Date(lastSeenAt));
     } catch (err: unknown) {
-      logCustomerVpsError('registration lifecycle hook failed', err);
+      logCustomerVpsError('registration lifecycle hook failed', err, customerVpsLogOwner(updated));
     }
     const warnings: string[] = [];
     // vps-meta is the Hetzner server recovery record; metal runtimes have none.
@@ -253,7 +255,7 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
       try {
         await deps.systemStore.writeVpsMeta(buildVpsMeta(updated, lastSeenAt));
       } catch (err: unknown) {
-        logCustomerVpsError('write vps-meta failed', err);
+        logCustomerVpsError('write vps-meta failed', err, customerVpsLogOwner(updated));
         warnings.push('vps_meta_persistence_failed');
       }
     }
@@ -276,6 +278,7 @@ export function createCustomerVpsRegistration(context: CustomerVpsContext) {
             logCustomerVpsError(
               `private preview funded runtime activation failed machineId=${updated.machineId}`,
               result.error,
+              customerVpsLogOwner(updated),
             );
           }
           warnings.push('preview_runtime_activation_failed');

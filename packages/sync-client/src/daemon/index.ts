@@ -248,6 +248,33 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export async function waitForSyncStartup(options: {
+  gatewayUrl: string;
+  loadToken: () => Promise<string | null>;
+  logger: PollLogger;
+  onFailure: (error: unknown, retryInMs: number) => void;
+}): Promise<string> {
+  let retryInMs = 5_000;
+  for (;;) {
+    try {
+      const token = await options.loadToken();
+      if (!token) {
+        throw new Error("Sign in to Matrix to start sync.");
+      }
+      await waitForHomeMirrorReady({
+        gatewayUrl: options.gatewayUrl,
+        token,
+        logger: options.logger,
+      });
+      return token;
+    } catch (err: unknown) {
+      options.onFailure(err, retryInMs);
+      await sleep(retryInMs);
+      retryInMs = Math.min(retryInMs * 2, 60_000);
+    }
+  }
+}
+
 export function createSerialTaskQueue(
   onError: (err: unknown) => void,
 ): <T>(fn: () => Promise<T>) => Promise<T> {
@@ -1140,8 +1167,12 @@ export function createDaemonAuthFileAccessors(
   if (resolution.source === "legacy") {
     const legacyAuthPath = join(authConfigDir, "auth.json");
     return {
-      loadAuth: () => loadAuth(legacyAuthPath),
-      clearAuth: () => clearAuth(legacyAuthPath),
+      // `matrix login` moves legacy auth into a profile, so resolve again on every read.
+      loadAuth: async () => (await resolveDaemonAuth({ profile: resolution.profileName }, authConfigDir)).auth,
+      clearAuth: async () => {
+        await clearAuth(legacyAuthPath);
+        await clearProfileAuth(resolution.profileName, authConfigDir);
+      },
     };
   }
 
@@ -1196,14 +1227,10 @@ export async function startDaemon(): Promise<void> {
   }
   const config = configResolution.config;
 
-  const { auth, profileName, source } = await resolveDaemonAuth(config);
-  if (!auth) {
-    logger.error(`Not logged in for profile "${profileName}". Run 'matrixos login' first.`);
-    process.exit(1);
-  }
-  if (isExpired(auth)) {
-    logger.error("Auth token rejected or expired. Re-run `matrixos login`.");
-    process.exit(1);
+  const { auth: initialAuth, profileName, source } = await resolveDaemonAuth(config);
+  if (!initialAuth) {
+    logger.info(`Not logged in for profile "${profileName}". Run 'matrixos login' before starting sync.`);
+    process.exit(0);
   }
 
   try {
@@ -1253,7 +1280,7 @@ export async function startDaemon(): Promise<void> {
 
   const gatewayClient = {
     gatewayUrl: config.gatewayUrl,
-    token: auth.accessToken,
+    token: "",
   };
 
   // Serial commit queue -- the gateway uses optimistic concurrency on
@@ -1428,7 +1455,9 @@ export async function startDaemon(): Promise<void> {
   let daemonConnectionState: "connecting" | "online" | "offline" = "connecting";
   const wsClient = new SyncWsClient({
     gatewayUrl: config.gatewayUrl,
-    token: auth.accessToken,
+    get token() {
+      return gatewayClient.token;
+    },
     peerId: config.peerId,
     onEvent: async (event) => enqueue(event.type === "sync:change" ? event.files.map((file) => file.path) : [], async () => {
       if (config.pauseSync) return;
@@ -1550,6 +1579,8 @@ export async function startDaemon(): Promise<void> {
 
   const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source }, configDir);
   const liveStatus = createLiveStatus(gatewayClient, (err) => logger.warn({ err }, "Live peer status unavailable"));
+  let startupFailed = false;
+  let syncStarted = false;
   const ipcHandler = createIpcHandler({
     config,
     syncState,
@@ -1564,15 +1595,16 @@ export async function startDaemon(): Promise<void> {
         configDir,
         profileName: configResolution.profileName,
       });
-      if (!paused) void enqueue([], reconcileInitialPull);
+      if (!paused && syncStarted) void enqueue([], reconcileInitialPull);
     },
     clearAuth: authFileAccessors.clearAuth,
     loadAuth: authFileAccessors.loadAuth,
     connectionState: () => daemonConnectionState,
+    startupFailed: () => startupFailed,
     activeTransferCount: syncActivity.activeTransferCount,
     pendingFailureCount: syncActivity.pendingFailureCount,
     activity: syncActivity.recent,
-    peers: liveStatus.peers,
+    peers: () => syncStarted ? liveStatus.peers() : null,
     shell: createDaemonShellControlClient({ config, loadAuth: authFileAccessors.loadAuth }),
     exit: (code) => process.exit(code),
   });
@@ -1605,20 +1637,24 @@ export async function startDaemon(): Promise<void> {
   // Wait for the gateway home mirror's explicit readiness boundary before we
   // start pushing local files. An empty remote home is valid, so manifest
   // contents cannot be used as a readiness signal.
-  try {
-    await waitForHomeMirrorReady({
-      gatewayUrl: config.gatewayUrl,
-      token: auth.accessToken,
-      logger: {
-        info: (msg) => logger.info(msg),
-        warn: (msg) => logger.warn(msg),
-        error: (msg) => logger.error(msg),
-      },
-    });
-  } catch (err) {
-    logger.error({ err }, "waitForHomeMirrorReady failed; exiting");
-    throw err;
-  }
+  gatewayClient.token = await waitForSyncStartup({
+    gatewayUrl: config.gatewayUrl,
+    loadToken: async () => {
+      const auth = await authFileAccessors.loadAuth();
+      // A running daemon is pinned to its original account and runtime.
+      // A replacement sign-in for a different target needs a fresh setup.
+      if (auth && (auth.userId !== initialAuth.userId || auth.runtimeSlot !== initialAuth.runtimeSlot)) {
+        throw new Error("The Matrix account or runtime changed. Run 'matrix sync' to restart sync for that profile.");
+      }
+      return auth && !isExpired(auth) ? auth.accessToken : null;
+    },
+    logger,
+    onFailure: (err, retryInMs) => {
+      startupFailed = true;
+      logger.warn({ err, retryInMs }, "Sync startup blocked; retry scheduled");
+    },
+  });
+  startupFailed = false;
 
   // Fetch the remote manifest BEFORE starting the watcher. Two reasons:
   //  1. Pick up the gateway's manifestVersion so the first commit doesn't
@@ -1685,6 +1721,7 @@ export async function startDaemon(): Promise<void> {
   }
   await reconcileInitialPull();
 
+  syncStarted = true;
   watcher.start();
   wsClient.connect();
 

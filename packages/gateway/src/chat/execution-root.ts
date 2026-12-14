@@ -77,7 +77,8 @@ export interface ChatExecutionRootResolver {
 }
 
 export class ChatExecutionRootError extends Error {
-  constructor(readonly code: "invalid_root" | "root_changed" | "validation_unavailable") {
+  // `missing`: the root was confirmed removed (record or checkout gone), never a permission or safety rejection.
+  constructor(readonly code: "invalid_root" | "root_changed" | "validation_unavailable", readonly missing = false) {
     super(code);
     this.name = "ChatExecutionRootError";
   }
@@ -183,7 +184,7 @@ async function canonicalManagedWorktreeDirectory(input: {
   } catch (error: unknown) {
     if (error instanceof ChatExecutionRootError) throw error;
     if (isInvalidDirectoryError(error)) {
-      throw new ChatExecutionRootError("invalid_root");
+      throw new ChatExecutionRootError("invalid_root", (error as NodeJS.ErrnoException).code !== "EACCES");
     }
     throw new ChatExecutionRootError("validation_unavailable");
   }
@@ -257,7 +258,7 @@ export function createChatExecutionRootResolver<
       if (error instanceof ChatExecutionRootError) throw error;
       throw new ChatExecutionRootError("validation_unavailable");
     }
-    if (!worktreeResult.ok) throw dependencyError(worktreeResult.status);
+    if (!worktreeResult.ok) throw worktreeResult.status === 404 ? new ChatExecutionRootError("invalid_root", true) : dependencyError(worktreeResult.status);
     const worktree = worktreeResult.worktree;
     if (
       worktree.id !== worktreeId

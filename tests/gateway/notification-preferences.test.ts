@@ -24,13 +24,12 @@ async function fixture() {
   app.route("/api/notifications", createNotificationPreferenceRoutes({ store, getPrincipal: () => activePrincipal }));
   app.route("/api/coding-agents", createCodingAgentRoutes({
     service: { getSummary: async () => { throw new Error("not used"); } },
-    notificationPreferences: legacy, getPrincipal: () => activePrincipal,
+    getPrincipal: () => activePrincipal,
   }));
   return { homePath, app, store, legacy, setPrincipal: (next: RequestPrincipal) => { activePrincipal = next; } };
 }
-async function put(app: Hono, body: unknown, route = path) {
-  const etag = route === path ? null : (await app.request(route)).headers.get("etag") ?? '"0"';
-  return app.request(route, { method: "PUT", headers: { "content-type": "application/json", ...(etag ? { "if-match": etag } : {}) }, body: JSON.stringify(body) });
+async function put(app: Hono, body: unknown) {
+  return app.request(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 const defaults = () => structuredClone(DEFAULT_NOTIFICATION_PREFERENCES);
 
@@ -107,64 +106,14 @@ describe("owner notification preferences API", () => {
     expect(stale.status).toBe(409);
     expect((await stale.json()).error.code).toBe("notification_preferences_conflict");
   });
-  it("rejects stale or unconditional legacy replacements after a mobile edit", async () => {
+  it("retires the legacy endpoint without touching saved owner preferences", async () => {
     const { app } = await fixture();
     const legacyPath = "/api/coding-agents/notification-preferences";
-    const oldDocument = (await (await app.request(legacyPath)).json()).preferences;
-    const mobile = defaults(); mobile.events.approval = false;
-    expect((await put(app, mobile)).status).toBe(200);
-    oldDocument.attentionPush.completed = false;
-    const legacyPut = (etag?: string) => app.request(legacyPath, { method: "PUT",
-      headers: { "content-type": "application/json", ...(etag ? { "if-match": etag } : {}) }, body: JSON.stringify(oldDocument) });
-    expect((await legacyPut('"0"')).status).toBe(409);
-    expect((await legacyPut()).status).toBe(409);
-    const latest = await app.request(legacyPath);
-    expect(latest.headers.get("etag")).toBe('"1"');
-    expect((await latest.json()).preferences.attentionPush.approval).toBe(false);
-    expect((await legacyPut('"1"')).status).toBe(200);
-  });
-  it("serializes the revision precondition for concurrent legacy replacements", async () => {
-    const { app } = await fixture();
-    const route = "/api/coding-agents/notification-preferences";
-    const initial = await app.request(route);
-    const base = (await initial.json()).preferences;
-    const requests = [{ attentionPush: { ...base.attentionPush, approval: false } },
-      { attentionPush: { ...base.attentionPush, completed: false } }];
-    const responses = await Promise.all(requests.map(body => app.request(route, { method: "PUT",
-      headers: { "content-type": "application/json", "if-match": initial.headers.get("etag")! }, body: JSON.stringify(body) })));
-    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
-    const winner = await responses.find(response => response.status === 200)!.json();
-    expect(await (await app.request(route)).json()).toEqual(winner);
-    expect((await (await app.request(path)).json()).preferences.revision).toBe(1);
-  });
-  it("patches only supplied legacy switches without defaulting disabled switches back on", async () => {
-    const { app } = await fixture();
-    const document = defaults();
-    Object.assign(document.events, { approval: false, question: false, runFailed: false, replyFinished: false });
-    document.phone.mode = "never";
-    expect((await put(app, document)).status).toBe(200);
-    const patch = (body: unknown) => app.request("/api/coding-agents/notification-preferences", { method: "PATCH",
-      headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    expect((await patch({ attentionPush: { approval: true } })).status).toBe(200);
-    expect((await (await app.request(path)).json()).preferences).toEqual({ ...document, revision: 2,
-      events: { ...document.events, approval: true } });
-    for (const attentionPush of [{}, { approval: true, unknown: false }]) expect((await patch({ attentionPush })).status).toBe(400);
-    expect((await (await app.request(path)).json()).preferences.revision).toBe(2);
-  });
-  it("makes legacy writes a projection preserving new options and invalidating stale new clients", async () => {
-    const { app, legacy } = await fixture();
-    const body = defaults(); body.phone.mode = "never"; body.content.showPreview = true; body.events.minReplySeconds = 300;
-    expect((await put(app, body)).status).toBe(200);
-    const oldBody = { attentionPush: { approval: false, input: false, failed: true, completed: false } };
-    const oldSave = await put(app, oldBody, "/api/coding-agents/notification-preferences");
-    expect(oldSave.status).toBe(200);
-    expect(await oldSave.json()).toEqual({ preferences: oldBody });
-    expect(await (await app.request("/api/coding-agents/notification-preferences")).json()).toEqual({ preferences: oldBody });
-    const saved = (await (await app.request(path)).json()).preferences;
-    expect(saved).toEqual({ ...body, revision: 2, events: { ...body.events, approval: false, question: false, replyFinished: false } });
-    expect((await put(app, { ...body, revision: 1 })).status).toBe(409);
-    expect(await legacy.isAttentionPushEnabled({ ownerId: principal.userId, kind: "approval" })).toBe(false);
-    expect(await legacy.isAttentionPushEnabled({ ownerId: principal.userId, kind: "failed" })).toBe(true);
+    const original = (await (await app.request(path)).json()).preferences;
+    for (const method of ["GET", "PUT", "PATCH"]) {
+      expect((await app.request(legacyPath, { method })).status).toBe(404);
+    }
+    expect((await (await app.request(path)).json()).preferences).toEqual(original);
   });
   it("new event switches immediately govern the legacy bridge reader", async () => {
     const { app, legacy } = await fixture();
@@ -175,15 +124,13 @@ describe("owner notification preferences API", () => {
       expect(await legacy.isAttentionPushEnabled({ ownerId: principal.userId, kind })).toBe(false);
     }
   });
-  it("refuses foreign principals on both APIs without modifying owner state", async () => {
+  it("refuses foreign principals on the current API without modifying owner state", async () => {
     const { app, homePath, setPrincipal } = await fixture();
     await app.request(path);
     const before = await readFile(join(homePath, "system/notifications.json"), "utf8");
     setPrincipal({ userId: "other_user", source: "jwt" });
-    for (const route of [path, "/api/coding-agents/notification-preferences"]) {
-      expect((await app.request(route)).status).toBe(403);
-      expect((await put(app, defaults(), route)).status).toBe(403);
-    }
+    expect((await app.request(path)).status).toBe(403);
+    expect((await put(app, defaults())).status).toBe(403);
     expect(await readFile(join(homePath, "system/notifications.json"), "utf8")).toBe(before);
   });
   it("uses the authenticated principal and rejects missing identity", async () => {
@@ -212,7 +159,7 @@ describe("owner notification preferences API", () => {
     await mkdir(join(file, ".."), { recursive: true });
     const corrupt = source === "invalid-schema" ? JSON.stringify({ ...defaults(), content: { showPreview: "yes" } }) : "not JSON /home/matrix/private Bearer secret";
     await writeFile(file, corrupt);
-    for (const response of [await app.request(path), await put(app, defaults()), await put(app, { attentionPush: { approval: true, input: true, failed: true } }, "/api/coding-agents/notification-preferences")]) {
+    for (const response of [await app.request(path), await put(app, defaults())]) {
       expect(response.status).toBe(503);
       expect(await response.text()).not.toMatch(/private|Bearer|secret/);
     }

@@ -18,6 +18,8 @@ export type { DialogProps } from "./Dialog.js";
 export { DialogTitle } from "./DialogTitle.js";
 export type { DialogTitleProps } from "./DialogTitle.js";
 export { DialogFooter } from "./DialogFooter.js";
+export { DestructiveConfirmDialog } from "./DestructiveConfirmDialog.js";
+export type { DestructiveConfirmDialogProps } from "./DestructiveConfirmDialog.js";
 export type { DialogFooterProps } from "./DialogFooter.js";
 
 export { Badge } from "./Badge.js";
@@ -85,6 +87,7 @@ export {
 
 export {
   canonicalChatSubscriptionSelectionMatches,
+  canonicalChatRunHarnessLabel,
   canonicalProviderChoiceCanBeDefault,
   canonicalProviderAvailabilityLabel,
   canonicalProviderUnavailableSelectionLabel,
@@ -253,6 +256,7 @@ export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationC
 export { ChatAgentsEntry, ChatAgentsRailSection } from "./chat-agents/ChatAgentsEntry.js";
 export { ChatSidebarAddAction } from "./chat-agents/ChatSidebarAddAction.js";
 export { ChatAgentsContent } from "./chat-agents/ChatAgentsContent.js";
+export type { AgentSetupResource } from "./chat-agents/AgentSetupResources.js";
 export { BotRunMessageBody, BotUnassignedMessageBody } from "./chat-agents/bots/BotMessageBody.js";
 export {RoutineMessageMeta, RoutineOccurrenceMessage, RoutineMessageReadNotice, useRoutineMessageState} from "./chat-agents/bots/RoutineMessage.js";
 export {routineMessageTimeline, routineRequestFireId, routineOccurrenceTime, routineOccurrenceOutcome} from "./chat-agents/bots/routine-transcript.js";
@@ -273,10 +277,12 @@ export { compactChatTitle } from "./chat-title.js";
 export { WindowResizeControls, resizeWindowBounds, type WindowBounds, type ResizeDirection } from "./window/WindowResizeControls.js";
 export { constrainFloatingWindow, isPointNearWindow, WINDOW_BACKGROUND_CLICK_BUFFER } from "./window/window-placement.js";
 export { CanonicalChatInputForm, type CanonicalChatInputFormProps } from "./chat/CanonicalChatInputForm.js";
+export { ChatNoticeCard, type ChatNoticeCardAction } from "./chat/ChatNoticeCard.js";
 
 export { useFileDownload, type FileDownloadTransport, type FileDownloadController } from "./files/use-file-download.js";
 export { filePreviewContentUrl, filePreviewMetadataUrl } from "./files/file-preview-policy.js";
 export { FilePreviewContent, type FilePreviewContentProps } from "./files/FilePreviewContent.js";
+export { EditorFileTabs } from "./files/EditorFileTabs.js";
 export { FilePreviewActions } from "./files/FilePreviewActions.js";
 export { copyFileImage, savePreviewBlob } from "./files/file-image-actions.js";
 
@@ -294,7 +300,7 @@ export { McpServerDiagnostics } from "./McpServerDiagnostics.js";
 
 export { createTerminalNativeHistory } from "./terminal/terminal-native-history.js";
 export { captureTerminalFileDrag, terminalDropFiles, terminalDropMimeType, MAX_TERMINAL_DROP_FILES, MAX_TERMINAL_DROP_FILE_BYTES } from "./terminal/terminal-file-drag.js";
-export { canonicalChatSafeFailureReason } from "./canonical-chat-error-copy.js";
+export { canonicalChatSafeFailureReason, canonicalChatFailurePresentation, type CanonicalChatFailureAction, type CanonicalChatFailureActionKind, type CanonicalChatFailurePresentation } from "./canonical-chat-error-copy.js";
 
 export { ConversationSubagentActivity } from "./chat/subagent-activity";
 export { ChatProviderConnections, ChatProviderOnboarding, deriveChatProviderConnectionState } from "./agents-providers/ChatProviderConnections.js";
@@ -380,6 +386,7 @@ export * from "./get-started/index.js";
 export { FEATURE_FLAG_TIMEOUT_MS, subscribePostHogFlag, useFeatureFlag, type FeatureFlagListener, type FeatureFlagSource, type PostHogFlagClient } from "./feature-flags.js";
 
 export { DesktopTopBarActions, DesktopViewMenu } from "./desktop-top-bar.js";
+export { DesktopTab, type DesktopTabProps } from "./desktop-tab.js";
 export { DesktopInboxMenu, DesktopActivityInbox } from "./desktop-agent-inbox.js";
 export { AGENT_INBOX_PILL_STYLE } from "./agent-inbox-pill-style.js";
 export { deriveAgentInbox, formatInboxTime, threadPlacement, type AgentInboxPill, type AgentInboxGroup, type ThreadPlacement, type AgentInboxItem, type AgentInboxModel, type AgentInboxTarget } from "./agent-inbox-model.js";
@@ -397,6 +404,7 @@ export { OwnerManagedUpdateNotice } from "./owner-managed-update-notice.js";
 export { SubmittedBotAnswers, isBotAnswerContinuation } from "./chat-agents/bots/SubmittedBotAnswers.js";
 export { botCreationFailureReason, type BotCreationFailureReason } from "./chat-agents/creation-error.js";
 export { ChatPromptInput, ChatPromptStopButton } from "./chat/composer/ChatPromptInput.js";
+export { ChatFollowUpEditor, useChatFollowUpDraft } from "./chat/composer/ChatFollowUpEditor.js";
 export { ChatHumanMessageBubble } from "./chat/ChatHumanMessageBubble.js";
 export { ChatComposerSelect, type ChatComposerSelectOption } from "./chat/composer/ChatComposerSelect.js";
 export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposerOptionControl } from "./chat/composer/ChatComposerOptionControls.js";
@@ -421,6 +429,7 @@ export { RoutineOriginApprovals } from "./chat/RoutineOriginApprovals.js";
 export { routineApprovalPlacement, routineOriginHistoryStatus } from "./chat/routine-approval-placement.js";
 export { RoutineReceipt } from "./chat/RoutineReceipt.js";
 export { routineReceiptMessage, routineReceiptOutcome } from "./chat/routine-receipt.js";
+export { slackReviewFailureNotice, slackRuleReceiptMessage, type SlackRuleNotice } from "./chat/slack-rule-notice.js";
 
 export { ScheduledInputText } from "./chat/ScheduledInputText.js";
 
@@ -441,3 +450,5 @@ export { useProjectSetupMarkdownEdits, type ProjectSetupMarkdownState } from "./
 
 export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
+
+export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";

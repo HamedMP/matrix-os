@@ -1372,7 +1372,7 @@ describe('golden snapshot provisioning activation', () => {
 
     await service.provision({ clerkUserId: 'user_3', handle: 'carol', runtimeSlot: 'primary' });
     expect(createServer).toHaveBeenNthCalledWith(1, expect.objectContaining({ image: 302 }));
-    expect(createServer).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ image: expect.anything() }));
+    expect(createServer).toHaveBeenNthCalledWith(2, expect.objectContaining({ image: 'ubuntu-24.04' }));
     const snapshotUserData = createServer.mock.calls[0]![0].userData;
     const fallbackUserData = createServer.mock.calls[1]![0].userData;
     expect(snapshotUserData).toContain('MATRIX_IMAGE_SOURCE=snapshot');

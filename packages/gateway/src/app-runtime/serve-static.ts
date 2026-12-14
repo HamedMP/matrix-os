@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { join, sep } from "node:path";
 import { Readable } from "node:stream";
 import { resolveWithinHome } from "../path-security.js";
+import { isNotModified } from "../security/document-isolation.js";
 
 const MAX_STATIC_ASSET_BYTES = 25 * 1024 * 1024;
 const APP_STATIC_CSP = [
@@ -104,7 +105,7 @@ function serveFile(
   const contentType = BINARY_MIME_TYPES[ext] ?? TEXT_MIME_TYPES[ext] ?? "application/octet-stream";
   const etag = `"${fileStat.mtimeMs.toString(36)}-${fileStat.size.toString(36)}"`;
 
-  if (c.req.header("if-none-match") === etag) {
+  if (isNotModified(c, contentType, etag)) {
     return new Response(null, {
       status: 304,
       headers: {

@@ -180,7 +180,7 @@ async function setupProjectDraft(permissionMode = "full_access") {
   const { projectSetupWorkspaceFingerprint } = await import("../../../packages/gateway/src/chat/project-setup-workspace.js");
   const { lstat } = await import("node:fs/promises");
   const rootPath = join(fixture.home, "setup-project"); await mkdir(rootPath);
-  const ref = { kind: "project" as const, projectId: "project_setup" };
+  const ref = { kind: "project" as const, projectId: "proj_setup" };
   const resolved: ResolvedChatExecutionRoot = { ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: rootPath, projectSlug: "setup-project" };
   const fingerprint = projectSetupWorkspaceFingerprint(resolved.fingerprint, await lstat(rootPath));
   const draft = { ...initialProjectSetup(fixture.input.chatId, ref.projectId, "Portfolio", "msg_setup"), revision: 3, step: "review" as const, generation: { status: "pending" as const } };
@@ -198,7 +198,12 @@ it("admits validated setup with zero tools and a read-only mount even when full 
   const binding = await admission.admit(input);
   expect(binding.capabilities).toEqual([]);
   expect(binding.projectSetupDraft).toEqual({ revision: 3, fingerprint });
-  expect(createRuntime).toHaveBeenCalledWith(expect.objectContaining({ sandbox: expect.objectContaining({ worktree: expect.objectContaining({ mode: "ro" }) }) }));
+  expect(createRuntime).toHaveBeenCalledWith(expect.objectContaining({
+    sandbox: expect.objectContaining({
+      registeredProject: { id: "proj_setup", slug: "setup-project" },
+      worktree: expect.objectContaining({ mode: "ro" }),
+    }),
+  }));
   expect(() => registry.bind({ ...binding, capabilities: ["artifact.write"] })).toThrow(new BotRuntimeRegistryError("invalid_binding"));
   await admission.release(binding.runtimeHandle);
 });

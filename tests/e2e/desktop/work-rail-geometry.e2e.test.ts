@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Browser } from "playwright";
 import { WorkRailProjectGroup } from "../../../desktop/src/renderer/src/features/work/work-rail/WorkRailProjectGroup";
+import { WorkRailSearchControls } from "../../../desktop/src/renderer/src/features/work/work-rail/WorkRailHeader";
 import { WorkRailSection } from "../../../desktop/src/renderer/src/features/work/work-rail/WorkRailSection";
 import { WorkRailChatRow } from "../../../desktop/src/renderer/src/features/work/work-rail/WorkRailChatRow";
 import { ChatRailSection } from "@matrix-os/ui";
@@ -449,3 +450,28 @@ it("keeps actual Agent disclosure beside its label and actions contained on hove
     }
   } finally {await page.close();}
 });
+
+it("lines up Schedules and Agents with the rail's other top rows", async () => {
+  const page = await browser.newPage();
+  try {
+    const client = { ...clientFixture(), bots: { ...clientFixture().bots, routines: {} } } as never;
+    const markup = renderToStaticMarkup(React.createElement("nav", { className: "matrix-chat-work-rail" },
+      React.createElement(WorkRailSearchControls, { onSearch: () => {} }),
+      React.createElement(ChatAgentsWorkspace, { children: React.createElement(ChatAgentsRailSection, { client, expanded: false, onExpandedChange: () => {} } as never) } as never)));
+    // The rows' Tailwind layout utilities; their product CSS is loaded above.
+    const utilities = `*{box-sizing:border-box}body{margin:0;font-family:Arial}nav{width:240px;padding:0 10px;display:flex;flex-direction:column}
+      .flex{display:flex}.flex-col{flex-direction:column}.h-8{height:32px}.items-center{align-items:center}.gap-2\\.5{gap:10px}.px-2\\.5{padding-inline:10px}.shrink-0{flex-shrink:0}.flex-1{flex:1}.text-left{text-align:left}
+      button{background:none;font-family:Arial;border-width:0}`;
+    await page.setContent(`<style>${utilities}${css}</style>${markup}`);
+    const edges = async (name: string) => page.getByRole("button", { name, exact: true }).evaluate((button) => ({
+      icon: button.querySelector("svg")!.getBoundingClientRect().left, label: button.querySelector("span")!.getBoundingClientRect().left,
+    }));
+    const search = await edges("Search chats");
+    for (const name of ["Schedules", "Agents"]) {
+      const row = await edges(name);
+      expect(Math.abs(row.icon - search.icon), `${name} icon`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(row.label - search.label), `${name} label`).toBeLessThanOrEqual(0.5);
+    }
+  } finally { await page.close(); }
+});
+

@@ -59,6 +59,16 @@ describe('metal substrate config', () => {
     expect(loadMetalSubstrateConfig({ ...COMPLETE, METAL_POOL_MAX_METADATA_PERCENT: 'x' })).toEqual({ enabled: false, reason: 'incomplete' });
   });
 
+  it('carries optional metal preview capacity limits (spec 2712), and refuses out-of-range ones', () => {
+    expect(loadMetalSubstrateConfig({ ...COMPLETE, METAL_PREVIEW_MAX_ACTIVE: '4', METAL_PREVIEW_HEADROOM_RESERVE_MIB: '65536' }))
+      .toMatchObject({ enabled: true, previewMaxActive: 4, previewHeadroomReserveMiB: 65536 });
+    expect(loadMetalSubstrateConfig(COMPLETE)).not.toHaveProperty('previewMaxActive');
+    expect(loadMetalSubstrateConfig({ ...COMPLETE, METAL_PREVIEW_MAX_ACTIVE: '33' })).toEqual({ enabled: false, reason: 'incomplete' });
+    expect(loadMetalSubstrateConfig({ ...COMPLETE, METAL_PREVIEW_MAX_ACTIVE: '-1' })).toEqual({ enabled: false, reason: 'incomplete' });
+    expect(loadMetalSubstrateConfig({ ...COMPLETE, METAL_PREVIEW_HEADROOM_RESERVE_MIB: '9999999' }))
+      .toEqual({ enabled: false, reason: 'incomplete' });
+  });
+
   it('accepts a CA PEM, including one with escaped newlines', () => {
     const { cert } = generateSelfSignedCert();
     const escaped = cert.trim().replace(/\n/g, '\\n');

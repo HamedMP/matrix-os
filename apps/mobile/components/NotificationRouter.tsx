@@ -3,8 +3,10 @@ import * as Notifications from "expo-notifications";
 import { useGlobalSearchParams, useNavigationContainerRef, useRouter, useSegments } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MatrixComputer } from "@matrix-os/contracts";
-import { RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS } from "@matrix-os/contracts/runtime-lifecycle";
 
+import { NativeNotificationPresence } from "@/components/NativeNotificationPresence";
+import type { NativeNotificationDestination } from "@/lib/notifications/presence-socket";
+import { findNotificationTerminal } from "@/lib/notifications/thread-terminal";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import {
   openTerminalFromRoot,
@@ -20,6 +22,7 @@ import {
   type NotificationDestination,
   type NotificationScreen,
 } from "@/lib/push";
+import { SELF_HOSTED_NOTIFICATION_OWNER } from "@/lib/notifications/native-state";
 import { recordNotificationOpened } from "@/lib/notifications/requests";
 import { isNotificationSignOutInProgress } from "@/lib/notifications/sign-out";
 import { parseNotificationAlert } from "@/lib/notifications/wire";
@@ -27,7 +30,6 @@ import { useActiveGateway, type GatewaySession } from "@/lib/queries/use-active-
 import {
   chatExists,
   fetchComputers,
-  fetchTerminalSessions,
   fetchThreadTerminalSession,
   mobileQueryKeys,
 } from "@/lib/requests";
@@ -72,6 +74,7 @@ async function isChatOnComputer(session: GatewaySession, chatId: string): Promis
 interface NotificationRouterProps {
   /** Whether the app can reach a computer: not while signed out of a hosted one. */
   connected: boolean;
+  selectedGatewayUrl?: string;
   setGateway: (gateway: GatewayConnection) => void;
 }
 
@@ -80,14 +83,14 @@ interface NotificationRouterProps {
  * or reached it while running, and keeps notifications about the chat or
  * thread on screen from showing while the app is open.
  */
-export function NotificationRouter({ connected, setGateway }: NotificationRouterProps) {
+export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }: NotificationRouterProps) {
   const navigation = useNavigationContainerRef();
   const router = useRouter();
   const segments = useSegments();
   const { session: sessionParam } = useGlobalSearchParams<{ session?: string | string[] }>();
   const queryClient = useQueryClient();
   const { activeChatId, selectChat } = useCanonicalChatSession();
-  const { computer, session: gatewaySession, userId, isComputerPending } = useActiveGateway();
+  const { computer, gatewayUrl: activeGatewayUrl, session: gatewaySession, userId, isComputerPending } = useActiveGateway();
   const handle = computer?.handle ?? null;
   const runtimeSlot = computer?.runtimeSlot;
 
@@ -191,16 +194,9 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
         if (onComputer) acknowledge();
         return;
       }
-      const requestToken = session.getToken ?? session.token;
-      const terminal = await fetchThreadTerminalSession(
-        requestToken, session.gatewayUrl, target.threadId, RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS,
-      );
+      const terminal = await findNotificationTerminal(session.getToken ?? session.token, session.gatewayUrl, target.threadId, isLatest);
       if (!isLatest()) return;
-      // A chat's own terminal is not listed: it attaches only with that chat's context.
-      const listed = terminal !== null
-        && (await fetchTerminalSessions(requestToken, session.gatewayUrl)).some((tab) => tab.id === terminal);
-      if (!isLatest()) return;
-      if (terminal !== null && listed) {
+      if (terminal !== null) {
         openTerminalFromRoot(navigation, router, terminal);
         acknowledge();
       } else {
@@ -219,6 +215,22 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
   // Counts the taps being opened; only the latest may still change the screen.
   const openingRef = useRef(0);
   const [taps, countTap] = useReducer((count: number) => count + 1, 0);
+  const openBanner = useCallback((
+    destination: NativeNotificationDestination, url: string, isCurrent: () => boolean,
+  ): boolean => {
+    openingRef.current += 1;
+    if (!isCurrent()) return false;
+    if (destination.type === "chat") {
+      // The chat screen loads data from the active computer query.
+      if (activeGatewayUrl !== url) return false;
+      if (destination.chatId !== activeChatIdRef.current) selectChat(destination.chatId);
+      showChatScreenFromRoot(navigation, router);
+    } else {
+      openTerminalFromRoot(navigation, router, destination.session);
+    }
+    return true;
+  }, [activeGatewayUrl, navigation, router, selectChat]);
+
   const tapOwnerRef = useRef(userId);
   useLayoutEffect(() => {
     if (tapOwnerRef.current === userId) return;
@@ -273,5 +285,13 @@ export function NotificationRouter({ connected, setGateway }: NotificationRouter
     );
   }, [ready, taps, open]);
 
-  return null;
+  const terminalGatewayUrl = selectedGatewayUrl === HOSTED_GATEWAY_URL ? activeGatewayUrl : selectedGatewayUrl;
+  const visibleTerminal = screen?.kind === "terminal" && terminalGatewayUrl ? {
+    ownerId: userId === "signed-out" ? SELF_HOSTED_NOTIFICATION_OWNER : userId,
+    gatewayUrl: terminalGatewayUrl,
+    session: screen.session,
+  } : null;
+  return ready ? <NativeNotificationPresence
+    open={openBanner} chatGatewayUrl={activeGatewayUrl} visibleTerminal={visibleTerminal}
+  /> : null;
 }

@@ -43,6 +43,11 @@ describe('authenticated Slack installation entry', () => {
       const url=new URL(consent()); mutation(url);expect(validateSlackInstallUrl(url.toString(),origin)).toBeNull();
     }
   });
+  it.each([[['T123', 'T456']], [['invalid']], [['']]])('rejects malformed or ambiguous workspace pins %s', (teams) => {
+    const url = new URL(consent());
+    for (const team of teams) url.searchParams.append('team', team);
+    expect(validateSlackInstallUrl(url.href, origin)).toBeNull();
+  });
   it('contains network, malformed responses and refresh failure', async()=>{
     for(const request of [vi.fn().mockRejectedValue(new Error('private error')),vi.fn().mockResolvedValue(Response.json({url:'https://evil.test'})),vi.fn().mockResolvedValue(new Response('invalid'))]) {
       expect(await startSlackInstallation('org_team',origin,async()=> 'own',request)).toEqual({status:'unavailable'});

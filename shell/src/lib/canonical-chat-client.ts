@@ -6,12 +6,14 @@ import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
-import { botRoutineOriginReadAccept, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { BOT_SLACK_REVIEW_POLICY_ACCEPT, botRoutineOriginReadAccept, botSlackReviewPolicyAgentAccept, chatBotCreationVersionUrl, chatFollowUpSuggestionsUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalChatQueueAdmissionResponseSchema, CanonicalChatQueueCancellationResponseSchema,
   CanonicalQueueChatTurnRequestSchema, CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatQueuedTurnIdSchema,
   type CanonicalChatQueueAdmissionResponse, type CanonicalChatQueueCancellationResponse, type CanonicalCancelQueuedChatTurnRequest,
   CanonicalSteerQueuedChatTurnRequestSchema, CanonicalChatRunSteeringResponseSchema,
+  CanonicalRetryChatTurnRequestSchema, CanonicalChatRunAdmissionResponseSchema, CanonicalChatTurnIdSchema,
+  type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse,
   type CanonicalSteerQueuedChatTurnRequest, type CanonicalChatRunSteeringResponse,
   CanonicalChatApiCursorSchema,
   CanonicalChatDetailResponseSchema,
@@ -72,7 +74,7 @@ export interface CanonicalShellChatClient {
   openEventStream(input: { cursor?: number; signal: AbortSignal }): Promise<Response>;
   create(input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   /** The newest page, or the older page `cursor` names. */
-  detail(chatId: string, cursor?: string): Promise<CanonicalChatDetailResponse>;
+  detail(chatId: string, cursor?: string, includeSetupProposals?: boolean): Promise<CanonicalChatDetailResponse>;
   updateReadState(chatId: string, input: CanonicalUpdateChatReadStateRequest): Promise<CanonicalChatRecord>;
   updateTitle(chatId: string, input: CanonicalUpdateChatTitleRequest): Promise<CanonicalChatRecord>;
   updateUserState(chatId: string, input: CanonicalUpdateChatUserStateRequest): Promise<CanonicalChatRecord>;
@@ -90,6 +92,8 @@ export interface CanonicalShellChatClient {
   /** Moves a queued turn into the active run when it reports same-run steering. */
   steerQueuedTurn(chatId: string, runId: string, queuedTurnId: string, input: CanonicalSteerQueuedChatTurnRequest): Promise<CanonicalChatRunSteeringResponse>;
   cancelRun(chatId: string, runId: string, clientRequestId: string): Promise<CanonicalChatRunCancellationResponse>;
+  /** Starts a new Run for a failed turn; the same request id is idempotent. */
+  retryTurn(chatId: string, turnId: string, input: CanonicalRetryChatTurnRequest): Promise<CanonicalChatRunAdmissionResponse>;
   uploadAttachment(file: ShellAttachmentInput, retryKey?: string): Promise<CanonicalAttachmentReference>;
   deleteAttachment(ownerReference: string): Promise<void>;
   submitInput(chatId: string, runId: string, requestId: string, input: CanonicalSubmitChatInputRequest): Promise<CanonicalChatInputSubmissionResponse>;
@@ -209,6 +213,7 @@ export function createCanonicalShellChatClient(options: {
   gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
+  followUpSuggestions?: boolean;
 }): CanonicalShellChatClient {
   const fetchFn = options.fetchFn ?? fetch;
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
@@ -223,17 +228,23 @@ export function createCanonicalShellChatClient(options: {
     }).then(response => jsonResponse(response, path));
   };
   const createId = options.createId ?? (() => randomUUID().replaceAll("-", ""));
-  return {
+  const client: CanonicalShellChatClient = {
     browserPermissions: createBrowserPermissionClient((path, method, body) => request(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
-      const accept = botRoutineOriginReadAccept(path, method);
+      const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);
       return request(path, { method,
-        ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-        ...(accept ? { headers: { Accept: accept } } : {}),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(accept ? { Accept: accept } : {}) },
       }, requestOptions);
+    }, {
+      create: input => client.create(input),
+      detail: id => client.detail(id, undefined, true),
+      admitTurn: (id, input) => client.admitTurn(id, input),
+      cancelRun: (id, runId, requestId) => client.cancelRun(id, runId, requestId),
     }),
     async openEventStream({ cursor, signal }) {
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(`${options.gatewayUrl}/api/chats/events`, true))))), {
+      const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
+      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true))))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",
@@ -284,11 +295,13 @@ export function createCanonicalShellChatClient(options: {
         body: JSON.stringify(body),
       }));
     },
-    async detail(chatId, cursor) {
+    async detail(chatId, cursor, includeSetupProposals) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const query = new URLSearchParams({ limit: "200" });
       if (cursor !== undefined) query.set("cursor", CanonicalChatApiCursorSchema.parse(cursor));
-      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, true)));
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, options.followUpSuggestions === true);
+      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(includeSetupProposals ? chatBotCreationVersionUrl(path) : path, true),
+        includeSetupProposals ? { headers: { Accept: BOT_SLACK_REVIEW_POLICY_ACCEPT } } : undefined));
     },
     async updateReadState(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
@@ -373,8 +386,10 @@ export function createCanonicalShellChatClient(options: {
     async admitTurn(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const body = CanonicalCreateChatTurnRequestSchema.parse(input);
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}/turns`, options.followUpSuggestions === true);
+      const responsePath = (path: string) => chatMessageVersionUrl(body.botCreation ? chatBotCreationVersionUrl(path) : path, true);
       try {
-        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}/turns`, true), {
+        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(responsePath(path), {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         }));
       } catch (error: unknown) {
@@ -383,8 +398,8 @@ export function createCanonicalShellChatClient(options: {
           || error instanceof CanonicalShellChatRequestError && error.status >= 500;
         if (ambiguous) {
           const recovered = await recoverCanonicalChatAdmission(id, body,
-            requestHash => request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}/turn-admissions/${encodeURIComponent(body.clientRequestId)}?requestHash=${requestHash}`, true)),
-            () => request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}?limit=200`, true)));
+            requestHash => request(responsePath(`/api/chats/${encodeURIComponent(id)}/turn-admissions/${encodeURIComponent(body.clientRequestId)}?requestHash=${requestHash}`)),
+            () => request(responsePath(`/api/chats/${encodeURIComponent(id)}?limit=200`)));
           if (recovered) return recovered;
         }
         throw error;
@@ -485,6 +500,15 @@ export function createCanonicalShellChatClient(options: {
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
       ));
     },
+    async retryTurn(chatId, turnId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const parsedTurnId = CanonicalChatTurnIdSchema.parse(turnId);
+      const body = CanonicalRetryChatTurnRequestSchema.parse(input);
+      return CanonicalChatRunAdmissionResponseSchema.parse(await request(
+        `/api/chats/${encodeURIComponent(id)}/turns/${encodeURIComponent(parsedTurnId)}/runs`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      ));
+    },
     async submitApproval(chatId, runId, approvalId, decision, clientRequestId, actionDigest, browserApproval) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const parsedRunId = CanonicalChatRunIdSchema.parse(runId);
@@ -505,6 +529,7 @@ export function createCanonicalShellChatClient(options: {
       ));
     },
   };
+  return client;
 }
 
 function partText(part: CanonicalChatMessage["parts"][number]): string | null {

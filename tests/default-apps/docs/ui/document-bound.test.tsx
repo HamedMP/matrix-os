@@ -7,7 +7,7 @@
  */
 
 import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDocx } from "../../../../home/apps/_shared/office-engine/index";
 import { DocumentSession } from "../../../../home/apps/docs/src/session/index";
 import { useDocumentBound } from "../../../../home/apps/docs/src/ui/document-bound";
@@ -16,6 +16,7 @@ import { docxFromParagraphs, fileMenu, findSurface, installBridge, renderApp, ti
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   delete (window as { MatrixOS?: unknown }).MatrixOS;
 });
 
@@ -65,6 +66,9 @@ describe("Docs dialogs bound to their document", () => {
     const bridge = installBridge({ "Documents/other.docx": await docxFromParagraphs(["Other"]) });
     renderApp();
     const target = await screen.findByRole("heading", { name: "Recent documents" });
+    // The copy to Documents fails, so the document stays one from this computer.
+    bridge.files.failNext("write", "forbidden");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fireEvent.drop(target, { dataTransfer: { types: ["Files"], files: [await localFile("Budget notes.docx", ["Numbers"])] } });
     await findSurface();
     fileMenu("Save a copy to Matrix…");
@@ -75,7 +79,7 @@ describe("Docs dialogs bound to their document", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save a copy to Matrix" })).toBeNull());
     expect(screen.queryByRole("dialog", { name: "Save document" })).toBeNull();
     expect(bridge.files.has("Documents/Budget notes.docx")).toBe(false);
-    expect(bridge.files.writes).toEqual([]);
+    expect(bridge.files.writes.map((write) => write.path)).toEqual(["Documents/Budget notes.docx"]);
   });
 
   it("drops the unsaved-changes question when another document opens, so Discard never closes that one", async () => {

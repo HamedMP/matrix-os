@@ -4,6 +4,7 @@ import { CanonicalChatIdSchema, CanonicalChatMessageSchema, type CanonicalChatMe
 import cron from "node-cron";
 import { z } from "zod/v4";
 import { ClaudeNativeReplayInstant, ClaudeNativeScheduleReplaySchema } from "./claude-native-replay-receipt.js";
+import { CLAUDE_CODE_TRANSCRIPT_VERSION } from "./claude-code-version.js";
 import type { ClaudeNativeScheduleEvidence } from "./claude-native-session-jobs.js";
 import { redactAssistantCredentialParts, redactAssistantCredentials } from "./safe-activity-projection.js";
 import { SESSION_HISTORY_BYTE_LIMIT, SESSION_HISTORY_MESSAGE_LIMIT } from "./session-history-limits.js";
@@ -93,7 +94,7 @@ export function buildClaudeNativeReplayJsonl(input: {
   let previous: string | null = null;
   let latestTimestamp = 0;
   let bytes = 0;
-  const scope = (timestamp: number) => ({ sessionId, cwd: root, isSidechain: false, version: "2.1.317", userType: "external",
+  const scope = (timestamp: number) => ({ sessionId, cwd: root, isSidechain: false, version: CLAUDE_CODE_TRANSCRIPT_VERSION, userType: "external",
     timestamp: new Date(timestamp).toISOString() });
   const append = (record: { uuid: string; [key: string]: unknown }) => {
     const row = JSON.stringify({ ...record, parentUuid: previous }) + "\n";

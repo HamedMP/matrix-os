@@ -1,5 +1,5 @@
 // Routes application-menu actions to the right window. The menu is global,
-// but the Terminal window must close, minimize, zoom and reload itself; main-window
+// but the Terminal window and installed-app windows must close, minimize, zoom and reload themselves; main-window
 // actions chosen while it has focus bring the main window forward first.
 import { nextZoomFactor, type ZoomAction } from "./zoom";
 
@@ -16,9 +16,15 @@ interface MenuWindow {
   };
 }
 
+export interface FocusedAppWindow extends Pick<MenuWindow, "close" | "minimize"> {
+  webContents: Omit<MenuWindow["webContents"], "send">;
+}
+
 export interface MenuRouterOptions {
   mainWindow(): MenuWindow | null;
   terminalWindow(): MenuWindow | null;
+  /** The installed-app window that has focus, if any. */
+  appWindow?(): FocusedAppWindow | null;
   focusMain(): void;
   /** Reopens the main window when it was closed while the Terminal window stayed open. */
   restoreMain(): void;
@@ -37,17 +43,19 @@ export function createMenuRouter(options: MenuRouterOptions) {
     const win = live(options.terminalWindow());
     return win?.isFocused() ? win : null;
   };
+  const focusedOther = () => focusedTerminal() ?? options.appWindow?.() ?? null;
   const main = (): MenuWindow | null => live(options.mainWindow());
 
   return {
     send(channel: string, payload: unknown): void {
-      const terminal = focusedTerminal();
-      if (terminal && isShortcut(channel, payload, "tabs.close")) {
-        terminal.close();
+      const other = focusedOther();
+      const closesApp = isShortcut(channel, payload, "app.close") && !focusedTerminal();
+      if (other && (closesApp || isShortcut(channel, payload, "tabs.close"))) {
+        other.close();
         return;
       }
-      if (terminal && isShortcut(channel, payload, "app.minimize")) {
-        terminal.minimize();
+      if (other && isShortcut(channel, payload, "app.minimize")) {
+        other.minimize();
         return;
       }
       const target = main();
@@ -58,22 +66,27 @@ export function createMenuRouter(options: MenuRouterOptions) {
         options.restoreMain();
         return;
       }
-      if (terminal) options.focusMain();
+      if (other) options.focusMain();
       target.webContents.send(channel, payload);
+    },
+
+    /** For a held key's release: only the main window hears it, and it is never brought forward or reopened for it. */
+    sendToMain(channel: string, payload: unknown): void {
+      main()?.webContents.send(channel, payload);
     },
 
     // Menu zoom steps apply immediately; only the main renderer persists them.
     adjustZoom(action: ZoomAction): void {
-      const terminal = focusedTerminal();
-      const target = terminal ?? main();
+      const other = focusedOther();
+      const target = other ?? main();
       if (!target) return;
       const factor = nextZoomFactor(target.webContents.getZoomFactor(), action);
       target.webContents.setZoomFactor(factor);
-      if (!terminal) target.webContents.send("app:zoom-changed", { factor });
+      if (!other) main()?.webContents.send("app:zoom-changed", { factor });
     },
 
     reload(): void {
-      (focusedTerminal() ?? main())?.webContents.reload();
+      (focusedOther() ?? main())?.webContents.reload();
     },
   };
 }

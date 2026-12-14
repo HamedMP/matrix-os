@@ -36,6 +36,7 @@ import {
   listUserMachines,
   listAllUserMachines,
   updateLastActive,
+  ensureGuardianState,
   type UserMachineRecord,
 } from './db.js';
 import type { Orchestrator } from './orchestrator.js';
@@ -71,6 +72,8 @@ import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
+import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
+import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
   sanitizeProxyResponseHeaders,
@@ -119,13 +122,16 @@ import {
 import {
   probeCustomerVpsRelease,
   probeCustomerVpsRuntime,
+  createFleetRuntimeProbe,
   releaseVersionFromProbe,
 } from './runtime-probes.js';
 import { createPlatformMetricsRoutes } from './platform-metrics-routes.js';
+import { createPreviewTerminalRunRelay } from './customer-vps-preview-relay.js';
 import { createAtsRoutes } from './ats-routes.js';
 import { ATS_OPEN_ROLE_SLUGS } from './ats-roles.js';
 import type { AtsDB } from './ats-db.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsTlsPolicy, resolveCustomerVpsTlsMode } from './customer-vps-tls.js';
+import { createCustomerVpsTlsRoutes } from './customer-vps-tls-routes.js';
 import {
   APP_SESSION_COOKIE,
   readCookie,
@@ -197,7 +203,8 @@ const containerProxyDispatcher = new Agent({
 
 // Customer VPS origins are stable per machine, so this pool keeps warm TLS
 // connections; see customer-vps-dispatcher.ts for the stale-socket policy.
-const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ verifyTls: shouldVerifyCustomerVpsTls() });
+const customerVpsTls = createCustomerVpsTlsPolicy(resolveCustomerVpsTlsMode());
+const customerVpsProxyDispatcher = createCustomerVpsProxyDispatcher({ tls: customerVpsTls });
 const WS_TOKEN_EXPIRES_IN_SEC = 5 * 60;
 
 const SocialSendBodySchema = z.object({
@@ -253,13 +260,14 @@ function jsonCustomerVpsError(c: import('hono').Context, err: unknown, context: 
   return c.json({ error: 'Provisioning failed', code: 'provisioning_failed' }, 503);
 }
 
-function getGatewayUrlForHandle(handle: string): string {
+/** The gateway CLI logins and `/api/me` hand out: this platform's own app origin (a preview stays on the preview). */
+export function getGatewayUrlForHandle(handle: string): string {
   const safeHandle = requireValidHandle(handle);
   const tmpl = process.env.GATEWAY_URL_TEMPLATE;
   if (tmpl) {
     return tmpl.replace('{handle}', safeHandle);
   }
-  return 'https://app.matrix-os.com';
+  return appOrigin();
 }
 
 export function createApp(deps: {
@@ -312,6 +320,8 @@ export function createApp(deps: {
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -439,6 +449,7 @@ export function createApp(deps: {
     recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
       ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,
         appEnv.ACCOUNT_DELETION_SECRET!) : undefined,
+    onUserCreated:(id,now)=>ensureGuardianState(db,{clerkUserId:id,now}),
     newRequestsEnabled:appEnv.ACCOUNT_DELETION_ENABLED==='true'}));
 
   // Health check (unauthenticated)
@@ -534,6 +545,7 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
@@ -632,11 +644,18 @@ export function createApp(deps: {
     clerkAuth: clerkAuth ?? undefined,
     syncJwtSecret: platformJwtSecret ?? undefined,
   });
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
+  const journeyLoaderConfig = {
+    db, appOrigin: journeyAppOrigin, env: appEnv,
+    maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
+    settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
+    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+  };
   app.route('/', createJourneyRoutes({
-    db,
+    ...journeyLoaderConfig,
     resolveUserId: resolveJourneyUser,
     provisionRuntime: provisionRuntimeForJourney,
-    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
     reconcileStaleRuntime: deps.freeTier?.provisioner?.reconcileStaleRuntime,
     resumePrebillingPreparation: prebilling
       ? (input) => prebilling.resumePreparation(input)
@@ -648,10 +667,15 @@ export function createApp(deps: {
       const machine = await getActiveUserMachineByHandle(db, handle);
       return machine?.clerkUserId ?? null;
     },
-    appOrigin: journeyAppOrigin,
-    env: appEnv,
-    maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
-    settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
+  }));
+  // Central routes answer 503 until GUARDIAN_SERVICE_TOKEN is set; VPS routes use per-handle auth.
+  app.route('/', createGuardianInternalRoutes({
+    db, serviceToken: appEnv.GUARDIAN_SERVICE_TOKEN, platformSecret, vpsDispatcher: customerVpsProxyDispatcher, substrates,
+    loadJourneyState: createJourneyLoader(journeyLoaderConfig),
+    verifyInternalToken: platformSecret
+      ? (handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, platformSecret))
+      : undefined,
+    resolveHandleOwner: async (handle) => (await getActiveUserMachineByHandle(db, handle))?.clerkUserId ?? null,
   }));
 
   if (deps.atsDb) {
@@ -710,7 +734,8 @@ export function createApp(deps: {
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
     dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
-    clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }) });
+    clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }),
+    substrates: deps.substrateRegistry });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
@@ -722,7 +747,6 @@ export function createApp(deps: {
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
-  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // A ten-minute dictation and a document save are larger than the general limit; only their exact paths get more.
   app.use('*', runtimeProxyBodyLimit(PROXY_BODY_LIMIT), createSessionRoutingMiddleware({
     db,
@@ -806,9 +830,10 @@ export function createApp(deps: {
     });
   });
   if (deps.customerVpsService) {
-    async function probeMachineRuntime(machine: { machineId: string; handle: string; publicIPv4: string | null }) {
-      return probeCustomerVpsRuntime(machine, platformSecret, customerVpsProxyDispatcher);
-    }
+    // VPS runtimes on their public IPv4; metal previews through the ingress (spec 2712).
+    const probeMachineRuntime = createFleetRuntimeProbe({
+      db, platformSecret, substrates, dispatcher: customerVpsProxyDispatcher,
+    });
 
     async function probeMachineHealth(machine: { machineId: string; handle: string; publicIPv4: string | null }): Promise<boolean> {
       if (!machine.publicIPv4) return false;
@@ -826,14 +851,17 @@ export function createApp(deps: {
       }
     }
 
+    app.route('/vps', createCustomerVpsTlsRoutes({ db, platformSecret }));
     app.route('/vps', createCustomerVpsRoutes({
       service: deps.customerVpsService,
       activateManagedFeatures: deps.activateManagedFeatures,
       activatePreviewRuntimeAccess: deps.activatePreviewRuntimeAccess,
       platformSecret,
+      supportPublicKey: appEnv.MATRIX_SUPPORT_SSH_PUBLIC_KEY,
       goldenSnapshotOperatorSecret,
       probeMachineHealth,
       probeMachineRuntime,
+      relayPreviewTerminalRun: createPreviewTerminalRunRelay({ db, platformSecret, substrates }),
       recordRuntimeMetrics: platformMetricsRoutes.recordRuntimeMetrics,
       captureEvent: captureFunnelEvent,
       assertPrimaryStorageReady: deps.assertPrimaryStorageReady,
@@ -1040,6 +1068,7 @@ if (process.argv[1]?.endsWith('main.ts') || process.argv[1]?.endsWith('main.js')
     codeServerPort: CODE_SERVER_PORT,
     containerProxyDispatcher,
     customerVpsProxyDispatcher,
+    customerVpsTls,
     createApp,
     checkUnsafeDefaultSecrets,
     checkCustomerVpsPrimaryStorageEnv,

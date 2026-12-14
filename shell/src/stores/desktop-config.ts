@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getGatewayUrl } from "@/lib/gateway";
 import {
   OsViewStateConflictExhaustedError,
+  confirmedWebOsViewDesktopIcons,
   patchWebOsViewState,
   resetWebOsViewStateClientForTests,
 } from "@/lib/os-view-state-client";
@@ -9,6 +10,8 @@ import { DEFAULT_PINNED_APPS } from "@/lib/builtin-apps";
 import {
   findOpenOsViewDesktopSlot,
   normalizeOsViewDesktopIcons,
+  restoreTidiedOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -36,6 +39,11 @@ const MAX_PIN_REFERENCES = 512;
 const MAX_DESKTOP_COORDINATE = 16_384;
 const OS_VIEW_CONFLICT_RETRY_MS = 2_000;
 
+export interface TidiedDesktopIcons {
+  previous: DesktopIconPlacement[];
+  tidied: DesktopIconPlacement[];
+}
+
 interface DesktopConfigStore {
   dock: DockConfig;
   pinnedApps: string[];
@@ -48,6 +56,10 @@ interface DesktopConfigStore {
   setDesktopIcons: (icons: DesktopIconPlacement[] | undefined, expectedHydrationRevision?: number) => void;
   moveDesktopIcon: (path: string, x: number, y: number) => void;
   removeDesktopIcon: (path: string) => void;
+  /** Lines up the icons on screen in one saved change. Returns where they were and went, or null when it was not saved. */
+  tidyDesktopIcons: (bounds: OsViewDesktopBounds, shownPaths: ReadonlySet<string>) => Promise<TidiedDesktopIcons | null>;
+  /** Undoes a tidy for the icons still where it put them. */
+  restoreDesktopIcons: (previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[]) => Promise<boolean>;
   addDesktopIcon: (path: string, bounds?: OsViewDesktopBounds) => Promise<OsViewDesktopAddResult>;
   togglePin: (path: string, aliases?: readonly string[]) => void;
   /** Persist a new section ordering. Accepts a partial update so callers
@@ -96,7 +108,7 @@ function copyDesktopIcons(icons: readonly DesktopIconPlacement[] | undefined): D
   return icons ? normalizeOsViewDesktopIcons(icons) : undefined;
 }
 
-function persistDesktopPatch(patch: Record<string, unknown>): Promise<void> {
+function persistDesktopPatch(patch: Record<string, unknown>, desktopIconsMadeFrom?: DesktopIconPlacement[]): Promise<void> {
   const gatewayUrl = getGatewayUrl();
   const osViewPatch = {
     ...(Array.isArray(patch.pinnedApps) ? { pinnedApps: patch.pinnedApps as string[] } : {}),
@@ -105,7 +117,7 @@ function persistDesktopPatch(patch: Record<string, unknown>): Promise<void> {
     } : {}),
   };
   if (Object.keys(osViewPatch).length > 0) {
-    return patchWebOsViewState(gatewayUrl, osViewPatch);
+    return patchWebOsViewState(gatewayUrl, osViewPatch, desktopIconsMadeFrom);
   }
   const url = `${gatewayUrl}/api/settings/desktop`;
   const snapshot = JSON.stringify(patch);
@@ -175,8 +187,22 @@ function applyDesktopIconMutation(
   desktopIconHydrationRevision += 1;
   set({ desktopIcons: snapshot });
   let restoredPendingHydration = false;
-  return persistDesktopPatch({ desktopIcons: snapshot }).then(() => {
-    if (epoch === desktopIconStateEpoch && sequence <= desktopIconMutationSequence) {
+  const gatewayUrl = getGatewayUrl();
+  return persistDesktopPatch({ desktopIcons: snapshot }, rollbackIcons).then(() => {
+    // A conflict rebases the write onto other clients' changes, so the gateway may have saved
+    // more than this snapshot. With no newer local change pending, show what was saved:
+    // a later Undo then starts from it instead of dropping another client's shortcut.
+    const saved = getGatewayUrl() === gatewayUrl ? confirmedWebOsViewDesktopIcons(gatewayUrl) : null;
+    if (saved && epoch === desktopIconStateEpoch && sequence === desktopIconMutationSequence) {
+      const desktopIcons = copyDesktopIcons(saved) ?? [];
+      if (JSON.stringify(desktopIcons) !== JSON.stringify(snapshot)) set({ desktopIcons });
+      confirmedDesktopIcons = copyDesktopIcons(desktopIcons);
+      hasConfirmedDesktopIcons = true;
+      unconfirmedDesktopHydrationRevision = null;
+      unconfirmedDesktopRollbackIcons = null;
+      deferredDesktopHydration = null;
+      replayableDesktopHydrationRange = null;
+    } else if (epoch === desktopIconStateEpoch && sequence <= desktopIconMutationSequence) {
       confirmedDesktopIcons = copyDesktopIcons(snapshot);
       hasConfirmedDesktopIcons = true;
       unconfirmedDesktopHydrationRevision = null;
@@ -271,6 +297,17 @@ export const useDesktopConfigStore = create<DesktopConfigStore>((set, get) => ({
       y: Math.max(0, Math.min(MAX_DESKTOP_COORDINATE, Math.round(y))),
     } : icon);
     applyDesktopIconMutation(current, next, set);
+  },
+  tidyDesktopIcons: async (bounds, shownPaths) => {
+    const current = get().desktopIcons ?? [];
+    const next = tidyShownOsViewDesktopIcons(current, shownPaths, bounds);
+    // Copied before the save, so a move made meanwhile is not taken for a tidied position.
+    const result = { previous: current.map((icon) => ({ ...icon })), tidied: next.map((icon) => ({ ...icon })) };
+    return await applyDesktopIconMutation(current, next, set, true) ? result : null;
+  },
+  restoreDesktopIcons: async (previous, tidied) => {
+    const current = get().desktopIcons ?? [];
+    return await applyDesktopIconMutation(current, restoreTidiedOsViewDesktopIcons(current, previous, tidied), set, true);
   },
   removeDesktopIcon: (path) => {
     const current = get().desktopIcons ?? [];

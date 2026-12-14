@@ -59,7 +59,8 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
 
-async function postJson(options: NativeAppRequesterOptions, path: string, body: string, signal: AbortSignal): Promise<Response> {
+/** POSTs a JSON body to the gateway with the owner token; shared by the app file and key-value bridges. */
+export async function postJson(options: NativeAppRequesterOptions, path: string, body: string, signal: AbortSignal): Promise<Response> {
   const token = options.getToken();
   if (!token) throw new Error("Authentication required");
   const origin = new URL(options.getGatewayOrigin());
@@ -71,7 +72,7 @@ async function postJson(options: NativeAppRequesterOptions, path: string, body: 
 }
 
 /** Runs `work` under one deadline that covers both the request and reading its body. */
-async function withDeadline<T>(timeoutMs: number, senderSignal: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withDeadline<T>(timeoutMs: number, senderSignal: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const signal = senderSignal ? AbortSignal.any([controller.signal, senderSignal]) : controller.signal;
   signal.throwIfAborted();
@@ -141,7 +142,7 @@ export function createNativeAppFilesRequester(options: NativeAppRequesterOptions
   };
 }
 
-function senderOf(event: IpcMainInvokeEvent): CapabilitySender {
+export function senderOf(event: IpcMainInvokeEvent): CapabilitySender {
   if (event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) throw new Error("Not authorized");
   return { id: event.sender.id, get url() {
     if (event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) return "";

@@ -692,7 +692,7 @@ for i in $(seq 1 45); do printf 'line-%s DATABASE_URL=postgresql://matrix:${secr
 
     for (const packageName of [
       'bubblewrap', 'build-essential', 'ca-certificates', 'cmatrix', 'curl', 'docker.io',
-      'elixir', 'erlang-base', 'file', 'git', 'nginx', 'openssl', 'postgresql-client',
+      'elixir', 'erlang-base', 'file', 'git', 'nginx', 'openssl',
       'procps', 'socat', 'sudo', 'unzip', 'zsh',
     ]) {
       expect(source).toMatch(new RegExp(`^  - ${packageName}$`, 'm'));

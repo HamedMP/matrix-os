@@ -204,3 +204,7 @@ distro/observability/logs-edge/logs-edge.env
 
 # Local shared-package compiler state (never included in bundles)
 .matrix-build-cache/
+
+# TLC model-checker state dumps (scripts/formal/check-models.sh writes them to a temp dir)
+specs/**/models/states/
+.agents/**/model/states/

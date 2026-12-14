@@ -36,7 +36,7 @@ it("discovers the active computer only at the trusted pilot origin with the curr
   const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(response({ items: [computer], selectedSlot: "primary", hasMore: false, limit: 20 }));
   const { fetchActiveComputer } = require("../lib/requests/computers");
   expect(await fetchActiveComputer("current-clerk-fixture")).toEqual(computer);
-  expect(fetchMock).toHaveBeenCalledWith(`${pilot}/api/auth/computers`, expect.objectContaining({ headers: { Authorization: "Bearer current-clerk-fixture" } }));
+  expect(fetchMock).toHaveBeenCalledWith(`${pilot}/api/auth/computers?include=owned`, expect.objectContaining({ headers: { Authorization: "Bearer current-clerk-fixture" } }));
 });
 
 it("keeps HTTP and fresh WebSocket credentials on the pilot canonical origin", async () => {

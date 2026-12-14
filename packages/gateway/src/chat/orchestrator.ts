@@ -1,6 +1,9 @@
+import { createChatFollowUpEventFilter } from "./chat-follow-up-events.js";
+import type { ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { assertRoutineDirectAdmission, ROUTINE_DIRECT_DISPATCH } from "./routine-direct-admission.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import { admitNativeScheduledPhase, parseNativeScheduledPhaseRequest, type NativeScheduledPhaseRequest } from "./native-scheduled-admission.js";
+import { assertSlackSummaryAdmission, SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
 import type { RoutineCliActionController } from "../bots/routine-action-controller.js";
 import { registerBrowserApprovalRun } from "./browser-approval-registration.js";
 import { settleSteerCallbackFailure } from "./steering-delivery.js";
@@ -21,13 +24,14 @@ import { promptFor } from "./orchestration-input.js";
 import { submitCanonicalInput } from "./input-control.js";
 import { type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
 import { BackgroundProjectionDetached, recoverBackgroundRunControl } from "./background-run-control.js";
-import { activityPersistenceId } from "./activity-persistence.js";
+import { activityPersistenceId, assertBotDraftProposalAuthority } from "./activity-persistence.js";
 import { randomUUID } from "node:crypto";
 import { chatSendTimingsEnabled, createChatDispatchTimer } from "./send-timing.js";
 import { assistantMessageId } from "./assistant-credential-crypto.js";
 import { createBoundedAssistantPreview } from "./bounded-assistant-preview.js";
 import { createMatrixAssistantOutput } from "./matrix-assistant-output.js";
 import {
+  chatMessageContentParts,
   CanonicalChatRunActivitySchema,
   CanonicalChatRunSteeringResponseSchema,
   CanonicalQueueChatTurnRequestSchema,
@@ -68,6 +72,7 @@ import {
   type CanonicalProviderRunInput,
   type NativeScheduledPhaseIdentity,
   CanonicalChatProviderRegistry,
+  fitsCanonicalProviderPrompt,
 } from "./provider-adapter.js";
 import {
   ChatConflictError,
@@ -100,6 +105,7 @@ const STEER_FINALIZE_ATTEMPTS = 2;
 
 export { CanonicalChatOrchestrationError, mapRepositoryError } from "./orchestration-errors.js";
 interface ActiveRun {
+  botCreation?: boolean;
   admissionKey?: string;
   controller: AbortController;
   adapter: CanonicalChatProviderAdapter;
@@ -213,7 +219,7 @@ export class CanonicalChatOrchestrator {
       | "getTurnRunContext"
       | "admitRetry"
       | "listActiveRunContexts"
-    > & Partial<Pick<ChatRepository, "getNativeScheduledSource" | "admitNativeScheduledTurn">>;
+    > & Partial<Pick<ChatRepository, "getNativeScheduledSource" | "admitNativeScheduledTurn" | "getExecutionDefault" | "prepareFirstTurn">>;
     catalog: Pick<ChatProviderCatalogService, "getCatalog">;
     adapters: CanonicalChatProviderRegistry;
     browserApprovals?: BrowserApprovalControl;
@@ -353,6 +359,7 @@ export class CanonicalChatOrchestrator {
     inputValue: CanonicalCreateChatTurnRequest,
     provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatTurnAdmissionResponse> {
+    assertSlackSummaryAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[SLACK_SUMMARY_DISPATCH]);
     assertRoutineDirectAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[ROUTINE_DIRECT_DISPATCH]);
     return admitCanonicalTurn({
       ...this.options,
@@ -407,6 +414,7 @@ export class CanonicalChatOrchestrator {
     inputValue: CanonicalQueueChatTurnRequest,
     provenance?: import("./turn-admission.js").CanonicalTurnProvenance,
   ): Promise<CanonicalChatQueueAdmissionResponse> {
+    assertSlackSummaryAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[SLACK_SUMMARY_DISPATCH]);
     assertRoutineDirectAdmission(principal, owner, chatId, inputValue.clientRequestId, provenance?.[ROUTINE_DIRECT_DISPATCH]);
     this.assertOpen(chatId);
     await this.assertPersonalExecutionAllowed(owner, chatId);
@@ -457,7 +465,7 @@ export class CanonicalChatOrchestrator {
     adapter: CanonicalChatProviderAdapter,
     resolvedRoot?: ResolvedChatExecutionRoot,
     resumeState?: unknown,
-    promptOverride?: string,
+    promptOverride?: ChatProviderPromptOverride,
     admissionKey?: string,
     sharedScopeId?: string,
     onComplete?: () => Promise<void>,
@@ -499,6 +507,7 @@ export class CanonicalChatOrchestrator {
         }
       });
     this.active.set(run.id, {
+      ...(run.context?.botCreation ? { botCreation: true } : {}),
       admissionKey,
       controller,
       adapter,
@@ -619,7 +628,7 @@ export class CanonicalChatOrchestrator {
     controller: AbortController,
     resolvedRoot?: ResolvedChatExecutionRoot,
     resumeState?: unknown,
-    promptOverride?: string,
+    promptOverride?: ChatProviderPromptOverride,
     sharedScopeId?: string,
     nativeScheduled?: NativeScheduledPhaseIdentity,
   ): Promise<void> {
@@ -638,7 +647,7 @@ export class CanonicalChatOrchestrator {
     controller: AbortController,
     resolvedRoot?: ResolvedChatExecutionRoot,
     resumeState?: unknown,
-    promptOverride?: string,
+    promptOverride?: ChatProviderPromptOverride,
     sharedScopeId?: string,
     nativeScheduled?: NativeScheduledPhaseIdentity,
     sendTiming?: ReturnType<typeof createChatDispatchTimer>,
@@ -662,7 +671,15 @@ export class CanonicalChatOrchestrator {
         };
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
-      await this.options.repository.markRunRunning(owner, { chatId: run.chatId, runId: run.id, startedAt });
+      const parts = chatMessageContentParts(message.parts);
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
+        deferIntegrationGuidance: run.driverKind === "claude_code",
+      });
+      const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
+      const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
+      await this.options.repository.markRunRunning(owner, {
+        chatId: run.chatId, runId: run.id, startedAt, ...(followUpFiltering ? { followUpFiltering: true } : {}),
+      });
       await this.persistActivities(owner, run, [{ type: "run.status", status: "running" }, {
         type: "turn.status",
         turnId: run.turnId,
@@ -676,10 +693,9 @@ export class CanonicalChatOrchestrator {
         turnId: run.turnId,
         runId: run.id,
         ...(run.context ? { context: run.context } : {}),
-        prompt: contextPrompt(promptOverride ?? promptFor(message.parts), run.context, {
-          deferIntegrationGuidance: run.driverKind === "claude_code",
-        }),
-        parts: message.parts,
+        prompt: followUpFiltering ? candidate
+          : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
+        parts,
         selection: run.selection,
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
@@ -701,7 +717,7 @@ export class CanonicalChatOrchestrator {
               .sort((left, right) => left.seq - right.seq);
             return withChatSessionHistory({ chatId: run.chatId, title: detail.record.chat.title,
               throughSeq: messages.at(-1)!.seq, messages, truncated: detail.nextBeforeSeq !== undefined,
-              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: message.parts }), context: run.context });
+              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts }), context: run.context });
           },
         } : {}),
         signal: controller.signal,
@@ -720,10 +736,11 @@ export class CanonicalChatOrchestrator {
       if (!sharedScopeId) await this.options.modelHistory?.assertRun({ owner, chatId: run.chatId, adapter, signal: controller.signal });
       if (run.context?.agent) await this.options.agentContext?.assertAgentHistoryAllowed(owner, run.chatId);
       sendTiming?.adapterStart();
-      const events = resumeState !== undefined && adapter.resume
+      const followUp = followUpFiltering ? createChatFollowUpEventFilter(parts) : undefined;
+      const providerEvents = resumeState !== undefined && adapter.resume
         ? adapter.resume({ ...input, resumeState })
         : adapter.start(input);
-      for await (const rawEvent of events) {
+      for await (const rawEvent of followUp?.filter(providerEvents) ?? providerEvents) {
         failureStage = "projection";
         if (controller.signal.aborted) {
           throw new Error("Provider emitted an event after cancellation");
@@ -792,10 +809,12 @@ export class CanonicalChatOrchestrator {
           activityError.name,
         );
       }
+      const suggestion = terminal.outcome === "completed" ? followUp?.suggestion() : undefined;
       await this.options.repository.finishRun(owner, {
         chatId: run.chatId,
         runId: run.id,
         outcome: terminal.outcome,
+        ...(suggestion ? { followUpSuggestion: { messageId: assistantMessageId(run.id, suggestion.messageId), text: suggestion.text } } : {}),
         ...(sharedScopeId && terminal.outcome === "failed"
           ? { sharedRequestState: "interrupted" as const }
           : {}),
@@ -901,6 +920,7 @@ export class CanonicalChatOrchestrator {
     events: Array<Record<string, unknown>>,
     occurredAt = (this.options.now ?? (() => new Date()))().toISOString(),
   ): Promise<void> {
+    events.forEach(event => assertBotDraftProposalAuthority(run, event));
     const activities = events.map((event) => CanonicalChatRunActivitySchema.parse({
       ...event,
       id: activityPersistenceId(run.id, event),
@@ -998,7 +1018,7 @@ export class CanonicalChatOrchestrator {
     const input = CanonicalSteerChatRunRequestSchema.parse(inputValue);
     const active = this.active.get(runId);
     if (!active || active.chatId !== chatId || active.owner.type !== owner.type
-      || active.owner.ownerId !== owner.ownerId || !active.adapter.steer) {
+      || active.owner.ownerId !== owner.ownerId || active.botCreation || !active.adapter.steer) {
       throw new CanonicalChatOrchestrationError(
         safeError("capability_mismatch", "This Run cannot be steered."),
         409,
@@ -1096,7 +1116,7 @@ export class CanonicalChatOrchestrator {
     const input = CanonicalSteerQueuedChatTurnRequestSchema.parse(inputValue);
     const active = this.active.get(runId);
     if (!active || active.chatId !== chatId || active.owner.type !== owner.type
-      || active.owner.ownerId !== owner.ownerId || !active.adapter.steer) {
+      || active.owner.ownerId !== owner.ownerId || active.botCreation || !active.adapter.steer) {
       throw new CanonicalChatOrchestrationError(
         safeError("capability_mismatch", "This Run cannot be steered."),
         409,

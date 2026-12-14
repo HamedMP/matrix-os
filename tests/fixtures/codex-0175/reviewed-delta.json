@@ -1,0 +1,62 @@
+[
+  {
+    "path": "/definitions/ServerNotification/oneOf/23",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SpendControlUnit",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadSampleTextDeltaNotification",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ApprovalsReviewer/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ConfigRequirements/properties/allowLocal",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/GetAccountRateLimitsParams/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/GetAccountRateLimitsParams/properties/threadId",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SpendControlLimitSnapshot/properties/unit",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SpendControlLimitSnapshot/properties/limit/description",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SpendControlLimitSnapshot/properties/remainingPercent/description",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/Thread/properties/environments/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadSampleParams/properties/stream",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadSettings/properties/environments/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadStartParams/properties/environments/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/TurnStartParams/properties/environments/description",
+    "operation": "restore"
+  }
+]

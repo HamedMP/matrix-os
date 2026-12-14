@@ -48,6 +48,12 @@ first push or unreachable base runs everything. A new PR head cancels that PR's
 older run through native `cancel-in-progress`. Title and body edits do not start
 CI; stack retargets arrive with a rebase push.
 
+A manual (`workflow_dispatch`) run on any ref other than `main` shares one group per
+ref (`ci-<ref>-dispatch`), so a newer dispatch on that branch cancels the older
+queued or running one. PR runs use the PR's merge ref, so they never cancel a
+branch dispatch or the reverse. Manual runs on `main` and merge-queue runs keep
+their per-SHA group like main pushes.
+
 ### Parallel validation and profiling
 
 Unit tests, sync-client validation, shell production builds and E2E lanes start

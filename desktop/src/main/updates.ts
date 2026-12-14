@@ -19,6 +19,8 @@ interface UpdateEvents {
   onReady: (version: string) => void;
   onStateChanged?: (snapshot: DesktopUpdateSnapshot) => void;
   onReleaseReady?: (release: DesktopReleaseNotes) => Promise<void> | void;
+  /** Linux: the update replaced the running AppImage under a new name; runs before the relaunch. */
+  onAppImageRenamed?: (path: string) => void;
 }
 
 const UPDATER_EVENT_NAMES = [
@@ -27,6 +29,7 @@ const UPDATER_EVENT_NAMES = [
   "update-downloaded",
   "update-not-available",
   "error",
+  "appimage-filename-updated",
 ] as const;
 
 type ElectronAutoUpdater = typeof import("electron-updater")["autoUpdater"];
@@ -217,6 +220,7 @@ export function createUpdater(events: UpdateEvents, options: { previewContext?: 
           );
           setSnapshot({ status: "error" });
         });
+        autoUpdater.on("appimage-filename-updated", (path) => events.onAppImageRenamed?.(path));
         const result = await autoUpdater.checkForUpdates();
         verifiedVersion = readVersion(result?.updateInfo);
         if (staged?.version === verifiedVersion && current.status === "checking") {

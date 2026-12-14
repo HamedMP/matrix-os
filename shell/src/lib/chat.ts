@@ -28,10 +28,12 @@ export function hydrateMessages(messages: PersistedMessage[]): ChatMessage[] {
 
 export interface ChatMessage {
   routineReceipt?: import("@matrix-os/contracts").RoutineChatReceiptPart;
+  slackRuleReceipt?: import("@matrix-os/ui").SlackRuleNotice;
   scheduledMessage?: import("@matrix-os/ui/chat-scheduled-message").ScheduledMessagePresentation;
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  suggestedFollowUp?: string;
   tool?: string;
   toolInput?: Record<string, unknown>;
   toolDisplay?: import("@matrix-os/contracts").CanonicalToolActivity;

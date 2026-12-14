@@ -1,6 +1,7 @@
 /**
- * Moving between documents: opening from Matrix or from this computer,
- * starting a new workbook, going back to the start screen, and the two
+ * Moving between documents: opening from Matrix or from this computer (a
+ * file from this computer is saved as a copy to Documents and opened from
+ * there; see `importLocalFile`), starting a new workbook, going back to the start screen, and the two
  * questions that can come up on the way (edits that are not saved, and
  * where in Matrix to save).
  *
@@ -11,9 +12,9 @@
  * to the workbook they were asked for and are dropped when another one is
  * shown (see `useSessionBound`).
  */
-import { useCallback } from "react";
-import { LocalFileError, type LocalFile, pickLocalFile, useToast } from "../../../_shared/office-ui";
-import { type RecentFiles, type SessionHost, fileName } from "../session";
+import { useCallback, useRef } from "react";
+import { LocalFileError, type LocalCopyFiles, type LocalFile, type OpenPathResult, importLocalFile, pickLocalFile, useToast } from "../../../_shared/office-ui";
+import { type RecentFiles, type SessionHost, checkLocalSheetFile, fileName } from "../session";
 import type { Workbook } from "../session/engine";
 import { logFailure } from "./bridge";
 import { type Download, describeSave, saveDocument } from "./file-actions";
@@ -49,6 +50,7 @@ export interface DocumentFlow {
   submitSaveAs(path: string): Promise<string | null>;
   /** Opens the system file chooser; call from a click or key handler. */
   openFromComputer(): void;
+  /** Saves a copy of the file to Documents and opens it there; opens it from this computer only when the copy fails. */
   openLocalFile(file: LocalFile): void;
   rejectLocalFile(error: LocalFileError): void;
 }
@@ -61,24 +63,29 @@ function newWorkbookOptions(action: { rows?: string[][]; template?: SheetsTempla
   return { name: template.name, template: () => buildTemplate(template.id) };
 }
 
-export function useDocumentFlow(host: SessionHost, recents: RecentFiles, download: Download): DocumentFlow {
+export function useDocumentFlow(host: SessionHost, recents: RecentFiles, download: Download, files: LocalCopyFiles): DocumentFlow {
   const toast = useToast();
   const { value: pending, set: setPending, current: currentPending } = useSessionBound<DocumentAction>(host);
   const { value: saveAs, set: setSaveAs, current: currentSaveAs } = useSessionBound<SaveAsRequest>(host);
   const notify = useCallback((message: string, tone: "info" | "success" | "warning" | "danger" = "info") => void toast.show({ title: message, tone }), [toast]);
 
-  const run = useCallback(
-    async (action: DocumentAction, discardUnsaved = false): Promise<void> => {
+  // Bumped by every move the owner asks for; an import from this computer opens its copy only while it is still the newest.
+  const generation = useRef(0);
+
+  /** Carries out a move without counting it as a new one. `quiet` leaves a failed open unreported, for a caller that falls back. */
+  const perform = useCallback(
+    async (action: DocumentAction, discardUnsaved: boolean, quiet: boolean): Promise<OpenPathResult> => {
       if (action.kind === "close") {
         // The start screen lists the document it comes back from.
         const session = host.session;
         const path = session?.getState().path ?? null;
         if (path !== null && !discardUnsaved) await recents.touch(path);
         // Another workbook took the window while the list was updated: this Close was not asked for it.
-        if (host.session !== session) return;
+        if (host.session !== session) return "superseded";
         // A refused cell editor keeps its text and message on screen: nothing else to ask.
-        if ((await host.close({ discardUnsaved })).status === "unsaved") setPending(action);
-        return;
+        const closed = await host.close({ discardUnsaved });
+        if (closed.status === "unsaved") setPending(action);
+        return closed.status === "closed" ? "opened" : closed.status === "superseded" ? "superseded" : "kept";
       }
       const result =
         action.kind === "open"
@@ -88,11 +95,13 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
             : await host.openNew({ discardUnsaved, ...newWorkbookOptions(action) });
       if (result.status === "unsaved") {
         setPending(action);
-        return;
+        return "kept";
       }
       // The cell editor refused its text and shows why; the move stops there.
-      if (result.status === "editing") return;
+      if (result.status === "editing") return "kept";
+      if (result.status === "superseded") return "superseded";
       if (result.status === "error") {
+        if (quiet) return "failed";
         if (action.kind === "open") {
           if (result.code === "not_found") void recents.remove(action.path);
           // With a workbook still open, the error view is not shown: say it here.
@@ -100,15 +109,24 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
         } else if (action.kind === "local") {
           toast.show({ title: `${fileName(action.name)} could not be opened`, description: result.message, tone: "danger" });
         }
-        return;
+        return "failed";
       }
       if (result.status === "opened" && action.kind === "new" && action.rows !== undefined) {
         const session = result.session;
         const imported = session.setInputs(session.getState().activeSheetId, { row: 0, col: 0 }, action.rows, "Import CSV");
         if (!imported.ok) toast.show({ title: "The text could not be imported", description: imported.message, tone: "danger" });
       }
+      return "opened";
     },
     [host, recents, toast, setPending],
+  );
+
+  const run = useCallback(
+    async (action: DocumentAction, discardUnsaved = false): Promise<void> => {
+      generation.current++;
+      await perform(action, discardUnsaved, false);
+    },
+    [perform],
   );
 
   const savePending = useCallback(async (): Promise<void> => {
@@ -149,7 +167,21 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
 
   const requestSaveAs = useCallback((purpose: "save" | "copy") => setSaveAs({ purpose, then: null }), [setSaveAs]);
   const rejectLocalFile = useCallback((error: LocalFileError) => notify(error.message, "danger"), [notify]);
-  const openLocalFile = useCallback((file: LocalFile) => void run({ kind: "local", name: file.name, bytes: file.bytes }), [run]);
+  const openLocalFile = useCallback(
+    (file: LocalFile) =>
+      void importLocalFile(files, file, {
+        claim: () => {
+          const ticket = ++generation.current;
+          return () => generation.current === ticket;
+        },
+        check: (local) => checkLocalSheetFile(local.name, local.bytes),
+        openPath: (path) => perform({ kind: "open", path }, false, true),
+        openLocal: (local) => run({ kind: "local", name: local.name, bytes: local.bytes }),
+        notify: (options) => void toast.show(options),
+        log: logFailure,
+      }),
+    [files, perform, run, toast],
+  );
 
   const openFromComputer = useCallback(() => {
     pickLocalFile({ accept: LOCAL_ACCEPT }).then(

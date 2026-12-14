@@ -7,7 +7,11 @@ import {
   upsertOnboardingFirstRun,
   type PlatformDB,
 } from './db.js';
-import { loadJourney, type JourneyReadinessAnnotation } from './journey.js';
+import { type JourneyReadinessAnnotation } from './journey.js';
+import { createJourneyLoader } from './journey-loader.js';
+import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
+import { createGuardianJourneyMessageRoutes, loadJourneyGuardianMessage } from './guardian/journey-message-routes.js';
+import { AccountOwnerIdSchema } from './account-deletion/owner-id.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import { AccountDeletionAdmissionError } from './account-deletion/admission.js';
@@ -15,6 +19,7 @@ import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { verifySyncJwt } from './sync-jwt.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { FREE_CAPACITY_RETRY_AFTER_SECONDS } from './free-tier/provision-free-route.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 export interface JourneyClerkAuth {
   extractToken: (authorization?: string, cookie?: string) => string | null;
@@ -68,6 +73,8 @@ export function createJourneyUserResolver(opts: {
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const INTERNAL_BODY_LIMIT = 16 * 1024;
 const RETRY_BODY_LIMIT = 1024;
+const MILESTONE_BODY_LIMIT = 4096;
+const MILESTONE_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 
 const RetryBodySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
@@ -84,6 +91,13 @@ const FirstRunBodySchema = z.object({
   goal: z.enum(['coding', 'company_brain', 'assistant']).optional(),
   steps: z.record(z.string().max(64), z.unknown()).optional(),
   source: z.enum(['gateway_ws', 'shell_manual']),
+});
+
+const GuardianMilestoneBodySchema = z.object({
+  handle: z.string().regex(SAFE_SLUG),
+  clerkUserId: AccountOwnerIdSchema,
+  milestone: z.enum(['first_chat_ok']),
+  at: z.iso.datetime(),
 });
 
 export interface JourneyRetryResult {
@@ -169,24 +183,16 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       await options.reconcileStaleRuntime(clerkUserId, runtimeSlot);
     } catch (err: unknown) {
       // The journey still answers from current state; the next read retries.
-      console.error('[journey] stale runtime reconciliation failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('ERROR', 'journey.stale_runtime_reconcile_failed', { clerkUserId, runtimeSlot, errorName: errorNameOf(err) });
     }
   }
 
-  async function buildJourney(clerkUserId: string, runtimeSlot?: string) {
-    const readiness = options.resolveReadiness ? await options.resolveReadiness(clerkUserId) : undefined;
-    return loadJourney(clerkUserId, {
-      db: options.db,
-      now,
-      settlingWindowMs: options.settlingWindowMs,
-      maxProvisionAttempts: options.maxProvisionAttempts,
-      appOrigin: options.appOrigin,
-      env: options.env,
-      runtimeSlot,
-      readiness,
-      ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
-    });
-  }
+  // Shared with the internal Guardian API so both derive the same phase.
+  const buildJourney = createJourneyLoader({
+    db: options.db, now, settlingWindowMs: options.settlingWindowMs, maxProvisionAttempts: options.maxProvisionAttempts,
+    appOrigin: options.appOrigin, env: options.env, resolveReadiness: options.resolveReadiness,
+    resolveFreePlanEligibility: options.resolveFreePlanEligibility,
+  });
 
   app.get('/api/journey', async (c) => {
     applyNoStore(c);
@@ -196,12 +202,22 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     if (!parsedQuery.success) return c.json({ error: 'Invalid request' }, 400);
     try {
       await reconcileStale(clerkUserId, parsedQuery.data.runtimeSlot ?? 'primary');
-      return c.json(await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot), 200);
+      const journey = await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot);
+      // Only the user-facing response carries the help card, never the shared loader.
+      const guardianMessage = await loadJourneyGuardianMessage(options.db, clerkUserId, now());
+      return c.json(guardianMessage ? { ...journey, guardianMessage } : journey, 200);
     } catch (err: unknown) {
-      console.error('[journey] state derivation failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] state derivation failed', err);
+      logEvent('ERROR', 'journey.state_derivation_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'journey_unavailable' }, 503);
     }
   });
+
+  app.route('/', createGuardianJourneyMessageRoutes({
+    db: options.db, resolveUserId: options.resolveUserId, applyNoStore, now,
+  }));
 
   app.post('/api/journey/retry-provision', bodyLimit({ maxSize: RETRY_BODY_LIMIT }), async (c) => {
     applyNoStore(c);
@@ -274,7 +290,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
           return c.json({ error: FREE_CAPACITY_FULL_CODE }, 503);
         }
       }
-      console.error('[journey] retry-provision failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] retry-provision failed', err);
+      logEvent('ERROR', 'journey.retry_provision_failed', {
+        clerkUserId, runtimeSlot, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'provisioning_unavailable' }, 503);
     }
   });
@@ -325,8 +344,63 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       });
       return c.body(null, 204);
     } catch (err: unknown) {
-      console.error('[journey] first-run upsert failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] first-run upsert failed', err);
+      logEvent('ERROR', 'journey.first_run_upsert_failed', {
+        clerkUserId: parsed.data.clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'first_run_unavailable' }, 503);
+    }
+  });
+
+  app.post('/internal/guardian/milestone', bodyLimit({ maxSize: MILESTONE_BODY_LIMIT }), async (c) => {
+    applyNoStore(c);
+    // Same per-handle internal auth as /internal/first-run.
+    const handle = c.req.header('x-matrix-handle');
+    const authHeader = c.req.header('authorization');
+    const token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
+    if (!handle || !options.verifyInternalToken || !options.verifyInternalToken(handle, token)) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch (err: unknown) {
+      if (err instanceof SyntaxError) return c.json({ error: 'Invalid request' }, 422);
+      throw err;
+    }
+    const parsed = GuardianMilestoneBodySchema.safeParse(body);
+    if (!parsed.success || parsed.data.handle !== handle) return c.json({ error: 'Invalid request' }, 422);
+
+    // A gateway may only report milestones for its own owner.
+    if (options.resolveHandleOwner) {
+      const owner = await options.resolveHandleOwner(handle);
+      if (!owner || owner !== parsed.data.clerkUserId) {
+        return c.json({ error: 'Invalid request' }, 403);
+      }
+    }
+
+    try {
+      // No guardian row (signed up before the Guardian shipped) is a no-op.
+      const state = await getGuardianState(options.db, parsed.data.clerkUserId);
+      if (!state) return c.body(null, 204);
+      // The gateway clock is not trusted: a time far in the future or before
+      // the window started is replaced by server time.
+      const serverNow = now().getTime();
+      const reported = Date.parse(parsed.data.at);
+      const at = reported > serverNow + MILESTONE_MAX_FUTURE_SKEW_MS || reported < Date.parse(state.windowStartedAt)
+        ? serverNow : reported;
+      await recordGuardianMilestone(options.db, {
+        clerkUserId: parsed.data.clerkUserId,
+        milestone: parsed.data.milestone,
+        at: new Date(at),
+      });
+      return c.body(null, 204);
+    } catch (err: unknown) {
+      logEvent('ERROR', 'journey.guardian_milestone_failed', {
+        clerkUserId: parsed.data.clerkUserId, milestone: parsed.data.milestone, errorName: errorNameOf(err),
+      });
+      return c.json({ error: 'milestone_unavailable' }, 503);
     }
   });
 

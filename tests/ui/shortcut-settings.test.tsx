@@ -60,7 +60,7 @@ describe("ShortcutSettings layout", () => {
       screen.getByText("Change how you control Matrix from the keyboard. Saved on this computer."),
     ).toBeInTheDocument();
     const headings = screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Apps", "Navigation", "Tabs", "Chat", "Terminal", "Terminal window"]);
+    expect(headings).toEqual(["Apps", "Navigation", "Tabs", "Chat", "Voice", "Terminal", "Terminal window"]);
   });
 
   it("shows the effective bindings for each row", () => {

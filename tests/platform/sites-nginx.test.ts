@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { parse } from 'yaml';
 import { APP_FILE_MAX_BYTES, MAX_APP_FILE_REQUEST_BYTES } from '../../packages/contracts/src/app-files';
@@ -15,7 +16,12 @@ const nginxIt = existsSync('/usr/sbin/nginx') ? it : it.skip;
 const owned: string[] = [];
 const children: ChildProcess[] = [];
 afterEach(async () => {
- for (const child of children.splice(0)) { child.kill('SIGTERM'); if (child.exitCode === null) await new Promise(resolve => child.once('exit', resolve)); }
+ for (const child of children.splice(0)) {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await exited;
+ }
  for (const path of owned.splice(0)) await rm(path, { recursive: true, force: true });
 });
 async function fixture() {
@@ -36,13 +42,25 @@ async function configuration(root: string, server: string) {
  await writeFile(join(root, 'etc/nginx/nginx.conf'), `pid ${root}/nginx.pid; error_log ${root}/error.log; events { worker_connections 32; } http { access_log off; client_body_temp_path ${root}/body; proxy_temp_path ${root}/proxy; proxy_read_timeout 80ms; include ${root}/etc/nginx/sites-available/matrix; }`);
 }
 function migrate(root: string) { return execFileSync('/usr/bin/python3', ['-I', helper, '--root', root], { encoding: 'utf8', timeout: 15000 }); }
-async function waitForSocket(path: string, child: ChildProcess) {
- for (let n = 0; n < 100; n++) {
-  try { if ((await stat(path)).isSocket()) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  if (child.exitCode !== null) throw Error('nginx exited before listening');
+async function startNginx(root: string) {
+ const socketPath = join(root, 'front.sock');
+ const child = spawn('/usr/sbin/nginx', ['-p', root, '-c', join(root, 'etc/nginx/nginx.conf'), '-g', 'daemon off; master_process off;'], { stdio: ['ignore', 'ignore', 'pipe'] });
+ children.push(child);
+ let startupError: Error | undefined;
+ let stderr = '';
+ child.once('error', error => { startupError = error; });
+ child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-4096); });
+ // The startup budget is independent of the short proxy timeouts under test.
+ const deadline = performance.now() + 5_000;
+ do {
+  if (startupError) throw startupError;
+  if (child.exitCode !== null || child.signalCode !== null) {
+   throw Error(`nginx exited before listening (${child.exitCode ?? child.signalCode})\n${stderr.trim()}`);
+  }
+  try { if ((await stat(socketPath)).isSocket()) return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   await new Promise(resolve => setTimeout(resolve, 10));
- }
- throw Error('nginx startup deadline');
+ } while (performance.now() < deadline);
+ throw Error(`nginx startup deadline\n${stderr.trim()}`);
 }
 async function exchange(root: string, path: string) {
  return new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -60,8 +78,7 @@ nginxIt('allows slow publishes through the actual provisioned nginx while other 
  try {
   const config = localize(await provisioned(), root).replaceAll('http://127.0.0.1:4000', `http://unix:${root}/up.sock:`).replaceAll('300s', '600ms');
   await configuration(root, config);
-  const child = spawn('/usr/sbin/nginx', ['-p', root, '-c', join(root, 'etc/nginx/nginx.conf'), '-g', 'daemon off; master_process off;'], { stdio: 'ignore' }); children.push(child);
-  await waitForSocket(join(root, 'front.sock'), child);
+  await startNginx(root);
   expect((await exchange(root, '/api/apps/launch/site')).status).toBe(200);
   expect((await exchange(root, '/api/other')).status).toBe(504);
   expect((await exchange(root, '/api/apps/launch/site/extra')).status).toBe(504);
@@ -126,8 +143,7 @@ nginxIt('lets an existing VPS accept a ten-minute dictation upload while other A
   migrate(root); expect(await readFile(path, 'utf8')).toBe(migrated);
   await writeFile(path, migrated.replaceAll('http://127.0.0.1:4000', `http://unix:${root}/up.sock:`).replace('proxy_read_timeout 90s;', 'proxy_read_timeout 5s;'));
   await writeFile(join(root, 'etc/nginx/nginx.conf'), (await readFile(join(root, 'etc/nginx/nginx.conf'), 'utf8')).replace('proxy_read_timeout 80ms;', 'proxy_read_timeout 5s;'));
-  const child = spawn('/usr/sbin/nginx', ['-p', root, '-c', join(root, 'etc/nginx/nginx.conf'), '-g', 'daemon off; master_process off;'], { stdio: 'ignore' }); children.push(child);
-  await waitForSocket(join(root, 'front.sock'), child);
+  await startNginx(root);
   const tenMinutes = 600 * 16_000 * 2 + 4_096; // PCM16 audio plus multipart framing
   expect(await upload(root, '/api/speech/transcriptions', tenMinutes)).toBe(200);
   expect(await upload(root, '/api/other', tenMinutes)).toBe(413);
@@ -160,8 +176,7 @@ nginxIt('lets an existing VPS accept the save of a 10 MiB document while other A
   migrate(root); expect(await readFile(path, 'utf8')).toBe(migrated);
   await writeFile(path, migrated.replaceAll('http://127.0.0.1:4000', `http://unix:${root}/up.sock:`));
   await writeFile(join(root, 'etc/nginx/nginx.conf'), (await readFile(join(root, 'etc/nginx/nginx.conf'), 'utf8')).replace('proxy_read_timeout 80ms;', 'proxy_read_timeout 5s;'));
-  const child = spawn('/usr/sbin/nginx', ['-p', root, '-c', join(root, 'etc/nginx/nginx.conf'), '-g', 'daemon off; master_process off;'], { stdio: 'ignore' }); children.push(child);
-  await waitForSocket(join(root, 'front.sock'), child);
+  await startNginx(root);
   expect(await upload(root, '/api/bridge/files', MAX_APP_FILE_REQUEST_BYTES)).toBe(200);
   expect(await upload(root, '/api/bridge/files', 16 * 1024 * 1024)).toBe(413);
   expect(await upload(root, '/api/bridge/data', MAX_APP_FILE_REQUEST_BYTES)).toBe(413);

@@ -49,7 +49,7 @@ type PendingNotice =
   | { actionId: ShortcutActionId; kind: "conflict"; binding: string; owner: ShortcutActionId }
   | { actionId: ShortcutActionId; kind: "message"; text: string };
 
-const GROUP_ORDER: readonly ShortcutGroup[] = ["apps", "navigation", "tabs", "chat", "terminal", "terminal-window"];
+const GROUP_ORDER: readonly ShortcutGroup[] = ["apps", "navigation", "tabs", "chat", "voice", "terminal", "terminal-window"];
 const ACTION_LABELS = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action.label]));
 const isSwitchAction = (id: ShortcutActionId) => id.startsWith("app.switch-");
 

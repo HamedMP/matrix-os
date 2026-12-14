@@ -87,6 +87,13 @@ The retirement sequence is:
 - A partial persistence failure leaves the current presentation usable, exposes a safe error, and retries without duplicating records.
 - Canvas entry is available from the app launcher and is keyboard discoverable.
 
+## Desktop window switching (ENG-723)
+
+- On Web Desktop and Electron Desktop, maximizing an app moves it to Workspace tabs. A second maximized app leaves the first tab available. Activation switches directly. Restore as window or double-clicking its tab returns that app to its floating bounds and leaves the other maximized tabs available.
+- Show desktop reveals the icons and taskbar. It temporarily hides floating windows and remembers the selected maximized tab. Invoking it again returns to the previous workspace. In Electron Desktop, Apps → Show Desktop is the reversible action when maximized. The Electron Workspace header menu exits the tabs view and leaves the tabs available for selection. An app that was already minimized stays minimized. Activating an app while windows are hidden reveals that app, and closing an app prevents it from reappearing.
+- Web Desktop keeps the tab and Show desktop presentation in the current runtime session. Real minimization and floating geometry still use the existing layout persistence. Web Canvas uses its own fullscreen presentation. Its Show desktop menu action reveals Web Desktop without changing the app records.
+- Verify with Chat and Files on Web Desktop and Electron Desktop. Check two maximized tabs, direct switching, restoring the original bounds, both directions of Show desktop, and an independently minimized window. Compare Web Canvas geometry and fullscreen behavior across a view switch.
+
 ## Security and integration wiring
 
 This contract introduces no unauthenticated route. New persistence endpoints must use the authenticated owner principal, `bodyLimit`, bounded Zod schemas, generic client errors, and owner-scoped Kysely queries. Browser WebSocket routes must use the registered query-token path because browsers cannot attach authorization headers to upgrades.

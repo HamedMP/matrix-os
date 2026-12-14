@@ -649,7 +649,7 @@ describe("CanonicalChatWorkspace", () => {
     expect(workspace?.className).toContain("flex-col");
     expect(index?.getAttribute("data-layout")).toBe("narrow");
     expect(starters?.className).toContain("grid-cols-1");
-    expect(screen.getByRole("button", { name: "Explore and understand code" }).className).toContain("min-h-20");
+    expect(screen.getByRole("button", { name: "Explore and understand code" }).className).toContain("min-h-10");
     expect(starterScroll?.className).toContain("overflow-y-auto");
     expect(starterScroll?.className).toContain("items-start");
     expect(starterStack?.className).toContain("my-auto");

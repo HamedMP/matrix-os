@@ -119,6 +119,12 @@ def command(args, accepted=(0,)):
     return result.returncode
 
 
+def nginx_binary(root):
+    # Present only while matrix-nginx-switch has nginx.service run it (ENG-694).
+    bundled = root.rstrip("/") + "/usr/local/libexec/matrix-nginx/nginx"
+    return bundled if os.path.exists(bundled) else "/usr/sbin/nginx"
+
+
 def configure(root):
     production = root == "/"
     if not os.path.isabs(root) or (production and os.geteuid() != 0):
@@ -155,7 +161,7 @@ def configure(root):
                 changes.append((name, before, after, info))
         if not changes:
             return
-        validate = ["/usr/sbin/nginx", "-t", "-p", root, "-c", root.rstrip("/") + "/etc/nginx/nginx.conf"]
+        validate = [nginx_binary(root), "-t", "-p", root, "-c", root.rstrip("/") + "/etc/nginx/nginx.conf"]
         applied = []
         running = production and command(["/usr/bin/systemctl", "is-active", "--quiet", "nginx"], (0, 3)) == 0
         try:

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Matrix OS customer VPS TLS identity daily
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=1d
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

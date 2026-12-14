@@ -189,6 +189,23 @@ recover_interrupted_update() {
   write_update_error "apply_interrupted" "The update process was interrupted before completion." "$version"
 }
 
+# Customer HTTPS goes through nginx, which the gateway health checks bypass.
+# Any HTTP answer counts: the apps behind nginx may still be starting.
+nginx_serves_https() {
+  curl --insecure --silent --output /dev/null --max-time 5 https://127.0.0.1/health
+}
+
+# Only an nginx that served HTTPS before the update must serve it afterwards,
+# so a stopped or masked nginx is never required or started.
+record_nginx_https_baseline() {
+  rm -f -- "$UPDATE_TRANSACTION_DIR/nginx-https" || return 1
+  if nginx_serves_https; then : >"$UPDATE_TRANSACTION_DIR/nginx-https" || return 1; fi
+}
+
+nginx_https_is_healthy() {
+  [ ! -f "$UPDATE_TRANSACTION_DIR/nginx-https" ] || nginx_serves_https
+}
+
 do_rollback() {
   local restore_release_metadata="${1:-true}" has_app_rollback=false funded_target="" failed_dir
   if sudo /usr/bin/test -f /var/lib/matrix-funded-host-config/applied.json; then
@@ -259,6 +276,10 @@ do_rollback() {
     log "ERROR: update transaction artifact restore failed"
     return 1
   }
+  # nginx served HTTPS before the update; a candidate may have stopped it.
+  if [ -f "$UPDATE_TRANSACTION_DIR/nginx-https" ] && ! nginx_serves_https; then
+    sudo systemctl start nginx || log "WARN: nginx did not start after the rollback"
+  fi
   if [ -n "$funded_target" ] && ! funded_host_bootstrap recovery-preflight >/dev/null; then
     log "ERROR: restored funded runtime could not be verified; retaining recovery evidence"
     return 1
@@ -283,7 +304,7 @@ do_rollback() {
   }
   local healthy=false
   for _ in $(seq 1 18); do
-    if curl --fail --silent --max-time 5 "$HEALTH_URL" >/dev/null 2>&1; then
+    if curl --fail --silent --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 && nginx_https_is_healthy; then
       healthy=true; break
     fi
     sleep 5

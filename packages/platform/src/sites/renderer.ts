@@ -1,4 +1,4 @@
-import type { SiteRecord } from '@matrix-os/contracts';
+import { SiteSocialImagePathSchema, type SiteRecord } from '@matrix-os/contracts';
 import { desktopFonts, desktopPalette } from '@matrix-os/brand/tokens';
 import { CLERK_SATELLITE_LOAD, emailAuthPageContext, EMAIL_SESSION_SCRIPT } from './email-auth-page.js';
 import { frameDataBridge, pageDataHandler } from './renderer-data-bridge.js';
@@ -57,23 +57,29 @@ button.addEventListener('click',async()=>{const match=readClaim();if(!match||but
  catch(claimError){console.warn('[sites] claim failed',claimError instanceof TypeError?'TypeError':claimError instanceof Error?'Error':'UnknownError');button.disabled=false;error.textContent='This access link is unavailable.'}});
 </script></body></html>`;
 }
-/** Link-preview tags for public pages only; private titles stay out of unfurls. */
-function previewTags(site: SiteRecord, image?: string): string {
+/** Null title/description fall back to the site; `imagePath` is the already-resolved active-build image. */
+export interface SiteSocialPreview { title: string | null; description: string | null; imagePath: string | null }
+const NO_OVERRIDES: SiteSocialPreview = { title: null, description: null, imagePath: null };
+/** Link-preview tags for public pages only; link-gated pages expose nothing new. */
+function socialTags(site: SiteRecord, social: SiteSocialPreview): string {
     if (site.accessMode !== 'public') return '';
-    const tag = (attr: 'property' | 'name', key: string, value: string) => `<meta ${attr}="${key}" content="${escape(value)}">`;
-    return [
-        tag('property', 'og:type', 'website'),
-        tag('property', 'og:title', site.title),
-        tag('property', 'og:description', site.description),
-        tag('property', 'og:url', site.url),
-        ...(image ? [tag('property', 'og:image', image)] : []),
-        tag('name', 'twitter:card', image ? 'summary_large_image' : 'summary'),
-        ...(image ? [tag('name', 'twitter:image', image)] : []),
-    ].join('');
+    const title = social.title ?? site.title;
+    const description = social.description ?? site.description;
+    const imagePath = social.imagePath && site.activeVersion && SiteSocialImagePathSchema.safeParse(social.imagePath).success ? social.imagePath : null;
+    const image = imagePath ? `https://matrix.page/${site.id}/assets/${site.activeVersion}/${imagePath}` : null;
+    const tags: [string, string, string][] = [
+        ['property', 'og:type', 'website'], ['property', 'og:site_name', 'Matrix OS'],
+        ['property', 'og:title', title], ['property', 'og:url', site.url],
+        ...(description ? [['property', 'og:description', description] as [string, string, string]] : []),
+        ...(image ? [['property', 'og:image', image], ['property', 'og:image:alt', title]] as [string, string, string][] : []),
+        ['name', 'twitter:card', image ? 'summary_large_image' : 'summary'],
+        ...(image ? [['name', 'twitter:image', image] as [string, string, string]] : []),
+    ];
+    return tags.map(([attribute, key, value]) => `<meta ${attribute}="${key}" content="${escape(value)}">`).join('');
 }
-export function sitePage(site: SiteRecord, preview: { image?: string } = {}): string {
+export function sitePage(site: SiteRecord, social: SiteSocialPreview = NO_OVERRIDES): string {
     const reference = site.id;
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}">${previewTags(site, preview.image)}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(site.title)}</title><meta name="description" content="${escape(site.description)}">${socialTags(site, social)}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}body{background:#fff}</style></head><body><iframe title="${escape(site.title)}" sandbox="${SANDBOX}" referrerpolicy="no-referrer" src="/${reference}/frame"></iframe><script>
 const frame=document.querySelector('iframe');let inFlight=false;${pageDataHandler(site)}
 const frameBase=frame.getAttribute('src');
 const forwardHash=()=>{const hash=location.hash;if(hash.length>128||/^#access=/i.test(hash))return;const next=frameBase+(hash.length>1?hash:'');if(frame.getAttribute('src')!==next)frame.setAttribute('src',next)};

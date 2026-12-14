@@ -60,7 +60,7 @@ function WallpaperPreview({
   return <img src={resolvedUrl} alt={wallpaperLabel(name)} className="block h-24 w-full object-cover" />;
 }
 
-export default function DesktopBackgroundMenu({ children }: { children: ReactElement }) {
+export default function DesktopBackgroundMenu({ children, onTidy }: { children: ReactElement; onTidy: () => void }) {
   const api = useConnection((state) => state.api);
   const requestRefresh = useUi((state) => state.requestDesktopBackgroundRefresh);
   const acquireRendererOverlay = useUi((state) => state.acquireRendererOverlay);
@@ -159,6 +159,7 @@ export default function DesktopBackgroundMenu({ children }: { children: ReactEle
       <ContextMenu onOpenChange={(open) => {
         if (open) void loadWallpapers();
       }} items={[
+        { label: "Tidy up", disabled: !api, onSelect: onTidy },
         { label: "Change background…", onSelect: () => setChooserOpen(true) },
         { label: "Use Matrix gradient", disabled: !api, onSelect: () => void save({ type: "pattern" }) },
       ]}>{children}</ContextMenu>

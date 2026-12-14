@@ -1,7 +1,7 @@
 import { chatContextRequestHash } from "./agent-context.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { randomUUID } from "node:crypto";
-import { CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
+import { chatMessageContentParts, CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
   type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse, type CanonicalChatRun } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOwner } from "./records.js";
@@ -44,6 +44,14 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     // Project Setup links the accepted run to its draft. A regular Chat retry cannot replace that link.
     if (context.latestRun.context?.projectSetupDraft) {
       throw new CanonicalChatOrchestrationError(safeError("run_unavailable", "Retry from project setup.", false, []), 409);
+    }
+    if (context.latestRun.context?.botCreation) throw new CanonicalChatOrchestrationError(
+      safeError("capability_mismatch", "Send a new message with the current Bot draft instead of retrying this run."), 400);
+    // Retry keeps the original Turn even when the Run has a caller-selected request ID.
+    if (context.turn.clientRequestId.startsWith("req_slack_summary_")) {
+      throw new CanonicalChatOrchestrationError(
+        safeError("run_unavailable", "This automatic summary cannot be retried.", false, []), 409,
+      );
     }
     if (context.latestRun.driverKind === "matrix_bot" && context.turn.clientRequestId.startsWith("req_routine_")) {
       throw new CanonicalChatOrchestrationError(
@@ -107,7 +115,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         repository: deps.repository, owner, chatId, throughSeq: context.turn.baseMessageSeq,
         modelHistory: deps.modelHistory, adapter,
         requestHash: context.latestRun.context?.requestHash ?? chatContextRequestHash({
-          parts: context.message.parts, selection: context.latestRun.selection,
+          parts: chatMessageContentParts(context.message.parts), selection: context.latestRun.selection,
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
           executionRoot: context.latestRun.executionRoot,
         }),

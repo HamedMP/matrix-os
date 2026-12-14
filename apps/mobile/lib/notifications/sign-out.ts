@@ -7,6 +7,16 @@ import { confirmHostedDeliveryDetached, prepareNotificationSignOut, SELF_HOSTED_
 // A write can use the full wake retry budget and finish its last attempt.
 const PUSH_WRITE_DRAIN_MS = RUNTIME_WAKE_BUDGET_MS + RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS;
 let pendingSignOut: { ownerId: string; done: Promise<void> } | null = null;
+let signOutListeners: readonly (() => void)[] = [];
+
+export function subscribeNotificationSignOut(listener: () => void): () => void {
+  signOutListeners = [...signOutListeners, listener];
+  return () => { signOutListeners = signOutListeners.filter((existing) => existing !== listener); };
+}
+
+function publishSignOut(): void {
+  for (const listener of signOutListeners) listener();
+}
 
 interface NotificationSignOut {
   ownerId: string | undefined | null;
@@ -27,8 +37,10 @@ export function signOutWithNotifications(input: NotificationSignOut): Promise<vo
   const done = finishSignOut(input, cleanup).finally(() => {
     cleanup.release();
     pendingSignOut = null;
+    publishSignOut();
   });
   pendingSignOut = { ownerId, done };
+  publishSignOut();
   return done;
 }
 

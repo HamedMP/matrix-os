@@ -151,6 +151,18 @@ describe("AWS Bedrock funded upstream", () => {
         cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 } })).toThrow(/pricing/i);
   });
 
+  it("settles Qwen's fractional regional input rate before rounding the total", () => {
+    const priced = route();
+    priced.pricing = { ...priced.pricing, inputRateHundredths: 16.8, outputRateHundredths: 144,
+      cacheReadRateHundredths: 0, cacheWrite5mRateHundredths: 0, cacheWrite1hRateHundredths: 0 };
+    const exact = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(priced) })!;
+    expect(priceBedrockUsageMicrousd({ route: exact, pricingVersion: exact.pricing.version,
+      usage: { inputTokens: 1_000, outputTokens: 100, cacheReadTokens: 0,
+        cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 } })).toBe(312);
+    expect(estimateBedrockWorstCaseMicrousd({ route: exact, inputTokens: 1_000, maxOutputTokens: 100,
+      now: NOW }).amountMicrousd).toBe(375);
+  });
+
   it("settles streamed cache usage with the route-bound Bedrock price", () => {
     const tracker = createFundedOpenAiUsageTracker({
       contentType: "text/event-stream",
@@ -352,8 +364,100 @@ describe("AWS Bedrock funded upstream", () => {
   });
 
   it.each([
+    {
+      wire: "a TTL breakdown",
+      inputTokens: 80, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
+      // The installed SDK models older TTLs, while the stream carries strings.
+      cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 10 }],
+      expectedMicrousd: 153,
+    },
+    {
+      wire: "the aggregate usage returned by AWS",
+      inputTokens: 4, outputTokens: 34, totalTokens: 4437,
+      cacheReadInputTokens: 0, cacheWriteInputTokens: 4399,
+      expectedMicrousd: 5605,
+    },
+    {
+      wire: "a different explicit TTL",
+      inputTokens: 85, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 5,
+      cacheDetails: [{ ttl: "5m" as const, inputTokens: 5 }],
+      expectedMicrousd: undefined,
+    },
+    {
+      wire: "an explicit breakdown that disagrees with the aggregate",
+      inputTokens: 80, outputTokens: 20, totalTokens: 120,
+      cacheReadInputTokens: 10, cacheWriteInputTokens: 10,
+      cacheDetails: [{ ttl: "30m" as "5m", inputTokens: 5 }],
+      expectedMicrousd: undefined,
+    },
+  ])("handles Ergo cache writes with \$wire", async ({ wire: _wire, expectedMicrousd, ...usage }) => {
+    const ergoRoute = {
+      ...route(),
+      routeId: "ergo-global",
+      clientModelId: "amazon.ergo-1.0",
+      canonicalModelId: "bedrock/amazon.ergo-1.0",
+      resolvedModel: "amazon.ergo-1.0",
+      inferenceProfile: "global.amazon.ergo-1.0",
+      pricing: {
+        ...route().pricing,
+        inputRateHundredths: 100,
+        outputRateHundredths: 300,
+        cacheReadRateHundredths: 3,
+        cacheWrite30mRateHundredths: 125,
+        cacheWrite5mRateHundredths: 0,
+        cacheWrite1hRateHundredths: 0,
+      },
+    };
+    const exact = resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify(ergoRoute) })!;
+    const client = {
+      send: vi.fn(async () => output([
+        { messageStart: { role: "assistant" } },
+        { contentBlockDelta: { contentBlockIndex: 0, delta: { text: "Hello" } } },
+        { messageStop: { stopReason: "end_turn" } },
+        { metadata: { usage } },
+      ])),
+      destroy: vi.fn(),
+    };
+    const tracker = createFundedOpenAiUsageTracker({
+      contentType: "text/event-stream",
+      nativeModelId: exact.clientModelId,
+      canonicalModelId: exact.canonicalModelId,
+      pricingVersion: exact.pricing.version,
+      priceUsage: usage => priceBedrockUsageMicrousd({ route: exact, pricingVersion: exact.pricing.version, usage }),
+    });
+    const upstream = createBedrockFundedUpstream(exact, { client });
+    try {
+      const result = await upstream.dispatch({
+        request: { ...request(), model: exact.clientModelId },
+        requestId: "matrix-request-ergo", signal: AbortSignal.timeout(5_000),
+      });
+      tracker.push(new Uint8Array(await result.response.arrayBuffer()));
+      expect(tracker.complete()).toEqual(expectedMicrousd === undefined
+        ? { mode: "conservative" }
+        : { mode: "exact", actualCostMicrousd: expectedMicrousd });
+      expect(estimateBedrockWorstCaseMicrousd({
+        route: exact, inputTokens: 100, maxOutputTokens: 20, now: NOW,
+      }).amountMicrousd).toBe(222);
+      const revised = { ...ergoRoute, pricing: { ...ergoRoute.pricing, cacheWrite30mRateHundredths: 126 } };
+      expect(fingerprintBedrockRoute(exact)).not.toBe(fingerprintBedrockRoute(revised));
+      const { cacheWrite30mRateHundredths, ...unreviewedPricing } = exact.pricing;
+      expect(cacheWrite30mRateHundredths).toBe(125);
+      expect(() => resolveBedrockRouteConfig({ MATRIX_FUNDED_BEDROCK_ROUTE: JSON.stringify({
+        ...exact, pricing: unreviewedPricing,
+      }) })).toThrow("Bedrock route configuration is invalid");
+    } finally {
+      upstream.close();
+    }
+  });
+
+  it.each([
     ["missing usage", { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined }],
     ["inconsistent usage", { inputTokens: 100, outputTokens: 20, totalTokens: 121 }],
+    ["cache writes without a model-specific TTL", {
+      inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheWriteInputTokens: 5,
+    }],
   ] as const)("leaves %s conservative instead of emitting exact settlement usage", async (_label, usage) => {
     const client = {
       send: vi.fn(async () => output([

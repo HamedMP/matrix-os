@@ -11,7 +11,7 @@ import { projectBotToolDisplay } from "./tool-event-display.js";
  * found afterwards is failed, its runtime stopped, and nothing is replayed.
  */
 import { createHash } from "node:crypto";
-import { BOT_ATTACHMENT_UNAVAILABLE_MESSAGE, type BotEvent } from "@matrix-os/contracts";
+import { BOT_ATTACHMENT_UNAVAILABLE_MESSAGE, BOT_SETTINGS_PROPOSAL_ACTIVITY_ID, BOT_CONNECTION_REQUEST_ACTIVITY_ID, SLACK_RULE_ACTIVITY_LABEL, type BotEvent } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import {
   CanonicalProviderRunEventSchema,
@@ -67,13 +67,16 @@ export function mapBotEvent(event: BotEvent["event"], options: { toolOutputKey?:
       }
       return deltas;
     }
-    case "tool_progress":
-      return projectBotToolDisplay(event, safeRef("tool", event.toolCallId), TOOL_LABELS[event.capability] ?? "Using a tool", options.toolOutputKey) ?? [{
-        type: "tool.progress",
-        toolCallId: safeRef("tool", event.toolCallId),
-        label: TOOL_LABELS[event.capability] ?? "Using a tool",
-        status: event.phase === "started" || event.phase === "updated" ? "running" : event.phase,
-      }];
+    case "tool_progress": {
+      const id = safeRef("tool", event.toolCallId);
+      const status = event.phase === "started" || event.phase === "updated" ? "running" : event.phase;
+      if (event.capability === "bot.settings.propose") return [];
+      if (event.capability === "slack.rules") {
+        return [{ type: "agent.activity", activityId: id, kind: "phase", label: SLACK_RULE_ACTIVITY_LABEL, status }];
+      }
+      const label = TOOL_LABELS[event.capability] ?? "Using a tool";
+      return projectBotToolDisplay(event, id, label, options.toolOutputKey) ?? [{ type: "tool.progress", toolCallId: id, label, status }];
+    }
     case "activity":
       return [{
         type: "agent.activity",
@@ -112,7 +115,9 @@ function messageText(parts: readonly { type: string; text?: string }[]): string 
 }
 
 export function createMatrixBotChatProviderAdapter(options: {
+  toolOutputKey?: Buffer;
   orchestrator: Pick<BotTaskOrchestrator, "start" | "steer" | "cancel" | "abandon">;
+  summaries?: Pick<import("../slack/mention-summary.js").SlackMentionSummaries, "prepareRun">;
   stopRuntime(runtimeHandle: string): Promise<void>;
   proposals?: Pick<import("./routine-cli-proposals.js").RoutineCliProposalRuntime, "recover">;
   routines?: Pick<import("./routine-execution.js").BotRoutineExecution,"prepareRun"|"completeRun">;
@@ -129,11 +134,14 @@ export function createMatrixBotChatProviderAdapter(options: {
       let scheduled: Awaited<ReturnType<NonNullable<typeof options.routines>["prepareRun"]>>;
       let handle: ReturnType<typeof options.orchestrator.start>;
       try {
-        scheduled = await options.routines?.prepareRun(input);
+        const summary = await options.summaries?.prepareRun(input);
+        scheduled = summary ? undefined : await options.routines?.prepareRun(input);
         handle = options.orchestrator.start({
         ownerId: input.owner.ownerId, chatId: input.chatId, runId: input.runId,
         selection: scheduled?.selection??input.selection, text: scheduled?.text??messageText(input.parts), parts: scheduled ? [{type:"text",text:scheduled.text}] : input.parts, signal: input.signal,
+        ...(input.context?.botChatSources ? { selectedChats: input.context.botChatSources } : {}),
         ...(scheduled ? {backgroundTaskId:scheduled.backgroundTaskId} : {}),
+        ...summary,
         });
       } catch (error: unknown) {
         let finalized: BotTurnResult | void;
@@ -157,13 +165,23 @@ export function createMatrixBotChatProviderAdapter(options: {
       let resultUnconfirmed = false;
       try {
         for await (const item of handle.events) {
-          if (item.kind === "routine_action") { yield CanonicalProviderRunEventSchema.parse(item.event); continue; }
+          if (item.kind === "broker_activity") {
+            yield CanonicalProviderRunEventSchema.parse(item.event);
+            if (item.event.type === "bot.draft.proposed") {
+              yield CanonicalProviderRunEventSchema.parse({ type: "agent.activity", activityId: BOT_SETTINGS_PROPOSAL_ACTIVITY_ID,
+                kind: "phase", label: "Suggested changes", status: "completed" });
+            } else if (item.event.type === "bot.connection.requested") {
+              yield { type: "agent.activity", activityId: BOT_CONNECTION_REQUEST_ACTIVITY_ID,
+                kind: "phase", label: "Connection setup", status: "completed" };
+            }
+            continue;
+          }
           if (item.kind === "state") {
             if(scheduled && item.state.taskId===scheduled.backgroundTaskId) ownsScheduledTask=true;
             yield CanonicalProviderRunEventSchema.parse({ type: "state.updated", state: BotChatStateSchema.parse(item.state) });
             continue;
           }
-          for (const event of mapBotEvent(item.event)) {
+          for (const event of mapBotEvent(item.event, { toolOutputKey: options.toolOutputKey })) {
             if (event.type === "tool.progress" || event.type === "agent.activity") {
               // Past the budget the reply still streams; further progress is summarized once.
               activities += 1;

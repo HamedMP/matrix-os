@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
@@ -93,5 +94,52 @@ describe("protected Claude native recovery launch", () => {
     expect(cloudInit).toContain("/opt/matrix/bin/matrix-prepare-host-prerequisites");
     expect(prereqs).toContain(target);
     expect(standalone).toContain(target);
+  });
+});
+
+describe("bubblewrap choice for protected recovery", () => {
+  const copy = "/usr/local/libexec/matrix-sandbox/bwrap";
+  const system = "/usr/bin/bwrap";
+
+  it.each([[true, copy], [false, system]])("preflight checks the Matrix copy when it exists: %s", async (present, expected) => {
+    const accessSync = vi.fn();
+    vi.resetModules();
+    vi.doMock("node:fs", () => ({
+      accessSync, constants: { X_OK: 1 }, existsSync: (path: string) => path === copy && present, realpathSync: (path: string) => path,
+      lstatSync: () => ({ isFile: () => true, isDirectory: () => true, uid: 0, mode: 0o750 }),
+    }));
+    vi.doMock("../../packages/gateway/src/coding-agents/provider-process-isolation.js", () => ({
+      buildIsolatedProviderLaunch: () => ({ isolated: true }), spawnIsolatedProviderProcess: vi.fn(),
+    }));
+    try {
+      const launch = await import("../../packages/gateway/src/chat/claude-native-recovery-launch.js");
+      expect(launch.canLaunchProtectedClaudeRecovery()).toBe(true);
+      expect(accessSync.mock.calls.map(([path]) => path)).toEqual(["/usr/bin/python3", expected]);
+    } finally {
+      vi.doUnmock("node:fs");
+      vi.doUnmock("../../packages/gateway/src/coding-agents/provider-process-isolation.js");
+      vi.resetModules();
+    }
+  });
+
+  // Run the real helper up to its exec, with only the root-owned paths replaced.
+  // It needs memfd sealing, which only Linux has.
+  it.runIf(process.platform === "linux").each([[true, copy], [false, system]])("helper execs the same choice: %s", (present, expected) => {
+    const helper = new URL("../../distro/customer-vps/host-bin/matrix-claude-native-recovery.py", import.meta.url).pathname;
+    const script = `
+import os, runpy, sys, tempfile
+helper, present = sys.argv[1], sys.argv[2] == "true"
+namespace = runpy.run_path(helper)
+source = tempfile.TemporaryFile(); source.write(b"{}"); source.seek(0); os.dup2(source.fileno(), 3)
+main = namespace["main"]
+main.__globals__["protected_directory"] = lambda path: "/protected"
+real_exists = os.path.exists
+os.path.exists = lambda path: present if path == "${copy}" else real_exists(path)
+os.execv = lambda path, args: print(path, args[0])
+main.__globals__["__file__"] = helper
+sys.argv = [helper, "/bin/true"]
+main()`;
+    expect(execFileSync("python3", ["-I", "-B", "-c", script, helper, String(present)], { encoding: "utf8" }).trim())
+      .toBe(`${expected} ${expected}`);
   });
 });

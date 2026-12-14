@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const workflow = parse(readFileSync(".github/workflows/platform-cloud-run.yml", "utf8"));
 const fixtureDeployEnv = {
   ...Object.fromEntries(Object.keys(workflow.jobs.deploy.env).map((key) => [key, "fixture"])),
+  DEPLOY_ENVIRONMENT: "staging",
   AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: "false",
 };
 const steps = workflow.jobs.deploy.steps as { name: string; run?: string }[];
@@ -168,7 +169,7 @@ describe("Matrix AI route-probe deployment wiring", () => {
 
   it("allows production control-plane canary acceptance while new-runtime provisioning stays disabled", () => {
     const result = validate({ ...enabled, DEPLOY_ENVIRONMENT: "production", ATS_BOOKING_BASE_URL: "https://booking.example.com",
-      MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false" });
+      MATRIX_FUNDED_AI_RUNTIME_ENABLED: "false", POSTHOG_SERVER_FLAGS_ENABLED: "true" });
     expect(result.status, result.stderr).toBe(0);
   });
 

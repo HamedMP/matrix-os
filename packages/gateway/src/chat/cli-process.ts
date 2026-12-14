@@ -86,7 +86,8 @@ export async function runCanonicalCli(options: {
   stdoutLimitMode?: "cumulative" | "caller_bounded_frames";
   maxStderrBytes?: number;
   spawnFn?: CanonicalCliSpawn;
-  onStart?: (write: (frame: string) => Promise<void>, end: () => void, idle: CanonicalCliIdleControl, startup: CanonicalCliStartupControl) => void;
+  /** `end` returns true only when native input stays open for delegated work that outlives the result. */
+  onStart?: (write: (frame: string) => Promise<void>, end: () => boolean | void, idle: CanonicalCliIdleControl, startup: CanonicalCliStartupControl) => void;
   /** Synchronous conservative source fence before process completion is delivered to consumers. */
   onSettled?: () => void;
   onStdout: (chunk: Buffer) => void;
@@ -241,7 +242,7 @@ export async function runCanonicalCli(options: {
           });
         } catch (error) { clearTimeout(timer); rejectWrite(error); }
       });
-      try { options.onStart(write, () => child.stdin?.end?.(), idle, startup); } catch (error) {
+      try { options.onStart(write, () => { child.stdin?.end?.(); }, idle, startup); } catch (error) {
         console.warn("[chat-cli] Provider stdin setup failed", error instanceof Error ? error.name : "UnknownError");
         terminate(new CanonicalCliError("startup"));
       }

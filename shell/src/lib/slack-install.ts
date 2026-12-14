@@ -1,4 +1,4 @@
-import { SlackInstallRequestSchema, SlackOAuthCallbackQuerySchema } from '@matrix-os/contracts/slack-bridge';
+import { SlackBridgeEnvelopeSchema, SlackInstallRequestSchema, SlackOAuthCallbackQuerySchema } from '@matrix-os/contracts/slack-bridge';
 
 export type SlackInstallResult = { status: 'ready'; url: string } | { status: 'organization_required' | 'signed_out' | 'forbidden' | 'unavailable' };
 
@@ -9,7 +9,10 @@ export function validateSlackInstallUrl(value: unknown, appOrigin: string): stri
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.hostname !== 'slack.com' || url.port || url.username || url.password || url.hash || url.pathname !== '/oauth/v2/authorize') return null;
     const keys = [...url.searchParams.keys()];
-    if (keys.length !== 4 || !['client_id','scope','redirect_uri','state'].every(key => url.searchParams.getAll(key).length === 1)) return null;
+    const team = url.searchParams.getAll('team');
+    // Isolated installs pin the Slack workspace in the server-issued consent URL.
+    if (team.length > 1 || (team.length === 1 && !SlackBridgeEnvelopeSchema.shape.event.shape.teamId.safeParse(team[0]).success)) return null;
+    if (keys.length !== 4 + team.length || !['client_id','scope','redirect_uri','state'].every(key => url.searchParams.getAll(key).length === 1)) return null;
     if (!/^\d+\.\d+$/.test(url.searchParams.get('client_id') ?? '') || !url.searchParams.get('scope')) return null;
     if (!SlackOAuthCallbackQuerySchema.shape.state.safeParse(url.searchParams.get('state')).success) return null;
     const callback = new URL(url.searchParams.get('redirect_uri') ?? '');

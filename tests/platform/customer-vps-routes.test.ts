@@ -204,6 +204,7 @@ describe('platform/customer-vps-routes', () => {
       runtimeSlot: 'pr-897',
       accessClerkUserIds: ['user_456'],
       testSnapshotId: '10000000-0000-4000-8000-000000000001',
+      substrate: 'hetzner',
     });
     expect(provision).not.toHaveBeenCalled();
 
@@ -224,6 +225,7 @@ describe('platform/customer-vps-routes', () => {
       runtimeSlot: 'pr-897',
       accessClerkUserIds: [],
       bundleVersion: 'v2026.09.11-pr897-123-1-abcdef0',
+      substrate: 'hetzner',
     });
 
     const ambiguousBundleSource = await app.request('/vps/preview/provision', {

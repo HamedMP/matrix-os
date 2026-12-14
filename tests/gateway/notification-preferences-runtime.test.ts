@@ -18,7 +18,7 @@ describe("notification preference production composition", () => {
   it.each([
     { name: "configured owner", env: { MATRIX_USER_ID: "owner_user" }, ownerId: "owner_user" },
     { name: "local-development owner", env: { NODE_ENV: "development" }, ownerId: "default" },
-  ])("wires both APIs and the legacy bridge to one store for $name", async ({ env, ownerId }) => {
+  ])("wires the preferences API and fallback bridge to one store for $name", async ({ env, ownerId }) => {
     const homePath = await mkdtemp(join(tmpdir(), "matrix-notification-runtime-"));
     const principalConfig = readPrincipalRuntimeConfig(env);
     const principal = requireRequestPrincipal({ get: () => undefined }, { ...principalConfig, requireAuthContextReady: false });
@@ -40,7 +40,7 @@ describe("notification preference production composition", () => {
         createProject: async () => { throw new Error("not used"); },
         getProject: async () => { throw new Error("not used"); },
       },
-      notificationPreferences: runtime.legacy,
+      notificationPreferences: runtime.legacy.preferences,
       getPrincipal: c => requireRequestPrincipal(c, principalConfig),
     });
     // No adapters enabled; channel startup and its bridge registration run unchanged.
@@ -71,15 +71,15 @@ describe("notification preference production composition", () => {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(document),
       });
       expect(saved.status).toBe(200);
-      const legacyRead = await app.request("/api/coding-agents/notification-preferences");
-      expect((await legacyRead.json()).preferences.attentionPush.completed).toBe(false);
       await threads.createThread(principal, { providerId: "codex", prompt: "Run one", clientRequestId: "req_off" });
       await vi.waitFor(() => expect(reader).toHaveResolvedWith(false));
       expect(send).not.toHaveBeenCalled();
-      const legacySave = await app.request("/api/coding-agents/notification-preferences", {
-        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ attentionPush: { completed: true } }),
+      const updated = (await saved.json()).preferences;
+      updated.events.replyFinished = true;
+      const enable = await app.request("/api/notifications/preferences", {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(updated),
       });
-      expect(legacySave.status).toBe(200);
+      expect(enable.status).toBe(200);
       const latest = await app.request("/api/notifications/preferences");
       expect((await latest.json()).preferences).toMatchObject({ revision: 2, events: { replyFinished: true } });
       await threads.createThread(principal, { providerId: "codex", prompt: "Run two", clientRequestId: "req_on" });

@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Give a platform-managed VPS the matrix-support login if it was provisioned
+# before that login existed. Runs as root from a host bundle update, at most
+# once per machine: an existing login, or one removed later, is left alone.
+# Self-hosted computers never get operator access from here. A key is
+# installed only while the platform still authorizes it, so an older release
+# can never bring back a key that was rotated out.
+readonly BIN_DIR=/opt/matrix/bin
+readonly HOST_ENV=/opt/matrix/env/host.env
+readonly BUNDLED_KEY="$BIN_DIR/matrix-support-public-key"
+readonly BUNDLED_HELPER="$BIN_DIR/matrix-support-access"
+readonly HELPER=/usr/local/libexec/matrix-support-access
+readonly SUPPORT_DIR=/etc/matrix/support
+readonly KEY_SOURCE="$SUPPORT_DIR/public-key"
+readonly CANDIDATE_SOURCE="$SUPPORT_DIR/candidate-public-key"
+readonly STATE_FILE="$SUPPORT_DIR/login-repair-state"
+readonly AUTHORIZED_KEYS=/var/lib/matrix-support/.ssh/authorized_keys
+readonly SUDOERS_FILE=/etc/sudoers.d/matrix-support
+readonly UUID_PATTERN='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+
+fail() {
+  echo "matrix-ensure-support-login: $*" >&2
+  exit 1
+}
+
+platform_managed() {
+  [ -f "$HOST_ENV" ] && [ ! -L "$HOST_ENV" ] || return 1
+  if grep -q '^MATRIX_SELF_HOSTED=' "$HOST_ENV"; then return 1; fi
+  # Self-hosted machine ids are "self-host-<handle>"; the platform issues UUIDs.
+  grep -Eq "^MATRIX_MACHINE_ID=$UUID_PATTERN\$" "$HOST_ENV" || return 1
+  grep -Eq '^MATRIX_PLATFORM_REGISTER_URL=https://[^[:space:]]+/vps/register$' "$HOST_ENV"
+}
+
+# host_value <name> <value pattern>: the last valid assignment, without sourcing.
+host_value() {
+  grep -E "^$1=$2\$" "$HOST_ENV" | tail -n 1 | cut -d= -f2-
+}
+
+# key_id <file>: "type base64" of a file holding exactly one key, comment ignored.
+key_id() {
+  local line type blob _rest count=0 id=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "${line//[[:space:]]/}" ] || continue
+    count=$((count + 1))
+    read -r type blob _rest <<<"$line"
+    id="$type $blob"
+  done <"$1"
+  [ "$count" -eq 1 ] || return 1
+  printf '%s\n' "$id"
+}
+
+# Prints the key the platform authorizes now, or "none". Fails when it
+# cannot tell. The credential goes through stdin, never the process list.
+authorized_key_id() {
+  local token machine_id register_url response
+  token="$(host_value UPGRADE_TOKEN '[0-9a-f]{64}')"
+  machine_id="$(host_value MATRIX_MACHINE_ID "$UUID_PATTERN")"
+  register_url="$(host_value MATRIX_PLATFORM_REGISTER_URL 'https://[^[:space:]]+/vps/register')"
+  [ -n "$token" ] && [ -n "$machine_id" ] && [ -n "$register_url" ] || return 1
+  response="$(printf 'header = "authorization: Bearer %s"\n' "$token" \
+    | curl --config - --fail --silent --proto '=https' --connect-timeout 5 --max-time 15 \
+      --max-filesize 4096 "${register_url%/vps/register}/vps/$machine_id/support-key")" || return 1
+  if [ "$response" = '{"publicKey":null}' ]; then
+    echo none
+    return 0
+  fi
+  [[ "$response" =~ ^\{\"publicKey\":\"(ssh-ed25519\ [A-Za-z0-9+/]+={0,2})(\ [A-Za-z0-9@._+-]{1,128})?\"\}$ ]] \
+    || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# An earlier attempt of ours may have authorized a key that has since been
+# rotated out. Take back everything it granted unless it matches $1 exactly.
+revoke_unauthorized_attempt() {
+  local file
+  for file in "$KEY_SOURCE" "$AUTHORIZED_KEYS"; do
+    if [ -L "$file" ] || { [ -e "$file" ] && [ "$(key_id "$file" 2>/dev/null)" != "$1" ]; }; then
+      rm -f -- "$AUTHORIZED_KEYS" "$KEY_SOURCE" "$SUDOERS_FILE" || fail 'cannot revoke a rotated-out support key'
+      echo 'matrix-ensure-support-login: revoked a support key the platform no longer authorizes' >&2
+      return 0
+    fi
+  done
+  # The helper resumes only from a key source that matches what is authorized.
+  if [ -e "$AUTHORIZED_KEYS" ] && { [ ! -e "$KEY_SOURCE" ] || ! cmp -s -- "$KEY_SOURCE" "$AUTHORIZED_KEYS"; }; then
+    rm -f -- "$AUTHORIZED_KEYS" "$KEY_SOURCE" || fail 'cannot reset the support key'
+  fi
+}
+
+# atomic_install <mode> <source> <destination>
+atomic_install() {
+  local temp
+  temp="$(mktemp "$(dirname "$3")/.matrix-support.XXXXXX")" || return 1
+  if ! install -o root -g root -m "$1" -- "$2" "$temp" || ! mv -Tf -- "$temp" "$3"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+}
+
+# Not install with a process substitution: on Ubuntu 26.04 (uutils) that fails
+# when the destination, here the temporary file, already exists.
+write_state() {
+  local temp
+  temp="$(mktemp "$SUPPORT_DIR/.login-repair-state.XXXXXX")" || fail 'cannot record repair state'
+  if ! printf '%s\n' "$1" >"$temp" || ! chmod 0600 "$temp" || ! mv -Tf -- "$temp" "$STATE_FILE"; then
+    rm -f -- "$temp"
+    fail 'cannot record repair state'
+  fi
+}
+
+[ "$(id -u)" -eq 0 ] || fail 'root is required'
+platform_managed || exit 0
+[ ! -L "$BUNDLED_KEY" ] || fail 'bundled support key must not be a symlink'
+
+state=""
+if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+  for dir in /etc/matrix "$SUPPORT_DIR"; do
+    [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
+  done
+  [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] || fail 'repair state is invalid'
+  state="$(head -c 16 -- "$STATE_FILE")"
+fi
+case "$state" in
+  done) exit 0 ;;
+  ''|pending) ;;
+  *) fail 'repair state is invalid' ;;
+esac
+
+# Only an operator stages a rotation, and from then on the login is theirs:
+# finalize-rotation retires the old key, not an update.
+if [ "$state" = pending ] && { [ -e "$CANDIDATE_SOURCE" ] || [ -L "$CANDIDATE_SOURCE" ]; }; then
+  write_state done
+  exit 0
+fi
+
+# Releases built without a configured key carry an empty file. They install
+# nothing, but must still take back a key an unfinished attempt left behind
+# once the platform stops authorizing it.
+if [ ! -s "$BUNDLED_KEY" ]; then
+  [ "$state" = pending ] || exit 0
+  authorized="$(authorized_key_id)" \
+    || fail 'cannot confirm the authorized support key with the platform; will retry on a later update'
+  revoke_unauthorized_attempt "$authorized"
+  exit 0
+fi
+
+for dir in /etc/matrix "$SUPPORT_DIR"; do
+  [ ! -L "$dir" ] || fail "protected directory must not be a symlink: $dir"
+done
+
+[ -d /etc/matrix ] || install -d -o root -g root -m 0755 /etc/matrix
+install -d -o root -g root -m 0700 "$SUPPORT_DIR"
+
+# Without a pending attempt of ours, any trace of the login belongs to
+# provisioning or to the owner. Remember it so a later removal is respected.
+if [ -z "$state" ] && { getent passwd matrix-support >/dev/null \
+  || [ -e "$KEY_SOURCE" ] || [ -L "$KEY_SOURCE" ]; }; then
+  write_state done
+  exit 0
+fi
+
+[ -f "$BUNDLED_HELPER" ] && [ ! -L "$BUNDLED_HELPER" ] || fail 'bundled support helper is missing'
+bash "$BUNDLED_HELPER" --validate-key "$BUNDLED_KEY" >/dev/null || fail 'bundled support key is invalid'
+
+# Fail closed: without a clear answer nothing changes, and a later update retries.
+authorized="$(authorized_key_id)" \
+  || fail 'cannot confirm the authorized support key with the platform; will retry on a later update'
+[ "$state" != pending ] || revoke_unauthorized_attempt "$authorized"
+if [ "$authorized" != "$(key_id "$BUNDLED_KEY")" ]; then
+  echo 'matrix-ensure-support-login: the platform does not authorize this release'"'"'s support key; skipping' >&2
+  exit 0
+fi
+
+write_state pending
+[ ! -L "$HELPER" ] || fail 'protected support helper must not be a symlink'
+install -d -o root -g root -m 0755 /usr/local/libexec
+atomic_install 0755 "$BUNDLED_HELPER" "$HELPER" || fail 'cannot install the support helper'
+# A login key left by an earlier attempt was confirmed above as the authorized one.
+[ -e "$AUTHORIZED_KEYS" ] || atomic_install 0644 "$BUNDLED_KEY" "$KEY_SOURCE" || fail 'cannot install the support key'
+"$HELPER" install
+write_state done

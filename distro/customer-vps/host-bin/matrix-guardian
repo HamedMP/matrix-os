@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Onboarding guardian log watcher (spec 2711). Configuration comes from the
+# unit's EnvironmentFile; this wrapper only starts the bundled watcher.
+set -euo pipefail
+
+NODE_BIN="${MATRIX_NODE_BIN:-/opt/matrix/runtime/node/bin/node}"
+APP_DIR="${MATRIX_APP_DIR:-/opt/matrix/app}"
+
+export NODE_ENV="${NODE_ENV:-production}"
+export MATRIX_HOME="${MATRIX_HOME:-/home/matrix/home}"
+
+cd "$APP_DIR"
+# No tsx loader: it alone needs more memory than MemoryMax=96M. Node strips the
+# types of the workspace contracts it imports natively.
+exec "$NODE_BIN" --max-old-space-size=48 --disable-warning=ExperimentalWarning "$APP_DIR/packages/gateway/dist/guardian/watcher/main.js"

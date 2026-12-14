@@ -1,4 +1,3 @@
-import { createLegacyNotificationPreferenceRoutes } from "../notifications/routes.js";
 import { projectThreadSnapshotForClient } from "./thread-client-projection.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -68,7 +67,6 @@ import {
   CodingAgentSourceControlError,
   type CodingAgentSourceControlStore,
 } from "./source-control.js";
-import type { CodingAgentNotificationPreferenceStore } from "./notification-preferences.js";
 import { logCodingAgentWarning } from "./diagnostics.js";
 import { CodingAgentProjectWorkspaceError } from "./project-workspace.js";
 import { CodingAgentThreadRelationError } from "./thread-relations.js";
@@ -96,7 +94,6 @@ export interface CodingAgentRouteDeps {
   reviews?: CodingAgentReviewSummaryStore;
   files?: CodingAgentFileStore;
   sourceControl?: CodingAgentSourceControlStore;
-  notificationPreferences?: CodingAgentNotificationPreferenceStore;
   getPrincipal?: (c: Context) => RequestPrincipal;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   resolveProjectId?: (principal: RequestPrincipal, projectSlug: string) => Promise<string | null>;
@@ -930,9 +927,6 @@ export function createCodingAgentRoutes(deps: CodingAgentRouteDeps): Hono {
     });
   }
 
-  if (deps.notificationPreferences) {
-    app.route("/", createLegacyNotificationPreferenceRoutes({ store: deps.notificationPreferences, getPrincipal: principalFor }));
-  }
 
   return app;
 }

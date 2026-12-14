@@ -1,5 +1,5 @@
 import { PREVIEW_PAIR_BUNDLE_MARKER, isPreviewPairBundle } from "@matrix-os/contracts/preview-pair";
-import { sql } from 'kysely';
+import { sql, type Insertable, type Selectable } from 'kysely';
 import { z } from 'zod/v4';
 import type {
   HostBundleChannelRecord,
@@ -9,6 +9,10 @@ import type {
   NewHostBundleRelease,
   PlatformDB,
 } from '../db.js';
+import {
+  LEGACY_HOST_BUNDLE_SUPPORTED_IMAGES,
+  canonicalSupportedImages,
+} from '../host-bundle-supported-images.js';
 
 /** Extracted verbatim from packages/platform/src/db.ts (S01 / T007): host bundle release and channel queries. */
 
@@ -22,7 +26,7 @@ export class HostBundleReleaseConflictError extends Error {
   }
 }
 
-function mapHostBundleRelease(row: HostBundleReleasesTable): HostBundleReleaseRecord {
+function mapHostBundleRelease(row: Selectable<HostBundleReleasesTable>): HostBundleReleaseRecord {
   return {
     version: row.version,
     channel: row.channel,
@@ -42,10 +46,13 @@ function mapHostBundleRelease(row: HostBundleReleasesTable): HostBundleReleaseRe
     createdAt: row.created_at,
     sourcePr: row.source_pr,
     sourceAuthor: row.source_author,
+    supportedImages: canonicalSupportedImages(row.supported_images),
   };
 }
 
-function toHostBundleReleaseRow(record: NewHostBundleRelease): HostBundleReleasesTable {
+type HostBundleReleaseInsertRow = Insertable<HostBundleReleasesTable> & { supported_images: string[] };
+
+function toHostBundleReleaseRow(record: NewHostBundleRelease): HostBundleReleaseInsertRow {
   const now = new Date().toISOString();
   return {
     version: record.version,
@@ -69,6 +76,9 @@ function toHostBundleReleaseRow(record: NewHostBundleRelease): HostBundleRelease
       : HostBundleTimestampSchema.parse(record.createdAt),
     source_pr: record.sourcePr ?? null,
     source_author: record.sourceAuthor ?? null,
+    supported_images: canonicalSupportedImages(
+      record.supportedImages ?? LEGACY_HOST_BUNDLE_SUPPORTED_IMAGES,
+    ),
   };
 }
 
@@ -86,6 +96,9 @@ export async function upsertHostBundleRelease(
 ): Promise<HostBundleReleaseRecord> {
   await db.ready;
   const row = toHostBundleReleaseRow(record);
+  // Supported images describe the immutable artifact. A retry that omits them
+  // keeps the recorded list; a retry that declares a different list conflicts.
+  const supportedImagesDeclared = record.supportedImages !== undefined;
   const saved = await db.executor
       .insertInto('host_bundle_releases')
       .values(row)
@@ -116,7 +129,8 @@ export async function upsertHostBundleRelease(
           .where(sql<boolean>`host_bundle_releases.size = ${row.size}`)
           // Provenance is immutable once recorded: a different PR or author is a conflict.
           .where(sql<boolean>`(${row.source_pr}::integer IS NULL OR host_bundle_releases.source_pr IS NULL OR host_bundle_releases.source_pr = ${row.source_pr}::integer)`)
-          .where(sql<boolean>`(${row.source_author}::text IS NULL OR host_bundle_releases.source_author IS NULL OR host_bundle_releases.source_author = ${row.source_author}::text)`),
+          .where(sql<boolean>`(${row.source_author}::text IS NULL OR host_bundle_releases.source_author IS NULL OR host_bundle_releases.source_author = ${row.source_author}::text)`)
+          .where(sql<boolean>`(${supportedImagesDeclared}::boolean IS FALSE OR host_bundle_releases.supported_images = ${row.supported_images}::text[])`),
       )
       .returningAll()
       .executeTakeFirst();

@@ -9,7 +9,6 @@ import {
 import { diagnosticErrorKind } from "../../lib/errors";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
-import { useProjectView } from "../../stores/project-view";
 import { useTabs } from "../../stores/tabs";
 import { CanonicalChatWorkspace } from "./CanonicalChatWorkspace";
 import { useScopedCanonicalChatClient } from "./CanonicalChatClientContext";
@@ -84,7 +83,7 @@ export function CanonicalChatRoute({
       delete<T>(path: string, body?: unknown, options?: JsonRequestOptions) {
         return options ? currentApi().delete<T>(path, body, options) : currentApi().delete<T>(path, body);
       },
-    });
+    }, { followUpSuggestions: true });
   }, [clientIdentity]);
   const client = scopedClient ?? localClient;
   const canonicalProjectId = useBoard((state) => {
@@ -220,7 +219,6 @@ export function CanonicalChatRoute({
           candidate.id === targetProjectId || candidate.slug === targetProjectId
         ));
         const projectSlug = project?.slug ?? targetProjectId;
-        useProjectView.getState().setView(projectSlug, "chats");
         useTabs.getState().openTab({
           kind: "project",
           projectSlug,

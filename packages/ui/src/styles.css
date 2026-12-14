@@ -1,3 +1,5 @@
+@source "./notifications";
+
 :root {
   --matrix-bg: #FAFAF9;
   --matrix-fg: #32352E;

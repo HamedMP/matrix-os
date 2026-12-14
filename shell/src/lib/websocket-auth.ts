@@ -35,10 +35,10 @@ function getCachedToken(gatewayUrl: string, now = Date.now()): string | null {
   return cachedToken;
 }
 
-async function fetchWebSocketToken(gatewayUrl: string): Promise<string | null> {
+async function fetchWebSocketCredential(gatewayUrl: string, signal: AbortSignal) {
   const res = await fetch(`${gatewayUrl}${WS_AUTH_PATH}`, {
     credentials: "same-origin",
-    signal: AbortSignal.timeout(10_000),
+    signal: signal,
   });
   if (!res.ok) {
     return null;
@@ -47,6 +47,12 @@ async function fetchWebSocketToken(gatewayUrl: string): Promise<string | null> {
   if (typeof body.token !== "string" || typeof body.expiresAt !== "number") {
     return null;
   }
+  return { token: body.token, expiresAt: body.expiresAt };
+}
+
+async function fetchWebSocketToken(gatewayUrl: string): Promise<string | null> {
+  const body = await fetchWebSocketCredential(gatewayUrl, AbortSignal.timeout(10_000));
+  if (!body) return null;
   cachedToken = body.token;
   cachedExpiresAt = body.expiresAt;
   cachedGatewayUrl = gatewayUrl;
@@ -75,10 +81,13 @@ export async function getWebSocketAuthToken(): Promise<string | null> {
 export async function buildAuthenticatedWebSocketUrl(
   path: string,
   query?: Record<string, string | undefined>,
-  options?: { requireToken?: boolean },
+  options?: { requireToken?: boolean; gatewayUrl?: string; signal?: AbortSignal },
 ): Promise<string> {
-  const gatewayUrl = new URL(getGatewayWs());
-  const explicitComputerPrefix = gatewayUrl.pathname.replace(/\/ws\/?$/, "");
+  const gatewayUrl = new URL(options?.gatewayUrl ?? getGatewayWs());
+  if (options?.gatewayUrl) gatewayUrl.protocol = gatewayUrl.protocol === "https:" ? "wss:" : "ws:";
+  const explicitComputerPrefix = options?.gatewayUrl
+    ? gatewayUrl.pathname.replace(/\/$/, "")
+    : gatewayUrl.pathname.replace(/\/ws\/?$/, "");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   gatewayUrl.pathname = `${explicitComputerPrefix}${normalizedPath}`;
   gatewayUrl.search = "";
@@ -97,7 +106,11 @@ export async function buildAuthenticatedWebSocketUrl(
     return gatewayUrl.toString();
   }
 
-  const token = await getWebSocketAuthToken();
+  // A client keyed to a session must never reuse a token cached for a previous owner.
+  const token = options?.signal
+    ? (await fetchWebSocketCredential(options.gatewayUrl ?? getGatewayUrl(),
+      AbortSignal.any([options.signal, AbortSignal.timeout(10_000)])))?.token
+    : await getWebSocketAuthToken();
   if (!token && options?.requireToken) {
     throw new WebSocketCredentialUnavailableError();
   }

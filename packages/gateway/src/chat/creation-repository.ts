@@ -6,6 +6,8 @@ import type { ChatDatabase, ChatsTable } from "./database.js";
 import { ChatConflictError, ChatNotFoundError } from "./errors.js";
 import { jsonb, toChatRecord, type ChatOwner, type ChatRecord, type ChatOutboxEventType } from "./records.js";
 import type { CreateChatInput } from "./repository.js";
+import { writeChatExecutionDefault } from "./execution-defaults.js";
+import { projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 export interface ServerChatInsertReceipt { readonly serverChatInsert: unique symbol }
 export type ServerCreatedEmptyChatHook = (tx: Executor, owner: ChatOwner, chatId: string, receipt: ServerChatInsertReceipt) => Promise<void>;
@@ -31,6 +33,8 @@ async function onInserted(hook: ServerCreatedEmptyChatHook | undefined, tx: Exec
 }
 export interface ChatCreationOptions { onServerCreatedEmptyChat?: ServerCreatedEmptyChatHook }
 interface ChatCreationDependencies extends ChatCreationOptions {
+  /** The project board's hook (spec 2699): a project chat and its task commit together. */
+  projectChatHook?: ProjectChatHook | null;
   transact<T>(fn: (trx: Executor) => Promise<T>): Promise<T>;
   hydrateRecord(tx: Executor, owner: ChatOwner, chatId: string): Promise<ChatRecord | null>;
   toPrincipalRecord(tx: Executor, owner: ChatOwner, row: Selectable<ChatsTable>): Promise<ChatRecord>;
@@ -45,7 +49,11 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
   CanonicalChatRequestIdSchema.parse(input.clientRequestId);
   if (input.projectId !== undefined) requireSafeRef(input.projectId);
   if (input.currentSelection !== undefined) CanonicalChatModelSelectionSchema.parse(input.currentSelection);
+  if (input.defaultWorktreeId !== undefined && input.projectId === undefined) throw new TypeError("A default worktree needs a Project");
   const timestamp = new Date().toISOString();
+  const bindDefault = (trx: Executor, chatId: string) => input.defaultWorktreeId === undefined || input.projectId === undefined
+    ? Promise.resolve()
+    : writeChatExecutionDefault(trx, owner, chatId, { projectId: input.projectId, worktreeId: input.defaultWorktreeId });
 
   return deps.transact(async (trx) => {
     const candidate = toChatRecord({
@@ -64,6 +72,7 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
       revision: 0,
       message_count: 0,
       collaboration: null,
+      slack_private_source: false,
       user_state: null,
       shell_state: null,
       fork_provenance: null,
@@ -106,6 +115,8 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
         .where("create_request_id", "=", input.clientRequestId)
         .executeTakeFirst();
       if (!existing) throw new ChatConflictError(input.id, 0);
+      // A retried create keeps the same Chat and still binds its default root.
+      await bindDefault(trx, existing.id);
       const record = await deps.hydrateRecord(trx, owner, existing.id);
       if (!record) throw new ChatNotFoundError(existing.id);
       return record;
@@ -127,6 +138,15 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
       last_opened_at: null,
     }).execute();
     await onInserted(deps.onServerCreatedEmptyChat, trx, owner, inserted.id);
+    await bindDefault(trx, inserted.id);
+    if (inserted.project_id !== null && deps.projectChatHook) {
+      // The board hook may copy a linked task's title or archive onto the new chat. It runs before
+      // the chat.created event and the answer are built, so both carry the committed row.
+      await deps.projectChatHook.created(trx, owner, projectChatSnapshot(inserted), input.ticket);
+      const current = await trx.selectFrom("chats").selectAll().where("id", "=", inserted.id).executeTakeFirstOrThrow();
+      await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
+      return deps.toPrincipalRecord(trx, owner, current);
+    }
     await deps.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
     return deps.toPrincipalRecord(trx, owner, inserted);
   });

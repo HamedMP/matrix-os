@@ -64,7 +64,7 @@ describe("CanvasWindow design-system title bars", () => {
       closedPaths: new Set(),
       closedLayouts: new Map(),
       focusedWindowId: appWindow.id,
-      fullscreenWindowId: null,
+      canvasFullscreenWindowId: null,
     });
   });
 
@@ -117,7 +117,7 @@ describe("CanvasWindow design-system title bars", () => {
 
   it("keeps publishing available in fullscreen when the canvas is zoomed below the interaction threshold", async () => {
     useCanvasTransform.setState({ zoom: 0.2 });
-    useWindowManager.setState({ fullscreenWindowId: appWindow.id });
+    useWindowManager.setState({ canvasFullscreenWindowId: appWindow.id });
 
     await renderWindow();
 

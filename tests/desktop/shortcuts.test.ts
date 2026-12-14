@@ -9,7 +9,9 @@ import {
   handleNewContextShortcut,
   handleNewAgentRunShortcut,
   handleNewTopLevelTabShortcut,
+  releaseShortcutAction,
   runShortcutAction,
+  OWNED_SHORTCUT_EVENT,
   useGlobalShortcuts,
 } from "@desktop/renderer/src/features/mission-control/shortcuts";
 import { useClosedApps } from "@desktop/renderer/src/stores/closed-apps";
@@ -430,7 +432,7 @@ describe("shortcuts that open or focus an app", () => {
     useTabs.setState(useTabs.getInitialState(), true);
     useDesktopSurfaces.setState(useDesktopSurfaces.getInitialState(), true);
     useUi.setState(useUi.getInitialState(), true);
-    useBoard.setState({ projects: [], activeProjectSlug: null, cardsByProject: {} });
+    useBoard.setState({ projects: [], activeProjectSlug: null });
     useProjectView.setState({ entries: {}, runtimeScope: null });
     useProjectWorkspaces.setState({ entries: {} });
     useProjectChatLauncher.setState({ composerRequest: null });
@@ -514,6 +516,55 @@ describe("shortcuts that open or focus an app", () => {
     expectShownAndActive(settingsId);
   });
 
+  it.each(["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const)(
+    "%s is announced to the feature that owns it",
+    (id) => {
+      const seen: unknown[] = [];
+      const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+      window.addEventListener(OWNED_SHORTCUT_EVENT, listener);
+      try {
+        runShortcutAction(id);
+      } finally {
+        window.removeEventListener(OWNED_SHORTCUT_EVENT, listener);
+      }
+      expect(seen).toEqual([{ id, phase: "down" }]);
+    },
+  );
+
+  function ownedEvents(act: () => void): unknown[] {
+    const seen: unknown[] = [];
+    const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(OWNED_SHORTCUT_EVENT, listener);
+    try {
+      act();
+    } finally {
+      window.removeEventListener(OWNED_SHORTCUT_EVENT, listener);
+    }
+    return seen;
+  }
+
+  it.each(["agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate"] as const)(
+    "the release of %s is announced to the feature that owns it",
+    (id) => {
+      expect(ownedEvents(() => releaseShortcutAction(id))).toEqual([{ id, phase: "up" }]);
+    },
+  );
+
+  it("the release of an action the main window runs itself does nothing", () => {
+    expect(ownedEvents(() => releaseShortcutAction("app.launcher"))).toEqual([]);
+    expect(useUi.getState().appLauncherOpen).toBe(false);
+  });
+
+  it("still announces a release while the Getting Started wizard is open, so a hold cannot stick", () => {
+    const release = holdGetStartedBlocking();
+    try {
+      expect(ownedEvents(() => runShortcutAction("voice.talk"))).toEqual([]);
+      expect(ownedEvents(() => releaseShortcutAction("voice.talk"))).toEqual([{ id: "voice.talk", phase: "up" }]);
+    } finally {
+      release();
+    }
+  });
+
   it("chat.new-thread shows the project's Chat whose window was closed", () => {
     useBoard.setState({ projects: [{ slug: "matrix-os", name: "Matrix OS" }], activeProjectSlug: "matrix-os" });
     const projectId = withApp(
@@ -589,7 +640,6 @@ describe("handleNewAgentRunShortcut", () => {
       projectSlug: "matrix-os",
       title: "Chat",
     });
-    expect(useProjectView.getState().viewFor("matrix-os")).toBe("chats");
     expect(useProjectChatLauncher.getState().composerRequest).toMatchObject({ projectId: "matrix-os" });
     expect(useCodingAgentWorkspace.getState().composerFocusRequestId).toBe(focusRequestId + 1);
     expect(useUi.getState().composerOpen).toBe(false);
@@ -615,8 +665,6 @@ describe("handleNewAgentRunShortcut", () => {
       tab.kind === "work" && tab.workRoute === "project"
     ))).toHaveLength(1);
     expect(useProjectChatLauncher.getState().composerRequest).toMatchObject({ projectId: "matrix-os" });
-    expect(useProjectView.getState().viewFor("matrix-os")).toBe("chats");
-    expect(useProjectView.getState().viewFor("website")).toBe("overview");
   });
 
   it("keeps the legacy composer open when desktop workspace routing is disabled", () => {
@@ -659,7 +707,7 @@ describe("runShortcutAction", () => {
     useDesktopSurfaces.setState(useDesktopSurfaces.getInitialState(), true);
     useUi.setState(useUi.getInitialState(), true);
     useClosedApps.setState(useClosedApps.getInitialState(), true);
-    useBoard.setState({ projects: [], activeProjectSlug: null, cardsByProject: {} });
+    useBoard.setState({ projects: [], activeProjectSlug: null });
     listeners = new Map();
     invoke = vi.fn(async () => ({ ok: true }));
     vi.stubGlobal("operator", {
@@ -734,6 +782,30 @@ describe("runShortcutAction", () => {
     expect(useTabs.getState().activeTabId).toBe(terminalId);
     unmount();
     expect(listeners.has("shortcut:action")).toBe(false);
+  });
+
+  it("turns main's press and release of the talk key into a down and an up for the voice feature", () => {
+    const seen: unknown[] = [];
+    const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+    window.addEventListener(OWNED_SHORTCUT_EVENT, listener);
+    const { unmount } = renderHook(() => useGlobalShortcuts());
+
+    listeners.get("shortcut:action")?.({ id: "voice.talk" });
+    listeners.get("shortcut:action")?.({ id: "voice.talk", phase: "up" });
+    unmount();
+    window.removeEventListener(OWNED_SHORTCUT_EVENT, listener);
+
+    expect(seen).toEqual([{ id: "voice.talk", phase: "down" }, { id: "voice.talk", phase: "up" }]);
+  });
+
+  it("does not run an action again on its release", () => {
+    const [, terminalId] = openTwoWindows();
+    renderHook(() => useGlobalShortcuts());
+
+    listeners.get("shortcut:action")?.({ id: "app.next", phase: "down" });
+    expect(useTabs.getState().activeTabId).toBe(terminalId);
+    listeners.get("shortcut:action")?.({ id: "app.next", phase: "up" });
+    expect(useTabs.getState().activeTabId).toBe(terminalId);
   });
 
   it("no longer handles shortcut keys in the page: main dispatches them", () => {

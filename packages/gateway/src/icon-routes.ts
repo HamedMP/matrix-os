@@ -9,6 +9,7 @@ import {
   UNVERSIONED_ICON_MAX_AGE_SECONDS,
   VERSIONED_ICON_MAX_AGE_SECONDS,
 } from "./icon-metadata.js";
+import { isNotModified } from "./security/document-isolation.js";
 
 type IconPathResolver = (homePath: string, requestedFile: string) => Promise<string | null>;
 
@@ -49,7 +50,7 @@ function createIconHandler(homePath: string, resolveIconPath: IconPathResolver) 
       "CDN-Cache-Control": `public, max-age=${maxAge}`,
       "ETag": etag,
     };
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
+    if (isNotModified(c, headers["Content-Type"], etag)) return c.body(null, 304, headers);
     if (c.req.method === "HEAD") return c.body(null, 200, headers);
     let iconBody;
     try {

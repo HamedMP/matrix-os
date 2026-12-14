@@ -6,6 +6,7 @@ import { BrowserPermissionReviewProvider, BrowserPermissionReminder } from "@mat
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
+import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
 import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
@@ -24,23 +25,29 @@ import { ChatComposerColumn, ChatNewChatContent, useChatReadState, CanonicalChat
 import type { CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 import { supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode } from "react";
+import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useContext, type ReactNode } from "react";
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
+import { CanonicalChatFailureMessage } from "./chat/CanonicalChatFailureMessage";
+import { canonicalFailureInput } from "@/lib/canonical-chat-terminal-notices";
 import { ChatContextReceipt } from "@matrix-os/ui";
 import { ChatRunContextSchema, type CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { ChatInput } from "./chat/ChatInput";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
 import { BotModelRecoveryProvider, BotModelFailureNotice, useDirectBotBinding, useBotExecution, BotBindingStatus, BotDraftRecoveryPanel, useBotConversationSummaries, BotChatPanel, BotComposerControls, ChatAgentsRailSection, ChatAgentsWorkspace, ChatAgentsContent, createAgentProviderCatalogSource, useChatAgentsNavigation, useCloseAgentsOnDraftRequest, type ChatAgentClient } from "@matrix-os/ui";
+import { BOT_CONNECTION_REQUEST_ACTIVITY_ID, BOT_SETTINGS_PROPOSAL_ACTIVITY_ID } from "@matrix-os/contracts";
+import { useShellConnectionChanges } from "./onboarding-widget/use-shell-connection-changes";
 import type { ChatSubmitOptions } from "@/hooks/useChatState";
 import { ChatSharing } from "./chat/ChatSharing";
 import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
 import { WebProjectsNav, type ProjectTitleOverrides } from "./chat/WebProjectsNav";
 import { FocusedWebProject } from "./chat/FocusedWebProject";
 import { WebProjectHome } from "./chat/WebProjectHome";
-import { readWebProjectAgentContext } from "./chat/WebProjectAgentContext";
+import { ChatTicketBar } from "./chat/ChatTicketBar";
+import { useProjectHomeView } from "./chat/project-home-view";
+import { readWebProjectAgentContext, WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebProject } from "./chat/web-projects";
 import { getGatewayUrl } from "@/lib/gateway";
 import { SharedWithMeNav } from "./chat/SharedWithMeNav";
@@ -55,8 +62,8 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { botTranscriptPlacement, BotTranscriptRunState, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptLayout, BotScheduledInputText } from "./BotTranscriptState";
-import {RoutineMessageMeta,RoutineMessageReadNotice,ScheduledMessageMeta} from "@matrix-os/ui";
+import { botTranscriptPlacement, BotTranscriptRunState, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptLayout } from "./BotTranscriptState";
+import {RoutineOccurrenceMessage, RoutineMessageReadNotice} from "@matrix-os/ui";
 import { type ChatMessage, groupMessages } from "@/lib/chat";
 import {
   Conversation,
@@ -72,6 +79,7 @@ import { getMessageSuggestions } from "@/components/ai-elements/suggestions-util
 import { ToolCallGroup } from "@/components/ToolCallGroup";
 import { Button } from "@/components/ui/button";
 import { ShellNotificationCard } from "@/components/ShellNotificationCard";
+import { useNotificationChatPresence } from "@/components/notifications/NotificationChatPresence";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -99,7 +107,6 @@ import {
 import { DeleteChatDialog, useDeleteChatDialog } from "./chat/DeleteChatDialog";
 import {
   PlusIcon,
-  PanelLeftIcon,
   PanelLeftOpenIcon,
   PanelLeftCloseIcon,
   SearchIcon,
@@ -163,6 +170,7 @@ interface ChatAppProps {
   onUpdateReadState?: (chatId: string, input: import("@matrix-os/contracts").CanonicalUpdateChatReadStateRequest) => Promise<boolean>;
   messages: ChatMessage[];
   sessionId: string | undefined;
+  loadedChatId?: string;
   busy: boolean;
   activeRunId?: string;
   onAbortCurrent?: () => void;
@@ -226,6 +234,8 @@ interface ChatAppProps {
     decision: CanonicalChatApprovalDecision,
     browserChoice?: BrowserPermissionChoice,
   ) => Promise<boolean>;
+  /** Retries a failed turn; resolves false when the retry was not admitted. */
+  onRetryTurn?: (turnId: string) => Promise<boolean>;
   composerDraftRequest?: ChatAgentDraftRequest | null;
   onComposerDraftConsumed?: (id: number) => void;
   onProviderSetupAction?: (
@@ -245,6 +255,7 @@ function ChatAppContent({
   active = true, visible = true, readState, displayedThroughSeq = 0, onUpdateReadState,
   messages,
   sessionId,
+  loadedChatId,
   busy,
   activeRunId,
   onAbortCurrent,
@@ -266,6 +277,7 @@ function ChatAppContent({
   boundProviderInstanceId,
   browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
+  onRetryTurn,
   onSubmitInput,
   composerDraftRequest,
   onComposerDraftConsumed,
@@ -285,7 +297,13 @@ function ChatAppContent({
     : undefined;
   const projectHome = !mobile && !sessionId && !collaborationView && focusedProject
     && (!onSetChatProject || chatProjectId === focusedProject.id) ? focusedProject : undefined;
+  const [projectHomeView, setProjectHomeView, composeInProject] = useProjectHomeView(projectHome?.id);
+  // Bumped when the board opens a task's server-created chat, so the focused rail reloads its project chats.
+  const [projectChatsRevision, setProjectChatsRevision] = useState(0);
+  const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
   const agentsNavigation = useChatAgentsNavigation();
+  const subscribeToConnectionChanges = useShellConnectionChanges();
+  const settingsNavigation = useContext(WebProjectAgentContextNavigation);
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
   const [localUnreadOnly, setUnreadOnly] = useState(false);
@@ -312,10 +330,13 @@ function ChatAppContent({
     setAgentDraftRequest(null);
     createChat(projectId);
   };
-  const onNewChat = () => { setArchivesOpen(false); startNewChat(mobile ? undefined : focusedProject?.id); };
+  // A new project chat shows the composer even when the project's remembered view is Board.
+  const startComposingChat = (projectId?: string) => { composeInProject(projectId ?? null); startNewChat(projectId); };
+  const onNewChat = () => { setArchivesOpen(false); startComposingChat(mobile ? undefined : focusedProject?.id); };
   const openProjectHome = (project: WebProject) => {
     if (isCurrentAuthority && !isCurrentAuthority()) return;
     setArchivesOpen(false);
+    composeInProject(null);
     setProjectFocus({ identity: webProjects.identity, id: project.id });
     if (!mobile && projectHome?.id !== project.id) startNewChat(project.id);
   };
@@ -414,8 +435,10 @@ function ChatAppContent({
     active: active && !mobile,
     projectName: id => webProjects.projects.find(project => project.id === id || project.slug === id)?.name,
   });
+  const watchingChat = active && !agentsNavigation?.opened && (mobile || !archivesOpen);
   useChatReadState({ chatId: sessionId, state: readState, throughSeq: displayedThroughSeq,
-    active: active && !agentsNavigation?.opened && (mobile || !archivesOpen), onRead: onUpdateReadState });
+    active: watchingChat, onRead: onUpdateReadState });
+  useNotificationChatPresence(loadedChatId === sessionId ? loadedChatId : undefined, watchingChat && visible, Boolean(activeRunId));
   const [renamedTitles, setRenamedTitles] = useState<ProjectTitleOverrides>({});
   const rememberRenamedTitle = (chatId: string, title: string, titleVersion: number) => setRenamedTitles(current =>
     Object.fromEntries([...Object.entries(current).filter(([id]) => id !== chatId), [chatId, { title, titleVersion }]].slice(-100)));
@@ -432,6 +455,7 @@ function ChatAppContent({
   };
   // Bumped by approval cards to open the composer's Permission mode picker, as on Electron Desktop.
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
+  const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
   const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
@@ -524,9 +548,12 @@ function ChatAppContent({
       return onSubmit(text, files, { ...submission, ...callbacks });
     };
     if (directBotId && botPresentation) {
+      const resources = botPresentation.kind === "custom"
+        ? [...(mentionOptions?.resources ?? []), ...botExecution.consentResources]
+        : mentionOptions?.resources;
       return submit({ displayText: text, instanceId: botPresentation.selection.instanceId, model: botPresentation.selection.model,
         interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.kind === "custom" ? mentionOptions?.permissionMode ?? botPresentation.permissionMode : "default", modelOptions: botPresentation.selection.options ?? [],
-        ...((botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources)?.length ? { resources: botPresentation.kind === "custom" ? botExecution.consentResources : mentionOptions?.resources } : {}),
+        ...(resources?.length ? { resources } : {}),
         ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}),
       });
     }
@@ -607,6 +634,9 @@ function ChatAppContent({
     read: onUpdateReadState ? conv => { void onUpdateReadState(conv.id, conv.readState?.unread ? {type:"mark_read",throughSeq:conv.readState.latestIncomingSeq,baseVersion:conv.readState.version} : {type:"mark_unread"}); } : undefined,
   });
   const suggestions = getMessageSuggestions(messages);
+  const latestReply = messages.findLast(message => !message.tool && (message.role === "user" || message.role === "assistant"));
+  const followUp = latestReply?.role === "assistant" && latestReply.suggestedFollowUp
+    ? { messageId: latestReply.id, text: latestReply.suggestedFollowUp } : undefined;
 
   const setupAnswer = Boolean(projectSetup.introduction || projectSetup.active);
   const setupView = setupAnswer || Boolean(projectSetup.draft);
@@ -631,7 +661,7 @@ function ChatAppContent({
   };
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
-    ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest}
+    ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
       onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
@@ -679,28 +709,7 @@ function ChatAppContent({
             : "w-0 overflow-hidden"
         }`}
       >
-        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between bg-background p-3 pb-2">
-          {/* The phone drawer closes from inside; wider layouts toggle from the Chat pane, like Electron. */}
-          {mobile ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Close Chat sidebar"
-              className={`${touchIcon} text-muted-foreground hover:text-foreground`}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <PanelLeftIcon className="size-4" />
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            className="flex flex-1 justify-start gap-2 text-sm"
-            onClick={onNewChat}
-            title="New chat"
-          >
-            <PlusIcon className="size-4" />New chat
-          </Button>
-        </div>
+        <WebChatRailHeader mobile={mobile} touchIcon={touchIcon} onClose={() => setSidebarOpen(false)} onNewChat={onNewChat} />
 
         {/* Search remains reachable while the conversation list scrolls. */}
         {!mobile ? <WebChatRailControls active={active} onSearch={revealSearch} sourceFilter={sourceFilter} onSourceFilter={setSourceFilter}/> : <div className="px-3 pb-2">
@@ -728,7 +737,7 @@ function ChatAppContent({
           onOpenSharedHome();
           if (mobile) setSidebarOpen(false);
         }} /> : null}
-        <div className="px-2 pb-2" hidden={Boolean(focusedProject)}><ChatAgentsRailSection visible={visible && sidebarOpen} activeChatId={sessionId} activeAgentId={directBotId} menuZIndex={SHELL_Z_INDEX.popover} client={agentClient} summaryClient={summaryClient} isCurrent={isCurrentAuthority} onOpenBotChat={onSwitchConversation} onStartChat={startAgentChat} onOpen={() => { setArchivesOpen(false); if (mobile) setSidebarOpen(false); }} onSetup={openProviderSettings} /></div>
+        <div className={`pb-2 ${WEB_CHAT_RAIL_INSET}`} hidden={Boolean(focusedProject)}><ChatAgentsRailSection visible={visible && sidebarOpen} activeChatId={sessionId} activeAgentId={directBotId} menuZIndex={SHELL_Z_INDEX.popover} client={agentClient} summaryClient={summaryClient} isCurrent={isCurrentAuthority} onOpenBotChat={onSwitchConversation} onStartChat={startAgentChat} onOpen={() => { setArchivesOpen(false); if (mobile) setSidebarOpen(false); }} onSetup={openProviderSettings} /></div>
         {mobile ? <div className="flex gap-2 px-3 pb-2 text-xs">
           <Button variant="ghost" size="sm" className="aria-pressed:bg-accent" aria-pressed={!unreadOnly} onClick={() => { setUnreadOnly(false); onUnreadFilterChange?.(false); }}>All</Button>
           <Button variant="ghost" size="sm" className="aria-pressed:bg-accent" aria-pressed={unreadOnly} onClick={() => { setUnreadOnly(true); onUnreadFilterChange?.(true); }}>Unread</Button>
@@ -753,7 +762,7 @@ function ChatAppContent({
                 </button> : null}
                 {serverSearch.loadMoreError ? <p role="alert">Could not load more results. Try again.</p> : null}
               </> : null}
-            </section> : focusedProject ? <FocusedWebProject key={`${webProjects.identity}/${focusedProject.id}/${unreadOnly}`} project={focusedProject} gatewayUrl={projectGatewayUrl} chats={projectChats(visibleConversations, focusedProject)}
+            </section> : focusedProject ? <FocusedWebProject key={`${webProjects.identity}/${focusedProject.id}/${unreadOnly}/${projectChatsRevision}`} project={focusedProject} gatewayUrl={projectGatewayUrl} chats={projectChats(visibleConversations, focusedProject)}
               listedChatIds={listedChatIds} scopeKey={railOrder.scopeKey} activeChatId={sessionId} activeChatTitle={activeConversationTitle} renamedTitles={renamedTitles}
               onSelectChat={onSwitchConversation} renderRow={renderRailRow} renderOlderRow={renderConversationRow} onBack={() => setProjectFocus(null)} onOpenHome={mobile ? undefined : () => openProjectHome(focusedProject)} mobile={mobile}
               unreadOnly={unreadOnly} sourceFilter={sourceFilter} searchQuery={searchQuery} onArchiveProject={onArchiveProjectChats ? archiveProject : undefined} loadNavigationPage={loadNavigationPage} refreshVersion={projectRefreshVersion} chatReadStateUpdates={chatReadStateUpdates}/> : <>
@@ -789,7 +798,7 @@ function ChatAppContent({
       {!mobile && archivesOpen && archiveClient ? <div className="relative flex min-w-0 flex-1">{windowControls || !sidebarOpen ? <div className="absolute left-3 top-2 z-10 flex items-center">{windowControls}{!sidebarOpen ? sidebarToggle : null}</div> : null}<ArchivedChatsPage key={JSON.stringify([authorityKey, projectGatewayUrl])}
         client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion}/></div> : null}
       {/* Main content */}
-      <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
+      <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent onOpenResourceSettings={settingsNavigation ? resource => (resource === "skills" ? settingsNavigation.openSkillsSettings : settingsNavigation.openMcpSettings)?.() : undefined} resourceSettingsOpen={settingsNavigation?.mcpSettingsOpen} client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
         {/* Top bar */}
@@ -868,7 +877,9 @@ function ChatAppContent({
             onSessionMetadata={handleSharedMetadata} headerContainer={collaborationHeaderContainer} />
         ) : <>
         {projectSetup.header}
-        <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
+        <BotChatPanel onOpenResourceSettings={settingsNavigation?.openAgentResourceSettings} subscribeToConnectionChanges={subscribeToConnectionChanges}
+          connectionRunId={messages.findLast(item => item.toolDisplay?.id === BOT_CONNECTION_REQUEST_ACTIVITY_ID && item.toolDisplay.state === "completed")?.requestId}
+          settingsRunId={messages.findLast(item => item.toolDisplay?.id === BOT_SETTINGS_PROPOSAL_ACTIVITY_ID && item.toolDisplay.state === "completed")?.requestId} key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
           headerLeading={<>
             {windowControls}{sidebarToggle}
             {!sidebarOpen ? <Button variant="ghost" size="icon" className={`${touchIcon} text-muted-foreground hover:text-foreground`} onClick={onNewChat} title="New chat"><PlusIcon className="size-4" /></Button> : null}
@@ -881,6 +892,10 @@ function ChatAppContent({
           </>}
           onModelChanged={() => setBotModelRevision(value => value + 1)} catalog={providerState.catalog} catalogLoading={providerState.loading} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh} refreshKey={(botEventRevision ?? 0) + botModelRevision}>
         {botDraftNavigation.recovery ? <BotDraftRecoveryPanel onReturn={botDraftNavigation.returnToOriginalDraft}/> : null}
+        {/* Every task is a chat: a project chat shows its ticket, also before its first message. */}
+        {!mobile && chatProjectId && sessionId ? <ChatTicketBar key={`${projectGatewayUrl}/${sessionId}`} gatewayUrl={projectGatewayUrl} chatId={sessionId}
+          project={webProjects.projects.find((project) => project.id === chatProjectId)}
+          onOpenDetails={(project, task) => { setProjectHomeView("board", project.id); setBoardDetails({ projectId: project.id, taskId: task.id }); openProjectHome(project); }} /> : null}
         {/* Empty state or conversation */}
         <BotTranscriptLayout empty={isEmpty}>{showEmpty=>showEmpty ? (
           <><div className="mx-auto w-full max-w-[720px] px-4"><BotTranscriptFallback placement={botTranscript}/><RoutineMessageReadNotice/></div><EmptyState
@@ -899,7 +914,10 @@ function ChatAppContent({
               conversations={projectChats(ordinaryConversations, projectHome)} historyIncomplete={navigationTruncated === true} historyRefreshKey={chatChangeRevision} historyRunStatusChange={chatRunStatusChange} knownChatIds={listedChatIds} botClient={summaryClient}
               onStartSetup={providerState.loading ? undefined : () => { void projectSetup.start(); }}
               setupPending={projectSetup.pending} setupError={projectSetup.error}
-              onSelectChat={onSwitchConversation} active={active !== false} /> : undefined}
+              onSelectChat={onSwitchConversation} active={active !== false} view={projectHomeView} onViewChange={setProjectHomeView}
+              onProjectChatsChanged={() => setProjectChatsRevision((revision) => revision + 1)}
+              detailsTaskId={boardDetails?.projectId === projectHome.id ? boardDetails.taskId : null} /> : undefined}
+            projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
@@ -918,17 +936,26 @@ function ChatAppContent({
                     return <div key={`tg-${id}`}><ToolCallGroup tools={group.messages} /><BotTranscriptRunState placement={botTranscript} index={groupIndex}/>{review}</div>;
                   }
                   const msg = group.message;
+                  const anchoredContent = <>
+                    <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
+                    <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
+                    {review}
+                  </>;
+                  if (msg.scheduledMessage) return anchoredContent;
+                  if (scheduled && scheduled.fire.attempts > 0) return <>
+                    {scheduled.fire.status === "completed" ? null : <RoutineOccurrenceMessage occurrence={scheduled}/>}
+                    {anchoredContent}
+                  </>;
                   const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
                   const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
                   return (
                     <div key={msg.id}>
                       {msg.id === projectSetup.messageId ? projectSetup.note : null}
-                      {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" || msg.scheduledMessage ? (
+                      {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" ? (
                         <Message from="user">
-                          {scheduled?<RoutineMessageMeta occurrence={scheduled}/>:msg.scheduledMessage?<ScheduledMessageMeta {...msg.scheduledMessage}/>:null}
                           {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
                           {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-                            <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
+                            <span className="whitespace-pre-wrap break-words">{msg.content}</span>
                           </MessageContent> : null}
                         </Message>
                       ) : msg.metadata?.canonicalInput ? (
@@ -940,7 +967,14 @@ function ChatAppContent({
                             return onSubmitInput ? onSubmitInput(request.runId, request.requestId, input) : false;
                           }}
                         />
-                      ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" ? (
+                      ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" && canonicalFailureInput(msg) ? (
+                        <CanonicalChatFailureMessage failure={canonicalFailureInput(msg)!} catalog={providerState.catalog} handlers={{
+                          retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
+                          open_setup_terminal: collaborationView ? undefined : openProviderSettings,
+                          select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
+                          start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                        }} />
+                      ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage
                           chatId={sessionId}
                           message={msg}
@@ -963,6 +997,7 @@ function ChatAppContent({
                       ) : setupReply ? null : (
                     <AssistantBubble
                       content={msg.content}
+                      automaticSlackSummary={msg.metadata?.automaticSlackSummary === true}
                       attachments={msg.attachments}
                       openAttachment={path => openMessageFile(path, true)}
                       openFile={openMessageFile}
@@ -971,9 +1006,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                    <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
-                    <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
-                    {review}
+                    {anchoredContent}
                     </div>
                   );
                 }}</BotTranscriptMessages>
@@ -1020,6 +1053,7 @@ function ChatAppContent({
                 />
               ) : null}
               <ChatInput
+                followUp={visible && sessionId && !directBotId && !waitingTool ? followUp : undefined}
                 leadingControls={projectControl}
                 toolbarControls={composerToolbar}
                 queue={queuePanel}

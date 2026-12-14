@@ -57,16 +57,22 @@ This parity does not make the transports or conversation stores interchangeable.
 | `GET /slack/link`, `POST /api/slack/link/complete` | Matrix account session + private-DM single-use challenge | One verified Slack sender; account-only employees supported |
 | Channel binding `PUT`, workspace/link `DELETE` under `/api/slack/workspaces/` | Matrix account session + CSRF origin check | Current org admin; exact owner Project management and explicit output approval |
 | `POST /api/internal/slack/events` on home | Path/body/timestamp-bound platform HMAC | Exact host owner; live company Project authority or exact personal DM owner |
+| `POST /api/internal/slack/context` on home | Platform-to-home HMAC bound to request path, raw body and timestamp | Platform dispatch checks the enrolled source, current link/membership and active installation. Home verifies the exact owner/runtime and active private direct Chat/Bot binding. Invalid signatures get 401. Owner, runtime or binding mismatches get 403. Accepted events store excerpts without creating a Run or Slack reply destination. |
 | `POST /api/internal/slack/authorize` on home | Path/body/timestamp-bound platform HMAC | Exact Project owner/org/actor and live action; `publish_reply` also requires exact sending receipt, raw answer digest, canonical result and current source proofs |
 | Pi broker | Runtime/generation/run binding | Current group authority and immutable source/model/policy/root on every frame |
 | `POST /api/company-brain/scopes/:scopeId/sources` | Trusted Matrix principal | Host owner + scope publication authority |
 | Brain `GET` source/search under `/scopes/:scopeId` | Trusted Matrix principal | Current actor/source scope authority |
 | Brain scope/source `DELETE`, `GET /export` | Trusted Matrix principal | Host owner + scope authority; source deletion requires expected revision |
-| `POST /internal/slack/context` on platform | Exact registered home runtime credential | Fixed original receipt, current membership/scope/install; bounded untrusted page |
-| `POST /internal/slack/reactions` on platform | Exact registered home runtime credential | Fixed `eyes` reaction to the original invoking message; exact receipt and current publication authority |
-| `POST /internal/slack/replies` on platform | Exact registered home runtime credential | Fixed original receipt/destination, current publication approval/membership/scope/install |
+| `POST /internal/slack/context` on platform | Registered home credential + matching receipt owner and runtime ID | Fixed original receipt, current membership/scope/install; bounded untrusted page |
+| `POST /internal/slack/thread-context/access` on platform | Running owner home authenticates with registered handle and matching bearer credential. Platform derives owner and runtime from the machine. | Match owner, runtime, Bot, Chat and grant ID. Recheck the installation generation, owner link and org/channel membership for the exact enrolled channel. Bad credentials get 401. A current authority or target mismatch yields `allowed: false` without channel metadata. |
+| `POST /internal/slack/reactions` on platform | Registered home credential + matching receipt owner and runtime ID | Fixed `eyes` reaction to the original invoking message; exact receipt and current publication authority |
+| `POST /internal/slack/replies` on platform | Registered home credential + matching receipt owner and runtime ID | Fixed original receipt/destination, current publication approval/membership/scope/install |
+
+The platform derives the runtime ID from the registered machine after validating its handle credential. A pending reply hint requires the same owner and runtime match. Legacy receipts without a runtime ID cannot authorize broker operations. Company Project authorization also checks that the current directory still resolves to the receipt's runtime before contacting the owner home.
 
 ## Resource/failure bounds
+
+Private Slack context retains up to 64 excerpts per owner. The 1,024 UTF-16-unit limit per stored excerpt includes the marker for shortened messages. Each prompt includes at most 4,096 UTF-8 bytes of untrusted excerpts for the current verified grant.
 
 Slack ingress: 256 KiB raw body, five-minute timestamp window, home enqueue deadline below Slack's three-second acknowledgement budget. API fetches: 10 seconds, no unbounded retries. OAuth/link challenges expire in ten minutes. Leases prevent concurrent receipt processing; expired pending claims are recoverable, uncertain external effects are not replayed. Persistent receipts have recurring retention cleanup. Brain scopes cap 1,000 documents and 8 MiB of text; context retrieves at most five sources. Messages cap 40,000 characters at ingress and 8,000 in the prompt, with a truncation marker. Thread reads cap one page, 20 messages and 16 KiB; unavailable/partial context is stated truthfully. Inbox/outbox passes and retry counts are bounded. Brain export and source bodies are capped. All timers and registries drain on shutdown. Only owners destroy database resources.
 

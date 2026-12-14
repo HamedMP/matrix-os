@@ -1,3 +1,6 @@
+import type { RuntimeUpstream } from './substrates/types.js';
+
+const OWNED_UPSTREAM_CONNECT_TIMEOUT_MS = 10_000;
 import { buildPreviewTerminalAccess } from "./preview-terminal-access.js";
 import { isPilotCohortMember, loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createConnection, type Socket } from 'node:net';
@@ -48,7 +51,8 @@ import {
 import { resolveContainerEndpoint } from './container-endpoint.js';
 import { describeError } from './platform-route-utils.js';
 import { isRejectingWebSocketUpgrade, rejectWebSocketUpgrade, type WebSocketUpgradeRejectionStatus } from './websocket-upgrade-rejection.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsPinResolver, resolveCustomerVpsTlsMode, verifyCustomerVpsPeer, type CustomerVpsTlsPolicy } from './customer-vps-tls.js';
+import { loadCustomerVpsPins } from './database/user-machine-tls.js';
 import { handleInternalGeminiLiveProxyUpgrade } from './gemini-live-proxy.js';
 import { isCollaborationWebSocketCandidate, parseRelaySocketPath } from './collaboration/relay.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
@@ -69,6 +73,8 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
   server: Server;
   app: PlatformWebSocketTelemetry;
   db: PlatformDB;
+  /** The policy shared with the HTTP pool; absent, one is built from the same environment and database. */
+  customerVpsTls?: CustomerVpsTlsPolicy;
   docker?: Dockerode;
   clerkAuth?: ClerkAuth;
   env: PlatformWebSocketEnv;
@@ -84,7 +90,7 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
     runtimeSlot?: string,
     provisioningClass?: string,
   ): Promise<EntitlementAccessDecision>;
-  /** On-demand runtimes are woken and addressed through their substrate; absent, they are unavailable. */
+  /** On-demand runtimes are woken and owned machines (spec 2707) are dialed through their substrate; absent, both are unavailable. */
   substrates?: SubstrateRegistry;
   /** S05: runtime control-stream upgrade (`/internal/collaboration/control`); handled before session routing. */
   collaborationDirect?: {
@@ -113,6 +119,10 @@ export function registerPlatformWebSocketUpgradeHandler(
     collaborationDirect,
     substrates,
   } = opts;
+  const customerVpsTls = opts.customerVpsTls ?? {
+    mode: resolveCustomerVpsTlsMode(),
+    resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
+  };
 
   server.on('upgrade', async (req: IncomingMessage, socket, head) => {
     // Once the upstream has written its handshake response to the client, the client socket
@@ -385,13 +395,14 @@ export function registerPlatformWebSocketUpgradeHandler(
       return true;
     };
 
-    const buildUpgradeHeaders = (handle: string, includePlatformProof: boolean): string => (
+    const buildUpgradeHeaders = (handle: string, includePlatformProof: boolean, ownedUpstream?: RuntimeUpstream): string => (
       directUpgrade
         ? directUpgrade.headers
         : buildPlatformWebSocketUpgradeHeaders({
         incomingHeaders: req.headers,
         externalHost: host,
         handle,
+        ...(ownedUpstream && runningMachine ? { machine: runningMachine, upstreamHeaders: ownedUpstream.headers } : {}),
         userId: identity.userId,
         platformSecret,
         includePlatformProof: includePlatformProof && identity.source !== 'static-route',
@@ -442,6 +453,35 @@ export function registerPlatformWebSocketUpgradeHandler(
         refuse(403);
         return;
       }
+      if (runningMachine.substrate === 'owned') {
+        const ownedMachine = runningMachine;
+        const resolution = substrates?.resolveUpstream(ownedMachine, { path: webSocketProxyPath });
+        if (isCodeDomain || directUpgrade || !resolution || resolution.kind !== 'upstream') {
+          refuse(503);
+          return;
+        }
+        const ownedHost = resolution.upstream.hostHeader;
+        const headers = buildUpgradeHeaders(ownedMachine.handle, true, resolution.upstream);
+        const upstream = createTlsConnection({ host: ownedHost, port: 443, servername: ownedHost, rejectUnauthorized: true }, () => {
+          clearTimeout(connectDeadline);
+          if (!adoptUpstream(upstream)) return;
+          writeUpgradeRequest(upstream, ownedHost, headers);
+        });
+        // The tunnel dial has a deadline, and a client that leaves while it is
+        // still pending takes the half-open upstream with it.
+        const connectDeadline = setTimeout(() => upstream.destroy(new Error('owned upstream connect timeout')),
+          OWNED_UPSTREAM_CONNECT_TIMEOUT_MS);
+        connectDeadline.unref?.();
+        const abandon = () => { clearTimeout(connectDeadline); if (activeUpstream !== upstream) upstream.destroy(); };
+        socket.once('close', abandon);
+        upstream.once('close', () => { clearTimeout(connectDeadline); socket.off('close', abandon); });
+        upstream.on('error', (err) => {
+          upstream.destroy();
+          console.warn(`[platform] websocket owned upstream failed handle=${ownedMachine.handle} pathClass=${pathClass} error=${describeError(err)}`);
+          refuse(502);
+        });
+        return;
+      }
       if (runningMachine.substrate !== 'vps') {
         await proxyOnDemandWebSocket({ db, substrates, machine: runningMachine, identity, req, socket: socket as Socket, head,
           proxyPath: webSocketProxyPath, buildForwardedHeaders: (machine) => buildUpgradeHeaders(machine.handle, true),
@@ -455,17 +495,29 @@ export function registerPlatformWebSocketUpgradeHandler(
         refuse(503);
         return;
       }
+      const vpsAddress = runningMachine.publicIPv4;
       const upstreamHostHeader = isCodeDomain ? host : 'app.matrix-os.com';
       const headers = buildUpgradeHeaders(runningMachine.handle, true);
       const upstreamServerName = upstreamHostHeader.split(':')[0] ?? upstreamHostHeader;
       const upstream = createTlsConnection({
-        host: runningMachine.publicIPv4,
+        host: vpsAddress,
         port: 443,
         servername: upstreamServerName,
-        rejectUnauthorized: shouldVerifyCustomerVpsTls(),
+        rejectUnauthorized: customerVpsTls.mode === 'ca',
       }, () => {
-        if (!adoptUpstream(upstream)) return;
-        writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        const proceed = (): void => {
+          if (!adoptUpstream(upstream)) return;
+          writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        };
+        const verified = verifyCustomerVpsPeer(upstream, vpsAddress, customerVpsTls);
+        if (customerVpsTls.mode !== 'enforce') { proceed(); return; }
+        // Nothing, including the session headers, is written before the peer is verified.
+        verified.then(() => { if (upstream.destroyed) refuse(502); else proceed(); })
+          .catch((error: unknown) => {
+            // A home that already closed emits no further error, so answer here too.
+            if (!upstream.destroyed) upstream.destroy(error instanceof Error ? error : new Error('identity check failed'));
+            refuse(502);
+          });
       });
       upstream.on('error', (err) => {
         upstream.destroy();

@@ -77,6 +77,9 @@ export default function DesktopIconGrid({
                 target.removeEventListener("pointerup", up);
                 const dx = upEvent.clientX - startX;
                 const dy = upEvent.clientY - startY;
+                // React writes the new position; a drop that changes nothing must not leave the dragged one.
+                target.style.left = `${placement.x}px`;
+                target.style.top = `${placement.y}px`;
                 if (Math.abs(dx) + Math.abs(dy) > 3) {
                   onMove(placement.path, Math.max(0, placement.x + dx), Math.max(0, placement.y + dy));
                 }

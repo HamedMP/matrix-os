@@ -44,3 +44,33 @@ it("scrolls the new-Chat screen on a short phone so a tall composer's Send is re
   await expect.poll(() => page.locator("#sent").textContent()).toBe("1");
   await page.close();
 }, 30000);
+
+it("shows all four suggestions as slim rows in a small Chat window", async () => {
+  const page = await browser.newPage({ viewport: { width: 520, height: 460 } });
+  try {
+    await page.route("**/*", route => route.abort());
+    await page.setContent(`<html><style>${css}body{margin:0}</style><div id="root" data-composer-height="66"></div></html>`);
+    await page.addScriptTag({ content: script });
+    const rows = page.locator('[data-slot="chat-starter-cards"] button');
+    await rows.first().waitFor();
+    const scroll = await page.locator('[data-slot="chat-starter-scroll"]').boundingBox();
+    const boxes = await rows.evaluateAll(buttons => buttons.map(button => {
+      const rect = button.getBoundingClientRect();
+      const [icon, label] = [...button.children].map(child => child.getBoundingClientRect());
+      return { top: rect.top, bottom: rect.bottom, height: rect.height, beside: label!.left >= icon!.right && Math.abs((icon!.top + icon!.bottom) / 2 - (label!.top + label!.bottom) / 2) < 2 };
+    }));
+    expect(boxes).toHaveLength(4);
+    for (const box of boxes) {
+      expect(box.beside).toBe(true);
+      expect(box.height).toBeGreaterThanOrEqual(40);
+      expect(box.top).toBeGreaterThanOrEqual(scroll!.y);
+      expect(box.bottom).toBeLessThanOrEqual(scroll!.y + scroll!.height);
+    }
+    // A long label wraps in its row instead of being cut.
+    await rows.first().locator("span").last().evaluate(label => { label.textContent = "Explore and understand a very large codebase ".repeat(3); });
+    const long = await rows.first().evaluate(button => ({ height: button.getBoundingClientRect().height, clipped: button.scrollWidth > button.clientWidth || button.scrollHeight > button.clientHeight }));
+    expect(long.height).toBeGreaterThan(40);
+    expect(long.clipped).toBe(false);
+  } finally { await page.close(); }
+}, 30000);
+

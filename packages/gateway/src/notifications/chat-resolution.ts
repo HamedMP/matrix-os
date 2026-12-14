@@ -6,7 +6,7 @@ import type { NotificationDatabase } from "./schema.js";
 export async function resolveChatNotifications(
   db: Kysely<NotificationDatabase>, ownerId: string, chatId: string, now: number, interactionId?: string,
 ) {
-  await sql`
+  const result = await sql<{ id: string }>`
     UPDATE notification_events n SET state='resolved', resolved_at=${new Date(now)}, claim_token=NULL
     WHERE n.owner_id=${ownerId} AND n.chat_id=${chatId}
       AND ${unresolvedNotificationPredicate("n")} AND n.expires_at>${new Date(now)}
@@ -29,5 +29,7 @@ export async function resolveChatNotifications(
           ))
         ))
       )
+    RETURNING n.id
   `.execute(db);
+  return result.rows;
 }

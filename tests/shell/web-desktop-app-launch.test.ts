@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { normalizeBuiltInLayoutWindow, isRestorableBuiltInAppPath, routeAppBridgeLaunch } from "../../shell/src/lib/builtin-apps.js";
 import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   normalizeOsViewDesktopAppPath,
@@ -55,13 +56,23 @@ describe("web Desktop built-in app launch routing", () => {
     ]);
   });
 
-  it("routes VS Code externally and Editor to Files", () => {
+  it("routes VS Code externally and opens a dedicated Editor window", () => {
     expect(resolveWebDesktopBuiltInLaunch("__vscode__")?.kind).toBe("external-code");
     expect(resolveWebDesktopBuiltInLaunch("__editor__")).toEqual({
       kind: "app",
-      name: "Files",
-      path: "__file-browser__",
+      name: "Editor",
+      path: "__editor__",
     });
+  });
+
+  it("opens the canonical Editor from app bridges and restores its saved layout", () => {
+    const open = vi.fn();
+    routeAppBridgeLaunch("Caller-supplied title", "__editor__", open);
+    expect(open).toHaveBeenCalledWith("Editor", "__editor__");
+    expect(isRestorableBuiltInAppPath("__editor__")).toBe(true);
+    expect(normalizeBuiltInLayoutWindow({
+      title: "Caller-supplied title", path: "__editor__", x: 12, y: 30, width: 800, height: 600,
+    })).toMatchObject({ title: "Editor", path: "__editor__", x: 12, y: 30 });
   });
 
   it("exposes the other OS view in the launcher without turning it into a desktop icon", () => {

@@ -5,7 +5,7 @@ import { constants, type Dir } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ChatAgentStore } from "../../packages/gateway/src/chat/agent-store.js";
@@ -95,6 +95,36 @@ describe("owner-controlled Chat Agent definitions", () => {
     expect((await store.get(owner, created.id))?.archived).toBe(false);
   });
 
+  it("persists the owner's exact review policy and its explicit pause across reopens", async () => {
+    const created = await store.create(owner, input);
+    const slackReviewPolicy = "Review requests for the linked repo based on the Slack thread.";
+    expect(created.slackReviewPolicy).toBeUndefined();
+    await expect(store.update(other, created.id, { baseRevision: created.revision, slackReviewPolicy }))
+      .rejects.toMatchObject({ code: "agent_not_found" });
+    const saved = await store.update(owner, created.id, { baseRevision: created.revision, slackReviewPolicy });
+    const root = join(home, "agents/custom/chat-bots");
+    const directory = join(root, (await readdir(root))[0]!);
+    const legacy = await readFile(join(directory, `${created.id}.md`), "utf8");
+    expect(legacy).not.toContain("slackReviewPolicy");
+    expect(legacy).not.toContain(slackReviewPolicy);
+    const sidecar = join(directory, `${created.id}.slack-review.json`);
+    const current = JSON.parse(await readFile(sidecar, "utf8"));
+    await writeFile(sidecar, JSON.stringify({
+      ...current, prepared: { revision: saved.revision + 1, updatedAt: saved.updatedAt, policy: null },
+    }));
+    expect((await store.get(owner, created.id))?.slackReviewPolicy).toBe(slackReviewPolicy);
+    await expect(store.update(owner, created.id, { baseRevision: created.revision, slackReviewPolicy: null }))
+      .rejects.toMatchObject({ code: "agent_conflict" });
+    const paused = await store.update(owner, created.id, { baseRevision: saved.revision, slackReviewPolicy: null });
+    expect(saved.slackReviewPolicy).toBe(slackReviewPolicy);
+    const restarted = new ChatAgentStore({ homePath: home, db });
+    try {
+      expect(await restarted.get(owner, created.id)).toMatchObject({ revision: paused.revision, slackReviewPolicy: null });
+      const renamed = await restarted.update(owner, created.id, { baseRevision: paused.revision, name: "Renamed" });
+      expect(renamed.slackReviewPolicy).toBeNull();
+    } finally { await restarted.close(); }
+  });
+
   it("retains archived roles for historical attribution but excludes them from normal lists", async () => {
     const created = await store.create(owner, input);
     const archived = await store.update(owner, created.id, { baseRevision: created.revision, archived: true });
@@ -103,6 +133,23 @@ describe("owner-controlled Chat Agent definitions", () => {
     expect(await store.get(owner, created.id)).toEqual(archived);
     const restored = await store.update(owner, created.id, { baseRevision: archived.revision, archived: false });
     expect(await store.list(owner)).toEqual([restored]);
+  });
+
+  it("repairs an interrupted policy binding when the owner re-saves the same value", async () => {
+    const created = await store.create(owner, input);
+    const slackReviewPolicy = "Use the Slack thread to identify PR review requests.";
+    const saved = await store.update(owner, created.id, { baseRevision: created.revision, slackReviewPolicy });
+    // Recreate the post-interruption state where the current files already landed
+    // but the old watch document has no corresponding policy fingerprint.
+    await sql`CREATE TABLE slack_pilot_review_rules (
+      owner_id TEXT NOT NULL, agent_id TEXT NOT NULL, revision BIGINT NOT NULL,
+      enabled BOOLEAN NOT NULL, contextual_enabled BOOLEAN NOT NULL, document JSONB NOT NULL
+    )`.execute(db);
+    await sql`INSERT INTO slack_pilot_review_rules VALUES (${owner.ownerId}, ${created.id}, 1, TRUE, FALSE, '{}'::jsonb)`.execute(db);
+    await store.update(owner, created.id, { baseRevision: saved.revision, slackReviewPolicy });
+    expect((await sql<{ revision: number; identity: string }>`
+      SELECT revision::integer, document->>'policyIdentity' AS identity FROM slack_pilot_review_rules
+    `.execute(db)).rows).toEqual([{ revision: 2, identity: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
   });
 
   it("round-trips a recipe and clears it with an explicit null update", async () => {

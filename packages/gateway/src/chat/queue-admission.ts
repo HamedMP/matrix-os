@@ -1,3 +1,4 @@
+import { admittedOwnerHttpInput } from "./owner-http-input.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatContextRequestHash, type ChatAgentContext } from "./agent-context.js";
 import { randomUUID } from "node:crypto";
@@ -11,6 +12,7 @@ import {
   canonicalExecutionRootProjectId,
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
+import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver } from "./execution-root.js";
 import {
   validateChatProviderSelection,
@@ -63,7 +65,8 @@ export async function enqueueCanonicalQueuedTurn(options: {
   owner: ChatOwner;
   chatId: string;
   input: CanonicalQueueChatTurnRequest;
-  repository: Pick<ChatRepository, "get" | "enqueueQueuedTurn" | "findQueuedAdmission">;
+  repository: Pick<ChatRepository, "get" | "enqueueQueuedTurn" | "findQueuedAdmission">
+    & Partial<Pick<ChatRepository, "getExecutionDefault">>;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   adapters: Pick<CanonicalChatProviderRegistry, "get">;
   executionRoots?: ChatExecutionRootResolver;
@@ -74,6 +77,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
   now: () => Date;
 }): Promise<CanonicalChatQueueAdmissionResponse> {
   const input = CanonicalQueueChatTurnRequestSchema.parse(options.input);
+  if (input.botCreation) throw new CanonicalQueueAdmissionError(safeError("capability_mismatch", "Send a new message with the current Bot draft after this run finishes."), 400);
   if (input.routineCreation && (options.owner.type !== "personal" || options.principal.userId !== options.owner.ownerId)) {
     throw new CanonicalQueueAdmissionError(safeError("authorization_failed", "Persistent task selection is unavailable."), 400);
   }
@@ -97,7 +101,8 @@ export async function enqueueCanonicalQueuedTurn(options: {
       409,
     );
   }
-  const prepared = await options.agentContext?.prepare(options.owner, options.chatId, input);
+  const ownerInput = admittedOwnerHttpInput(options.principal, options.owner, options.provenance);
+  const prepared = await options.agentContext?.prepare(options.owner, options.chatId, input, ownerInput);
   const effective = { ...input, ...prepared };
   const catalog = await options.catalog.getCatalog(options.principal, effective.selection);
   const requirements = chatProviderRequirements({ ...effective, parts: prepared ? input.parts.filter((part) =>
@@ -133,8 +138,12 @@ export async function enqueueCanonicalQueuedTurn(options: {
       400,
     );
   }
-  const rootRef = input.executionRoot
-    ?? (record.projectId ? { kind: "project" as const, projectId: record.projectId } : undefined);
+  // A turn that names no root runs where the Chat was set up to run: its default worktree, else its Project.
+  const rootRef = input.executionRoot ?? chatDefaultExecutionRoot(
+    record,
+    record.projectId && options.repository.getExecutionDefault ? await options.repository.getExecutionDefault(options.owner, options.chatId) : null,
+    validated.instance.supports,
+  );
   if (input.executionRoot && record.projectId
       && canonicalExecutionRootProjectId(input.executionRoot) !== record.projectId) {
     throw new CanonicalQueueAdmissionError(
@@ -157,7 +166,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
       );
     }
     try {
-      resolvedRoot = await options.executionRoots.resolve(options.owner, rootRef);
+      resolvedRoot = await resolveChatTurnRoot(options.executionRoots, options.owner, rootRef, input.executionRoot === undefined);
     } catch (error: unknown) {
       console.warn(
         "[chat/queue] Execution root resolution failed:",
@@ -171,6 +180,7 @@ export async function enqueueCanonicalQueuedTurn(options: {
   }
   const context = routineCreationContext(input, prepared?.context);
   const enqueued = await options.repository.enqueueQueuedTurn(options.owner, {
+    ...ownerInput,
     chatId: options.chatId,
     baseRevision: input.baseRevision,
     queuedTurnId: `qturn_${randomUUID().replaceAll("-", "")}`,

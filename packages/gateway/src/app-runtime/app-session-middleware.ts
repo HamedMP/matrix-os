@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { hasPlatformAssetAuthorization } from "./platform-asset-authorization.js";
 import { verifyAppSession, type AppSessionPayloadType } from "./app-session.js";
 import { SAFE_SLUG } from "./manifest-schema.js";
@@ -52,6 +52,15 @@ function sessionExpiredResponse(
   );
 }
 
+/** The valid session that this request carries for exactly this app, if any. */
+export function readAppSession(c: Context, slug: string, deriveKey: (slug: string) => Buffer): AppSessionPayloadType | null {
+  if (!SAFE_SLUG.test(slug)) return null;
+  const token = parseCookies(c.req.header("cookie") ?? "")[`matrix_app_session__${slug}`];
+  if (!token) return null;
+  const payload = verifyAppSession(deriveKey(slug), token, Math.floor(Date.now() / 1000));
+  return payload?.slug === slug ? payload : null;
+}
+
 export function appSessionMiddleware(
   deriveKey: (slug: string) => Buffer,
 ): MiddlewareHandler {
@@ -70,30 +79,9 @@ export function appSessionMiddleware(
 
     const correlationId = crypto.randomUUID();
 
-    // Parse the per-slug cookie
-    const cookieName = `matrix_app_session__${slug}`;
-    const cookieHeader = c.req.header("cookie") ?? "";
-    const cookies = parseCookies(cookieHeader);
-    const token = cookies[cookieName];
-
-    if (!token) {
-      const accept = c.req.header("accept") ?? "";
-      return sessionExpiredResponse(slug, accept, correlationId);
-    }
-
-    const key = deriveKey(slug);
-    const nowSec = Math.floor(Date.now() / 1000);
-    const payload = verifyAppSession(key, token, nowSec);
-
+    const payload = readAppSession(c, slug, deriveKey);
     if (!payload) {
-      const accept = c.req.header("accept") ?? "";
-      return sessionExpiredResponse(slug, accept, correlationId);
-    }
-
-    // Verify slug matches the cookie payload
-    if (payload.slug !== slug) {
-      const accept = c.req.header("accept") ?? "";
-      return sessionExpiredResponse(slug, accept, correlationId);
+      return sessionExpiredResponse(slug, c.req.header("accept") ?? "", correlationId);
     }
 
     // Inject verified session into context

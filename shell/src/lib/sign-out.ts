@@ -1,3 +1,4 @@
+import { closeWebNotificationsForSignOut } from "./web-notification-alerts";
 import { closeShellCollaborationSessions } from "@/lib/collaboration";
 import { clearBrowserChatNavigationCache, clearChatNavigationScopes } from "@matrix-os/ui";
 
@@ -48,6 +49,7 @@ export async function clearMatrixAppSession(
   clearBrowserChatNavigationCache();
   // S06 / T034: direct collaboration sessions end with the actor's app session.
   closeShellCollaborationSessions();
+  await closeWebNotificationsForSignOut();
 }
 
 export function isTimeoutError(error: unknown): boolean {

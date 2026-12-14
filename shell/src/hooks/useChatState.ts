@@ -72,6 +72,8 @@ export interface ChatState {
   setChatProject?: (projectId: string | null) => Promise<boolean>;
   messages: ChatMessage[];
   sessionId: string | undefined;
+  /** Identity of the matching detail currently available to render. */
+  loadedChatId?: string;
   busy: boolean;
   /** Cancellable run from the selected canonical Chat detail, separate from admission/loading. */
   activeRunId?: string;
@@ -117,6 +119,8 @@ export interface ChatState {
     decision: CanonicalChatApprovalDecision,
     browserChoice?: BrowserPermissionChoice,
   ) => Promise<boolean>;
+  /** Retries a failed turn; resolves false when the retry was not admitted. */
+  retryTurn?: (turnId: string) => Promise<boolean>;
 }
 
 export interface ChatSubmitOptions {

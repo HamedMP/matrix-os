@@ -279,6 +279,29 @@ describe('golden snapshot build service', () => {
     return { enqueued, service, hetzner };
   }
 
+  it('refuses to build an Ubuntu 26.04 snapshot from a bundle without 26.04 support', async () => {
+    const { enqueued, service, hetzner } = await setup();
+    await db.executor.updateTable('golden_snapshots').set({ base_image: 'ubuntu-26.04' })
+      .where('snapshot_id', '=', enqueued.snapshot.snapshotId).execute();
+
+    await expect(service.runBuildStep(enqueued.build.buildId))
+      .rejects.toThrow('Golden snapshot base image is not supported by its host bundle');
+    expect(hetzner.createServer).not.toHaveBeenCalled();
+    await expect(getGoldenSnapshotBuild(db, enqueued.build.buildId)).resolves.toMatchObject({ phase: 'requested' });
+  });
+
+  it('builds an Ubuntu 26.04 snapshot from a bundle that declares 26.04 support', async () => {
+    const { enqueued, service, hetzner } = await setup();
+    await db.executor.updateTable('golden_snapshots').set({ base_image: 'ubuntu-26.04' })
+      .where('snapshot_id', '=', enqueued.snapshot.snapshotId).execute();
+    await db.executor.updateTable('host_bundle_releases')
+      .set({ supported_images: ['ubuntu-24.04', 'ubuntu-26.04'] })
+      .where('version', '=', 'v1').execute();
+
+    await expect(service.runBuildStep(enqueued.build.buildId)).resolves.toBe('builder_boot');
+    expect(vi.mocked(hetzner.createServer).mock.calls[0]?.[0]).toMatchObject({ image: 'ubuntu-26.04' });
+  });
+
   it('uses a bounded configured deadline for the complete external callback phase', async () => {
     const runtimeConfig = {
       ...config,

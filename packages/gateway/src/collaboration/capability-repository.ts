@@ -18,6 +18,7 @@ import {
   type GrantRecord,
   type GrantRow,
 } from "./capability-records.js";
+import { hasPrivateSlackChatMaterial } from "../chat/drive-sharing-guard.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import { actorRetainsGrantAccess } from "./capability-directory-access.js";
 
@@ -123,6 +124,9 @@ export class CollaborationCapabilityRepository {
     return this.db.transaction().execute(async (trx) => {
       const scope = await lockDirectScope(trx, input.scopeId);
       await requireAcceptedOwner(trx, input.scopeId, input.actorId);
+      if (scope.kind === "chat" && await hasPrivateSlackChatMaterial(trx, scope.resource_id)) {
+        throw new CollaborationRepositoryError("conflict", "Chat audience policy is unavailable");
+      }
       const replay = await readOperationReplay<GrantMutationResult>(trx, input, "grant.create");
       if (replay) return replay;
       if (scope.lifecycle !== "private" && scope.lifecycle !== "shared") {

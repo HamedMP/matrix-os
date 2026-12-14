@@ -33,18 +33,26 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
   expect(callback).not.toBe("");
   expect(binding).not.toBe("");
   const nativeAppChatNavigation = { cancelAll: vi.fn() };
+  const notificationLinks = { authChanged: vi.fn() };
+  const notifications = { refreshConnection: vi.fn() };
   const refreshMacActivity = vi.fn();
   const cancelDesktopPairing = vi.fn();
+  const installedApps = { authChanged: vi.fn() };
   return new Function("navigationCache", "chatgptPlan", "fileDownloads", "organizationDriveTransfers", "localChatImports", "localUsage",
-    "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing", `
+    "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing",
+    "installedApps", "notificationLinks", "notifications", `
     let invalidateAppCapabilities;
     const onAuthChanged = ${callback};
-    return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
+    return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
+      onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
   `)(undefined, undefined, undefined, undefined, undefined, undefined, nativeAppChatNavigation, vi.fn(),
-    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing) as {
+    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications) as {
     nativeAppChatNavigation: typeof nativeAppChatNavigation;
+    notificationLinks: typeof notificationLinks;
+    notifications: typeof notifications;
     refreshMacActivity: typeof refreshMacActivity;
     cancelDesktopPairing: typeof cancelDesktopPairing;
+    installedApps: typeof installedApps;
     onAuthChanged(status: { signedIn: boolean; handle?: string }): void;
     bind(bridge: NativeAppBridge): void;
   };
@@ -263,8 +271,12 @@ describe("Electron capability registration cancellation", () => {
     const hooks = authHooks();
     expect(() => hooks.onAuthChanged({ signedIn: false })).not.toThrow();
     expect(hooks.nativeAppChatNavigation.cancelAll).toHaveBeenCalledOnce();
+    expect(hooks.notificationLinks.authChanged).toHaveBeenCalledOnce();
+    expect(hooks.notifications.refreshConnection).toHaveBeenCalledOnce();
     expect(hooks.refreshMacActivity).toHaveBeenCalledOnce();
     expect(hooks.cancelDesktopPairing).toHaveBeenCalledOnce();
+    // Installed app windows see the same session change (sign-out closes them).
+    expect(hooks.installedApps.authChanged).toHaveBeenCalledWith({ signedIn: false });
     const f = fixture();
     hooks.bind(f.bridge);
     const pending = f.handlers.get(APP_CAPABILITY_CHANNEL)!(f.event(), { kind: "capabilities" }).catch(error => error);

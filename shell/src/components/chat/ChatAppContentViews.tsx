@@ -33,6 +33,7 @@ export function EmptyState({
   providerReady,
   attachmentsEnabled,
   projectHome,
+  projectHomeFullBleed = false,
 }: {
   composerProps: Pick<
     React.ComponentProps<typeof ChatInput>,
@@ -66,6 +67,8 @@ export function EmptyState({
   providerReady: boolean;
   attachmentsEnabled: boolean;
   projectHome?: React.ReactNode;
+  /** The project page fills the pane on its own (the Board view): no composer below it. */
+  projectHomeFullBleed?: boolean;
 }) {
   const layout = mobile ? "narrow" : "wide";
   const input = (
@@ -83,6 +86,7 @@ export function EmptyState({
       attachmentsEnabled={attachmentsEnabled}
     />
   );
+  if (projectHome && projectHomeFullBleed) return <div className="flex min-h-0 flex-1 flex-col">{projectHome}</div>;
   if (projectHome) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -106,6 +110,7 @@ export function EmptyState({
 
 export function AssistantBubble({
   content,
+  automaticSlackSummary,
   attachments,
   openAttachment,
   openFile,
@@ -113,6 +118,7 @@ export function AssistantBubble({
   onAction,
 }: {
   content: string;
+  automaticSlackSummary?: boolean;
   attachments?: ChatMessage["attachments"];
   openAttachment?: (path: string) => boolean | void;
   openFile?: (path: string) => boolean | void;
@@ -130,7 +136,7 @@ export function AssistantBubble({
 
   return (
     <Message from="assistant">
-      <MessageContent>
+      <MessageContent className={automaticSlackSummary ? "rounded-2xl bg-secondary px-4 py-3" : undefined}>
         {attachments?.length ? (
           <ChatAttachments align="start" attachments={attachments} open={openAttachment} loadImage={loadImage} />
         ) : null}

@@ -8,7 +8,7 @@ import {
 import type { Dispatcher } from "undici";
 import type { AiFundedPolicyRepository } from "./ai-funded-policy-repository.js";
 import type { PlatformDB } from "./db.js";
-import { buildPlatformRuntimeVerificationToken, buildPlatformVerificationToken } from "./platform-token.js";
+import { buildPlatformRuntimeVerificationToken } from "./platform-token.js";
 import {
   initializePreviewRuntimeAccess,
   isBoundedPreviewProvisioningClass,
@@ -18,6 +18,9 @@ import {
 } from "./preview-runtime-access.js";
 import { activatePlatformSpeechFleet } from "./speech/fleet-activation.js";
 import { readBoundedHostJson } from "./speech/host-readiness.js";
+import type { SubstrateRegistry } from "./substrates/registry.js";
+import { runtimeHostChannel } from "./substrates/runtime-host-channel.js";
+import { SubstrateKindSchema } from "@matrix-os/contracts";
 
 export interface PreviewRuntimeActivationRequest {
   ownerId: string;
@@ -47,6 +50,8 @@ export function createPreviewRuntimeAccessActivator(options: {
   relayOrigin: string;
   fetchImpl?: typeof fetch;
   fetchDispatcher?: Dispatcher;
+  /** Reaches metal previews through their host ingress (spec 2712); without it they are ineligible. */
+  substrates?: Pick<SubstrateRegistry, "resolveUpstream">;
   now?: () => Date;
   wait?: (ms: number) => Promise<void>;
 }): PreviewRuntimeAccessActivator {
@@ -78,12 +83,27 @@ export function createPreviewRuntimeAccessActivator(options: {
     const machine = await options.db.executor.selectFrom("user_machines").select([
       "machine_id", "clerk_user_id", "handle", "runtime_slot", "runtime_token_epoch",
       "provisioning_class", "public_ipv4", "status", "activation_state", "deleted_at",
+      "substrate", "metal_host_id", "metal_vm_id", "generation",
     ]).where("machine_id", "=", request.machineId).executeTakeFirst();
+    // A VPS preview on its public IPv4, a metal preview through its host ingress (spec 2712).
+    const substrate = SubstrateKindSchema.safeParse(machine?.substrate);
+    const send = machine && substrate.success ? runtimeHostChannel({ platformSecret: options.hostControlSecret,
+      substrates: options.substrates, fetchImpl, fetchDispatcher: options.fetchDispatcher }, {
+      handle: machine.handle, status: machine.status, substrate: substrate.data,
+      publicIPv4: machine.public_ipv4, metalHostId: machine.metal_host_id, metalVmId: machine.metal_vm_id,
+      generation: machine.generation,
+    }) : null;
     if (!machine || machine.clerk_user_id !== request.ownerId || machine.runtime_slot !== request.runtimeSlot
       || machine.runtime_token_epoch !== request.expectedRuntimeTokenEpoch
       || !isBoundedPreviewProvisioningClass(machine.provisioning_class)
       || machine.status !== "running" || machine.activation_state !== "authorized" || machine.deleted_at !== null
-      || !machine.public_ipv4) throw new PreviewRuntimeAccessError("ineligible");
+      || !send) throw new PreviewRuntimeAccessError("ineligible");
+    /** Never wakes a sleeping VM: an asleep answer fails this activation. */
+    const hostFetch = async (call: { method: "GET" | "POST"; path: string; body?: string; signal?: AbortSignal }) => {
+      const answer = await send({ ...call, timeoutMs: 10_000 });
+      if (answer.asleep) throw new Error("Preview runtime asleep");
+      return answer.response;
+    };
 
     const runtimeToken = buildPlatformRuntimeVerificationToken({ handle: machine.handle,
       machineId: machine.machine_id, runtimeSlot: machine.runtime_slot }, config.runtimeSecret,
@@ -101,27 +121,15 @@ export function createPreviewRuntimeAccessActivator(options: {
     const { issuedAt: _issuedAt, expiresAt: _expiresAt, ...fundedBody } = activation;
     const expectedRevision = createHash("sha256")
       .update(fundedHostActivationRevisionInput(fundedBody)).digest("hex");
-    const base = `https://${machine.public_ipv4}:443`;
-    const authorization = `Bearer ${buildPlatformVerificationToken(machine.handle, options.hostControlSecret)}`;
-    const requestOptions = () => ({
-      headers: { authorization },
-      signal: AbortSignal.timeout(10_000),
-      redirect: "error" as const,
-      ...(options.fetchDispatcher ? { dispatcher: options.fetchDispatcher } : {}),
-    }) as RequestInit & { dispatcher?: Dispatcher };
-    const post = await fetchImpl(`${base}/api/internal/platform-funded-ai/config`, {
-      ...requestOptions(), method: "POST", headers: { authorization, "content-type": "application/json" },
-      body: JSON.stringify(fundedBody satisfies FundedHostActivationRequest),
-    });
+    const post = await hostFetch({ method: "POST", path: "/api/internal/platform-funded-ai/config",
+      body: JSON.stringify(fundedBody satisfies FundedHostActivationRequest) });
     await post.body?.cancel();
     if (!post.ok) throw new Error("Preview funded AI activation failed");
     let fundedReady = false;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await wait(1_000);
       try {
-        const status = await fetchImpl(`${base}/api/internal/platform-funded-ai/config`, {
-          ...requestOptions(), method: "GET",
-        });
+        const status = await hostFetch({ method: "GET", path: "/api/internal/platform-funded-ai/config" });
         const value = await readBoundedHostJson(status, 1024) as { configured?: unknown; configurationRevision?: unknown } | null;
         if (status.ok && value?.configured === true && value.configurationRevision === expectedRevision) {
           fundedReady = true;
@@ -146,6 +154,7 @@ export function createPreviewRuntimeAccessActivator(options: {
       fetchDispatcher: options.fetchDispatcher,
       wait,
       concurrency: 1,
+      hostFetch,
     });
     if (speech.activated !== 1 || speech.failed !== 0) throw new Error("Preview speech activation failed");
     return { status: "ready", allocation, fundedAiConfigured: true, speechConfigured: true };

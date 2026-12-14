@@ -98,6 +98,7 @@ export interface FundedTokenUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWrite5mTokens: number;
+  cacheWrite30mTokens?: number;
   cacheWrite1hTokens: number;
 }
 

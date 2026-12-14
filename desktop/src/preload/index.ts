@@ -26,6 +26,8 @@ import { APP_CAPABILITY_CHANNEL, createNativeAppCapabilityClient, settleAppCapab
 import { APP_FILES_CHANNEL, NATIVE_APP_OPEN_REQUEST_CHANNEL, createNativeAppFilesBridge, watchOpenRequestSignals } from "../shared/native-app-files";
 import { NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, createNativeAppCollaboration } from "../shared/native-app-collaboration";
 import { CollaborationSafeErrorCodeSchema } from "@matrix-os/contracts";
+import { APP_DATA_CHANGE_CHANNEL, APP_DATA_CHANNEL, AppDataChangeSchema } from "@matrix-os/contracts/app-data";
+import { createNativeAppData } from "../shared/native-app-data";
 import { CollaborativeAppParticipantSchema } from "@matrix-os/contracts";
 
 const NATIVE_APP_BRIDGE_ARG = "--matrix-app-bridge";
@@ -68,8 +70,21 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
   const capabilityClient = createNativeAppCapabilityClient((input) => ipcRenderer.invoke(APP_CAPABILITY_CHANNEL, input));
   const ownerIntegrations = process.argv.includes(NATIVE_APP_INTEGRATIONS_BRIDGE_ARG);
   const { integrations: settledIntegrations, ...settledCapabilities } = settleAppCapabilityClient(capabilityClient);
+  // readData, writeData and onDataChange, as the web shell gives apps.
+  const keyValue = createNativeAppData({
+    invoke: (request) => ipcRenderer.invoke(APP_DATA_CHANNEL, request),
+    watchChanges: (listener) => {
+      const onChange = (_event: unknown, payload: unknown) => {
+        const change = AppDataChangeSchema.safeParse(payload);
+        if (change.success) listener(change.data);
+      };
+      ipcRenderer.on(APP_DATA_CHANGE_CHANNEL, onChange);
+      return () => { ipcRenderer.removeListener(APP_DATA_CHANGE_CHANNEL, onChange); };
+    },
+  });
   contextBridge.exposeInMainWorld("__matrixNativeBridge", Object.freeze({
     db: database,
+    ...keyValue,
     collaboration,
     ...capabilityClient,
     // Results, not errors: the page world rethrows them with their safe status.

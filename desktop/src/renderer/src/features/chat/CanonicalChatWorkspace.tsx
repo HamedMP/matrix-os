@@ -1,3 +1,4 @@
+import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
@@ -5,9 +6,11 @@ import { SourceChatRoutines } from "./SourceChatRoutines";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
-import { BrowserPermissionReviewProvider, BrowserPermissionReminder } from "@matrix-os/ui";
-import { canonicalChatExecutionControls } from "@matrix-os/contracts";
+import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
+import { BOT_CONNECTION_REQUEST_ACTIVITY_ID, BOT_SETTINGS_PROPOSAL_ACTIVITY_ID, canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
 import { chatAttachmentComposerPolicy } from "@matrix-os/ui";
+import { useIntegrations } from "../integrations/integrations-store";
+import { openAgentResourceSettings, openProviderSettings } from "../settings/open-provider-settings";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -119,6 +122,12 @@ type WorktreeDraft = {
 const EMPTY_PROVIDER_SUMMARIES: AgentProviderSummary[] = [];
 
 
+function subscribeToAgentConnectionChanges(refresh: () => void): () => void {
+  return useIntegrations.subscribe((current, previous) => {
+    if (current.connections !== previous.connections) refresh();
+  });
+}
+
 export function CanonicalChatWorkspace(props: ComponentProps<typeof CanonicalChatWorkspaceContent>) {
   return <BrowserPermissionReviewProvider><CanonicalChatWorkspaceContent {...props}/></BrowserPermissionReviewProvider>;
 }
@@ -170,6 +179,7 @@ function CanonicalChatWorkspaceContent({
   eventSource?: Pick<CanonicalChatEventSource, "subscribe">;
 }) {
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
+  const [modelPickerRequest, setModelPickerRequest] = useState(0);
   const actorId = useConnection((state) => state.userId);
   const authStatus = useConnection((state) => state.status);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -359,7 +369,7 @@ function CanonicalChatWorkspaceContent({
   const sendHandoff = useComposerSendHandoff(attachments.items);
   const selection = botIdentityUnknown ? null : directBotId ? botPresentation ? { ...botPresentation.selection, options: botPresentation.selection.options ?? [], interactionMode: botPresentation.interactionMode, permissionMode: botPresentation.permissionMode } : null : providerSelection;
   const botRouteAvailable = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available) : canonicalComposerSelectionIsAvailable(providerCatalog, selection));
-  const permissionResources = directBotId ? botExecution.consentResources : mentionResources;
+  const permissionResources = directBotId ? [...mentionResources, ...botExecution.consentResources] : mentionResources;
   const mentionPermission = useChatMentionPermission(routedComposerChatId ?? `new:${projectId ?? "global"}`, permissionResources,
     selection?.permissionMode ?? "supervised", draftRequestIdentity);
   const selectionAvailable = botRouteAvailable && (!botPresentation?.requiresFullAccess || mentionPermission.confirmed);
@@ -479,6 +489,9 @@ function CanonicalChatWorkspaceContent({
   const activeRunRecord = activeRun
     ? controller.detail?.runs.find((run) => run.id === activeRun.runId)
     : undefined;
+  const visibleChatId = active && !explicitSharedRoute && !inspectorExclusive && globalView === "conversation"
+    && controller.detail?.record.chat.id === routedComposerChatId ? routedComposerChatId ?? null : null;
+  useDesktopNotificationView(visibleChatId, Boolean(activeRun), authStatus === "signed-in");
   const canSteerActiveRun = activeRunRecord?.capabilitySnapshot.steering === "same_run";
   const serverQueuedTurns = controller.detail?.queuedTurns ?? [];
   const queuedTurns = optimisticQueuedTurns ?? serverQueuedTurns;
@@ -511,10 +524,16 @@ function CanonicalChatWorkspaceContent({
     ...(shownTranscript.kind === "detail"
       ? projectSetupDetailPresentation(shownTranscript.detail, projectSetup.draft) : shownTranscript.transcript),
     streamedMessageIds: controller.streamedMessageIds,
+    harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
   const pendingTool = pendingSupervisedTool(transcript);
+  const followUp = globalView === "conversation" && !explicitSharedRoute && !directBotId
+    && !editingQueuedTurn && !pendingTool && !sendHandoff.visibleAttachments.length
+    && slashRecord && controller.detail
+    ? canonicalChatFollowUp(controller.detail)
+    : undefined;
   const privateOwner = controller.detail?.record.chat.ownerScope;
   const existingFilesScope = slashRecord && controller.detail ? resolveWorkFilesScope(controller.detail, projects) : null;
   const draftAttachmentProject = !routedComposerChatId
@@ -561,10 +580,18 @@ function CanonicalChatWorkspaceContent({
   }, []);
   const retryTurn = controller.retryTurn;
   const submitApproval = controller.submitApproval;
+  const modelPickerAvailable = botPresentation?.kind !== "recipe";
+  const recoverInNewChatRef = useRef<() => void>(() => undefined);
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);
       if (!admitted) throw new Error("RetryUnavailable");
+      return;
+    }
+    if (action.kind === "recovery") {
+      if (action.recovery === "open_setup_terminal") openProviderSettings();
+      else if (action.recovery === "select_provider") setModelPickerRequest((request) => request + 1);
+      else recoverInNewChatRef.current();
       return;
     }
     if (action.kind === "approval") {
@@ -576,7 +603,8 @@ function CanonicalChatWorkspaceContent({
   }, [retryTurn, submitApproval]);
   const canPerformTranscriptAction = useCallback((action: ConversationActionPresentation) => (
     action.kind === "retry" || action.kind === "approval"
-  ), []);
+    || (action.kind === "recovery" && (action.recovery !== "select_provider" || modelPickerAvailable))
+  ), [modelPickerAvailable]);
   const activeProjectSlug = projects.find((project) => (
     project.id === composerProjectId || project.slug === composerProjectId
   ))?.slug;
@@ -979,7 +1007,7 @@ function CanonicalChatWorkspaceContent({
     setDraft(text);
   };
 
-  const startNewChat = () => {
+  const openNewChatDraft = (draftPatch?: Parameters<typeof prepareNewChatDraft>[0]) => {
     setEditingQueuedTurn(null);
     setOptimisticQueuedTurns(null);
     setSubmissionError(null);
@@ -987,10 +1015,15 @@ function CanonicalChatWorkspaceContent({
     reportedChatId.current = null;
     onActiveChatChanged?.(null);
     botMention.clearNotice();
-    prepareNewChatDraft();
+    prepareNewChatDraft(draftPatch);
     setGlobalView("draft");
     setLocalComposerFocusRequestId((requestId) => requestId + 1);
   };
+  const startNewChat = () => openNewChatDraft();
+  // Failure recovery continues the failed Chat's project, even when it was opened from global Chat.
+  useLayoutEffect(() => {
+    recoverInNewChatRef.current = () => openNewChatDraft({ projectId: controller.detail?.record.projectId ?? projectId });
+  });
 
   const selectChat = (chatId: string, fallbackTitle?: string) => {
     setEditingQueuedTurn(null);
@@ -1051,9 +1084,11 @@ function CanonicalChatWorkspaceContent({
       ) : null}
       <SharedChatComposer
         permissionModeRequest={permissionModeRequest}
+        modelPickerRequest={modelPickerRequest}
         value={draft}
         onChange={setDraft}
         draftScopeKey={draftScope}
+        followUp={matrixAttachments.pending ? undefined : followUp}
         projectSlashScope={projectSlashScope}
         projectSkillSubmitEnabled={selectionAvailable && !uploadingAttachments}
         setupAnswer={projectSetup.active || projectSetup.introductionVisible}
@@ -1284,7 +1319,9 @@ function CanonicalChatWorkspaceContent({
         {controller.detail && globalView === "conversation" ? (
           <>
             {!directBotId ? chatSharingAction : null}
-            <BotChatPanel key={controller.detail.record.chat.id} chatId={controller.detail.record.chat.id} visible={live && !inspectorExclusive}
+            <BotChatPanel onOpenResourceSettings={openAgentResourceSettings} subscribeToConnectionChanges={subscribeToAgentConnectionChanges}
+              connectionRunId={controller.detail.activities.findLast(item => item.type === "agent.activity" && item.activityId === BOT_CONNECTION_REQUEST_ACTIVITY_ID && item.status === "completed")?.runId}
+              settingsRunId={controller.detail.activities.findLast(item => item.type === "agent.activity" && item.activityId === BOT_SETTINGS_PROPOSAL_ACTIVITY_ID && item.status === "completed")?.runId} key={controller.detail.record.chat.id} chatId={controller.detail.record.chat.id} visible={live && !inspectorExclusive}
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>

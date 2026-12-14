@@ -21,6 +21,7 @@ interface XpExplorerProps {
   onStartRename: (name: string) => void;
   onCancelRename: () => void;
   onOpenFile: (path: string) => void;
+  onOpenInEditor?: (path: string) => void;
   showingTrash: boolean;
   onTrashClick: () => void;
   creationMenu?: ReactNode;
@@ -38,6 +39,7 @@ export function XpExplorer({
   onStartRename,
   onCancelRename,
   onOpenFile,
+  onOpenInEditor,
   showingTrash,
   onTrashClick,
   creationMenu,
@@ -104,7 +106,7 @@ export function XpExplorer({
             onStartRename={onStartRename}
           />
         )}
-        <FileContextMenu onOpenFile={onOpenFile}>
+        <FileContextMenu onOpenFile={onOpenFile} onOpenInEditor={!showingTrash ? onOpenInEditor : undefined}>
           {/* ph-no-capture: the listing renders file names from the user home;
               PostHog session replay blocks this element natively. */}
           <div className="ph-no-capture xp-explorer-main">{main}</div>

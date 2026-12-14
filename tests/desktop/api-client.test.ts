@@ -432,3 +432,50 @@ describe("createApiClient", () => {
     ).rejects.toMatchObject({ message: "file_too_large" });
   });
 });
+
+describe("fetchGateway", () => {
+  it("routes a gateway URL to the bound computer and hands back the raw response", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(409, { error: { code: "task_revision_conflict" } }));
+    const api = createApiClient({ baseUrl: "https://matrix.test/", getRuntimeSlot: () => "primary", fetchFn }).forRuntime("vm-2");
+
+    const response = await api.fetchGateway("https://matrix.test/api/projects/alpha/tasks?limit=100", { method: "GET" });
+
+    expect(response.status).toBe(409);
+    expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/projects/alpha/tasks?limit=100&runtime=vm-2", { method: "GET" });
+  });
+
+  // Fault detected: a board move queued behind a pending save went out without the session fence after
+  // a computer switch, so Electron attached the newly selected computer's token and the move landed there.
+  it("keeps a session-bound client's requests fenced to the captured computer", async () => {
+    let selectedRuntime = "computer-a";
+    const fetchFn = vi.fn(async () => jsonResponse(200, {}));
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => selectedRuntime, fetchFn })
+      .forSession({ authGeneration: 3, runtimeSlot: "computer-a" });
+    selectedRuntime = "computer-b";
+
+    await api.fetchGateway("https://matrix.test/api/projects/alpha/tasks/t1/move", { method: "POST", headers: { "content-type": "application/json" } });
+
+    expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/projects/alpha/tasks/t1/move?runtime=computer-a", expect.objectContaining({
+      method: "POST", redirect: "error",
+      headers: { "content-type": "application/json", "X-Matrix-Session": '[3,"computer-a"]' },
+    }));
+  });
+
+  it("reports an expired session on 401", async () => {
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", onUnauthorized,
+      fetchFn: vi.fn(async () => jsonResponse(401, {})) });
+
+    expect((await api.fetchGateway("https://matrix.test/api/projects/alpha/tasks")).status).toBe(401);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses URLs outside the gateway", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(200, {}));
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn });
+
+    await expect(api.fetchGateway("https://matrix.test.evil.example/api/x")).rejects.toBeInstanceOf(TypeError);
+    await expect(api.fetchGateway("https://other.test/api/x")).rejects.toBeInstanceOf(TypeError);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});

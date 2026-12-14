@@ -258,8 +258,6 @@ function resetStores() {
     threadSnapshot: null,
     threadSnapshotError: null,
     activeThreadId: null,
-    notificationPreferencesStatus: "idle",
-    notificationPreferences: null,
     createStatus: "idle",
     createError: null,
   });

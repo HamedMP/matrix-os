@@ -267,8 +267,9 @@ describe("canonical Chat execution-root resolver", () => {
     });
 
     revokeWhenPathIsRead = true;
+    // A revoked record reads as removed: still invalid, and only a Chat default may fall back from it.
     await expect(resolver.revalidate(owner, first)).rejects.toEqual(
-      new ChatExecutionRootError("invalid_root"),
+      new ChatExecutionRootError("invalid_root", true),
     );
   });
 
@@ -349,6 +350,27 @@ describe("canonical Chat execution-root resolver", () => {
       projectId: projectRecord.id,
       worktreeId,
     })).rejects.toEqual(new ChatExecutionRootError("invalid_root"));
+  });
+
+  // Fault detected: a rejected worktree looked removed, so a task chat could switch to the project folder.
+  it("marks only a removed worktree record or checkout as missing", async () => {
+    const [homePath, projectPath, targetPath] = await Promise.all(["home-", "project-", "target-"].map((name) => temporaryDirectory(`matrix-missing-${name}`)));
+    const projectRecord = project({ localPath: projectPath });
+    const worktreePath = join(homePath, "worktrees", projectRecord.slug, "wt_abc123def456");
+    let status = 200;
+    const resolver = createChatExecutionRootResolver({
+      homePath,
+      projects: { getProjectById: vi.fn(async () => ({ ok: true as const, project: projectRecord })), resolveProjectWorkingDirectory: vi.fn(async () => projectPath) },
+      worktrees: { getWorktree: vi.fn(async () => (status === 200 ? { ok: true as const, worktree: worktree({ path: worktreePath }) } : { ok: false as const, status, error: {} })) },
+    });
+    const resolve = () => resolver.resolve(owner, { kind: "worktree", projectId: projectRecord.id, worktreeId: "wt_abc123def456" });
+    await expect(resolve()).rejects.toMatchObject({ code: "invalid_root", missing: true }); // checkout folder gone
+    status = 404;
+    await expect(resolve()).rejects.toMatchObject({ code: "invalid_root", missing: true }); // record removed
+    status = 200;
+    await mkdir(join(homePath, "worktrees", projectRecord.slug), { recursive: true });
+    await symlink(targetPath, worktreePath);
+    await expect(resolve()).rejects.toMatchObject({ code: "invalid_root", missing: false }); // present but rejected
   });
 
   it("rejects mismatched metadata, direct or ancestor symlinks, and unavailable authority", async () => {

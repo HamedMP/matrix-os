@@ -238,4 +238,8 @@ async function migratePrivatePreviewMachines(db: PlatformMigrationExecutor): Pro
       END IF;
     END $$
   `.execute(db);
+  // ENG-694: SHA-256 of the VPS's TLS public key; `next` is accepted during a rotation.
+  await sql`ALTER TABLE user_machines ADD COLUMN IF NOT EXISTS tls_spki_sha256 TEXT`.execute(db);
+  await sql`ALTER TABLE user_machines ADD COLUMN IF NOT EXISTS tls_spki_next_sha256 TEXT`.execute(db);
+  await sql`ALTER TABLE user_machines ADD COLUMN IF NOT EXISTS tls_pin_updated_at TIMESTAMPTZ`.execute(db);
 }
