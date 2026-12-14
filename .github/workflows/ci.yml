@@ -453,6 +453,8 @@ jobs:
 
       - name: Build sync client
         if: needs.changes.outputs.should_run == 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm --filter @finnaai/matrix build
 
       - name: Test sync client
