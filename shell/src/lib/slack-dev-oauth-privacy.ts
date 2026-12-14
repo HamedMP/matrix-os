@@ -1,4 +1,5 @@
 const DEV_OAUTH_PAGE = /^\/vm\/([a-z0-9][a-z0-9-]{0,58}-dev)\/slack\/oauth\/complete$/;
+const SHARED_PREVIEW_PAGE = /^\/vm\/pv-[1-9][0-9]{0,8}-[a-f0-9]{8}\/slack\/install$/;
 const BROWSER_ORIGIN = 'https://app.matrix-os.com';
 const HANDOFF = 'matrix-slack-dev-oauth-handoff';
 
@@ -10,7 +11,7 @@ export function slackDevOAuthHandle(url: Pick<URL, 'origin' | 'pathname'>): stri
 // data in memory until the OAuth page claims it. It never becomes a DOM value.
 export const SLACK_DEV_OAUTH_SCRUB_SCRIPT = `(() => {
   const { origin, pathname, search, hash } = window.location;
-  if (origin !== ${JSON.stringify(BROWSER_ORIGIN)} || !${DEV_OAUTH_PAGE}.test(pathname) || (!search && !hash)) return;
+  if (origin !== ${JSON.stringify(BROWSER_ORIGIN)} || (!${DEV_OAUTH_PAGE}.test(pathname) && !${SHARED_PREVIEW_PAGE}.test(pathname)) || (!search && !hash)) return;
   window.history.replaceState(window.history.state, "", pathname);
   window.addEventListener(${JSON.stringify(HANDOFF)}, event => {
     if (typeof event.detail === "function") event.detail({ search, hash });

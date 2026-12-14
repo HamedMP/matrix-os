@@ -36,6 +36,7 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadConte
   sharedPreview?: {
     ownerId: string; organizationId: string; teamId: string;
     channelIds: readonly string[]; slackUserIds: readonly string[];
+    members?: readonly {actorId:string; slackUserId:string; handle:string}[];
     actorIdBySlackUserId: Readonly<Record<string, string>>;
   };
   dispatchWorkspace?(event: SlackWorkspaceEvent, signal: AbortSignal): Promise<void>;
@@ -63,7 +64,33 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   const publicUrl = new URL(options.config.publicBaseUrl);
   if (publicUrl.protocol !== "https:" || publicUrl.username || publicUrl.password || publicUrl.search || publicUrl.hash || publicUrl.pathname !== "/") throw new Error("Slack public origin unavailable");
   const callbackUrl = `${publicUrl.origin}/api/slack/oauth/callback`;
-  const browserHandoff = dev && options.devBrowserOAuth ? {
+  const roster = sharedPreview?.members;
+  const admin = roster?.find(member => member.actorId === sharedPreview?.ownerId);
+  const previewEntry = (handle: string) => SLACK_DEV_OAUTH_BROWSER_ORIGIN + "/vm/" + handle + SLACK_INSTALL_PATH;
+  if (roster && !admin) throw new Error("Missing Slack Preview administrator");
+  if (admin) {
+    app.get(SLACK_INSTALL_PATH, c => {
+      c.header("Cache-Control", "no-store");
+      c.header("Referrer-Policy", "no-referrer");
+      return c.redirect(previewEntry(admin.handle), 303);
+    });
+    app.get("/slack/link", async c => {
+      c.header("Cache-Control", "no-store");
+      c.header("Referrer-Policy", "no-referrer");
+      const token = SlackTokenSchema.safeParse(c.req.query("token"));
+      if (!token.success) return fail(c, "Invalid request", 422);
+      const challenge = await options.repository.getChallenge(digest(token.data));
+      if (!challenge || challenge.teamId !== sharedPreview?.teamId || challenge.appId !== options.config.appId)
+        return fail(c, "Request expired", 409);
+      const member = roster?.find(item => item.slackUserId === challenge.slackUserId);
+      if (!member) return fail(c, "Forbidden", 403);
+      return c.redirect(previewEntry(member.handle) + "#link=" + token.data, 303);
+    });
+  }
+  const browserHandoff = admin ? {
+    returnUrl: previewEntry(admin.handle),
+    encryptionContext: `matrix-slack-shared-ticket:v1:${options.config.appId}:${admin.handle}:${sharedPreview?.teamId}`,
+  } : dev && options.devBrowserOAuth ? {
     returnUrl: SLACK_DEV_OAUTH_BROWSER_ORIGIN + slackDevOAuthCompletionPath(dev.handle),
     encryptionContext: `matrix-slack-dev-oauth-ticket:v1:${options.config.appId}:${dev.machineId}`,
   } : undefined;
@@ -74,8 +101,10 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     console.warn("[slack] request failed", error.name);
     return fail(c, "Slack unavailable", 503);
   });
+  const browserPaths = ["/api/slack/install", SLACK_DEV_OAUTH_FINISH_PATH];
+  if (admin) browserPaths.push("/api/slack/link/complete");
   if (browserHandoff) {
-    app.on("OPTIONS", ["/api/slack/install", SLACK_DEV_OAUTH_FINISH_PATH], c => {
+    app.on("OPTIONS", browserPaths, c => {
       const headers = c.req.header("access-control-request-headers")?.toLowerCase().split(",").map(name => name.trim());
       if (c.req.header("origin") !== SLACK_DEV_OAUTH_BROWSER_ORIGIN || c.req.header("cookie")
         || c.req.header("access-control-request-method") !== "POST" || new URL(c.req.url).search
@@ -94,7 +123,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       const origin = c.req.header("origin");
       const bearer = hasCookieLessBearer(c);
       if (browserHandoff && c.req.method === "POST"
-        && (c.req.path === "/api/slack/install" || c.req.path === SLACK_DEV_OAUTH_FINISH_PATH)
+        && browserPaths.includes(c.req.path)
         && origin === SLACK_DEV_OAUTH_BROWSER_ORIGIN) {
         devBrowserHeaders(c);
         if (!bearer || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(c.req.header("content-type") ?? "")
@@ -135,7 +164,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
     const query = CallbackQuerySchema.safeParse(c.req.query());
     const browser = c.req.header('accept')?.includes('text/html') && !c.req.header('authorization');
-    if (!dev && !query.success && browser) {
+    if (!dev && !query.success && browser && !(admin && c.req.query("error") === "access_denied")) {
       // Stateless Slack distribution links cannot authorize installation. Drop the code and start afresh.
       return c.redirect(SLACK_INSTALL_PATH + '?restart=1', 303);
     }
@@ -162,7 +191,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     app.post(SLACK_DEV_OAUTH_FINISH_PATH, bodyLimit({ maxSize: 8 * 1024, onError: c => fail(c, "Request too large", 413) }), async c => {
       if (c.req.header("origin") !== SLACK_DEV_OAUTH_BROWSER_ORIGIN || !hasCookieLessBearer(c)) return fail(c, "Forbidden", 403);
       const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
-      if (actorId !== dev?.ownerId) return fail(c, "Forbidden", 403);
+      if (actorId !== installer?.ownerId) return fail(c, "Forbidden", 403);
       const request = await parse(c, SlackDevOAuthTicketSchema); if (!request) return fail(c, "Invalid request", 422);
       try {
         const plaintext = decryptSlackToken(request.ticket, options.config.tokenEncryptionKey, browserHandoff.encryptionContext);
@@ -421,7 +450,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       app.route("/", createSlackReplyRoutes(options));
       app.route("/", createSlackReactionRoutes(options));
     }
-    app.route("/", createSlackLinkPage(options));
+    if (!admin) app.route("/", createSlackLinkPage(options));
   }
   if (!sharedPreview) {
     app.route("/", createSlackContextRoutes(options, threadContext.readPrivateThread, threadContext.readEnrolledContext));

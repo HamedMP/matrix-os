@@ -6,7 +6,8 @@ import { AddToSlack } from '@matrix-os/ui/messaging';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SLACK_DEV_OAUTH_BROWSER_ORIGIN, SLACK_INSTALL_PATH } from '@matrix-os/contracts/slack-bridge';
 import { Button } from '@/components/ui/button';
-import { findSlackDevSetupPath } from '@/lib/slack-dev-oauth';
+import { consumeSlackDevOAuthHandoff } from '@/lib/slack-dev-oauth-privacy';
+import { sharedAction, sharedBrowserConfig, submitSharedAction, type SharedAction, type SlackSharedBrowserConfig, findSlackDevSetupPath } from '@/lib/slack-dev-oauth';
 import { startSlackInstallation, type SlackInstallResult } from '@/lib/slack-install';
 import { AuthLayout } from './AuthLayout';
 
@@ -55,10 +56,44 @@ function DevSetupLink() {
   </>;
 }
 
-function PreviewInstallation() {
+function SharedInstallation({config}:{config:SlackSharedBrowserConfig}) {
+  const auth=useAuth();
+  const claimed=useRef(false);
+  const [action,setAction]=useState<SharedAction|null>();
+  const [status,setStatus]=useState<'ready'|'busy'|'failed'|'installed'|'linked'>('ready');
+  useEffect(()=>{
+    if (!claimed.current) {
+      claimed.current=true;
+      setAction(sharedAction(consumeSlackDevOAuthHandoff()));
+    }
+  },[]);
+  if (action===undefined) return <p role="status">Checking Slack…</p>;
+  if (!action || status==='failed') return <p role="alert">Unable to connect. Start again from Matrix or request a new link in Slack.</p>;
+  if (status==='linked') return <p role="status">Your Slack account is connected.</p>;
+  if (status==='installed') return <p role="status">Matrix OS is installed. Send <strong>connect</strong> to Matrix OS in Slack to link your own account.</p>;
+  const submit=async()=>{
+    if (status!=='ready' || !auth.isSignedIn) return;
+    setStatus('busy');
+    const result=await submitSharedAction(config, action, auth.getToken);
+    if (typeof result==='object') window.location.assign(result.url);
+    else setStatus(result);
+  };
+  return <>
+    <h2 className="text-xl font-semibold">{action.kind==='link'?'Link your Slack account':'Connect your test workspace'}</h2>
+    <p>{action.kind==='link'?'This links only your Slack identity to your signed-in Matrix account.':'Installing Matrix OS does not link employees. Each person connects separately in Slack.'}</p>
+    {action.kind==='install' ? <AddToSlack busy={status==='busy'} onClick={()=>void submit()}/>
+      : <Button disabled={status==='busy'} onClick={()=>void submit()}>{action.kind==='link'?'Connect my Slack account':'Finish installation'}</Button>}
+  </>;
+}
+
+function PreviewInstallation({shared}:{shared?:SlackSharedBrowserConfig|null}) {
   const { isLoaded, isSignedIn, userId, sessionId } = useAuth();
   if (!isLoaded) return <p role="status">Checking your Matrix account…</p>;
   if (!isSignedIn || !userId || !sessionId) return <UnavailablePreview />;
+  if (shared!==undefined) {
+    const config=sharedBrowserConfig(shared,window.location.pathname.split('/')[2]);
+    return config ? <SharedInstallation key={JSON.stringify([userId,sessionId])} config={config}/> : <UnavailablePreview/>;
+  }
   return <DevSetupLink key={JSON.stringify([userId, sessionId])} />;
 }
 
@@ -114,7 +149,7 @@ function SlackInstallationForIdentity({auth,organizationState}: {
   </>;
 }
 
-export function SlackInstallation() {
+export function SlackInstallation({shared}:{shared?:SlackSharedBrowserConfig|null} = {}) {
   // The shell upstream sees /slack/install even on /vm/... . Wait for the
   // browser path before mounting any sign-in, organization or OAuth controls.
   const entry = useSyncExternalStore(subscribe, installEntry, () => null);
@@ -130,7 +165,7 @@ export function SlackInstallation() {
   </div>} formContent={<div className="space-y-5">
     {entry === null ? <p role="status">Checking installation…</p>
       : entry === 'hosted' ? <HostedInstallation />
-      : entry === 'preview' ? <PreviewInstallation />
+      : entry === 'preview' ? <PreviewInstallation shared={shared} />
       : <UnavailablePreview />}
   </div>} />;
 }

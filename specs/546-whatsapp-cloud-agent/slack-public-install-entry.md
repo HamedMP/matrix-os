@@ -29,3 +29,20 @@ Public website deliverable: separate site PR adds the entry component to landing
 Bounds: strict organization schema, no arbitrary destinations, fresh session deadline 10 seconds, installation fetch deadline 10 seconds, no-store and no-referrer, safe errors only. Account/organization changes invalidate in-flight UI results. Tests exercise authenticated install, missing session/org, forbidden/unavailable states, unsafe/stateless redirects, stalled refresh, signed-out and signed-in browser callback restarts, and Electron navigation.
 
 Production release sequence: merge review-qualified stack and this entry, deploy platform/web and verify nonce-bearing authorization, enable event subscriptions, install in the first workspace, verify private connect/reply and shared-channel denial/approval, then deploy hosted bundles and Electron release. Existing WhatsApp Settings and Web Mobile navigation work remains separately scoped.
+
+### Shared installation in a private test workspace
+
+An isolated, tagged Platform can opt into a shared installation with
+`SLACK_PREVIEW_SHARED_WORKSPACE`. This profile excludes the Dev and single-owner
+pilots. It pins an administrator, a test organization, internal membership, a
+workspace, private test channels and a one-to-one employee roster. The operator
+sets `MATRIX_SLACK_SHARED_PREVIEW` on each matching Private Preview shell only.
+It contains the exact handle, tagged platformOrigin, organizationId and teamId.
+No URL parameter can select the origin receiving a session token.
+
+The installer returns to the administrator's authenticated Preview with a sealed
+ticket. Each employee sends `connect` privately and confirms a single-use link on
+their own Preview. Workspace installation alone grants no employee access.
+Use only synthetic messages. Check that revoking one employee stops their
+delivery while the other continues under the original installation. A successful
+install or employee link alone does not establish Gateway delivery.

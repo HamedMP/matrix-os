@@ -243,7 +243,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   if (!dev && !sharedPreview) return slack;
   const routes = new Hono();
   const host = new URL(config.publicBaseUrl).host;
-  for (const path of slackPaths) {
+  for (const path of sharedPreview ? [...slackPaths, "/slack/install"] : slackPaths) {
     routes.use(path, async (c, next) => {
       // Cloud Run terminates TLS before forwarding the request to Node.
       if (new URL(c.req.url).host !== host) return c.json({ error: "Forbidden" }, 403);

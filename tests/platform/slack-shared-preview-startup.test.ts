@@ -32,6 +32,14 @@ describe("shared Slack Preview startup", () => {
       const start = (host = origin) => app.routes.request(host + "/api/slack/install", { method: "POST",
         headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ organizationId: profile.organizationId }) });
       expect((await start("https://other.example")).status).toBe(403);
+      expect((await app.routes.request(origin+"/slack/install")).headers.get("Location")).toBe("https://app.matrix-os.com/vm/"+a.handle+"/slack/install");
+      expect((await app.routes.request("https://other.example/slack/install")).status).toBe(403);
+      for (const path of ["/api/slack/install","/api/slack/oauth/complete","/api/slack/link/complete"]) {
+        const preflight = await app.routes.request(origin+path, {method:"OPTIONS",headers:{origin:"https://app.matrix-os.com",
+          "access-control-request-method":"POST","access-control-request-headers":"authorization,content-type"}});
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.matrix-os.com");
+      }
       const response = await start();
       expect(response.status).toBe(200);
       const consent = new URL((await response.json()).url);

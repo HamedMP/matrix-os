@@ -191,3 +191,48 @@ it("does not let the installer claim a second employee's challenge, even with a 
     actorIdBySlackUserId: { U123: "user_admin", U456: "user_new" } }, fetchImpl, now: () => clock, startCleanup: false });
   expect(await source()).toEqual({ available: false });
 });
+
+it("returns the installer and each employee to their own authenticated Preview without the obsolete login host", async () => {
+  await app.close();
+  const members = [
+    {actorId:"user_admin",slackUserId:"U123",handle:"pv-2275-11111111"},
+    {actorId:"user_employee",slackUserId:"U456",handle:"pv-2275-22222222"},
+  ];
+  app = await createSlackApp({ ...auth, db, config, sharedPreview:{...sharedPreview, members}, fetchImpl, now: () => clock, startCleanup: false });
+  const origin = 'https://app.matrix-os.com';
+  const entry = origin + '/vm/' + members[0].handle + '/slack/install';
+  const first = await app.routes.request('/slack/install?redirect_url=https://other.example');
+  expect(first.status).toBe(303);
+  expect(first.headers.get('location')).toBe(entry);
+  const headers={origin,authorization:'Bearer test','content-type':'application/json'};
+  const finish = (ticket:string) => app.routes.request('/api/slack/oauth/complete', {method:'POST',headers,body:JSON.stringify({ticket})});
+  const request = await app.routes.request('/api/slack/install',{method:'POST',headers,body:JSON.stringify({organizationId})});
+  expect(request.headers.get("access-control-allow-origin")).toBe(origin);
+  const state=new URL((await request.json()).url).searchParams.get("state");
+  const callback = await app.routes.request('/api/slack/oauth/callback?state='+state+'&code=privateCode',{headers:{accept:'text/html'}});
+  const location = callback.headers.get('location')!;
+  expect(location.startsWith(entry+'#ticket=')).toBe(true);
+  expect(location).not.toContain('privateCode');
+  const ticket = location.split('#ticket=')[1];
+  actor='user_employee';
+  expect((await finish(ticket)).status).toBe(403);
+  expect(fetchImpl).not.toHaveBeenCalled();
+  actor=sharedPreview.ownerId;
+  fetchImpl.mockResolvedValueOnce(Response.json({ok:true,app_id:config.appId,bot_user_id:"UBOT",team:{id:teamId},
+    token_type:"bot",access_token:"xoxb-fixture",scope:scopes.join(","),authed_user:{id:"U123"}}));
+  expect((await finish(ticket)).status).toBe(200);
+  fetchImpl.mockResolvedValueOnce(Response.json({ok:true,ts:"123.456"}));
+  expect((await send("Ev222",{...dm,user:"U456",channel:"D456"})).status).toBe(200);
+  const body=fetchImpl.mock.calls.at(-1)![1]!.body as URLSearchParams;
+  const url=new URL(body.get("text")!.split(" ").at(-1)!);
+  const link=await app.routes.request(url.pathname+url.search);
+  const target=origin+'/vm/'+members[1].handle+'/slack/install#link='+url.searchParams.get('token');
+  expect(link.headers.get("location")).toBe(target);
+  const connect = (h:Record<string,string>) => app.routes.request('/api/slack/link/complete',{method:'POST',headers:h,body:JSON.stringify({token:url.searchParams.get('token')})});
+  expect((await connect(headers)).status).toBe(403);
+  actor="user_employee";
+  expect((await connect({...headers,origin:'https://other.example'})).status).toBe(403);
+  expect((await connect({...headers,cookie:'x=y'})).status).toBe(403);
+  expect((await connect(headers)).status).toBe(200);
+  expect((await connect(headers)).status).toBe(409);
+});

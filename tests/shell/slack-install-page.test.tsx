@@ -140,3 +140,19 @@ describe('Slack installation page',()=>{
     expect(screen.queryByText('Slack connected')).toBeNull();
   });
 });
+
+it('confirms the employee link only on the configured Preview and removes the ticket before sending',async()=>{
+  const shared={handle:'pv-2275-abcdef01',platformOrigin:'https://pr-3613---matrix-platform-preview-fixture-ey.a.run.app',organizationId:'org_team',teamId:'T123'};
+  const token='x'.repeat(43);
+  window.history.replaceState(null,'',preview+'#link='+token);
+  state.getToken.mockResolvedValue('test');
+  vi.stubGlobal('fetch',fetcher.mockResolvedValue(Response.json({connected:true})));
+  render(<SlackInstallation shared={shared}/>);
+  const button=await screen.findByRole('button',{name:'Connect my Slack account'});
+  expect(window.location.hash).toBe('');
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await screen.findByText('Your Slack account is connected.');
+  expect(fetcher).toHaveBeenCalledWith(shared.platformOrigin+'/api/slack/link/complete',
+    expect.objectContaining({credentials:'omit',redirect:'error',body:JSON.stringify({token})}));
+});

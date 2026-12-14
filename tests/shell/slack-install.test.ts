@@ -62,3 +62,24 @@ describe('authenticated Slack installation entry', () => {
     } finally {vi.useRealTimers();}
   });
 });
+
+it('confines shared consent and session renewal to the operator configured test callback', async()=>{
+  const {submitSharedAction,sharedBrowserConfig,sharedAction}=await import('../../shell/src/lib/slack-dev-oauth');
+  const config={platformOrigin:'https://pr-3613---matrix-platform-preview-fixture-ey.a.run.app',handle:'pv-2275-12345678',organizationId:'org_team',teamId:'T123'};
+  const url=new URL(consent());
+  url.searchParams.set('team',config.teamId);
+  url.searchParams.set('scope','groups:history,groups:read,im:history,chat:write');
+  url.searchParams.set('redirect_uri',config.platformOrigin+'/api/slack/oauth/callback');
+  const token=vi.fn().mockResolvedValue('fresh');
+  const request=vi.fn().mockImplementation(()=>Promise.resolve(Response.json({url:url.href})));
+  expect(sharedBrowserConfig(config,'pv-2275-12345679')).toBeNull();
+  expect(sharedAction(new URL(origin+'/?callback=other#link='+'x'.repeat(43)))).toBeNull();
+  expect(await submitSharedAction({...config,platformOrigin:'https://foreign.example'},{kind:'install'},token,request)).toBe('failed');
+  expect(token).not.toHaveBeenCalled();
+  expect(await submitSharedAction(config,{kind:'install'},token,request)).toEqual({url:url.href});
+  url.searchParams.set('team','T999');
+  expect(await submitSharedAction(config,{kind:'install'},token,request)).toBe('failed');
+  url.searchParams.set('team',config.teamId);
+  url.searchParams.set('scope','channels:read');
+  expect(await submitSharedAction(config,{kind:'install'},token,request)).toBe('failed');
+});
