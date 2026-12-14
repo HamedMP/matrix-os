@@ -14,8 +14,6 @@ const projects = [
   ['packages/contracts', 'tsconfig.app-os.json', false],
   ['packages/client', 'tsconfig.json', false],
   ['packages/guardian', 'tsconfig.json', true],
-  // The App OS client's compile-time checks; the rest of contracts is checked by its consumers.
-  ['packages/contracts', 'tsconfig.app-os.json', false],
   ['packages/edge-router', 'tsconfig.json', false],
   ['packages/pr-evidence-worker', 'tsconfig.json', false],
   // Browser-and-Node engine: its tsconfig pins `types: []` so no Node built-in leaks in.
