@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "../../packages/platform/src/main.js";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
@@ -19,6 +19,7 @@ describe("pair endpoints are registered before owner routing without interceptin
         MATRIX_API_ORIGIN: "https://api.matrix-os.com" },
       previewPairs: { enabled: true, operatorSecret: "x".repeat(32), service, now: () => PAIR_NOW,
         authenticateReader: async () => ({ actorId: "user_requester", kind: "control", expiresAt: PAIR_NOW + 60_000 }) } });
+    onTestFinished(() => app.shutdownStore());
     return { app, service, manifest };
   }
   it("provides explicit unavailable for a disabled pair feature while ordinary inventory auth remains intact", async () => {
