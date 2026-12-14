@@ -270,7 +270,10 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
       if (!admitted || !authorized()) throw new Error("Chat admission could not be verified");
       const chatId = admitted.record.chat.id;
       void saveDraftSpace(spaces.controller, spacesAuthority, spaces.computers[computerId], submitted.placement.spaceId, chatId)
-        .catch(() => { if (authorized()) toast.error("Could not add this chat to the Space."); });
+        .catch((error: unknown) => {
+          console.warn("[studio] unable to add Chat to Space", error instanceof Error ? error.name : "UnknownError");
+          if (authorized()) toast.error("Could not add this chat to the Space.");
+        });
       return { chatId };
     }}
     onStarted={(chatId, submitted) => onStarted(chatId, submitted.text.slice(0, 80), submitted.placement.projectId)} />;

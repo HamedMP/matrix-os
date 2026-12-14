@@ -50,3 +50,4 @@ export {
 } from "./collaboration/team-terminal-share.js";
 
 export { readChatApprovalDiff, type ChatApprovalDiffRef, type ReadChatApprovalDiff } from "./chat/approval-diff.js";
+export { createBoundFolderChat } from "./chat/folder-chat.js";

@@ -163,7 +163,10 @@ function WebLibraryDraft({ state, chat, computerId, projectIdFor, onTerminal, on
       });
       if (!ok || !accepted) throw new Error("Chat admission could not be verified");
       void saveDraftSpace(spaces.controller, spacesAuthority, spaces.computers[computerId], submitted.placement.spaceId, accepted)
-        .catch(() => { if (chat.isCurrentAuthority?.()) toast.error("Could not add this chat to the Space."); });
+        .catch((error: unknown) => {
+          console.warn("[studio] unable to add Chat to Space", error instanceof Error ? error.name : "UnknownError");
+          if (chat.isCurrentAuthority?.()) toast.error("Could not add this chat to the Space.");
+        });
       return { chatId: accepted };
     }}
     onStarted={onStarted} />;

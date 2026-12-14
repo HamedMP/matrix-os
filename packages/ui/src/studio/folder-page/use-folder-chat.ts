@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { CanonicalChatRecordSchema, CanonicalCreateChatTargetRequestSchema } from "@matrix-os/contracts";
+import { createBoundFolderChat } from "@matrix-os/client";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding } from "../../computers/computer-binding.js";
 
 export type FolderChatState = "idle" | "pending" | "error";
@@ -36,10 +36,10 @@ export function useFolderChat({ active, computerId, path, openChat }: {
       attempt.current = { clientRequestId, key, pending };
       setResult({ key, status: "pending" });
       try {
-        const body = CanonicalCreateChatTargetRequestSchema.parse({ clientRequestId, folderPath: path });
-        const response = await binding.request("/api/chats", { method: "POST", body, signal: pending.signal });
-        if (!response.ok) throw new Error("Folder chat creation failed");
-        const { chat } = CanonicalChatRecordSchema.parse(await response.json());
+        const chat = await createBoundFolderChat(
+          (endpoint, init) => binding.request(endpoint, init),
+          { clientRequestId, folderPath: path }, pending.signal,
+        );
         if (pending.signal.aborted || !current()) return;
         openChat(computerId, chat.id, chat.title);
         attempt.current = null;

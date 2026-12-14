@@ -2,8 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { useFirstRun } from "../first-run/first-run-store";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
-import { enterDesktopStudio, studioViewOwner, useClientViewMode, useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
-import { useConnection } from "../../stores/connection";
+import { enterDesktopStudio, subscribeToDesktopStudioOwnerChange, useClientViewMode, useDesktopStudioViewOwner, useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
 import { useDesktopStudioGate } from "./use-desktop-studio-flags";
 import { wireDesktopOpenFolderLinks } from "./desktop-folder-open";
@@ -15,7 +14,7 @@ import { wireDesktopOpenFolderLinks } from "./desktop-folder-open";
 export default function DesktopViewHost({ overlayOpen, desktopHeader }: { overlayOpen: boolean; desktopHeader?: ReactNode }) {
   // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
   const studioAvailable = useDesktopStudioGate((s) => s.shell === true);
-  const owner = useConnection(studioViewOwner);
+  const owner = useDesktopStudioViewOwner();
   const canOpenStudio = studioAvailable && owner !== null;
   const currentView = useClientViewMode(canOpenStudio);
   const openStudio = useCallback(() => enterDesktopStudio(owner), [owner]);
@@ -26,9 +25,7 @@ export default function DesktopViewHost({ overlayOpen, desktopHeader }: { overla
       if (useStudioShell.getState().active) useStudioShell.setState({ active: false });
     };
     const stopFlags = useDesktopStudioGate.subscribe(({ shell }) => { if (shell !== true) leave(); });
-    const stopOwner = useConnection.subscribe((next, previous) => {
-      if (studioViewOwner(next) !== studioViewOwner(previous)) leave();
-    });
+    const stopOwner = subscribeToDesktopStudioOwnerChange(leave);
     return () => { stopFlags(); stopOwner(); leave(); };
   }, []);
   useEffect(() => {
