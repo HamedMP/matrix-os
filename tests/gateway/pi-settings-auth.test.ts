@@ -22,7 +22,7 @@ const config = { node: "/runtime/bin/node", entry: "file:///runtime/pi/dist/inde
 const request = { kind: "login" as const, method: "device_code" as const, harnessInstanceId: "pi", idempotencyKey: "pi-connect-key" };
 it("retains production key admission until actual Pi exit and route activation",async()=>{
  const {mkdir,mkdtemp,rm}=await import("node:fs/promises"),{join}=await import("node:path"),{tmpdir}=await import("node:os");
- const root=await mkdtemp(join(tmpdir(),"pi-guarded-key-")),home=join(root,"home"); await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"pi-guarded-key-")),home=join(root,"home"); await mkdir(home,{mode:0o700});
  const n=native(false); let commit!:()=>void;
  const enableConnected=vi.fn(()=>new Promise<void>(resolve=>{commit=resolve;}));
  const writer=createGenericNativeWriter(home);
@@ -165,7 +165,7 @@ it.each(["anthropic", "openrouter"] as const)("saves %s using the native provide
 
 it("releases durable Pi admission after read-only discovery fails and retries after gateway recreation",async()=>{
  const {mkdir,mkdtemp,rm}=await import("node:fs/promises"),{join}=await import("node:path"),{tmpdir}=await import("node:os");
- const root=await mkdtemp(join(tmpdir(),"pi-discovery-retry-")),home=join(root,"home"); await mkdir(home);
+ const root=await mkdtemp(join(tmpdir(),"pi-discovery-retry-")),home=join(root,"home"); await mkdir(home,{mode:0o700});
  const n=native(), discovery=vi.fn().mockRejectedValueOnce(new Error("version probe failed")).mockResolvedValue(config), enableConnected=vi.fn(async()=>{});
  const make=()=>guardGenericNativeKeys(createGenericNativeWriter(home),"pi",createPiSettingsConnection({discover:discovery,spawn:n.spawn,enableConnected,fetch:async()=>new Response(null,{status:200})}));
  const failed=make(),next=make();
