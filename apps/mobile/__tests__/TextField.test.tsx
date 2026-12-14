@@ -139,6 +139,60 @@ describe("TextField", () => {
     expect(screen.getByTestId("plain").props.secureTextEntry).toBeFalsy();
   });
 
+  it("draws the outlined field on the page colour with a hairline border and 16pt padding", () => {
+    render(<TextField testID="email" appearance="outlined" value="" onChangeText={jest.fn()} />);
+
+    expect(flat(screen.getByTestId("email-container"))).toMatchObject({
+      height: 54,
+      borderRadius: 14,
+      backgroundColor: "#FFFEFC",
+      paddingHorizontal: 16,
+      borderWidth: 1,
+      borderColor: "#C8C6C6",
+    });
+  });
+
+  it("thickens the outlined border in the text colour while focused", () => {
+    render(<TextField testID="email" appearance="outlined" value="" onChangeText={jest.fn()} />);
+
+    fireEvent(screen.getByTestId("email"), "focus");
+    expect(flat(screen.getByTestId("email-container"))).toMatchObject({ borderWidth: 1.5, borderColor: "#242323" });
+
+    fireEvent(screen.getByTestId("email"), "blur");
+    expect(flat(screen.getByTestId("email-container"))).toMatchObject({ borderWidth: 1, borderColor: "#C8C6C6" });
+  });
+
+  it("draws an invalid field's border in the danger colour, focused or not", () => {
+    render(<TextField testID="email" appearance="outlined" invalid value="a@b" onChangeText={jest.fn()} />);
+    expect(flat(screen.getByTestId("email-container"))).toMatchObject({ borderWidth: 1.5, borderColor: "#BA5236" });
+
+    fireEvent(screen.getByTestId("email"), "focus");
+    expect(flat(screen.getByTestId("email-container"))).toMatchObject({ borderWidth: 1.5, borderColor: "#BA5236" });
+  });
+
+  it("forwards the keyboard and autofill props an account form needs", () => {
+    render(
+      <TextField
+        testID="email"
+        value=""
+        onChangeText={jest.fn()}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        textContentType="emailAddress"
+      />,
+    );
+
+    expect(screen.getByTestId("email").props).toMatchObject({
+      keyboardType: "email-address",
+      autoCapitalize: "none",
+      autoCorrect: false,
+      autoComplete: "email",
+      textContentType: "emailAddress",
+    });
+  });
+
   it("names the input after its placeholder when no label is given", () => {
     render(<TextField testID="name" value="" onChangeText={jest.fn()} placeholder="Project name" />);
 

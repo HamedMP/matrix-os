@@ -38,6 +38,10 @@ describe("design preview gallery", () => {
       "Agent mascot",
       "Provider logos",
       "Rabbit mark",
+      "Account fields",
+      "Code input",
+      "Status badges",
+      "Account links",
     ]) {
       expect(screen.getByRole("header", { name: heading })).toBeTruthy();
     }

@@ -19,11 +19,23 @@ export interface TextFieldProps
     | "secureTextEntry"
     | "accessibilityLabel"
     | "testID"
+    | "keyboardType"
+    | "autoCapitalize"
+    | "autoCorrect"
+    | "autoComplete"
+    | "textContentType"
   > {
   value: string;
   onChangeText: (value: string) => void;
   /** Shows a clear button while there is a value. */
   clearable?: boolean;
+  /**
+   * `filled` sits on the card colour with no border at rest. `outlined` sits on
+   * the page colour inside a hairline border, as in account forms.
+   */
+  appearance?: "filled" | "outlined";
+  /** Draws the border in the danger colour, whether or not the field is focused. */
+  invalid?: boolean;
 }
 
 const CLEAR_ICON_SIZE = 18;
@@ -34,6 +46,8 @@ export function TextField({
   value,
   onChangeText,
   clearable = false,
+  appearance = "filled",
+  invalid = false,
   placeholder,
   editable,
   accessibilityLabel,
@@ -48,7 +62,12 @@ export function TextField({
   return (
     <View
       testID={testID ? `${testID}-container` : undefined}
-      style={[styles.field, focused && styles.fieldFocused]}
+      style={[
+        styles.field,
+        appearance === "outlined" && styles.outlined,
+        focused && styles.fieldFocused,
+        invalid && styles.fieldInvalid,
+      ]}
     >
       <TextInput
         {...inputProps}
@@ -93,8 +112,20 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.v2.space[14],
     backgroundColor: theme.v2.colors.card,
   },
+  // The outlined border thickens when focused or invalid, as in the Figma field.
+  outlined: {
+    borderWidth: theme.v2.borderWidth.hairline,
+    borderColor: theme.v2.colors.borderSubtle,
+    paddingHorizontal: theme.v2.space[16],
+    backgroundColor: theme.v2.colors.background,
+  },
   fieldFocused: {
+    borderWidth: theme.v2.borderWidth.emphasis,
     borderColor: theme.v2.colors.textDefault,
+  },
+  fieldInvalid: {
+    borderWidth: theme.v2.borderWidth.emphasis,
+    borderColor: theme.v2.colors.danger,
   },
   // A one-line input centres its own text; a line height would only offset it
   // and stretch the caret.

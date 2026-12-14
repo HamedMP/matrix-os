@@ -2,6 +2,7 @@ import { ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
+import { AccountFieldsSection, AuthLinksSection, CodeInputSection, StatusBadgesSection } from "./AuthSections";
 import { ButtonsSection, ChipsSection, SearchFieldSection, TextFieldSection } from "./ControlSections";
 import {
   AgentMascotSection,
@@ -42,6 +43,10 @@ export function ComponentsGallery() {
       <AgentMascotSection />
       <ProviderLogosSection />
       <RabbitMarkSection />
+      <AccountFieldsSection />
+      <CodeInputSection />
+      <StatusBadgesSection />
+      <AuthLinksSection />
     </ScrollView>
   );
 }
