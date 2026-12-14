@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import DesktopMatrixAgentHost from "../../../desktop/src/renderer/src/features/matrix-agent/DesktopMatrixAgentHost";
+import { useConnection } from "../../../desktop/src/renderer/src/stores/connection";
 
 vi.mock("@matrix-os/ui/matrix-agent", () => ({
   MatrixAgentOverlay: ({ onboardingContent }: { onboardingContent?: React.ReactNode }) => <div data-testid="agent-overlay">{onboardingContent}</div>,
@@ -25,16 +26,17 @@ vi.mock("../../../desktop/src/renderer/src/features/matrix-agent/desktop-matrix-
 vi.mock("../../../desktop/src/renderer/src/features/settings/open-provider-settings", () => ({ openProviderSettings: vi.fn() }));
 vi.mock("../../../desktop/src/renderer/src/lib/project-chat", () => ({ openCodingAgentThread: vi.fn() }));
 vi.mock("../../../desktop/src/renderer/src/features/mission-control/navigation-roots", () => ({ openTerminalSession: vi.fn() }));
-vi.mock("../../../desktop/src/renderer/src/stores/connection", () => ({
-  useConnection: (select: (state: { authGeneration: number; runtimeSlot: string }) => unknown) => select({ authGeneration: 1, runtimeSlot: "local" }),
-}));
 vi.mock("../../../desktop/src/renderer/src/stores/native-desktop-mode", () => ({ useNativeDesktopMode: () => "desktop" }));
 vi.mock("../../../desktop/src/renderer/src/stores/terminal-agent-events", () => ({ useTerminalAgentEvents: () => [] }));
 vi.mock("../../../desktop/src/renderer/src/stores/ui", () => ({ useUi: {} }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useConnection.setState(useConnection.getInitialState(), true);
+});
 
 it("keeps the overlay and Talk mounted while Studio hides the floating rabbit", () => {
+  useConnection.setState({ authGeneration: 1, runtimeSlot: "local" });
   const { rerender } = render(<DesktopMatrixAgentHost />);
   expect(screen.getByTestId("minimized-rabbit")).toBeInTheDocument();
   const overlay = screen.getByTestId("agent-overlay");
