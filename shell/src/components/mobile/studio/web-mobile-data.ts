@@ -6,6 +6,7 @@ import {
   createRequestLimiter,
   MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
+  isWaitingWs4Item,
   decisionResultFromWs4,
   inboxItemFromWs4,
   mapWithConcurrency,
@@ -45,12 +46,14 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
  * a runtime without the platform list (self-hosted) falls back to this
  * computer only, and says so through `thisComputerOnly`.
  */
-export async function listWebComputers(origin: string, gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<{ computers: StudioComputer[]; thisComputerOnly: boolean }> {
+export async function listWebComputers(origin: string, gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<{ computers: StudioComputer[]; thisComputerOnly: boolean; incomplete: boolean }> {
   try {
     // include=owned: paired computers (a Mac) are part of the account's list too.
     const inventory = MatrixComputerListSchema.parse(await getJson(`${origin}/api/auth/computers?include=owned`, fetchImpl));
     return {
       thisComputerOnly: false,
+      // The list returns one page (20): more computers exist and were not checked.
+      incomplete: inventory.hasMore,
       computers: inventory.items.map((item) => ({
         id: computerIdOf(item.handle, item.runtimeSlot),
         handle: item.handle,
@@ -67,6 +70,7 @@ export async function listWebComputers(origin: string, gatewayUrl: string, fetch
     console.warn("[web-mobile] no platform computer list; showing this computer only");
     return {
       thisComputerOnly: true,
+      incomplete: false,
       computers: [{ id: computerIdOf("self", "primary"), handle: "self", slot: "primary", label: "This computer", kind: "self_hosted", availability: "available", baseUrl: gatewayUrl }],
     };
   }
@@ -124,11 +128,12 @@ export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetc
     cursor = page.nextCursor;
   } while (cursor !== null && raw.length < MAX_INBOX_ITEMS_PER_COMPUTER);
   const list = { items: raw.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: cursor };
-  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+  const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
   const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
     const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
     if (!id) return null;
-    const body = await getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl) as { approval?: unknown };
+    // Each approval read takes its own slot on the page's shared limit.
+    const body = await reads(() => getJson(gatewayEndpoint(computer.baseUrl, `/api/agents/approvals/${encodeURIComponent(id)}`), fetchImpl)) as { approval?: unknown };
     return Ws4ApprovalSchema.parse(body.approval);
   });
   const items = wires.flatMap((wire, index) => {

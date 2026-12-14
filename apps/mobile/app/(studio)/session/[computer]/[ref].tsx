@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 
 import { MEmptyState } from "@/components/m/EmptyState";
@@ -11,6 +11,8 @@ export default function SessionRoute() {
   const params = useLocalSearchParams<{ computer?: string | string[]; ref?: string | string[] }>();
   const parsed = parseSessionRouteParams(params);
   const data = useStudioComputers();
+  // Covered by another screen: the session lets go of the terminal until it is back (mobile guide).
+  const focused = useIsFocused();
   if (!parsed) {
     return (
       <View style={{ flex: 1 }}>
@@ -30,6 +32,7 @@ export default function SessionRoute() {
       session={session}
       sessionId={parsed.sessionId}
       siblings={workspaceSiblings(sessions, parsed.sessionId)}
+      active={focused}
     />
   );
 }

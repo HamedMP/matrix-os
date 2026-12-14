@@ -152,13 +152,16 @@ export function createRequestLimiter(limit: number) {
   let active = 0;
   const queue: (() => void)[] = [];
   return async function run<T>(task: () => Promise<T>): Promise<T> {
+    // A freed slot passes straight to the oldest waiter (active is not decremented), so a caller
+    // arriving between the release and the waiter's resume cannot take the same slot.
     if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
-    active += 1;
+    else active += 1;
     try {
       return await task();
     } finally {
-      active -= 1;
-      queue.shift()?.();
+      const next = queue.shift();
+      if (next) next();
+      else active -= 1;
     }
   };
 }
@@ -523,7 +526,8 @@ export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSche
 
 /** `{ outcome, revision, decidedAt, replayed }` (APR-8); a 409 `stale_approval` carries the real outcome. */
 export const ApprovalDecisionResultSchema = z.object({
-  outcome: z.enum(["applied", "stale", "expired", "resolved_elsewhere"]),
+  /** "changed": the approval moved to a new revision and is still pending; it needs a fresh look and a new tap. */
+  outcome: z.enum(["applied", "stale", "expired", "resolved_elsewhere", "changed"]),
   revision: z.number().int().min(0).optional(),
   decidedAt: z.number().int().optional(),
   /** A retry with the same clientRequestId got the stored result; nothing applied again. */
@@ -574,6 +578,8 @@ export interface MergedInbox {
   unsupported: string[];
   /** Computers whose list was cut at the memory cap: later items may need you. */
   partial: string[];
+  /** The account has more computers than its list returned: those were not checked. */
+  listIncomplete?: boolean;
 }
 
 /** Needs-you first, oldest first, across every computer (MB-I1); the rest newest first under "Earlier". */
@@ -581,6 +587,7 @@ export function mergeInbox(
   computers: readonly { id: string; label: string }[],
   states: Readonly<Record<string, ComputerInboxState>>,
   now: number,
+  options: { listIncomplete?: boolean } = {},
 ): MergedInbox {
   const needsYou: MergedInboxItem[] = [];
   const earlier: MergedInboxItem[] = [];
@@ -609,7 +616,7 @@ export function mergeInbox(
   }
   needsYou.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   earlier.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-  return { needsYou, earlier, answered, unreachable, unsupported, partial };
+  return { needsYou, earlier, answered, unreachable, unsupported, partial, ...(options.listIncomplete ? { listIncomplete: true } : {}) };
 }
 
 /**
@@ -627,6 +634,13 @@ export function inboxEmptyMessage(merged: MergedInbox): { title: string; detail:
     return {
       title: `${silent.length} ${silent.length === 1 ? "computer" : "computers"} unreachable: can't confirm`,
       detail: `Nothing needs you on ${merged.answered} of ${merged.answered + silent.length}. Not heard from: ${names}.`,
+      caughtUp: false,
+    };
+  }
+  if (merged.listIncomplete) {
+    return {
+      title: "Can't confirm every computer",
+      detail: `Nothing needs you on the ${merged.answered === 1 ? "computer" : `${merged.answered} computers`} checked. Your other computers were not listed.`,
       caughtUp: false,
     };
   }
@@ -678,6 +692,8 @@ export type DecisionView =
   /** Another surface answered first (M4.9): calm notice with the real outcome. */
   | { phase: "elsewhere"; option: ApprovalOption | null; via: string | null }
   | { phase: "expired" }
+  /** The request changed (another device decided and undid): show it again and ask for a new tap. */
+  | { phase: "changed" }
   | { phase: "failed"; option: ApprovalOption };
 
 /** Decisions kept per Inbox (MB-I4): the newest stay; an in-flight one is never evicted. */
@@ -697,6 +713,30 @@ export function withDecisionView(current: Record<string, DecisionView>, key: str
     excess -= 1;
   }
   return next;
+}
+
+/** The approval a decision answered: its id and the revision the request carried. */
+export type DecisionScope = { approvalId: string; revision: number };
+
+export function decisionScopeOf(item: InboxItem): DecisionScope | null {
+  return item.approval ? { approvalId: item.approval.approvalId, revision: item.approval.revision } : null;
+}
+
+/**
+ * Whether a decision view still describes the item's approval. A different
+ * approval, or the same one pending again past the revision answered
+ * (decided and undone elsewhere), is a new question: its controls show again.
+ */
+export function decisionViewApplies(view: DecisionView, scope: DecisionScope | null | undefined, item: InboxItem): boolean {
+  if (view.phase === "sending" || !scope || !item.approval || item.state !== "needs_you") return true;
+  if (item.approval.approvalId !== scope.approvalId) return false;
+  const answered = view.phase === "applied" && view.revision !== null ? Math.max(view.revision, scope.revision) : scope.revision;
+  return item.approval.revision <= answered;
+}
+
+/** The key one clientRequestId belongs to: a retry of the same revision reuses it, a new revision gets its own. */
+export function decisionRequestKey(key: string, scope: DecisionScope): string {
+  return `${key}#${scope.approvalId}@${scope.revision}`;
 }
 
 /** Insertion order is the decision order: keep the newest `count`. */
@@ -724,6 +764,8 @@ export function viewForResult(option: ApprovalOption, result: ApprovalDecisionRe
       return { phase: "applied", option, decisionId: result.decisionId ?? null, revision: result.revision ?? null, undo: result.decisionId && result.revision ? "available" : "gone" };
     case "expired":
       return { phase: "expired" };
+    case "changed":
+      return { phase: "changed" };
     case "stale":
     case "resolved_elsewhere":
       return { phase: "elsewhere", option: result.decision ?? null, via: result.decidedVia ?? null };
@@ -939,9 +981,20 @@ export function ws4ItemState(kind: string): InboxItem["state"] {
   return kind.includes(".") ? "needs_you" : "done";
 }
 
-/** Open WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
-export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null): InboxItem | null {
-  if (wire.state !== "open") return null;
+/**
+ * Whether a WS-4 item waits on the person: open, or snoozed with its snooze already
+ * due (WS-4 lists due snoozes with state "snoozed"). One predicate for Native and Web.
+ */
+export function isWaitingWs4Item(wire: { state: string; snoozedUntil?: unknown }, now: number = Date.now()): boolean {
+  if (wire.state === "open") return true;
+  if (wire.state !== "snoozed" || typeof wire.snoozedUntil !== "string") return false;
+  const due = Date.parse(wire.snoozedUntil);
+  return Number.isFinite(due) && due <= now;
+}
+
+/** Waiting WS-4 items become rows; an approval target brings its approval for the card (null when unreadable). */
+export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | null, now: number = Date.now()): InboxItem | null {
+  if (!isWaitingWs4Item(wire, now)) return null;
   const createdAt = Date.parse(wire.createdAt);
   const target = wire.target;
   const sessionRef = target.workspaceId && target.tabId ? `${target.workspaceId}:${target.tabId}` : undefined;
@@ -976,6 +1029,8 @@ export function decisionResultFromWs4(status: number, body: unknown, requested: 
   const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const approval = Ws4ApprovalSchema.safeParse(record.approval);
   if (status === 409) {
+    // Still pending at a newer revision (decided and undone elsewhere): nothing won; look again.
+    if (approval.success && approval.data.state === "pending") return { outcome: "changed" };
     return {
       outcome: approval.success && approval.data.state === "expired" ? "expired" : "stale",
       ...(approval.success && approval.data.decision ? { decision: approval.data.decision } : {}),

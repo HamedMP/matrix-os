@@ -117,3 +117,23 @@ describe("Inbox notification row (Greptile #4134)", () => {
     expect(screen.queryByTestId("inbox-push-blocked")).toBeNull();
   });
 });
+
+function InboxRowUnderTest() {
+  const { MInboxRow } = jest.requireActual("../../components/m/InboxRow");
+  return <MInboxRow title="curl https://x" detail="codex · Main" age="1m" state="needs_you" actionLabel="Review" onAction={jest.fn()} onPress={jest.fn()} testID="row" />;
+}
+
+describe("private request text stays out of session replay (Codex run 3 P0)", () => {
+  it("wraps the approval card's request and each row's title in the replay mask", () => {
+    const { AnalyticsMask } = jest.requireActual("../../lib/analytics");
+    const { within } = jest.requireActual("@testing-library/react-native");
+    const approval = { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "2", actionSummary: "rm -rf /tmp/x", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 90_000 };
+    render(<MApprovalCard title="Run a command" who="codex" approval={approval} now={NOW} offline={false} busy={false} onDecide={jest.fn()} onOpen={jest.fn()} />);
+    const masks = screen.UNSAFE_getAllByType(AnalyticsMask);
+    expect(masks.some((mask: unknown) => within(mask as never).queryByText("rm -rf /tmp/x") !== null)).toBe(true);
+    cleanup();
+    render(<InboxRowUnderTest />);
+    const rowMasks = screen.UNSAFE_getAllByType(AnalyticsMask);
+    expect(rowMasks.some((mask: unknown) => within(mask as never).queryByText("curl https://x") !== null)).toBe(true);
+  });
+});

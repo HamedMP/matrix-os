@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 
-import { SessionRefusedError, useMobileClient } from "@/lib/client";
+import { GatewayChangedError, SessionRefusedError, useMobileClient } from "@/lib/client";
 import type { StudioSession } from "@/lib/studio/model";
 import { sessionKey } from "@/lib/studio/sessions";
 import { toggled, useSessionPrefs } from "@/lib/studio/session-prefs";
@@ -33,10 +33,17 @@ export interface SessionActionsContext {
  * self-hosted gateway (no account, always "self:primary") its address, so one
  * gateway's queued rename never replays against another. Null until known.
  */
+const SELF_HOSTED_SCOPE = "self-hosted:";
+
+/** The gateway a self-hosted scope's queued edits belong to; an account's computers have their own ids. */
+export function scopeGateway(scope: string | null): string | undefined {
+  return scope?.startsWith(SELF_HOSTED_SCOPE) ? scope.slice(SELF_HOSTED_SCOPE.length) : undefined;
+}
+
 export function studioStorageScope(userId: string | null | undefined, computers: readonly { kind: string; baseUrl: string }[]): string | null {
   if (userId) return userId;
   const self = computers.find((computer) => computer.kind === "self_hosted");
-  return self ? `self-hosted:${self.baseUrl}` : null;
+  return self ? `${SELF_HOSTED_SCOPE}${self.baseUrl}` : null;
 }
 
 const NO_RENAMES: Record<string, string> = {};
@@ -177,6 +184,8 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
 
   /** Sends queued routine edits in order; stops at the first that still fails (MB-S7). */
   const replayOffline = useCallback(async () => {
+    // Bound at the start: if the phone switches gateways mid-replay, the rest wait in this queue for this gateway.
+    const gateway = scopeGateway(scope);
     const send = async (entry: QueuedEntry) => {
       const { action } = entry;
       // swarm-stub: pin, archive and move are device-local until WS-4; only renames reach the computer.
@@ -190,8 +199,11 @@ export function useSessionActions(ownerId: string | null | undefined, context: S
         return next;
       });
       try {
-        await client.computer(action.computerId).sessions.rename({ id: action.sessionId, revision: action.baseRevision }, action.name);
+        const sessions = client.computer(action.computerId).sessions;
+        const target = { id: action.sessionId, revision: action.baseRevision };
+        await (gateway === undefined ? sessions.rename(target, action.name) : sessions.rename(target, action.name, { gateway }));
       } catch (error: unknown) {
+        if (error instanceof GatewayChangedError) throw new KeepQueuedEntry();
         // Still away or a passing failure: keep it for the next reconnect. A definite refusal: drop it and say so.
         if (isOffline?.(action.computerId) || !(error instanceof SessionRefusedError)) throw error;
         clear();

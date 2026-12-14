@@ -23,6 +23,7 @@ import {
   Ws4InboxListSchema,
   decisionResultFromWs4,
   inboxItemFromWs4,
+  isWaitingWs4Item,
   mapWithConcurrency,
   revokeResultFromWs4,
 } from "@matrix-os/contracts/mobile";
@@ -96,8 +97,12 @@ export interface ComputerClient {
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
-    /** Revision-checked rename of a terminal tab. */
-    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+    /**
+     * Revision-checked rename of a terminal tab. With `gateway`, it is sent only
+     * to that gateway: a queued edit never lands on another one listed under the
+     * same computer id (`self:primary`).
+     */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
     /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
@@ -109,7 +114,11 @@ export interface ComputerClient {
 }
 
 export interface MobileMatrixClient {
-  computers: { list(): Promise<StudioComputer[]> };
+  computers: {
+    list(): Promise<StudioComputer[]>;
+    /** The last list was one page of a longer one: computers past it were not listed (or checked). */
+    incomplete(): boolean;
+  };
   computer(computerId: string): ComputerClient;
 }
 
@@ -132,6 +141,14 @@ export class SessionRefusedError extends Error {
   constructor() {
     super("Session edit refused.");
     this.name = "SessionRefusedError";
+  }
+}
+
+/** The computer id now names another gateway than the one an edit was made for. */
+export class GatewayChangedError extends Error {
+  constructor() {
+    super("Gateway changed.");
+    this.name = "GatewayChangedError";
   }
 }
 
@@ -170,6 +187,8 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
    * A screen restored from the launch cache can ask for a computer before this
    * client listed any: list once, then look again (still unknown → rejected).
    */
+  let incomplete = false;
+
   async function knownEntry(computerId: string) {
     const entry = known.get(computerId);
     if (entry) return entry;
@@ -184,6 +203,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
 
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
+    let cut = false;
     const next = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
     if (!deps.isHosted(connection.url)) {
       const computer: StudioComputer = {
@@ -200,6 +220,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       const token = await deps.getToken();
       if (!token) throw new Error(COMPUTER_UNAVAILABLE);
       const inventory = await deps.listInventory(token);
+      cut = inventory.hasMore;
       for (const item of inventory.items) {
         const computer: StudioComputer = {
           id: computerIdOf(item.handle, item.runtimeSlot),
@@ -217,6 +238,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     const live = new Set([...next.values()].map((entry) => connectorKey(entry.computer)));
     for (const key of connectors.keys()) if (!live.has(key)) connectors.delete(key);
     known = next;
+    incomplete = cut;
     return [...next.values()].map((entry) => entry.computer);
   }
 
@@ -269,10 +291,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         }),
       },
       sessions: {
-        rename: async (session, name) => {
+        rename: async (session, name, options) => {
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          if (options?.gateway !== undefined && entry.computer.baseUrl !== options.gateway) throw new GatewayChangedError();
           // A name the computer would reject is refused here, before it can be queued or sent.
           if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
           try {
@@ -304,7 +327,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     };
   }
 
-  return { computers: { list }, computer };
+  return { computers: { list, incomplete: () => incomplete }, computer };
 }
 
 /**
@@ -332,7 +355,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
       ));
       const list = await read("/api/agents/inbox", (value) => Ws4InboxListSchema.parse(value), cursor ? { limit: "100", cursor } : { limit: "100" });
       if (list === UNSUPPORTED) throw new FeatureUnsupportedError();
-      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
+      const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && isWaitingWs4Item(parsed.data) ? [parsed.data] : []));
       // The card needs the approval itself (digest, generation, hold); at most 4 reads at a time.
       const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
         const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;
