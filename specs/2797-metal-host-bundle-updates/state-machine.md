@@ -2,252 +2,383 @@
 
 [ENG-791](https://linear.app/matrix-os/issue/ENG-791) · [Rollout spec](spec.md)
 
-This is the implementation contract for managed customer metal applies. A request
-is the desired release. An attempt is one execution with an immutable ID and pin.
-A retry creates a new attempt. A superseding request can replace the desired
-release while the previous attempt is still running or recovering.
-
-An operator-requested downgrade runs through the same apply states with explicit
-rollback authority. Restoration is the automatic recovery of this attempt's own
-pre-update snapshot. It can only restore that snapshot.
+A request is the desired release. An attempt is one execution with an immutable
+ID and release pin. A retry creates a new attempt. A superseding request can
+replace the desired release while an earlier attempt is still recovering.
+An operator grant authorizes one downgrade attempt. Automatic restoration can
+only recover the attempt's own sealed baseline.
 
 ## States and transitions
 
-Platform states are durable in Postgres. Guest phases after admission use a
-root-owned journal. The platform records the terminal outcome from authenticated
-evidence. Phases such as `Installing` can advance locally between platform calls.
+Postgres owns the admission, decision and terminal states. The root-owned guest
+journal records local phases and the evidence needed to recover or settle.
 
 | From → to | Trigger and durable effect |
 | --- | --- |
-| New request → **Queued** | Record the intent and generation. Resolve an explicit version or channel to a registered version, SHA-256, source commit, and size. Resolve a subscription on the first eligible wake and persist its pin once. A duplicate preserves request ID, pin, and retry time. A suspended guest waits for its ordinary wake. |
-| Queued → **Reserved** | On a runnable generation, lock host then machine. Recheck the request, retry time, and mutually exclusive suspend claim. Insert the immutable attempt and acquire the machine claim, suspend fence, and host slot in one transaction. |
-| Reserved → **Dispatched** | Check fresh thin-pool free bytes, data, and metadata against size and configured limits while the slot is held. Check the current guest supports the protocol and that the pin is eligible. Persist dispatch eligibility and proof issuance before sending the bounded gateway POST. A 202 acknowledges staging. A lost response leaves admission open until the platform closes it. |
-| Reserved or Dispatched → **Settled** | On preflight rejection, definitive delivery rejection, expiry, cancellation, or supersession, close admission under the machine lock. If no admission committed, record `not_admitted` plus the reason and release both reservations in that transaction. If admission won the race, follow the admitted cancellation path. |
-| Dispatched → **Admitted** | Under the guest updater lock, durably mark the envelope as presented before the single admission call. The platform atomically validates the claim and consumes the proof to admit this attempt. Persist the confirmed admission in the guest journal before staging work. |
-| Admitted → **Prepared** | Revalidate version ordering against installed and running versions. Verify manifest, digest, packaged build and protocol. Stage the candidate and seal the baseline snapshot before touching live services. Rejection cleans only attempt staging. |
-| Prepared → **Stopping** → **Installing** | Persist stop intent and the baseline service set before the first stop. Confirm affected services have stopped before replacing artifacts. After that, every stop, phase-write, install, or health failure goes through verified restoration. |
-| Installing → **Ready** | Candidate runs for local health verification while the attempt stays fenced. Keep candidate traffic gated until commit and quarantine it again if recovery cannot verify service state. Verify candidate app, helpers, required services, running version and source commit. Seal staged metadata and a durable record of readiness before asking to commit. An already-current target may take Admitted → Ready after verifying installed and running identity and required finalization under the same lock. |
-| Ready → **Commit decided** | A platform transaction records the irrevocable commit decision only for the live admitted attempt with valid readiness and no cancellation. From this point recovery completes the candidate. A lost decision response is resolved by reading the attempt. |
-| Commit decided → **Finalizing** → **Report pending** | Persist the commit decision locally and publish candidate `release.json` atomically. Retry any failed required finalization and recheck installed and running evidence. Seal a terminal `installed` receipt after all required work and staging cleanup. |
-| Admitted through Ready → **Cancelling** → **Restoring** | A failure, deadline, or supersession may win the platform cancellation decision before commit. With stop intent, quiesce the candidate and restore the sealed baseline. Before stop intent, discard staging and verify the baseline stayed intact. An abandoned admission with no staging seals a no-mutation receipt. |
-| Restoring → **Report pending** | Verify restored artifacts first, then restore and verify service state. Seal a terminal `restored` or `unchanged` receipt with the failure reason and result. A failed restore or receipt write stays in recovery. |
-| Report pending → **Settled** | Platform accepts the terminal receipt and atomically records the outcome and releases the machine claim, suspend fence, and host slot. Guest retires its authoritative journal and receipt after an acknowledgment or readback of that same outcome. |
+| New request → **Queued** | Record intent and generation. Resolve explicit versions or channels to a registered version, SHA-256, source commit and size. Resolve a subscription on the first eligible wake and persist its pin once. A duplicate preserves request ID, pin and retry time. A suspended guest waits for its ordinary wake. |
+| Queued → **Reserved** | On a runnable generation, lock host then machine. Recheck intent, retry time and mutually exclusive suspend claim. Insert the immutable attempt and acquire the machine claim, suspend fence and host slot in one transaction. |
+| Reserved → **Dispatched** | With the slot held, check fresh thin-pool bytes, data and metadata, release eligibility and guest protocol readiness. Issue the signed proof for the registered updater process. For a downgrade, spend the operator grant in the same transaction. Commit before the gateway POST. A 202 acknowledges staging. |
+| Reserved or Dispatched → **Settled** | On rejection, dispatch expiry, cancellation or supersession, close admission under lock. If no admission committed, record `not_admitted` and release the reservations together. If admission won, follow admitted cancellation. |
+| Dispatched → **Admitted** | The live root updater spends its local presentation opportunity and fsyncs `presented` before its sole consume call. Platform validates the proof and changes `issued → consumed` with admission. Guest durably records confirmed admission before touching staging. |
+| Admitted → **Prepared** | Revalidate version ordering against installed and running versions. Verify manifest, digest, packaged build and protocol. Stage candidate artifacts and seal the baseline snapshot. |
+| Prepared → **Stopping** → **Installing** | Persist stop intent and baseline service state. Close the boot/start gate, stop affected units and their writers, and verify quiescence. Stage or install reversible artifacts with live activation blocked. |
+| Installing → **Verifying** → **Ready** | Exercise candidate entry points and verify build, app and helpers in the isolated verification service. Seal staged metadata and fsync `Ready` before sending readiness. The same gate and decision apply to an already-current target. |
+| Ready → **Commit decided** | Atomically decide commit for the live admitted attempt with valid readiness before the deadline, while undecided. The runner persists the returned decision before enabling candidate effects. |
+| Commit decided → **Finalizing** → **Report pending** | Publish metadata, finish required post-commit steps and verify installed and running identity. Seal an `installed` receipt after required work and staging cleanup. A failed step stays in `Finalizing`. |
+| Admitted through Ready → **Cancelling** → **Restoring** | A failure, deadline, supersession or operator cancellation can win before commit. With stop intent, quiesce verification and restore the sealed baseline. Before stop intent, discard staging and verify the baseline. Unconfirmed admission follows the no-mutation path. |
+| Restoring → **Report pending** | Verify restored artifacts, then restore and verify the baseline service set. Seal `restored` or `unchanged` with the cause. Partial restore or failed receipt write stays in recovery. |
+| Report pending → **Settled** | Record terminal outcome and release the attempt's claim, suspend fence and slot atomically. Retire the local journal only after exact terminal acknowledgment. |
+| Live generation → **Retiring** → **Retired** | An authorized operator starts durable host fencing. A verified host tombstone permits terminal settlement for any still-held claim. Earlier receipt settlement remains authoritative. |
 
 ```mermaid
 stateDiagram-v2
     [*] --> Queued
-    Queued --> Reserved: runnable and claims acquired
-    Reserved --> Dispatched: preflight and proof issued
-    Reserved --> Settled: admission closed before dispatch
-    Dispatched --> Settled: admission closed without a winner
-    Dispatched --> Admitted: proof consumed
-    Admitted --> Prepared: pin verified and baseline sealed
-    Prepared --> Stopping: stop intent persisted
-    Stopping --> Installing: services stopped
-    Installing --> Ready: candidate verified
-    Admitted --> Ready: already current and verified
+    Queued --> Reserved
+    Reserved --> Dispatched: issue
+    Reserved --> Settled: close unused admission
+    Dispatched --> Settled: close unused admission
+    Dispatched --> Admitted: consume
+    Admitted --> Prepared
+    Prepared --> Stopping
+    Stopping --> Installing
+    Installing --> Verifying
+    Verifying --> Ready
     Ready --> CommitDecided: commit wins
-    CommitDecided --> Finalizing: publish release metadata
+    CommitDecided --> Finalizing
     Finalizing --> Finalizing: retry required work
-    Finalizing --> ReportPending: installed receipt
-    Admitted --> Cancelling: failure or cancellation wins
-    Prepared --> Cancelling: failure or cancellation wins
-    Stopping --> Cancelling: failure or cancellation wins
-    Installing --> Cancelling: failure or cancellation wins
-    Ready --> Cancelling: cancellation wins
+    Finalizing --> ReportPending: installed
+    Admitted --> Cancelling: cancel wins
+    Prepared --> Cancelling: cancel wins
+    Stopping --> Cancelling: cancel wins
+    Installing --> Cancelling: cancel wins
+    Verifying --> Cancelling: cancel wins
+    Ready --> Cancelling: cancel wins
     Cancelling --> Restoring
     Restoring --> Restoring: retry and verify
-    Restoring --> ReportPending: unchanged or restored receipt
-    ReportPending --> ReportPending: retry delivery
-    ReportPending --> Settled: record outcome and release both claims
+    Restoring --> ReportPending: restored or unchanged
+    ReportPending --> ReportPending: replay receipt
+    ReportPending --> Settled: record outcome and release reservations
     Settled --> [*]
 ```
 
 ## Durable records and writers
 
-All platform writes compare machine ID, metal host and VM IDs, generation,
-request ID, and attempt ID against the active claim as applicable. When a write
-needs multiple locks the order is host → machine → attempt. A transaction that
-only needs machine → attempt must never take a host lock later. Network calls
-run outside those transactions. The machine lifecycle uses the same generation
-and fence checks for suspend, replacement and any competing lifecycle action.
+For writes, compare the machine, metal host and VM IDs, generation, request and
+attempt against the relevant live claim. Take locks in host → machine → attempt
+order. Transactions that start at machine may omit the host lock. Network
+operations run outside those transactions. Suspend and replacement use the
+same generation and fence checks. Gateway idle, a mailbox's absence, a version
+string and a process exit code are observations.
 
-| Record | Owner and authorized writer | Transaction or lock |
-| --- | --- | --- |
-| Desired intent and pin on machine row | Platform. The authenticated deploy handler queues or supersedes intent. The worker resolves an unpinned subscription. | Machine-row lock or conditional update for the current request and generation. Supersession updates intent and decides cancellation of any undecided old attempt in the same transaction. |
-| Active machine claim | Platform. The worker reserves or settles it. It points to the immutable attempt, independently of the desired request. | Reservation and settlement transactions lock host and machine. A compare-and-set on the exact claim prevents stale pollers from clearing a successor. |
-| Attempt row | Platform. Worker creates it and records deadline observations. Authenticated agent calls drive admission, readiness, and receipt handling. | Machine and attempt locks serialize admission, revocation, commit, and cancellation. Terminalization also locks the host. Store the immutable pin, original request, generation, host/VM IDs, decision, reason, timestamps and terminal evidence. Once written, the terminal outcome is immutable. |
-| Dispatch and rollback proof | Platform mints the envelope. Only the authenticated privileged guest executor can redeem it. The attempt row holds nonce, expiry and issuance/consumption/revocation state. | Issue in a committed transaction before dispatch. Consume or revoke under machine and attempt locks. Gateway verification is read-only. Signature keys stay on the platform. |
-| Host slot | Platform worker owns the logical single slot on the metal host. | Host-row lock on acquire and release. The exact attempt owns it until terminalization. Capacity is sampled after acquire and before dispatch. Failure closes admission through the same settlement path. |
-| Suspend fence | Platform owns the fence on the generation's active machine claim. Worker acquires/releases it and the sleeper checks it. | Reservation and settlement transactions update it with the slot. The sleeper's guarded claim uses the same machine row. A suspend claim can yield only after suspend reconciliation proves the VM runnable and no suspend can still execute. |
-| Guest request file | Gateway writes the bounded dispatch envelope. The privileged guest executor ingests it and may retire it. The file is a transport mailbox. | Serialized staging, exclusive create or atomic publication, attempt-keyed handoff. The executor rereads and validates under the local updater lock. Retirement by attempt ID leaves successor files alone. |
-| Guest journal, snapshot and receipt | Privileged executor and recovery runner own and write these records. The gateway and ordinary runtime have no write authority. | One guest updater lock shared by managed, manual, passive and recovery paths, including child writers. Each journal boundary uses a same-filesystem temp write, sync, rename and directory sync. Seal the snapshot before stop. Preserve critical receipts until platform acknowledgment. |
-| `/opt/matrix/release.json` | Privileged updater publishes installed-artifact provenance. Recovery restores exact baseline bytes or confirmed absence on cancellation. | Local updater lock. Publish atomically after durable commit decision. Sync before reporting completion. Keep attempt identity and progress in the journal so same-version metadata is unambiguous. |
-
-Gateway idle, a missing mailbox file, a version string, and a process exit code
-are observations. All finalization paths use an exact attempt decision and
-receipt or a platform transaction that proves admission never committed.
+| Record | Authority and write rule |
+| --- | --- |
+| Desired intent and pin | Platform deploy handler queues or supersedes under the machine lock. The worker resolves an unpinned subscription. Supersession updates intent and decides cancellation of any undecided old attempt in one transaction. |
+| Attempt | Platform owns immutable identity and pin, proof state, deadline history, decision and terminal evidence. Machine and attempt locks serialize consumption, revocation and decision. Terminal rows are immutable. |
+| Rollback grant | Platform operator authentication creates a grant against the exact targeted request and generation, with actor, decision ID and timestamp. Issuance spends it against one attempt. Preserve the spent row with the audit history. |
+| Machine claim, suspend fence and host slot | Platform owns these independently of intent. Reserve and clear all three in one transaction with the host and machine locked. The sleeper guards the same machine row. A suspend claim yields only after reconciliation proves the VM runnable and its suspend can no longer execute. |
+| Updater registration | Platform stores the enrolled generation identity, revocation state and current process epoch. The root updater registers a freshly generated epoch with a CAS on the observed registration revision. Issuance snapshots that epoch under the machine lock. |
+| Dispatch mailbox | Gateway stages a bounded envelope idempotently by attempt ID. The root updater rereads and verifies it under its lock. Keep at most an old entry awaiting cleanup and one successor. Return retryable busy at the cap. |
+| Journal, snapshot and receipt | The root updater writes these under one lock also used by manual, passive and recovery paths, including child writers. Durable boundaries sync a same-filesystem temp file, rename and sync its directory. Keep one unresolved snapshot and bounded staging. |
+| `/opt/matrix/release.json` | Root updater publishes installed-artifact provenance atomically after commit. Restoration verifies the exact baseline bytes or confirmed absence. The journal binds metadata to the attempt, even for the same version. |
 
 ## Authority and recovery wiring
 
-| Boundary | Authority |
-| --- | --- |
-| `POST /vps/deploy` | Existing platform operator authorization. A downgrade grant requires a single customer handle, exact registered version, and explicit `allowRollback: true`. Preview artifacts, wildcard rollback, and channel/subscription downgrade grants are rejected. |
-| Platform → gateway pinned dispatch | Verified TLS, current VM and generation, and a platform-authenticated dispatch envelope. Bind its purpose, machine/host/VM identity, generation, request and attempt IDs, version/digest/build, expiry, and rollback decision to the signature. Gateway preflight checks the live issued attempt. |
-| Executor → platform admission, decision and terminal receipt | A purpose-scoped, generation-bound machine identity available only to the privileged updater. Inject it into root-only configuration per VM generation during bootstrap, outside the golden image. Use authenticated TLS to platform independently of the gateway. Admission also requires the signed envelope. Decision and receipt calls validate the exact active attempt and the allowed state transition. |
-| Local automatic restoration | The sealed snapshot identifies the only authorized restoration target. The privileged runner enforces existing protected-runtime and funded-host recovery checks. |
+The unprivileged `matrix-sync-agent.service` keeps running as `matrix`. Its
+managed-update trigger sends a fixed, argument-free wake message to
+`/run/matrix-update-control/wake.sock`. The socket uses peer credentials and
+allows one queued wake. The root `matrix-update-control.service` runs
+`/usr/local/libexec/matrix-update-control` and selects the mailbox entry itself.
+A wake can only prompt validation of a signed envelope. It supplies no paths,
+commands, credentials or authorization. The controller makes direct TLS calls
+to platform, including when gateway ingress is unavailable.
 
-Gateway startup accepts staging only after the managed protocol is ready. The
-guest runner replays its journal before enabling update triggers and gates normal
-service startup on recovery whenever it may find a partially restored or installed
-runtime. The runner and recovery entry point must survive replacement of the
-app, gateway, and candidate helpers. They send durable receipts directly to
-platform, including during a gateway outage. Both the installed guest and the
-candidate must support compatible journal recovery and settlement before stop.
-Legacy guests wait for a separately qualified bootstrap.
-On migration, keep existing unresolved claims fenced. Pause managed admission
-for those generations until verified recovery or host fencing accounts for each
-legacy claim and its slot.
+Install the controller, verifier and gate helpers in
+`/usr/local/libexec/matrix-update*`, trusted units and gate drop-ins under
+`/etc/systemd/system`, and the platform endpoint, trust and generation credential
+under `/etc/matrix/update-control/` (root-only, credential mode `0600`).
+Keep the lock and ephemeral gate in root-owned `/run/matrix-update-control/`
+and journal, outbox and snapshot in root-only `/var/lib/matrix-update-control/`.
+Swap and restore manifests exclude this control path. Candidate bundles cannot
+replace its files, drop-ins or credentials. Verify installed and candidate
+protocol compatibility before stop.
 
-Validate strict bounded payloads and allowed state transitions at every boundary.
-Use a 4 KiB control body limit and fixed route/file names derived from validated
-IDs. Verify signatures in constant time and keep machine credentials and signing
-keys out of mailboxes, URLs and logs. Return generic client errors and record
-structured attempt IDs and reason codes server-side. Retain one unresolved
-snapshot and bounded staging per guest, including an outbox receipt while it is
-unacknowledged. Reclaim
-temporary artifacts only when no recovery or protected repair references them.
-Terminal history and retired attempt IDs follow the platform audit retention
-policy. Absent and retired attempts can never authorize an admission.
+At boot, `matrix-update-recover.service` reads and validates the journal after
+local filesystems and before the normal runtime or update triggers. It permits
+startup only for a verified baseline or finalized candidate, including when
+a sealed receipt is awaiting acknowledgment. Missing or corrupt state for an
+initialized controller fails closed. The root controller starts after local
+classification, before `matrix-sync-agent.service`, and reconciles directly
+with platform when online. Recovery classification never waits for gateway
+or for services ordered after it. The controller explicitly starts the chosen
+units after recovery permits them and can remain available while those units
+are stopped.
 
-### Single-use admission, including failed consumption
+### Enrollment and revocation
 
-1. Gateway can verify and stage the same envelope idempotently. Only the
-   privileged executor can present it. It first fsyncs a one-way local
-   `presented` marker keyed by generation and attempt ID. If this write fails,
-   the executor stops before calling admission and requests revocation when
-   reachable. Fail closed while durable journal storage is unavailable.
-2. The platform revalidates the signed envelope, live claim, actor and expiry in
-   the admission transaction. It transitions `issued → consumed` with
-   `Dispatched → Admitted`. The executor does not retry the consuming call.
-   Duplicate verifier or status calls grant no execution authority.
-3. On rejection, DB error, or response loss, mark admission abandoned and
-   request a cancellation/revocation. The durable `presented` marker is enough
-   to force abandonment if the process dies before writing that result.
-   Keep the marker through restart and until the old attempt is durably closed.
-   A pre-commit DB error may leave an issued proof in Postgres, but the only
-   authorized redeemer has fenced it out locally. The platform revoke CAS or
-   admission expiry closes that residual window. If admission committed and
-   its acknowledgment was lost, settle using the executor's no-mutation
-   receipt. Readback of admitted status never resumes an abandoned admission.
-4. A retry requires a settled predecessor, a fresh attempt ID and fresh proof.
-   The platform may issue another rollback proof only from a still-current,
-   authorized exact request. An owner sync JWT, proxied owner credentials, and
-   a copied request file confer no authority to redeem, commit or settle.
+- New VM generation: platform creates a pending, one-use bootstrap enrollment
+  for the host, VM, machine and generation. Provisioning installs the trusted
+  bootstrap and delivers the expiring enrollment secret via the root-only
+  cloud-init seed. First boot exchanges it directly with platform for a
+  purpose-scoped, revocable generation bearer. Platform stores its verifier,
+  activates the generation only after root recovery is qualified, and the host
+  detaches and retires the seed. Golden images contain the bootstrap and gates.
+- Existing generation: platform operations run the reviewed, signed bootstrap
+  through the authenticated host-managed support SSH path. Reconcile any
+  unresolved legacy claim first. Install and verify the same root files and boot
+  gates, then deliver a fresh single-use enrollment through that root session
+  and run the same exchange and readiness checks. Keep managed admission paused
+  until enrollment and capability are verified. A failed or ambiguous enrollment
+  is revoked and reissued through bootstrap before retry.
+- Replacement or retirement revokes the old generation credential, enrollment
+  and any unused proof under the machine lock before enabling a replacement.
+  Rotation revokes the previous credential and invalidates unused proofs without
+  dropping an admitted attempt. Check revocation and generation on every call,
+  including readback. A replacement gets new credentials and may never inherit
+  a credential from a seed, disk clone or memory snapshot.
 
-## Failure, restart and release rules
+### Control routes
 
-The platform's commit/cancel decision is a compare-and-set from undecided under
-the same attempt lock. A commit can win only while the attempt is live, before
-the persisted deadline and after durable readiness. The cancel winner revokes
-admission and closes commit. From commit decision onward, recovery moves forward.
-The local commit and platform decision are separate durable writes. The guest
-journals `ready` before sending the commit call and may publish metadata only
-after obtaining the durable decision. An ambiguous decision leaves the candidate
-fenced. The runner reads the same attempt or requests cancellation and follows
-the returned winner before it publishes or restores.
+All routes below are private and use verified TLS. Guest control paths use
+`/internal/metal-updates` on platform. Attempt routes are under
+`/attempts/{attemptId}` within that prefix. Authenticate before looking up rows.
+Generation identity binds machine, host, VM and generation on every call.
+Attempt routes select the exact row. Mutations also compare the supplied
+request ID with the immutable request on that row.
 
-| Failure or exit | Runtime and recorded result | Reservation handling |
+| Route | Caller and authority | Bounded request and transition |
 | --- | --- | --- |
-| Capacity, incompatible guest, expired dispatch, stage/write failure or rejected/lost POST | Preserve baseline. A dispatch error can be ambiguous. The platform closes admission and records `not_admitted` with cause if consume never committed. | Release in the same transaction only if admission closed unconsumed. If consumed, wait for a no-mutation or restoration receipt. |
-| Failed or unconfirmed consume | Persist abandonment as above. Submit the no-mutation evidence when platform is reachable. | Never redispatch this proof. Settle once the platform proves unconsumed revocation or accepts the admitted attempt's receipt. |
-| Before stop intent, including manifest, digest, legacy candidate, or snapshot failure | Keep the baseline app and its running state. Remove attempt staging and record `unchanged` with cause. A crash after stop intent follows restoration even if the first stop never ran. | Retain until receipt settlement. |
-| After stop intent, including partial stop, phase write, swap, helper/unit installation, prerequisite, runtime health, or pre-decision metadata staging failure | Stop candidate services and restore app and version marker, prior metadata, privileged helpers, systemd units/drop-ins and enablement, terminal generation and reversible migration, protected config, and previous service/HTTPS state. Remove candidate-only artifacts. Restore from the sealed manifest, including recorded absent paths. Preserve owner data and use only guarded inverses for migrations. | Hold during restoration and verification, then settle `restored` with the original error. |
-| Restore step or restored-service verification fails | Retain snapshot, journal and failed phase. Keep affected services stopped or gated until every artifact verifies. Then reload units, restore actual active/inactive state and verify expected local health before recording `restored`. Repeat safely after any failed step. | Keep both claims and alert when recovery exceeds the deadline. No terminal receipt or new apply while restoration is partial. |
-| Crash during or after commit decision, or metadata publication fails | Read or reuse the durably confirmed commit decision. Finish the candidate and retry metadata publication. A crash between rename and journal advance revalidates the candidate and exact metadata before continuing. | Keep both claims until finalization and receipt. |
-| Post-commit required step fails | Persist retryable `Finalizing` with failing step and candidate identity. Retry required Symphony retirement, durable Hermes scheduling, legacy credential removal, protected repair retirement and attempt cleanup. Browser/Hermes background work may proceed separately once its required handoff is durable. Verify candidate state again before `installed`. | Keep both claims while required work remains. Record attempts to finalize without converting the committed apply into a pre-commit failure. |
-| Agent crash, process kill or guest reboot | Recovery holds the same local lock. Abandon uncertain admission, restore an undecided interrupted apply after cancellation, or finish a committed apply. With stop intent, hold the service start gate until the correct artifacts verify. Retransmit sealed receipts, including after ack loss. | Retain the claims until the exact attempt settles. A platform crash leaves the transaction either committed or rolled back and the next worker reads that state. |
-| Gateway outage | The root recovery path and platform receipt channel continue. Local service failure enters cancellation/restoration or committed finalization according to the decision. | A dead gateway alone releases neither claim. A valid receipt settles even while gateway ingress is unavailable. |
-| Platform or DB outage | No new admit or commit. Before a commit could have been sent, the runner may locally latch abandonment and restore from its snapshot. If commit may have been sent, wait for the durable decision. With a known decision, finish recovery or finalization locally and retain the outbox. | Reconcile on reconnect. Keep reservations during ambiguity. |
-| Deadline and late success | Persist a deadline observation even for a busy or unreachable guest. If undecided, atomically cancel. A late commit request then fails. If commit already won, record the deadline observation and accept a later verified `installed` receipt for this same attempt. Keep the deadline history. | Release on proven unconsumed revocation or terminal receipt, according to the winner. A late probe or receipt cannot rewrite a terminal outcome. |
-| Superseding target | Store the new request separately. Cancel the previous attempt if undecided. If committed, let it finish. Preserve its pin and outcome, even if its old target subsequently appears installed. | The old attempt releases its own claims. Only change the request/backoff when the desired request ID still matches that attempt. Admit the new target afterward. |
+| `POST /vps/deploy` | Platform deploy operator. | Existing bounded deploy schema. A downgrade requires one exact customer handle, exact registered version, `allowRollback: true` and a unique operator decision ID. Replays of that decision return the same request/grant. Preview, wildcard and channel downgrade grants are rejected. |
+| `POST /api/system/update/pinned` | Platform dispatch role, scoped ingress bearer and signed envelope. | Envelope binds purpose, machine/host/VM/generation, request/attempt, updater epoch, pin, nonce, expiry and downgrade flag. Stage only after successful read-only verification. |
+| `POST /verify-dispatch` | Gateway verifier bearer scoped to that generation. | Exact envelope. Verify signature, epoch and live issued proof without consuming it. |
+| `POST /enroll` | Root bootstrap with one-use enrollment secret. | Exact generation tuple and enrollment ID. Consume pending enrollment and issue generation bearer atomically. |
+| `GET /session` | Root generation bearer, including during enrollment qualification. | No body or query. Read the registration revision for the session CAS. |
+| `POST /session` | Generation bearer, root updater only. | Fresh random epoch, observed registration revision and supported protocol version. Register the epoch and report qualification only after boot checks. A stale registration CAS cannot overwrite a newer epoch. |
+| `POST /admit` | Generation bearer and matching signed proof. | Exact envelope. Only a live issued proof bound to the current epoch may be consumed. |
+| `POST /commit` | Generation bearer for live admitted attempt. | Exact request ID, verified pin, readiness record digest and verification protocol version. Apply commit CAS. A committed retry returns the saved decision for that attempt. |
+| `POST /cancel` | Generation bearer for its attempt, or platform worker/operator for that exact generation and attempt. | Exact request ID and enumerated reason. Race on the decision lock and return the winner. Close unused admission atomically when possible. |
+| `POST /receipt` | Generation bearer for the exact attempt. | Typed sealed receipt with request ID, decision, outcome, reason and installed/restored evidence. First delivery checks the live claim. Terminal replay follows the read-only rule below. |
+| `GET /attempts/{attemptId}` | Generation bearer for the same generation. | No body or query. Read exact row's request ID, admission, decision and terminal outcome/receipt digest. This route does not use or change the live claim. |
+| `POST /retirements` | Operator with generation-retirement role. | Exact generation tuple, expected claim or none, unique operation ID and enumerated reason. Freeze the generation and record intent. |
+| Hostd `PUT /v1/vms/{vmId}/retirements/{operationId}` | Platform host-control bearer scoped to that host. | Machine ID and generation. Idempotently fence the VM and return operation- and generation-bound host evidence on the same authenticated channel. |
 
-If the guest cannot recover or return a receipt, the attempt remains fenced and
-requires operator recovery. Unreachable or elapsed time provides no proof that a
-VM cannot resume. Any separately authorized generation retirement must first
-prove at the host that the old executor and disk writers are stopped and cannot
-resume. Only then can platform terminalize the old attempt with that evidence,
-release the host slot and tombstone its suspend fence without making the retired
-generation eligible for suspend or wake.
+Use strict Zod schemas and a 4 KiB body limit before parsing every control POST
+or PUT. Use UUIDs for request, attempt and operation IDs, bounded platform IDs
+and release versions (up to 128 characters each), positive safe integers for
+generation, size, revision and expiry, 64 hex characters for SHA-256 digests,
+nonces and epochs, and allowlisted values for protocol, decisions, reasons and receipt
+variants. Receipt evidence carries digests and bounded identity fields. Caller
+strings do not select filesystem paths. Verify signatures and secrets with
+constant-time primitives. Keep credentials and proofs out of URLs and logs.
+Return generic errors and log structured attempt IDs and reason codes.
+Keep receipts until acknowledged and reap attempt staging only when no recovery
+reference remains. Retain terminal evidence for the audit period and preserve
+the minimal exact-attempt acknowledgment for the lifetime of the generation.
+Missing or expired history never authorizes reuse.
 
-### Exactly-once settlement and timeout budgets
+### Single-use operator grant and transport proof
 
-Settlement locks host, machine and attempt, checks the exact claim, checks for
-a compatible terminal receipt, proof that admission closed unconsumed, or the
-verified host retirement evidence above. It inserts the terminal outcome,
-clears the claim/fence/slot, and conditionally updates
-desired intent or backoff in the same commit. A receipt seals the decision,
-attempt identity, resulting evidence and absence of further live runtime writes
-by that attempt. An identical retry returns the saved outcome. Conflicting
-receipts are rejected and logged. Retaining a receipt or a sealed backup after
-settlement conveys no write authority. Reap only after acknowledgment or exact
-outcome readback.
+1. An authenticated operator decision creates one grant bound to the request,
+   generation and exact release pin. The platform atomically changes
+   `available → spent(attemptId)` when recording `issued`, before transmission.
+   No rejection, expiry, cancellation, receipt or rollback of a later DB
+   transaction refunds a spent grant. Duplicate operator requests and duplicate
+   issuance cannot mint a second proof. A rollback retry waits for a settled
+   predecessor and a new authenticated operator action with a fresh decision
+   ID, grant, attempt and proof. Worker retries cannot create operator decisions.
+2. A proof is bound to the random process epoch that created the updater's local
+   presentation authority. Every root controller start chooses a new epoch in
+   memory. The runner never adopts an epoch from disk, a mailbox or a platform
+   response. Within an epoch, the runner spends its one opportunity for that
+   proof in memory under the updater lock before writing `presented`. Retain
+   that latch until the platform proves the attempt closed. Keep at most one
+   latch, and leave any successor staged while the old attempt is unresolved.
+3. If writing `presented` fails, send no consume call and request revocation
+   when reachable. Even if revocation fails too, the same process refuses the
+   proof by its spent latch, and any restarted process refuses it by epoch
+   mismatch before calling admission. An old gateway POST or staged envelope
+   cannot be rebound to a new epoch. Registration failure leaves new admission
+   disabled. Ordinary suspend captures only an unfenced generation with no
+   active attempt. Hostd may restore only its current authorized suspend
+   snapshot, never an older image carrying a previous updater process.
+4. After fsync of `presented`, send consume once. On rejection, DB error,
+   missing reply or restart before durable admission confirmation, abandon
+   and request cancel/revoke. Persist abandonment when storage is available.
+   A surviving `presented` marker without confirmation has the same effect.
+   Readback of admitted status permits only a no-mutation receipt.
+   When consume never committed, revocation or expiry
+   closes the proof. A consumed attempt with lost confirmation settles on the
+   no-mutation receipt. No new proof is derived from the abandoned envelope.
 
-- Dispatch and admission use the existing 60-second proof window. Use platform
-  time at consume. Expiry closes unused admission, and consumed attempts
-  continue under their stored decision.
-- Bound probe calls at 5 seconds and dispatch/control calls at 10 seconds. Bound
-  each download, health check, service operation and lock wait. A timed-out call
-  may trigger reconciliation or a cancellation request. The remote outcome
-  remains unknown until verified.
-- A 2-minute poll lease only schedules reconciliation and can change hands.
-  Persist the 2-hour deadline at reservation. When due, record the observation
-  and decide cancellation if undecided, regardless of gateway reachability.
-  Apply a 15-minute backoff after retryable terminal failure and only against
-  the matching desired request.
-  None of these clocks permits clearing an admitted attempt without evidence.
+## Verification, decision and restart
+
+Normal activation depends on `matrix-update-recover.service` and a stable
+`ExecCondition=/usr/local/libexec/matrix-update-gate normal` on affected
+services. Gate their sockets, paths and timers with the same root-owned runtime
+permit and stop all activation sources and writer cgroups before installation.
+The gated set includes gateway, shell, sync-agent update triggers, terminal
+runtime, bridges, jobs, integration workers and owner-data writers. During
+`Stopping` through an unresolved `Ready`, only support access, root control
+and the isolated verifier are available for recovery. The normal permit lives
+under `/run`, starts absent on reboot and is recreated only after journal and
+artifact validation. Candidate units may not remove the stable gate or add an
+ungated activation path. [systemd service activation](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#ExecCondition=)
+
+Use stable `matrix-update-verify.service` to run the candidate gateway/shell
+and helper checks with `MATRIX_RUNTIME_MODE=verify`. In this mode, startup
+registers only fixture-backed health/build probes and leaves migrations,
+scheduler/queue consumers, sync and channel handlers, outbound integrations
+and owner-data write paths disabled. Run under a separate unprivileged identity,
+with read-only candidate artifacts, bounded scratch fixtures, a private
+network namespace and no live home, database, host sockets or production
+credentials. The root controller verifies the local result. A stable unit
+setting selects `normal` for the live runtime only through the normal permit.
+Unknown or unsupported modes fail startup. Pre-commit root operations are
+limited to manifest-checked, reversible runtime changes and disposable staging.
+Candidate installation and production startup hooks wait for commit.
+[systemd execution isolation](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#PrivateNetwork=)
+
+Commit and cancel compare-and-set the same undecided row. Cancel revokes unused
+admission and closes commit. Durable `Ready` means the commit request may have
+been sent, including a kill immediately after fsync. Recovery resolves that
+exact decision through readback or a cancel CAS. While unknown it keeps the
+runtime gated and neither restores nor publishes. If the last durable phase
+precedes `Ready`, the runner can latch abandonment under its lock and restore
+locally when offline. Report only after platform confirms cancel. A known
+commit always recovers forward.
+
+| Failure or exit | Runtime and recorded result |
+| --- | --- |
+| Before stop intent | Keep baseline running. Discard attempt staging and record `unchanged` after verification and cancellation. A crash after stop intent follows restoration, even if the first stop did not run. |
+| After stop intent, before commit | Under the closed gate, stop verification and restore app/version, prior metadata, privileged helpers, units/drop-ins and enablement, terminal generation, protected config and prior service/HTTPS state. Enforce existing protected-runtime and funded-host recovery checks. Verify bytes and recorded absent paths before starting any baseline unit. Recheck actual active/inactive set and local health before recording `restored`. A partial restore, including a failed phase write, retries under the gate with the snapshot and claims held. |
+| After commit, before or during metadata publication | Persist the platform decision and candidate identity locally. A crash between rename and journal advance revalidates exact metadata and artifacts and retries the step. |
+| Post-commit required step fails | Run production migrations, owner-data effects, prerequisite mutations, Symphony retirement, durable Hermes scheduling, legacy credential removal, protected repair retirement and staging cleanup only after durable commit. Journal each step by attempt and step ID. Use transactional migrations with recorded revisions, readback for completed host mutations, and idempotent downstream handoffs with durable keys. Verify completion before releasing dependent services and normal ingress. Reconcile a lost step acknowledgment before resubmission. An effect that cannot be safely reconciled requires operator recovery or retirement. Keep `Finalizing` and both fences until required steps and installed/running evidence verify. Background browser/Hermes work may continue after its durable handoff. |
+| Gateway outage, reboot or platform/DB outage | Root recovery and outbox run independently of gateway. On boot recover only the exact attempt and rebuild permits from durable evidence. Across platform outages preserve ambiguity and the outbox. Once a decision is known, complete local work even if settlement is temporarily unavailable. |
+
+## Settlement and journal retirement
+
+Authenticate the generation, then select the immutable attempt by ID and
+verify the complete row binding before inspecting the live claim. A GET is
+read-only for the exact row. If a receipt arrives for a terminal row, compare
+its canonical digest and outcome with the saved receipt. A match returns the
+saved acknowledgment read-only, even while a successor owns the claim.
+A conflicting receipt is rejected and audited. An old receipt for a row settled
+by host evidence cannot replace that outcome.
+
+For first settlement lock host, machine and attempt and recheck terminal
+state before checking the exact live claim. Record compatible terminal evidence
+and clear the exact claim, fence and slot in one commit. A receipt seals the
+outcome and the end of that attempt's runtime writes. Update desired intent or
+backoff only if the request ID still matches. Supersession preserves the old
+pin, deadline and outcome and derives no result for the new request.
+
+Under the guest updater lock, match the acknowledgment or GET against the
+journal identity, decision, outcome and receipt digest. Fsync a durable
+acknowledged phase before reaping attempt-scoped files and retire the journal
+last with directory sync. Restart resumes this cleanup without touching the
+runtime. A successor can reserve and stage while the old outbox is pending.
+Leave its mailbox alone and defer presentation until the old journal retires.
+If the successor proof expires meanwhile, platform closes that unused admission
+and applies the normal retry policy. Replay never touches the successor's
+fence, mailbox, backoff or outcome.
+
+- Keep the 60-second proof window, measured by platform at consume. Probe calls
+  are bounded at 5 seconds and dispatch/control calls at 10 seconds. Bound
+  downloads, health, service operations and lock waits.
+- A 2-minute poll lease only schedules reconciliation. Persist a 2-hour deadline
+  at reservation. When due, record the observation and cancel if undecided.
+  A commit winner may still return verified success with deadline history
+  intact. Apply a 15-minute backoff to retryable terminal failures for the
+  matching request. A spent downgrade grant still requires a new decision.
+  Clock expiry and gateway unreachability alone release no admitted claim.
+
+## Generation retirement
+
+1. A platform operations operator with retirement authority requests retirement
+   for an exact generation and expected claim (including a legacy claim).
+   Platform locks host → machine → attempt, records the operation and marks
+   `Retiring`. Compare the expected claim before freezing. An already-settled
+   expected claim can proceed if no successor holds the claim. A different live
+   claim requires a new operator decision. Freeze dispatch, suspend, wake and
+   replacement for that generation and decide cancel if the attempt is
+   undecided. During `Retiring`, allow same-generation receipt settlement and
+   readback. A timeout or unreachable host leaves the generation fenced.
+2. Hostd serializes `fenceGeneration` with VM lifecycle operations. Persist a
+   per-generation `fencing` tombstone in the host registry outside guest disks
+   and snapshots before stopping anything. Boot reconciliation and all start,
+   resume, snapshot restore, clone and writable attachment paths enforce it
+   before operating. Stop and verify absence of the Cloud Hypervisor VMM,
+   restart units and writer cgroups. Remove ingress, disable autoactivation and
+   deactivate the guest LVM thin LV after verifying no writers or mappings
+   remain. Quarantine memory snapshots and preserve the disk for owner recovery
+   with writable attachment denied. Only then persist `fenced` and return
+   evidence bound to host, VM, generation and retirement operation. Hostd
+   restarts resume incomplete fencing and returns durable evidence on retry.
+3. Platform validates host evidence and rechecks the retirement operation under
+   host → machine → attempt locks. If a valid receipt already won, preserve
+   its outcome and skip claim release. Otherwise settle an outstanding attempt
+   as `retired_uncommitted` (including a cancel winner), `retired_committed`
+   (commit retained, completion unverified), or `retired_legacy_unknown`.
+   Persist evidence and the generation tombstone, revoke credentials and
+   unused proofs, clear the matching claim and release its slot in the same
+   transaction. The retired generation stays ineligible for suspend, wake,
+   restore and writes. Late evidence cannot change settlement. A replacement
+   may proceed only after this transaction, with a new generation and disk
+   identity. Crash recovery retrieves the same host evidence and reruns the
+   transaction. Neither race order can release a successor's slot.
 
 ## Invariants and proving tests
 
-Exercise production routes, worker and sleeper with PostgreSQL transactions and
-shipping guest updater/recovery scripts with fault injection. Keep assertions
-on durable state and service readback. The deadline-release regression must
-first reproduce the unsafe behavior on the current implementation.
+Exercise production routes, worker and sleeper with real PostgreSQL transactions.
+Use shipping guest systemd services, updater and hostd in fault-injection tests.
+Keep assertions on durable state, actual effects and service readback. Reproduce
+the deadline-release regression and each injected fault before implementing the
+fix, then record passing evidence from the same boundary.
 
 | ID | Invariant | Test that proves it |
 | --- | --- | --- |
-| I1 | Queued intent survives sleep and duplicates. The pin and retry time survive channel movement. | Queue a suspended guest, change the subscription before wake, resolve once on wake, then repeat the deploy and move the channel after a failed apply. Assert no pre-wake dispatch and identical request, pin and backoff after duplicate. |
-| I2 | Only eligible releases can install. Target version, digest and running build must agree. | Drive newer-on-wake and unordered versions through worker and guest. Serve conflicting digest, build, and legacy-protocol archives through real parsers, including an authorized legacy rollback. Assert no service stop and no success on matching version alone. |
-| I3 | One slot per host, mutually exclusive with suspend for its guest, with fresh capacity checks. | Race two worker connections and the real sleeper against production SQL. Change headroom after an earlier sample, assert admission is blocked, then accept once capacity recovers. Verify a 202 or probe outage retains the fence. |
-| I4 | Rollback grant is scoped and proof is single-use across DB rollback, replay and crash. | Reject owner JWT/proxy and wrong identity, pin, expiry or decision. Race consumes on PostgreSQL. Force a DB error before consume commit, a lost reply after commit, and a kill between local presentation and consumption. Replay through gateway and a fresh executor using the same disk. Assert zero second admissions, no unconfirmed mutation, and a fresh authorized attempt can proceed after settlement. |
-| I5 | Exactly one decision wins and a timeout cannot free a live writer. | Race cancel versus ready-to-commit at deadline in both orders, with gateway unreachable and busy. Lose the commit response and restart the agent. Assert cancellation prevents metadata commit and commit retains claims through delayed completion. Replay late evidence after settlement and verify the outcome and timeout observation are immutable. |
-| I6 | Every post-stop failure restores the entire baseline before restarting it. | Fault partial stop, phase write, app swap, helper/unit/prerequisite changes, health and interrupted restoration. Fail one artifact restore after the old app has returned. Assert no gateway start while mixed, then retry after restart and verify artifact bytes, absence, enablement, active set, health, protected config, and untouched owner data. |
-| I7 | A committed candidate stays in retryable finalization until required work succeeds. | Kill between the commit decision, metadata rename and journal update, including a same-version case. Inject each required finalization fault, especially Symphony retirement. Assert candidate retained, no failure settlement or second apply, then verify every required step and installed evidence before success. |
-| I8 | Terminal evidence outlives gateway and platform outages. Settlement clears the exact reservations once. | Start from an admitted production dispatch, stop gateway ingress, interrupt platform before and after the settlement commit and restart the runner/worker. Prove the sealed receipt survives and is accepted through the direct channel. Verify one immutable outcome, one fence/slot release, renewed idle suspension and admission of a second guest. Assert stale or forged evidence changes nothing. |
-| I9 | Supersession cannot erase the old attempt's failure or overwrite the new request. | Supersede during admission, after stop, while cancellation is pending, and after commit. Verify original pin and terminal evidence remain attached to the old attempt and its deadline survives. Verify old settlement cannot clear the new target, backoff, or claim. |
-| I10 | Qualification does not infer a safe outcome from legacy state. | Migrate a database and disk fixture with an in-flight legacy claim. Prove the new worker neither releases nor re-dispatches on gateway idle/probe timeout. Reconcile via verified recovery or host fencing. Qualify request through terminal receipt on a disposable metal guest with the shipping services and verify support SSH on both the restored and updated runtime. |
+| I1 | Queued intent survives sleep and duplicates. | Queue a suspended guest, move its subscription before wake, resolve once, then duplicate deploy and move the channel after a failed apply. Assert no pre-wake dispatch and identical request, pin and backoff. |
+| I2 | Only eligible releases install. Target version, digest and running build agree. | Drive newer-on-wake and unordered versions through worker and guest. Serve conflicting digest, build and legacy-protocol archives, including an authorized legacy rollback. Assert no stop and no success on matching version alone. |
+| I3 | One slot per host, mutually exclusive with suspend, with fresh capacity checks. | Race worker connections and sleeper against production SQL. Change headroom after an earlier sample and assert admission waits for capacity. A 202 or probe outage retains the fence. |
+| I4 | Rollback grant is spent at issue and proof is single-use, even across a failed first write and restart. | Race issuance and consumes in PostgreSQL. Inject issue rollback, consume DB error, lost consume reply and kill after `presented`. Fault the first `presented` write, disconnect revocation, restart inside expiry and replay through gateway and the preserved mailbox. Assert zero admissions from that envelope, zero additional proofs from the spent grant, and no mutations. A fresh operator decision after settlement may proceed. Reject forged pin, role, epoch and expiry. |
+| I5 | Exactly one decision wins. Durable Ready may already have reached platform. | Hold and race commit against cancel at deadline in both orders. Kill the updater just after `Ready` fsync and again after commit but before decision delivery. Reboot with platform initially unreachable and assert no restore or effects before the exact decision. A committed winner retains claims through delayed completion. |
+| I6 | Verification is effect-free and restoration never starts a mixed runtime. | Cancel after verification startup with and without reboot. Exercise real unit/timer activation and app startup, and assert no owner-data or schema changes, jobs, sync or outbound traffic. Kill during partial stop, swap, helper/unit replacement and restoration. Fault one artifact restore after the old app has returned. Verify no mixed startup, then restored bytes, absent paths, enablement, active set, HTTPS, protected config and owner data. |
+| I7 | A committed candidate retries required work before success. | Kill between commit, metadata rename and journal update, including same-version installs. Fail each required step, including migration completion, Symphony retirement and Hermes handoff. Lose an acknowledgment after an effect. Assert one effect per durable step, no premature success or second apply, then verify installed and running evidence. |
+| I8 | Exact terminal evidence survives outages, successor reservation and host fencing. | With gateway down, lose settlement before and after the DB commit and restart control. In the committed case reserve and stage a successor on the same guest. Run once with old receipt replay and once with exact GET as the acknowledgment. Assert old journal retires and successor fence, slot, mailbox, backoff and outcome remain intact. Deny conflicting receipts. In retirement tests race compatible late receipt and host-evidence settlement in both orders. Assert one immutable outcome and one slot release. |
+| I9 | Supersession preserves independent attempt history. | Supersede during admission, after stop, while cancellation is pending and after commit. Assert preservation of the old pin, deadline and terminal outcome. Stale settlement or observation cannot change the new request, backoff or claim. |
+| I10 | Bootstrap and host retirement qualify on the real topology. | Enroll a new guest and upgrade an existing guest. Stage with real gateway and drive root control via the shipping sync-agent wake with gateway offline. Verify boot gating, direct decisions/receipts, and denials for owner JWT/proxy, old-generation identity, and copied proof. Migrate an in-flight legacy claim and assert probe idle/timeout cannot release or redispatch it. Crash after the host tombstone, then after fencing before DB settlement. Reconcile with queued resume, snapshot restore, writable attach and replacement races, and reboot hostd. Verify retained read-only owner recovery, revoked old identity, persistent tombstone and each retirement disposition. Verify support SSH on restored and updated disposable guests. |
 
-## Review findings covered by this contract
+## Review findings
 
-These rows identify the implementation and regression work required to resolve the
-findings in [review i][i] and retain earlier review protections.
-
-| Review finding | State or invariant that addresses it |
+| Review finding | Contract and proving tests |
 | --- | --- |
-| i.1 · Failed admission leaves a signed proof live | Dispatched → Admitted and abandoned admission. Durable presentation, no consuming retry, revocation CAS and fresh authority. I4. |
-| i.2 · Timeout releases a live apply, late success erases timeout, supersession suppresses failure | Ready → Commit decided or Cancelling, then exact-attempt settlement. Preserve deadline and terminal outcome even when intent changes. I5, I8, I9. |
-| i.3 · Partial restoration starts a mixed runtime | Restoring is retryable. Artifact readback gates restart, and service readback gates the receipt. I6, I8. |
-| i.4 · Post-commit cleanup failure looks like apply failure | Commit decided → Finalizing. Retry required steps with the candidate installed and fence held. I7. |
-| [h][h] · Replay after mailbox retirement, post-stop write failure strands settlement | One-shot admission and local recovery receipt independent of gateway or mailbox state. I4, I6, I8. |
-| [e][e] · Owner credentials can authorize rollback, legacy targets strand reservation | Operator-only authority, executor-only consumption, and compatibility checks before stop. I2, I4, I8. |
-| [b][b] · Downgrade on wake, suspend race, missing digest, duplicate subscription intent, host over-admission | Immutable target and version-order check, claim transaction, installed/running evidence, separate intent, and fresh capacity under the slot. I1–I3. |
+| [j][j].1 · Grant reuse and lost presentation marker | Durable grant spend and process-bound proof with an in-memory latch before the first write. I4. |
+| j.2 · Effects before the commit CAS | Stable startup gate, isolated verification, and post-commit step receipts. I5–I7. |
+| j.3 · Replay after successor reservation | Read terminal row before live claim. Reap only the acknowledged attempt. I8–I9. |
+| j.4 · Missing deployable control path | Root bootstrap and scoped routes, boot ordering, and ambiguous durable `Ready`. I4–I5, I8, I10. |
+| j.5 · Unspecified host retirement | Operator intent, durable host fence and receipt race. I8, I10. |
+| [i][i] and [h][h] · Admission replay, timeout, mixed restoration, cleanup and settlement | One-shot admission, fenced recovery, immutable decisions and direct receipts. I4–I9. |
+| [e][e] and [b][b] · Unauthorized rollback, legacy targets, downgrade, digest, deduplication, suspend and headroom | Operator-only authority, compatibility checks, immutable pin, exact claim and fresh capacity. I1–I4, I8. |
 
 [b]: https://github.com/HamedMP/matrix-os/pull/4316#issuecomment-7700122319
 [e]: https://github.com/HamedMP/matrix-os/pull/4316#issuecomment-7711295170
 [h]: https://github.com/HamedMP/matrix-os/pull/4316#issuecomment-7713057016
 [i]: https://github.com/HamedMP/matrix-os/pull/4316#issuecomment-7716242341
+[j]: https://github.com/HamedMP/matrix-os/pull/4316#pullrequestreview-6341054087
 
-Deliver implementation with red/green regression evidence and a separate
-documentation PR in `FinnaAI/matrix-os-site` under `content/docs/` covering
-hosted metal update and rollback behavior. Platform operations and support
-should review this contract before implementation.
+## Delivery
+
+Use a five-layer [GitHub native stack](../../docs/dev/stacked-prs.md) targeting
+`main`. Keep each layer within 50 files and 3,000 additions. Link each PR and the
+stack to ENG-791 and link them back from the ticket.
+
+1. State machine, invariants, proving tests and qualification plan.
+2. Shared update contracts and additive Postgres/Kysely attempt, grant and claim schema with migration and transaction tests.
+3. Privileged guest recovery and bootstrap, gateway dispatch and platform control routes with boundary and fault tests.
+4. Platform rollout selection, worker and sleeper wiring with gated production dispatch and real Postgres concurrency and settlement tests.
+5. Golden build and smoke, hostd readiness and generation fencing, provisioning selection and release workflow integration.
+
+Require layer 4 qualification and layer 5 golden checks before activating
+production dispatch. Record red/green regression evidence and provide a separate
+documentation PR in `FinnaAI/matrix-os-site` under `content/docs/` for hosted
+metal update and rollback behavior. Platform operations and support should
+review the contract before implementation.
