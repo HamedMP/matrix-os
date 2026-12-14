@@ -6,8 +6,10 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ChevronDown, CircleCheck, Layers, LayoutGrid, MessageCircle, Monitor, RefreshCw, Search, SquareTerminal } from "lucide-react";
 import { rabbitMarkSvg } from "@matrix-os/brand/marks";
 import { CLIENT_VIEW_MODE_SHORTCUTS, type ClientViewMode } from "@matrix-os/contracts/studio";
-import { formatShortcut } from "./studio/primitives/primitive-model.js";
+import { formatShortcut, isMacPlatform } from "./studio/primitives/primitive-model.js";
 import { StudioViewMenuContext, usePublishedStudioViewMenu } from "./studio/shell/StudioViewMenuContext.js";
+import { useLibraryMotion } from "./studio/library/ui/motion.js";
+import "./studio/library/ui/motion.css";
 
 const colors: CSSProperties = {
   color: "var(--text-primary, var(--foreground))",
@@ -15,13 +17,12 @@ const colors: CSSProperties = {
   borderColor: "var(--border-subtle, var(--border))",
 };
 const actionClass = "no-drag relative flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current";
-const rowClass = "flex w-full cursor-default items-center gap-2.5 rounded-md p-2 text-left text-[13px] outline-none hover:bg-black/5 focus-visible:bg-black/5 data-[highlighted]:bg-black/5";
 const studioColors: CSSProperties = {
   color: "var(--studio-text-primary, var(--foreground))",
-  background: "var(--studio-surface-raised, var(--card))",
+  background: "var(--studio-surface-raised, var(--bg-raised, var(--card)))",
   borderColor: "var(--studio-border-default, var(--border))",
 };
-const studioRowClass = "flex w-full cursor-default items-center gap-2.5 rounded-[var(--studio-radius-md)] p-2 text-left outline-none data-[highlighted]:bg-[var(--studio-sidebar-hover)] aria-checked:bg-[var(--studio-sidebar-hover)]";
+const studioRowClass = "flex w-full cursor-default items-center gap-2.5 rounded-[var(--studio-radius-md,var(--radius-sm))] p-2 text-left outline-none data-[highlighted]:bg-[var(--studio-sidebar-hover,var(--bg-hover,var(--accent)))] aria-checked:bg-[var(--studio-sidebar-hover,var(--bg-hover,var(--accent)))]";
 const viewDetails = {
   desktop: { icon: Monitor, title: "Desktop", description: "Windows, icons and a dock" },
   canvas: { icon: LayoutGrid, title: "Canvas", description: "Free-form board of grouped windows" },
@@ -31,15 +32,18 @@ const matrixMark = rabbitMarkSvg("h-4 w-auto");
 
 function StudioViewRow({ view }: { view: ClientViewMode }) {
   const { icon: Icon, title, description } = viewDetails[view];
+  const shortcut = CLIENT_VIEW_MODE_SHORTCUTS[view];
   return <>
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--studio-radius-md)] border border-[var(--studio-border-default)] bg-[var(--studio-action-secondary)]">
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--studio-radius-md,var(--radius-sm))] border border-[var(--studio-border-default,var(--border))] bg-[var(--studio-action-secondary,var(--bg-surface,var(--secondary)))]">
       <Icon size={16} aria-hidden="true" />
     </span>
     <span className="min-w-0 flex-1">
       <span className="block text-[13px] font-medium">{title}</span>
-      <span className="block text-xs text-[var(--studio-text-muted)]">{description}</span>
+      <span className="block text-xs text-[var(--studio-text-muted,var(--muted-foreground))]">{description}</span>
     </span>
-    <kbd aria-hidden="true" className="shrink-0 text-[11px] text-[var(--studio-text-muted)]">{formatShortcut(CLIENT_VIEW_MODE_SHORTCUTS[view])}</kbd>
+    <kbd aria-hidden="true" className="shrink-0 text-[11px] text-[var(--studio-text-muted,var(--muted-foreground))]">
+      {isMacPlatform() ? formatShortcut(shortcut, true) : shortcut}
+    </kbd>
   </>;
 }
 
@@ -50,6 +54,16 @@ function useMenuOverlay(open: boolean, overlay?: MenuOverlay) {
     overlay.acquire();
     return overlay.release;
   }, [open, overlay]);
+}
+
+/** Keeps the view controls at the left edge while only the open app tabs scroll. */
+export function DesktopTitlebarTabs({ sidebar, view, children }: { sidebar: ReactNode; view: ReactNode; children?: ReactNode }) {
+  return <div role="tablist" aria-label="Workspace tabs" className="titlebar-drag flex h-full min-w-0 flex-1 items-stretch">
+    <div role="presentation" className="no-drag flex shrink-0 items-center">{sidebar}{view}</div>
+    <div role="presentation" className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {children}
+    </div>
+  </div>;
 }
 
 /** Shared structure and ordering; each renderer supplies authenticated actions. */
@@ -79,70 +93,52 @@ export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, onStudio, s
 }) {
   const [open, setOpen] = useState(false);
   useMenuOverlay(open, overlay);
+  useLibraryMotion();
   const openHostStudio = useContext(StudioViewMenuContext);
   const publishedStudio = usePublishedStudioViewMenu();
   const openStudio = onStudio ?? openHostStudio ?? publishedStudio;
   const Icon = mode === "canvas" ? LayoutGrid : Monitor;
-  if (openStudio) {
-    return (
-      <div className="no-drag flex h-full shrink-0 items-center gap-2.5 px-2.5">
-        <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--studio-text-primary)]">
-          <span aria-hidden="true" className="text-[var(--studio-logo-mark)]" dangerouslySetInnerHTML={{ __html: matrixMark }} />
-          Matrix
-        </span>
-        <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-          <DropdownMenu.Trigger asChild>
-            <button type="button" role={tab ? "tab" : undefined} aria-label={tab ? "Desktop" : "Workspace view"}
-              aria-selected={tab ? selected : undefined} title="Desktop and Canvas views"
-              className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[var(--studio-radius-md)] bg-[var(--studio-action-secondary)] px-2 text-xs font-medium text-[var(--studio-text-primary)] outline-none hover:bg-[var(--studio-sidebar-selected)] focus-visible:ring-2 focus-visible:ring-[var(--studio-ring)]">
-              <Icon size={14} aria-hidden="true" />{viewDetails[mode].title}<ChevronDown size={12} aria-hidden="true" />
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content aria-labelledby={undefined} aria-label="View" side="bottom" align="start" sideOffset={6}
-              className="no-drag w-[338px] rounded-[var(--studio-radius-xl)] border p-1.5 shadow-[var(--studio-shadow-float)]"
-              style={{ ...studioColors, zIndex: "var(--desktop-menu-z, 11000)" }}>
-              <DropdownMenu.Label className="px-2 py-1 text-[11px] text-[var(--studio-text-muted)]">View</DropdownMenu.Label>
-              <DropdownMenu.RadioGroup value={mode}>
-                {(["desktop", "canvas"] as const).map((view) => (
-                  <DropdownMenu.RadioItem key={view} value={view} aria-label={`${viewDetails[view].title} view`} className={studioRowClass}
-                    onSelect={() => { if (view === "desktop" && mode === "desktop") onShowDesktop(); else onModeChange(view); }}>
-                    <StudioViewRow view={view} />
-                    <span aria-hidden="true" className="w-3 shrink-0"><DropdownMenu.ItemIndicator><CircleCheck size={12} /></DropdownMenu.ItemIndicator></span>
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-              <DropdownMenu.Item aria-label="Studio view" className={`${studioRowClass} pr-7`} onSelect={openStudio}>
-                <StudioViewRow view="studio" />
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator className="my-1 h-px bg-[var(--studio-border-default)]" />
-              <p className="flex items-center gap-2 px-2 py-1 text-[11px] text-[var(--studio-text-muted)]">
-                <RefreshCw size={12} aria-hidden="true" />Chats, terminals and apps stay open when you switch.
-              </p>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-      </div>
-    );
-  }
-  return <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-    <DropdownMenu.Trigger asChild><button type="button" role={tab ? "tab" : undefined} aria-label={tab ? "Desktop" : "Workspace view"}
-      aria-selected={tab ? selected : undefined} title="Desktop and Canvas views"
-      className="no-drag flex h-[38px] w-14 shrink-0 items-center justify-center gap-1 border-r outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current"
-      style={{ borderColor: colors.borderColor, color: colors.color }}><Icon size={14} aria-hidden="true" /><ChevronDown size={12} aria-hidden="true" /></button></DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content aria-label="Workspace view" side="bottom" align="start" sideOffset={6}
-      className="no-drag w-[200px] rounded-xl border p-1.5 shadow-lg" style={{ ...colors, zIndex: "var(--desktop-menu-z, 11000)" }}>
-      <DropdownMenu.Item className={rowClass} onSelect={onShowDesktop}><Monitor size={14} aria-hidden="true" />Show desktop</DropdownMenu.Item>
-      <DropdownMenu.Separator className="my-0.5 h-px" style={{ background: colors.borderColor }} />
-      <DropdownMenu.RadioGroup value={mode}>
-        {(["desktop", "canvas"] as const).map(value => {
-          const ModeIcon = value === "desktop" ? Monitor : LayoutGrid;
-          return <DropdownMenu.RadioItem key={value} value={value} className={rowClass} onSelect={() => onModeChange(value)}>
-            <ModeIcon size={14} aria-hidden="true" /><span className="flex-1">{value === "desktop" ? "Desktop view" : "Canvas view"}</span>
-            <DropdownMenu.ItemIndicator><CircleCheck size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-          </DropdownMenu.RadioItem>;
-        })}
-      </DropdownMenu.RadioGroup>
-    </DropdownMenu.Content></DropdownMenu.Portal>
-  </DropdownMenu.Root>;
+  return (
+    <div className="no-drag flex h-full shrink-0 items-center gap-2.5 px-2.5">
+      <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--studio-text-primary,var(--foreground))]">
+        <span aria-hidden="true" className="text-[var(--studio-logo-mark,var(--foreground))]" dangerouslySetInnerHTML={{ __html: matrixMark }} />
+        Matrix
+      </span>
+      <DropdownMenu.Root open={open} onOpenChange={setOpen} modal={false}>
+        <DropdownMenu.Trigger asChild>
+          <button type="button" role={tab ? "tab" : undefined} aria-label={tab ? "Desktop" : "Workspace view"}
+            aria-selected={tab ? selected : undefined} title="Desktop and Canvas views"
+            className="no-drag flex h-[26px] shrink-0 items-center gap-1.5 rounded-[var(--studio-radius-md,var(--radius-sm))] bg-[var(--studio-action-secondary,var(--bg-surface,var(--secondary)))] px-2 text-xs font-medium text-[var(--studio-text-primary,var(--foreground))] outline-none hover:bg-[var(--studio-sidebar-selected,var(--bg-hover,var(--accent)))] focus-visible:ring-1 focus-visible:ring-[var(--studio-ring,var(--ring))]">
+            <Icon size={14} aria-hidden="true" />{viewDetails[mode].title}<ChevronDown size={12} aria-hidden="true" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content aria-labelledby={undefined} aria-label="View" side="bottom" align="start" sideOffset={6}
+            className="st-lib-view-menu no-drag w-[338px] max-w-[calc(100vw-16px)] rounded-[var(--studio-radius-xl,var(--radius-xl))] border p-1.5 shadow-lg"
+            style={{ ...studioColors, zIndex: "var(--desktop-menu-z, 11000)" }}>
+            <DropdownMenu.Label className="px-2 py-1 text-[11px] text-[var(--studio-text-muted,var(--muted-foreground))]">View</DropdownMenu.Label>
+            {!openStudio && <DropdownMenu.Item className={studioRowClass} onSelect={onShowDesktop}>
+              <Monitor size={14} aria-hidden="true" />Show desktop
+            </DropdownMenu.Item>}
+            <DropdownMenu.RadioGroup value={mode}>
+              {(["desktop", "canvas"] as const).map((view) => (
+                <DropdownMenu.RadioItem key={view} value={view} aria-label={`${viewDetails[view].title} view`} className={studioRowClass}
+                  onSelect={() => { if (view === "desktop" && mode === "desktop") onShowDesktop(); else onModeChange(view); }}>
+                  <StudioViewRow view={view} />
+                  <span aria-hidden="true" className="w-3 shrink-0"><DropdownMenu.ItemIndicator><CircleCheck size={12} /></DropdownMenu.ItemIndicator></span>
+                </DropdownMenu.RadioItem>
+              ))}
+            </DropdownMenu.RadioGroup>
+            {openStudio && <DropdownMenu.Item aria-label="Studio view" className={`${studioRowClass} pr-7`} onSelect={openStudio}>
+              <StudioViewRow view="studio" />
+            </DropdownMenu.Item>}
+            <DropdownMenu.Separator className="my-1 h-px bg-[var(--studio-border-default,var(--border))]" />
+            <p className="flex items-center gap-2 px-2 py-1 text-[11px] text-[var(--studio-text-muted,var(--muted-foreground))]">
+              <RefreshCw size={12} aria-hidden="true" />Chats, terminals and apps stay open when you switch.
+            </p>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
+  );
 }

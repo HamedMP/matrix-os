@@ -340,6 +340,8 @@ function createWindow(bounds: FittedWindowBounds): BrowserWindow {
 
   win.on("focus", () => sendEvent("window:focus-changed", { focused: true }));
   win.on("blur", () => sendEvent("window:focus-changed", { focused: false }));
+  win.on("enter-full-screen", () => sendEvent("window:fullscreen-changed", { fullscreen: true }));
+  win.on("leave-full-screen", () => sendEvent("window:fullscreen-changed", { fullscreen: false }));
 
   if (desktopRendererUrl) {
     void win.loadURL(desktopRendererUrl).catch((err: unknown) => {
@@ -984,6 +986,7 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        getWindowFullscreen: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()),
         setTrafficLights: (mode) => {
           if (process.platform !== "darwin" || !mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.setWindowButtonVisibility(mode === "all");

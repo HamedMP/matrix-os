@@ -37,6 +37,8 @@ export default function App() {
   const status = useConnection((s) => s.status);
   const studioAvailable = useDesktopStudioGate((state) => state.shell === true);
   const currentView = useClientViewMode(studioAvailable);
+  const inlineChromeStatus = status === "signed-in" && currentView !== "studio";
+  const chromeStatus = <><DevRunBanner inline={inlineChromeStatus} /><PreviewPairBanner inline={inlineChromeStatus} /></>;
   const refresh = useConnection((s) => s.refresh);
   const loadAppearance = useAppearance((s) => s.load);
   const loadShortcuts = useShortcuts((s) => s.load);
@@ -65,8 +67,7 @@ export default function App() {
     <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
       <NativeChatEventsProvider>
       <div className="flex h-full flex-col" style={{ background: "var(--bg-app)" }}>
-        <DevRunBanner />
-        <PreviewPairBanner />
+        {!inlineChromeStatus && chromeStatus}
         {status === "loading" ? (
           <MatrixBootScreen label="Connecting to your Matrix computer" />
         ) : status === "signed-out" ? (
@@ -76,7 +77,7 @@ export default function App() {
             {/* Outside the runtime gate: organizations come from the platform, not the computer. */}
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
-            <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
+            <RuntimeCompatibilityGate key={scope}><MissionControl chromeStatus={inlineChromeStatus ? chromeStatus : undefined} /></RuntimeCompatibilityGate>
             <DesktopMatrixAgentHost onboardingContent={<OnboardingChatSlot />} showMinimizedRabbit={currentView !== "studio"} />
           </>
         )}

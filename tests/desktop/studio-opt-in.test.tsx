@@ -75,7 +75,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(prefs: { studio: unknown; ordinary: unknown }) {
+function mount(prefs: { studio: unknown; ordinary: unknown }, chromeStatus?: React.ReactNode) {
   const writes = vi.fn<(payload: unknown) => void>();
   window.operator = {
     async invoke(channel, payload) {
@@ -92,7 +92,7 @@ function mount(prefs: { studio: unknown; ordinary: unknown }) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return { writes, ...render(<QueryClientProvider client={query}>
     <GettingStartedVisibilityProvider scope="fixture"><GetStartedAnswersProvider scope="fixture"><Tooltip.Provider>
-      <DesktopStudioFlagsBridge /><MissionControl />
+      <DesktopStudioFlagsBridge /><MissionControl chromeStatus={chromeStatus} />
     </Tooltip.Provider></GetStartedAnswersProvider></GettingStartedVisibilityProvider>
   </QueryClientProvider>) };
 }
@@ -119,6 +119,16 @@ it.each([
   expect(await screen.findByTestId(testId)).toBeVisible();
   if (previous) expect(useStudioShell.getState().layout).toEqual(layout);
   expect(writes).not.toHaveBeenCalled();
+});
+
+it.each(["desktop", "canvas"])("keeps build status and ordinary %s controls in one titlebar", async (mode) => {
+  publish(true, true);
+  mount({ studio: remembered, ordinary: { mode } }, <div role="status">Dev build</div>);
+  const chrome = screen.getByRole("banner");
+  expect(await screen.findByText("Dev build")).toBeTruthy();
+  expect(chrome).toContainElement(screen.getByText("Dev build"));
+  const content = await screen.findByTestId(mode === "canvas" ? "native-desktop-canvas" : "native-desktop-workspace");
+  expect(chrome.nextElementSibling).toContainElement(content);
 });
 
 it("enters with the actual View picker, keeps the tab and layout, and starts Canvas on the next launch", async () => {

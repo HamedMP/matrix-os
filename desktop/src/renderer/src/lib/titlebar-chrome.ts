@@ -12,8 +12,8 @@ const MAC_TRAFFIC_LIGHT_COLUMN = "96px";
 // macOS draws traffic lights at the left over a hidden title bar. Windows
 // draws caption buttons on the right, already excluded by the
 // titlebar-area-* env() insets; Linux keeps its native frame.
-export function titlebarLayout(platform: DesktopPlatform): TitlebarLayout {
-  if (platform === "mac") {
+export function titlebarLayout(platform: DesktopPlatform, fullscreen = false): TitlebarLayout {
+  if (platform === "mac" && !fullscreen) {
     return {
       reservesLeftControls: true,
       gridTemplateColumns: `${MAC_TRAFFIC_LIGHT_COLUMN} minmax(0, 1fr)`,

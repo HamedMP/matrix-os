@@ -63,6 +63,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
     getUpdateSnapshot: vi.fn(() => ({ status: "disabled" })),
     installUpdate: vi.fn(() => false),
     toggleWindowMaximize: vi.fn(),
+    getWindowFullscreen: vi.fn(() => false),
     nativeActionsReady: vi.fn(),
     authorizeSender: vi.fn(() => true),
     openTerminalWindow: vi.fn(async () => undefined),
@@ -1458,6 +1459,21 @@ describe("registerIpcHandlers", () => {
 
     await expect(harness.invoke("window:toggle-maximize")).resolves.toEqual({ ok: true });
     expect(harness.ctx.toggleWindowMaximize).toHaveBeenCalledOnce();
+  });
+
+  it("reports native fullscreen only to the trusted main renderer", async () => {
+    const mainFrame = {};
+    const sender = { isDestroyed: () => false, mainFrame, getURL: () => "file:///renderer/index.html" };
+    const authorizeSender = createSenderPolicy({
+      mainWindow: () => ({ isDestroyed: () => false, webContents: sender }),
+      terminalWindow: () => null, mainUrl: sender.getURL(), terminalUrl: "file:///renderer/index.html?window=terminal",
+    });
+    const getWindowFullscreen = vi.fn(() => true);
+    const harness = makeHarness({ authorizeSender, getWindowFullscreen });
+    await expect(harness.invoke("window:get-fullscreen", {}, { sender, senderFrame: {} })).rejects.toThrow("invalid request");
+    await expect(harness.invoke("window:get-fullscreen", { fullscreen: false }, { sender, senderFrame: mainFrame })).rejects.toThrow("invalid request");
+    expect(getWindowFullscreen).not.toHaveBeenCalled();
+    await expect(harness.invoke("window:get-fullscreen", {}, { sender, senderFrame: mainFrame })).resolves.toEqual({ fullscreen: true });
   });
 
   // Hamed 2026-12-13: a collapsed Studio sidebar keeps only the close light. Faults caught: an unvalidated mode
