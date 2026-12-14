@@ -16,11 +16,19 @@ const methods = new Set([
   "answerRequest",
   "subscribe",
   "unsubscribe",
+  "listSessions",
+  "uploadAttachment",
+  "readAttachment",
+  "commands",
+  "searchFiles",
+  "readDiff",
 ]);
 
 const maxPorts = 16;
 const maxPendingPerPort = 128;
 const maxRequestBytes = 600_000;
+const maxUploadBytes = 15_000_000;
+const requestCap = (method: string) => (method === "uploadAttachment" ? maxUploadBytes : maxRequestBytes);
 
 const field = (raw: unknown, key: string): unknown =>
   typeof raw === "object" && raw !== null && key in raw ? Reflect.get(raw, key) : undefined;
@@ -77,8 +85,9 @@ export class AgentRelay {
       return this.reply(attached, id, { error: { message: "Unknown chat request." } });
     }
     const params = field(raw, "params");
-    if (JSON.stringify(params ?? null).length > maxRequestBytes) {
-      return this.reply(attached, id, { error: { message: "That message is too long." } });
+    if (JSON.stringify(params ?? null).length > requestCap(method)) {
+      const message = method === "uploadAttachment" ? "Images can be up to 10 MB." : "That message is too long.";
+      return this.reply(attached, id, { error: { message } });
     }
     if (attached.pending.size >= maxPendingPerPort) {
       return this.reply(attached, id, { error: { message: "Too many chat requests at once." } });

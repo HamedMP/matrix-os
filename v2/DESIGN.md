@@ -200,6 +200,12 @@ typography:
     fontWeight: 600
     lineHeight: 32px
     letterSpacing: 0em
+  hero:
+    fontFamily: Geist Variable
+    fontSize: 28px
+    fontWeight: 400
+    lineHeight: 36px
+    letterSpacing: -0.01em
   mono:
     fontFamily: SF Mono
     fontSize: 12px
@@ -300,6 +306,7 @@ Geist for UI, Geist Mono for code and terminals. Seven sizes; use the class, nev
 `text-title` (page title), `text-heading` (card and section titles), `text-chat` (chat messages),
 `text-body` (default), `text-small` (secondary rows), `text-caption` (metadata), `text-mono`,
 `text-overline` (uppercase group labels), `text-metric` (big numbers in stat cards).
+`text-hero` (the one question on an empty screen, such as the new-chat heading, 28 px per Figma).
 Emphasis comes from weight (`font-medium`, `font-semibold`), not size. Numbers that change use
 `tabular-nums`.
 

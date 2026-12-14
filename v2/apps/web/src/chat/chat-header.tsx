@@ -3,6 +3,7 @@ import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { ChipSelect, ContextChip } from "@mos/ui/components/chip-select";
 import { useRouter } from "@tanstack/react-router";
 import { Folder, FolderX, Layers } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { computerIcon } from "../labels";
 import { libraryIcon } from "../library/icons";
@@ -85,12 +86,13 @@ const ChatLinks = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }) => {
   );
 };
 
-export const ChatHeader = ({ tab }: { tab: ChatTab }) => {
+export const ChatHeader = ({ tab, trailing }: { tab: ChatTab; trailing?: ReactNode }) => {
   const world = useWorld();
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5">
       <h1 className="max-w-80 truncate text-body font-semibold">{tab.title}</h1>
       {tab.sessionId ? <ChatLinks tab={tab} world={world} /> : <DraftContext tab={tab} world={world} />}
+      {trailing ? <div className="ml-auto flex shrink-0 items-center gap-1">{trailing}</div> : null}
     </header>
   );
 };

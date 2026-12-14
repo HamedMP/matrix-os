@@ -72,6 +72,19 @@ describe("agent relay", () => {
     expect(posted).toHaveLength(3);
   });
 
+  test("lets an image upload through but caps it, while other methods keep the small cap", () => {
+    const { sent, port } = setup();
+    const { posted, link } = port();
+    link.receive({ id: 1, method: "uploadAttachment", params: { data: "A".repeat(5_000_000) } });
+    link.receive({ id: 2, method: "uploadAttachment", params: { data: "A".repeat(16_000_000) } });
+    link.receive({ id: 3, method: "searchFiles", params: { query: "x".repeat(700_000) } });
+    expect(sent.map((message) => message["method"])).toEqual(["uploadAttachment"]);
+    expect(posted).toEqual([
+      { id: 2, error: { message: "Images can be up to 10 MB." } },
+      { id: 3, error: { message: "That message is too long." } },
+    ]);
+  });
+
   test("fails pending requests when the host goes down and tells windows when it is back", () => {
     const { relay, port, down } = setup();
     const { posted, link } = port();

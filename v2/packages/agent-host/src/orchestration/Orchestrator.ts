@@ -1,25 +1,39 @@
 import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import {
   SessionId,
   TurnId,
   type ChatCommand,
   type ChatSession,
+  type ImageAttachment,
   type Selection,
   type Turn,
   type HarnessKind,
 } from "../chat.ts";
 import type { ProviderAdapter } from "../provider/ProviderAdapter.ts";
+import { Attachments } from "../tools/attachments.ts";
+import { resolveFolder } from "../tools/cwd.ts";
+import { HostError } from "../tools/errors.ts";
 import { EffectWorker, itemBase, terminalChanges } from "./EffectWorker.ts";
 import { EventSink, sessionUpdate, turnUpdate, itemUpdate } from "./EventSink.ts";
 
+export type Prepared = { readonly cwd: string | null; readonly attachments: readonly ImageAttachment[] };
+
+const titleOf = (text: string, attachments: readonly ImageAttachment[]) =>
+  Array.from(text.trim().split("\n")[0] ?? "")
+    .slice(0, 60)
+    .join("") || (attachments.length > 0 ? "Image" : "Chat");
+
 export class Orchestrator {
   readonly sink: EventSink;
+  readonly attachments: Attachments;
   private active = new Map<SessionId, EffectWorker>();
   private closing = new Map<SessionId, Promise<void>>();
   private adapters: Partial<Record<HarnessKind, ProviderAdapter>>;
   constructor(home: string, adapters: Partial<Record<HarnessKind, ProviderAdapter>>) {
     this.adapters = adapters;
     this.sink = new EventSink(home);
+    this.attachments = new Attachments(home);
     for (const turn of this.sink.unfinished()) {
       this.sink.commit(turn.sessionId, terminalChanges(this.sink, turn, { status: "interrupted" }));
     }
@@ -33,7 +47,24 @@ export class Orchestrator {
     return this.active.size > 0 || this.closing.size > 0;
   }
 
-  dispatch(command: ChatCommand): unknown {
+  async prepare(command: ChatCommand): Promise<Prepared> {
+    if (command.method !== "startChat" && command.method !== "sendMessage") return { cwd: null, attachments: [] };
+    const attachments = await Promise.all(command.params.attachments.map((id) => this.attachments.meta(id)));
+    if (command.method === "sendMessage") return { cwd: null, attachments };
+    const { forkFrom } = command.params;
+    if (forkFrom) {
+      if (!this.sink.hasSession(forkFrom)) throw new HostError("That chat no longer exists.");
+      const parent = this.sink.session(forkFrom);
+      if (parent.harness !== command.params.selection.harness)
+        throw new HostError("A side chat runs on the same harness as its chat.");
+      if (!this.sink.native(forkFrom)) throw new HostError("Side chats start after the first message.");
+      return { cwd: parent.cwd, attachments };
+    }
+    const cwd = command.params.cwd === null ? null : await resolveFolder(command.params.cwd);
+    return { cwd, attachments };
+  }
+
+  dispatch(command: ChatCommand, prepared: Prepared = { cwd: null, attachments: [] }): unknown {
     const id = command.params.clientRequestId;
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex");
     const previous = id ? this.sink.receipt(id, digest) : undefined;
@@ -58,6 +89,7 @@ export class Orchestrator {
     let session: ChatSession;
     let selection: Selection;
     let text: string;
+    let attachments = prepared.attachments;
     if (command.method === "startChat") {
       const params = command.params;
       selection = params.selection;
@@ -67,14 +99,14 @@ export class Orchestrator {
         kind: "chat",
         computerId: params.computerId,
         projectId: params.projectId,
-        title: Array.from(text.trim().split("\n")[0] ?? "Chat")
-          .slice(0, 60)
-          .join(""),
+        title: titleOf(text, attachments),
         accountId: selection.accountId,
         harness: selection.harness,
         branch: null,
         status: "working",
         updatedAt: now,
+        cwd: prepared.cwd,
+        parentId: params.forkFrom,
       };
     } else {
       const latest = this.sink.latest(command.params.sessionId);
@@ -88,6 +120,7 @@ export class Orchestrator {
         const message = this.sink.items(latest.id).find((item) => item.type === "user_message");
         if (!message) throw new Error("Missing message");
         text = message.text;
+        attachments = message.attachments;
       } else text = command.params.text;
     }
     const adapter = this.adapters[selection.harness];
@@ -105,14 +138,26 @@ export class Orchestrator {
     const response = { sessionId: session.id, turnId: turn.id };
     this.sink.commit(
       session.id,
-      [sessionUpdate(session), turnUpdate(turn), itemUpdate({ ...itemBase(turn), type: "user_message", text })],
+      [
+        sessionUpdate(session),
+        turnUpdate(turn),
+        itemUpdate({ ...itemBase(turn), type: "user_message", text, attachments: [...attachments] }),
+      ],
       { receipt: receipt(response) },
     );
+    const input = {
+      text,
+      cwd: session.cwd ?? homedir(),
+      images: attachments.map((attachment) => ({
+        path: this.attachments.path(attachment.id),
+        mimeType: attachment.mimeType,
+      })),
+    };
     const worker = new EffectWorker(this.sink, turn);
     this.active.set(session.id, worker);
     const previousRun = this.closing.get(session.id) ?? Promise.resolve();
     const completion = previousRun
-      .then(() => worker.run(adapter, text))
+      .then(() => worker.run(adapter, input))
       .finally(() => {
         if (this.active.get(session.id) === worker) this.active.delete(session.id);
         if (this.closing.get(session.id) === completion) this.closing.delete(session.id);

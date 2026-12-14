@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { ItemId, RequestId, type Approval, type ChatSession, type Turn, type ToolCall, type Item } from "../chat.ts";
-import type { ProviderSession, ProviderAdapter, Terminal } from "../provider/ProviderAdapter.ts";
+import type { ProviderImage, ProviderSession, ProviderAdapter, Terminal } from "../provider/ProviderAdapter.ts";
 import { failure as providerFailure } from "../provider/ProviderAdapter.ts";
 import { binaryPath } from "../provider/probe.ts";
 import type { EventSink } from "./EventSink.ts";
 import { sessionUpdate, turnUpdate, itemUpdate } from "./EventSink.ts";
+
+export type TurnInput = { text: string; images: readonly ProviderImage[]; cwd: string };
 
 export function itemBase(turn: Turn) {
   return { id: ItemId.parse("itm_" + randomUUID()), sessionId: turn.sessionId, turnId: turn.id };
@@ -136,7 +138,19 @@ export class EffectWorker {
     this.pending.clear();
     this.controller.abort();
   }
-  async run(adapter: ProviderAdapter, text: string) {
+  private notice: ProviderSession["notice"] = (title, message, server) => {
+    if (this.settled || (server && this.sink.hasNotice(this.turn.sessionId, server.slice(0, 120)))) return;
+    this.sink.commit(this.turn.sessionId, [
+      itemUpdate({
+        ...itemBase(this.turn),
+        type: "notice",
+        title: title.slice(0, 200),
+        message: message.slice(0, 1000),
+        server: server?.slice(0, 120) ?? null,
+      }),
+    ]);
+  };
+  async run(adapter: ProviderAdapter, input: TurnInput) {
     if (this.settled) return;
     try {
       const selection = this.turn.selection;
@@ -144,11 +158,18 @@ export class EffectWorker {
       if (this.settled) return;
       if (!binary) throw new Error("Harness unavailable");
       const sessionId = this.turn.sessionId;
+      const own = this.sink.native(sessionId);
+      const parentId = this.sink.session(sessionId).parentId;
+      const fork = own === null && parentId !== null;
       const result = await adapter({
         binary,
-        text,
+        text: input.text,
+        images: input.images,
+        cwd: input.cwd,
+        fork,
+        notice: this.notice,
         selection,
-        nativeThreadId: this.sink.native(sessionId),
+        nativeThreadId: own ?? (fork && parentId ? this.sink.native(parentId) : null),
         signal: this.controller.signal,
         started: (native) => {
           if (!this.settled) this.sink.commit(sessionId, this.status("running"), { native });

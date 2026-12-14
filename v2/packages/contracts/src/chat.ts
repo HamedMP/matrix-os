@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { AttachmentId, attachmentLimits, FolderPath, ImageAttachment } from "./chat-tools.ts";
 import { AccountId, ComputerId, ProjectId, SessionId } from "./ids.ts";
+
+export * from "./chat-tools.ts";
 
 const id = <T extends string>(prefix: T) =>
   z
@@ -66,6 +69,8 @@ export const ChatSession = z.object({
   branch: z.string().max(120).nullable(),
   status: z.enum(["working", "needs-you", "done", "failed", "idle"]),
   updatedAt: z.iso.datetime(),
+  cwd: FolderPath.nullable().default(null),
+  parentId: SessionId.nullable().default(null),
 });
 export type ChatSession = z.infer<typeof ChatSession>;
 export const TurnStatus = z.enum(["queued", "starting", "running", "waiting", "completed", "interrupted", "failed"]);
@@ -105,11 +110,6 @@ export const Turn = z.object({
 export type Turn = z.infer<typeof Turn>;
 
 const base = { id: ItemId, turnId: TurnId, sessionId: SessionId };
-const prompt = z
-  .string()
-  .min(1)
-  .max(128_000)
-  .refine((s) => s.trim().length > 0);
 export const Approval = z.object({
   ...base,
   type: z.literal("approval"),
@@ -129,12 +129,24 @@ export const ToolCall = z.object({
 });
 export type ToolCall = z.infer<typeof ToolCall>;
 export const Item = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("user_message"), text: prompt }),
+  z.object({
+    ...base,
+    type: z.literal("user_message"),
+    text: z.string().max(128_000),
+    attachments: ImageAttachment.array().max(attachmentLimits.imagesPerMessage).default([]),
+  }),
   z.object({ ...base, type: z.literal("assistant_message"), text: z.string() }),
   z.object({ ...base, type: z.literal("reasoning"), text: z.string() }),
   ToolCall,
   Approval,
   z.object({ ...base, type: z.literal("error"), failure: Failure }),
+  z.object({
+    ...base,
+    type: z.literal("notice"),
+    title: z.string().min(1).max(200),
+    message: z.string().max(1000),
+    server: z.string().max(120).nullable(),
+  }),
 ]);
 export type Item = z.infer<typeof Item>;
 export const ChatEvent = z.discriminatedUnion("type", [
@@ -160,23 +172,36 @@ export type StreamItem = z.infer<typeof StreamItem>;
 
 const receipt = { clientRequestId: z.string().trim().min(1).max(128).optional() };
 const target = { sessionId: SessionId, ...receipt };
-export const StartChat = z.strictObject({
-  ...receipt,
-  computerId: ComputerId,
-  projectId: ProjectId.nullable().default(null),
-  selection: Selection,
-  text: prompt,
-});
-export const SendMessage = z.strictObject({
-  ...target,
-  text: prompt,
-  selection: Selection.optional(),
-  intent: z.literal("turn").default("turn"),
-});
+const message = {
+  text: z.string().max(128_000),
+  attachments: AttachmentId.array().max(attachmentLimits.imagesPerMessage).default([]),
+};
+const hasContent = (input: { readonly text: string; readonly attachments: readonly unknown[] }) =>
+  input.text.trim().length > 0 || input.attachments.length > 0;
+export const StartChat = z
+  .strictObject({
+    ...receipt,
+    ...message,
+    computerId: ComputerId,
+    projectId: ProjectId.nullable().default(null),
+    selection: Selection,
+    cwd: FolderPath.nullable().default(null),
+    forkFrom: SessionId.nullable().default(null),
+  })
+  .refine(hasContent);
+export const SendMessage = z
+  .strictObject({
+    ...target,
+    ...message,
+    selection: Selection.optional(),
+    intent: z.literal("turn").default("turn"),
+  })
+  .refine(hasContent);
 export const StopTurn = z.strictObject({ ...target, turnId: TurnId });
 export const RetryTurn = StopTurn.extend({ selection: Selection.optional() });
 export const AnswerRequest = z.strictObject({ ...target, requestId: RequestId, decision: z.enum(["approve", "deny"]) });
 export const SubscribeChat = z.strictObject({ sessionId: SessionId, afterSeq: count.nullish() });
+export const ListSessions = z.strictObject({ computerId: ComputerId });
 export const ChatCommand = z.discriminatedUnion("method", [
   z.object({ method: z.literal("startChat"), params: StartChat }),
   z.object({ method: z.literal("sendMessage"), params: SendMessage }),

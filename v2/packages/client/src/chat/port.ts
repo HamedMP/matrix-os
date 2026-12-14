@@ -1,7 +1,17 @@
 import type {
+  AttachmentData,
+  AttachmentId,
+  ChatSession,
   ComputerId,
+  DiffResult,
+  FolderPath,
+  HarnessCommands,
+  HarnessKind,
   HarnessStatus,
+  ImageAttachment,
   ProjectId,
+  SearchFilesResult,
+  UploadAttachment,
   RequestId,
   Selection,
   SessionId,
@@ -29,15 +39,21 @@ export type StartChatInput = {
   readonly projectId: ProjectId | null;
   readonly selection: Selection;
   readonly text: string;
+  readonly attachments: readonly AttachmentId[];
+  readonly cwd: FolderPath | null;
+  readonly forkFrom: SessionId | null;
   readonly clientRequestId: string;
 };
 
 export type SendMessageInput = {
   readonly sessionId: SessionId;
   readonly text: string;
+  readonly attachments: readonly AttachmentId[];
   readonly selection: Selection;
   readonly clientRequestId: string;
 };
+
+export type CommandsInput = { readonly harness: HarnessKind; readonly cwd: FolderPath | null };
 
 export type AnswerInput = {
   readonly sessionId: SessionId;
@@ -59,6 +75,12 @@ export type ChatsPort = {
   readonly retryTurn: (turn: TurnRef & { readonly selection: Selection }) => Promise<TurnRef>;
   readonly answerRequest: (input: AnswerInput) => Promise<void>;
   readonly subscribe: (sessionId: SessionId, subscription: ChatSubscription) => () => void;
+  readonly listSessions: (computerId: ComputerId) => Promise<readonly ChatSession[]>;
+  readonly uploadAttachment: (input: UploadAttachment) => Promise<ImageAttachment>;
+  readonly readAttachment: (id: AttachmentId) => Promise<AttachmentData>;
+  readonly commands: (input: CommandsInput) => Promise<HarnessCommands>;
+  readonly searchFiles: (cwd: FolderPath, query: string) => Promise<SearchFilesResult>;
+  readonly readDiff: (cwd: FolderPath) => Promise<DiffResult>;
 };
 
 export type DesktopChatBridge = {

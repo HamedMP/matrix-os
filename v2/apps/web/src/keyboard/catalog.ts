@@ -1,6 +1,6 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal" | "files";
+export type ShortcutScope = "everywhere" | "terminal" | "files" | "chat";
 
 export type Shortcut = {
   readonly id: string;
@@ -116,6 +116,17 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
         ...shadowing(bindings, "⌘"),
       },
       { id: "terminal-resize", label: "Resize the focused split", keys: ["⌘", "⌃", "← → ↑ ↓"], scope: "terminal" },
+    ],
+  },
+  {
+    id: "chats",
+    title: "Chats",
+    description: "The open chat and its side panel.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "chat-approval", label: "Jump to the waiting approval", keys: ["⌘", "J"], scope: "chat" },
+      { id: "chat-panel", label: "Toggle side panel", keys: ["⌘", "⌥", "B"], scope: "chat" },
+      { id: "chat-panel-maximize", label: "Maximize or restore side panel", keys: ["⌘", "⌥", "E"], scope: "chat" },
     ],
   },
   {

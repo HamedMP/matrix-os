@@ -36,6 +36,26 @@ export class EventSink {
   session(id: SessionId) {
     return decode(ChatSession, this.db.prepare("SELECT body FROM sessions WHERE id=?").get(id));
   }
+  hasNotice(id: SessionId, server: string) {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM items JOIN turns ON items.turn=turns.id WHERE turns.session=? AND json_extract(items.body,'$.type')='notice' AND json_extract(items.body,'$.server')=? LIMIT 1",
+        )
+        .get(id, server) !== undefined
+    );
+  }
+  hasSession(id: SessionId) {
+    return this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(id) !== undefined;
+  }
+  sessions(computerId: string, limit = 500) {
+    return this.db
+      .prepare(
+        "SELECT body FROM sessions WHERE json_extract(body,'$.computerId')=? ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT ?",
+      )
+      .all(computerId, limit)
+      .map((row) => decode(ChatSession, row));
+  }
   native(id: SessionId) {
     return z
       .object({ native: z.string().nullable() })

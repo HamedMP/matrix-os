@@ -273,6 +273,10 @@
   --text-metric--line-height: 32px;
   --text-metric--letter-spacing: 0em;
   --text-metric--font-weight: 600;
+  --text-hero: 28px;
+  --text-hero--line-height: 36px;
+  --text-hero--letter-spacing: -0.01em;
+  --text-hero--font-weight: 400;
   --text-mono: 12px;
   --text-mono--line-height: 18px;
   --text-mono--letter-spacing: 0em;

@@ -3,9 +3,14 @@ import { useState, type ReactNode } from "react";
 
 import { Tooltip } from "./tooltip";
 
-const UserMessage = ({ children }: { readonly children: ReactNode }) => (
-  <div className="w-fit max-w-[min(85%,36rem)] self-end rounded-2xl bg-chat-user-bubble px-3.5 py-2.5 text-chat whitespace-pre-wrap text-foreground wrap-anywhere">
-    {children}
+const UserMessage = ({ children, images }: { readonly children?: ReactNode; readonly images?: ReactNode }) => (
+  <div className="flex max-w-[min(85%,36rem)] flex-col items-end gap-1.5 self-end">
+    {images ? <div className="flex flex-wrap justify-end gap-1.5">{images}</div> : null}
+    {children ? (
+      <div className="w-fit rounded-2xl bg-chat-user-bubble px-3.5 py-2.5 text-chat whitespace-pre-wrap text-foreground wrap-anywhere">
+        {children}
+      </div>
+    ) : null}
   </div>
 );
 

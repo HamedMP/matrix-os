@@ -17,5 +17,6 @@ export const chatMessageMeta = {
   ],
   allowedClasses: [],
   allowedStyles: [],
-  example: '<UserMessage>{text}</UserMessage> · <MessageMeta text={answer} detail="Sonnet 5.5 · 14s" />',
+  example:
+    '<UserMessage images={<ImageThumb size="lg" … />}>{text}</UserMessage> · <MessageMeta text={answer} detail="Sonnet 5.5 · 14s" />',
 } satisfies ComponentMeta;

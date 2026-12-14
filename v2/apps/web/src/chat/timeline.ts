@@ -1,5 +1,7 @@
 import type { ChatState } from "@mos/client/chat";
-import type { Approval, Failure, Item, ToolCall, Turn } from "@mos/contracts";
+import type { Approval, Failure, ImageAttachment, Item, ToolCall, Turn } from "@mos/contracts";
+
+export type Notice = Extract<Item, { type: "notice" }>;
 
 export type WorkEntry =
   | { readonly kind: "tool"; readonly id: string; readonly call: ToolCall }
@@ -10,6 +12,8 @@ export type WorkEntry =
 export type TurnView = {
   readonly turn: Turn;
   readonly prompt: string | null;
+  readonly images: readonly ImageAttachment[];
+  readonly notices: readonly Notice[];
   readonly work: readonly WorkEntry[];
   readonly answer: { readonly id: string; readonly text: string } | null;
   readonly asking: readonly Approval[];
@@ -41,6 +45,7 @@ const workOf = (item: Item): WorkEntry | null => {
       return item.state === "pending" ? null : { kind: "approval", id: item.id, approval: item };
     case "user_message":
     case "error":
+    case "notice":
       return null;
   }
 };
@@ -56,7 +61,9 @@ const viewOf = (turn: Turn, items: readonly Item[]): TurnView => {
   const work = items.flatMap((item, index) => (index === answerIndex ? [] : (workOf(item) ?? [])));
   return {
     turn,
-    prompt: prompt?.type === "user_message" ? prompt.text : null,
+    prompt: prompt?.type === "user_message" && prompt.text.trim() ? prompt.text : null,
+    images: prompt?.type === "user_message" ? prompt.attachments : [],
+    notices: items.filter((item): item is Notice => item.type === "notice"),
     work,
     answer,
     asking: items.filter((item): item is Approval => item.type === "approval" && item.state === "pending"),

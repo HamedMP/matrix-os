@@ -4,6 +4,7 @@ import { Toaster } from "@mos/ui/components/toaster";
 import { toast } from "@mos/ui/lib/toast";
 import { useEffect, useRef } from "react";
 
+import { openChatSession } from "../chat/open";
 import { router } from "../router";
 import { useWorld } from "../world";
 import { deliver } from "./deliver";
@@ -28,6 +29,7 @@ const subjectFor = (world: WorldSnapshot, due: Due): Subject | null => {
 const jumpTo = (world: () => WorldSnapshot) => (sessionId: SessionId) => {
   const session = world().sessions.find((candidate) => candidate.id === sessionId);
   if (!session) return;
+  if (session.kind === "chat" && openChatSession(router, session.id)) return;
   if (session.projectId) {
     void router.navigate({ to: "/projects/$projectId", params: { projectId: session.projectId } });
     return;

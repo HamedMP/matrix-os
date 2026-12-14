@@ -1,8 +1,9 @@
 import type { WorldSnapshot } from "@mos/client";
+import type { SessionId } from "@mos/contracts";
 import type { useRouter } from "@tanstack/react-router";
 
 import { placeOfMatch } from "../keyboard/navigation";
-import { chatTab, newChatTab, reopenChatTab } from "./tabs";
+import { chatTab, newChatTab, reopenChatTab, tabOfSession } from "./tabs";
 
 type Router = ReturnType<typeof useRouter>;
 
@@ -12,6 +13,13 @@ export const thisComputer = (world: WorldSnapshot) =>
 export const showChat = (router: Router, tabId: string) => {
   reopenChatTab(tabId);
   return router.navigate({ to: "/chats/$tabId", params: { tabId } });
+};
+
+export const openChatSession = (router: Router, sessionId: SessionId) => {
+  const tab = tabOfSession(sessionId);
+  if (!tab) return false;
+  void showChat(router, tab.id);
+  return true;
 };
 
 export const openNewChat = (router: Router, world: WorldSnapshot) => {

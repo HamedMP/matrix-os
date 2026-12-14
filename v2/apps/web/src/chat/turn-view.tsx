@@ -6,6 +6,7 @@ import { RotateCcw } from "lucide-react";
 
 import { Markdown } from "../files/markdown/render";
 import { PendingApproval } from "./approval";
+import { SentImage } from "./sent-image";
 import { formatDuration, type TurnView } from "./timeline";
 import { TurnWork } from "./work";
 
@@ -47,8 +48,16 @@ export const TurnBlock = ({ view, harness, model, onRetry }: TurnBlockProps) => 
     .filter(Boolean)
     .join(" · ");
   return (
-    <article className="flex flex-col gap-3" aria-label={view.prompt ?? "Turn"}>
-      {view.prompt ? <UserMessage>{view.prompt}</UserMessage> : null}
+    <article className="flex flex-col gap-3" aria-label={view.prompt ?? "Image message"}>
+      {view.prompt || view.images.length > 0 ? (
+        <UserMessage
+          images={
+            view.images.length > 0 ? view.images.map((image) => <SentImage key={image.id} image={image} />) : undefined
+          }
+        >
+          {view.prompt}
+        </UserMessage>
+      ) : null}
       <TurnWork view={view} />
       {view.asking.map((approval) => (
         <PendingApproval key={approval.id} approval={approval} harness={harness} />

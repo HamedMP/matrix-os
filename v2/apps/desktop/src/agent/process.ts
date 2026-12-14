@@ -15,7 +15,7 @@ type Options = HostCommand & {
 
 const backoff = [500, 1000, 2000, 5000, 10_000, 30_000];
 const stableMs = 60_000;
-const maxLine = 8 * 1024 * 1024;
+const maxLine = 20 * 1024 * 1024;
 
 export type AgentProcess = {
   readonly send: (message: object) => boolean;

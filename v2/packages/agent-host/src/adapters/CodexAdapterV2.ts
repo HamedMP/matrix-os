@@ -19,6 +19,9 @@ import {
   makeCodexTurnTokenUsageState,
   TokenUsage,
 } from "../provider/CodexTurnTokenUsage.ts";
+import type { Skill } from "../chat.ts";
+import { parseCodexSkills } from "../tools/codex-rpc.ts";
+import { skillMentions } from "../tools/skill-mentions.ts";
 import { codexItems } from "./codexItems.ts";
 
 const ThreadResponse = z.object({ thread: z.object({ id: z.string().min(1) }) });
@@ -39,10 +42,23 @@ const approvals = new Set([
   "item/permissions/requestApproval",
 ]);
 
+function codexInput(input: ProviderSession, skills: readonly Skill[]) {
+  const byName = new Map(skills.map((skill) => [skill.name, skill]));
+  const mentioned = new Set(skillMentions(input.text, (name) => byName.has(name)).map((mention) => mention.name));
+  return [
+    ...(input.text.trim() ? [{ type: "text", text: input.text, text_elements: [] }] : []),
+    ...input.images.map((image) => ({ type: "localImage", path: image.path })),
+    ...[...mentioned].flatMap((name) => {
+      const skill = byName.get(name);
+      return skill ? [{ type: "skill", name: skill.name, path: skill.path }] : [];
+    }),
+  ];
+}
+
 const run = Effect.fn("CodexAdapterV2")(function* (input: ProviderSession) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const handle = yield* spawner.spawn(
-    ChildProcess.make(input.binary, ["app-server"], { cwd: process.cwd(), shell: false, forceKillAfter: "2 seconds" }),
+    ChildProcess.make(input.binary, ["app-server"], { cwd: input.cwd, shell: false, forceKillAfter: "2 seconds" }),
   );
   const tail = yield* makeStderrTail(handle.stderr);
   const terminal = yield* Deferred.make<Terminal, CodexAppServerError>();
@@ -122,29 +138,41 @@ const run = Effect.fn("CodexAdapterV2")(function* (input: ProviderSession) {
   const policy = {
     approvalPolicy: "untrusted",
     approvalsReviewer: "user",
-    cwd: process.cwd(),
+    cwd: input.cwd,
     model: input.selection.model,
   };
+  const method = !input.nativeThreadId ? "thread/start" : input.fork ? "thread/fork" : "thread/resume";
   const thread = yield* client
-    .request(input.nativeThreadId ? "thread/resume" : "thread/start", {
+    .request(method, {
       ...policy,
       sandbox: "read-only",
       ...(input.nativeThreadId ? { threadId: input.nativeThreadId } : {}),
     })
     .pipe(Effect.timeout("2 minutes"));
   threadId = ThreadResponse.parse(thread).thread.id;
-  const effort = input.selection.effort;
-  const response = yield* client
-    .request("turn/start", {
-      ...policy,
-      threadId,
-      input: [{ type: "text", text: input.text, text_elements: [] }],
-      sandboxPolicy: { type: "readOnly" },
-      summary: "auto",
-      ...(effort ? { effort } : {}),
-    })
-    .pipe(Effect.timeout("2 minutes"));
-  started(TurnResponse.parse(response).turn.id);
+  if (input.text.trim() === "/compact" && input.images.length === 0 && input.nativeThreadId) {
+    yield* client.request("thread/compact/start", { threadId }).pipe(Effect.timeout("2 minutes"));
+  } else {
+    const skills = input.text.includes("$")
+      ? yield* client.request("skills/list", { cwds: [input.cwd] }).pipe(
+          Effect.timeout("20 seconds"),
+          Effect.map((raw) => parseCodexSkills(raw, input.cwd)),
+          Effect.orElseSucceed((): Skill[] => []),
+        )
+      : [];
+    const effort = input.selection.effort;
+    const response = yield* client
+      .request("turn/start", {
+        ...policy,
+        threadId,
+        input: codexInput(input, skills),
+        sandboxPolicy: { type: "readOnly" },
+        summary: "auto",
+        ...(effort ? { effort } : {}),
+      })
+      .pipe(Effect.timeout("2 minutes"));
+    started(TurnResponse.parse(response).turn.id);
+  }
   return yield* Deferred.await(terminal).pipe(
     Effect.onInterrupt(() =>
       client.request("turn/interrupt", { threadId, turnId }).pipe(Effect.timeout("2 seconds"), Effect.ignore),

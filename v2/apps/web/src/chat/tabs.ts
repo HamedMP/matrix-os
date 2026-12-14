@@ -92,19 +92,39 @@ export const newChatTab = (place: {
   return tab;
 };
 
+const draftListeners = new Set<() => void>();
+const maxDrafts = 300;
+
 const saveDrafts = () => {
-  for (const id of drafts.keys()) if (!tabs.some((tab) => tab.id === id)) drafts.delete(id);
-  window.localStorage.setItem(draftKey, JSON.stringify(Object.fromEntries(drafts)));
+  const kept = [...drafts].filter(([id]) => tabs.some((tab) => tab.id === id));
+  window.localStorage.setItem(draftKey, JSON.stringify(Object.fromEntries(kept)));
 };
 
 export const draftOf = (id: string) => drafts.get(id) ?? "";
 
 export const setDraft = (id: string, draft: string) => {
+  drafts.delete(id);
   if (draft) drafts.set(id, draft);
-  else drafts.delete(id);
+  for (const old of drafts.keys()) {
+    if (drafts.size <= maxDrafts) break;
+    drafts.delete(old);
+  }
+  for (const listener of draftListeners) listener();
   window.clearTimeout(draftTimer);
   draftTimer = window.setTimeout(saveDrafts, 400);
 };
+
+export const appendToDraft = (id: string, text: string) => {
+  const current = draftOf(id).trimEnd();
+  setDraft(id, current ? `${current}\n\n${text}` : text);
+};
+
+const subscribeDrafts = (listener: () => void) => {
+  draftListeners.add(listener);
+  return () => draftListeners.delete(listener);
+};
+
+export const useDraft = (id: string) => useSyncExternalStore(subscribeDrafts, () => draftOf(id));
 
 export const setDraftPlace = (id: string, place: Partial<Pick<ChatTab, "computerId" | "projectId" | "spaceId">>) =>
   patch(id, (tab) => (tab.sessionId ? tab : { ...tab, ...place }));
@@ -124,6 +144,45 @@ export const syncSession = (session: ChatSession) => {
     updatedAt: session.updatedAt,
   }));
 };
+
+const fromSession = (tab: ChatTab, session: ChatSession): ChatTab =>
+  tab.title === session.title &&
+  tab.status === session.status &&
+  tab.updatedAt === session.updatedAt &&
+  tab.harness === session.harness
+    ? tab
+    : { ...tab, title: session.title, status: session.status, harness: session.harness, updatedAt: session.updatedAt };
+
+export const adoptSessions = (sessions: readonly ChatSession[]) => {
+  const main = new Map(sessions.filter((session) => !session.parentId).map((session) => [session.id, session]));
+  const kept = tabs.flatMap((tab) => {
+    if (!tab.sessionId) return [tab];
+    const session = main.get(tab.sessionId);
+    if (session) return [fromSession(tab, session)];
+    return tab.open ? [tab] : [];
+  });
+  const known = new Set(kept.flatMap((tab) => (tab.sessionId ? [tab.sessionId] : [])));
+  const added = [...main.values()]
+    .filter((session) => !known.has(session.id))
+    .slice(0, maxTabs)
+    .map((session): ChatTab => ({
+      id: crypto.randomUUID(),
+      sessionId: session.id,
+      title: session.title,
+      harness: session.harness,
+      computerId: session.computerId,
+      projectId: session.projectId,
+      spaceId: null,
+      status: session.status,
+      updatedAt: session.updatedAt,
+      open: false,
+    }));
+  const unchanged =
+    added.length === 0 && kept.length === tabs.length && kept.every((tab, index) => tab === tabs[index]);
+  if (!unchanged) publish([...kept, ...added]);
+};
+
+export const tabOfSession = (sessionId: SessionId) => tabs.find((tab) => tab.sessionId === sessionId);
 
 export const closeChatTab = (id: string) => {
   const tab = tabs.find((candidate) => candidate.id === id);

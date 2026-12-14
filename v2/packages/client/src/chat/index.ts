@@ -15,6 +15,12 @@ export const unavailableChats: ChatsPort = {
   retryTurn: unavailable,
   answerRequest: unavailable,
   subscribe: () => () => undefined,
+  listSessions: unavailable,
+  uploadAttachment: unavailable,
+  readAttachment: unavailable,
+  commands: unavailable,
+  searchFiles: unavailable,
+  readDiff: unavailable,
 };
 
 const desktopBridge = (): DesktopChatBridge | undefined => {

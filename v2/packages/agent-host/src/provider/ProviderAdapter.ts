@@ -1,10 +1,19 @@
-import type { Failure, Selection, ToolCall, TurnTokenUsage } from "../chat.ts";
+import type { Failure, ImageMimeType, Selection, ToolCall, TurnTokenUsage } from "../chat.ts";
+
+export interface ProviderImage {
+  path: string;
+  mimeType: ImageMimeType;
+}
 
 export interface ProviderSession {
   binary: string;
   text: string;
+  images: readonly ProviderImage[];
+  cwd: string;
   selection: Selection;
   nativeThreadId: string | null;
+  fork: boolean;
+  notice: (title: string, message: string, server: string | null) => void;
   signal: AbortSignal;
   started: (nativeThreadId: string) => void;
   delta: (key: string, kind: "assistant_message" | "reasoning", text: string, final?: boolean) => void;

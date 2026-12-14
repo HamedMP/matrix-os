@@ -1,10 +1,31 @@
-import { HarnessStatus, SessionId, TurnId, type StreamItem } from "@mos/contracts";
+import {
+  AttachmentData,
+  ChatSession,
+  DiffResult,
+  HarnessCommands,
+  HarnessStatus,
+  ImageAttachment,
+  SearchFilesResult,
+  SessionId,
+  TurnId,
+  type StreamItem,
+} from "@mos/contracts";
 
 import { ChatError, chatPortMessage, type ChatSubscription, type ChatsPort, type DesktopChatBridge } from "./port.ts";
 import { createRpc } from "./rpc.ts";
 
+type Schema<T> = {
+  readonly safeParse: (raw: unknown) => { readonly success: true; readonly data: T } | { readonly success: false };
+};
+
 const field = (raw: unknown, key: string): unknown =>
   typeof raw === "object" && raw !== null && key in raw ? Reflect.get(raw, key) : undefined;
+
+const decode = <T>(schema: Schema<T>, raw: unknown, what: string): T => {
+  const result = schema.safeParse(raw);
+  if (!result.success) throw new ChatError("rejected", `The chat engine sent a bad ${what}.`);
+  return result.data;
+};
 
 const parseTurn = (raw: unknown) => {
   const sessionId = SessionId.safeParse(field(raw, "sessionId"));
@@ -60,6 +81,15 @@ export const createDesktopChats = (bridge: DesktopChatBridge): ChatsPort => {
     answerRequest: async (input) => {
       await rpc.request("answerRequest", input);
     },
+    listSessions: async (computerId) =>
+      decode(ChatSession.array().max(2000), await rpc.request("listSessions", { computerId }), "chat list"),
+    uploadAttachment: async (input) =>
+      decode(ImageAttachment, await rpc.request("uploadAttachment", input, 60_000), "attachment"),
+    readAttachment: async (id) => decode(AttachmentData, await rpc.request("readAttachment", { id }), "attachment"),
+    commands: async (input) => decode(HarnessCommands, await rpc.request("commands", input, 20_000), "command list"),
+    searchFiles: async (cwd, query) =>
+      decode(SearchFilesResult, await rpc.request("searchFiles", { cwd, query }, 15_000), "file list"),
+    readDiff: async (cwd) => decode(DiffResult, await rpc.request("readDiff", { cwd }, 20_000), "diff"),
     subscribe: (sessionId, subscription) => {
       subscriptions.set(sessionId, subscription);
       void open(sessionId, subscription);

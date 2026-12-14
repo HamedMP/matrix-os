@@ -1,9 +1,36 @@
+import { readFile } from "node:fs/promises";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { failure, resetAt, type ProviderAdapter } from "../provider/ProviderAdapter.ts";
+import { failure, resetAt, type ProviderAdapter, type ProviderSession } from "../provider/ProviderAdapter.ts";
 import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
+import { planClaudeSkillDispatch } from "../tools/skill-mentions.ts";
+import { claudeSkills } from "../tools/skills.ts";
 
-async function* prompt(text: string): AsyncGenerator<SDKUserMessage> {
-  yield { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
+type Block = Exclude<SDKUserMessage["message"]["content"], string>[number];
+
+async function* prompt(input: ProviderSession): AsyncGenerator<SDKUserMessage> {
+  const blocks: Block[] = await Promise.all(
+    input.images.map(async (image): Promise<Block> => ({
+      type: "image",
+      source: { type: "base64", media_type: image.mimeType, data: (await readFile(image.path)).toString("base64") },
+    })),
+  );
+  const skills = input.text.includes("$") ? new Set((await claudeSkills(input.cwd)).map((skill) => skill.name)) : null;
+  const dispatch = skills ? planClaudeSkillDispatch(input.text, (name) => skills.has(name)) : undefined;
+  const texts = dispatch ? [dispatch.leadingText, dispatch.commandText] : [input.text];
+  for (const text of texts) if (text?.trim()) blocks.push({ type: "text", text });
+  yield { type: "user", message: { role: "user", content: blocks }, parent_tool_use_id: null };
+}
+
+function mcpNotices(input: ProviderSession, servers: readonly { name: string; status: string }[], told: Set<string>) {
+  for (const server of servers) {
+    if (server.status !== "needs-auth" || server.name.startsWith("claude.ai ") || told.has(server.name)) continue;
+    told.add(server.name);
+    input.notice(
+      `The ${server.name} MCP server is not signed in`,
+      "Run claude in a terminal, then /mcp, to sign in.",
+      server.name,
+    );
+  }
 }
 
 export const claude: ProviderAdapter = async (input) => {
@@ -11,19 +38,20 @@ export const claude: ProviderAdapter = async (input) => {
   const abort = () => abortController.abort();
   input.signal.addEventListener("abort", abort, { once: true });
   const runtime = query({
-    prompt: prompt(input.text),
+    prompt: prompt(input),
     options: {
       abortController,
       pathToClaudeCodeExecutable: input.binary,
-      cwd: process.cwd(),
+      cwd: input.cwd,
       model: input.selection.model,
       ...(input.selection.effort ? { effort: input.selection.effort } : {}),
       ...(input.nativeThreadId ? { resume: input.nativeThreadId } : {}),
+      ...(input.fork && input.nativeThreadId ? { forkSession: true } : {}),
       permissionMode: "default",
       includePartialMessages: true,
       promptSuggestions: false,
       tools: { type: "preset", preset: "claude_code" },
-      settingSources: [],
+      settingSources: ["user", "project", "local"],
       canUseTool: async (name, params, options) => {
         const command =
           name === "Bash" && typeof params.command === "string" ? params.command : `${name} ${JSON.stringify(params)}`;
@@ -50,11 +78,24 @@ export const claude: ProviderAdapter = async (input) => {
   let limit: string | null = null;
   let errorCode: string | undefined;
   const startup = setTimeout(abort, 60000);
+  const told = new Set<string>();
+  let mcpCheck: NodeJS.Timeout | undefined;
   try {
     for await (const message of runtime) {
       if (message.type === "system" && message.subtype === "init") {
         clearTimeout(startup);
         input.started(message.session_id);
+        const servers = message.mcp_servers ?? [];
+        mcpNotices(input, servers, told);
+        if (servers.some((server) => server.status === "pending"))
+          mcpCheck = setTimeout(() => {
+            runtime.mcpServerStatus().then(
+              (statuses) => mcpNotices(input, statuses, told),
+              (error: unknown) => {
+                if (!(error instanceof Error)) throw error;
+              },
+            );
+          }, 3000);
       }
       if (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected") {
         limit = resetAt(message.rate_limit_info.resetsAt);
@@ -133,6 +174,7 @@ export const claude: ProviderAdapter = async (input) => {
     throw new Error("Claude stream ended");
   } finally {
     clearTimeout(startup);
+    clearTimeout(mcpCheck);
     input.signal.removeEventListener("abort", abort);
     runtime.close();
   }

@@ -4,15 +4,18 @@ import { join } from "node:path";
 import { z } from "zod";
 import { claude } from "./adapters/ClaudeAdapterV2.ts";
 import { codex } from "./adapters/CodexAdapterV2.ts";
-import { ChatCommand, ComputerId, SessionId, SubscribeChat } from "./chat.ts";
+import { ChatCommand, SessionId, SubscribeChat } from "./chat.ts";
 import { Orchestrator } from "./orchestration/Orchestrator.ts";
-import { harnesses } from "./provider/probe.ts";
+import { HostError } from "./tools/errors.ts";
+import { toolRoutes } from "./tools/router.ts";
 
 process.umask(0o077);
 const host = new Orchestrator(process.env.MATRIX_CORE_HOME ?? join(homedir(), ".matrix"), {
   "claude-code": claude,
   codex,
 });
+const routes = toolRoutes(host);
+const maxLine = 16 * 1024 * 1024;
 const subscriptions = new Map<SessionId, () => void>();
 const Request = z.object({
   jsonrpc: z.literal("2.0"),
@@ -20,7 +23,6 @@ const Request = z.object({
   method: z.string(),
   params: z.unknown().optional(),
 });
-const local = ComputerId.parse("cmp_local");
 
 let waitingForDrain = false;
 function send(message: object) {
@@ -50,10 +52,8 @@ async function route(line: string) {
   if (!parsed.success) return reject(null, -32600, "Invalid request");
   const { id, method, params } = parsed.data;
   try {
-    if (method === "harnesses") {
-      const { computerId } = z.object({ computerId: ComputerId.default(local) }).parse(params ?? {});
-      return send({ id, result: await harnesses(computerId) });
-    }
+    const tool = Object.hasOwn(routes, method) ? routes[method] : undefined;
+    if (tool) return send({ id, result: await tool(params) });
     if (method === "subscribe") {
       const { sessionId, afterSeq } = SubscribeChat.parse(params);
       host.sink.session(sessionId);
@@ -73,9 +73,11 @@ async function route(line: string) {
     }
     if (!ChatCommand.options.some((schema) => schema.shape.method.value === method))
       return reject(id, -32601, "Method not found");
-    send({ id, result: host.dispatch(ChatCommand.parse(parsed.data)) });
+    const command = ChatCommand.parse(parsed.data);
+    send({ id, result: host.dispatch(command, await host.prepare(command)) });
   } catch (error) {
     if (error instanceof z.ZodError) return reject(id, -32602, "Invalid parameters");
+    if (error instanceof HostError) return reject(id, -32001, error.message);
     if (error instanceof Error) return reject(id, -32000, "Chat request failed");
     throw error;
   }
@@ -87,7 +89,7 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
   const lines = chunk.split("\n");
   for (const [index, line] of lines.entries()) {
-    if (buffer.length + line.length > 1024 * 1024) overflow = true;
+    if (buffer.length + line.length > maxLine) overflow = true;
     if (!overflow) buffer += line;
     if (index === lines.length - 1) break;
     if (overflow) reject(null, -32600, "Request too large");

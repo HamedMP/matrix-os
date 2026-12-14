@@ -1,14 +1,19 @@
-import type { HarnessStatus, Selection } from "@mos/contracts";
+import type { HarnessStatus, ImageAttachment, Selection } from "@mos/contracts";
 import { ChatComposer } from "@mos/ui/components/chat-composer";
 import { ContextChip } from "@mos/ui/components/chip-select";
 import { harnessNames } from "@mos/ui/components/harness-icon";
+import { IconButton } from "@mos/ui/components/icon-button";
+import { ImageThumb } from "@mos/ui/components/image-thumb";
 import { ModelPicker, type PickerGroup } from "@mos/ui/components/model-picker";
-import { Folder, ShieldCheck } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { AtSign, Folder, Paperclip, ShieldCheck } from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { pickFiles } from "../files/pick-files";
+import type { ChatFolder } from "./folder";
 import { choose, defaultSelection, modelName, ready, rememberSelection, useHarnesses } from "./selection";
-import { draftOf, setDraft } from "./tabs";
-import { AttachSnippet, MentionButton } from "./snippet";
+import { setDraft, useDraft } from "./tabs";
+import { useAttachments } from "./use-attachments";
+import { useComposerMenu } from "./use-composer-menu";
 
 const effortLabels = { low: "Low", medium: "Medium", high: "High", max: "Max" } as const;
 
@@ -23,50 +28,96 @@ const groupsOf = (harnesses: readonly HarnessStatus[]): PickerGroup[] =>
     return [];
   });
 
+export type SendInput = {
+  readonly text: string;
+  readonly selection: Selection;
+  readonly attachments: readonly ImageAttachment[];
+};
+
 type ChatInputProps = {
-  readonly tabId: string;
+  readonly draftKey: string;
   readonly locked: Selection | null;
   readonly busy: boolean;
-  readonly onSend: (text: string, selection: Selection) => Promise<boolean>;
+  readonly folder: ChatFolder;
+  readonly onSend: (input: SendInput) => Promise<boolean>;
   readonly onStop?: () => void;
+  readonly onSideChat?: (text: string) => void;
+  readonly notice?: ReactNode;
+  readonly compact?: boolean;
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
 };
 
-export const ChatInput = ({ tabId, locked, busy, onSend, onStop, inputRef }: ChatInputProps) => {
+export const ChatInput = (props: ChatInputProps) => {
+  const { draftKey, locked, busy, folder, onSend, onStop, onSideChat, notice, compact = false, inputRef } = props;
   const list = useHarnesses();
-  const [text, setText] = useState(() => draftOf(tabId));
+  const text = useDraft(draftKey);
+  const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState<Selection | null>(null);
   const [sending, setSending] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? fallbackRef;
+  const images = useAttachments();
   const harnesses = list.kind === "ready" ? list.harnesses : [];
   const selection = picked ?? locked ?? defaultSelection(harnesses);
   const status = harnesses.find((candidate) => candidate.harness === selection?.harness);
   const model = status?.models.find((candidate) => candidate.id === selection?.model);
 
-  const update = (next: string) => {
-    setText(next);
-    setDraft(tabId, next);
-  };
+  const update = (next: string) => setDraft(draftKey, next);
+  const focusAt = (position: number) =>
+    window.requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(position, position);
+      setCursor(position);
+    });
+  const menu = useComposerMenu({
+    text,
+    cursor,
+    harness: selection?.harness ?? null,
+    cwd: folder.path,
+    sideChat: !!onSideChat,
+    onReplace: (value, at) => {
+      update(value);
+      focusAt(at);
+    },
+    ...(onSideChat
+      ? {
+          onSide: (rest: string) => {
+            update("");
+            onSideChat(rest);
+          },
+        }
+      : {}),
+  });
   const pick = (next: Selection) => {
     setPicked(next);
     rememberSelection(next);
   };
+  const canSubmit =
+    (!!text.trim() || images.ready.length > 0) && !images.uploading && !images.failed && !!selection && !!model;
   const submit = async () => {
-    const prompt = text.trim();
-    if (!prompt || !selection || sending) return;
+    if (!canSubmit || !selection || sending) return;
     setSending(true);
-    const sent = await onSend(prompt, selection);
+    images.handOver();
+    const sent = await onSend({ text: text.trim(), selection, attachments: images.ready });
     setSending(false);
-    if (sent) update("");
+    if (sent) {
+      update("");
+      images.sent();
+    }
     ref.current?.focus();
   };
-  const insert = (snippet: string) => {
-    update(text ? `${text}\n\n${snippet}` : snippet);
-    ref.current?.focus();
+  const mention = () => {
+    const before = text.slice(0, cursor);
+    const glue = !before || before.endsWith(" ") || before.endsWith("\n") ? "@" : " @";
+    update(`${before}${glue}${text.slice(cursor)}`);
+    focusAt(before.length + glue.length);
+  };
+  const attach = async () => {
+    const files = await pickFiles();
+    if (files.length > 0) images.add(files);
   };
 
-  const notice =
+  const unavailable =
     list.kind === "failed"
       ? "The chat engine did not start. Reopen Matrix to try again."
       : list.kind === "ready" && ready(harnesses).length === 0
@@ -77,19 +128,40 @@ export const ChatInput = ({ tabId, locked, busy, onSend, onStop, inputRef }: Cha
     <div className="flex w-full flex-col gap-1">
       <ChatComposer
         label="Ask anything"
-        placeholder="Ask anything. @ files, / commands"
+        placeholder="Ask anything. @ files, $ skills, / commands"
         value={text}
         onValueChange={update}
         onSubmit={() => void submit()}
         {...(onStop ? { onStop } : {})}
         busy={busy || sending}
-        canSubmit={!!text.trim() && !!selection && !!model}
+        canSubmit={canSubmit}
         inputRef={ref}
         autoFocus
+        menu={menu.menu}
+        onInputKey={menu.onKey}
+        onCursor={setCursor}
+        onFiles={images.add}
+        notice={notice}
+        attachments={
+          images.images.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {images.images.map((image) => (
+                <ImageThumb
+                  key={image.key}
+                  name={image.name}
+                  src={image.url}
+                  state={image.state}
+                  {...(image.problem ? { problem: image.problem } : {})}
+                  onRemove={() => images.remove(image.key)}
+                />
+              ))}
+            </div>
+          ) : null
+        }
         tools={
           <>
-            <AttachSnippet onAttach={(snippet) => insert(`\`\`\`\n${snippet.trimEnd()}\n\`\`\``)} />
-            <MentionButton onMention={() => insert(text.endsWith(" ") || !text ? "@" : " @")} />
+            <IconButton label="Attach images" icon={<Paperclip />} onClick={() => void attach()} tooltipSide="top" />
+            <IconButton label="Mention a file" icon={<AtSign />} onClick={mention} tooltipSide="top" />
           </>
         }
         controls={
@@ -111,16 +183,18 @@ export const ChatInput = ({ tabId, locked, busy, onSend, onStop, inputRef }: Cha
           )
         }
       />
-      <div className="flex min-w-0 items-center gap-1 px-1">
-        <ContextChip icon={<Folder />} label="Home folder" title="Chats run in your home folder on this computer" />
-        <span className="flex-1" />
-        <ContextChip
-          icon={<ShieldCheck />}
-          label="Ask before commands"
-          title="The agent asks before it runs a command or changes a file"
-        />
-      </div>
-      {notice ? <p className="px-1 text-small text-muted-foreground">{notice}</p> : null}
+      {compact ? null : (
+        <div className="flex min-w-0 items-center gap-1 px-1">
+          <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />
+          <span className="flex-1" />
+          <ContextChip
+            icon={<ShieldCheck />}
+            label="Ask before commands"
+            title="The agent asks before it runs a command or changes a file"
+          />
+        </div>
+      )}
+      {unavailable ? <p className="px-1 text-small text-muted-foreground">{unavailable}</p> : null}
     </div>
   );
 };

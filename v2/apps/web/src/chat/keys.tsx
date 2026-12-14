@@ -1,16 +1,35 @@
+import { ChatError } from "@mos/client/chat";
 import { useEffect, useRef } from "react";
 
 import { router } from "../router";
 import { useWorld } from "../world";
-import { watchChat } from "./live";
-import { openNewChat } from "./open";
-import { useChatTabs } from "./tabs";
+import { chats, watchChat } from "./live";
+import { openNewChat, thisComputer } from "./open";
+import { adoptSessions, useChatTabs } from "./tabs";
 
 const BackgroundChats = () => {
   const tabs = useChatTabs();
+  const computer = thisComputer(useWorld());
+  const computerId = computer?.id;
   useEffect(() => {
     for (const tab of tabs) if (tab.open && tab.sessionId) watchChat(tab.sessionId);
   }, [tabs]);
+  useEffect(() => {
+    if (!computerId || chats.availability !== "available") return;
+    let live = true;
+    chats.listSessions(computerId).then(
+      (sessions) => {
+        if (live) adoptSessions(sessions);
+      },
+      (error: unknown) => {
+        if (!(error instanceof ChatError)) throw error;
+        console.warn("chat: could not list chats", error.reason);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [computerId]);
   return null;
 };
 

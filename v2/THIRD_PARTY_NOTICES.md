@@ -1,6 +1,6 @@
 # Third-party notices
 
-## T3 Code (agent host, chat contracts and chat UI)
+## T3 Code (agent host, chat contracts and chat UI, the chat side panel, composer @ / $ menus and their ranking, image attachments, side chats, skill dispatch)
 
 MIT License
 
