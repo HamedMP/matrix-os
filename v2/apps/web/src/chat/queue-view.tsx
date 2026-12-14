@@ -76,7 +76,8 @@ export const useFollowUps = (id: SessionId): FollowUps => {
 
 export const QueuedMessages = ({ id }: { id: SessionId }) => {
   const current = useFollowUps(id);
-  const [change, setChange] = useState<{ key: string; text: string; remove: boolean; revision: number } | null>(null);
+  const [editing, setChange] = useState<{ key: string; text: string; remove: boolean; revision: number } | null>(null);
+  const change = editing && current.items.some((item) => item.clientRequestId === editing.key) ? editing : null;
   const state = useChatState(id);
   const [busy, setBusy] = useState(false);
   const remote = state.session?.queue;

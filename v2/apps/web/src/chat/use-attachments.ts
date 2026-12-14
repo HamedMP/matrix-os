@@ -78,9 +78,8 @@ export const useAttachments = () => {
   };
 
   const sent = () => {
-    for (const url of owned.current) URL.revokeObjectURL(url);
-    owned.current.clear();
-    setImages([]);
+    const delivered = new Set(images.map((image) => image.key));
+    setImages((current) => current.filter((image) => !delivered.has(image.key)));
   };
 
   const ready = images.flatMap((image) => (image.attachment ? [image.attachment] : []));

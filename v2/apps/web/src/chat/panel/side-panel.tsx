@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 
+import { chatTab } from "../tabs";
 import type { ChatFolder } from "../folder";
 import { DiffPane } from "./diff-pane";
 import { FilesPane } from "./files-pane";
@@ -43,19 +44,27 @@ export type PanelChat = {
   readonly folder: ChatFolder;
 };
 
-const addItems = (chat: PanelChat): PanelAddItem[] => [
-  { id: "terminal", icon: <SquareTerminal />, label: "Terminal", shortcut: "T" },
-  { id: "files", icon: <Files />, label: "Files", shortcut: "F" },
-  { id: "diff", icon: <FileDiff />, label: "Diff", shortcut: "D" },
-  {
-    id: "side-chat",
-    icon: <MessagesSquare />,
-    label: "Side chat",
-    shortcut: "S",
-    description: "Ask a side question while this chat keeps working",
-    ...(chat.sessionId ? {} : { disabled: "Side chats start after the first message." }),
-  },
-];
+const addItems = (chat: PanelChat): PanelAddItem[] => {
+  const tab = chatTab(chat.chatId);
+  const driver = tab?.driver ?? tab?.harness;
+  return [
+    { id: "terminal", icon: <SquareTerminal />, label: "Terminal", shortcut: "T" },
+    { id: "files", icon: <Files />, label: "Files", shortcut: "F" },
+    { id: "diff", icon: <FileDiff />, label: "Diff", shortcut: "D" },
+    {
+      id: "side-chat",
+      icon: <MessagesSquare />,
+      label: "Side chat",
+      shortcut: "S",
+      description: "Ask a side question while this chat keeps working",
+      ...(!chat.sessionId
+        ? { disabled: "Side chats start after the first message." }
+        : driver === "claude-code" || driver === "codex"
+          ? {}
+          : { disabled: "This agent cannot fork chats." }),
+    },
+  ];
+};
 
 const icons = {
   terminal: <SquareTerminal />,

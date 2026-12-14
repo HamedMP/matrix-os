@@ -36,8 +36,8 @@ export const toViewFiles = (diff: Extract<DiffResult, { kind: "repo" }>): DiffVi
   return diff.files.map((file) => ({ ...file, lines: lines.get(file.path) ?? [] }));
 };
 
-const read = (folder: ChatFolder, cwd: string, done: (loaded: Loaded) => void) =>
-  hostChats(folder.computerId)
+const read = (computerId: ChatFolder["computerId"], cwd: string, done: (loaded: Loaded) => void) =>
+  hostChats(computerId)
     .readDiff(cwd)
     .then(
       (diff) => done({ state: "ready", diff }),
@@ -49,17 +49,18 @@ const read = (folder: ChatFolder, cwd: string, done: (loaded: Loaded) => void) =
 
 export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const { computerId } = folder;
   const cwd = folder.path ?? "~";
   useEffect(() => {
     if (loaded.state !== "loading") return;
     let live = true;
-    read(folder, cwd, (next) => {
+    read(computerId, cwd, (next) => {
       if (live) setLoaded(next);
     });
     return () => {
       live = false;
     };
-  }, [folder, cwd, loaded.state]);
+  }, [computerId, cwd, loaded.state]);
   const refresh = () => {
     setLoaded({ state: "loading" });
   };

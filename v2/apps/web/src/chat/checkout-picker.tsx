@@ -58,46 +58,58 @@ const ChooseCheckout = ({ tab, folder, close }: { tab: ChatTab; folder: ChatFold
   return (
     <div className="flex flex-col gap-1">
       {window.matrixDesktop && folder.path ? (
-        <Button variant="ghost" onClick={() => setTrees(!trees)}>
+        <Button disabled={busy} variant="ghost" onClick={() => setTrees(!trees)}>
           {trees ? "Hide worktrees ↵" : "Choose or create worktree ↵"}
         </Button>
       ) : null}
-      {trees ? <Worktrees folder={folder} tab={tab} close={close} /> : null}
-      <TextField
-        autoFocus
-        label="Existing Git checkout"
-        placeholder="~/projects/my-worktree"
-        value={path}
-        maxLength={4096}
-        onValueChange={(value) => {
-          if (!busy) setPath(value);
-        }}
-        onKeyDown={(event) => {
-          if (!busy && event.key === "Escape") close();
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) void choose();
-        }}
-      />
-      {error ? (
-        <span role="alert" className="text-small text-destructive">
-          {error}
-        </span>
-      ) : null}
-      <div className="flex flex-wrap gap-1">
-        <Button disabled={busy} onClick={() => void choose()}>
-          {busy ? "Checking…" : "Use folder ↵"}
-        </Button>
-        <Button disabled={busy} variant="ghost" onClick={close}>
-          Cancel Esc
-        </Button>
-      </div>
+      {trees ? (
+        <Worktrees folder={folder} tab={tab} close={close} />
+      ) : (
+        <>
+          <TextField
+            autoFocus
+            label="Existing Git checkout"
+            placeholder="~/projects/my-worktree"
+            value={path}
+            maxLength={4096}
+            onValueChange={(value) => {
+              if (!busy) setPath(value);
+            }}
+            onKeyDown={(event) => {
+              if (!busy && event.key === "Escape") close();
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) void choose();
+            }}
+          />
+          {error ? (
+            <span role="alert" className="text-small text-destructive">
+              {error}
+            </span>
+          ) : null}
+          <div className="flex flex-wrap gap-1">
+            <Button disabled={busy} onClick={() => void choose()}>
+              {busy ? "Checking…" : "Use folder ↵"}
+            </Button>
+            <Button disabled={busy} variant="ghost" onClick={close}>
+              Cancel Esc
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 };
 
-export const CheckoutPicker = ({ draftKey, folder }: { draftKey: string; folder: ChatFolder }) => {
+type PickerProps = {
+  draftKey: string;
+  folder: ChatFolder;
+  editing: boolean;
+  setEditing: (value: boolean) => void;
+  sending: boolean;
+};
+export const CheckoutPicker = ({ draftKey, folder, editing, setEditing, sending }: PickerProps) => {
   const tab = useChatTab(draftKey);
-  const [editing, setEditing] = useState(false);
-  if (!tab || tab.sessionId) return <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />;
+  if (!tab || tab.sessionId || sending)
+    return <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />;
   if (editing)
     return (
       <ChooseCheckout

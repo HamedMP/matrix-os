@@ -109,6 +109,8 @@ export class Orchestrator {
     if (forkFrom) {
       if (!this.sink.hasSession(forkFrom)) throw new HostError("That chat no longer exists.");
       const parent = this.sink.session(forkFrom);
+      if (parent.harness !== "claude-code" && parent.harness !== "codex")
+        throw new HostError("This agent cannot fork chats.");
       if (parent.harness !== command.params.selection.harness)
         throw new HostError("A side chat runs on the same harness as its chat.");
       if (!this.sink.native(forkFrom)) throw new HostError("Side chats start after the first message.");

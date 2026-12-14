@@ -16,7 +16,7 @@ import { pickFiles } from "../files/pick-files";
 import { CheckoutPicker } from "./checkout-picker";
 import type { ChatFolder } from "./folder";
 import { choose, defaultSelection, modelName, ready, rememberSelection, useHarnesses } from "./selection";
-import { setDraft, useDraft } from "./tabs";
+import { draftOf, setDraft, useDraft } from "./tabs";
 import { useAttachments } from "./use-attachments";
 import { useComposerMenu } from "./use-composer-menu";
 
@@ -62,6 +62,7 @@ export const ChatInput = (props: ChatInputProps) => {
   const text = useDraft(draftKey);
   const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState<{ computerId: string; value: Selection } | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [sending, setSending] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? fallbackRef;
@@ -105,6 +106,7 @@ export const ChatInput = (props: ChatInputProps) => {
     rememberSelection(next);
   };
   const canSubmit =
+    !choosing &&
     (!!text.trim() || images.ready.length > 0) &&
     !images.uploading &&
     !images.failed &&
@@ -118,7 +120,7 @@ export const ChatInput = (props: ChatInputProps) => {
     const sent = await onSend({ text: text.trim(), selection, attachments: images.ready });
     setSending(false);
     if (sent) {
-      update("");
+      if (draftOf(draftKey) === text) update("");
       images.sent();
     }
     ref.current?.focus();
@@ -127,7 +129,7 @@ export const ChatInput = (props: ChatInputProps) => {
     if (!props.onSteer || sending || !text.trim() || images.images.length) return;
     setSending(true);
     try {
-      if (await props.onSteer(text.trim())) update("");
+      if ((await props.onSteer(text.trim())) && draftOf(draftKey) === text) update("");
     } finally {
       setSending(false);
     }
@@ -240,7 +242,13 @@ export const ChatInput = (props: ChatInputProps) => {
       />
       {compact ? null : (
         <div className="flex min-w-0 items-center gap-1 px-1">
-          <CheckoutPicker draftKey={draftKey} folder={folder} />
+          <CheckoutPicker
+            draftKey={draftKey}
+            folder={folder}
+            editing={choosing}
+            setEditing={setChoosing}
+            sending={sending}
+          />
           <span className="flex-1" />
           <ContextChip
             icon={<ShieldCheck />}

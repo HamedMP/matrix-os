@@ -78,7 +78,10 @@ async function mutate(host: Orchestrator, state: RepoState, operation: GitOperat
       return { message: "Committed staged changes." };
     case "push":
       if (!state.origin || !branch) throw new HostError("Choose a branch with an origin remote.");
-      await command(["push", "--set-upstream", "origin", "HEAD:refs/heads/" + branch], "Push failed.");
+      await command(
+        ["push", "--no-follow-tags", "--set-upstream", "origin", "refs/heads/" + branch + ":refs/heads/" + branch],
+        "Push failed.",
+      );
       return { message: "Pushed " + branch + " to origin." };
     case "pr": {
       if (!state.github || !branch || branch.startsWith("-"))
