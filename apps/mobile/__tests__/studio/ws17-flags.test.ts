@@ -1,7 +1,9 @@
 import {
   STUDIO_V2_FLAG,
   STUDIO_V2_MOBILE_FLAG,
+  onWs17FlagIdentityChange,
   parseMatrixFlags,
+  setWs17FlagIdentity,
   resolveWs17SubFlag,
   resetStudioV2MobileForTests,
   resolveStudioV2Mobile,
@@ -84,5 +86,53 @@ describe("studio_v2_mobile flag resolution", () => {
   it("lets a dev override force a PostHog flag off", async () => {
     const remote = source({ [STUDIO_V2_FLAG]: true, [STUDIO_V2_MOBILE_FLAG]: true });
     await expect(resolveStudioV2Mobile({ source: remote, overrides: parseMatrixFlags("-studio_v2_mobile", true) })).resolves.toBe(false);
+  });
+});
+
+describe("flags follow the signed-in account (Codex run 4 P1-1)", () => {
+  afterEach(() => {
+    resetStudioV2MobileForTests();
+    jest.useRealTimers();
+  });
+
+  it("waits for the account before reading flags, and reads again for the next account", async () => {
+    resetStudioV2MobileForTests({ identity: null });
+    const assigned: Record<string, boolean> = { [STUDIO_V2_FLAG]: true, [STUDIO_V2_MOBILE_FLAG]: true };
+    const remote = source(assigned);
+    const first = resolveStudioV2Mobile({ source: remote, overrides: {} });
+    await Promise.resolve();
+    // Clerk has not said who this is yet: an anonymous assignment would stick for the session.
+    expect(remote.reloads).toBe(0);
+    setWs17FlagIdentity("user_a");
+    await expect(first).resolves.toBe(true);
+    await expect(resolveStudioV2Mobile({ source: remote, overrides: {} })).resolves.toBe(true);
+    expect(remote.reloads).toBe(1);
+    // Signing in as someone else forgets user_a's assignment.
+    assigned[STUDIO_V2_MOBILE_FLAG] = false;
+    setWs17FlagIdentity("user_b");
+    await expect(resolveStudioV2Mobile({ source: remote, overrides: {} })).resolves.toBe(false);
+    expect(remote.reloads).toBe(2);
+  });
+
+  it("tells subscribers when the account changes, so screens read their flags again", () => {
+    resetStudioV2MobileForTests({ identity: null });
+    const changed = jest.fn();
+    const stop = onWs17FlagIdentityChange(changed);
+    setWs17FlagIdentity("user_a");
+    setWs17FlagIdentity("user_a");
+    setWs17FlagIdentity("anonymous");
+    stop();
+    setWs17FlagIdentity("user_c");
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed when the account never arrives", async () => {
+    jest.useFakeTimers();
+    resetStudioV2MobileForTests({ identity: null });
+    const remote = source({ [STUDIO_V2_FLAG]: true, [STUDIO_V2_MOBILE_FLAG]: true });
+    const pending = resolveStudioV2Mobile({ source: remote, overrides: {} });
+    await jest.advanceTimersByTimeAsync(4_000);
+    await expect(pending).resolves.toBe(false);
+    expect(remote.reloads).toBe(0);
   });
 });

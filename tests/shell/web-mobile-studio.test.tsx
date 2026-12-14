@@ -328,6 +328,31 @@ describe("Web Mobile computers and Undo (Greptile #4134 round 2)", () => {
     await act(async () => { fireEvent.click(undo); });
     await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([u]) => String(u).includes("/revoke"))).toBe(true));
   });
+
+  it("still says what won after the refresh drops an approval another device answered first (Codex run 4 P1-3)", async () => {
+    let decided = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/decision")) {
+        decided = true;
+        return json({ error: "stale_approval", approval: wireApproval({ state: "decided", decision: "deny", decidedVia: "Mac", revision: 5 }) }, 409);
+      }
+      if (decided && url.includes("/api/agents/inbox")) return json({ nextCursor: null, counts: {}, items: [] });
+      return routes()(input, init);
+    });
+    renderSwitch();
+    await screen.findByText("fix-ci · claude");
+    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+    const row = await screen.findByTestId(/web-inbox-row-/);
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Already answered on Mac · Denied")).toBeInTheDocument();
+    // The refresh after the answer drops the row; the detail keeps the winner.
+    await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => String(u).includes("/api/agents/inbox")).length).toBeGreaterThan(1));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText("Already answered on Mac · Denied")).toBeInTheDocument();
+    expect(screen.queryByText(/no longer waiting/i)).toBeNull();
+  });
 });
 
 describe("Web Mobile round 3 (Greptile #4134)", () => {
@@ -587,5 +612,35 @@ describe("the push prompt overlays Studio (Greptile #4134)", () => {
     expect(overlay).toHaveClass("absolute");
     expect(overlay).toHaveClass("pointer-events-none");
     vi.restoreAllMocks();
+  });
+});
+
+describe("Web Mobile Inbox before the computer list answers (Codex run 4 P1-8)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("says it is checking while the list loads, never No computers yet", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input).includes("/api/auth/computers") ? new Promise<Response>(() => undefined) : routes()(input, init));
+    useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+    renderSwitch();
+    expect(await screen.findByTestId("web-inbox-checking")).toBeInTheDocument();
+    expect(screen.queryByText("No computers yet")).toBeNull();
+  });
+
+  it("offers Retry when the list fails, and shows the inbox once it answers", async () => {
+    let fail = true;
+    const fetchDefault = routes();
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      fail && String(input).includes("/api/auth/computers") ? Promise.resolve(json({}, 500)) : fetchDefault(input, init));
+    useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
+    renderSwitch();
+    expect(await screen.findByText("Couldn't load your computers")).toBeInTheDocument();
+    expect(screen.queryByText("No computers yet")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Approve 3 file changes")).toBeInTheDocument();
   });
 });

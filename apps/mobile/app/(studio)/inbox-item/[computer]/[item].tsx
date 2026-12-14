@@ -13,8 +13,12 @@ import { elsewhereMessage, optionLabel } from "@/lib/inbox/decide";
 import { useInboxContext } from "@/lib/inbox/inbox-context";
 import type { MergedInboxItem } from "@/lib/inbox/model";
 import { parseInboxItemParams } from "@/lib/inbox/routes";
+import { AnalyticsMask } from "@/lib/analytics";
 import { mTokens } from "@/lib/m-tokens";
 import { sessionHref } from "@/lib/studio/session-routes";
+
+// The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
+const MaskedView = AnalyticsMask as unknown as typeof View;
 
 /** An inbox item: the approval card (M4.4–M4.6) or the ask, with Open in the session. */
 export default function InboxItemRoute() {
@@ -86,11 +90,12 @@ export default function InboxItemRoute() {
               onOpen={openSession}
             />
           ) : !item.approval ? (
-            <View style={styles.ask}>
+            // An expired approval becomes a question that keeps its request as the preview: never record it.
+            <MaskedView testID="inbox-item-private" style={styles.ask}>
               <Text accessibilityRole="header" style={styles.title}>{item.title}</Text>
               {item.preview ? <Text style={styles.preview}>{item.preview}</Text> : null}
               <Text style={styles.who}>{[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}</Text>
-            </View>
+            </MaskedView>
           ) : null}
           {item.sessionRef ? <Button testID="inbox-item-open" label="Open the session" variant="outline" onPress={openSession} /> : null}
         </ScrollView>
