@@ -1,10 +1,16 @@
-import { ComputerId } from "@mos/contracts";
+import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
 const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("computer"), computerId: ComputerId }),
   z.object({ kind: z.literal("settings") }),
+  z.object({ kind: z.literal("project"), projectId: ProjectId }),
+  z.object({ kind: z.literal("space"), spaceId: SpaceId }),
+  z.object({ kind: z.literal("projects") }),
+  z.object({ kind: z.literal("spaces") }),
+  z.object({ kind: z.literal("new-project") }),
+  z.object({ kind: z.literal("new-space") }),
 ]);
 export type Place = z.infer<typeof Place>;
 
@@ -26,7 +32,12 @@ const read = (): readonly Place[] => {
 
 let places = read();
 
-export const placeKey = (place: Place) => (place.kind === "computer" ? `computer:${place.computerId}` : "settings");
+export const placeKey = (place: Place) => {
+  if (place.kind === "computer") return `computer:${place.computerId}`;
+  if (place.kind === "project") return `project:${place.projectId}`;
+  if (place.kind === "space") return `space:${place.spaceId}`;
+  return place.kind;
+};
 
 const publish = (next: readonly Place[]) => {
   places = next;

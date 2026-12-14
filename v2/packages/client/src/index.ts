@@ -1,4 +1,24 @@
-import type { AiAccount, Computer, ComputerId, Project, Session, SessionId, Space } from "@mos/contracts";
+import type {
+  AiAccount,
+  CommandResult,
+  Computer,
+  ComputerId,
+  LibraryCommandInput,
+  Project,
+  Session,
+  SessionId,
+  Space,
+  SpaceId,
+} from "@mos/contracts";
+
+export type DeletedItem =
+  | {
+      readonly kind: "project";
+      readonly project: Project;
+      readonly index: number;
+      readonly spaceIds: readonly SpaceId[];
+    }
+  | { readonly kind: "space"; readonly space: Space; readonly index: number };
 
 export type WorldSnapshot = {
   readonly computers: readonly Computer[];
@@ -7,15 +27,32 @@ export type WorldSnapshot = {
   readonly spaces: readonly Space[];
   readonly accounts: readonly AiAccount[];
   readonly openTabs: readonly SessionId[];
+  readonly lastDeleted: DeletedItem | null;
 };
 
 export type MatrixClient = {
   readonly snapshot: () => WorldSnapshot;
   readonly subscribe: (onChange: () => void) => () => void;
+  readonly dispatch: (command: LibraryCommandInput) => CommandResult;
 };
 
 export const sessionsOn = (world: WorldSnapshot, computerId: ComputerId) =>
   world.sessions.filter((session) => session.computerId === computerId);
 
 export const projectsOn = (world: WorldSnapshot, computerId: ComputerId) =>
-  world.projects.filter((project) => project.computerId === computerId);
+  world.projects.filter((project) => project.locations.some((location) => location.computerId === computerId));
+
+export const sessionsIn = (world: WorldSnapshot, project: Project) =>
+  world.sessions.filter((session) => session.projectId === project.id);
+
+export const spacesWith = (world: WorldSnapshot, project: Project) =>
+  world.spaces.filter((space) => space.projectIds.includes(project.id));
+
+export const projectsIn = (world: WorldSnapshot, space: Space) =>
+  world.projects.filter((project) => space.projectIds.includes(project.id));
+
+export const computersIn = (world: WorldSnapshot, space: Space) => {
+  const ids = new Set(projectsIn(world, space).flatMap((project) => project.locations.map((at) => at.computerId)));
+  for (const session of world.sessions) if (space.sessionIds.includes(session.id)) ids.add(session.computerId);
+  return world.computers.filter((computer) => ids.has(computer.id));
+};

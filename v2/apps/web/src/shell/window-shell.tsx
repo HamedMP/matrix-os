@@ -6,17 +6,17 @@ import { PlaceTab } from "@mos/ui/components/place-tab";
 import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
-import { Outlet, useMatchRoute, useParams, useRouter } from "@tanstack/react-router";
+import { Outlet, useRouter } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Layers, PanelLeft, Settings } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { ModeSwitcher } from "../desktop/mode-switcher";
-import { goToPlace } from "../keyboard/navigation";
-import { closePlace, openPlace, placeKey, usePlaces, type Place } from "../keyboard/places";
+import { goToPlace, useCurrentPlace } from "../keyboard/navigation";
+import { closePlace, openPlace, placeKey, usePlaces } from "../keyboard/places";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
 import { useBindings } from "../keyboard/keymap";
 import { useKeyboard } from "../keyboard/use-keyboard";
-import { computerIcon } from "../labels";
+import { placeView } from "../library/place-view";
 import { useWorld } from "../world";
 import { Sidebar } from "./sidebar";
 import {
@@ -53,24 +53,17 @@ export const WindowShell = () => {
   const sidebarWidth = useSidebarWidth();
   const shellRef = useRef<HTMLDivElement>(null);
   const [resizing, setResizing] = useState(false);
-  const { computerId } = useParams({ strict: false });
-  const activeComputer = world.computers.find((computer) => computer.id === computerId);
   useKeyboard();
-  const onSettings = useMatchRoute()({ to: "/settings" }) !== false;
+  const current = useCurrentPlace();
+  const onSettings = current?.kind === "settings";
   const places = usePlaces();
   const bindings = useBindings();
-  const current: Place | undefined = onSettings
-    ? { kind: "settings" }
-    : activeComputer
-      ? { kind: "computer", computerId: activeComputer.id }
-      : undefined;
   const currentKey = current ? placeKey(current) : undefined;
+  const currentExists = current !== undefined && placeView(current, world) !== undefined;
 
-  const activeComputerId = activeComputer?.id;
   useEffect(() => {
-    if (onSettings) openPlace({ kind: "settings" });
-    else if (activeComputerId) openPlace({ kind: "computer", computerId: activeComputerId });
-  }, [onSettings, activeComputerId]);
+    if (current && currentExists) openPlace(current);
+  }, [current, currentExists]);
 
   return (
     <div
@@ -127,7 +120,7 @@ export const WindowShell = () => {
       </div>
 
       <div className="shell-sidebar flex" inert={collapsed}>
-        <Sidebar activeComputerId={activeComputer?.id} />
+        <Sidebar activeComputerId={current?.kind === "computer" ? current.computerId : undefined} />
       </div>
 
       <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
@@ -139,16 +132,13 @@ export const WindowShell = () => {
           ) : null}
           {places.map((place, index) => {
             const key = placeKey(place);
-            const computer =
-              place.kind === "computer"
-                ? world.computers.find((candidate) => candidate.id === place.computerId)
-                : undefined;
-            if (place.kind === "computer" && !computer) return null;
+            const view = placeView(place, world);
+            if (!view) return null;
             return (
               <span key={key} className="app-no-drag">
                 <PlaceTab
-                  icon={computer ? computerIcon(computer) : <Settings />}
-                  label={computer ? computer.name : "Settings"}
+                  icon={view.icon}
+                  label={view.label}
                   active={key === currentKey}
                   onSelect={() => void goToPlace(router, place)}
                   onClose={() => {

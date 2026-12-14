@@ -1,18 +1,6 @@
-import type { AiAccount, Computer, Session, Space } from "@mos/contracts";
+import type { AiAccount, Computer, Session } from "@mos/contracts";
 import type { Status } from "@mos/ui/components/status";
-import {
-  Bot,
-  Box,
-  Cloud,
-  Feather,
-  Laptop,
-  Layers,
-  MessageSquare,
-  Rocket,
-  Server,
-  Sparkles,
-  SquareTerminal,
-} from "lucide-react";
+import { Bot, Cloud, Laptop, MessageSquare, Server, Sparkles, SquareTerminal } from "lucide-react";
 
 export const sessionIcon = (session: Session) => {
   if (session.kind === "chat") return <MessageSquare />;
@@ -55,17 +43,5 @@ export const computerStatus = (computer: Computer): Status => {
 };
 
 export const connectionLabel = (computer: Computer) => connectionLabels[computer.connection];
-
-const spaceIcons: Record<Space["icon"], typeof Rocket> = {
-  rocket: Rocket,
-  layers: Layers,
-  feather: Feather,
-  box: Box,
-};
-
-export const spaceIcon = (space: Space) => {
-  const Icon = spaceIcons[space.icon];
-  return <Icon />;
-};
 
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;

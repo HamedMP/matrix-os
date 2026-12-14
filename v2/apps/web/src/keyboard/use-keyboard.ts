@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { appById } from "../apps/registry";
 import { closeTopWindow, openApp } from "../desktop/windows";
 import { markKeyboardInput } from "../input-modality";
+import { setGoToOpen } from "../library/go-to";
 import { setMode, toggleMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
 import { setThemePreference } from "../theme";
@@ -85,6 +86,11 @@ export const useKeyboard = () => {
         return;
       }
       if (onDesktop) return;
+      if (modifier === "⌘" && event.code === "KeyK") {
+        event.preventDefault();
+        setGoToOpen(true);
+        return;
+      }
       if (modifier === "⌘" && (event.code === "BracketLeft" || event.code === "BracketRight")) {
         event.preventDefault();
         if (event.code === "BracketLeft") router.history.back();

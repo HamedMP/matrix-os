@@ -7,8 +7,15 @@ export const ClientProvider = ({ client, children }: { client: MatrixClient; chi
   <ClientContext value={client}>{children}</ClientContext>
 );
 
-export const useWorld = (): WorldSnapshot => {
+const useClient = () => {
   const client = use(ClientContext);
-  if (!client) throw new Error("useWorld needs a ClientProvider");
+  if (!client) throw new Error("Matrix screens need a ClientProvider");
+  return client;
+};
+
+export const useWorld = (): WorldSnapshot => {
+  const client = useClient();
   return useSyncExternalStore(client.subscribe, client.snapshot);
 };
+
+export const useDispatch = () => useClient().dispatch;

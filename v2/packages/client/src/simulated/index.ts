@@ -1,6 +1,10 @@
 import { ComputerId } from "@mos/contracts";
 
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
+import { applyCommand } from "./commands.ts";
+import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
+
+export type { WorldStorage } from "./storage.ts";
 
 const cmp = (slug: string) => ComputerId.parse(`cmp_${slug}`);
 
@@ -13,15 +17,32 @@ export const freshInstallWorld: WorldSnapshot = {
   spaces: [],
   accounts: [],
   openTabs: [],
+  lastDeleted: null,
 };
 
-export const createSimulatedClient = (world: WorldSnapshot = freshInstallWorld): MatrixClient => {
+type SimulatedOptions = {
+  readonly seed?: WorldSnapshot;
+  readonly storage?: WorldStorage | null;
+};
+
+export const createSimulatedClient = ({ seed = freshInstallWorld, storage }: SimulatedOptions = {}): MatrixClient => {
+  const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
+  let world = loadWorld(store, seed);
   return {
     snapshot: () => world,
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
+    },
+    dispatch: (command) => {
+      const outcome = applyCommand(world, command);
+      if (outcome.world !== world) {
+        world = outcome.world;
+        saveWorld(store, world);
+        for (const listener of listeners) listener();
+      }
+      return outcome.result;
     },
   };
 };

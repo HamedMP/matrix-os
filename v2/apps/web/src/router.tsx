@@ -1,8 +1,14 @@
-import { ComputerId } from "@mos/contracts";
+import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
 import { DesktopShell } from "./desktop/desktop-shell";
-import { currentPlaces, hasHistory } from "./keyboard/places";
+import { currentPlaces, hasHistory, type Place } from "./keyboard/places";
+import { NewProject } from "./library/new-project";
+import { NewSpace } from "./library/new-space";
+import { ProjectOverview } from "./library/project-overview";
+import { ProjectsDirectory } from "./library/projects-directory";
+import { SpaceOverview } from "./library/space-overview";
+import { SpacesDirectory } from "./library/spaces-directory";
 import { useMode } from "./mode";
 import { ComputerOverview } from "./screens/computer-overview";
 import { NothingOpen } from "./screens/nothing-open";
@@ -13,13 +19,33 @@ const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />
 
 const rootRoute = createRootRoute({ component: Root });
 
+const redirectTo = (place: Place) => {
+  switch (place.kind) {
+    case "settings":
+      return redirect({ to: "/settings" });
+    case "projects":
+      return redirect({ to: "/projects" });
+    case "spaces":
+      return redirect({ to: "/spaces" });
+    case "new-project":
+      return redirect({ to: "/projects/new" });
+    case "new-space":
+      return redirect({ to: "/spaces/new" });
+    case "computer":
+      return redirect({ to: "/computers/$computerId", params: { computerId: place.computerId } });
+    case "project":
+      return redirect({ to: "/projects/$projectId", params: { projectId: place.projectId } });
+    case "space":
+      return redirect({ to: "/spaces/$spaceId", params: { spaceId: place.spaceId } });
+  }
+};
+
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: () => {
     const first = currentPlaces()[0];
-    if (first?.kind === "settings") throw redirect({ to: "/settings" });
-    if (first) throw redirect({ to: "/computers/$computerId", params: { computerId: first.computerId } });
+    if (first) throw redirectTo(first);
     if (!hasHistory()) {
       throw redirect({ to: "/computers/$computerId", params: { computerId: ComputerId.parse("cmp_this") } });
     }
@@ -43,8 +69,46 @@ const settingsRoute = createRoute({
   component: SettingsScreen,
 });
 
+const projectsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/projects", component: ProjectsDirectory });
+
+const newProjectRoute = createRoute({ getParentRoute: () => rootRoute, path: "/projects/new", component: NewProject });
+
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects/$projectId",
+  params: {
+    parse: ({ projectId }) => ({ projectId: ProjectId.parse(projectId) }),
+    stringify: ({ projectId }) => ({ projectId }),
+  },
+  component: ProjectOverview,
+});
+
+const spacesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces", component: SpacesDirectory });
+
+const newSpaceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces/new", component: NewSpace });
+
+const spaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/spaces/$spaceId",
+  params: {
+    parse: ({ spaceId }) => ({ spaceId: SpaceId.parse(spaceId) }),
+    stringify: ({ spaceId }) => ({ spaceId }),
+  },
+  component: SpaceOverview,
+});
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([indexRoute, computerRoute, settingsRoute]),
+  routeTree: rootRoute.addChildren([
+    indexRoute,
+    computerRoute,
+    settingsRoute,
+    projectsRoute,
+    newProjectRoute,
+    projectRoute,
+    spacesRoute,
+    newSpaceRoute,
+    spaceRoute,
+  ]),
   history: createHashHistory(),
 });
 

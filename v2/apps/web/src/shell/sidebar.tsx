@@ -1,12 +1,14 @@
 import type { ComputerId } from "@mos/contracts";
 import { Kbd } from "@mos/ui/components/kbd";
+import { SearchField } from "@mos/ui/components/search-field";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
 import { StatusDot } from "@mos/ui/components/status";
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { Folder } from "lucide-react";
 import { useState } from "react";
 
-import { computerIcon, computerMeta, computerStatus, spaceIcon } from "../labels";
+import { computerIcon, computerMeta, computerStatus } from "../labels";
+import { GoTo, setGoToOpen } from "../library/go-to";
+import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
 import { setSettingsScope, useSettingsScope } from "../settings-scope";
@@ -25,6 +27,9 @@ export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
 
   return (
     <nav aria-label="Library" className="flex w-full flex-col gap-0.5 overflow-y-auto px-2 pt-0.5 pb-2">
+      <div className="pb-2">
+        <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => setGoToOpen(true)} />
+      </div>
       <SectionHeader
         label="Computers"
         count={world.computers.length}
@@ -63,33 +68,9 @@ export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
           ))
         : null}
 
-      {world.projects.length > 0 ? (
-        <>
-          <SectionHeader
-            label="Projects"
-            count={world.projects.length}
-            expanded={isOpen("projects")}
-            onToggle={() => toggle("projects")}
-          />
-          {isOpen("projects")
-            ? world.projects.map((project) => <SidebarRow key={project.id} icon={<Folder />} label={project.name} />)
-            : null}
-        </>
-      ) : null}
-
-      {world.spaces.length > 0 ? (
-        <>
-          <SectionHeader
-            label="Spaces"
-            count={world.spaces.length}
-            expanded={isOpen("spaces")}
-            onToggle={() => toggle("spaces")}
-          />
-          {isOpen("spaces")
-            ? world.spaces.map((space) => <SidebarRow key={space.id} icon={spaceIcon(space)} label={space.name} />)
-            : null}
-        </>
-      ) : null}
+      <ProjectsSection expanded={isOpen("projects")} onToggle={() => toggle("projects")} />
+      <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
+      <GoTo />
     </nav>
   );
 };

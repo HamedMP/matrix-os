@@ -1,0 +1,162 @@
+import { newProjectId, newSpaceId, type ComputerId } from "@mos/contracts";
+import { Button } from "@mos/ui/components/button";
+import { Checkbox } from "@mos/ui/components/checkbox";
+import { IconButton } from "@mos/ui/components/icon-button";
+import { SegmentedControl } from "@mos/ui/components/segmented-control";
+import { Select } from "@mos/ui/components/select";
+import { TextField } from "@mos/ui/components/text-field";
+import { useRouter } from "@tanstack/react-router";
+import { FolderOpen, Plus, X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+
+import { closePlace } from "../keyboard/places";
+import { leavePlace } from "../keyboard/navigation";
+import { computerIcon } from "../labels";
+import { useDispatch, useWorld } from "../world";
+import { FormPage } from "./form-page";
+
+type Mode = "new" | "existing";
+type Row = { readonly computerId: ComputerId; readonly location: string };
+
+const modes = [
+  { value: "new", label: "New folder" },
+  { value: "existing", label: "Existing folder" },
+] as const;
+
+const folderPath = (mode: Mode, location: string, name: string) => {
+  const base = location.trim().replace(/\/+$/, "") || "~";
+  return mode === "new" ? `${base}/${name.trim() || "project-name"}` : location.trim();
+};
+
+export const NewProject = () => {
+  const world = useWorld();
+  const dispatch = useDispatch();
+  const router = useRouter();
+  const home = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
+  const [mode, setMode] = useState<Mode>("new");
+  const [name, setName] = useState("");
+  const [rows, setRows] = useState<readonly Row[]>(home ? [{ computerId: home.id, location: "~" }] : []);
+  const [withSpace, setWithSpace] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const computerOptions = world.computers.map((computer) => ({
+    value: computer.id,
+    label: computer.name,
+    icon: computerIcon(computer),
+  }));
+  const unused = world.computers.filter((computer) => !rows.some((row) => row.computerId === computer.id));
+  const valid = name.trim().length > 0 && rows.length > 0 && rows.every((row) => row.location.trim().length > 0);
+  const update = (index: number, patch: Partial<Row>) =>
+    setRows((current) => current.map((row, position) => (position === index ? { ...row, ...patch } : row)));
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!valid) return;
+    const id = newProjectId();
+    const locations = rows.map((row) => ({ computerId: row.computerId, path: folderPath(mode, row.location, name) }));
+    const created = dispatch({ type: "createProject", id, name, locations });
+    const first = locations[0];
+    const space =
+      created.ok && withSpace && first
+        ? dispatch({ type: "createSpace", id: newSpaceId(), name, projectIds: [id], startIn: first })
+        : created;
+    setFailed(!created.ok || !space.ok);
+    if (!created.ok) return;
+    closePlace("new-project");
+    void router.navigate({ to: "/projects/$projectId", params: { projectId: id } });
+  };
+
+  return (
+    <FormPage title="New project" parent="projects" onSubmit={submit}>
+      <SegmentedControl label="Folder" segments={modes} value={mode} onValueChange={setMode} />
+      <TextField
+        label="Project name"
+        value={name}
+        onValueChange={setName}
+        placeholder="e.g. matrix-studio"
+        autoFocus
+        maxLength={80}
+      />
+      <div className="flex flex-col gap-3">
+        {rows.map((row, index) => (
+          <div key={row.computerId} className="flex flex-col gap-2">
+            <div className="grid grid-cols-5 items-end gap-2.5">
+              <div className="col-span-2">
+                <Select
+                  label="Computer"
+                  hideLabel={index > 0}
+                  options={computerOptions.filter(
+                    (option) =>
+                      option.value === row.computerId || unused.some((computer) => computer.id === option.value),
+                  )}
+                  value={row.computerId}
+                  onValueChange={(computerId) => update(index, { computerId })}
+                />
+              </div>
+              <div className="col-span-3 flex items-end gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <TextField
+                    label={mode === "new" ? "Location" : "Folder"}
+                    hideLabel={index > 0}
+                    value={row.location}
+                    onValueChange={(location) => update(index, { location })}
+                    placeholder={mode === "new" ? "~" : "~/code/site"}
+                    maxLength={4096}
+                  />
+                </div>
+                {index > 0 ? (
+                  <IconButton
+                    label="Remove computer"
+                    icon={<X />}
+                    onClick={() => setRows((current) => current.filter((_, position) => position !== index))}
+                  />
+                ) : null}
+              </div>
+            </div>
+            {mode === "new" ? (
+              <p className="flex items-center gap-1.5 text-small text-muted-foreground">
+                <FolderOpen className="size-4" aria-hidden="true" />
+                <span className="truncate">{folderPath(mode, row.location, name)}</span>
+              </p>
+            ) : null}
+          </div>
+        ))}
+        {unused[0] ? (
+          <span className="flex">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                const next = unused[0];
+                if (next) setRows((current) => [...current, { computerId: next.id, location: "~" }]);
+              }}
+            >
+              <Plus />
+              Add another computer
+            </Button>
+          </span>
+        ) : null}
+      </div>
+      <Checkbox label="Create a Space for this project" checked={withSpace} onCheckedChange={setWithSpace} />
+      <p className="text-small text-muted-foreground">
+        This preview saves the locations only; it does not create or change any files.
+      </p>
+      {failed ? (
+        <p role="alert" className="text-small text-destructive">
+          Matrix could not create this project. Check the name and folders, then try again.
+        </p>
+      ) : null}
+      <footer className="flex justify-end gap-2 border-t border-border pt-4">
+        <Button
+          variant="ghost"
+          size="md"
+          onClick={() => leavePlace(router, { kind: "new-project" }, { kind: "projects" })}
+        >
+          Cancel
+        </Button>
+        <Button variant="primary" size="md" type="submit" disabled={!valid}>
+          Create project
+        </Button>
+      </footer>
+    </FormPage>
+  );
+};
