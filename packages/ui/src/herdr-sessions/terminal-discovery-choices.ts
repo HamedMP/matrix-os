@@ -210,6 +210,13 @@ export function terminalDiscoveryChoices(
   const discoveryCalls = activities.filter((activity): activity is ToolProgress => activity.type === "tool.progress"
     && activity.status === "running" && activity.label === DISCOVERY_LABEL);
   const settledMachines = new Map<string, { sequence: number; rows: TerminalDiscoveryChoice[]; page?: InventoryPage }>();
+  // An ordinal shows an address, not a process revision. If this run saw two
+  // revisions there, only a fresh explicit address can select the current one.
+  const numberedRevisions = new Map<string, string | undefined | null>();
+  function observeRevision(address: string, revision: string | undefined) {
+    if (!numberedRevisions.has(address)) numberedRevisions.set(address, revision);
+    else if (numberedRevisions.get(address) !== revision) numberedRevisions.set(address, null);
+  }
   const inventoryIds: string[] = [];
   const choices: TerminalDiscoveryChoice[] = [];
   let unknownDiscoverySequence = discoveryCalls[MAX_DISCOVERY_CALLS]?.sequence ?? 0;
@@ -220,9 +227,14 @@ export function terminalDiscoveryChoices(
     // A failed or withheld call has no trustworthy request machine in the transcript.
     // Recover only the newer pages whose machine and result are known.
     if (!output || !result || !updates) {
-      unknownDiscoverySequence = started.sequence ?? 0;
-      break;
+      unknownDiscoverySequence = Math.max(unknownDiscoverySequence, started.sequence ?? 0);
+      continue;
     }
+    // A pre-gap observation can veto a number but cannot supply a target.
+    for (const rows of updates.values()) {
+      for (const row of rows) observeRevision(row.address, row.revision);
+    }
+    if ((started.sequence ?? 0) <= unknownDiscoverySequence) continue;
     inventoryIds.push(output.id);
     for (const [machine, rows] of updates) {
       const page = inventoryPage(result, rows.length);
@@ -243,14 +255,24 @@ export function terminalDiscoveryChoices(
     }
   }
   const assistantText = message.parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-  const numberedAddresses = visibleNumberedChoices(assistantText, choices, surface);
-  const recommendationCall = activities.find((activity): activity is ToolProgress => activity.type === "tool.progress"
+  const recommendationCalls = activities.filter((activity): activity is ToolProgress => activity.type === "tool.progress"
     && activity.status === "running" && activity.label === RECOMMENDATION_LABEL);
-  const recommendationOutput = recommendationCall && toolOutput(recommendationCall);
-  const row = recommendationOutput && readTerminalResult(recommendationOutput.text, recommendationResult)?.recommendation;
-  const address = row && normalizeAddress(row.address, surface);
+  // Older recommendations can disqualify an ordinal, but only the latest can be confirmed.
+  const recommendations = recommendationCalls.slice(0, MAX_DISCOVERY_CALLS).map(call => {
+    const output = toolOutput(call);
+    const row = output && readTerminalResult(output.text, recommendationResult)?.recommendation;
+    const address = row && normalizeAddress(row.address, surface);
+    return { output, row, address };
+  });
+  for (const { row, address } of recommendations) {
+    if (row && address) observeRevision(address, row.revision);
+  }
+  const { output: recommendationOutput, row, address } = recommendations[0] ?? {};
+  const numberedChoices = choices.filter(choice => numberedRevisions.get(choice.address) === choice.revision);
+  const numberedAddresses = recommendationCalls.length > MAX_DISCOVERY_CALLS || discoveryCalls.length > MAX_DISCOVERY_CALLS
+    ? undefined : visibleNumberedChoices(assistantText, numberedChoices, surface);
   const refreshed = address && settledMachines.get(machineOf(address));
-  const recommendationSequence = recommendationCall?.sequence ?? 0;
+  const recommendationSequence = recommendationCalls[0]?.sequence ?? 0;
   const recommendationCurrent = recommendationSequence > unknownDiscoverySequence &&
     (!refreshed || refreshed.sequence < recommendationSequence || refreshed.rows.some(choice =>
       choice.address === address && choice.title === row?.title && choice.revision === row?.revision));

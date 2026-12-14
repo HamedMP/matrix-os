@@ -50,16 +50,16 @@ const studio = {
 const other = { machine: "matrix:Other", name: "Other Preview", status: "online", nextOffset: null,
   terminals: [{ address: "matrix:Other/t1", title: "Other tests", status: "idle" }] };
 
-function appendInventory(detail: CanonicalChatDetailResponse, result: unknown) {
+function appendInventory(detail: CanonicalChatDetailResponse, result: unknown, label = LABEL) {
   const finished = detail.activities.pop()!;
   const key = "activity_page_" + detail.activities.length;
   const base = { chatId: finished.chatId, runId: finished.runId, occurredAt: finished.occurredAt, toolCallId: key };
   const seq = detail.activities.length;
   detail.activities.push(
-    { ...base, id: key + "_start", type: "tool.progress", label: LABEL, status: "running", sequence: seq + 1 },
+    { ...base, id: key + "_start", type: "tool.progress", label, status: "running", sequence: seq + 1 },
     { ...base, id: key + "_output", type: "tool.output", truncated: false, sequence: seq + 2,
       text: wrapExternalContent(JSON.stringify(result), { source: "terminal" }) },
-    { ...base, id: key + "_complete", type: "tool.progress", label: LABEL, status: "completed", sequence: seq + 3 },
+    { ...base, id: key + "_complete", type: "tool.progress", label, status: "completed", sequence: seq + 3 },
     { ...finished, sequence: seq + 4 },
   );
 }
@@ -147,24 +147,61 @@ describe("current owner-authorized terminal discovery", () => {
     expect(terminalSelectionReply("Use matrix:Build_DEV/t2 and run tests", page, "web")?.address).toBeUndefined();
   });
 
-  it("lets an explicit choice use a freshly discovered replacement without carrying over its recommendation", () => {
-    const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
-    const replacement = { ...recommendation, revision: "c".repeat(64) };
-    const detail = inventoryDetail({ recommendation }, RECOMMEND);
-    appendInventory(detail, { ...studio, terminals: [replacement] });
+  it.each([RECOMMEND, LABEL])("rejects a numbered reply if %s identified a previous process at the same address", label => {
+    const original = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const replacement = { ...original, revision: "c".repeat(64) };
+    const stable = { address: "matrix:Build_DEV/t1", title: "Tests", revision: "d".repeat(64) };
+    const first = label === RECOMMEND ? { recommendation: original } : { ...studio, terminals: [stable, original] };
+    const detail = inventoryDetail(first, label, "1. Review at `matrix:Build_DEV/t2`\n2. Tests at `matrix:Build_DEV/t1`");
+    appendInventory(detail, { ...studio, terminals: [stable, replacement] });
 
     const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use #1 and run its tests", page, "web")).toEqual({ selectionOnly: false });
+    expect(terminalSelectionReply("1", page, "web")).toEqual({ selectionOnly: true });
+    expect(terminalSelectionReply("Use #2 and run its tests", page, "web")?.choice?.revision).toBe(stable.revision);
     expect(terminalSelectionReply("Use matrix:Build_DEV/t2 and run tests", page, "web")?.choice?.revision).toBe(replacement.revision);
     expect(terminalSelectionReply("Use the recommended terminal", page, "web")).toEqual({ selectionOnly: true });
   });
 
+  it("does not revive a changed ordinal when another terminal is recommended later", () => {
+    const original = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const replacement = { ...original, revision: "c".repeat(64) };
+    const latest = { address: "matrix:Build_DEV/t1", title: "Tests", revision: "d".repeat(64) };
+    const detail = inventoryDetail({ recommendation: original }, RECOMMEND, "1. Review at `matrix:Build_DEV/t2`");
+    appendInventory(detail, { ...studio, terminals: [latest, replacement] });
+    appendInventory(detail, { recommendation: latest }, RECOMMEND);
+
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use #1 and run its tests", page, "web")).toEqual({ selectionOnly: false });
+    expect(terminalSelectionReply("Use the recommended terminal", page, "web")?.choice).toEqual(latest);
+  });
+
+  it("retains the process mismatch across a withheld desktop inventory without reviving old choices", () => {
+    const machine = `desktop:${DEVICE}`;
+    const original = { address: machine + "/t1", title: "Build", revision: "a".repeat(64) };
+    const replacement = { ...original, revision: "b".repeat(64) };
+    const detail = inventoryDetail({ machine, terminals: [original, { ...original, address: machine + "/t2" }] },
+      LABEL, "1. Build at `" + original.address + "`");
+    appendInventory(detail, {});
+    const withheld = detail.activities.at(-3);
+    if (withheld?.type !== "tool.output") throw new Error("Missing inventory");
+    withheld.truncated = true;
+    appendInventory(detail, { machine, terminals: [replacement] });
+
+    const page = terminalDiscoveryChoices(detail, "desktop");
+    expect(terminalSelectionReply("用第 1 个，跑测试", page, "desktop")).toEqual({ selectionOnly: false });
+    expect(page?.choices).toEqual([replacement]);
+    expect(terminalSelectionReply("Use " + replacement.address, page, "desktop")?.choice).toEqual(replacement);
+  });
+
   it("keeps the recommendation when discovery confirms the same revision", () => {
     const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
-    const detail = inventoryDetail({ recommendation }, RECOMMEND);
+    const detail = inventoryDetail({ recommendation }, RECOMMEND, "1. Review at `matrix:Build_DEV/t2`");
     appendInventory(detail, { ...studio, terminals: [recommendation] });
 
     const page = terminalDiscoveryChoices(detail, "web");
     expect(terminalSelectionReply("Use the recommended terminal", page, "web")?.choice).toEqual(recommendation);
+    expect(terminalSelectionReply("Use #1 and run its tests", page, "web")?.choice?.revision).toBe(recommendation.revision);
   });
 
   it("still checks withheld inventory between a full choice list and its recommendation", () => {

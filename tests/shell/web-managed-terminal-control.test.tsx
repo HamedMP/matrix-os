@@ -379,8 +379,7 @@ it.each([
 });
 
 
-it.each(["用第 2 个，跑测试", "Use matrix:dest/t2 and run tests"])(
-  "sends only the confirmed process from the completed Web Chat discovery (%s)", async text => {
+function completedDiscoveryDetail(): CanonicalChatDetailResponse {
   const { snapshot } = createCanonicalChatFixture("completed");
   const run = { ...snapshot.runs[0]!, executionRoot: { kind: "worktree" as const, projectId: source.projectId, worktreeId: source.worktreeId } };
   const envelope = { chatId: snapshot.chat.id, runId: run.id, occurredAt: run.updatedAt };
@@ -408,6 +407,49 @@ it.each(["用第 2 个，跑测试", "Use matrix:dest/t2 and run tests"])(
       { ...envelope, id: "activity_completed", sequence: 5, type: "run.status", status: "completed" },
     ],
   };
+  return detail;
+}
+
+it("blocks a stale number in Web Chat until the owner explicitly selects the replacement", async () => {
+  const detail = completedDiscoveryDetail();
+  const run = detail.runs[0]!;
+  const progress = {
+    chatId: run.chatId, runId: run.id, occurredAt: run.updatedAt, toolCallId: "tool_recommend",
+  };
+  const label = "Use matrix-terminal.terminal_recommend";
+  const recommendation = { address: "matrix:dest/t1", title: "Tests", revision: "e".repeat(64) };
+  detail.activities.splice(1, 0,
+    { ...progress, label, type: "tool.progress", id: "activity_rec_start", status: "running" },
+    { ...progress, type: "tool.output", id: "activity_rec_result", truncated: false,
+      text: wrapExternalContent(JSON.stringify({ recommendation }), { source: "terminal" }) },
+    { ...progress, label, type: "tool.progress", id: "activity_rec_end", status: "completed" },
+  );
+  detail.activities.forEach((activity, index) => { activity.sequence = index + 1; });
+  const page = projectCanonicalTranscript(detail).findLast(message => message.role === "assistant")?.terminalDiscovery;
+  const request = vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", request);
+  const submit = vi.fn(() => true);
+  render(<Harness submit={submit} terminalDiscovery={page} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "Use #1 and run its tests" } });
+  await screen.findByText(/Terminal selection could not be verified/);
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(request).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+
+  const text = "Use matrix:dest/t1 and run its tests";
+  fireEvent.change(editor, { target: { value: text } });
+  await screen.findByText(/Terminal control for this message/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
+    managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":" + tabId, revision, label: "Tests" } },
+  }));
+});
+
+it.each(["用第 2 个，跑测试", "Use matrix:dest/t2 and run tests"])(
+  "sends only the confirmed process from the completed Web Chat discovery (%s)", async text => {
+  const detail = completedDiscoveryDetail();
   const terminalDiscovery = projectCanonicalTranscript(detail).findLast(message => message.role === "assistant")?.terminalDiscovery;
   expect(terminalDiscovery?.choices).toEqual([
     expect.objectContaining({ address: "matrix:dest/t1", revision }),
