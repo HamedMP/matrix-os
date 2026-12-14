@@ -29,6 +29,10 @@ for (const directory of ["observability", "kernel"]) {
     cwd: resolve(root, "packages", directory), timeout: 120000, stdio: "inherit",
   });
 }
+// Folder metadata imports the emitted terminal runtime through its package export.
+execFileSync("pnpm", ["--filter", "@matrix-os/terminal-runtime", "build"], {
+  cwd: root, timeout: 120000, stdio: "inherit",
+});
 const artifacts = [];
 for (const [entry, name] of [["packages/bot-runtime/src/worker-entry.ts", "bot-worker.mjs"],
   ["tests/fixtures/routine-process.ts", "routine-process.mjs"]]) {

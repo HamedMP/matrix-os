@@ -12,7 +12,7 @@ export async function collectRoutineCompilerInputs(root) {
     if (files.size > 10000) throw new Error("Compiler input inventory exceeds bounds");
   };
   const readConfig = file => { add(file); return ts.sys.readFile(file); };
-  for (const name of ["observability", "kernel"]) {
+  for (const name of ["observability", "kernel", "terminal-runtime"]) {
     const configFile = resolve(root, "packages", name, "tsconfig.json");
     const config = ts.readConfigFile(configFile, readConfig);
     if (config.error) throw new Error("Compiler input configuration unavailable");
