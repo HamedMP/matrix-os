@@ -51,7 +51,7 @@ beforeAll(async () => {
 }, 30_000);
 
 function documentFor(surface: string) {
-  return `<!doctype html><html data-surface="${surface}"><head><style>${styles[surface === "electron" ? "electron" : "web"]}
+  return `<!doctype html><html data-surface="${surface}"><head><meta charset="utf-8"><style>${styles[surface === "electron" ? "electron" : "web"]}
     #root{height:100vh;max-width:100%}
     </style></head><body class="${surface === "electron" ? "" : "matrix-shell-fonts"}"><div id="root"></div></body></html>`;
 }
@@ -111,7 +111,9 @@ it.skipIf(process.env.MATRIX_NATIVE_CRON_UI_ELECTRON !== "1")("renders the actua
   const dir = await mkdtemp(join(tmpdir(), "native-cron-ui-"));
   let app: ElectronApplication | undefined;
   try {
-    await writeFile(join(dir, "index.html"), documentFor("electron").replace("</html>", '<script src="fixture.js"></script></html>'));
+    const reportErrors = '<script>window.addEventListener("error", event => { document.documentElement.dataset.fixtureError = event.message || "Fixture resource failed to load"; }, true);</script>';
+    const html = documentFor("electron").replace("</head>", reportErrors + "</head>");
+    await writeFile(join(dir, "index.html"), html.replace("</html>", '<script src="fixture.js"></script></html>'));
     await writeFile(join(dir, "fixture.js"), script);
     await writeFile(join(dir, "main.cjs"), `const {app,BrowserWindow,session}=require('electron');
       app.setPath('userData',${JSON.stringify(join(dir, "profile"))});
@@ -120,7 +122,13 @@ it.skipIf(process.env.MATRIX_NATIVE_CRON_UI_ELECTRON !== "1")("renders the actua
     app = await _electron.launch({ executablePath: requireDesktop("electron") as string, args: [join(dir, "main.cjs")] });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await verify(page, "electron");
+    try {
+      await verify(page, "electron");
+    } catch (error: unknown) {
+      const fixtureError = await page.locator("html").getAttribute("data-fixture-error");
+      if (fixtureError) throw new Error(`Offline Electron fixture: ${fixtureError}`, { cause: error });
+      throw error;
+    }
   } finally { await app?.close(); await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
 
