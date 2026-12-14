@@ -66,14 +66,15 @@ const listAcrossComputers = async (computerId: ComputerId) => {
   const sessions = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
   // A partial refresh must not prune archived tabs belonging to an offline computer.
   for (const tab of chatTabs()) {
-    if (!tab.sessionId || !tab.harness || tab.open || available.has(tab.computerId)) continue;
+    const harness = tab.driver ?? tab.harness;
+    if (!tab.sessionId || !harness || tab.open || available.has(tab.computerId)) continue;
     sessions.push({
       id: tab.sessionId,
       kind: "chat",
       computerId: tab.computerId,
       projectId: tab.projectId,
       title: tab.title,
-      harness: tab.harness,
+      harness,
       accountId: AccountId.parse("acc_local"),
       branch: null,
       status: tab.status,

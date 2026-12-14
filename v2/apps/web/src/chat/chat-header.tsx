@@ -1,11 +1,11 @@
 import { hostComputers, findLiveSpace, type WorldSnapshot } from "@mos/client";
 import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
-import { HarnessIcon, harnessNames } from "@mos/ui/components/harness-icon";
+import { HarnessIcon, harnessNames } from "./driver";
 import { ChipSelect, ContextChip } from "@mos/ui/components/chip-select";
 import { useRouter } from "@tanstack/react-router";
 import { Folder, FolderX, Layers } from "lucide-react";
-import { useLayoutEffect, type ReactNode } from "react";
+import { useState, useLayoutEffect, type ReactNode } from "react";
 
 import { computerIcon } from "../labels";
 import { libraryIcon } from "../library/icons";
@@ -137,6 +137,7 @@ export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }
   const computer = world.computers.find((c) => c.id === tab.computerId);
   const list = useHarnesses();
   const router = useRouter();
+  const [expanded, setExpanded] = useState(false);
   const online = computer?.reachability === "online";
   if (!computer) return <span role="alert">This computer is unavailable.</span>;
   const name = computer.name;
@@ -158,9 +159,9 @@ export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }
       : list.harnesses.filter(
           (h) =>
             h.computerId === computer.id &&
-            (h.harness === "codex" || h.harness === "claude-code") &&
+            h.harness !== "hermes" &&
             h.state !== "ready" &&
-            (!tab.harness || tab.harness === h.harness),
+            (!tab.sessionId || tab.driver === h.harness || tab.harness === h.harness),
         );
   if (!issues.length && list.kind !== "failed") return null;
   const terminal = () => {
@@ -174,7 +175,15 @@ export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }
           {name} · {list.message}
         </span>
       ) : null}
-      {issues.map(({ harness, state }) => {
+      {issues.length > 2 ? (
+        <Button size="sm" variant="ghost" title="Agent setup · ↵" onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Hide setup" : `Set up agents (${issues.length})`} ↵
+        </Button>
+      ) : null}
+      {(expanded || issues.length <= 2
+        ? issues
+        : issues.filter((h) => h.harness === "codex" || h.harness === "claude-code")
+      ).map(({ harness, state, remedy }) => {
         const label = harnessNames[harness];
         const message =
           state === "signed-out"
@@ -186,6 +195,7 @@ export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }
           <span key={harness} className="inline-flex items-center gap-1">
             <HarnessIcon harness={harness} />
             {message}
+            {remedy ? " · " + remedy : ""}
           </span>
         );
       })}
@@ -210,6 +220,7 @@ export const ChatHeader = ({ tab, trailing, starting }: { tab: ChatTab; trailing
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5">
+      {tab.driver || tab.harness ? <HarnessIcon harness={tab.driver ?? tab.harness} /> : null}
       <h1 className="max-w-80 truncate text-body font-semibold">{tab.title}</h1>
       {!window.matrixDesktop ? <span className="text-caption text-muted-foreground">Simulation</span> : null}
       {tab.sessionId || starting ? <ChatLinks tab={tab} world={world} /> : <DraftContext tab={tab} world={world} />}

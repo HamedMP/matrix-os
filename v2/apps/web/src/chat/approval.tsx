@@ -1,7 +1,7 @@
 import { ChatError } from "@mos/client/chat";
 import type { Approval, HarnessKind } from "@mos/contracts";
 import { ApprovalCard } from "@mos/ui/components/approval-card";
-import { harnessNames } from "@mos/ui/components/harness-icon";
+import { harnessNames } from "./driver";
 import { toast } from "@mos/ui/lib/toast";
 import { useState } from "react";
 

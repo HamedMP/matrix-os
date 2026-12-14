@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { claude } from "./adapters/ClaudeAdapterV2.ts";
-import { codex } from "./adapters/CodexAdapterV2.ts";
+import { drivers } from "./drivers/index.ts";
 import { ComputerId } from "./chat.ts";
 import { Orchestrator } from "./orchestration/Orchestrator.ts";
 import { serve } from "./serve.ts";
@@ -10,7 +9,7 @@ import { connectHost, runHost } from "./daemon.ts";
 
 process.umask(0o077);
 const home = process.env.MATRIX_CORE_HOME ?? join(homedir(), ".matrix");
-const create = () => new Orchestrator(home, { "claude-code": claude, codex });
+const create = () => new Orchestrator(home, drivers);
 
 if (process.argv[2] === "connect") {
   await connectHost(home, ComputerId.parse(process.argv[3]));

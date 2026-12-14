@@ -16,7 +16,19 @@ export type TurnId = z.infer<typeof TurnId>;
 export type ItemId = z.infer<typeof ItemId>;
 export type RequestId = z.infer<typeof RequestId>;
 
-export const HarnessKind = z.enum(["claude-code", "codex", "opencode", "pi", "antigravity", "hermes"]);
+export const HarnessKind = z.enum([
+  "claude-code",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+  "hermes",
+  "cursor",
+  "kiro",
+  "muse",
+  "acp",
+  "fx",
+]);
 export type HarnessKind = z.infer<typeof HarnessKind>;
 export const Effort = z.enum(["low", "medium", "high", "max"]);
 export type Effort = z.infer<typeof Effort>;
@@ -52,6 +64,7 @@ export const HarnessStatus = z.object({
   harness: HarnessKind,
   computerId: ComputerId,
   state: z.enum(["missing", "signed-out", "ready", "broken"]),
+  remedy: z.string().max(200).optional(),
   binary: z.string().nullable(),
   version: z.string().max(120).nullable(),
   capabilities: HarnessCapabilities,

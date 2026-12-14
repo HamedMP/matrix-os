@@ -1,8 +1,10 @@
+import { isHarness } from "@mos/ui/components/harness-icon";
+import { DriverPicker } from "./driver";
 import type { HarnessStatus, ImageAttachment, Selection } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { ChatComposer } from "@mos/ui/components/chat-composer";
 import { ContextChip } from "@mos/ui/components/chip-select";
-import { harnessNames } from "@mos/ui/components/harness-icon";
+import { harnessNames } from "./driver";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ImageThumb } from "@mos/ui/components/image-thumb";
 import { ModelPicker, type PickerGroup } from "@mos/ui/components/model-picker";
@@ -21,6 +23,7 @@ const effortLabels = { low: "Low", medium: "Medium", high: "High", max: "Max" } 
 
 const groupsOf = (harnesses: readonly HarnessStatus[]): PickerGroup[] =>
   harnesses.flatMap((status): PickerGroup[] => {
+    if (!isHarness(status.harness)) return [];
     const label = harnessNames[status.harness];
     if (status.state === "ready" && status.models.length > 0)
       return [{ harness: status.harness, label: `${label} · This computer`, models: status.models }];
@@ -62,6 +65,7 @@ export const ChatInput = (props: ChatInputProps) => {
   const images = useAttachments();
   const harnesses = list.kind === "ready" ? list.harnesses : [];
   const selection = picked ?? locked ?? defaultSelection(harnesses);
+  const full = selection?.harness === "claude-code" || selection?.harness === "codex";
   const status = harnesses.find((candidate) => candidate.harness === selection?.harness);
   const model = status?.models.find((candidate) => candidate.id === selection?.model);
 
@@ -77,7 +81,7 @@ export const ChatInput = (props: ChatInputProps) => {
     cursor,
     harness: selection?.harness ?? null,
     cwd: folder.path,
-    sideChat: !!onSideChat,
+    sideChat: full && !!onSideChat,
     onReplace: (value, at) => {
       update(value);
       focusAt(at);
@@ -96,7 +100,12 @@ export const ChatInput = (props: ChatInputProps) => {
     rememberSelection(next);
   };
   const canSubmit =
-    (!!text.trim() || images.ready.length > 0) && !images.uploading && !images.failed && !!selection && !!model;
+    (!!text.trim() || images.ready.length > 0) &&
+    !images.uploading &&
+    !images.failed &&
+    !!selection &&
+    !!model &&
+    (full || !images.images.length);
   const submit = async () => {
     if (!canSubmit || !selection || sending) return;
     setSending(true);
@@ -124,7 +133,7 @@ export const ChatInput = (props: ChatInputProps) => {
     list.kind === "failed"
       ? "The chat engine did not start. Reopen Matrix to try again."
       : list.kind === "ready" && ready(harnesses).length === 0
-        ? "Install and sign in to Claude Code or Codex on this computer to start a chat."
+        ? "Install and sign in to an agent to start a chat."
         : null;
 
   return (
@@ -149,7 +158,7 @@ export const ChatInput = (props: ChatInputProps) => {
           return true;
         }}
         onCursor={setCursor}
-        onFiles={images.add}
+        {...(full ? { onFiles: images.add } : {})}
         notice={notice}
         attachments={
           images.images.length > 0 ? (
@@ -174,22 +183,31 @@ export const ChatInput = (props: ChatInputProps) => {
                 Queue ↵
               </Button>
             ) : null}
-            <IconButton label="Attach images" icon={<Paperclip />} onClick={() => void attach()} tooltipSide="top" />
+            {full ? (
+              <IconButton label="Attach images" icon={<Paperclip />} onClick={() => void attach()} tooltipSide="top" />
+            ) : null}
             <IconButton label="Mention a file" icon={<AtSign />} onClick={mention} tooltipSide="top" />
           </>
         }
         controls={
           selection && model ? (
-            <ModelPicker
-              groups={groupsOf(harnesses)}
-              harness={selection.harness}
-              model={{ id: model.id, name: modelName(harnesses, selection) }}
-              effort={selection.effort}
-              efforts={model.efforts.map((value) => ({ value, label: effortLabels[value] }))}
-              onSelect={(harness, modelId) => pick(choose(harnesses, selection, harness, modelId))}
-              onEffort={(effort) => pick({ ...selection, effort })}
-              {...(locked ? { locked: `This chat runs on ${harnessNames[locked.harness]}` } : {})}
-            />
+            <>
+              {!isHarness(selection.harness) || (!locked && ready(harnesses).some((h) => !isHarness(h.harness))) ? (
+                <DriverPicker list={harnesses} selection={selection} pick={pick} locked={!!locked} />
+              ) : null}
+              {isHarness(selection.harness) ? (
+                <ModelPicker
+                  groups={groupsOf(harnesses)}
+                  harness={selection.harness}
+                  model={{ id: model.id, name: modelName(harnesses, selection) }}
+                  effort={selection.effort}
+                  efforts={model.efforts.map((value) => ({ value, label: effortLabels[value] }))}
+                  onSelect={(harness, modelId) => pick(choose(harnesses, selection, harness, modelId))}
+                  onEffort={(effort) => pick({ ...selection, effort })}
+                  {...(locked ? { locked: `This chat runs on ${harnessNames[locked.harness]}` } : {})}
+                />
+              ) : null}
+            </>
           ) : (
             <span className="px-2 text-small text-muted-foreground">
               {list.kind === "loading" ? "Finding harnesses…" : "No model"}
@@ -203,8 +221,18 @@ export const ChatInput = (props: ChatInputProps) => {
           <span className="flex-1" />
           <ContextChip
             icon={<ShieldCheck />}
-            label="Ask before commands"
-            title="The agent asks before it runs a command or changes a file"
+            label={
+              status && !status.capabilities.approvals.commands
+                ? "Text only"
+                : full
+                  ? "Ask before commands"
+                  : "Agent permissions"
+            }
+            title={
+              full
+                ? "The agent asks before it runs a command or changes a file"
+                : "This agent uses its own tool policy."
+            }
           />
         </div>
       )}

@@ -15,7 +15,7 @@ const asSession = (tab: ChatTab & { readonly sessionId: NonNullable<ChatTab["ses
   projectId: tab.projectId,
   kind: "chat",
   title: tab.title,
-  harness: tab.harness,
+  harness: tab.driver ?? tab.harness,
   accountId: localAccount,
   branch: null,
   status: tab.status,

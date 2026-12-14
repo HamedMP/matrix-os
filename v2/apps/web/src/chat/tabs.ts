@@ -1,3 +1,4 @@
+import { isHarness } from "@mos/ui/components/harness-icon";
 import { ChatSession, FolderPath, ComputerId, ProjectId, SessionId, SpaceId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
@@ -6,7 +7,8 @@ const ChatTab = z.object({
   id: z.string().regex(/^[a-z0-9-]{8,64}$/),
   sessionId: SessionId.nullable(),
   title: z.string().min(1).max(120),
-  harness: ChatSession.shape.harness.nullable(),
+  harness: ChatSession.shape.harness.transform((h) => (isHarness(h) ? h : null)).nullable(),
+  driver: ChatSession.shape.harness.optional(),
   computerId: ComputerId,
   projectId: ProjectId.nullable(),
   spaceId: SpaceId.nullable(),
@@ -152,8 +154,15 @@ export const setDraftPlace = (id: string, place: Partial<Pick<ChatTab, "computer
 export const setCheckout = (id: string, checkout: ChatTab["checkout"]) =>
   patch(id, (tab) => (tab.sessionId ? tab : { ...tab, checkout }));
 
-export const startedChat = (id: string, sessionId: SessionId, title: string, harness: ChatTab["harness"]) =>
-  patch(id, (tab) => ({ ...tab, sessionId, title: tab.renamed ? tab.title : title, harness, status: "working" }));
+export const startedChat = (id: string, sessionId: SessionId, title: string, harness: ChatSession["harness"]) =>
+  patch(id, (tab) => ({
+    ...tab,
+    sessionId,
+    title: tab.renamed ? tab.title : title,
+    driver: harness,
+    harness: isHarness(harness) ? harness : null,
+    status: "working",
+  }));
 
 export const renameChat = (id: string, value: string) => {
   const title = value.trim().slice(0, 120);
@@ -176,11 +185,16 @@ export const markRead = (id: string) => {
 const fromSession = (tab: ChatTab, session: ChatSession): ChatTab => {
   const title = tab.renamed ? tab.title : session.title;
   const { status, updatedAt, harness } = session;
-  if (tab.title === title && tab.status === status && tab.updatedAt === updatedAt && tab.harness === harness)
+  if (
+    tab.title === title &&
+    tab.status === status &&
+    tab.updatedAt === updatedAt &&
+    (tab.driver ?? tab.harness) === harness
+  )
     return tab;
   const unread =
     tab.unread || (status !== "working" && status !== "idle" && (updatedAt !== tab.updatedAt || status !== tab.status));
-  return { ...tab, title, status, updatedAt, harness, unread };
+  return { ...tab, title, status, updatedAt, driver: harness, harness: isHarness(harness) ? harness : null, unread };
 };
 
 export const syncSession = (session: ChatSession) => {
@@ -204,7 +218,8 @@ export const adoptSessions = (sessions: readonly ChatSession[]) => {
       id: crypto.randomUUID(),
       sessionId: session.id,
       title: session.title,
-      harness: session.harness,
+      driver: session.harness,
+      harness: isHarness(session.harness) ? session.harness : null,
       computerId: session.computerId,
       projectId: session.projectId,
       spaceId: null,
