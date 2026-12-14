@@ -1,5 +1,5 @@
 import type { WorldSnapshot } from "@mos/client";
-import { FolderPlus, Folders, LayoutGrid, Settings, SquarePlus } from "lucide-react";
+import { FolderOpen, FolderPlus, Folders, LayoutGrid, Settings, SquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Place } from "../keyboard/places";
@@ -20,6 +20,8 @@ export const placeView = (place: Place, world: WorldSnapshot): PlaceView | undef
       return { icon: <FolderPlus />, label: "New project" };
     case "new-space":
       return { icon: <SquarePlus />, label: "New Space" };
+    case "files":
+      return { icon: <FolderOpen />, label: "Files" };
     case "computer": {
       const computer = world.computers.find((candidate) => candidate.id === place.computerId);
       return computer ? { icon: computerIcon(computer), label: computer.name } : undefined;

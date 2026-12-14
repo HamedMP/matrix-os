@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mos/client": "workspace:*",
+    "@mos/contracts": "workspace:*",
     "@mos/ui": "workspace:*"
   },
   "devDependencies": {

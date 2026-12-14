@@ -11,6 +11,11 @@ import type {
   SpaceId,
 } from "@mos/contracts";
 
+import type { FilesPort } from "./files/port.ts";
+
+export type { FilesAvailability, FilesPort } from "./files/port.ts";
+export { filesChannels, hostFiles, unavailableFiles } from "./files/index.ts";
+
 export type DeletedItem =
   | {
       readonly kind: "project";
@@ -34,6 +39,7 @@ export type MatrixClient = {
   readonly snapshot: () => WorldSnapshot;
   readonly subscribe: (onChange: () => void) => () => void;
   readonly dispatch: (command: LibraryCommandInput) => CommandResult;
+  readonly files: FilesPort;
 };
 
 export const sessionsOn = (world: WorldSnapshot, computerId: ComputerId) =>

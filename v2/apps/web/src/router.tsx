@@ -2,6 +2,8 @@ import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
 import { DesktopShell } from "./desktop/desktop-shell";
+import { FilesPlace } from "./files/files-place";
+import { lastFilesPath, parsePath } from "./files/paths";
 import { currentPlaces, hasHistory, type Place } from "./keyboard/places";
 import { NewProject } from "./library/new-project";
 import { NewSpace } from "./library/new-space";
@@ -31,6 +33,8 @@ const redirectTo = (place: Place) => {
       return redirect({ to: "/projects/new" });
     case "new-space":
       return redirect({ to: "/spaces/new" });
+    case "files":
+      return redirect({ to: "/files", search: { path: lastFilesPath() } });
     case "computer":
       return redirect({ to: "/computers/$computerId", params: { computerId: place.computerId } });
     case "project":
@@ -83,6 +87,15 @@ const projectRoute = createRoute({
   component: ProjectOverview,
 });
 
+const filesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/files",
+  validateSearch: (search: Record<string, unknown>): { path?: string | undefined } => ({
+    path: parsePath(search["path"]),
+  }),
+  component: FilesPlace,
+});
+
 const spacesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces", component: SpacesDirectory });
 
 const newSpaceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/spaces/new", component: NewSpace });
@@ -108,6 +121,7 @@ export const router = createRouter({
     spacesRoute,
     newSpaceRoute,
     spaceRoute,
+    filesRoute,
   ]),
   history: createHashHistory(),
 });

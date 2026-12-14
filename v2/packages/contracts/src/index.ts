@@ -49,3 +49,4 @@ export const AiAccount = z.object({
 export type AiAccount = z.infer<typeof AiAccount>;
 
 export * from "./theme.ts";
+export * from "./files.ts";

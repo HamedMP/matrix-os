@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopCommand, DesktopPlatform, ThemePreference } from "@mos/client/host";
+import type {
+  DesktopBridge,
+  DesktopCommand,
+  DesktopFilesBridge,
+  DesktopPlatform,
+  filesChannels,
+  ThemePreference,
+} from "@mos/client/host";
 
 const platforms: readonly DesktopPlatform[] = ["darwin", "win32", "linux"];
 
@@ -7,6 +14,24 @@ const toPlatform = (value: string): DesktopPlatform => platforms.find((platform)
 
 const versionPrefix = "--mos-app-version=";
 const appVersion = process.argv.find((arg) => arg.startsWith(versionPrefix))?.slice(versionPrefix.length) ?? "";
+
+const channels: typeof filesChannels = {
+  list: "files:list",
+  stat: "files:stat",
+  readText: "files:read-text",
+  writeText: "files:write-text",
+  mediaUrl: "files:media-url",
+  openWithSystem: "files:open-with-system",
+};
+
+const files: DesktopFilesBridge = Object.freeze({
+  list: (request: unknown) => ipcRenderer.invoke(channels.list, request),
+  stat: (request: unknown) => ipcRenderer.invoke(channels.stat, request),
+  readText: (request: unknown) => ipcRenderer.invoke(channels.readText, request),
+  writeText: (request: unknown) => ipcRenderer.invoke(channels.writeText, request),
+  mediaUrl: (request: unknown) => ipcRenderer.invoke(channels.mediaUrl, request),
+  openWithSystem: (request: unknown) => ipcRenderer.invoke(channels.openWithSystem, request),
+});
 
 const bridge: DesktopBridge = Object.freeze({
   platform: toPlatform(process.platform),
@@ -19,6 +44,7 @@ const bridge: DesktopBridge = Object.freeze({
     ipcRenderer.on("command", forward);
     return () => ipcRenderer.removeListener("command", forward);
   },
+  files,
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

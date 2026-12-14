@@ -1,0 +1,61 @@
+import {
+  FileEntry,
+  FileErrorCode,
+  FileRequest,
+  ListFilesRequest,
+  ListFilesResult,
+  MediaUrlResult,
+  OpenedResult,
+  ReadTextResult,
+  WriteTextRequest,
+  WriteTextResult,
+  type FileResult,
+} from "@mos/contracts";
+
+import type { DesktopFilesBridge, FilesMethod, FilesPort } from "./port.ts";
+
+type Schema<T> = {
+  readonly safeParse: (input: unknown) => { success: true; data: T } | { success: false };
+};
+
+const field = (raw: unknown, key: string): unknown =>
+  typeof raw === "object" && raw !== null && key in raw ? Reflect.get(raw, key) : undefined;
+
+export const parseFileResult = <T>(raw: unknown, value: Schema<T>): FileResult<T> => {
+  const ok = field(raw, "ok");
+  if (ok === true) {
+    const parsed = value.safeParse(field(raw, "value"));
+    return parsed.success ? { ok: true, value: parsed.data } : { ok: false, error: "failed" };
+  }
+  const error = FileErrorCode.safeParse(field(raw, "error"));
+  return { ok: false, error: ok === false && error.success ? error.data : "failed" };
+};
+
+const call =
+  <Input, Request, Value>(
+    bridge: DesktopFilesBridge,
+    method: FilesMethod,
+    request: Schema<Request>,
+    value: Schema<Value>,
+  ) =>
+  async (input: Input): Promise<FileResult<Value>> => {
+    const parsed = request.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "invalid" };
+    try {
+      return parseFileResult(await bridge[method](parsed.data), value);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      console.error(`files: ${method} failed`, error.message);
+      return { ok: false, error: "failed" };
+    }
+  };
+
+export const createDesktopFiles = (bridge: DesktopFilesBridge): FilesPort => ({
+  availability: "available",
+  list: call(bridge, "list", ListFilesRequest, ListFilesResult),
+  stat: call(bridge, "stat", FileRequest, FileEntry),
+  readText: call(bridge, "readText", FileRequest, ReadTextResult),
+  writeText: call(bridge, "writeText", WriteTextRequest, WriteTextResult),
+  mediaUrl: call(bridge, "mediaUrl", FileRequest, MediaUrlResult),
+  openWithSystem: call(bridge, "openWithSystem", FileRequest, OpenedResult),
+});

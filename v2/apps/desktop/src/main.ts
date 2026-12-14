@@ -7,6 +7,11 @@ import { colors } from "@mos/ui/tokens";
 
 import { developmentCsp, productionCsp } from "./csp.ts";
 import { guardQuitShortcut } from "./quit-guard.ts";
+import { registerFileHandlers } from "./files/handlers.ts";
+import { createHome } from "./files/paths.ts";
+import { mediaScheme, serveMedia } from "./files/protocol.ts";
+import { isTrustedSender, type SenderEvent } from "./files/sender.ts";
+import { createMediaTokens } from "./files/tokens.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -43,6 +48,7 @@ protocol.registerSchemesAsPrivileged([
     scheme: APP_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },
   },
+  { scheme: mediaScheme, privileges: { standard: true, secure: true, stream: true } },
 ]);
 
 const isInside = (root: string, target: string): boolean => target === root || target.startsWith(root + path.sep);
@@ -125,9 +131,29 @@ const devIcon = app.isPackaged
       process.platform === "darwin" ? "../resources/icon-dev-mac.png" : "../resources/icon-dev.png",
     );
 
-const trustedSender = (event: Electron.IpcMainEvent) => {
-  const url = event.senderFrame?.url;
-  return Boolean(url && isAppUrl(url) && event.senderFrame === event.sender.mainFrame);
+const trustedSender = (event: SenderEvent) => isTrustedSender(event, isAppUrl);
+
+const mediaTokens = createMediaTokens();
+
+const registerFiles = async (): Promise<void> => {
+  const home = await createHome(app.getPath("home"));
+  protocol.handle(mediaScheme, async (request) => {
+    try {
+      return await serveMedia(request, mediaTokens, home);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      console.error("media protocol: failed", error.message);
+      return new Response(null, { status: 500 });
+    }
+  });
+  registerFileHandlers({
+    ipc: ipcMain,
+    home,
+    tokens: mediaTokens,
+    isTrusted: trustedSender,
+    openPath: (real) => shell.openPath(real),
+    platform: process.platform,
+  });
 };
 
 ipcMain.on("window:sidebar-collapsed", (event, collapsed: unknown) => {
@@ -291,6 +317,7 @@ if (!app.requestSingleInstanceLock()) {
       installMenu();
       installCsp();
       if (!devUrl) await registerAppProtocol();
+      await registerFiles();
       createWindow();
     })
     .catch((error: unknown) => {

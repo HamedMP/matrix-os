@@ -2,6 +2,7 @@ import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
 
+import { lastFilesPath } from "../files/paths";
 import { closePlace, currentPlaces, placeKey, type Place } from "./places";
 
 type Router = ReturnType<typeof useRouter>;
@@ -22,6 +23,8 @@ export const placeOfMatch = (match: Match | undefined): Place | undefined => {
       return { kind: "new-project" };
     case "/spaces/new":
       return { kind: "new-space" };
+    case "/files":
+      return { kind: "files" };
     case "/computers/$computerId": {
       const computerId = ComputerId.safeParse(param(match.params, "computerId"));
       return computerId.success ? { kind: "computer", computerId: computerId.data } : undefined;
@@ -62,6 +65,8 @@ export const goToPlace = (router: Router, place: Place) => {
       return router.navigate({ to: "/projects/new" });
     case "new-space":
       return router.navigate({ to: "/spaces/new" });
+    case "files":
+      return router.navigate({ to: "/files", search: { path: lastFilesPath() } });
     case "computer":
       return router.navigate({ to: "/computers/$computerId", params: { computerId: place.computerId } });
     case "project":

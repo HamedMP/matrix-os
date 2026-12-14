@@ -1,6 +1,7 @@
 import { AppIcon } from "@mos/ui/components/app-icon";
 import { useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 
+import { FilesApp } from "../files/files-app";
 import { ComputersApp } from "./computers";
 import { NotesApp } from "./notes";
 import { claimShelvedNote, shelveNote } from "./notes-store";
@@ -27,6 +28,14 @@ const builtIn: readonly MatrixApp[] = [
     component: ComputersApp,
     size: { width: 400, height: 440 },
     instances: "single",
+  },
+  {
+    id: "files",
+    name: "Files",
+    icon: <AppIcon name="files" />,
+    component: FilesApp,
+    size: { width: 1040, height: 640 },
+    instances: "many",
   },
   {
     id: "notes",

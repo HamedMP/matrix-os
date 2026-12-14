@@ -11,6 +11,7 @@ const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("spaces") }),
   z.object({ kind: z.literal("new-project") }),
   z.object({ kind: z.literal("new-space") }),
+  z.object({ kind: z.literal("files") }),
 ]);
 export type Place = z.infer<typeof Place>;
 

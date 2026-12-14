@@ -1,3 +1,7 @@
+import type { DesktopFilesBridge } from "./files/port.ts";
+
+export { filesChannels, type DesktopFilesBridge, type FilesMethod } from "./files/port.ts";
+
 export type DesktopPlatform = "darwin" | "win32" | "linux";
 
 export type ThemePreference = "system" | "light" | "dark";
@@ -25,6 +29,7 @@ export type DesktopBridge = {
   readonly setSidebarCollapsed: (collapsed: boolean) => void;
   readonly closeWindow: () => void;
   readonly onCommand: (listener: (command: DesktopCommand) => void) => () => void;
+  readonly files: DesktopFilesBridge;
 };
 
 export type Host = { readonly kind: "web" } | ({ readonly kind: "desktop" } & DesktopBridge);
