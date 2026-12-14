@@ -1203,7 +1203,8 @@ describe('CI workflows', () => {
     expect(workflow).toContain('DEPLOY_RESPONSE="$(curl --fail --silent --show-error --max-time 60 \\');
     expect(workflow).toContain('failed="$(printf \'%s\' "$DEPLOY_RESPONSE" | jq -r \'.failed // 0\')"');
     expect(workflow).toContain('triggered="$(printf \'%s\' "$DEPLOY_RESPONSE" | jq -r \'.triggered // 0\')"');
-    expect(workflow).toContain('if [ "$failed" -gt 0 ] || [ "$triggered" -eq 0 ]; then');
+    expect(workflow).toContain(".queued // 0");
+    expect(workflow).toContain('if [ "$failed" -gt 0 ] || [ "$((triggered + queued))" -eq 0 ]; then');
     expect(workflow).toContain('-d "{\\"version\\":\\"$VERSION\\"}"');
     expect(workflow).not.toContain('Auto-deploy on security severity');
     expect(releaseDocs).toContain('`deploy_after_publish=true`');
