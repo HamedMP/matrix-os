@@ -120,3 +120,4 @@
 .st-lib-place-group + .st-lib-place-group { border-top: 1px solid var(--studio-border-default); margin-top: 7px; padding-top: 5px; }
 .st-lib-place-group .st-lib-group-title > .st-lib-icon { width: 23px; height: 23px; }
 .st-lib-group-title .st-lib-icon svg { width: 13px; height: 13px; }
+.st-lib-shell .st-lib-row.st-btn { text-align: left; }
