@@ -1,3 +1,5 @@
+import { createDesktopMatrixNode } from "./matrix-node/runtime";
+import { MATRIX_NODE_SETUP_CHANNEL, MATRIX_NODE_SETUP_REQUEST } from "../shared/matrix-node";
 import "./install-stdio-guard";
 import { claimPreviewProfile } from "./preview-pair-profile-lease";
 import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack";
@@ -172,6 +174,9 @@ let navigationCache: ReturnType<typeof createNavigationCache> | null = null;
 let chatgptPlan: ReturnType<typeof createNativeChatgptPlanService> | null = null;
 let navigationCacheDrained = false;
 let drainingNavigationCache = false;
+let desktopMatrixNode: ReturnType<typeof createDesktopMatrixNode> | undefined;
+let matrixNodeDraining: Promise<void> | undefined;
+let matrixNodeDrained = false;
 let cancelDesktopPairing: (() => void) | undefined;
 let disposeDesktopPairing: (() => void) | undefined;
 let macActivityQuit: ReturnType<typeof createMacActivityQuit> | undefined;
@@ -338,7 +343,6 @@ const gotLock = app.requestSingleInstanceLock(previewContext ? {
 const previewLease = previewContext && gotLock ? await claimPreviewProfile(dirname(app.getPath("userData"))).catch((error: unknown) => {
   logMainError("preview profile unavailable", error); app.exit(1); throw new Error("Preview profile is unavailable");
 }) : null;
-if (previewLease) app.once("will-quit", () => { void previewLease.release().catch((error: unknown) => logMainError("preview profile release failed", error)); });
 if (!gotLock) {
   app.quit();
 } else {
@@ -420,6 +424,7 @@ if (!gotLock) {
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
           cancelDesktopPairing?.();
+          void desktopMatrixNode?.authChanged().catch((error: unknown) => logMainError("Matrix Node auth change failed", error));
           invalidateAppCapabilities?.();
           nativeAppChatNavigation?.cancelAll();
           navigationCache?.observe(status);
@@ -748,6 +753,28 @@ if (!gotLock) {
         terminalUrl: terminalRendererUrl,
       };
       const authorizeSender = createSenderPolicy(windowSenders);
+      if (app.isPackaged && !previewContext && (process.platform === "darwin" || process.platform === "linux")) {
+        desktopMatrixNode = createDesktopMatrixNode({
+          platform: process.platform,
+          resources: process.resourcesPath,
+          userData,
+          home: app.getPath("home"),
+          origin: platformHost,
+          session: () => {
+            const status = auth.getStatus();
+            const token = auth.getToken();
+            return status.signedIn && token ? { owner: status.userId, generation: status.authGeneration, token } : null;
+          },
+        });
+        void desktopMatrixNode.resume();
+      }
+      ipcMain.handle(MATRIX_NODE_SETUP_CHANNEL, async (event, payload: unknown) => {
+        if (senderRole(windowSenders, event) !== "main" || macActivityQuit?.isFenced() ||
+            !MATRIX_NODE_SETUP_REQUEST.safeParse(payload).success || !desktopMatrixNode) {
+          return { status: "unavailable" };
+        }
+        return desktopMatrixNode.setup();
+      });
       const macVerificationAllowed = process.platform === "darwin" && !previewContext;
       const macDeveloperBuild = macVerificationAllowed && !app.isPackaged;
       const previewCheckout = process.env.MATRIX_ELECTRON_PREVIEW_CHECKOUT;
@@ -1041,6 +1068,7 @@ if (!gotLock) {
       // ask for the main window while one is still being created.
       let reopening: Promise<void> | null = null;
       reopenMainWindow = () => {
+        if (matrixNodeDraining) return Promise.resolve();
         if (mainWindow && !mainWindow.isDestroyed()) { focusMainWindow(); return Promise.resolve(); }
         reopening ??= (reopenPreviewWindow ? reopenPreviewWindow() : openMainWindow()).finally(() => { reopening = null; });
         return reopening;
@@ -1176,7 +1204,18 @@ if (!gotLock) {
     macActivityQuit?.allowWindowClose(event);
   });
 
-  app.on("will-quit", () => {
+  app.on("will-quit", (event) => {
+    // All windows have accepted the close. A veto must leave the node usable.
+    if (desktopMatrixNode && !matrixNodeDrained) {
+      event.preventDefault();
+      matrixNodeDraining ??= desktopMatrixNode.stop()
+        .catch((error: unknown) => logMainError("Matrix Node shutdown failed", error))
+        .finally(() => { matrixNodeDrained = true; app.quit(); });
+      return;
+    }
+    if (previewLease) {
+      void previewLease.release().catch((error: unknown) => logMainError("preview profile release failed", error));
+    }
     disposeNotifications?.();
     disposeNotifications = null;
     disposeDesktopPairing?.();

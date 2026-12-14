@@ -102,6 +102,29 @@ fn pair_code_from_the_add_a_computer_wizard_is_sent_normalized() {
 }
 
 #[test]
+fn desktop_pairs_from_stdin_and_reports_the_owner() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let home = tempfile::tempdir().expect("home");
+    let platform = approving_platform();
+    let mut child = node(home.path(), &platform.url)
+        .args(["pair", "--pair-stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start pairing");
+    child.stdin.take().expect("stdin").write_all(b"K7M4-P9Q2\n").expect("write code");
+    let output = child.wait_with_output().expect("pairing result");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(platform.requests_to("/api/compute-nodes/enroll/start")[0].json()["pairCode"], "K7M4-P9Q2");
+    let status = run(home.path(), &platform.url, &["status", "--json"]);
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status JSON");
+    assert_eq!(status["ownerId"], OWNER_ID);
+}
+
+#[test]
 fn qr_flag_renders_the_pairing_uri_as_blocks() {
     let home = tempfile::tempdir().expect("home");
     let platform = approving_platform();

@@ -38,21 +38,27 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
   const refreshMacActivity = vi.fn();
   const cancelDesktopPairing = vi.fn();
   const installedApps = { authChanged: vi.fn() };
+  const desktopMatrixNode = { authChanged: vi.fn().mockResolvedValue(undefined) };
+  const authCallback = ts.transpileModule(`const onAuthChanged = ${callback};`, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext },
+  }).outputText;
   return new Function("navigationCache", "chatgptPlan", "fileDownloads", "organizationDriveTransfers", "localChatImports", "localUsage",
     "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing",
-    "installedApps", "notificationLinks", "notifications", `
+    "installedApps", "notificationLinks", "notifications", "desktopMatrixNode", "logMainError", `
     let invalidateAppCapabilities;
-    const onAuthChanged = ${callback};
+    ${authCallback}
     return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
-      onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
+      desktopMatrixNode, onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
   `)(undefined, undefined, undefined, undefined, undefined, undefined, nativeAppChatNavigation, vi.fn(),
-    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications) as {
+    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
+    desktopMatrixNode, vi.fn()) as {
     nativeAppChatNavigation: typeof nativeAppChatNavigation;
     notificationLinks: typeof notificationLinks;
     notifications: typeof notifications;
     refreshMacActivity: typeof refreshMacActivity;
     cancelDesktopPairing: typeof cancelDesktopPairing;
     installedApps: typeof installedApps;
+    desktopMatrixNode: typeof desktopMatrixNode;
     onAuthChanged(status: { signedIn: boolean; handle?: string }): void;
     bind(bridge: NativeAppBridge): void;
   };
@@ -277,6 +283,7 @@ describe("Electron capability registration cancellation", () => {
     expect(hooks.cancelDesktopPairing).toHaveBeenCalledOnce();
     // Installed app windows see the same session change (sign-out closes them).
     expect(hooks.installedApps.authChanged).toHaveBeenCalledWith({ signedIn: false });
+    expect(hooks.desktopMatrixNode.authChanged).toHaveBeenCalledOnce();
     const f = fixture();
     hooks.bind(f.bridge);
     const pending = f.handlers.get(APP_CAPABILITY_CHANNEL)!(f.event(), { kind: "capabilities" }).catch(error => error);

@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { createAnalyticsBeforeQuit } from "@desktop/main/analytics-quit";
+import { createDesktopMatrixNode } from "@desktop/main/matrix-node/runtime";
 import { createMacActivityQuit } from "@desktop/main/mac-activity/quit";
 
 function registerMacQuitWiring(dependencies: {
   app: { on(event: "before-quit" | "will-quit", listener: (event: { preventDefault(): void }) => void): void; quit(): void };
   windows?: [TestWindow, TestWindow];
+  desktopMatrixNode?: ReturnType<typeof createDesktopMatrixNode>;
   localTerminalHost?: { dispose(): void };
   disposeDesktopPairing?: () => void;
   disposeNotifications?: () => void;
@@ -47,6 +49,9 @@ function registerMacQuitWiring(dependencies: {
   const { outputText } = ts.transpileModule(`
     const { app, handleAnalyticsBeforeQuit, chatElectronPreview, macTerminalChecks, macActivity, handleUpdateBeforeQuit } = dependencies;
     const organizationDriveTransfers = null, nativeAppChatNavigation = null, cancelDesktopPairing = null;
+    const desktopMatrixNode = dependencies.desktopMatrixNode;
+    let matrixNodeDraining, matrixNodeDrained = false;
+    const previewLease = null;
     const disposeDesktopPairing = dependencies.disposeDesktopPairing;
     let disposeNotifications = dependencies.disposeNotifications;
     const navigationCacheDrained = true, planDrained = true, planDiagnosticsDrained = true, importsDrained = true, downloadsDrained = true;
@@ -73,6 +78,53 @@ class TestWindow extends EventEmitter {
 }
 
 describe("bounded Desktop analytics quit", () => {
+  it("keeps Matrix Node setup available after a window vetoes quit and drains on the next quit", async () => {
+    const controller = createDesktopMatrixNode({
+      platform: "linux", userData: "/unused", home: "/unused", resources: "/unused",
+      origin: "https://app.matrix-os.com", session: () => null,
+    });
+    const stop = vi.spyOn(controller, "stop");
+    const window = new TestWindow();
+    const app = new EventEmitter();
+    let veto = true;
+    const windowVetoed = Promise.withResolvers<void>();
+    const quitCompleted = Promise.withResolvers<void>();
+    const quit = vi.fn(() => {
+      const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      app.emit("before-quit", event);
+      if (event.defaultPrevented) return;
+      window.emit("close", event);
+      if (veto) {
+        window.webContents.emit("will-prevent-unload", event);
+        windowVetoed.resolve();
+        return;
+      }
+      app.emit("will-quit", event);
+      if (!event.defaultPrevented) quitCompleted.resolve();
+    });
+    registerMacQuitWiring({
+      app: Object.assign(app, { quit }),
+      windows: [window, new TestWindow()],
+      desktopMatrixNode: controller,
+      handleAnalyticsBeforeQuit: createAnalyticsBeforeQuit({ requestFlush: async () => undefined, quit }),
+      chatElectronPreview: { cancel: async () => undefined },
+      macTerminalChecks: { cancelAll: async () => undefined },
+      macActivity: { close: async () => undefined, flush: async () => undefined },
+      handleUpdateBeforeQuit: vi.fn(),
+    });
+
+    quit();
+    await windowVetoed.promise;
+    expect(await controller.setup()).toEqual({ status: "sign-in-required" });
+    expect(stop).not.toHaveBeenCalled();
+
+    veto = false;
+    quit();
+    await quitCompleted.promise;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(await controller.setup()).toEqual({ status: "unavailable" });
+  });
+
   it.each(["main", "terminal"] as const)("restores Mac IPC after the %s window vetoes quit", async (vetoWindow) => {
     vi.useFakeTimers();
     try {
