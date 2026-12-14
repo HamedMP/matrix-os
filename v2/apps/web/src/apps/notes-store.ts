@@ -6,7 +6,7 @@ const maxShelved = 20;
 const storageKey = "mos.notes";
 
 const Stored = z.object({
-  notes: z.record(z.string().max(40), z.string().max(maxChars)),
+  notes: z.record(z.string().max(140), z.string().max(maxChars)),
   shelf: z.array(z.string().max(maxChars)).max(maxShelved),
 });
 type Stored = z.infer<typeof Stored>;

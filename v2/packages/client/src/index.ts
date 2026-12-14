@@ -12,7 +12,9 @@ import type {
 } from "@mos/contracts";
 
 import type { FilesPort } from "./files/port.ts";
+import type { AppsPort, InstalledApp } from "./apps/index.ts";
 
+export * from "./apps/index.ts";
 export type { FilesAvailability, FilesPort } from "./files/port.ts";
 export { filesChannels, hostFiles, unavailableFiles } from "./files/index.ts";
 
@@ -46,6 +48,7 @@ export type WorldSnapshot = {
   readonly accounts: readonly AiAccount[];
   readonly openTabs: readonly SessionId[];
   readonly lastDeleted: DeletedItem | null;
+  readonly appInstallations?: readonly InstalledApp[];
 };
 
 export type MatrixClient = {
@@ -54,6 +57,7 @@ export type MatrixClient = {
   readonly dispatch: (command: LibraryCommandInput) => CommandResult;
   readonly files: FilesPort;
   readonly terminals: TerminalsPort;
+  readonly apps: AppsPort;
 };
 
 export const sessionsOn = (world: WorldSnapshot, computerId: ComputerId) =>

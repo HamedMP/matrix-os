@@ -1,0 +1,48 @@
+[
+  {
+    "id": "notes",
+    "name": "Notes",
+    "description": "A quiet place for quick notes and drafts.",
+    "about": "Write anything and pick up where you left off. Notes are saved in this Matrix profile.",
+    "category": "Work",
+    "integrations": [],
+    "sharing": { "kind": "personal" },
+    "featured": true
+  },
+  {
+    "id": "computers",
+    "name": "Computers",
+    "description": "See the computers connected to Matrix.",
+    "about": "Check which computers are online and jump into a computer’s workspace.",
+    "category": "Utilities",
+    "integrations": [],
+    "sharing": { "kind": "personal" }
+  },
+  {
+    "id": "settings",
+    "name": "Settings",
+    "description": "Make Matrix work the way you like.",
+    "about": "Manage appearance, shortcuts, connected accounts, and notifications for this Matrix profile.",
+    "category": "Utilities",
+    "integrations": [],
+    "sharing": { "kind": "personal" }
+  },
+  {
+    "id": "files",
+    "name": "Files",
+    "description": "Browse the folders on this computer.",
+    "about": "Find, preview, and organize files in the home folder using Matrix’s desktop Files service.",
+    "category": "Work",
+    "integrations": ["files"],
+    "sharing": { "kind": "personal" }
+  },
+  {
+    "id": "terminal",
+    "name": "Terminal",
+    "description": "Run and return to terminal sessions.",
+    "about": "Open a terminal on this computer. Running sessions remain available when you close the Terminal view.",
+    "category": "Engineering",
+    "integrations": ["terminals"],
+    "sharing": { "kind": "personal" }
+  }
+]
