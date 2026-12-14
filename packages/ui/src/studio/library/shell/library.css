@@ -53,6 +53,10 @@
 .st-lib-quick-starts { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: auto; padding: 6px 0; }
 .st-lib-quick-starts .st-lib-row { padding: 3px 4px; font-size: 11px; white-space: nowrap; gap: 4px; }
 .st-lib-quick-starts kbd { margin-left: auto; }
+.st-lib-sidebar-empty { display: grid; justify-items: center; gap: 5px; padding: 18px 0 6px; text-align: center; color: var(--studio-text-muted); }
+.st-lib-sidebar-empty h2 { margin: 0; color: var(--studio-text-primary); font: var(--studio-text-body-medium); }
+.st-lib-sidebar-empty p { margin: 0; font: var(--studio-text-caption); }
+.st-lib-sidebar-empty .st-lib-quick-starts { margin-top: 5px; }
 .st-lib-session-branch { display: flex; align-items: center; gap: 3px; color: var(--studio-text-muted); font-size: 10px; white-space: nowrap; }
 .st-lib-work {
   grid-area: 1 / 3 / 3 / 4; z-index: 1; display: flex; min-height: 0; min-width: 0; gap: 7px;
@@ -86,6 +90,10 @@
 .st-lib-status > kbd { font-size: 10px; }
 .st-lib-engine, .st-lib-page, .st-lib-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .st-lib-engine[hidden] { display: none; }
+.st-lib-engine-row, .st-lib-engine-main { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.st-lib-engine-main { flex-direction: column; }
+.st-lib-engine-main[hidden] { display: none; }
+.st-lib-engine-row > .st-lib-empty { flex: 1; }
 .st-lib-breadcrumb {
   display: flex; flex: none; align-items: center; gap: 5px; min-width: 0; padding: 2px 8px;
   color: var(--studio-text-muted); border-bottom: 1px solid var(--studio-border-default);
@@ -93,6 +101,32 @@
 .st-lib-breadcrumb > span { display: flex; align-items: center; min-width: 0; gap: 5px; }
 .st-lib-breadcrumb .st-lib-row { min-height: 23px; width: auto; gap: 5px; font-size: 11px; }
 .st-lib-breadcrumb .st-lib-row svg { width: 14px; height: 14px; flex: none; }
+.st-lib-rabbits { display: flex; flex-direction: column; min-height: 0; gap: 2px; }
+.st-lib-rabbits .st-lib-rabbit-search { min-height: 28px; background: var(--studio-surface-hover); border-color: transparent; }
+.st-lib-rabbits h2 { margin: 10px 8px 4px; color: var(--studio-text-faint); font: var(--studio-text-overline); text-transform: uppercase; }
+.st-lib-rabbits p { margin: 4px 8px; color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-lib-rabbits .st-lib-rabbit-create { background: var(--studio-sidebar-selected); }
+.st-lib-rabbit-create .st-lib-cut, .st-lib-rabbit-name { flex: 1; text-align: start; }
+.st-lib-rabbits .st-lib-rabbit-row { min-height: 42px; }
+.st-lib-rabbits .st-lib-rabbit-name small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.st-lib-rabbit-name > span { display: flex; align-items: center; gap: 5px; }
+.st-lib-rabbit-name i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--studio-status-idle); }
+.st-lib-rabbit-name i[data-state="working"] { background: var(--studio-status-working); }
+.st-lib-rabbit-name i:is([data-state="attention"], [data-state="needs_you"]) { background: var(--studio-status-needs-you); }
+.st-lib-rabbit-name i[data-state="completed"] { background: var(--studio-status-done); }
+.st-lib-warren .st-lib-cut { flex: 1; }
+.st-lib-warren-avatars { display: flex; padding-inline-end: 4px; }
+.st-lib-warren-avatars > * + * { margin-inline-start: -8px; }
+.st-lib-warren-members { padding-inline-start: 10px; }
+.st-lib-rabbit-editor { width: min(460px, calc(100vw - 24px)); }
+.st-lib-rabbit-details { flex: 0 0 min(34%, 380px); min-width: 0; overflow: auto; border-inline-start: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); }
+.st-lib-rabbit-details header { padding: 14px; }
+.st-lib-rabbit-details h2 { margin: 0 0 4px; font: var(--studio-text-heading); }
+.st-lib-rabbit-details p { margin: 0; color: var(--studio-text-muted); font: var(--studio-text-small); }
+.st-lib-rabbit-details dl { margin: 0; }
+.st-lib-rabbit-details dl > div { display: grid; grid-template-columns: minmax(70px, 30%) 1fr; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--studio-border-default); font: var(--studio-text-small); }
+.st-lib-rabbit-details dt { color: var(--studio-text-muted); }
+.st-lib-rabbit-details dd { margin: 0; overflow-wrap: anywhere; }
 .st-lib-page { background: var(--studio-surface-base); overflow: auto; }
 .st-lib-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; color: var(--studio-text-muted); text-align: center; }
 .st-lib-empty h2 { font-size: 18px; color: var(--studio-text-primary); margin: 4px 0 0; }

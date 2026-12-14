@@ -2,7 +2,7 @@
 
 import { Bell, ChevronLeft, ChevronRight, GitBranch, Layers, List, MessageSquare, PanelLeft, Pencil, Pin, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
 import { toast } from "sonner";
-import { cloneElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../model/sidebar-v1";
 import type { SidebarRow } from "../../model/session-tree";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS } from "../../icon-map";
@@ -14,6 +14,7 @@ import { LibraryKeyFlyout, modifierLabel, saveWindowTabs, useLibraryKeys, type L
 import { LibraryFind, LibraryPicker, LibrarySessionsPage, SessionMark, sessionEntries, type DraftPlacement, type LibraryChatDraft } from "../sessions";
 import { Flyout, Icon, Machine, Row, Sheet, State, moveTab, orderedTabs, pin, type TabItem, type TabOrder } from "../ui";
 import { useLibraryMotion } from "../ui/motion";
+import { libraryRailPages, LibraryRailPageContext, type LibraryRailPage } from "./railPages";
 import { draftPlaces, initialDraft, type LibraryDraftState } from "./ChatDraft";
 import { LibraryAgentChoices } from "./AgentLaunch";
 import { Frame } from "./Frame";
@@ -53,6 +54,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   inline?: ReactNode;
   statusActions?: ReactNode;
   sidebarExtra?: ReactNode;
+  railPage?: { id: LibraryRailPage; sidebar: ReactNode; content?: ReactNode; details?: ReactNode; onSearch?: () => void };
   rightPanel?: ReactNode;
   sidebarWidth?: number;
   onSidebarWidthChange?: (width: number) => void;
@@ -122,6 +124,8 @@ function LibraryRoot(host: LibraryShellProps) {
   }));
   const [nav, setNav] = useState(() => initialNavigation(activeId ? { kind: "host", tab: activeId } : overview(initialPlace)));
   const route = loc(nav) ?? overview(initialPlace);
+  const railPageId = host.railPage?.id;
+  const railPage = route.kind === "host" || route.kind === "session" && activeId && host.isAppsTab?.(activeId) ? host.railPage : undefined;
   const currentPlace = "place" in route ? route.place : selection;
   const place = places.find(row => placeId(row) === currentPlace) ?? ALL;
   const browser = Boolean(host.browser);
@@ -141,15 +145,32 @@ function LibraryRoot(host: LibraryShellProps) {
   const sessionOrder = sessionOrders[currentPlace] ?? EMPTY_ORDER;
   const sessionIds = orderedTabs(sessionTabs.map(tab => tab.id), sessionOrder);
   const sessionView = (id: string) => sessionTabs.find(tab => tab.id === id);
+  const openKeys = new Set(sessionTabs.map(tab => host.sessionKey?.(tab.id)));
+  const unmounted = place.scope.kind === "computer" ? sessionEntries({ model, scopes }, place.scope)
+    .filter(({ row, computerId }) => computerId === place.scope.id && !openKeys.has(row.key)
+      && (row.type === "chat" || !openKeys.has(row.terminalKey ?? row.key)))
+    .map(entry => ({ ...entry, tabId: `inventory:${entry.row.key}` })) : [];
+  const inventoryTabs = new Map(unmounted.map(entry => [entry.tabId, entry]));
   const sessionRow = (id: string) => {
+    const available = inventoryTabs.get(id);
+    if (available) return available.row;
     const key = host.sessionKey?.(id);
     return key ? sessions.find(row => row.key === key || (row.type === "session" && row.terminalKey === key)) : undefined;
   };
   const placeRow = (id: string) => places.find(row => placeId(row) === id);
   const placeIds = placeState.tabs.filter(tab => Boolean(placeRow(tab.id))).map(tab => tab.id);
-  const hostTabs = host.tabs.filter(tab => !isSession(tab));
-  const closeKeyPanel = () => setKeyPanel(current => current?.open ? { ...current, open: false } : current);
-  const dropTransient = () => { setFlyout(current => current?.open ? { ...current, open: false } : current); closeKeyPanel(); onDialog(null); };
+  const hostTabs = railPage ? [] : host.tabs.filter(tab => !isSession(tab));
+  const closeKeyPanel = useCallback(() => setKeyPanel(current => current?.open ? { ...current, open: false } : current), []);
+  const dropTransient = useCallback(() => {
+    setFlyout(current => current?.open ? { ...current, open: false } : current);
+    closeKeyPanel();
+    onDialog(null);
+  }, [closeKeyPanel]);
+  const railVisible = Boolean(railPage);
+  const railContext = useMemo(() => ({ visible: railVisible, reveal: () => {
+    dropTransient();
+    setNav(current => visit(current, { kind: "host" }));
+  } }), [railVisible, dropTransient]);
 
   const storageKey = `studio.library.layout.v1:${host.account ?? "local"}`;
   useEffect(() => {
@@ -191,6 +212,12 @@ function LibraryRoot(host: LibraryShellProps) {
     } else if (!keepOverview) setNav(current => visit(current, { kind: "host", tab: tab.id }));
   }, [activeId]);
 
+  useEffect(() => {
+    if (railPageId) setNav(current => visit(current, { kind: "host", tab: activeId ?? undefined }));
+    // An app selection restores the host workspace once. Place navigation is still available from the bar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [railPageId]);
+
   function apply(next: LibraryLocation) {
     dropTransient();
     if ("place" in next) {
@@ -219,6 +246,11 @@ function LibraryRoot(host: LibraryShellProps) {
     navigate(!toOverview && saved?.kind === "session" && host.tabs.some(tab => tab.id === saved.tab) ? saved : overview(id));
   }
   function activate(id: string) {
+    const available = inventoryTabs.get(id);
+    if (available) {
+      if (available.row.type === "chat" || !available.row.inert) newSession(() => host.onOpen(available.row));
+      return;
+    }
     if (placeIds.includes(id)) {
       const opened = openPlace(placeState, id);
       setPlaceState(opened.state);
@@ -307,7 +339,11 @@ function LibraryRoot(host: LibraryShellProps) {
     if (!row) return [];
     return [{ id: tab.id, title: row.label, kind: row.scope.kind === "project" ? "project" : "computer", computer: entriesFor(row) } satisfies TabView];
   }), ...hostTabs];
-  const left = sessionIds.flatMap(id => sessionView(id) ?? []);
+  const left = [...sessionIds.flatMap(id => sessionView(id) ?? []), ...unmounted.map(entry => ({
+    id: entry.tabId, title: entry.title, kind: entry.kind === "Chats" ? "chat" : "terminal",
+    computer: entriesFor(place), agent: entry.driver,
+    badge: entry.status === "Working" ? "working" : entry.status === "Needs you" ? "needs-you" : entry.status === "Done" ? "done" : undefined,
+  } satisfies TabView))];
   function showKeyPanel(panel: "keys" | "settings") {
     const anchor = (panel === "keys" ? shortcutsButton : settingsButton).current;
     if (anchor) setKeyPanel(current => ({ panel, anchor, open: !(current?.open && current.panel === panel) }));
@@ -341,9 +377,12 @@ function LibraryRoot(host: LibraryShellProps) {
     editPlace(row, anchor = pickPlaceAnchor() ?? undefined) { if (anchor) onDialog({ kind: "edit", row, anchor }); },
     appearance: () => undefined,
     owner: id => placeRow(id),
-    appsVisible: Boolean(activeId && host.isAppsTab?.(activeId)),
+    appsVisible: Boolean(railPage),
     returnFromApps() {
-      const earlier = nav.entries.slice(0, nav.at).reverse().find(item => !("tab" in item) || item.tab && host.tabs.some(tab => tab.id === item.tab) && !host.isAppsTab?.(item.tab));
+      const earlier = nav.entries.slice(0, nav.at).reverse().find(item => {
+        if (item.kind === "host" && !item.tab) return false;
+        return !("tab" in item) || item.tab && host.tabs.some(tab => tab.id === item.tab) && !host.isAppsTab?.(item.tab);
+      });
       if (earlier) navigate(earlier);
       else showOverview();
     },
@@ -384,6 +423,7 @@ function LibraryRoot(host: LibraryShellProps) {
       case "terminal": lib.onNew(); break;
       case "toggle": toggle(); break;
       case "find": {
+        if (railPage?.onSearch) { railPage.onSearch(); break; }
         const anchor = collapsed ? pickPlaceAnchor() : search.current;
         if (anchor) onSearch(anchor);
         break;
@@ -454,27 +494,32 @@ function LibraryRoot(host: LibraryShellProps) {
     if (entry?.children?.length) membership(anchor, entry);
   }
   function items(rows: TabView[], kind: "place" | "session"): TabItem[] {
+    const pinnedIds = new Set(lib.pinned);
     return rows.map((tab, index) => {
       const row = kind === "place" ? placeRow(tab.id) : undefined;
       const session = kind === "session" ? sessionRow(tab.id) : undefined;
+      const available = kind === "session" ? inventoryTabs.get(tab.id) : undefined;
       const branch = session?.type === "session" ? session.session.git?.branch : session?.chat.git?.branch;
       const MachineIcon = STUDIO_COMPUTER_ICONS[tab.computer.kind];
       const Mark = tab.icon ?? (tab.kind === "chat" ? MessageSquare : STUDIO_KIND_ICONS[tab.kind === "project" ? "project" : "file"]);
-      const pinned = lib.pinned.includes(tab.id);
-      const badge = tab.badge && sessionBadge[tab.badge];
+      const pinned = pinnedIds.has(tab.id);
+      const badge = available?.status === "No status" ? undefined : available?.status ?? (tab.badge && sessionBadge[tab.badge]);
       const move = kind === "place" ? moveTop : moveSession;
-      const action = (id: string | undefined) => id && pinned === lib.pinned.includes(id) ? () => move(tab.id, id) : undefined;
+      const action = (id: string | undefined) => id && !available && !inventoryTabs.has(id)
+        && pinned === pinnedIds.has(id) ? () => move(tab.id, id) : undefined;
       return {
         id: tab.id, title: tab.title, focusId: row ? undefined : `st-tab-${tab.id}`, label: row ? `${placeKind(row)} · ${row.label}` : tab.title,
         description: kind === "session" ? machineName(tab.computer.name) : undefined,
         preview: lib.preview === tab.id, selected: tab.id === (kind === "place" ? selectedTop : sessionSelected), pinned,
+        disabled: available?.row.type === "session" && available.row.inert || undefined,
         mark: row ? <PlaceMark row={row} /> : tab.kind === "terminal" ? <SessionMark driver={tab.agent} label={tab.agent ?? "Terminal"} terminal={!tab.agent} size={16} /> : <Mark size={16} aria-hidden />,
         detail: branch && <small className="st-lib-session-branch"><GitBranch size={11} />{branch}</small>,
         accessory: kind === "session" && <>
           {badge && <State status={badge} />}
           <Machine icon={MachineIcon} label={machineName(tab.computer.name)} />
         </>,
-        onSelect: () => activate(tab.id), onClose: () => close(tab.id), onPin: row || kind === "session" ? () => lib.pin(tab.id) : undefined,
+        onSelect: () => activate(tab.id), onClose: available ? undefined : () => close(tab.id),
+        onPin: row || kind === "session" && !available ? () => lib.pin(tab.id) : undefined,
         onMoveBefore: action(rows[index - 1]?.id), onMoveAfter: action(rows[index + 1]?.id),
         onEdit: row && row.scope.kind !== "computer" && row.scope.kind !== "all" ? { label: row.scope.kind === "space" ? "Edit Space" : "Edit project", select: () => placeEdit(row) } : undefined,
         onDetach: host.onDetach && row && (row.scope.kind === "project" || row.scope.kind === "space") ? () => host.onDetach?.(row) : undefined,
@@ -542,7 +587,9 @@ function LibraryRoot(host: LibraryShellProps) {
         <Icon icon={ChevronLeft} label="Back" disabled={!lib.backward} action={() => travel(-1)} />
         <Icon icon={ChevronRight} label="Forward" disabled={!lib.forward} action={() => travel(1)} />
         <Icon icon={PanelLeft} label="Toggle sidebar" action={toggle} />
-      </>} rail={host.rail}
+      </>} rail={<LibraryRailPageContext.Provider value={railContext}>
+        {host.rail}
+      </LibraryRailPageContext.Provider>}
       footer={<>
         {quick ? <strong role="status">1–9 to open · Esc to cancel</strong> : host.footer}
         <span className="st-lib-spacer" />
@@ -552,22 +599,25 @@ function LibraryRoot(host: LibraryShellProps) {
         <Row onClick={event => showFlyout("find", event.currentTarget, "Working")}><State status="Working" />{working} working</Row>
         <Row onClick={event => showFlyout("find", event.currentTarget, "Needs you")}><Bell />{attention} need you</Row>
       </>}
-      sidebar={
+      sidebarLabel={railPage ? `${libraryRailPages[railPage.id]} sidebar` : undefined}
+      sidebar={railPage ? railPage.sidebar :
         <Library scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} activePlace={place} selected={currentPlace}
           allSessions={route.kind === "sessions"} sessionCount={meter.length} detached={Boolean(detached)} browser={browser}
-          onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch} onDirectory={show}
+          onAllSessions={() => show("All sessions")} onChoose={row => choose(row, row.scope.kind === "computer")}
+          onCreate={create} onSearch={onSearch} onDirectory={show}
           onNewSession={openNew} onNewChat={lib.onNewChat} onNewTerminal={lib.onNew} onOverview={showOverview} searchRef={search}
           sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "place" : "session")}
           onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} scopeMenu={sidebarScopeMenu} />
       }>
       <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page ?? renderChatDraft()} inline={host.inline} rightPanel={host.rightPanel}
-        onEngage={lib.keep} location={location} onPlace={row => choose(row, true)} bar={{
+        onEngage={lib.keep} location={railPage ? [] : location} onPlace={row => choose(row, true)} appContent={railPage?.content} appDetails={railPage?.details} bar={{
           tabs: top.length ? items(top, "place") : [], sessionTabs: detached?.edge === "top" ? items(left, "session") : undefined,
           toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, placePicker: <LibraryPicker lib={pickerHost} />,
           onNewSession: openNew, onSearch, onSplit: page == null ? host.onSplit : undefined,
           onTogglePlaces: detached ? toggle : () => setPlacesVisible(current => !current),
           placesVisible: placesVisible && !detached, overviewLabel: place.label, onOverview: showOverview, detached: Boolean(detached),
-          pageLabel: route.kind === "sessions" ? route.view ?? "All sessions" : route.kind === "directory" ? route.directory : route.kind === "new-project" ? "New project" : undefined,
+          pageLabel: railPage ? libraryRailPages[railPage.id] : route.kind === "sessions" ? route.view ?? "All sessions"
+            : route.kind === "directory" ? route.directory : route.kind === "new-project" ? "New project" : undefined,
           modifier: topLabel, showHints: hint === "place",
           chrome: collapsed && host.onCloseWindow ? <button className="st-lib-window-close" type="button" aria-label="Close Studio window" title="Close window" onClick={host.onCloseWindow} /> : undefined,
         }} />
@@ -607,3 +657,5 @@ function LibraryRoot(host: LibraryShellProps) {
 export { libraryPageSlots } from "./PageSlots";
 export { useLibraryAgentLaunch } from "./AgentLaunch";
 export { LibrarySessionRowMenu } from "./SessionRowMenu";
+export { focusLibraryRabbitSearch, libraryBuiltinRail, libraryRailPage } from "./railPages";
+export { LibraryRabbitDetails, LibraryRabbitSidebar, LibraryRabbitWelcome, type OpenLibraryRabbit } from "./Rabbits";

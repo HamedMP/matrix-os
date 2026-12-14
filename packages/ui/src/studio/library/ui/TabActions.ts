@@ -9,7 +9,7 @@ export interface TabActions {
   onDetach?: () => void;
   onEdit?: { label: string; select: () => void };
   onAddToSpace?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 export function tabActions(actions: TabActions, vertical: boolean): MenuSection[] {
@@ -25,6 +25,6 @@ export function tabActions(actions: TabActions, vertical: boolean): MenuSection[
   if (onDetach) items.push({ id: "window", icon: AppWindow, label: "Open in new window", onSelect: onDetach });
   if (onEdit) items.push({ id: "edit", icon: Pencil, label: onEdit.label, onSelect: onEdit.select });
   if (onAddToSpace) items.push({ id: "space", icon: Layers, label: "Add to Space", onSelect: onAddToSpace });
-  items.push({ id: "close", icon: X, label: "Close tab", onSelect: onClose });
+  if (onClose) items.push({ id: "close", icon: X, label: "Close tab", onSelect: onClose });
   return [{ id: "tab", items }];
 }

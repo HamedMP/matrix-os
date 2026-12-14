@@ -808,14 +808,17 @@ describe("Web Studio", () => {
 
   it("Apps round trip with no previous tab returns to All sessions and can reopen Apps", () => {
     useWindowManager.setState({ windows: [], focusedWindowId: null });
-    useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
     const rail = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
     fireEvent.click(rail("Apps"));
+    expect(screen.getByRole("complementary", { name: "Apps sidebar" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+    expect(within(screen.getByRole("main")).getByText("Apps", { selector: ".st-lib-current-page" })).toBeVisible();
     fireEvent.click(rail("Studio"));
     expect(rail("Studio")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("tree", { name: "Apps" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^All sessions/ })).toBeVisible();
     fireEvent.click(rail("Apps"));
     expect(screen.getByRole("tree", { name: "Apps" })).toBeVisible();
     expect(useWindowManager.getState().windows).toHaveLength(1);

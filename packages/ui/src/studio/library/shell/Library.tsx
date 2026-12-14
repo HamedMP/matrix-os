@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUpRight, ChevronDown, ChevronRight, LayoutList, MessageSquare, Plus, Search, SquareTerminal } from "lucide-react";
-import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
+import { useId, useState, type MouseEvent, type ReactNode, type Ref } from "react";
 import { ContextMenu, Cut, Icon, Row, TabStrip } from "../ui";
 import type { TabItem } from "../ui";
 import type { MenuSection } from "../../shell/Menu";
@@ -38,7 +38,13 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
   onSearch, onNewSession, onNewChat, onNewTerminal, onOverview, searchRef, sessionTabs, modifier, showHints, detached, onDirectory,
   browser, onMoveSession, sidebarExtra, scopeMenu }: LibrarySidebarProps) {
   const [folded, setFolded] = useState<Partial<Record<Directory, boolean>>>({});
+  const emptyHeading = useId();
   const scope = activePlace?.label ?? "All computers";
+  const scopedEmpty = activePlace?.scope.kind === "computer" && sessionTabs.length === 0;
+  const starts = <div className="st-lib-quick-starts" aria-label={`Start in ${scope}`}>
+    <Row onClick={onNewChat}><MessageSquare />New chat <kbd aria-hidden>{browser ? "⌥⇧" : "⌘"}N</kbd></Row>
+    <Row onClick={onNewTerminal}><SquareTerminal />New terminal <kbd aria-hidden>{browser ? "⌥⇧" : "⌘"}T</kbd></Row>
+  </div>;
   const activate = (event: MouseEvent<HTMLButtonElement>) => onSearch(event.currentTarget);
   return <>
     {!detached && <>
@@ -82,11 +88,13 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
       {sessionTabs.length
         ? <TabStrip label="Session tabs" items={sessionTabs} orientation="vertical" modifier={modifier}
           hintKind={detached ? "place" : "session"} showHints={showHints} onMoveTab={onMoveSession} />
-        : <Row onClick={event => onSearch(event.currentTarget)}>Open a session…</Row>}
-      <div className="st-lib-quick-starts" aria-label={`Start in ${scope}`}>
-        <Row onClick={onNewChat}><MessageSquare />New chat <kbd>{browser ? "⌥⇧" : "⌘"}N</kbd></Row>
-        <Row onClick={onNewTerminal}><SquareTerminal />New terminal <kbd>{browser ? "⌥⇧" : "⌘"}T</kbd></Row>
-      </div>
+        : scopedEmpty ? <section className="st-lib-sidebar-empty" aria-labelledby={emptyHeading}>
+          <SquareTerminal size={19} aria-hidden />
+          <h2 id={emptyHeading}>No sessions yet</h2>
+          <p>Start a session on {scope}.</p>
+          {starts}
+        </section> : <Row onClick={event => onSearch(event.currentTarget)}>Open a session…</Row>}
+      {!scopedEmpty && starts}
     </>}
   </>;
 }
