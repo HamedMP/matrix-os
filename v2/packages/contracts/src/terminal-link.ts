@@ -45,7 +45,17 @@ export const ControlMessage = z.discriminatedUnion("kind", [
 ]);
 export type ControlMessage = z.infer<typeof ControlMessage>;
 
+export const TerminalCopy = z.strictObject({
+  kind: z.literal("clipboard"),
+  text: z
+    .string()
+    .min(1)
+    .max(256 * 1024)
+    .refine((text) => !text.includes("\0")),
+});
+
 export const AttachRequest = z.discriminatedUnion("kind", [
+  TerminalCopy,
   z.strictObject({ kind: z.literal("attach"), params: AttachTerminal }),
   z.strictObject({
     kind: z.literal("input"),

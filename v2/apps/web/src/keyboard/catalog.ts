@@ -104,6 +104,13 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "terminal-restart", label: "New shell in ended pane", keys: ["⌘", "⇧", "N"], scope: "terminal" },
       { id: "terminal-find", label: "Find in terminal", keys: ["⌘", "F"], scope: "terminal" },
       { id: "terminal-copy", label: "Keyboard copy mode", keys: ["⌘", "⇧", "Y"], scope: "terminal" },
+      { id: "terminal-select-copy", label: "Toggle copy on select", keys: ["⌘", "⇧", "C"], scope: "terminal" },
+      {
+        id: "terminal-osc",
+        label: "Allow or block clipboard writes from this computer (OSC 52)",
+        keys: ["⌘", "⌥", "⇧", "C"],
+        scope: "terminal",
+      },
       { id: "terminal-paste", label: "Paste text or image", keys: ["⌘", "V"], scope: "terminal" },
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },

@@ -101,6 +101,11 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
       return;
     }
     if (request.kind === "detach") return finish();
+    if (request.kind === "clipboard") {
+      const parent = process.parentPort;
+      if (attached()) parent.postMessage(request);
+      return;
+    }
     if (request.kind === "input") return frame(frameKind.data, request.data);
     if (request.kind === "credit") {
       if (request.bytes > outstanding || request.bytes > creditWindow) return finish();

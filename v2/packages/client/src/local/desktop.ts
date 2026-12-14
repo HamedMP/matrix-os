@@ -165,6 +165,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
         for (const request of queue.splice(0)) opened.postMessage(request, []);
       });
       return {
+        copy: (text) => send({ kind: "clipboard", text }),
         write: (data) => {
           const bytes = typeof data === "string" ? encoder.encode(data) : data;
           for (let at = 0; at < bytes.byteLength; at += maxInputBytes) {

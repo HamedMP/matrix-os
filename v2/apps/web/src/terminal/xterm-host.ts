@@ -9,6 +9,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 
+import { terminalClipboard } from "./clipboard";
 import { receiveImages, quotePath } from "./paste";
 import { enableAcceleration, followTitle, echoFrames, initialHistory, terminalWriter } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
@@ -78,6 +79,11 @@ export class XtermHost {
     this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
     this.term.open(element);
     this.cleanups.push(
+      terminalClipboard(
+        this.term,
+        () => terminals.status().computerId,
+        (text) => this.connection?.copy?.(text),
+      ),
       receiveImages(element, async (file) => {
         const { connection, sessionId } = this;
         if (!connection || !sessionId) throw new Error("Terminal disconnected");
