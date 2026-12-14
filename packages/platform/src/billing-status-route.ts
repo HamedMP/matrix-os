@@ -2,7 +2,6 @@ import type { Context, Handler } from 'hono';
 import { z } from 'zod/v4';
 import {
   MATRIX_HOSTED_BILLING_REGIONS,
-  MatrixBillingStatusSchema,
   type MatrixBillingPublicEntitlement,
 } from '@matrix-os/contracts';
 import {
@@ -19,10 +18,13 @@ import type { StripeBillingClient } from './billing-routes.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { projectCardTrialOffer } from './billing/trial-policy.js';
 import { entitlementForSlot } from './free-tier/free-entitlement.js';
+import { appStoreEntitlementForSlot } from './app-store/entitlement-source.js';
+import { parseVersionedBillingStatus, type AppStoreStatusOptions } from './app-store/status.js';
 
 const BillingStatusQuerySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
   trialOfferVersion: z.enum(['1', '2']).optional(),
+  entitlementSourceVersion: z.enum(['2']).optional(), // spec 2796: v2 clients can parse `app_store`
 }).strict();
 const BILLING_UNAVAILABLE_RESPONSE = { error: 'Billing unavailable', code: 'billing_unavailable' } as const;
 
@@ -37,6 +39,7 @@ export function createBillingStatusHandler(options: {
   resolvePublicRecurringPrice: (db: PlatformDB, stripe: StripeBillingClient, subscription: BillingSubscriptionRecord, now: Date) => Promise<MatrixBillingPublicEntitlement['recurringPrice']>;
   resolveRuntimePlacement: (location: string | null | undefined) => (typeof MATRIX_HOSTED_BILLING_REGIONS)[number] | null;
   resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  appStore?: AppStoreStatusOptions;
 }): Handler {
   const { env, now, cardTrialDays } = options;
   return async (c) => {
@@ -76,6 +79,7 @@ export function createBillingStatusHandler(options: {
           })
           : null, currentTime);
       }
+      if (query.data.runtimeSlot) stripeEntitlement = appStoreEntitlementForSlot(parseBillingEntitlementRecord(state.entitlement), runtimeSlot, stripeEntitlement, currentTime);
       const entitlement = computeEffectiveEntitlement({
         stripeEntitlement,
         override: parseBillingOverrideRecord(state.override),
@@ -130,7 +134,11 @@ export function createBillingStatusHandler(options: {
         )
         : null;
       const placement = options.resolveRuntimePlacement(machine?.location);
-      const response = MatrixBillingStatusSchema.safeParse({
+      const response = await parseVersionedBillingStatus({
+        version: query.data.entitlementSourceVersion, db: options.db, options: options.appStore,
+        clerkUserId, entitlement, runtimeCatalog: loadRuntimeCatalog(env), now: currentTime,
+        runtimeServerType: machine?.serverType,
+      }, {
         entitlement: entitlement
           ? projectPublicBillingEntitlement(entitlement, loadRuntimeCatalog(env), {
             portalAvailable: customer !== undefined,

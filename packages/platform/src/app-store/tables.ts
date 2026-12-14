@@ -1,0 +1,91 @@
+import type { ColumnType } from 'kysely';
+
+/** Kysely shapes for the App Store tables created by `app-store/migration.ts` (spec 2796). */
+
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+
+export type AppStoreEnvironment = 'Production' | 'Sandbox' | 'Xcode' | 'LocalTesting';
+export type AppStoreSubscriptionStatus = 'active' | 'billing_retry' | 'grace_period' | 'expired' | 'revoked';
+
+export interface AppStoreAccountsTable {
+  clerk_user_id: string;
+  app_account_token: string;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface AppStorePurchaseIntentsTable {
+  intent_id: string;
+  clerk_user_id: string;
+  kind: 'plan' | 'credit';
+  product_id: string;
+  plan_slug: string | null;
+  region_slug: string | null;
+  credit_pack: string | null;
+  runtime_slot: ColumnType<string, string | undefined, never>;
+  status: ColumnType<'open' | 'fulfilled' | 'expired', 'open' | 'fulfilled' | 'expired' | undefined, 'open' | 'fulfilled' | 'expired'>;
+  transaction_id: string | null;
+  created_at: ColumnType<Date, Date | string, never>;
+  expires_at: Timestamp;
+  fulfilled_at: NullableTimestamp;
+}
+
+export interface AppStoreSubscriptionsTable {
+  original_transaction_id: string;
+  clerk_user_id: string | null;
+  product_id: string;
+  plan_slug: string;
+  renewal_product_id: string | null;
+  status: AppStoreSubscriptionStatus;
+  expires_at: NullableTimestamp;
+  grace_expires_at: NullableTimestamp;
+  auto_renew: boolean;
+  environment: AppStoreEnvironment;
+  region_slug: string | null;
+  runtime_slot: ColumnType<string, string | undefined, never>;
+  claimed_by: 'purchase' | 'restore';
+  app_account_token_synced_at: NullableTimestamp;
+  last_signed_at: Timestamp;
+  revision: ColumnType<number, number | undefined, number>;
+  tombstoned_at: NullableTimestamp;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface AppStoreTransactionsTable {
+  transaction_id: string;
+  original_transaction_id: string;
+  clerk_user_id: string | null;
+  product_id: string;
+  kind: 'subscription' | 'credit';
+  credit_pack: string | null;
+  intent_id: string | null;
+  purchase_date: Timestamp;
+  revocation_date: NullableTimestamp;
+  environment: AppStoreEnvironment;
+  outcome: 'fulfilled' | 'credited' | 'revoked' | 'refused';
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface AppStoreNotificationsTable {
+  notification_uuid: string;
+  notification_type: string;
+  subtype: string | null;
+  original_transaction_id: string | null;
+  transaction_id: string | null;
+  environment: AppStoreEnvironment;
+  signed_date: Timestamp;
+  received_at: Timestamp;
+  processed_at: NullableTimestamp;
+  outcome: 'applied' | 'unclaimed' | 'refused' | 'recorded' | null;
+}
+
+/** The App Store tables of `PlatformDatabase`. */
+export interface AppStoreTables {
+  app_store_accounts: AppStoreAccountsTable;
+  app_store_purchase_intents: AppStorePurchaseIntentsTable;
+  app_store_subscriptions: AppStoreSubscriptionsTable;
+  app_store_transactions: AppStoreTransactionsTable;
+  app_store_notifications: AppStoreNotificationsTable;
+}

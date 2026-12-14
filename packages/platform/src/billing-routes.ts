@@ -161,6 +161,8 @@ export function createBillingRoutes(options: {
   redditConversions?: RedditConversionsClient;
   /** Free plan on metal (spec 2691): an eligible owner's status reports access. Absent when the free tier is off. */
   resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  /** App Store purchases on iOS (spec 2796). Absent means no owner may buy in the app. */
+  appStore?: import('./app-store/status.js').AppStoreStatusOptions;
   /**
    * Optional product telemetry sink. Fire-and-forget: implementations must
    * never throw into the request path. Properties are PII-free product facts
@@ -732,6 +734,7 @@ export function createBillingRoutes(options: {
     resolvePublicRecurringPrice,
     resolveRuntimePlacement,
     ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
+    ...(options.appStore ? { appStore: options.appStore } : {}),
   }));
 
   app.post('/webhooks/stripe', bodyLimit({ maxSize: STRIPE_WEBHOOK_BODY_LIMIT }), createStripeWebhookHandler(options, emitTelemetry));
