@@ -4,7 +4,7 @@ import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalC
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
   BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanModeNotice, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
-  PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
+  PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, SupervisedToolApprovalBar,
   BotModelFailureNotice, MasterChatSeesRow, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
@@ -107,13 +107,13 @@ interface ApprovalSubmission {
 function WebChatUserMessage({ msg, scheduled, openMessageFile }: {
   msg: ChatMessage; scheduled: ScheduledOccurrence; openMessageFile: WebChatConversationColumnProps["openMessageFile"];
 }) {
-  const meta = scheduled ? <RoutineMessageMeta occurrence={scheduled}/> : msg.scheduledMessage ? <ScheduledMessageMeta {...msg.scheduledMessage}/> : null;
+  const meta = scheduled ? <RoutineMessageMeta occurrence={scheduled}/> : null;
   return (
     <Message from="user">
       {meta}
       {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
       {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-        <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
+        <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled)}/>
       </MessageContent> : null}
     </Message>
   );
@@ -171,7 +171,7 @@ function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }:
 }) {
   const { sessionId, onOpenChat, openMessageFile, submit } = column;
   if (msg.routineReceipt) return <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onOpenChat}/>;
-  if (msg.role === "user" || msg.scheduledMessage) return <WebChatUserMessage msg={msg} scheduled={scheduled} openMessageFile={openMessageFile} />;
+  if (msg.role === "user") return <WebChatUserMessage msg={msg} scheduled={scheduled} openMessageFile={openMessageFile} />;
   // An input request renders as a form whatever its role; other system messages are failures or approvals.
   if (msg.metadata?.canonicalInput || msg.role === "system") return <WebChatSystemMessage column={column} msg={msg} {...approval} />;
   if (setupReply) return null;
@@ -308,6 +308,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
               return <div key={`tg-${id}`}><ToolCallGroup tools={group.messages} /><BotTranscriptRunState placement={botTranscript} index={groupIndex}/>{review}</div>;
             }
             const msg = group.message;
+            // Native schedule prompts are private system input. Keep any anchored review and the reply.
+            if (msg.scheduledMessage) return review;
             const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
             const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
             return (
