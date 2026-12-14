@@ -1,8 +1,11 @@
 import { Button } from "@mos/ui/components/button";
 import { Checkbox } from "@mos/ui/components/checkbox";
 import { Dialog } from "@mos/ui/components/dialog";
+import { Select } from "@mos/ui/components/select";
+import { Slider } from "@mos/ui/components/slider";
 import { TerminalLookPicker, type LookOption } from "@mos/ui/components/terminal-look-picker";
 
+import { fontOptions, fontSizeLimits, setTerminalFont, useTerminalFont } from "./font";
 import { looks, setLookPreference, useLookPreference, type LookId } from "./looks";
 
 const options: readonly LookOption<LookId>[] = looks.map((look) => ({
@@ -13,6 +16,34 @@ const options: readonly LookOption<LookId>[] = looks.map((look) => ({
   branch: look.ansi[2] ?? look.foreground,
   change: look.ansi[1] ?? look.foreground,
 }));
+
+const FontFields = () => {
+  const font = useTerminalFont();
+  return (
+    <div className="grid grid-cols-2 items-end gap-4">
+      <Select
+        label="Font"
+        options={fontOptions}
+        value={font.family}
+        onValueChange={(family) => setTerminalFont({ family })}
+      />
+      <div className="flex flex-col gap-1.5">
+        <span className="text-small text-muted-foreground">Size</span>
+        <Slider
+          label="Font size"
+          value={font.size}
+          min={fontSizeLimits.min}
+          max={fontSizeLimits.max}
+          step={1}
+          format={(size) => `${size} px`}
+          onValueChange={(size) => setTerminalFont({ size })}
+          onReset={() => setTerminalFont({ size: fontSizeLimits.initial })}
+          resetLabel={`Back to ${fontSizeLimits.initial} px`}
+        />
+      </div>
+    </div>
+  );
+};
 
 export const LookFields = () => {
   const preference = useLookPreference();
@@ -29,6 +60,7 @@ export const LookFields = () => {
         checked={preference.followApp}
         onCheckedChange={(followApp) => setLookPreference({ followApp })}
       />
+      <FontFields />
     </div>
   );
 };

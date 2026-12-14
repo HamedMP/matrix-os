@@ -78,6 +78,7 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
     <>
       <SectionHeader
         label="Projects"
+        hint="⌥P"
         count={world.projects.length}
         expanded={expanded}
         onToggle={onToggle}
@@ -128,6 +129,7 @@ export const SpacesSection = ({ expanded, onToggle }: SectionProps) => {
     <>
       <SectionHeader
         label="Spaces"
+        hint="⌥S"
         count={world.spaces.length}
         expanded={expanded}
         onToggle={onToggle}

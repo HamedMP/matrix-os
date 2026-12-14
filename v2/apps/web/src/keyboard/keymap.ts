@@ -15,6 +15,7 @@ export type { BindingGroup, Modifier } from "./modifiers";
 const Stored = z.object({
   place: z.enum(modifiers).default(defaultBindings.place),
   computer: z.enum(modifiers).default(defaultBindings.computer),
+  session: z.enum(modifiers).default(defaultBindings.session),
 });
 
 const storageKey = "mos.keymap";
@@ -24,7 +25,8 @@ const read = (): Bindings => {
   try {
     const parsed = Stored.safeParse(JSON.parse(window.localStorage.getItem(storageKey) ?? "{}"));
     if (!parsed.success) return defaultBindings;
-    return parsed.data.place === parsed.data.computer ? defaultBindings : parsed.data;
+    const { place, computer, session } = parsed.data;
+    return new Set([place, computer, session]).size === 3 ? parsed.data : defaultBindings;
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return defaultBindings;

@@ -15,6 +15,7 @@ type SheetPopoverProps = {
   readonly initialFocus?: RefObject<HTMLElement | null>;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
+  readonly width?: "sm" | "md";
 };
 
 const SheetPopover = ({
@@ -26,6 +27,7 @@ const SheetPopover = ({
   initialFocus,
   side = "bottom",
   align = "start",
+  width = "sm",
 }: SheetPopoverProps) => (
   <PopoverPrimitive.Root open={open} onOpenChange={(next) => onOpenChange(next)} modal>
     <PopoverPrimitive.Portal>
@@ -40,9 +42,10 @@ const SheetPopover = ({
         <PopoverPrimitive.Popup
           {...(initialFocus ? { initialFocus } : {})}
           className={cn(
-            "flex w-80 max-w-[calc(100vw-1.5rem)] origin-(--transform-origin) flex-col gap-3.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-[0_8px_24px_var(--shadow-float),0_1px_2px_var(--shadow-contact)] outline-none",
+            "flex max-w-[calc(100vw-1.5rem)] origin-(--transform-origin) flex-col gap-3.5 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-[0_8px_24px_var(--shadow-float),0_1px_2px_var(--shadow-contact)] outline-none",
             "transition-[opacity,scale] duration-(--duration-menu-in) ease-menu-in data-ending-style:duration-(--duration-menu-out) data-ending-style:ease-menu-out",
             "data-starting-style:scale-[0.975] data-starting-style:opacity-0 data-ending-style:scale-[0.975] data-ending-style:opacity-0",
+            width === "md" ? "w-94" : "w-80",
           )}
         >
           <header className="-my-1 flex items-center gap-2">

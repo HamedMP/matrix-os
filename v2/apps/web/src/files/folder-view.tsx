@@ -2,16 +2,19 @@ import type { FileEntry } from "@mos/contracts";
 import { FileContextMenu } from "@mos/ui/components/file-context-menu";
 import { useRef, useState } from "react";
 
+import { useArrangement } from "./arrange";
 import { ColumnView } from "./column-view";
 import { EntriesView, rowId } from "./entries-view";
 import { FileQuickLook } from "./file-quick-look";
 import { gridColumns, useFolderKeys } from "./folder-keys";
 import { kindLabel } from "./format";
 import { GalleryView } from "./gallery-view";
+import { flatten, groupEntries } from "./group";
 import { LoadingState } from "./loading";
 import { FileProblem } from "./problem";
+import { knownEntry } from "./query-cache";
 import { moveSelection } from "./selection";
-import { filterEntries, nextSort, sortEntries } from "./sort";
+import { filterEntries, nextSort } from "./sort";
 import { useDelayed, useListing } from "./use-files";
 import { useFolderActions } from "./use-folder-actions";
 import { layoutFor, rememberedSelection, rememberSelection, setSort, useFilesPrefs } from "./view-state";
@@ -39,10 +42,13 @@ export const FolderView = (props: FolderViewProps) => {
   const [look, setLook] = useState<Look>({ entry: null, open: false });
   const content = useRef<HTMLDivElement>(null);
   const all = listing.result?.ok ? listing.result.value.entries : [];
-  const entries = sortEntries(filterEntries(all, query), prefs.sort, kindLabel);
+  const arrangement = useArrangement(folder.path);
+  const groups = groupEntries(filterEntries(all, query), arrangement.sort, arrangement.group, kindLabel);
+  const entries = flatten(groups);
   const selectedIndex = entries.findIndex((entry) => entry.path === selectedPath);
-  const selected = entries[selectedIndex];
   const view = layoutFor(prefs, folder.path);
+  const selected =
+    entries[selectedIndex] ?? (view === "columns" && selectedPath ? knownEntry(selectedPath) : undefined);
 
   const attach = (node: HTMLDivElement | null) => {
     content.current = node;
@@ -95,6 +101,7 @@ export const FolderView = (props: FolderViewProps) => {
   const label = `Files in ${folder.name}`;
   const shared = {
     entries,
+    groups,
     selectedPath,
     dropTarget: actions.drop.target,
     dragHandlers: actions.drop.handlers,
@@ -109,8 +116,8 @@ export const FolderView = (props: FolderViewProps) => {
         {view === "columns" ? (
           <ColumnView
             folder={folder}
-            entries={entries}
-            opensInTab={false}
+            groups={groups}
+            arrangement={arrangement}
             onOpen={open}
             onQuickLook={quickLook}
             onRename={actions.startRename}
@@ -131,8 +138,8 @@ export const FolderView = (props: FolderViewProps) => {
             layout={view}
             label={label}
             query={query}
-            sort={prefs.sort}
-            onSort={(key) => setSort(nextSort(prefs.sort, key))}
+            sort={arrangement.sort}
+            onSort={(key) => setSort(folder.path, nextSort(arrangement.sort, key))}
             editorFor={actions.editorFor}
             {...shared}
           />
@@ -141,7 +148,6 @@ export const FolderView = (props: FolderViewProps) => {
       <FileQuickLook
         entry={look.entry}
         open={look.open}
-        opensInTab={false}
         onClose={() => setLook((current) => ({ ...current, open: false }))}
         onOpen={open}
         {...(view === "columns"

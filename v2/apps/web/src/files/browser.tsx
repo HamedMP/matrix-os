@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { computerIcon } from "../labels";
+import { arrangeKey } from "./arrange";
 import { useWorld } from "../world";
 import { editorGroupLimit } from "./editor-groups";
 import { FileView } from "./file-view";
@@ -17,7 +18,7 @@ import { knownEntry } from "./query-cache";
 import { RightPane } from "./right-pane";
 import { FolderTools } from "./toolbar";
 import { listKey, useDelayed, useEntry, useFiles, usePeek } from "./use-files";
-import { layoutFor, rememberedSelection, togglePreview, useFilesPrefs } from "./view-state";
+import { arrangementFor, layoutFor, rememberedSelection, togglePreview, useFilesPrefs } from "./view-state";
 
 type Trail = { readonly back: readonly string[]; readonly forward: readonly string[] };
 type Picked = { readonly folder: string; readonly entry: FileEntry | undefined };
@@ -92,6 +93,7 @@ export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true 
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const command = event.metaKey || event.ctrlKey;
+    if (folder && arrangeKey(event, folder.path, arrangementFor(prefs, folder.path))) return;
     if (command && event.shiftKey && event.key.toLowerCase() === "p" && folder) {
       event.preventDefault();
       togglePreview();
@@ -158,7 +160,6 @@ export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true 
             previewing={layoutFor(prefs, folder.path) !== "columns"}
             onCloseEditor={closeEditor}
             onOpen={(item) => (item.kind === "folder" ? open(item.path) : openBeside(item))}
-            {...(onOpenInTab ? { onOpenInTab } : {})}
           />
         ) : null}
       </div>

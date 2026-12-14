@@ -1,11 +1,12 @@
 import { filesLimits, viewerFor, type FileEntry } from "@mos/contracts";
 import { CheckeredImage } from "@mos/ui/components/checkered-image";
 import { StateMessage } from "@mos/ui/components/state-message";
+import { cn } from "@mos/ui/lib/utils";
 import type { ReactNode } from "react";
 
 import { delimiterFor, parseDelimited } from "./csv";
 import { CsvTable } from "./csv-table";
-import { EntryIcon } from "./format";
+import { EntryIcon, formatSize, kindLabel } from "./format";
 import { LoadingState } from "./loading";
 import { Markdown } from "./markdown/render";
 import { FileProblem } from "./problem";
@@ -21,8 +22,9 @@ type FilePreviewProps = {
 };
 
 const IconBlock = ({ entry }: { readonly entry: FileEntry }) => (
-  <div className="grid h-28 w-full place-items-center rounded-md bg-muted text-muted-foreground [&_svg]:size-8 [&_svg]:stroke-1">
-    <EntryIcon entry={entry} />
+  <div className="flex h-36 w-full flex-col items-center justify-center gap-2 rounded-md bg-muted text-muted-foreground [&_svg]:size-10">
+    <EntryIcon entry={entry} large />
+    <span className="text-small tabular-nums">{`${kindLabel(entry)} · ${formatSize(entry)}`}</span>
   </div>
 );
 
@@ -47,6 +49,21 @@ const TextPreview = ({ entry, variant }: FilePreviewProps) => {
   }
   const source = text.result.value.text;
   const viewer = viewerFor(entry.mime);
+  if (viewer === "html") {
+    return (
+      <iframe
+        title={entry.name}
+        srcDoc={source}
+        sandbox=""
+        referrerPolicy="no-referrer"
+        className={
+          variant === "look"
+            ? "min-h-0 w-full flex-1 border-0 bg-background"
+            : "h-96 w-full rounded-md border border-border bg-background"
+        }
+      />
+    );
+  }
   const delimiter = delimiterFor(entry.mime);
   if (delimiter !== undefined) {
     const table = parseDelimited(source, delimiter, variant === "look" ? undefined : 9);
@@ -106,7 +123,7 @@ const MediaPreview = ({ entry, variant, onDimensions }: FilePreviewProps) => {
       // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium refuses PDFs in sandboxed frames; mos-file is cross-origin to the app
       <iframe
         title={entry.name}
-        src={src}
+        src={variant === "look" ? src : `${src}#toolbar=0&navpanes=0&view=Fit`}
         className={
           variant === "look" ? "min-h-0 w-full flex-1 border-0" : "h-96 w-full rounded-md border border-border bg-muted"
         }
@@ -116,7 +133,12 @@ const MediaPreview = ({ entry, variant, onDimensions }: FilePreviewProps) => {
   if (viewer === "video") {
     return (
       <div className={variant === "look" ? "grid min-h-0 flex-1 place-items-center p-7.5" : "w-full"}>
-        <video src={src} controls preload="metadata" className="max-h-full w-full rounded-md bg-muted">
+        <video
+          src={src}
+          controls
+          preload="metadata"
+          className={cn("w-full rounded-md bg-muted", variant === "look" ? "max-h-full" : "max-h-80")}
+        >
           <track kind="captions" />
         </video>
       </div>
@@ -135,7 +157,7 @@ export const FilePreview = (props: FilePreviewProps) => {
   const { entry, variant } = props;
   const viewer = viewerFor(entry.mime);
   if (entry.kind !== "file") return null;
-  if ((viewer === "markdown" || viewer === "text") && entry.size <= filesLimits.editableBytes) {
+  if ((viewer === "markdown" || viewer === "text" || viewer === "html") && entry.size <= filesLimits.editableBytes) {
     return <TextPreview {...props} />;
   }
   if (viewer === "image" || viewer === "pdf" || viewer === "audio" || viewer === "video") {
@@ -147,7 +169,7 @@ export const FilePreview = (props: FilePreviewProps) => {
       <StateMessage
         icon={<EntryIcon entry={entry} />}
         title="No preview for this file"
-        body="Open it in a tab or in the app your computer uses for it."
+        body="Open it in the app your computer uses for it with ⇧⌘O."
       />
     </div>
   );

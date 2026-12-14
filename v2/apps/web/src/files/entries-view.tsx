@@ -5,7 +5,9 @@ import { StateMessage } from "@mos/ui/components/state-message";
 import { FolderOpen, SearchX } from "lucide-react";
 import type { DragEvent, KeyboardEvent, ReactNode, Ref } from "react";
 
+import { isGrouped, Sections } from "./arrange";
 import { EntryIcon, formatModified, formatSize, kindLabel } from "./format";
+import type { EntryGroup } from "./group";
 import type { Sort } from "./sort";
 import { useFileQuery, useFiles } from "./use-files";
 
@@ -31,6 +33,7 @@ type EntriesViewProps = {
   readonly layout: "list" | "icons";
   readonly label: string;
   readonly entries: readonly FileEntry[];
+  readonly groups: readonly EntryGroup[];
   readonly query: string;
   readonly selectedPath: string | null;
   readonly sort: Sort;
@@ -47,7 +50,7 @@ type EntriesViewProps = {
 type DragHandlerName = "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop";
 
 export const EntriesView = (props: EntriesViewProps) => {
-  const { layout, label, entries, query, selectedPath, sort, onSort, onSelect, onOpen, onKeyDown, ref } = props;
+  const { layout, label, entries, groups, query, selectedPath, sort, onSort, onSelect, onOpen, onKeyDown, ref } = props;
   const { editorFor, dropTarget, dragHandlers } = props;
   if (entries.length === 0) {
     const searching = query.trim() !== "";
@@ -84,50 +87,58 @@ export const EntriesView = (props: EntriesViewProps) => {
   };
   if (layout === "icons") {
     return (
-      <FileGrid {...shared}>
-        {entries.map((entry) => (
-          <FileTile
-            key={entry.path}
-            id={rowId(entry.path)}
-            path={entry.path}
-            icon={<EntryIcon entry={entry} large />}
-            editor={editorFor(entry, "tile")}
-            draggable
-            dropTarget={dropTarget === entry.path}
-            {...(entry.kind === "file" && viewerFor(entry.mime) === "image"
-              ? { thumbnail: <Thumbnail entry={entry} /> }
-              : {})}
-            name={entry.name}
-            selected={entry.path === selectedPath}
-            dimmed={entry.kind === "symlink"}
-            onSelect={() => onSelect(entry)}
-            onOpen={() => onOpen(entry)}
-          />
-        ))}
+      <FileGrid {...shared} grouped={isGrouped(groups)}>
+        <Sections
+          groups={groups}
+          layout="tiles"
+          render={(entry) => (
+            <FileTile
+              key={entry.path}
+              id={rowId(entry.path)}
+              path={entry.path}
+              icon={<EntryIcon entry={entry} large />}
+              editor={editorFor(entry, "tile")}
+              draggable
+              dropTarget={dropTarget === entry.path}
+              {...(entry.kind === "file" && viewerFor(entry.mime) === "image"
+                ? { thumbnail: <Thumbnail entry={entry} /> }
+                : {})}
+              name={entry.name}
+              selected={entry.path === selectedPath}
+              dimmed={entry.kind === "symlink"}
+              onSelect={() => onSelect(entry)}
+              onOpen={() => onOpen(entry)}
+            />
+          )}
+        />
       </FileGrid>
     );
   }
   return (
     <FileList {...shared} sort={sort} onSort={onSort}>
-      {entries.map((entry) => (
-        <FileRow
-          key={entry.path}
-          id={rowId(entry.path)}
-          path={entry.path}
-          icon={<EntryIcon entry={entry} />}
-          editor={editorFor(entry, "row")}
-          draggable
-          dropTarget={dropTarget === entry.path}
-          name={entry.name}
-          kind={kindLabel(entry)}
-          size={formatSize(entry)}
-          modified={formatModified(entry.modifiedAt)}
-          selected={entry.path === selectedPath}
-          dimmed={entry.kind === "symlink"}
-          onSelect={() => onSelect(entry)}
-          onOpen={() => onOpen(entry)}
-        />
-      ))}
+      <Sections
+        groups={groups}
+        layout="rows"
+        render={(entry) => (
+          <FileRow
+            key={entry.path}
+            id={rowId(entry.path)}
+            path={entry.path}
+            icon={<EntryIcon entry={entry} />}
+            editor={editorFor(entry, "row")}
+            draggable
+            dropTarget={dropTarget === entry.path}
+            name={entry.name}
+            kind={kindLabel(entry)}
+            size={formatSize(entry)}
+            modified={formatModified(entry.modifiedAt)}
+            selected={entry.path === selectedPath}
+            dimmed={entry.kind === "symlink"}
+            onSelect={() => onSelect(entry)}
+            onOpen={() => onOpen(entry)}
+          />
+        )}
+      />
     </FileList>
   );
 };

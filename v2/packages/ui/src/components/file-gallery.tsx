@@ -3,14 +3,19 @@ import type { ComponentProps, ReactNode } from "react";
 type FileGalleryProps = Omit<ComponentProps<"div">, "role" | "className"> & {
   readonly label: string;
   readonly children: ReactNode;
+  readonly grouped?: boolean;
 };
 
-const FileGallery = ({ label, children, ...props }: FileGalleryProps) => (
+const FileGallery = ({ label, children, grouped = false, ...props }: FileGalleryProps) => (
   <div
     role="listbox"
     aria-label={label}
     aria-orientation="horizontal"
-    className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(280px,1fr))] content-start items-start gap-4 overflow-y-auto p-5 outline-none"
+    className={
+      grouped
+        ? "flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
+        : "grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(280px,1fr))] content-start items-start gap-4 overflow-y-auto p-5 outline-none"
+    }
     {...props}
   >
     {children}

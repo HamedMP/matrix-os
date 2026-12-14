@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Kbd } from "./kbd";
 
 type SidebarRowProps = useRender.ComponentProps<"button"> & {
   readonly icon: ReactNode;
@@ -42,12 +43,13 @@ const SidebarRow = ({ icon, label, meta, selected = false, render, className, ..
 type SectionHeaderProps = {
   readonly label: string;
   readonly count?: number;
+  readonly hint?: string;
   readonly actions?: ReactNode;
   readonly expanded: boolean;
   readonly onToggle: () => void;
 };
 
-const SectionHeader = ({ label, count, actions, expanded, onToggle }: SectionHeaderProps) => (
+const SectionHeader = ({ label, count, hint, actions, expanded, onToggle }: SectionHeaderProps) => (
   <div className="flex h-6.5 items-center gap-1 px-2 text-small text-muted-foreground">
     <button
       type="button"
@@ -65,6 +67,11 @@ const SectionHeader = ({ label, count, actions, expanded, onToggle }: SectionHea
       <span className="truncate">{label}</span>
       {count === undefined ? null : <span className="text-faint-foreground tabular-nums">{count}</span>}
     </button>
+    {hint ? (
+      <Kbd tone="hint" aria-hidden="true" className="hidden hints-session:inline-flex">
+        {hint}
+      </Kbd>
+    ) : null}
     {actions}
   </div>
 );

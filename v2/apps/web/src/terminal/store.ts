@@ -2,13 +2,14 @@ import { SessionId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
-import { leaf, neighbor, PaneNode, panesOf, remove, split, type Direction } from "./tree";
+import { leaf, neighbor, PaneNode, panesOf, remove, resize, split, splitAround, type Direction } from "./tree";
 
 const Pane = z.strictObject({
   id: z.string().max(64),
   sessionId: SessionId.nullable(),
   title: z.string().max(120),
   cwd: z.string().max(4096).nullable(),
+  name: z.string().max(120).optional(),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -17,6 +18,7 @@ const Tab = z.strictObject({
   tree: PaneNode,
   focused: z.string().max(64),
   zoomed: z.boolean(),
+  pinned: z.boolean().optional(),
 });
 export type Tab = z.infer<typeof Tab>;
 
@@ -190,8 +192,56 @@ export const updatePane = (key: string, paneId: string, change: Partial<Omit<Pan
     const pane = workspace.panes[paneId];
     if (!pane) return workspace;
     const next = { ...pane, ...change };
-    if (next.sessionId === pane.sessionId && next.title === pane.title && next.cwd === pane.cwd) return workspace;
+    if (
+      next.sessionId === pane.sessionId &&
+      next.title === pane.title &&
+      next.cwd === pane.cwd &&
+      next.name === pane.name
+    )
+      return workspace;
     return { ...workspace, panes: { ...workspace.panes, [paneId]: next } };
+  });
+
+const pinnedCount = (tabs: readonly Tab[]) => tabs.filter((tab) => tab.pinned).length;
+
+export const pinTab = (key: string, tabId: string) =>
+  update(key, (workspace) => {
+    const tab = workspace.tabs.find((entry) => entry.id === tabId);
+    if (!tab) return workspace;
+    const rest = workspace.tabs.filter((entry) => entry.id !== tabId);
+    const next = { ...tab, pinned: !tab.pinned };
+    rest.splice(pinnedCount(rest), 0, next);
+    return { ...workspace, tabs: rest };
+  });
+
+export const moveTab = (key: string, tabId: string, step: 1 | -1) =>
+  update(key, (workspace) => {
+    const index = workspace.tabs.findIndex((entry) => entry.id === tabId);
+    const tab = workspace.tabs[index];
+    const other = workspace.tabs[index + step];
+    if (!tab || !other || Boolean(other.pinned) !== Boolean(tab.pinned)) return workspace;
+    const tabs = [...workspace.tabs];
+    tabs[index] = other;
+    tabs[index + step] = tab;
+    return { ...workspace, tabs };
+  });
+
+export const canMoveTab = (workspace: Workspace, tabId: string, step: 1 | -1) => {
+  const index = workspace.tabs.findIndex((entry) => entry.id === tabId);
+  const other = workspace.tabs[index + step];
+  return index !== -1 && other !== undefined && Boolean(other.pinned) === Boolean(workspace.tabs[index]?.pinned);
+};
+
+export const resizeSplit = (key: string, tabId: string, path: string, ratio: number) =>
+  update(key, (workspace) => ({
+    ...workspace,
+    tabs: workspace.tabs.map((tab) => (tab.id === tabId ? { ...tab, tree: resize(tab.tree, path, ratio) } : tab)),
+  }));
+
+export const nudgeSplit = (key: string, direction: Direction, step: number) =>
+  changeTab(key, (tab) => {
+    const around = splitAround(tab.tree, tab.focused, direction);
+    return around ? { ...tab, tree: resize(tab.tree, around.path, around.ratio + step) } : tab;
   });
 
 export const forgetBackground = (key: string, sessionId: SessionId) =>

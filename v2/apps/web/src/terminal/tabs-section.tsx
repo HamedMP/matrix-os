@@ -1,38 +1,39 @@
-import { TerminalsError, type TerminalsPort } from "@mos/client";
-import type { SessionId } from "@mos/contracts";
-import { Button } from "@mos/ui/components/button";
+import type { TerminalFacts } from "@mos/contracts";
+import { ContextMenu, type ContextAction } from "@mos/ui/components/context-menu";
 import { IconButton } from "@mos/ui/components/icon-button";
-import { MachineChip } from "@mos/ui/components/machine-chip";
-import { Popover } from "@mos/ui/components/popover";
 import { SessionTabRow } from "@mos/ui/components/session-tab-row";
-import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
+import { SectionHeader } from "@mos/ui/components/sidebar-row";
+import { StateMark } from "@mos/ui/components/state-mark";
 import { useRouter } from "@tanstack/react-router";
-import { MessageSquare, Plus, SquareTerminal } from "lucide-react";
+import { ArrowDown, ArrowUp, Pin, PinOff, Plus, X } from "lucide-react";
 import { useState } from "react";
 
-import { ChatTabRows, ClosedChatList, useOpenChatCount, useViewedChatTab } from "../chat/tabs-section";
-import { openNewChat } from "../chat/open";
-import { computerIcon, computerStatus } from "../labels";
+import { ChatTabRows, useOpenChatCount, useViewedChatTab } from "../chat/tabs-section";
+import { useCurrentPlace } from "../keyboard/navigation";
+import { useBindings } from "../keyboard/keymap";
 import { useTerminals, useWorld } from "../world";
 import { thisComputer, workspaceKeyOf } from "./actions";
+import { factsFor, paneAgent, paneName, useTerminalFacts } from "./facts";
 import { runNewTerminal } from "./keys";
-import { closeTab, forgetBackground, openTab, selectTab, useWorkspace } from "./store";
-import { paneTitle } from "./titles";
+import { SessionMark } from "./marks";
+import { renamePane } from "./rename";
+import { closeSessionTab, openSessionTab } from "./session-tabs";
+import { requestClose } from "./end-terminal";
+import { canMoveTab, focusPane, moveTab, pinTab, useWorkspace, type Pane, type Tab } from "./store";
+import { panesOf } from "./tree";
 
-const endInBackground = async (terminals: TerminalsPort, key: string, sessionId: SessionId) => {
-  try {
-    await terminals.end(sessionId);
-    forgetBackground(key, sessionId);
-  } catch (error) {
-    if (!(error instanceof TerminalsError)) throw error;
-    if (error.reason === "rejected") forgetBackground(key, sessionId);
-  }
+const AgentState = ({ facts }: { facts: TerminalFacts | undefined }) => {
+  const agent = paneAgent(facts);
+  return agent && agent.status !== "idle" ? <StateMark status={agent.status} /> : null;
 };
 
 export const TerminalTabsSection = () => {
   const world = useWorld();
   const router = useRouter();
   const terminals = useTerminals();
+  const bindings = useBindings();
+  const facts = useTerminalFacts();
+  const current = useCurrentPlace();
   const computer = thisComputer(world);
   const key = computer ? workspaceKeyOf(computer.id) : "";
   const workspace = useWorkspace(key);
@@ -41,8 +42,29 @@ export const TerminalTabsSection = () => {
   const viewingChat = useViewedChatTab() !== undefined;
   if (!computer) return null;
 
-  const show = () => void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
-  const chip = <MachineChip name={computer.name} icon={computerIcon(computer)} status={computerStatus(computer)} />;
+  const here = !viewingChat && current?.kind === "computer" && current.computerId === computer.id;
+  const left = bindings.session;
+  const factsOf = (pane: Pane | undefined) => (pane ? factsFor(facts, pane.sessionId) : undefined);
+  const menu = (tab: Tab): ContextAction[] => [
+    {
+      id: "pin",
+      label: tab.pinned ? "Unpin tab" : "Pin tab",
+      icon: tab.pinned ? <PinOff /> : <Pin />,
+      onSelect: () => pinTab(key, tab.id),
+    },
+    ...(canMoveTab(workspace, tab.id, -1)
+      ? [{ id: "up", label: "Move up", icon: <ArrowUp />, onSelect: () => moveTab(key, tab.id, -1) }]
+      : []),
+    ...(canMoveTab(workspace, tab.id, 1)
+      ? [{ id: "down", label: "Move down", icon: <ArrowDown />, onSelect: () => moveTab(key, tab.id, 1) }]
+      : []),
+    {
+      id: "close",
+      label: "Close tab",
+      icon: <X />,
+      onSelect: () => closeSessionTab(router, world, { kind: "terminal", key, tabId: tab.id, computerId: computer.id }),
+    },
+  ];
 
   return (
     <>
@@ -57,64 +79,55 @@ export const TerminalTabsSection = () => {
       />
       {expanded ? (
         <>
-          {workspace.tabs.map((tab) => {
-            const label = paneTitle(workspace.panes[tab.focused]);
+          {workspace.tabs.map((tab, index) => {
+            const focused = workspace.panes[tab.focused];
+            const label = paneName(focused, factsOf(focused));
+            const selected = here && tab.id === workspace.selected;
+            const panes = panesOf(tab.tree);
+            const entry = { kind: "terminal", key, tabId: tab.id, computerId: computer.id } as const;
             return (
-              <SessionTabRow
-                key={tab.id}
-                icon={<SquareTerminal />}
-                label={label}
-                meta={chip}
-                selected={tab.id === workspace.selected && !viewingChat}
-                onSelect={() => {
-                  selectTab(key, tab.id);
-                  show();
-                }}
-                onClose={() => closeTab(key, tab.id)}
-                closeLabel={`Close ${label}. It keeps running.`}
-              />
+              <ContextMenu key={tab.id} actions={menu(tab)}>
+                <SessionTabRow
+                  icon={<SessionMark facts={factsOf(focused)} />}
+                  label={label}
+                  meta={<AgentState facts={factsOf(focused)} />}
+                  selected={selected && panes.length < 2}
+                  pinned={tab.pinned ?? false}
+                  {...(index < 9 ? { numberHint: `${left}${index + 1}` } : {})}
+                  {...(selected ? { closeHint: `${left}W` } : {})}
+                  onSelect={() => openSessionTab(router, entry)}
+                  onClose={() => closeSessionTab(router, world, entry)}
+                  closeLabel={`Close ${label}`}
+                  onRename={(name) => renamePane(terminals, key, tab.focused, name)}
+                >
+                  {panes.length > 1
+                    ? panes.map((paneId) => {
+                        const pane = workspace.panes[paneId];
+                        const name = paneName(pane, factsOf(pane));
+                        return (
+                          <SessionTabRow
+                            key={paneId}
+                            nested
+                            icon={<SessionMark facts={factsOf(pane)} />}
+                            label={name}
+                            meta={<AgentState facts={factsOf(pane)} />}
+                            selected={selected && paneId === tab.focused}
+                            onSelect={() => {
+                              focusPane(key, paneId);
+                              openSessionTab(router, entry);
+                            }}
+                            onClose={() => requestClose(key, [paneId])}
+                            closeLabel={`Close ${name}`}
+                            onRename={(next) => renamePane(terminals, key, paneId, next)}
+                          />
+                        );
+                      })
+                    : null}
+                </SessionTabRow>
+              </ContextMenu>
             );
           })}
-          <ChatTabRows />
-          <Popover title="Open a session" trigger={<SidebarRow icon={<Plus />} label="Open a session…" />}>
-            <Button variant="ghost" size="md" onClick={() => runNewTerminal(router, world)}>
-              <SquareTerminal />
-              New terminal
-            </Button>
-            <Button variant="ghost" size="md" onClick={() => openNewChat(router, world)}>
-              <MessageSquare />
-              New chat
-            </Button>
-            <ClosedChatList />
-            {workspace.background.length === 0 ? (
-              <p className="text-small text-muted-foreground">Terminals you close keep running and show up here.</p>
-            ) : (
-              <div className="flex flex-col gap-1">
-                <span className="text-caption text-muted-foreground">Running in the background</span>
-                {workspace.background.map((pane) => (
-                  <div key={pane.id} className="flex items-center gap-1.5">
-                    <span className="min-w-0 flex-1 truncate">{paneTitle(pane)}</span>
-                    <Button
-                      onClick={() => {
-                        openTab(key, pane);
-                        show();
-                      }}
-                    >
-                      Open
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        if (pane.sessionId) void endInBackground(terminals, key, pane.sessionId);
-                      }}
-                    >
-                      End
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Popover>
+          <ChatTabRows offset={workspace.tabs.length} left={left} />
         </>
       ) : null}
     </>

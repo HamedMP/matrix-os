@@ -73,6 +73,36 @@ export type RenameTerminal = z.infer<typeof RenameTerminal>;
 export const EndTerminal = z.strictObject({ sessionId: SessionId });
 export type EndTerminal = z.infer<typeof EndTerminal>;
 
+export const AgentState = z.enum(["working", "needs-you", "done", "idle", "failed"]);
+export type AgentState = z.infer<typeof AgentState>;
+
+export const TerminalAgent = z.strictObject({
+  harness: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,39}$/),
+  state: AgentState,
+  detail: z.string().max(200).nullable(),
+});
+export type TerminalAgent = z.infer<typeof TerminalAgent>;
+
+export const TerminalProcess = z.strictObject({
+  name: z.string().max(64),
+  argv: z.array(z.string().max(256)).max(8),
+});
+export type TerminalProcess = z.infer<typeof TerminalProcess>;
+
+export const TerminalFacts = z.strictObject({
+  sessionId: SessionId,
+  title: z.string().max(240),
+  name: z.string().max(120).nullable(),
+  process: TerminalProcess.nullable(),
+  cwd: Cwd.nullable(),
+  agent: TerminalAgent.nullable(),
+  turn: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
+export type TerminalFacts = z.infer<typeof TerminalFacts>;
+
+export const TerminalFactsList = z.strictObject({ terminals: z.array(TerminalFacts).max(256) });
+export type TerminalFactsList = z.infer<typeof TerminalFactsList>;
+
 export const CoreHello = z.object({
   generation: z.literal(1),
   framed: z.literal(true),

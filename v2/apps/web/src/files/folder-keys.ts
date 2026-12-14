@@ -15,11 +15,17 @@ type FolderKeys = {
 };
 
 export const gridColumns = (element: HTMLElement | null) => {
-  const items = element ? [...element.children].filter((child) => child instanceof HTMLElement) : [];
-  const top = items[0]?.offsetTop;
-  if (top === undefined) return 1;
-  const count = items.findIndex((item) => item.offsetTop !== top);
-  return count === -1 ? items.length : Math.max(1, count);
+  const items = element ? [...element.querySelectorAll("[role=option]")].slice(0, 400) : [];
+  let widest = 1;
+  let run = 0;
+  let top: number | undefined;
+  for (const item of items) {
+    const next = item.getBoundingClientRect().top;
+    run = next === top ? run + 1 : 1;
+    top = next;
+    widest = Math.max(widest, run);
+  }
+  return widest;
 };
 
 export const useFolderKeys = ({ entries, selectedIndex, columns, select, open, quickLook, rename, up }: FolderKeys) => {

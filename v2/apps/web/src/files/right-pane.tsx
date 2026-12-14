@@ -16,11 +16,10 @@ type RightPaneProps = {
   readonly previewing: boolean;
   readonly onCloseEditor: (path: string) => void;
   readonly onOpen: (entry: FileEntry) => void;
-  readonly onOpenInTab?: (entry: FileEntry) => void;
 };
 
 export const RightPane = (props: RightPaneProps) => {
-  const { folder, selected, summary, editors, previewing, onCloseEditor, onOpen, onOpenInTab } = props;
+  const { folder, selected, summary, editors, previewing, onCloseEditor, onOpen } = props;
   const prefs = useFilesPrefs();
   const [dragging, setDragging] = useState<number | null>(null);
   const editing = editors.length > 0;
@@ -52,14 +51,13 @@ export const RightPane = (props: RightPaneProps) => {
       </div>
       {editing ? (
         <div className="flex min-h-0 min-w-0 flex-1 border-l border-border">
-          <EditorGroups paths={editors} onClose={onCloseEditor} {...(onOpenInTab ? { onOpenInTab } : {})} />
+          <EditorGroups paths={editors} onClose={onCloseEditor} />
         </div>
       ) : (
         <PreviewPane
           key={selected?.path ?? folder.path}
           subject={selected ?? folder}
           {...(selected || summary === undefined ? {} : { summary })}
-          opensInTab={false}
           onOpen={onOpen}
         />
       )}

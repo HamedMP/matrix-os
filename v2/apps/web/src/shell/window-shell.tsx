@@ -2,7 +2,6 @@ import "./shell.css";
 
 import { currentHost } from "@mos/client/host";
 import { IconButton } from "@mos/ui/components/icon-button";
-import { PlaceTab } from "@mos/ui/components/place-tab";
 import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
@@ -11,18 +10,15 @@ import { ChevronLeft, ChevronRight, FolderOpen, Layers, PanelLeft, Settings } fr
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { ModeSwitcher } from "../desktop/mode-switcher";
-import { goToPlace, useCurrentPlace } from "../keyboard/navigation";
-import { closePlace, openPlace, placeKey, usePlaces } from "../keyboard/places";
+import { useCurrentPlace } from "../keyboard/navigation";
+import { openPlace } from "../keyboard/places";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
-import { useBindings } from "../keyboard/keymap";
 import { lastFilesPath } from "../files/paths";
 import { useKeyboard } from "../keyboard/use-keyboard";
 import { placeView } from "../library/place-view";
-import { workspaceKeyOf } from "../terminal/actions";
 import { TerminalKeys } from "../terminal/keys";
-import { useAllWorkspaces } from "../terminal/store";
-import { selectedTerminalTitle } from "../terminal/titles";
 import { useWorld } from "../world";
+import { PlaceBar } from "./place-bar";
 import { Sidebar } from "./sidebar";
 import {
   setSidebarWidth,
@@ -62,11 +58,6 @@ export const WindowShell = () => {
   const current = useCurrentPlace();
   const onSettings = current?.kind === "settings";
   const onFiles = current?.kind === "files" || current?.kind === "file";
-  const places = usePlaces();
-  const terminalWorkspaces = useAllWorkspaces();
-  const terminalLabel = (computerId: string) => selectedTerminalTitle(terminalWorkspaces[workspaceKeyOf(computerId)]);
-  const bindings = useBindings();
-  const currentKey = current ? placeKey(current) : undefined;
   const currentExists = current !== undefined && placeView(current, world) !== undefined;
 
   useEffect(() => {
@@ -139,33 +130,7 @@ export const WindowShell = () => {
       </div>
 
       <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
-        <div role="tablist" aria-label="Places" className="flex h-10 shrink-0 items-center gap-1.5 px-2 app-drag">
-          {collapsed ? (
-            <span className="app-no-drag">
-              <IconButton label="Show sidebar ⌘B" icon={<PanelLeft />} onClick={toggleSidebar} />
-            </span>
-          ) : null}
-          {places.map((place, index) => {
-            const key = placeKey(place);
-            const view = placeView(place, world, terminalLabel);
-            if (!view) return null;
-            return (
-              <span key={key} className="app-no-drag">
-                <PlaceTab
-                  icon={view.icon}
-                  label={view.label}
-                  active={key === currentKey}
-                  onSelect={() => void goToPlace(router, place)}
-                  onClose={() => {
-                    const next = closePlace(key);
-                    if (key === currentKey && next) void goToPlace(router, next);
-                  }}
-                  {...(index < 9 ? { hint: `${bindings.place}${index + 1}` } : {})}
-                />
-              </span>
-            );
-          })}
-        </div>
+        <PlaceBar current={current} collapsed={collapsed} />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Outlet />
         </div>

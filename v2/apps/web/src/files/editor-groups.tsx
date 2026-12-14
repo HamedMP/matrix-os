@@ -1,4 +1,3 @@
-import type { FileEntry } from "@mos/contracts";
 import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { Fragment, useEffect, useRef, useState } from "react";
 
@@ -7,7 +6,6 @@ import { LoadingState } from "./loading";
 import { FileProblem } from "./problem";
 import { knownEntry } from "./query-cache";
 import { useDelayed, useEntry } from "./use-files";
-import { OpenInTabContext } from "./viewer-bar";
 
 export const editorGroupLimit = 3;
 const minGroup = 260;
@@ -42,10 +40,9 @@ const useWidth = () => {
 type EditorGroupsProps = {
   readonly paths: readonly string[];
   readonly onClose: (path: string) => void;
-  readonly onOpenInTab?: (entry: FileEntry) => void;
 };
 
-export const EditorGroups = ({ paths, onClose, onOpenInTab }: EditorGroupsProps) => {
+export const EditorGroups = ({ paths, onClose }: EditorGroupsProps) => {
   const { ref, width } = useWidth();
   const [weights, setWeights] = useState<Readonly<Record<string, number>>>({});
   const weight = (path: string | undefined) => (path === undefined ? 1 : (weights[path] ?? 1));
@@ -59,36 +56,34 @@ export const EditorGroups = ({ paths, onClose, onOpenInTab }: EditorGroupsProps)
   };
 
   return (
-    <OpenInTabContext value={onOpenInTab ?? null}>
-      <div ref={ref} className="flex min-h-0 min-w-0 flex-1">
-        {paths.map((path, index) => {
-          const next = paths[index + 1];
-          return (
-            <Fragment key={path}>
-              <section
-                aria-label={`Editor ${index + 1}`}
-                className="flex min-h-0 min-w-0 flex-col border-l border-border first:border-l-0"
-                style={{ flexGrow: weight(path), flexBasis: 0 }}
-              >
-                <Group path={path} onClose={() => onClose(path)} />
-              </section>
-              {next === undefined ? null : (
-                <div className="relative z-10 -mx-1 flex">
-                  <ResizeHandle
-                    label="Resize editors"
-                    value={Math.round(px(path))}
-                    min={minGroup}
-                    max={Math.max(minGroup, Math.round(px(path) + px(next) - minGroup))}
-                    onPreview={(value) => resize(path, next, value)}
-                    onCommit={(value) => resize(path, next, value)}
-                    onReset={() => setWeights((current) => ({ ...current, [path]: 1, [next]: 1 }))}
-                  />
-                </div>
-              )}
-            </Fragment>
-          );
-        })}
-      </div>
-    </OpenInTabContext>
+    <div ref={ref} className="flex min-h-0 min-w-0 flex-1">
+      {paths.map((path, index) => {
+        const next = paths[index + 1];
+        return (
+          <Fragment key={path}>
+            <section
+              aria-label={`Editor ${index + 1}`}
+              className="flex min-h-0 min-w-0 flex-col border-l border-border first:border-l-0"
+              style={{ flexGrow: weight(path), flexBasis: 0 }}
+            >
+              <Group path={path} onClose={() => onClose(path)} />
+            </section>
+            {next === undefined ? null : (
+              <div className="relative z-10 -mx-1 flex">
+                <ResizeHandle
+                  label="Resize editors"
+                  value={Math.round(px(path))}
+                  min={minGroup}
+                  max={Math.max(minGroup, Math.round(px(path) + px(next) - minGroup))}
+                  onPreview={(value) => resize(path, next, value)}
+                  onCommit={(value) => resize(path, next, value)}
+                  onReset={() => setWeights((current) => ({ ...current, [path]: 1, [next]: 1 }))}
+                />
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </div>
   );
 };

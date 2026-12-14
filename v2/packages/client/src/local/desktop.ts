@@ -8,6 +8,7 @@ import {
   type ControlMethod,
   type LinkStatus,
   type PortRole,
+  type TerminalFacts,
 } from "@mos/contracts";
 
 import type { DesktopTerminalBridge } from "./bridge.ts";
@@ -27,6 +28,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
   const pending = new Map<number, Pending>();
   const listeners = new Set<() => void>();
   let status = connecting;
+  let facts: readonly TerminalFacts[] = [];
   let control: MessagePort | null = null;
   let nextId = 1;
 
@@ -59,6 +61,10 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
       const message = ControlMessage.safeParse(event.data);
       if (!message.success) return;
       if (message.data.kind === "status") return publish(message.data.status);
+      if (message.data.kind === "facts") {
+        facts = message.data.facts.terminals;
+        return publish(status);
+      }
       const waiting = pending.get(message.data.id);
       if (!waiting) return;
       pending.delete(message.data.id);
@@ -92,6 +98,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort =
   return {
     availability: "desktop",
     status: () => status,
+    facts: () => facts,
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => listeners.delete(onChange);

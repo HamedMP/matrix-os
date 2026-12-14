@@ -2,6 +2,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import type { MouseEvent, ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Kbd } from "./kbd";
 
 type FileMenuItem = {
   readonly id: string;
@@ -53,9 +54,7 @@ const FileContextMenu = ({ groups, onTarget, children }: FileContextMenuProps) =
                   >
                     {item.icon}
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {item.shortcut ? (
-                      <kbd className="font-sans text-caption text-faint-foreground">{item.shortcut}</kbd>
-                    ) : null}
+                    {item.shortcut ? <Kbd className="ml-4">{item.shortcut}</Kbd> : null}
                   </ContextMenuPrimitive.Item>
                 ))}
               </ContextMenuPrimitive.Group>

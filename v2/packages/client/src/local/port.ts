@@ -1,4 +1,12 @@
-import type { AttachFailure, AttachTerminal, DisplayFacts, LinkStatus, SessionId, TerminalEnd } from "@mos/contracts";
+import type {
+  AttachFailure,
+  AttachTerminal,
+  DisplayFacts,
+  LinkStatus,
+  SessionId,
+  TerminalEnd,
+  TerminalFacts,
+} from "@mos/contracts";
 
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
@@ -33,6 +41,7 @@ export class TerminalsError extends Error {
 export type TerminalsPort = {
   readonly availability: TerminalsAvailability;
   readonly status: () => LinkStatus;
+  readonly facts: () => readonly TerminalFacts[];
   readonly subscribe: (onChange: () => void) => () => void;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
   readonly rename: (sessionId: SessionId, title: string) => Promise<void>;

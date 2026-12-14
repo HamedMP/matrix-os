@@ -1,6 +1,6 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal";
+export type ShortcutScope = "everywhere" | "terminal" | "files";
 
 export type Shortcut = {
   readonly id: string;
@@ -28,13 +28,34 @@ export const modifierNames: Readonly<Record<string, string>> = {
 export const describeModifier = (modifier: string) =>
   `${modifier} ${[...modifier].map((key) => modifierNames[key] ?? key).join(" ")}`;
 
+const closeOwner = (bindings: Bindings, modifier: string) =>
+  bindings.place === modifier ? "close-place" : bindings.session === modifier ? "close-session" : undefined;
+
+const shadowing = (bindings: Bindings, modifier: string) => {
+  const owner = closeOwner(bindings, modifier);
+  return owner ? { shadows: owner } : {};
+};
+
 export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly ShortcutGroup[] => [
   {
     id: "place",
     title: "Place tabs",
-    description: "Tabs across the top of the window.",
+    description: "Tabs across the top of the window. Hold the modifier to number them.",
     modifierGroup: "place",
-    shortcuts: [{ id: "place-go", label: "Go to place tab 1–9", keys: [...bindings.place, "1–9"] }],
+    shortcuts: [
+      { id: "place-go", label: "Go to place tab 1–9", keys: [...bindings.place, "1–9"] },
+      { id: "close-place", label: "Close top tab", keys: [...bindings.place, "W"] },
+    ],
+  },
+  {
+    id: "session",
+    title: "Session tabs",
+    description: "Tabs in the sidebar. Hold the modifier to number them.",
+    modifierGroup: "session",
+    shortcuts: [
+      { id: "session-go", label: "Go to left tab 1–9", keys: [...bindings.session, "1–9"] },
+      { id: "close-session", label: "Close left tab", keys: [...bindings.session, "W"] },
+    ],
   },
   {
     id: "computer",
@@ -61,12 +82,13 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     modifierGroup: null,
     shortcuts: [
       { id: "overview", label: "Current overview", keys: ["⌘", "0"] },
-      { id: "close-place", label: "Close place tab", keys: ["⌘", "W"] },
       { id: "next-place", label: "Next place tab", keys: ["⌃", "Tab"] },
       { id: "previous-place", label: "Previous place tab", keys: ["⌃", "⇧", "Tab"] },
+      { id: "back-forward", label: "Back / Forward", keys: ["⌘", "[ ]"] },
       { id: "back", label: "Back", keys: ["⌘", "⌥", "←"] },
       { id: "forward", label: "Forward", keys: ["⌘", "⌥", "→"] },
-      { id: "go-to", label: "Go to or search", keys: ["⌘", "K"] },
+      { id: "go-to", label: "Search Studio", keys: ["⌘", "K"] },
+      { id: "chat-new", label: "New chat", keys: ["⌘", "N"] },
     ],
   },
   {
@@ -78,17 +100,59 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },
       { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"], scope: "terminal" },
-      { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"], scope: "terminal" },
+      {
+        id: "terminal-focus",
+        label: "Previous / next pane",
+        keys: ["⌘", "[ ]"],
+        scope: "terminal",
+        shadows: "back-forward",
+      },
       { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"], scope: "terminal" },
       {
         id: "terminal-close-pane",
-        label: "Close pane, keeps running (last pane closes the tab)",
+        label: "Close pane, asks if something runs (last pane closes the tab)",
         keys: ["⌘", "W"],
         scope: "terminal",
-        shadows: "close-place",
+        ...shadowing(bindings, "⌘"),
       },
-      { id: "terminal-end", label: "End terminal (asks first)", keys: ["⌘", "⌥", "W"], scope: "terminal" },
-      { id: "terminal-reopen", label: "Reopen last closed terminal", keys: ["⌘", "⇧", "T"] },
+      { id: "terminal-resize", label: "Resize the focused split", keys: ["⌘", "⌃", "← → ↑ ↓"], scope: "terminal" },
+    ],
+  },
+  {
+    id: "files",
+    title: "Files",
+    description: "In a Files folder, on the selected item.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "files-open", label: "Open beside", keys: ["⌘", "↓"], scope: "files" },
+      { id: "files-open-tab", label: "Open in its own tab", keys: ["⌥", "⌘", "↓"], scope: "files" },
+      { id: "files-open-system", label: "Open in default app", keys: ["⇧", "⌘", "O"], scope: "files" },
+      { id: "files-up", label: "Enclosing folder", keys: ["⌘", "↑"], scope: "files" },
+      { id: "files-quick-look", label: "Quick Look", keys: ["Space"], scope: "files" },
+      { id: "files-rename", label: "Rename", keys: ["↵"], scope: "files" },
+      { id: "files-new-file", label: "New file", keys: ["⌘", "N"], scope: "files", shadows: "chat-new" },
+      { id: "files-new-folder", label: "New folder", keys: ["⇧", "⌘", "N"], scope: "files" },
+      { id: "files-add", label: "Add files", keys: ["⌘", "U"], scope: "files" },
+      { id: "files-duplicate", label: "Duplicate", keys: ["⌘", "D"], scope: "files" },
+      { id: "files-copy", label: "Copy", keys: ["⌘", "C"], scope: "files" },
+      { id: "files-paste", label: "Paste / move here", keys: ["⌘", "V"], scope: "files" },
+      { id: "files-move", label: "Move here", keys: ["⌥", "⌘", "V"], scope: "files" },
+      { id: "files-paste-into", label: "Paste into selected folder", keys: ["⇧", "⌘", "V"], scope: "files" },
+      { id: "files-copy-path", label: "Copy path", keys: ["⌥", "⌘", "C"], scope: "files" },
+      { id: "files-reveal", label: "Show in Finder or file manager", keys: ["⌥", "⌘", "R"], scope: "files" },
+      { id: "files-save-copy", label: "Save a copy", keys: ["⇧", "⌘", "S"], scope: "files" },
+      { id: "files-trash", label: "Move to Trash (asks first)", keys: ["⌘", "⌫"], scope: "files" },
+      { id: "files-search", label: "Search this folder", keys: ["⌘", "F"], scope: "files" },
+      { id: "files-hidden", label: "Show or hide hidden files", keys: ["⇧", "⌘", "."], scope: "files" },
+      { id: "files-preview", label: "Show or hide preview", keys: ["⇧", "⌘", "P"], scope: "files" },
+      {
+        id: "files-sort",
+        label: "Sort by name / kind / date modified / size",
+        keys: ["⌃", "⌥", "⌘", "1 2 3 4"],
+        scope: "files",
+      },
+      { id: "files-order", label: "Ascending / descending", keys: ["⌃", "⌥", "⌘", "↑ ↓"], scope: "files" },
+      { id: "files-group", label: "Group by none / kind / date", keys: ["⌃", "⌥", "⌘", "0 5 6"], scope: "files" },
     ],
   },
   {

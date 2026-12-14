@@ -1,6 +1,7 @@
 mod attach;
 mod engine;
 mod error;
+mod facts;
 mod files;
 mod layout;
 mod link;
@@ -38,6 +39,7 @@ fn log(event: &str, detail: impl std::fmt::Display) {
 struct Core {
     paths: Paths,
     status: watch::Receiver<engine::Status>,
+    facts: watch::Receiver<Value>,
     computer: String,
     stop: watch::Sender<bool>,
 }
@@ -61,11 +63,19 @@ async fn serve(paths: Paths) -> Result<()> {
     let (stop, mut stopping) = watch::channel(false);
     let (tx, status) = watch::channel(engine::Status::starting());
     let supervisor = tokio::spawn(engine::supervise(paths.clone(), tx, stopping.clone()));
+    let (facts_tx, facts) = watch::channel(Value::Null);
+    let watcher = tokio::spawn(facts::watch(
+        paths.clone(),
+        status.clone(),
+        facts_tx,
+        stopping.clone(),
+    ));
     let core = Arc::new(Core {
         paths,
         computer,
         stop,
         status,
+        facts,
     });
     let mut links = JoinSet::new();
     let mut term = signal(SignalKind::terminate())?;
@@ -96,6 +106,7 @@ async fn serve(paths: Paths) -> Result<()> {
     if let Err(e) = supervisor.await? {
         log("shutdown_error", e);
     }
+    watcher.await?;
     if timeout(wire::DEADLINE, async {
         while let Some(result) = links.join_next().await {
             if let Err(e) = result {

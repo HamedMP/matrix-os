@@ -52,3 +52,20 @@ it("clamps pane widths to their limits", () => {
   expect(prefs().editorWidth).toBe(state.editorWidthLimits.min);
   expect(prefs().previewWidth).toBe(state.previewWidthLimits.max);
 });
+
+it("remembers sort and grouping per folder, bounded, and uses the last choice elsewhere", () => {
+  state.setSort("~/Downloads", { key: "modified", direction: "descending" });
+  state.setGroup("~/Downloads", "date");
+  state.setSort("~/code", { key: "name", direction: "ascending" });
+  expect(state.arrangementFor(prefs(), "~/Downloads")).toEqual({
+    sort: { key: "modified", direction: "descending" },
+    group: "date",
+  });
+  expect(state.arrangementFor(prefs(), "~/code")).toEqual({
+    sort: { key: "name", direction: "ascending" },
+    group: "date",
+  });
+  for (let index = 0; index < state.folderViewLimit + 5; index++) state.setGroup(`~/g${index}`, "kind");
+  expect(Object.keys(prefs().arrangements)).toHaveLength(state.folderViewLimit);
+  expect(prefs().arrangements["~/Downloads"]).toBeUndefined();
+});

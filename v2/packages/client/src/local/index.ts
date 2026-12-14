@@ -1,13 +1,15 @@
-import type { LinkStatus } from "@mos/contracts";
+import type { LinkStatus, TerminalFacts } from "@mos/contracts";
 
 import { desktopTerminals } from "./desktop.ts";
 import { TerminalsError, type TerminalsPort } from "./port.ts";
 
 const unavailable: LinkStatus = { state: "unavailable", computerId: null, core: null };
+const noFacts: readonly TerminalFacts[] = [];
 
 export const webTerminals: TerminalsPort = {
   availability: "needs-desktop",
   status: () => unavailable,
+  facts: () => noFacts,
   subscribe: () => () => undefined,
   start: () => Promise.reject(new TerminalsError("unavailable")),
   rename: () => Promise.reject(new TerminalsError("unavailable")),

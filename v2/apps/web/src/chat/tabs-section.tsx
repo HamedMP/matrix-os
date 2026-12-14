@@ -27,7 +27,7 @@ const chipName = (name: string) => name.split(" ")[0] ?? name;
 
 const harnessIcon = (tab: ChatTab) => (tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />);
 
-export const ChatTabRows = () => {
+export const ChatTabRows = ({ offset, left }: { readonly offset: number; readonly left: string }) => {
   const world = useWorld();
   const router = useRouter();
   const viewed = useViewedChatTab();
@@ -41,8 +41,10 @@ export const ChatTabRows = () => {
     else void router.navigate({ to: "/" });
   };
 
-  return open.map((tab) => {
+  const mixed = new Set(open.map((tab) => tab.computerId)).size > 1;
+  return open.map((tab, index) => {
     const computer = world.computers.find((candidate) => candidate.id === tab.computerId);
+    const number = offset + index + 1;
     return (
       <SessionTabRow
         key={tab.id}
@@ -53,7 +55,7 @@ export const ChatTabRows = () => {
             {tab.status === "working" || tab.status === "needs-you" || tab.status === "failed" ? (
               <StatusDot status={tab.status} />
             ) : null}
-            {computer && !computer.isThisComputer ? (
+            {computer && mixed ? (
               <MachineChip
                 name={chipName(computer.name)}
                 icon={computerIcon(computer)}
@@ -63,6 +65,8 @@ export const ChatTabRows = () => {
           </>
         }
         selected={tab.id === viewed}
+        {...(number <= 9 ? { numberHint: `${left}${number}` } : {})}
+        {...(tab.id === viewed ? { closeHint: `${left}W` } : {})}
         onSelect={() => void showChat(router, tab.id)}
         onClose={() => close(tab)}
         closeLabel={tab.sessionId ? `Close ${tab.title}. The chat is kept.` : `Discard ${tab.title}`}

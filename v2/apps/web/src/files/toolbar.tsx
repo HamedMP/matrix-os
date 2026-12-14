@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { KeyboardEvent, RefObject } from "react";
 
+import { ViewOptions } from "./arrange";
 import { createEntry, uploadFiles } from "./file-ops";
 import { pickFiles } from "./pick-files";
 import { useFiles } from "./use-files";
@@ -88,7 +89,7 @@ export const FolderTools = ({ folder, query, onQuery, searchRef }: FolderToolsPr
           />
           <IconButton
             size="sm"
-            label="Add files"
+            label="Add files ⌘U"
             icon={<Upload />}
             onClick={() => void pickFiles().then((picked) => uploadFiles(files, folder.path, picked))}
           />
@@ -103,6 +104,9 @@ export const FolderTools = ({ folder, query, onQuery, searchRef }: FolderToolsPr
           refocus();
         }}
       />
+      <span className="ml-1 flex">
+        <ViewOptions folder={folder.path} />
+      </span>
       <span className="ml-1 flex">
         <IconButton
           size="sm"

@@ -5,12 +5,13 @@ import { useEffect } from "react";
 import { appById } from "../apps/registry";
 import { closeTopWindow, openApp } from "../desktop/windows";
 import { markKeyboardInput } from "../input-modality";
-import { setGoToOpen } from "../library/go-to";
+import { setFinderOpen } from "../library/finder";
 import { setMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
 import { runNewTerminal } from "../terminal/keys";
 import { quitEndingTerminals } from "../terminal/quit";
-import { closeFocusedPane } from "../terminal/shortcuts";
+import { activeSessionTab, closeSessionTab, openSessionTab, sessionTabs } from "../terminal/session-tabs";
+import { closeFocusedPane, focusedInTerminal } from "../terminal/shortcuts";
 import { setThemePreference } from "../theme";
 import { useTerminals, useWorld } from "../world";
 import { binding, isTyping, modifierOf } from "./keymap";
@@ -24,12 +25,24 @@ const webMenu: Readonly<Record<string, DesktopCommand>> = {
   "⌘KeyW": "close-tab",
 };
 
+const inTerminal = (target: EventTarget | null) => target instanceof Element && target.closest(".xterm") !== null;
+
+const typingText = (target: EventTarget | null) => isTyping(target) && !inTerminal(target);
+
+const openOverlay = () => document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") !== null;
+
 const showHints = (event: KeyboardEvent | FocusEvent) => {
   if (quickSelectTarget()) return;
   const root = document.documentElement;
   const modifier =
-    event instanceof KeyboardEvent && (event.metaKey || !isTyping(event.target)) ? modifierOf(event) : "";
+    event instanceof KeyboardEvent &&
+    !event.isComposing &&
+    (event.metaKey || !typingText(event.target)) &&
+    !openOverlay()
+      ? modifierOf(event)
+      : "";
   if (modifier && modifier === binding("place")) root.dataset.hints = "place";
+  else if (modifier && modifier === binding("session")) root.dataset.hints = "session";
   else if (modifier && modifier === binding("computer")) root.dataset.hints = "computer";
   else delete root.dataset.hints;
 };
@@ -47,13 +60,19 @@ export const useKeyboard = () => {
       if (onDesktop && settings) openApp(settings);
       else void router.navigate({ to: "/settings" });
     };
+    const closeLeftTab = () => {
+      const active = activeSessionTab(router, world);
+      if (active) closeSessionTab(router, world, active);
+    };
     const run = (command: DesktopCommand) => {
       if (command === "toggle-sidebar") {
         if (!onDesktop) toggleSidebar();
       } else if (command === "open-settings") openSettings();
       else if (command === "close-tab") {
         if (onDesktop) closeTopWindow();
-        else if (!closeFocusedPane()) closeActivePlace(router);
+        else if (closeFocusedPane()) return;
+        else if (binding("place") === "⌘") closeActivePlace(router);
+        else if (binding("session") === "⌘") closeLeftTab();
       } else if (command === "mode-studio") setMode("studio");
       else if (command === "mode-desktop") setMode("desktop");
       else if (command === "appearance-system") setThemePreference("system");
@@ -92,7 +111,33 @@ export const useKeyboard = () => {
       if (onDesktop) return;
       if (modifier === "⌘" && event.code === "KeyK") {
         event.preventDefault();
-        setGoToOpen(true);
+        setFinderOpen(true);
+        return;
+      }
+      if (event.code === "KeyW" && modifier !== "⌘" && !event.repeat) {
+        if (modifier === binding("place")) {
+          event.preventDefault();
+          closeActivePlace(router);
+          return;
+        }
+        if (modifier === binding("session")) {
+          event.preventDefault();
+          closeLeftTab();
+          return;
+        }
+      }
+      if (digit >= 1 && modifier === binding("session") && !typingText(event.target)) {
+        const tab = sessionTabs(world)[digit - 1];
+        if (!tab) return;
+        event.preventDefault();
+        openSessionTab(router, tab);
+        return;
+      }
+      if (modifier === "⌘" && (event.code === "BracketLeft" || event.code === "BracketRight")) {
+        if (typing || focusedInTerminal()) return;
+        event.preventDefault();
+        if (event.code === "BracketLeft") router.history.back();
+        else router.history.forward();
         return;
       }
       const quick = quickSelectTarget();

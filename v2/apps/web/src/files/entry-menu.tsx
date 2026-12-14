@@ -48,13 +48,21 @@ const entryGroups = (entry: FileEntry, actions: MenuActions): FileMenuItem[][] =
     [
       {
         id: "open",
-        label: file ? "Open beside" : "Open",
+        label: "Open",
         icon: file ? <PanelRightOpen /> : <FolderOpen />,
         shortcut: "⌘↓",
         onSelect: () => actions.open(entry),
       },
       ...(file && openInTab
-        ? [{ id: "tab", label: "Open in new tab", icon: <AppWindow />, onSelect: () => openInTab(entry) }]
+        ? [
+            {
+              id: "tab",
+              label: "Open in its own tab",
+              icon: <AppWindow />,
+              shortcut: "⌥⌘↓",
+              onSelect: () => openInTab(entry),
+            },
+          ]
         : []),
       ...(file
         ? [
@@ -62,6 +70,7 @@ const entryGroups = (entry: FileEntry, actions: MenuActions): FileMenuItem[][] =
               id: "system",
               label: "Open in default app",
               icon: <ExternalLink />,
+              shortcut: "⇧⌘O",
               onSelect: () => actions.openWithSystem(entry),
             },
             {
@@ -90,14 +99,27 @@ const entryGroups = (entry: FileEntry, actions: MenuActions): FileMenuItem[][] =
               id: "paste",
               label: "Paste into folder",
               icon: <ClipboardPaste />,
+              shortcut: "⇧⌘V",
               onSelect: () => actions.paste(entry.path),
             },
           ]
         : []),
     ],
     [
-      { id: "download", label: "Save a copy…", icon: <Download />, onSelect: () => actions.download(entry) },
-      { id: "reveal", label: actions.revealLabel, icon: <FolderOpen />, onSelect: () => actions.reveal(entry) },
+      {
+        id: "download",
+        label: "Save a copy…",
+        icon: <Download />,
+        shortcut: "⇧⌘S",
+        onSelect: () => actions.download(entry),
+      },
+      {
+        id: "reveal",
+        label: actions.revealLabel,
+        icon: <FolderOpen />,
+        shortcut: "⌥⌘R",
+        onSelect: () => actions.reveal(entry),
+      },
       { id: "path", label: "Copy path", icon: <Link />, shortcut: "⌥⌘C", onSelect: () => actions.copyPath(entry) },
     ],
     [
@@ -123,7 +145,7 @@ const folderGroups = (folder: FileEntry, actions: MenuActions): FileMenuItem[][]
       shortcut: "⇧⌘N",
       onSelect: () => actions.create("folder"),
     },
-    { id: "upload", label: "Add files…", icon: <Upload />, onSelect: actions.upload },
+    { id: "upload", label: "Add files…", icon: <Upload />, shortcut: "⌘U", onSelect: actions.upload },
   ],
   actions.canPaste
     ? [
@@ -144,8 +166,14 @@ const folderGroups = (folder: FileEntry, actions: MenuActions): FileMenuItem[][]
       shortcut: "⇧⌘.",
       onSelect: actions.toggleHidden,
     },
-    { id: "reveal", label: actions.revealLabel, icon: <FolderOpen />, onSelect: () => actions.reveal(folder) },
-    { id: "path", label: "Copy path", icon: <Link />, onSelect: () => actions.copyPath(folder) },
+    {
+      id: "reveal",
+      label: actions.revealLabel,
+      icon: <FolderOpen />,
+      shortcut: "⌥⌘R",
+      onSelect: () => actions.reveal(folder),
+    },
+    { id: "path", label: "Copy path", icon: <Link />, shortcut: "⌥⌘C", onSelect: () => actions.copyPath(folder) },
   ],
 ];
 

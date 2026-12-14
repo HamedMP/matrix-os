@@ -5,7 +5,11 @@ import opencode from "../assets/harnesses/opencode.png";
 import pi from "../assets/harnesses/pi.png";
 import { cn } from "../lib/utils";
 
-type Harness = "claude-code" | "codex" | "opencode" | "pi" | "antigravity" | "hermes";
+const harnesses = ["claude-code", "codex", "opencode", "pi", "antigravity", "hermes", "gemini"] as const;
+
+type Harness = (typeof harnesses)[number];
+
+const isHarness = (value: string): value is Harness => harnesses.some((harness) => harness === value);
 
 const marks: Partial<Record<Harness, string>> = {
   "claude-code": claudeCode,
@@ -22,6 +26,7 @@ export const harnessNames: Record<Harness, string> = {
   pi: "Pi",
   antigravity: "Antigravity",
   hermes: "Hermes",
+  gemini: "Gemini",
 };
 
 type HarnessIconProps = { readonly harness: Harness; readonly size?: "sm" | "md" };
@@ -50,4 +55,4 @@ const HarnessIcon = ({ harness, size = "md" }: HarnessIconProps) => {
   );
 };
 
-export { HarnessIcon, type Harness };
+export { HarnessIcon, isHarness, type Harness };

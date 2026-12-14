@@ -1,7 +1,7 @@
 import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { CoreHello, CoreStatus, type LinkStatus } from "@mos/contracts";
+import { CoreHello, CoreStatus, TerminalFactsList, type LinkStatus, type TerminalFacts } from "@mos/contracts";
 
 import { encodeFrame, FrameReader, LineReader, type Frame } from "./frames.ts";
 
@@ -30,7 +30,7 @@ const hello = JSON.stringify({
   jsonrpc: "2.0",
   id: 1,
   method: "hello",
-  params: { framed: true, generation: 1, features: ["core.status"] },
+  params: { framed: true, generation: 1, features: ["core.status", "terminals.facts"] },
 });
 
 export class CoreLink {
@@ -39,10 +39,12 @@ export class CoreLink {
   private readonly pending = new Map<number, Pending>();
   private readonly channels = new Map<number, ChannelSink>();
   status: LinkStatus = { state: "connecting", computerId: null, core: null };
+  facts: readonly TerminalFacts[] = [];
 
   constructor(
     private readonly onStatus: (status: LinkStatus) => void,
     private readonly onLost: () => void,
+    private readonly onFacts: () => void = () => undefined,
   ) {}
 
   connect(socketPath: string) {
@@ -155,6 +157,14 @@ export class CoreLink {
         if (core.success) this.publish({ ...this.status, core: core.data });
         continue;
       }
+      if (Reflect.get(message, "method") === "terminals.facts") {
+        const facts = TerminalFactsList.safeParse(Reflect.get(message, "params"));
+        if (facts.success) {
+          this.facts = facts.data.terminals;
+          this.onFacts();
+        }
+        continue;
+      }
       const id = Reflect.get(message, "id");
       const pending = typeof id === "number" ? this.pending.get(id) : undefined;
       if (!pending || typeof id !== "number") continue;
@@ -181,6 +191,10 @@ export class CoreLink {
     const sinks = [...this.channels.values()];
     this.channels.clear();
     for (const sink of sinks) sink.closed(Buffer.alloc(0));
+    if (this.facts.length > 0) {
+      this.facts = [];
+      this.onFacts();
+    }
     if (this.status.state === "ready") this.publish({ state: "connecting", computerId: null, core: null });
   }
 

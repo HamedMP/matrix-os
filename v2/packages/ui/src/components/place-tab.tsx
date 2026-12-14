@@ -11,41 +11,70 @@ type PlaceTabProps = {
   readonly onSelect: () => void;
   readonly onClose?: () => void;
   readonly hint?: string;
+  readonly closeHint?: string;
+  readonly title?: string;
+  readonly status?: ReactNode;
 };
 
-const PlaceTab = ({ icon, label, active, onSelect, onClose, hint }: PlaceTabProps) => (
-  <div
-    role="tab"
-    aria-selected={active}
-    className={cn(
-      "group/tab flex h-tab w-40 items-center gap-2 rounded-md border px-2.5 text-body select-none",
-      active ? "border-border bg-card text-foreground" : "border-transparent text-muted-foreground hover:bg-accent",
-    )}
-  >
-    <button
-      type="button"
-      onClick={onSelect}
-      className="flex min-w-0 flex-1 items-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+const PlaceTab = ({ icon, label, active, onSelect, onClose, hint, closeHint, title, status }: PlaceTabProps) => {
+  const showsClose = active && closeHint !== undefined;
+  return (
+    <div
+      role="tab"
+      aria-selected={active}
+      className={cn(
+        "group/tab relative flex h-7.75 max-w-54 min-w-23.5 shrink-0 items-center rounded-md pr-1.25 text-body select-none",
+        active ? "bg-sidebar-hover text-foreground" : "text-muted-foreground hover:bg-accent",
+        showsClose && "hints-place:min-w-34",
+      )}
     >
-      {icon}
-      <span className="truncate">{label}</span>
-    </button>
-    {hint === undefined ? null : (
-      <span className="hidden hints-place:contents">
-        <Kbd>{hint}</Kbd>
-      </span>
-    )}
-    {onClose === undefined ? null : (
       <button
         type="button"
-        aria-label={`Close ${label}`}
-        onClick={onClose}
-        className="relative grid size-4 place-items-center rounded-sm text-faint-foreground outline-none before:absolute before:-inset-1.5 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring hints-place:hidden"
+        onClick={onSelect}
+        title={[title ?? label, hint, showsClose ? `Close ${closeHint}` : undefined].filter(Boolean).join("  ")}
+        className={cn(
+          "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-2 pl-2.75 outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.75 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+          showsClose && "hints-place:pr-17",
+        )}
       >
-        <X className="size-3.5" />
+        {icon}
+        <span className="truncate">{label}</span>
+        {status}
       </button>
-    )}
-  </div>
-);
+      {hint === undefined ? null : (
+        <Kbd
+          tone="hint"
+          aria-hidden="true"
+          className={cn(
+            "absolute top-1.5 right-1.5 hidden hints-place:inline-flex",
+            showsClose && "top-1.5 right-11.5",
+          )}
+        >
+          {hint.slice(-1)}
+        </Kbd>
+      )}
+      {showsClose ? (
+        <Kbd tone="hint" className="absolute right-1.25 hidden hints-place:inline-flex">
+          {closeHint}
+        </Kbd>
+      ) : null}
+      {onClose === undefined ? null : (
+        <button
+          type="button"
+          aria-label={`Close ${label}`}
+          title={showsClose ? `Close ${label} · ${closeHint}` : `Close ${label}`}
+          onClick={onClose}
+          className={cn(
+            "grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground outline-none hover:bg-sidebar-selected hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:opacity-100",
+            active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+            hint !== undefined && "hints-place:invisible",
+          )}
+        >
+          <X className="size-3.25" />
+        </button>
+      )}
+    </div>
+  );
+};
 
 export { PlaceTab };

@@ -1,5 +1,6 @@
 import type { FileEntry } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
+import { Kbd } from "@mos/ui/components/kbd";
 import { cn } from "@mos/ui/lib/utils";
 import { FolderOpen, PanelRightOpen } from "lucide-react";
 import { useState } from "react";
@@ -13,7 +14,6 @@ import { OpenInDefaultApp } from "./viewer-bar";
 type PreviewPaneProps = {
   readonly subject: FileEntry;
   readonly summary?: string;
-  readonly opensInTab?: boolean;
   readonly onOpen?: (entry: FileEntry) => void;
   readonly fill?: boolean;
 };
@@ -38,7 +38,7 @@ const InfoRow = ({ label, value }: { readonly label: string; readonly value: str
   </div>
 );
 
-export const PreviewPane = ({ subject, summary, opensInTab = false, onOpen, fill = false }: PreviewPaneProps) => {
+export const PreviewPane = ({ subject, summary, onOpen, fill = false }: PreviewPaneProps) => {
   const computer = useComputerName();
   const [dimensions, setDimensions] = useState<Dimensions | null>(null);
   const file = subject.kind === "file";
@@ -71,7 +71,8 @@ export const PreviewPane = ({ subject, summary, opensInTab = false, onOpen, fill
         <div className="flex flex-wrap items-center gap-1">
           <Button onClick={() => onOpen(subject)}>
             {file ? <PanelRightOpen /> : <FolderOpen />}
-            {file && opensInTab ? "Open in new tab" : "Open"}
+            Open
+            <Kbd>⌘↓</Kbd>
           </Button>
           {file ? <OpenInDefaultApp entry={subject} variant="ghost" /> : null}
         </div>

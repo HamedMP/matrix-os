@@ -1,11 +1,19 @@
 import type { FileEntry, FileErrorCode } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { IconButton } from "@mos/ui/components/icon-button";
-import { AppWindow, ExternalLink, FolderOpen, X } from "lucide-react";
-import { createContext, use, useState, type ReactNode } from "react";
+import { Kbd } from "@mos/ui/components/kbd";
+import { ExternalLink, FolderOpen, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { EntryIcon, formatSize, kindLabel } from "./format";
 import { useFiles } from "./use-files";
+
+export const defaultAppShortcut = "⇧⌘O";
+
+export const isDefaultAppKey = (event: { readonly key: string; readonly shiftKey: boolean } & Modifiers) =>
+  (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "o";
+
+type Modifiers = { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean };
 
 const openProblem = (code: FileErrorCode) =>
   code === "not-allowed" ? "Matrix doesn't open programs or scripts." : "Couldn't open it in another app.";
@@ -33,7 +41,7 @@ export const OpenInDefaultApp = ({
     return (
       <IconButton
         size="sm"
-        label={problem ?? "Open in default app"}
+        label={problem ?? `Open in default app ${defaultAppShortcut}`}
         icon={<ExternalLink />}
         onClick={() => {
           if (!busy) void open();
@@ -47,14 +55,13 @@ export const OpenInDefaultApp = ({
       <Button variant={variant} disabled={busy} onClick={() => void open()}>
         <ExternalLink />
         Open in default app
+        <Kbd>{defaultAppShortcut}</Kbd>
       </Button>
     </span>
   );
 };
 
 export type ViewerLayout = "tab" | "inline";
-
-export const OpenInTabContext = createContext<((entry: FileEntry) => void) | null>(null);
 
 type ViewerBarProps = {
   readonly entry: FileEntry;
@@ -66,7 +73,6 @@ type ViewerBarProps = {
 };
 
 export const ViewerBar = ({ entry, layout = "inline", dirty = false, onClose, onReveal, children }: ViewerBarProps) => {
-  const openInTab = use(OpenInTabContext);
   return (
     <div className="@container/bar flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
       <span className="flex min-w-0 flex-1 basis-36 items-center gap-2 [&>svg]:size-4 [&>svg]:shrink-0">
@@ -80,10 +86,7 @@ export const ViewerBar = ({ entry, layout = "inline", dirty = false, onClose, on
       <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
         {children}
         <OpenInDefaultApp entry={entry} compact={layout === "inline"} />
-        {onReveal ? <IconButton size="sm" label="Show in folder" icon={<FolderOpen />} onClick={onReveal} /> : null}
-        {openInTab && layout === "inline" ? (
-          <IconButton size="sm" label="Open in new tab" icon={<AppWindow />} onClick={() => openInTab(entry)} />
-        ) : null}
+        {onReveal ? <IconButton size="sm" label="Show in folder ⌥⌘R" icon={<FolderOpen />} onClick={onReveal} /> : null}
         {layout === "inline" ? <IconButton size="sm" label="Close ⎋" icon={<X />} onClick={onClose} /> : null}
       </span>
     </div>

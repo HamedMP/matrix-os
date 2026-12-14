@@ -107,19 +107,30 @@ export const useFolderActions = ({ folder, selected, select, open, openInTab, qu
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const command = event.metaKey || event.ctrlKey;
     if (!command || event.defaultPrevented) return;
-    const key = event.key.toLowerCase();
+    const key = event.code.startsWith("Key") ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
+    const { shiftKey: shift, altKey: alt } = event;
     const run = (action: () => void) => {
       event.preventDefault();
       event.stopPropagation();
       action();
     };
-    if (key === "n") run(() => create(event.shiftKey ? "folder" : "file"));
-    else if (key === "." && event.shiftKey) run(toggleHidden);
-    else if (key === "v" && !event.shiftKey) run(() => paste(folder.path, event.altKey ? "move" : "copy"));
-    else if (!selected || event.shiftKey) return;
+    const subject = selected ?? folder;
+    if (key === "n" && !alt) run(() => create(shift ? "folder" : "file"));
+    else if ((key === "." || event.code === "Period") && shift) run(toggleHidden);
+    else if (key === "u" && !shift && !alt) run(actions.upload);
+    else if (key === "v" && shift && !alt) run(() => (selected?.kind === "folder" ? paste(selected.path) : undefined));
+    else if (key === "v" && !shift) run(() => paste(folder.path, alt ? "move" : "copy"));
+    else if (key === "r" && alt && !shift) run(() => actions.reveal(subject));
+    else if (key === "c" && alt && !shift) run(() => actions.copyPath(subject));
+    else if (!selected) return;
+    else if (key === "o" && shift && !alt)
+      run(() => (selected.kind === "file" ? actions.openWithSystem(selected) : undefined));
+    else if (key === "s" && shift && !alt) run(() => actions.download(selected));
+    else if (event.key === "ArrowDown" && alt && !shift && openInTab)
+      run(() => (selected.kind === "file" ? openInTab(selected) : undefined));
+    else if (shift || alt) return;
     else if (key === "backspace" || key === "delete") run(() => setTrashing([selected]));
     else if (key === "d") run(() => actions.duplicate(selected));
-    else if (key === "c" && event.altKey) run(() => actions.copyPath(selected));
     else if (key === "c") run(() => actions.copy(selected));
   };
 

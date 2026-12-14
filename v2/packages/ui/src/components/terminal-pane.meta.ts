@@ -10,7 +10,7 @@ export const terminalPaneMeta = {
     },
     {
       when: "Framing a chat, file or app view",
-      why: "The header is built for a terminal: mono title, working folder and computer chip.",
+      why: "The header is built for a terminal: state mark, harness or shell mark, mono title and working folder.",
       instead: "<WindowFrame> in Desktop mode or the place view itself in Studio",
     },
   ],
@@ -19,5 +19,5 @@ export const terminalPaneMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    '<TerminalPane title="tests" detail="~/matrix-os" leading={<SquareTerminal />} chip={<MachineChip name="This computer" icon={<Laptop />} status="done" />} focused zoomed={false} canSplit onSplitRight={right} onSplitDown={down} onZoom={zoom} onClose={close}><div ref={host} /></TerminalPane>',
+    '<TerminalPane title="tests" detail="~/matrix-os" state={<StateMark status="idle" />} leading={<Terminal />} focused zoomed={false} canSplit onSplitRight={right} onSplitDown={down} onZoom={zoom} onClose={close} onRename={rename}><div ref={host} /></TerminalPane>',
 } satisfies ComponentMeta;

@@ -21,7 +21,7 @@ const ParentMessage = z.discriminatedUnion("kind", [
 ]);
 
 const maxPorts = 64;
-const controls = new Set<{ status: () => void; close: () => void }>();
+const controls = new Set<{ status: () => void; facts: () => void; close: () => void }>();
 let attachments = 0;
 let supervisor: ReturnType<typeof superviseCore> | null = null;
 
@@ -35,6 +35,9 @@ const link = new CoreLink(
     for (const control of controls) control.status();
   },
   () => void supervisor?.boot(false),
+  () => {
+    for (const control of controls) control.facts();
+  },
 );
 
 const remotes = createRemoteLinks();

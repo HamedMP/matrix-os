@@ -1,20 +1,23 @@
-import { Kbd } from "@mos/ui/components/kbd";
-import { SidebarRow } from "@mos/ui/components/sidebar-row";
+import { QuickStart, QuickStarts as Strip } from "@mos/ui/components/quick-start";
 import { useRouter } from "@tanstack/react-router";
-import { SquareTerminal } from "lucide-react";
+import { MessageSquare, SquareTerminal } from "lucide-react";
 
+import { openNewChat } from "../chat/open";
 import { useWorld } from "../world";
 import { runNewTerminal } from "./keys";
 
-export const NewTerminalRow = () => {
+export const QuickStarts = () => {
   const router = useRouter();
   const world = useWorld();
   return (
-    <SidebarRow
-      icon={<SquareTerminal />}
-      label="New terminal"
-      meta={<Kbd>⌘T</Kbd>}
-      onClick={() => runNewTerminal(router, world)}
-    />
+    <Strip label="Start here">
+      <QuickStart icon={<MessageSquare />} label="New chat" keys="⌘N" onClick={() => openNewChat(router, world)} />
+      <QuickStart
+        icon={<SquareTerminal />}
+        label="New terminal"
+        keys="⌘T"
+        onClick={() => runNewTerminal(router, world)}
+      />
+    </Strip>
   );
 };

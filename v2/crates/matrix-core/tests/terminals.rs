@@ -210,3 +210,65 @@ fn engine_disconnect_ends_attachment_then_restores_the_session_and_limits_restar
         "unavailable"
     );
 }
+
+fn facts_link(profile: &Profile) -> std::os::unix::net::UnixStream {
+    use std::io::{Read, Write};
+    let path = profile.0.path().join(".core/run/core.sock");
+    let mut s = std::os::unix::net::UnixStream::connect(path).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    writeln!(
+        s,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{"generation":1,"framed":true,"features":["terminals.facts"]}})
+    )
+    .unwrap();
+    let mut b = [0];
+    while b != [10] {
+        s.read_exact(&mut b).unwrap();
+    }
+    s
+}
+
+#[test]
+fn facts_name_the_foreground_program_and_the_rename() {
+    use std::io::Read;
+    let profile = Profile::new();
+    let mut link = profile.connect();
+    let session = link.start();
+    link.call(
+        "terminals.rename",
+        json!({"sessionId":session,"title":"demo"}),
+    );
+    let ch = link.attach(&session);
+    link.send(ch, 0, b"sleep 30\n");
+    let mut facts = facts_link(&profile);
+    let began = Instant::now();
+    loop {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "no facts for {session}"
+        );
+        let mut h = [0; 9];
+        facts.read_exact(&mut h).unwrap();
+        let mut p = vec![0; u32::from_le_bytes(h[5..].try_into().unwrap()) as usize];
+        facts.read_exact(&mut p).unwrap();
+        let message: Value = serde_json::from_slice(&p).unwrap();
+        if message["method"] != "terminals.facts" {
+            continue;
+        }
+        let ours = message["params"]["terminals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["sessionId"] == session)
+            .cloned();
+        if let Some(t) = ours.filter(|t| t["process"]["name"] == "sleep") {
+            assert_eq!(t["name"], "demo");
+            assert!(t["cwd"].as_str().unwrap().starts_with('/'));
+            break;
+        }
+    }
+    profile
+        .connect()
+        .call("terminals.end", json!({"sessionId":session}));
+}

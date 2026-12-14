@@ -1,22 +1,101 @@
 import type { Computer } from "@mos/contracts";
-import { IconButton } from "@mos/ui/components/icon-button";
-import { Palette } from "lucide-react";
+import { SplitDivider } from "@mos/ui/components/split-divider";
 import { useEffect, useState } from "react";
 
-import { plural } from "../labels";
-import { LookDialog } from "./look-picker";
+import { TerminalBreadcrumb } from "./breadcrumb";
 import { PaneView } from "./pane-view";
 import { releaseActiveWorkspace, setActiveWorkspace } from "./shortcuts";
-import { selectedTab, useWorkspace } from "./store";
-import { paneTitle } from "./titles";
-import { layout, panesOf } from "./tree";
+import { resizeSplit, selectedTab, useWorkspace, type Tab, type Workspace } from "./store";
+import { dividers, layout, panesOf, ratioLimits, resize } from "./tree";
 
 const percent = (value: number) => `${value * 100}%`;
+
+type Preview = { readonly path: string; readonly ratio: number } | null;
+
+type TabLayerProps = {
+  readonly workspaceKey: string;
+  readonly computer: Computer;
+  readonly workspace: Workspace;
+  readonly tab: Tab;
+  readonly active: boolean;
+};
+
+const TabLayer = ({ workspaceKey, computer, workspace, tab, active }: TabLayerProps) => {
+  const [preview, setPreview] = useState<Preview>(null);
+  const tree = preview ? resize(tab.tree, preview.path, preview.ratio) : tab.tree;
+  const order = panesOf(tree);
+  const rects = layout(tree);
+  const splits = tab.zoomed ? [] : dividers(tree);
+
+  return (
+    <div className="absolute inset-0" hidden={!active} data-resizing={preview ? "" : undefined}>
+      {order.map((paneId) => {
+        const pane = workspace.panes[paneId];
+        const rect = rects.get(paneId);
+        if (!pane || !rect) return null;
+        const hidden = tab.zoomed && paneId !== tab.focused;
+        const frame = tab.zoomed ? { x: 0, y: 0, width: 1, height: 1 } : rect;
+        return (
+          <div
+            key={paneId}
+            hidden={hidden}
+            className="absolute p-1"
+            style={{
+              left: percent(frame.x),
+              top: percent(frame.y),
+              width: percent(frame.width),
+              height: percent(frame.height),
+            }}
+          >
+            <PaneView
+              workspaceKey={workspaceKey}
+              computer={computer}
+              pane={pane}
+              focused={active && paneId === tab.focused}
+              zoomed={tab.zoomed}
+              paneCount={order.length}
+            />
+          </div>
+        );
+      })}
+      {splits.map((split) => {
+        const across = split.direction === "right";
+        const style = across
+          ? {
+              left: percent(split.area.x + split.area.width * split.ratio),
+              top: percent(split.area.y),
+              height: percent(split.area.height),
+            }
+          : {
+              top: percent(split.area.y + split.area.height * split.ratio),
+              left: percent(split.area.x),
+              width: percent(split.area.width),
+            };
+        return (
+          <SplitDivider
+            key={split.path || "root"}
+            label={across ? "Resize panes left and right" : "Resize panes up and down"}
+            direction={split.direction}
+            ratio={split.ratio}
+            span={across ? split.area.width : split.area.height}
+            min={ratioLimits.min}
+            max={ratioLimits.max}
+            style={style}
+            onPreview={(ratio) => setPreview({ path: split.path, ratio })}
+            onCommit={(ratio) => {
+              setPreview(null);
+              resizeSplit(workspaceKey, tab.id, split.path, ratio);
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
 
 export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: string; computer: Computer }) => {
   const workspace = useWorkspace(workspaceKey);
   const tab = selectedTab(workspace);
-  const [lookOpen, setLookOpen] = useState(false);
 
   useEffect(() => {
     setActiveWorkspace(workspaceKey);
@@ -24,56 +103,25 @@ export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: st
   }, [workspaceKey]);
 
   if (!tab) return null;
-  const order = panesOf(tab.tree);
-  const rects = layout(tab.tree);
-  const focusedTitle = paneTitle(workspace.panes[tab.focused]);
 
   return (
     <div
       className="flex size-full min-h-0 flex-col overflow-hidden"
       onFocusCapture={() => setActiveWorkspace(workspaceKey)}
     >
-      <div className="relative min-h-0 flex-1">
-        {order.map((paneId) => {
-          const pane = workspace.panes[paneId];
-          const rect = rects.get(paneId);
-          if (!pane || !rect) return null;
-          const hidden = tab.zoomed && paneId !== tab.focused;
-          const frame = tab.zoomed ? { x: 0, y: 0, width: 1, height: 1 } : rect;
-          return (
-            <div
-              key={paneId}
-              hidden={hidden}
-              className="absolute p-1"
-              style={{
-                left: percent(frame.x),
-                top: percent(frame.y),
-                width: percent(frame.width),
-                height: percent(frame.height),
-              }}
-            >
-              <PaneView
-                workspaceKey={workspaceKey}
-                pane={pane}
-                computer={computer}
-                focused={paneId === tab.focused}
-                zoomed={tab.zoomed}
-                paneCount={order.length}
-              />
-            </div>
-          );
-        })}
+      <TerminalBreadcrumb computer={computer} pane={workspace.panes[tab.focused]} />
+      <div className="relative mx-1 mb-1 min-h-0 flex-1">
+        {workspace.tabs.map((entry) => (
+          <TabLayer
+            key={entry.id}
+            workspaceKey={workspaceKey}
+            computer={computer}
+            workspace={workspace}
+            tab={entry}
+            active={entry.id === tab.id}
+          />
+        ))}
       </div>
-      <footer className="flex h-6 shrink-0 items-center gap-6 px-2 text-caption text-faint-foreground tabular-nums select-none">
-        <span>⌘D split right</span>
-        <span>⌘⇧D split down</span>
-        <span>⌘[ ⌘] move focus</span>
-        <span>⌘⇧↵ zoom pane</span>
-        <span className="flex-1" />
-        <span className="truncate">{`${plural(order.length, "pane")} · ${focusedTitle}`}</span>
-        <IconButton size="sm" label="Terminal look" icon={<Palette />} onClick={() => setLookOpen(true)} />
-      </footer>
-      <LookDialog open={lookOpen} onOpenChange={setLookOpen} />
     </div>
   );
 };

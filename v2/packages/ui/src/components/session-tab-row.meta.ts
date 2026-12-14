@@ -14,5 +14,5 @@ export const sessionTabRowMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    '<SessionTabRow icon={<SquareTerminal />} label="tests" meta={<MachineChip name="This computer" icon={<Laptop />} status="done" />} selected onSelect={select} onClose={close} closeLabel="Close tests" />',
+    '<SessionTabRow icon={<Terminal />} label="tests" numberHint="⌥1" closeHint="⌥W" selected onSelect={select} onClose={close} closeLabel="Close tests" onRename={rename}><SessionTabRow nested … /></SessionTabRow>',
 } satisfies ComponentMeta;

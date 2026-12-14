@@ -3,14 +3,19 @@ import type { ComponentProps, ReactNode } from "react";
 type FileGridProps = Omit<ComponentProps<"div">, "role" | "className"> & {
   readonly label: string;
   readonly children: ReactNode;
+  readonly grouped?: boolean;
 };
 
-const FileGrid = ({ label, children, ...props }: FileGridProps) => (
+const FileGrid = ({ label, children, grouped = false, ...props }: FileGridProps) => (
   <div
     role="listbox"
     aria-label={label}
     aria-orientation="horizontal"
-    className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,150px)] content-start gap-2.5 overflow-y-auto p-4 outline-none"
+    className={
+      grouped
+        ? "flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
+        : "grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,150px)] content-start gap-2.5 overflow-y-auto p-4 outline-none"
+    }
     {...props}
   >
     {children}

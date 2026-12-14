@@ -1,5 +1,5 @@
 import type { WorldSnapshot } from "@mos/client";
-import { FolderOpen, FolderPlus, Folders, LayoutGrid, Settings, SquarePlus, SquareTerminal } from "lucide-react";
+import { FolderOpen, FolderPlus, Folders, LayoutGrid, Settings, SquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { fileIcon, fileLabel } from "../files/format";
@@ -7,9 +7,9 @@ import type { Place } from "../keyboard/places";
 import { computerIcon } from "../labels";
 import { libraryIcon } from "./icons";
 
-export type PlaceView = { readonly icon: ReactNode; readonly label: string };
+export type PlaceView = { readonly icon: ReactNode; readonly label: string; readonly status?: ReactNode };
 
-export type TerminalLabel = (computerId: string) => string | undefined;
+export type TerminalLabel = (computerId: string) => PlaceView | undefined;
 
 export const placeView = (place: Place, world: WorldSnapshot, terminalLabel?: TerminalLabel): PlaceView | undefined => {
   switch (place.kind) {
@@ -32,10 +32,7 @@ export const placeView = (place: Place, world: WorldSnapshot, terminalLabel?: Te
       if (!computer) return undefined;
       const terminal = terminalLabel?.(computer.id);
       if (!terminal) return { icon: computerIcon(computer), label: computer.name };
-      return {
-        icon: <SquareTerminal />,
-        label: computer.isThisComputer ? terminal : `${terminal} · ${computer.name}`,
-      };
+      return computer.isThisComputer ? terminal : { ...terminal, label: `${terminal.label} · ${computer.name}` };
     }
     case "project": {
       const project = world.projects.find((candidate) => candidate.id === place.projectId);

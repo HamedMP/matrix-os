@@ -8,15 +8,14 @@ import { Link, useMatchRoute, useRouter } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { NewChatRow } from "../chat/tabs-section";
 import { computerIcon, computerMeta, computerStatus } from "../labels";
-import { GoTo, setGoToOpen } from "../library/go-to";
+import { Finder, setFinderOpen } from "../library/finder";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
 import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
 import { SettingsSidebar } from "../settings/settings-sidebar";
-import { NewTerminalRow } from "../terminal/sidebar-footer";
+import { QuickStarts } from "../terminal/sidebar-footer";
 import { TerminalTabsSection } from "../terminal/tabs-section";
 
 type SectionId = "computers" | "projects" | "spaces";
@@ -38,15 +37,19 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
   const isOpen = (id: SectionId) => !closed.includes(id);
 
   return (
-    <nav aria-label="Library" className="flex w-full flex-col gap-0.5 overflow-y-auto px-2 pt-0.5 pb-2">
-      <div className="pb-2">
-        <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => setGoToOpen(true)} />
+    <nav
+      aria-label="Library"
+      className="flex w-full flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-2 pt-0.5 pb-2"
+    >
+      <div className="pb-2" data-finder-anchor="">
+        <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => setFinderOpen(true)} />
       </div>
       <SectionHeader
         label="Computers"
         count={world.computers.length}
         expanded={isOpen("computers")}
         onToggle={() => toggle("computers")}
+        hint="⌥C"
         actions={
           <IconButton
             size="sm"
@@ -85,11 +88,8 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
       <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
       <TerminalTabsSection />
       <span className="flex-1" />
-      <div className="border-t border-border pt-2">
-        <NewChatRow />
-        <NewTerminalRow />
-      </div>
-      <GoTo />
+      <QuickStarts />
+      <Finder />
     </nav>
   );
 };

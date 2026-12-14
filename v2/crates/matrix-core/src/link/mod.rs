@@ -32,7 +32,7 @@ fn valid(req: &Value) -> bool {
         && req.get("params").is_none_or(Value::is_object)
 }
 
-async fn hello(s: &mut UnixStream, computer: &str) -> Result<bool> {
+async fn hello(s: &mut UnixStream, computer: &str) -> Result<Wants> {
     let hello = wire::read_line(s).await?;
     let id = &hello["id"];
     if !valid(&hello)
@@ -47,13 +47,24 @@ async fn hello(s: &mut UnixStream, computer: &str) -> Result<bool> {
         s,
         json!({"jsonrpc":"2.0","id":id,"result":{
             "generation":wire::GENERATION,"computerId":computer,"framed":true,
-            "methods":METHODS,"features":["core.status"],"version":env!("CARGO_PKG_VERSION")
+            "methods":METHODS,"features":["core.status","terminals.facts"],"version":env!("CARGO_PKG_VERSION")
         }}),
     )
     .await?;
-    Ok(hello["params"]["features"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|v| v == "core.status")))
+    let wants = |feature: &str| {
+        hello["params"]["features"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == feature))
+    };
+    Ok(Wants {
+        status: wants("core.status"),
+        facts: wants("terminals.facts"),
+    })
+}
+
+struct Wants {
+    status: bool,
+    facts: bool,
 }
 
 pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
@@ -62,9 +73,13 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
     if *stopping.borrow() {
         return Ok(());
     }
-    let mut events = timeout(wire::DEADLINE, hello(&mut stream, &core.computer)).await??;
+    let wants = timeout(wire::DEADLINE, hello(&mut stream, &core.computer)).await??;
+    let mut events = wants.status;
+    let mut follow_facts = wants.facts;
     let mut status = core.status.clone();
     status.mark_changed();
+    let mut facts = core.facts.clone();
+    facts.mark_changed();
     let mut buf = Vec::new();
     let mut channels = attach::Channels::default();
     let mut live = crate::attach::Stream::default();
@@ -83,6 +98,18 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
                 let message = json!({
                     "jsonrpc": "2.0", "method": "core.status", "params": *status.borrow_and_update()
                 });
+                timeout(wire::DEADLINE, wire::control(&mut stream, message)).await??;
+            }
+            changed = facts.changed(), if follow_facts => {
+                if changed.is_err() {
+                    follow_facts = false;
+                    continue;
+                }
+                let params = facts.borrow_and_update().clone();
+                if params.is_null() {
+                    continue;
+                }
+                let message = json!({"jsonrpc": "2.0", "method": "terminals.facts", "params": params});
                 timeout(wire::DEADLINE, wire::control(&mut stream, message)).await??;
             }
             next = channels.first() => {

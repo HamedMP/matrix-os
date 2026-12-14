@@ -7,7 +7,8 @@ import type { DocumentKind } from "./document-body";
 import { EntryIcon } from "./format";
 import { StreamedView } from "./media-view";
 import { TextDocument } from "./text-document";
-import { OpenInDefaultApp, ViewerBar, type ViewerLayout } from "./viewer-bar";
+import { useFiles } from "./use-files";
+import { isDefaultAppKey, OpenInDefaultApp, ViewerBar, type ViewerLayout } from "./viewer-bar";
 
 type FileViewProps = {
   readonly entry: FileEntry;
@@ -24,11 +25,26 @@ const documentKind = (entry: FileEntry): DocumentKind | undefined => {
 };
 
 export const FileView = ({ entry, layout = "inline", onClose, onReveal }: FileViewProps) => {
+  const files = useFiles();
   const shared = { entry, layout, onClose, ...(onReveal ? { onReveal } : {}) };
   const kind = documentKind(entry);
-  if (kind !== undefined) return <TextDocument {...shared} kind={kind} />;
+  const onSystemKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const reveal = onReveal && event.altKey && (event.metaKey || event.ctrlKey) && event.code === "KeyR";
+    if (!reveal && !isDefaultAppKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (reveal) onReveal();
+    else void files.openWithSystem({ path: entry.path });
+  };
+  if (kind !== undefined) {
+    return (
+      <div className="contents" onKeyDown={onSystemKey}>
+        <TextDocument {...shared} kind={kind} />
+      </div>
+    );
+  }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || layout !== "inline") return;
+    if (event.key !== "Escape" || layout !== "inline") return onSystemKey(event);
     event.preventDefault();
     onClose();
   };

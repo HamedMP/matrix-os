@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { ComputerId } from "./ids.ts";
-import { AttachTerminal, Cols, CoreStatus, DisplayFacts, Rows, TerminalEnd } from "./terminal.ts";
+import { AttachTerminal, Cols, CoreStatus, DisplayFacts, Rows, TerminalEnd, TerminalFactsList } from "./terminal.ts";
 
 export const maxInputBytes = 16 * 1024;
 
@@ -33,6 +33,7 @@ export type ControlRequest = z.infer<typeof ControlRequest>;
 
 export const ControlMessage = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("status"), status: LinkStatus }),
+  z.strictObject({ kind: z.literal("facts"), facts: TerminalFactsList }),
   z.strictObject({ kind: z.literal("reply"), id: z.int(), result: z.unknown() }),
   z.strictObject({
     kind: z.literal("error"),

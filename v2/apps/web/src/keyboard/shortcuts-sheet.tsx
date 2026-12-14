@@ -37,7 +37,8 @@ export const ShortcutsSheet = () => {
         ))}
       </div>
       <p className="mt-4 text-small text-muted-foreground">
-        Hold {bindings.place} to number place tabs, or {bindings.computer} to number computers.
+        Hold {bindings.place} for top tabs, {bindings.session} for left tabs or {bindings.computer} for computers. While
+        typing, use ⌘⇧C, ⌘⇧P or ⌘⇧S to pick a computer, project or Space.
       </p>
     </Dialog>
   );

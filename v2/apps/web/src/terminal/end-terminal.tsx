@@ -1,13 +1,19 @@
-import { TerminalsError } from "@mos/client";
+import { hostTerminals, TerminalsError, type TerminalsPort } from "@mos/client";
+import { ComputerId } from "@mos/contracts";
 import { AlertDialog } from "@mos/ui/components/alert-dialog";
 import { toast } from "@mos/ui/lib/toast";
 import { useSyncExternalStore } from "react";
 
-import { useTerminals } from "../world";
+import { computersPort } from "../computers/use-computers";
+import { busyProgram, factsFor, paneName } from "./facts";
 import { closePane, workspaceOf } from "./store";
-import { paneTitle } from "./titles";
 
-type Pending = { readonly key: string; readonly paneId: string } | null;
+type Pending = {
+  readonly key: string;
+  readonly paneIds: readonly string[];
+  readonly title: string;
+  readonly programs: readonly string[];
+} | null;
 
 let pending: Pending = null;
 const listeners = new Set<() => void>();
@@ -22,38 +28,57 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export const requestEndTerminal = (key: string, paneId: string) => setPending({ key, paneId });
+export const portFor = (key: string): TerminalsPort => {
+  const computerId = ComputerId.safeParse(key.replace(/^computer:/, ""));
+  return (computerId.success ? computersPort().terminals(computerId.data) : null) ?? hostTerminals();
+};
 
-export const EndTerminalDialog = () => {
-  const terminals = useTerminals();
-  const current = useSyncExternalStore(subscribe, () => pending);
-  const pane = current ? workspaceOf(current.key).panes[current.paneId] : undefined;
-  const title = pane ? paneTitle(pane) : "this terminal";
-
-  const confirm = () => {
-    if (!current) return;
+const close = (key: string, paneIds: readonly string[]) => {
+  const terminals = portFor(key);
+  for (const paneId of paneIds) {
+    const pane = workspaceOf(key).panes[paneId];
+    closePane(key, paneId, false);
     const sessionId = pane?.sessionId;
-    setPending(null);
-    closePane(current.key, current.paneId, false);
-    if (!sessionId) return;
+    if (!sessionId) continue;
     terminals.end(sessionId).catch((error: unknown) => {
-      if (!(error instanceof TerminalsError) || error.reason !== "rejected") {
-        console.warn("terminal: could not end session", error);
-        toast({ title: `Could not end ${title}`, body: "It may still be running. Try again.", tone: "failed" });
-      }
+      if (error instanceof TerminalsError && error.reason === "rejected") return;
+      if (!(error instanceof TerminalsError)) throw error;
+      toast({ title: `Could not end ${paneName(pane)}`, body: "It may still be running. Try again.", tone: "failed" });
     });
-  };
+  }
+};
 
+export const requestClose = (key: string, paneIds: readonly string[], ask = true) => {
+  const facts = portFor(key).facts();
+  const panes = paneIds.flatMap((paneId) => {
+    const pane = workspaceOf(key).panes[paneId];
+    return pane ? [pane] : [];
+  });
+  const programs = panes.flatMap((pane) => busyProgram(factsFor(facts, pane.sessionId)) ?? []);
+  if (!ask || programs.length === 0) return close(key, paneIds);
+  const [first] = panes;
+  const title =
+    panes.length === 1 && first ? paneName(first, factsFor(facts, first.sessionId)) : `${panes.length} terminals`;
+  setPending({ key, paneIds, title, programs });
+};
+
+export const CloseTerminalDialog = () => {
+  const current = useSyncExternalStore(subscribe, () => pending);
+  const running = current?.programs.join(", ") ?? "";
   return (
     <AlertDialog
       open={current !== null}
       onOpenChange={(open) => {
         if (!open) setPending(null);
       }}
-      title={`End ${title}?`}
-      description="Whatever is running in it stops, and its history is gone. Closing with ⌘W instead keeps it running."
-      confirmLabel="End terminal"
-      onConfirm={confirm}
+      title={`Close ${current?.title ?? "this terminal"}?`}
+      description={`${running} is still running. Closing ends it and its history is gone. Quitting Matrix instead keeps it running.`}
+      confirmLabel="Close terminal"
+      onConfirm={() => {
+        if (!current) return;
+        setPending(null);
+        close(current.key, current.paneIds);
+      }}
     />
   );
 };

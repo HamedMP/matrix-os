@@ -8,6 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 
+import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
 
 export type PaneState =
@@ -25,9 +26,6 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-const fontFamily =
-  "'MesloLGS NF', 'MesloLGM Nerd Font', 'JetBrainsMono Nerd Font', 'Hack Nerd Font', 'FiraCode Nerd Font', 'Symbols Nerd Font Mono', 'Geist Mono Variable', ui-monospace, monospace";
-const fontSize = 12;
 const historyLines = 3000;
 const reconnectMs = 1000;
 const resizeSettleMs = 160;
@@ -63,8 +61,8 @@ export class XtermHost {
     this.term = new Terminal({
       allowProposedApi: true,
       cursorBlink: false,
-      fontFamily,
-      fontSize,
+      fontFamily: fontStacks[terminalFont().family],
+      fontSize: terminalFont().size,
       lineHeight: 1.25,
       scrollback: 10_000,
       macOptionIsMeta: true,
@@ -181,6 +179,15 @@ export class XtermHost {
   setLook(look: TerminalLook) {
     this.look = look;
     this.term.options.theme = xtermTheme(look);
+    this.connection?.facts(this.facts());
+  }
+
+  setFont(font: TerminalFont) {
+    const family = fontStacks[font.family];
+    if (this.term.options.fontFamily === family && this.term.options.fontSize === font.size) return;
+    this.term.options.fontFamily = family;
+    this.term.options.fontSize = font.size;
+    this.scheduleFit();
     this.connection?.facts(this.facts());
   }
 

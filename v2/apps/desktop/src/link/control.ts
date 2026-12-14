@@ -52,6 +52,8 @@ export const serveControl = (port: MessagePortMain, link: CoreLink, onDone: () =
   });
   port.on("close", finish);
   port.start();
+  const facts = () => post({ kind: "facts", facts: { terminals: [...link.facts] } });
   post({ kind: "status", status: link.status });
-  return { status: () => post({ kind: "status", status: link.status }), close: finish };
+  facts();
+  return { status: () => post({ kind: "status", status: link.status }), facts, close: finish };
 };

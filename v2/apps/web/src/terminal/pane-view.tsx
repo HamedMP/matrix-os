@@ -1,25 +1,25 @@
 import type { Computer } from "@mos/contracts";
-import { MachineChip } from "@mos/ui/components/machine-chip";
 import { TerminalPane } from "@mos/ui/components/terminal-pane";
-import { LoaderCircle, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, type RefObject } from "react";
 
-import { computerIcon, computerStatus } from "../labels";
 import { useTerminalsFor } from "../computers/use-computers";
-import { requestEndTerminal } from "./end-terminal";
-import { isPaneShortcut, noteStillRunning } from "./shortcuts";
+import { requestClose } from "./end-terminal";
+import { factsFor, paneDetail, paneName, useTerminalFacts } from "./facts";
+import { useTerminalFont } from "./font";
 import { useActiveLook, type TerminalLook } from "./looks";
+import { PaneStateMark, SessionMark } from "./marks";
 import { PaneNotice } from "./pane-notice";
+import { renamePane } from "./rename";
 import { setPaneState, usePaneState } from "./runtime";
 import { startSession } from "./sessions";
-import { paneDetail, paneTitle } from "./titles";
+import { isPaneShortcut } from "./shortcuts";
 import { closePane, focusPane, maxPanesPerTab, splitFocused, toggleZoom, updatePane, type Pane } from "./store";
 import { XtermHost } from "./xterm-host";
 
 type PaneViewProps = {
   readonly workspaceKey: string;
-  readonly pane: Pane;
   readonly computer: Computer;
+  readonly pane: Pane;
   readonly focused: boolean;
   readonly zoomed: boolean;
   readonly paneCount: number;
@@ -28,6 +28,8 @@ type PaneViewProps = {
 export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCount }: PaneViewProps) => {
   const terminals = useTerminalsFor(computer);
   const look = useActiveLook();
+  const font = useTerminalFont();
+  const facts = factsFor(useTerminalFacts(terminals), pane.sessionId);
   const state = usePaneState(pane.id);
   const element = useRef<HTMLDivElement>(null);
   const host = useRef<XtermHost | null>(null);
@@ -58,6 +60,10 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
   }, [look]);
 
   useEffect(() => {
+    host.current?.setFont(font);
+  }, [font]);
+
+  useEffect(() => {
     if (focused) host.current?.focus();
   }, [focused]);
 
@@ -69,13 +75,13 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
   };
 
   const ended = state?.kind === "ended";
-  const detail = paneDetail(pane);
+  const detail = paneDetail(pane, facts);
   return (
     <TerminalPane
-      title={paneTitle(pane)}
+      title={paneName(pane, facts)}
       {...(detail ? { detail } : {})}
-      leading={state?.kind === "starting" || state?.kind === "reconnecting" ? <LoaderCircle /> : <SquareTerminal />}
-      chip={<MachineChip name={computer.name} icon={computerIcon(computer)} status={computerStatus(computer)} />}
+      state={<PaneStateMark facts={facts} {...(state ? { state } : {})} />}
+      leading={<SessionMark facts={facts} />}
       focused={focused && paneCount > 1}
       zoomed={zoomed}
       canSplit={paneCount < maxPanesPerTab}
@@ -92,11 +98,8 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
         focusPane(workspaceKey, pane.id);
         toggleZoom(workspaceKey);
       }}
-      onClose={() => {
-        closePane(workspaceKey, pane.id, !ended);
-        if (!ended && pane.sessionId) noteStillRunning();
-      }}
-      {...(ended || !pane.sessionId ? {} : { onEnd: () => requestEndTerminal(workspaceKey, pane.id) })}
+      onClose={() => requestClose(workspaceKey, [pane.id], !ended)}
+      onRename={(name) => renamePane(terminals, workspaceKey, pane.id, name)}
     >
       <TerminalSurface look={look} refTarget={element} />
       {state ? (

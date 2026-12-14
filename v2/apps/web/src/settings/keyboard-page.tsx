@@ -8,7 +8,7 @@ import { useState } from "react";
 
 import { describeModifier, filterShortcuts, shortcutGroups, type ShortcutGroup } from "../keyboard/catalog";
 import { macDesktop, resetBindings, setBinding, useBindings } from "../keyboard/keymap";
-import { defaultBindings, modifiers, type BindingGroup } from "../keyboard/modifiers";
+import { bindingGroups, defaultBindings, modifiers, type BindingGroup } from "../keyboard/modifiers";
 import { NoticeLine } from "./notice";
 import { PageLayout } from "./page-layout";
 import { settingAnchor } from "./pages";
@@ -16,7 +16,7 @@ import type { Notice } from "./theme-actions";
 
 const modifierOptions = modifiers.map((modifier) => ({ value: modifier, label: describeModifier(modifier) }));
 
-const groupTitles: Record<BindingGroup, string> = { place: "Place tabs", computer: "Computers" };
+const groupTitles: Record<BindingGroup, string> = { place: "Place tabs", session: "Session tabs", computer: "Computers" };
 
 const Keys = ({ keys }: { readonly keys: readonly string[] }) => (
   <span className="flex items-center gap-1">
@@ -74,7 +74,7 @@ export const KeyboardPage = () => {
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const groups = filterShortcuts(shortcutGroups(bindings, macDesktop), query);
-  const customized = bindings.place !== defaultBindings.place || bindings.computer !== defaultBindings.computer;
+  const customized = bindingGroups.some((group) => bindings[group] !== defaultBindings[group]);
   const column = (ids: readonly string[]) =>
     groups
       .filter((group) => ids.includes(group.id))
@@ -83,7 +83,7 @@ export const KeyboardPage = () => {
   return (
     <PageLayout
       title="Keyboard shortcuts"
-      description={`Hold ${bindings.place} or ${bindings.computer} to see numbers on tabs and computers. Press ? anywhere for this list.`}
+      description={`Hold ${bindings.place} for top tabs, ${bindings.session} for left tabs or ${bindings.computer} for computers. Press ? anywhere for this list.`}
       actions={
         <span id={settingAnchor("keyboard", "reset")} className="flex">
           <Button
@@ -117,12 +117,12 @@ export const KeyboardPage = () => {
         <p className="py-6 text-center text-muted-foreground">No shortcuts match “{query.trim()}”.</p>
       ) : (
         <div className="grid items-start gap-6 @3xl:grid-cols-2">
-          <div className="flex flex-col gap-6">{column(["place", "computer", "quick"])}</div>
-          <div className="flex flex-col gap-6">{column(["navigation", "window"])}</div>
+          <div className="flex flex-col gap-6">{column(["place", "session", "computer", "quick"])}</div>
+          <div className="flex flex-col gap-6">{column(["navigation", "terminals", "window"])}</div>
         </div>
       )}
       <p className="text-small text-muted-foreground">
-        If a new modifier is already used by the other group, Matrix swaps the two and tells you. Typing in text fields
+        If a new modifier is already used by another group, Matrix swaps the two and tells you. Typing in text fields
         is never taken.
       </p>
     </PageLayout>
