@@ -53,6 +53,8 @@ describe("canonical Chat runtime startup", () => {
   function startupApi(document = createDefaultOsViewDocument()) {
     const state = { revision: 1, document, updatedAt: "2026-09-30T00:00:00.000Z" };
     return {
+      forRuntime() { return this; },
+      forSession() { return this; },
       get: vi.fn(async (path: string) => path === "/api/os-view-state" ? state : path === "/api/apps" ? { apps: [] } : { legacyDesktopImport: null }),
       post: vi.fn(async () => state),
       patch: vi.fn(async () => state),
