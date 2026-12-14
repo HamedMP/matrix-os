@@ -5,7 +5,7 @@ import { invoke } from "../../../lib/operator";
 export default function MessagingSection() {
   const api = useConnection((s) => s.api);
   const userId = useConnection((s) => s.userId);
-  const handle = useConnection((s) => s.handle);
+  const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const generation = useConnection((s) => s.authGeneration);
   const platformOrigin = useConnection((s) => s.platformHost) || null;
   const scope = JSON.stringify([userId, generation, platformOrigin]);
@@ -33,7 +33,7 @@ export default function MessagingSection() {
       {platformOrigin && <SlackInstallPanel
         platformOrigin={platformOrigin}
         allowDevelopmentOrigin={allowDevelopmentOrigin}
-        desktopPreviewHandle={handle?.startsWith("pv-") ? handle : undefined}
+        desktopPreviewHandle={runtimeSlot?.startsWith("pv-") ? runtimeSlot : undefined}
         onInstall={open}
       />}
     </>

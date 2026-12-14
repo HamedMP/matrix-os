@@ -83,7 +83,7 @@ describe("SettingsView", () => {
     const platformHost = "https://app.matrix-os.com";
     const handle = "pv-2275-abcdef01";
     useConnection.setState({
-      handle, platformHost,
+      handle, runtimeSlot: handle, platformHost,
       api: { get: vi.fn().mockResolvedValue({ connected: false, admission: "public" }) } as never,
     });
     render(<SettingsView section="messaging" />);
@@ -98,8 +98,16 @@ describe("SettingsView", () => {
     expect(whatsapp.getAttribute("href")).toBe(`${platformHost}/whatsapp/connect`);
   });
 
+  it("keeps the hosted installer for a primary account whose name starts with pv-", async () => {
+    useConnection.setState({ handle: "pv-team", runtimeSlot: "primary", platformHost: "https://app.matrix-os.com" });
+    render(<SettingsView section="messaging" />);
+    const control = await screen.findByRole("link", { name: "Add to Slack" });
+    expect(control.getAttribute("href")).toBe("https://app.matrix-os.com/slack/install");
+    expect(screen.getByText(/An administrator installs the app/)).not.toBeNull();
+  });
+
   it("refuses to send a malformed private Preview handle to either installer", async () => {
-    useConnection.setState({ handle: "pv-2275-abcdef01/../other" });
+    useConnection.setState({ handle: "pv-2275-abcdef01", runtimeSlot: "pv-2275-abcdef01/../other" });
     render(<SettingsView section="messaging" />);
     const control = await screen.findByRole("button", { name: "Add to Slack" });
     expect(control.hasAttribute("disabled")).toBe(true);
