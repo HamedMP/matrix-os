@@ -19,11 +19,14 @@ export function sessionsFor(model: LibraryPagesProps["model"], scope?: StudioSid
 
 export function sessionFacts(row: SessionRow) {
   const entry = row.type === "chat" ? row.chat : row.session;
+  const kind = row.type === "chat" || row.session.kind === "chat" ? "chat"
+    : row.session.kind === "agent" || row.session.agent || row.node ? "agent" : "terminal";
+  const chatRef = row.type === "chat" ? row.chat.ref : undefined;
   return {
     key: row.key,
-    computerId: row.type === "chat" ? row.chat.computerId : row.computerId,
+    computerId: row.type === "chat" ? row.chat.computerId ?? (chatRef && "computerId" in chatRef ? chatRef.computerId : undefined) : row.computerId,
     projectId: row.type === "chat" ? row.chat.projectId : row.projectId,
-    kind: row.type === "chat" ? "chat" as const : row.session.kind,
+    kind,
     title: entry.title,
     status: row.type === "session" && row.offline ? "offline" as const : entry.status,
     updated: Date.parse(entry.updatedAt ?? "") || 0,
