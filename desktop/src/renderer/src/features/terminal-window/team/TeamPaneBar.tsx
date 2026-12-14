@@ -41,7 +41,7 @@ export function TeamPaneBar({ scopeId, now }: { scopeId: string; now: number }) 
   return (
     <span className="flex min-w-0 shrink items-center gap-1.5">
       {viewer ? <span className="shrink-0 rounded px-1 text-[10px]" style={{ border: "1px solid var(--border-default)" }}>View only</span> : null}
-      {notice ? <span role="status" className="min-w-0 truncate text-[11px]" style={{ color: "var(--color-warning, #f59e0b)" }}>{notice}</span>
+      {notice ? <span role="status" className="min-w-0 truncate text-[11px]" style={{ color: "var(--warning-text, currentColor)" }}>{notice}</span>
         : last ? <span className="min-w-0 truncate text-[11px]" style={secondaryText}>{last}</span> : null}
       {state?.presence ? <ParticipantAvatars participants={state.presence.participants} /> : null}
     </span>

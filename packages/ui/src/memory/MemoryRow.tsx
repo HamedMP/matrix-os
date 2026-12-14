@@ -46,7 +46,7 @@ export function MemoryRow({ item, conflictMine, retryDraft, retryAttempt, onEdit
     <li className="group/memrow flex gap-3 border-b px-3 py-3" style={{ borderColor: "var(--border-default)" }} data-testid="memory-row">
       {/* L12.1: pinned rows lead with a pin, the rest with a small dot. */}
       <span className="mt-1 flex w-4 shrink-0 justify-center" aria-hidden="true" style={{ color: "var(--text-tertiary)" }}>
-        {item.pinned ? <HugeiconsIcon icon={PinIcon} size={14} strokeWidth={1.8} style={{ color: "var(--success, var(--text-secondary))" }} />
+        {item.pinned ? <HugeiconsIcon icon={PinIcon} size={14} strokeWidth={1.8} style={{ color: "var(--success-text, var(--text-secondary))" }} />
           : <span className="mt-1 size-1.5 rounded-full border" style={{ borderColor: "currentColor" }} />}
       </span>
       <div className="min-w-0 flex-1">
