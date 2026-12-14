@@ -44,11 +44,11 @@
 .st-lib-link-folder > .st-lib-icon { width: 36px; height: 36px; background: var(--studio-surface-chrome); }
 .st-lib-folder-preview { flex-basis: 100%; min-height: 18px; color: var(--studio-text-muted); font: var(--studio-text-small); overflow-wrap: anywhere; }
 .st-lib-folder-preview svg { flex: none; width: 15px; height: 15px; }
-.st-lib-create-project .st-lib-extra-link, .st-lib-create-project .st-lib-make-space { width: fit-content; min-height: 30px; margin-left: -7px; font: var(--studio-text-body); }
-.st-lib-create-project .st-lib-extra-link { margin-block: -10px 0; color: var(--studio-text-muted); }
-.st-lib-make-space span { display: grid; width: 15px; height: 15px; place-items: center; box-shadow: inset 0 0 0 1px var(--studio-border-strong); border-radius: var(--studio-radius-sm); }
-.st-lib-make-space[aria-checked=true] span { color: var(--studio-action-primary-fg); background: var(--studio-action-primary); }
-.st-lib-make-space span svg { width: 12px; height: 12px; stroke-width: 2.4; }
+.st-lib-create-project .st-lib-extra-link { width: fit-content; min-height: 30px; margin: -10px 0 0 -7px; color: var(--studio-text-muted); font: var(--studio-text-body); }
+/* Preserve the ghost row in Electron, which applies a disabled fill to every button. */
+.st-lib-create-project .st-lib-extra-link:disabled { background: transparent !important; color: var(--studio-text-muted) !important; }
+.st-lib-make-space { display: flex; align-items: center; gap: 7px; width: fit-content; min-height: 30px; font: var(--studio-text-body); }
+.st-lib-make-space:has(.st-checkbox:disabled) { color: var(--studio-text-muted); }
 .st-lib-create-project p { margin: -10px 0 0; color: var(--studio-text-muted); font: var(--studio-text-small); }
 .st-lib-create-project p[role=alert] { color: var(--studio-tint-text-failed); }
 .st-lib-create-project footer { justify-content: end; gap: 10px; padding-top: 15px; border-top: 1px solid var(--studio-border-default); }

@@ -31,11 +31,11 @@
 .st-lib-sidebar-resize:focus-visible { outline: 1px solid var(--studio-ring); outline-offset: -1px; }
 .st-lib-sidebar-search.st-lib-row { border: 1px solid var(--studio-border-default); background: var(--studio-surface-base); color: var(--studio-text-muted); min-height: 31px; margin-bottom: 6px; }
 .st-lib-sidebar .st-lib-row > .st-lib-cut { flex: 1; }
+.st-lib-sidebar :is(.st-lib-sidebar-search, .st-lib-all-sessions) { text-align: start; }
 .st-lib-sidebar .st-lib-row[data-active] { background: var(--studio-sidebar-selected); }
 .st-lib-sidebar kbd { color: var(--studio-text-muted); font: 500 11px Geist, sans-serif; white-space: nowrap; }
 .st-lib-sidebar small { flex: none; color: var(--studio-text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .st-lib-library-groups { flex: 0 1 auto; min-height: 60px; overflow: auto; scrollbar-width: thin; padding-bottom: 3px; }
-.st-lib-sidebar .st-lib-all-sessions { font-weight: 500; }
 .st-lib-place-group { padding-top: 4px; }
 .st-lib-group-title { display: flex; align-items: center; gap: 1px; min-height: 29px; }
 .st-lib-group-title .st-lib-row { font-size: 11px; font-weight: 550; color: var(--studio-text-muted); }

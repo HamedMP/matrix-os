@@ -1528,6 +1528,10 @@ describe("Electron Studio root", () => {
         expect(page.getByRole("button", { name: "New folder" })).toHaveAttribute("aria-pressed", "true");
         expect(page.getByRole("combobox", { name: "Computer" })).toHaveTextContent("This computer");
         expect(page.getByRole("textbox", { name: "Location" })).toHaveValue("~");
+        const space = page.getByRole("checkbox", { name: "Create a Space for this project" });
+        expect(space).toBeChecked();
+        expect(space).toBeDisabled();
+        expect(page.getByRole("button", { name: "Add another computer" })).toBeDisabled();
         expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
         fireEvent.click(page.getByRole("button", { name: "Cancel" }));
         expect(screen.queryByRole("region", { name: "New project" })).toBeNull();

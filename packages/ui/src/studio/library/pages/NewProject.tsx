@@ -1,6 +1,7 @@
-import { ArrowLeft, Check, ChevronRight, FolderOpen, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, FolderOpen, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { isHomeRelativeFolderPath, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { Checkbox } from "../../../Checkbox.js";
 import { Input } from "../../../Input.js";
 import { parseFolderPathInput, folderDisplayPath } from "../../folder-browser/folder-browser-directory.js";
 import { useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserHost } from "../../folder-browser/folder-browser-host.js";
@@ -22,7 +23,7 @@ function useProjectDraft(host: LibraryPagesProps) {
   const initialFolder = (computerId: string) => computerId.startsWith("computer:") ? "~/projects" : "~";
   const [locations, setLocations] = useState<Location[]>(() => first ? [{ computerId: first, path: initialFolder(first) }] : []);
   const [existing, setExisting] = useState(false);
-  const [createSpace, setCreateSpace] = useState(() => host.spaces?.controller.getSnapshot().status === "ready");
+  const [createSpace, setCreateSpace] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [browse, setBrowse] = useState<{ anchor: HTMLElement; index: number }>();
@@ -46,7 +47,11 @@ function useProjectDraft(host: LibraryPagesProps) {
     ? "Use lowercase letters, digits and dashes, like matrix-studio."
     : !existing && title && host.places.Projects.some(({ label }) => label.toLowerCase() === title.toLowerCase())
     ? "That project name is taken. Choose another." : "";
-  const available = computers.find((computer) => computer.ready && !locations.some(({ computerId }) => computerId === computer.id));
+  const available = computers.find((computer) => {
+    if (!computer.ready || locations.some(({ computerId }) => computerId === computer.id)) return false;
+    const binding = host.folder?.bindingFor(computer.id);
+    return binding && !binding.signal.aborted && (existing ? binding.openProject || binding.onChoose : binding.createFolderFor);
+  });
   const spaces = host.spaces;
   const spaceReady = spaces?.controller.getSnapshot().status === "ready";
 
@@ -184,12 +189,14 @@ export function NewProject({ host }: { host: LibraryPagesProps }) {
       <label className="st-lib-page-field">Project name<Input tone="studio" value={name} maxLength={60} placeholder="e.g. matrix-studio"
         disabled={busy} onChange={(event) => { setName(event.target.value); setError(""); }} /></label>
       <ProjectLocations draft={draft} />
-      {available && <PageButton className="st-lib-extra-link" disabled={busy}
-        onClick={() => setLocations([...locations, { computerId: available.id, path: initialFolder(available.id) }])}>
-        <Plus aria-hidden />{locations.length ? "Add another computer" : "Choose a computer"}</PageButton>}
-      <PageButton className="st-lib-make-space" role="checkbox" aria-checked={createSpace && spaceReady}
-        disabled={busy || !spaceReady} onClick={() => setCreateSpace(!createSpace)}><span>{createSpace && spaceReady && <Check aria-hidden />}</span>
-        Create a Space for this project</PageButton>
+      <PageButton className="st-lib-extra-link" disabled={busy || !available}
+        onClick={available ? () => setLocations([...locations, { computerId: available.id, path: initialFolder(available.id) }]) : undefined}>
+        <Plus aria-hidden />{available && !locations.length ? "Choose a computer" : "Add another computer"}</PageButton>
+      <label className="st-lib-make-space">
+        <Checkbox tone="studio" checked={createSpace} disabled={busy || !spaceReady}
+          onCheckedChange={(checked) => setCreateSpace(checked === true)} />
+        Create a Space for this project
+      </label>
       <ProjectSubmit draft={draft} onBack={host.onBack} />
     </form></div>
     {browse && picker && browser.request && <Flyout anchor={browse.anchor} label="Choose folder" onClose={() => browser.close()} className="st-lib-folder-chooser">
