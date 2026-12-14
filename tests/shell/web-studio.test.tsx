@@ -544,7 +544,7 @@ describe("Web Studio", () => {
     expect(all).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("selects the exact canonical Chat treeitem only while that Chat is active", () => {
+  it("marks the exact canonical Chat as current only while that Chat is active", () => {
     const fixtureChat = "chat_same_runtime";
     const otherChat = "chat_other_row";
     const selected = vi.fn();
@@ -560,18 +560,21 @@ describe("Web Studio", () => {
       height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "terminal" });
     renderInStudio(<Host />);
 
-    const row = () => within(browseSessionTree()).getByRole("treeitem", { name: /^Release planning/ });
-    expect(row()).toHaveAttribute("id", `st-row-chat:${fixtureChat}`);
-    expect(row()).toHaveAttribute("aria-selected", "false");
+    const sessions = () => {
+      fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+      return within(screen.getByRole("region", { name: "Sessions", exact: true }));
+    };
+    const row = () => sessions().getByRole("button", { name: /^Release planning/ });
+    expect(row()).not.toHaveAttribute("aria-current");
     fireEvent.click(row());
     expect(selected).toHaveBeenCalledExactlyOnceWith(fixtureChat);
-    expect(row()).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("treeitem", { name: /^Other Chat/ })).toHaveAttribute("aria-selected", "false");
+    expect(row()).toHaveAttribute("aria-current", "true");
+    expect(sessions().getByRole("button", { name: /^Other Chat/ })).not.toHaveAttribute("aria-current");
 
     fireEvent.click(screen.getByRole("tab", { name: /^Shell/ }));
-    expect(row()).toHaveAttribute("aria-selected", "false");
+    expect(row()).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("tab", { name: "Chat", exact: true }));
-    expect(row()).toHaveAttribute("aria-selected", "true");
+    expect(row()).toHaveAttribute("aria-current", "true");
   });
 
   it("filters the lower pane and reuses the preview when explicitly opening the same computer", () => {
@@ -1643,13 +1646,16 @@ describe("Web Studio", () => {
       currentFolder: { cwd: "projects/current", incarnation, updatedAt } });
     try {
       renderInStudio(<WebViewHost />);
-      expect(upperTerminalTab("current")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+      const sessions = within(screen.getByRole("region", { name: "Sessions", exact: true }));
+      expect(sessions.getByRole("button", { name: /^current/ })).toBeVisible();
       act(() => useTerminalAgentEvents.setState({ tabs: {
         [id]: { ref, cwd: "", state: "live", name: "live", currentFolder: {
           cwd: "projects/stale", incarnation: `ti_${"4".repeat(32)}`, updatedAt,
         } },
       } }));
-      expect(upperTerminalTab("current")).toBeVisible();
+      expect(sessions.getByRole("button", { name: /^current/ })).toBeVisible();
+      expect(sessions.queryByRole("button", { name: /^stale/ })).toBeNull();
     } finally { terminalSessions.pop(); }
   });
 
