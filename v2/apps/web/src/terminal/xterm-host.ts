@@ -199,6 +199,10 @@ export class XtermHost {
     this.connection?.facts(this.facts());
   }
 
+  terminal() {
+    return this.term;
+  }
+
   focus() {
     this.term.focus();
   }

@@ -45,10 +45,10 @@ it("adds facts for agent sessions no terminal reported yet", () => {
 });
 
 it("retains status for every terminal agent and maps command aliases", () => {
-  for (const id of AgentLaunch.shape.id.options) {
-    const facts = { ...shell, agent: { harness: id, state: "needs-you" as const, detail: null } };
+  for (const agentKey of AgentLaunch.shape.id.options) {
+    const facts = { ...shell, agent: { harness: agentKey, state: "needs-you" as const, detail: null } };
     expect(paneAgent(facts)?.status).toBe("needs-you");
-    expect(agentId(agentNames[id])).toBe(id);
+    expect(agentId(agentNames[agentKey])).toBe(agentKey);
   }
   expect(agentId("agy")).toBe("antigravity");
   expect(agentId("cursor-agent")).toBe("cursor");

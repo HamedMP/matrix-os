@@ -10,6 +10,7 @@ import { useTerminalFont } from "./font";
 import { useActiveLook, type TerminalLook } from "./looks";
 import { PaneStateMark, SessionMark } from "./marks";
 import { PaneNotice } from "./pane-notice";
+import { Scrollback } from "./scrollback";
 import { renamePane } from "./rename";
 import { usePaneState } from "./runtime";
 import { startSession } from "./sessions";
@@ -98,6 +99,7 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
       onRename={(name) => renamePane(terminals, workspaceKey, pane.id, name)}
     >
       <TerminalSurface look={look} refTarget={element} />
+      {focused && state?.kind === "live" ? <Scrollback host={host} /> : null}
       {state ? (
         <PaneNotice
           state={state}

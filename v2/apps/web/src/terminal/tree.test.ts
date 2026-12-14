@@ -50,7 +50,7 @@ it("redocks without duplicating sessions and balances three adjacent columns", (
   expect(redock(tree, "a", "gone", "right")).toBe(tree);
   const next = equalize(redock(tree, "c", "b", "left"));
   expect(panesOf(next)).toEqual(["a", "c", "b"]);
-  for (const area of layout(next).values()) expect(area.width).toBeCloseTo(1 / 3);
+  for (const rect of layout(next).values()) expect(rect.width).toBeCloseTo(1 / 3);
   const rest = separate(next, "c");
   expect(rest && panesOf(rest.tree)).toEqual(["a", "b"]);
   expect(rest?.focused).toBe("a");
