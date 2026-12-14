@@ -31,6 +31,11 @@ export interface GatewayFolderBrowser extends StudioFolderListPort {
   openFolder(request: Pick<StudioListFoldersRequest, "computerId" | "path">, signal?: AbortSignal): Promise<GatewayFolderOpenResult>;
 }
 
+/** Inspects the folder named by the host's current computer binding. */
+export function studioFolderMetadataPath(path: string, includeRepositoryProof = false): string {
+  return `/api/projects/folder-metadata?path=${encodeURIComponent(path)}${includeRepositoryProof ? "&repo=link-v1" : ""}`;
+}
+
 function failure(code: StudioFolderBrowserErrorCode): FolderFailure {
   return { status: "error", code };
 }

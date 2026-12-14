@@ -1,11 +1,9 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import type { RevisionedPreference } from "@matrix-os/client";
 
-/** WS-15 owner preferences (/api/studio/*): a revisioned value and a partial-change write. */
-export interface RevisionedPreference<T> {
-  load(signal?: AbortSignal): Promise<T & { revision: number }>;
-  save(body: { baseRevision: number; changes: Partial<T> }): Promise<T & { revision: number }>;
-}
+export type { RevisionedPreference } from "@matrix-os/client";
+
 
 function statusOf(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) return undefined;

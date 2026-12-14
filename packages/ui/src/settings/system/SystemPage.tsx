@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { SettingsCard, SettingsRow } from "../SettingsRow.js";
+import type { SystemComputerVersion } from "@matrix-os/client";
+
+export type { SystemComputerVersion } from "@matrix-os/client";
 
 export type DesktopUpdateState = "up-to-date" | "checking" | "downloading" | "ready" | "unknown";
 
@@ -10,14 +13,6 @@ export interface SystemDesktopVersion {
   availableVersion?: string | null;
 }
 
-export interface SystemComputerVersion {
-  name: string;
-  version: string | null;
-  /** A newer release on this computer's channel; null when current. */
-  availableVersion: string | null;
-  /** Updates come from the owner's own operator path, not this page. */
-  managedByOwner: boolean;
-}
 
 export interface SystemVersionRow {
   id: "desktop" | "computer";

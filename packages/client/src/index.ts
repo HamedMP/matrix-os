@@ -40,7 +40,7 @@ export {
   type StudioSourceControlGateway, type StudioSourceControlProject,
 } from "./studio/source-control-gateway.js";
 export {
-  createGatewayFolderBrowser, type GatewayFolderBrowser, type GatewayFolderBrowserRequest, type GatewayFolderOpenResult,
+  createGatewayFolderBrowser, studioFolderMetadataPath, type GatewayFolderBrowser, type GatewayFolderBrowserRequest, type GatewayFolderOpenResult,
 } from "./studio/folder-browser-gateway.js";
 export { teamSharingPaths } from "./collaboration/team-sharing.js";
 export { createTeamTerminalRequests, readTeamShareOrganization, type TeamShareOrganizationDirectory } from "./collaboration/team-terminal.js";
@@ -51,3 +51,19 @@ export {
 
 export { readChatApprovalDiff, type ChatApprovalDiffRef, type ReadChatApprovalDiff } from "./chat/approval-diff.js";
 export { createBoundFolderChat } from "./chat/folder-chat.js";
+export { createAccountEventsClient, type AccountEventsClient } from "./accounts/account-events-client.js";
+export { createAccountPoolClient, PoolConflictError, POOL_POLICY_PREFER, type AccountPoolClient } from "./accounts/pool-client.js";
+export { computeNodesClientFromPlatform, ComputePlatformHttpError, type ComputePlatformTransport } from "./compute/platform-client.js";
+export { createDiscoveryClient, DELETE_CONFIRMATION, DISCOVERY_REQUEST_TIMEOUT_MS, DiscoveryClientError, type DiscoveryClient, type DiscoveryClientOptions } from "./discovery/discovery-client.js";
+export { createGrowthClient, createGatewayGrowthClient, GrowthClientError, type GrowthClient, type GatewayGrowthClient, type GrowthClientOptions } from "./growth/growth-client.js";
+export { createMessagingClient, createFetchMessagingTransport, MessagingRequestError, type MessagingClient, type MessagingTransport, type SlackRoutesUpdateResult } from "./messaging/messaging-client.js";
+export { guardedTerminalEndPath } from "./studio/terminal-end.js";
+export {
+  createAgentsClient, AgentsClientError, REQUEST_TIMEOUT_MS as AGENTS_REQUEST_TIMEOUT_MS,
+  type AgentsClient, type AgentsRunningOperations, type AgentsSocket, type AgentsTransport, type RunningChats,
+} from "./agents/agents-client.js";
+export { randomRequestId } from "./agents/request-id.js";
+export { studioPreferenceClient, fetchMainGatewayJson, type StudioPreferenceResource, type MainGatewayJson, type RevisionedPreference } from "./studio/preferences-client.js";
+export { loadSystemSummary, startComputerUpdate, type SystemJsonGet, type SystemJsonPost, type SystemSummary, type SystemComputerVersion } from "./system/system-client.js";
+export { createChatDefaultsClient, subscribeChatDefaultsChanges, type ChatDefaultsClient } from "./chat/chat-defaults-client.js";
+export { COMPUTER_DEFAULTS_PATH, createComputerDefaultsClient } from "./studio/computer-defaults-client.js";
