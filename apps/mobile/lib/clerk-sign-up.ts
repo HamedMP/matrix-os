@@ -61,12 +61,30 @@ export type CompleteSignUpOptions = {
   randomSuffix?: () => string;
 };
 
+/**
+ * Why an account could not be set up from the app: it needs something only the
+ * web sign-up asks for, new accounts are paused, or the request failed.
+ */
+export type AccountSetupFailure = "finish_on_web" | "sign_ups_paused" | "failed";
+
 /** The account could not be set up from the app. The message is safe to show. */
 export class AccountSetupError extends EmailCodeSignInError {
-  constructor(message: string) {
+  readonly reason: AccountSetupFailure;
+
+  constructor(message: string, reason: AccountSetupFailure) {
     super(message);
     this.name = "AccountSetupError";
+    this.reason = reason;
   }
+}
+
+/** Clerk's codes for an instance that is not taking new accounts. */
+const SIGN_UPS_PAUSED_CODES = ["not_allowed_to_sign_up", "sign_up_mode_restricted", "sign_up_restricted_waitlist"];
+
+/** True when the failure means new accounts cannot be created right now. */
+export function isSignUpsPausedError(error: unknown): boolean {
+  if (error instanceof AccountSetupError) return error.reason === "sign_ups_paused";
+  return SIGN_UPS_PAUSED_CODES.some((code) => hasClerkErrorCode(error, code));
 }
 
 function defaultRandomSuffix(): string {
@@ -132,7 +150,10 @@ async function submitRequirements(
     // Only this app's own copy is shown. That also covers a username that
     // stayed taken: the user never chose it, so Clerk's "that username is
     // taken" would describe a problem they cannot see or fix.
-    throw new AccountSetupError(describeKnownClerkError(error, ACCOUNT_SETUP_FAILED));
+    throw new AccountSetupError(
+      describeKnownClerkError(error, ACCOUNT_SETUP_FAILED),
+      isSignUpsPausedError(error) ? "sign_ups_paused" : "failed",
+    );
   }
 }
 
@@ -155,7 +176,7 @@ export async function completePendingSignUp(
     unverified.length > 0 ||
     missing.some((field) => !FILLABLE_FIELDS.has(field))
   ) {
-    throw new AccountSetupError(FINISH_ON_WEB);
+    throw new AccountSetupError(FINISH_ON_WEB, "finish_on_web");
   }
 
   const randomSuffix = options.randomSuffix ?? defaultRandomSuffix;
@@ -175,7 +196,7 @@ export async function completePendingSignUp(
   );
 
   if (result.status !== "complete" || !result.createdSessionId) {
-    throw new AccountSetupError(FINISH_ON_WEB);
+    throw new AccountSetupError(FINISH_ON_WEB, "finish_on_web");
   }
   return result.createdSessionId;
 }

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Platform, StyleSheet } from "react-native";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
+import { Platform } from "react-native";
 
 const mockReplace = jest.fn();
 jest.mock("expo-router", () => ({
@@ -20,19 +20,11 @@ jest.mock("expo-web-browser", () => ({
 
 const mockAppleIsAvailable = jest.fn(() => Promise.resolve(true));
 const mockAppleSignInAsync = jest.fn();
-jest.mock("expo-apple-authentication", () => {
-  const { Pressable } = require("react-native");
-  const mockReact = require("react");
-  return {
-    isAvailableAsync: () => mockAppleIsAvailable(),
-    signInAsync: (options: unknown) => mockAppleSignInAsync(options),
-    AppleAuthenticationScope: { FULL_NAME: 0, EMAIL: 1 },
-    AppleAuthenticationButtonType: { SIGN_IN: 0, CONTINUE: 1, SIGN_UP: 2 },
-    AppleAuthenticationButtonStyle: { WHITE: 0, WHITE_OUTLINE: 1, BLACK: 2 },
-    AppleAuthenticationButton: (props: Record<string, unknown>) =>
-      mockReact.createElement(Pressable, { accessibilityRole: "button", ...props }),
-  };
-});
+jest.mock("expo-apple-authentication", () => ({
+  isAvailableAsync: () => mockAppleIsAvailable(),
+  signInAsync: (options: unknown) => mockAppleSignInAsync(options),
+  AppleAuthenticationScope: { FULL_NAME: 0, EMAIL: 1 },
+}));
 
 const mockStartSSOFlow = jest.fn();
 const mockApplication = { applicationId: "com.matrixos.mobile" };
@@ -82,7 +74,18 @@ jest.mock("../app/_layout", () => ({
 
 import SignInScreen from "../app/sign-in";
 
-const APPLE_BUTTON = "apple-sign-in-button";
+const APPLE = "Continue with Apple";
+
+function appleButton() {
+  return screen.getByLabelText(APPLE);
+}
+
+/** Settled: usable again and not showing a spinner. */
+async function settled() {
+  await waitFor(() => {
+    expect(appleButton().props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+  });
+}
 
 const appleCredential = {
   user: "001234.abc",
@@ -131,10 +134,10 @@ describe("SignInScreen Sign in with Apple", () => {
     warn.mockRestore();
   });
 
-  it("offers the system Sign in with Apple button next to the other providers", () => {
+  it("offers Apple first, as an outline button with Apple's logo like the other providers", () => {
     render(<SignInScreen />);
 
-    expect(screen.getByTestId(APPLE_BUTTON)).toBeTruthy();
+    expect(within(appleButton()).getByTestId("apple-logo")).toBeTruthy();
     expect(screen.getByLabelText("Continue with Google")).toBeTruthy();
     expect(screen.getByLabelText("Continue with GitHub")).toBeTruthy();
   });
@@ -142,7 +145,7 @@ describe("SignInScreen Sign in with Apple", () => {
   it("refuses the wrong native binary before requesting Apple credentials or a Clerk session", async () => {
     mockApplication.applicationId = "com.matrixos.mobile.gmailpilot";
     render(<SignInScreen />);
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
     expect(await screen.findByText("Mobile connection unavailable")).toBeTruthy();
     expect(mockAppleSignInAsync).not.toHaveBeenCalled();
     expect(mockSignInCreate).not.toHaveBeenCalled();
@@ -150,29 +153,12 @@ describe("SignInScreen Sign in with Apple", () => {
     expect(mockGetToken).not.toHaveBeenCalled();
   });
 
-  it("uses the black system style on the light theme the app ships with", () => {
-    render(<SignInScreen />);
-
-    const button = screen.getByTestId(APPLE_BUTTON);
-    expect(button.props.buttonType).toBe(0);
-    expect(button.props.buttonStyle).toBe(2);
-  });
-
-  it("sizes the system button so its title is as large as the Sign in label", () => {
-    // iOS draws the title at about 43% of the button's height and offers no
-    // font size, so a 16pt title means a 38pt-high button.
-    render(<SignInScreen />);
-
-    const frame = StyleSheet.flatten(screen.getByTestId("apple-sign-in").props.style);
-    expect(frame.height).toBe(38);
-  });
-
   it("does not offer Apple on Android, where the native flow does not exist", () => {
     const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
       render(<SignInScreen />);
 
-      expect(screen.queryByTestId(APPLE_BUTTON)).toBeNull();
+      expect(screen.queryByLabelText(APPLE)).toBeNull();
       expect(screen.getByLabelText("Continue with Google")).toBeTruthy();
     } finally {
       platform.restore();
@@ -182,7 +168,7 @@ describe("SignInScreen Sign in with Apple", () => {
   it("signs an existing account in and opens the app", async () => {
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_apple" });
@@ -209,7 +195,7 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_new" });
@@ -227,7 +213,7 @@ describe("SignInScreen Sign in with Apple", () => {
   it("hands Apple's authorization code to the platform once the session is active", async () => {
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockRegisterAppleAuthorizationCode).toHaveBeenCalledWith(
@@ -246,7 +232,7 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
@@ -264,7 +250,7 @@ describe("SignInScreen Sign in with Apple", () => {
     mockGetToken.mockImplementationOnce(() => Promise.resolve(null));
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
@@ -278,16 +264,14 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockAppleSignInAsync).toHaveBeenCalledTimes(1);
     });
     // The button is usable again, which only happens once the attempt settled.
-    await waitFor(() => {
-      expect(screen.getByTestId("apple-sign-in").props.pointerEvents).toBe("auto");
-    });
-    expect(screen.queryByText(/apple/i)).toBeNull();
+    await settled();
+    expect(screen.getByText("Sign in or create an account.")).toBeTruthy();
     expect(warn).not.toHaveBeenCalled();
     expect(mockSignInCreate).not.toHaveBeenCalled();
     expect(mockSetActive).not.toHaveBeenCalled();
@@ -300,7 +284,7 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     expect(
       await screen.findByText("Sign in with Apple did not complete. Try again."),
@@ -318,15 +302,13 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockAppleSignInAsync).toHaveBeenCalledTimes(1);
     });
-    await waitFor(() => {
-      expect(screen.getByTestId("apple-sign-in").props.pointerEvents).toBe("auto");
-    });
-    expect(screen.queryByText(/apple/i)).toBeNull();
+    await settled();
+    expect(screen.getByText("Sign in or create an account.")).toBeTruthy();
     expect(warn).not.toHaveBeenCalled();
     expect(mockSignInCreate).not.toHaveBeenCalled();
   });
@@ -339,7 +321,7 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     expect(
       await screen.findByText("This account is locked. Try again later or contact support."),
@@ -357,7 +339,7 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     expect(
       await screen.findByText("We could not sign you in with Apple. Try again in a moment."),
@@ -370,7 +352,7 @@ describe("SignInScreen Sign in with Apple", () => {
     mockAppleIsAvailable.mockImplementationOnce(() => Promise.resolve(false));
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
 
     expect(
       await screen.findByText("Sign in with Apple is not available on this device."),
@@ -385,9 +367,9 @@ describe("SignInScreen Sign in with Apple", () => {
     );
     render(<SignInScreen />);
 
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
-    fireEvent.press(screen.getByTestId(APPLE_BUTTON));
+    fireEvent.press(appleButton());
+    fireEvent.press(appleButton());
+    fireEvent.press(appleButton());
 
     await waitFor(() => {
       expect(mockAppleSignInAsync).toHaveBeenCalledTimes(1);
@@ -403,23 +385,45 @@ describe("SignInScreen Sign in with Apple", () => {
     });
   });
 
-  it("makes way for the code entry once an email code has been sent", async () => {
-    const attempt = {
-      status: "needs_first_factor",
-      supportedFirstFactors: [
-        { strategy: "email_code", emailAddressId: "idn_1", safeIdentifier: "n***@matrix-os.com" },
-      ],
-      prepareFirstFactor: jest.fn(() => Promise.resolve({})),
-      attemptFirstFactor: jest.fn(),
-    };
-    mockSignInCreate.mockImplementationOnce(() => Promise.resolve(attempt));
+  it("says new accounts are paused when a first-time Apple user cannot get one", async () => {
+    mockSignInCreate.mockImplementationOnce(() =>
+      Promise.resolve({
+        status: "needs_identifier",
+        createdSessionId: null,
+        firstFactorVerification: { status: "transferable" },
+      }),
+    );
+    mockSignUpCreate.mockImplementationOnce(() =>
+      Promise.reject({ errors: [{ code: "sign_up_mode_restricted", longMessage: "Sign-ups are restricted." }] }),
+    );
     render(<SignInScreen />);
 
-    fireEvent.changeText(screen.getByLabelText("Email address"), "neo@matrix-os.com");
-    fireEvent.press(screen.getByLabelText("Email me a code instead"));
-    await screen.findByLabelText("Verification code");
+    fireEvent.press(appleButton());
 
-    expect(screen.queryByTestId(APPLE_BUTTON)).toBeNull();
+    expect(await screen.findByText("New accounts are paused")).toBeTruthy();
+    expect(mockSetActive).not.toHaveBeenCalled();
+  });
+
+  it("sends a first-time Apple user to the web when the sign-up needs more than the app can supply", async () => {
+    mockSignInCreate.mockImplementationOnce(() =>
+      Promise.resolve({
+        status: "needs_identifier",
+        createdSessionId: null,
+        firstFactorVerification: { status: "transferable" },
+      }),
+    );
+    mockSignUpCreate.mockImplementationOnce(() =>
+      Promise.resolve({ ...pendingSignUp(), missingFields: ["username", "phone_number"] }),
+    );
+    render(<SignInScreen />);
+
+    fireEvent.press(appleButton());
+
+    expect(await screen.findByText("Finish creating your account")).toBeTruthy();
+    expect(
+      screen.getByText("Your Apple account needs one more step. Finish on the web, then come back and sign in."),
+    ).toBeTruthy();
+    expect(mockSetActive).not.toHaveBeenCalled();
   });
 });
 
@@ -523,10 +527,9 @@ describe("SignInScreen first-time Google and GitHub accounts", () => {
 
     fireEvent.press(screen.getByLabelText("Continue with Google"));
 
+    expect(await screen.findByText("Finish creating your account")).toBeTruthy();
     expect(
-      await screen.findByText(
-        "Finish creating your account at app.matrix-os.com, then sign in here.",
-      ),
+      screen.getByText("Your Google account needs one more step. Finish on the web, then come back and sign in."),
     ).toBeTruthy();
     expect(mockSetActive).not.toHaveBeenCalled();
   });

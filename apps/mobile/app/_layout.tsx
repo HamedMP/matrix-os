@@ -403,15 +403,7 @@ function GatewayShell() {
                 <Stack.Screen name="integration-detail" options={ROOT_SCREEN_OPTIONS["integration-detail"]} />
                 <Stack.Screen name="settings-detail" options={ROOT_SCREEN_OPTIONS["settings-detail"]} />
                 <Stack.Screen name="sign-in" options={ROOT_SCREEN_OPTIONS["sign-in"]} />
-                <Stack.Screen
-                  name="sign-in-computer"
-                  options={{
-                    title: "Sign in with computer URL",
-                    presentation: "modal",
-                    headerStyle: { backgroundColor: theme.v2.appColors.canvas },
-                    headerTintColor: theme.v2.appColors.ink,
-                  }}
-                />
+                <Stack.Screen name="sign-in-computer" options={ROOT_SCREEN_OPTIONS["sign-in-computer"]} />
               </Stack>
               <ToastHost />
               <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
