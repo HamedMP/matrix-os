@@ -17,27 +17,25 @@ import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, RightPanelHost, setActiveContext,
+  ShortcutSheet, StudioViewMenu, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed, useSpaceTerminalLink, useStudioSpaceMembershipRead, useSidebarSpaceActions, createStudioSpaceInlineMode, sidebarChatKey,
-  scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
-  useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
+  isStudioInboxRef, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
+  useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   sidebarSelectedFolderKey, studioScopeOpener, StudioProjectPageContext, studioProjectPageId, studioProjectPageRef, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, scopePageToken, studioScopeToken, STUDIO_SPACE_PAGE_PATH,
-  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
+  useNamedSidebarSources,
   useSidebarPrFacts,
   studioTabPanel, useStudioPaneFocus,
-  herdrTabTerminalIds, IconButton, SidebarInlineCreate, StudioFolderBrowserDialog, WindowCloseButton,
+  herdrTabTerminalIds, SidebarInlineCreate, StudioFolderBrowserDialog,
 } from "@matrix-os/ui/studio";
-import { PanelLeft } from "lucide-react";
 import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
 import { invoke } from "../../lib/operator";
-import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
+import { sidebarScopeComputer } from "./desktop-studio-sidebar-v1";
 import { useStudioDeviceId } from "./use-studio-device-id";
 import { isNativeProjectComputer, useNativeStudioProjects, withAcceptedNativeProjects } from "./use-native-studio-projects";
 import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
@@ -46,7 +44,6 @@ import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
-import { openWorkProjectDraft } from "../work/work-navigation";
 import { createDesktopFolderPageHost, readDesktopProjectRoot } from "./desktop-folder-page-host";
 import { createCanonicalChatAdmissionTracker, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { ProjectIdSchema } from "@matrix-os/contracts";
@@ -58,7 +55,6 @@ import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { desktopStudioConnectorsSource } from "./desktop-studio-connectors";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
-import { patchProjectMetadata } from "../work/work-rail/use-project-actions";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -110,7 +106,7 @@ import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
-import { renameStudioSession, useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
+import { useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -325,8 +321,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     setSelection(sidebarScopeComputer(scope));
   }, [setSelection]);
   // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
-  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
-  const [search, setSearch] = useState("");
+  const [collapsed] = useSidebarCollapsed();
   const [sheetOpen, setSheetOpen] = useState(false);
   // 3b.12: keys Electron binds outside the registry (Settings ⌘, from its own catalog), with the current binding.
   const hostShortcuts = useDesktopHostShortcuts();
@@ -547,25 +542,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, computerId);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(prSidebarSources);
-  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
-  const { theme: computerNameTheme } = useComputerNameTheme();
-  const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
-  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id), [sidebarTreeComputers]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert signed out).
   const attention = useStudioAttention(useConnection((s) => s.userId), desktopAttentionClient, sidebarSources, { defaultComputerId: computerId, notify: attentionNotify });
   const placedSources = attention.sources;
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed]);
   // ENG-767 (Figma 100.7 / 100.6): Team invitations in the Inbox, the shared tab's pending row and offline presentation.
   const teamSharing = useDesktopStudioTeamSharing(isFlagOn("studio_v2_team_sharing"));
-  const invitationCount = teamSharing.invitations?.items.length ?? 0;
-  // Figma 100.7: the Inbox badge counts waiting invitations with what needs you.
-  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge + invitationCount, [placedSources, sidebarConfig.idleShelfDays, invitationCount]);
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
-  const sidebarV1 = useMemo(() => buildStudioSidebarV1({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, sidebarScope, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, placedSources, sidebarScope, collapsed, search]);
+  const sidebarV1 = useMemo(() => buildStudioSidebarV1({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, sidebarScope, { collapsed }),
+    [sidebarConfig, sidebarThenBy, placedSources, sidebarScope, collapsed]);
   const rows = sidebarV1.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const panelTabs = useMemo(() => mainTerminal ? [...visibleTabs, mainTerminal.tab] : visibleTabs, [visibleTabs, mainTerminal]);
@@ -698,7 +686,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   // Hamed 2026-12-13: Files, Apps and Inbox light their own rail item while their tab is active (Brain stayed lit).
   const mainAreaRail = activeTabEntry?.kind === "files" ? "files" : activeRail === "apps" ? "apps" : inboxSelected ? "inbox" : null;
-  const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
   const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {

@@ -24,19 +24,19 @@ import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { webStudioConnectorsSource } from "./web-studio-connectors";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, RightPanelHost, setActiveContext, ShortcutSheet,
+  studioHost, StudioViewMenu, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, SidebarInlineCreate, StudioFolderBrowserDialog, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
-  createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage, scopeNewMenu,
+  createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
+  STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
-  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
+  useNamedSidebarSources,
   useSidebarPrFacts, useSidebarSpaceActions, useSpaceTerminalLink, useStudioSpaceMembershipRead,
 } from "@matrix-os/ui/studio";
 import { StudioComputerIdSchema, isHomeRelativeFolderPath, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
@@ -184,8 +184,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const layout = useWebStudioShell((s) => s.layout);
   const setLayout = useWebStudioShell((s) => s.setLayout);
   // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
-  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
-  const [search, setSearch] = useState("");
+  const [collapsed] = useSidebarCollapsed();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openedTerminal, setOpenedTerminal] = useState<string | null>(null);
   const [libraryDraftId, setLibraryDraftId] = useState<string>();
@@ -329,26 +328,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, bindingRequired && !terminalBinding ? null : COMPUTER_ID, prCacheScope);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(prSidebarSources);
-  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
-  const { theme: computerNameTheme } = useComputerNameTheme();
-  const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
   const documentComputerId = StudioComputerIdSchema.safeParse(`computer:${webDocumentSlot()}`).data ?? COMPUTER_ID;
-  const sidebarComputerOrder = useMemo(() => sidebarTreeComputers.map(({ id }) => id === COMPUTER_ID ? documentComputerId : id), [sidebarTreeComputers, documentComputerId]);
   // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert with no owner).
   const attention = useStudioAttention(startup.cacheScope?.userId ?? null, webAttentionClient, sidebarSources, { defaultComputerId: COMPUTER_ID, notify: attentionNotify });
   const placedSources = attention.sources;
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed]);
   // ENG-767 (Figma 100.7 / 100.6): Team invitations in the Inbox, the shared tab's pending row and offline presentation.
   const teamSharing = useWebStudioTeamSharing(shellFlagLookup("studio_v2_team_sharing"));
-  const invitationCount = teamSharing.invitations?.items.length ?? 0;
-  // Figma 100.7: the Inbox badge counts waiting invitations with what needs you.
-  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge + invitationCount, [placedSources, sidebarConfig.idleShelfDays, invitationCount]);
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const sidebarV1 = useWebSidebarV1({
-    config: sidebarConfig, sources: placedSources, collapsed, filter: search, patch: patchSidebarConfig,
+    config: sidebarConfig, sources: placedSources, collapsed, filter: "", patch: patchSidebarConfig,
     ownerSpacesController: spaceAuthorityKey ? spacesController : undefined, onError: attentionNotify.error,
   });
   const selectedComputer = sidebarV1.selectedComputer;
