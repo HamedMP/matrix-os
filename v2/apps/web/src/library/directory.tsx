@@ -34,18 +34,19 @@ export const Directory = ({ title, rows, deleted, onUndo, onDismiss, create, emp
     const node = <DeletedRow name={deleted.name} onUndo={onUndo} onDismiss={onDismiss} />;
     items.splice(Math.min(deleted.index, items.length), 0, { key: "deleted", node });
   }
+  const isEmpty = rows.length === 0 && !deleted;
   return (
-    <div className="flex max-w-3xl flex-col gap-4 px-6 pt-3 pb-8">
-      <header className="flex items-center gap-2.5">
+    <div className="flex min-h-full flex-col gap-4 px-6 pt-3 pb-8">
+      <header className="flex max-w-3xl items-center gap-2.5">
         <h1 className="text-title text-balance">{title}</h1>
         <span className="text-small text-faint-foreground tabular-nums">{rows.length}</span>
         <span className="flex-1" />
         {rows.length > 0 ? create : null}
       </header>
-      {rows.length === 0 && !deleted ? (
-        empty
+      {isEmpty ? (
+        <div className="flex flex-1 items-center justify-center pb-16">{empty}</div>
       ) : (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex max-w-3xl flex-col gap-0.5">
           {items.map((item) => (
             <Fragment key={item.key}>{item.node}</Fragment>
           ))}
