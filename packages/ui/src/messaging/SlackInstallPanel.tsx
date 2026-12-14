@@ -1,9 +1,16 @@
 import { useState } from 'react';
 import { AddToSlack, browserPreviewCandidate, SlackMark } from './AddToSlack.js';
 
-export function SlackInstallPanel({onInstall,platformOrigin,allowDevelopmentOrigin=false}:{onInstall?:(url:string)=>void | Promise<void>;platformOrigin?:string|null;allowDevelopmentOrigin?:boolean}) {
+export function SlackInstallPanel({
+  onInstall, platformOrigin, desktopPreviewHandle, allowDevelopmentOrigin = false,
+}: {
+  onInstall?: (url: string) => void | Promise<void>;
+  platformOrigin?: string | null;
+  desktopPreviewHandle?: string;
+  allowDevelopmentOrigin?: boolean;
+}) {
   const [error,setError]=useState(false);
-  const preview = !onInstall && Boolean(browserPreviewCandidate());
+  const preview = Boolean(onInstall ? desktopPreviewHandle : browserPreviewCandidate());
   const open=async(url:string)=>{try {setError(false);await onInstall?.(url);} catch (error:unknown) {
     console.warn('[messaging] browser unavailable',error instanceof Error ? error.name : 'UnknownError');setError(true);
   }};
@@ -13,7 +20,12 @@ export function SlackInstallPanel({onInstall,platformOrigin,allowDevelopmentOrig
       <p style={{lineHeight:1.6,margin:'12px 0 20px'}}>{preview
         ? 'Check whether your Dev computer is set up for read-only Slack access. This preview cannot install Slack for your company.'
         : 'Message your personal assistant privately, or ask your company assistant in a connected channel.'}</p>
-      <AddToSlack platformOrigin={platformOrigin} allowDevelopmentOrigin={allowDevelopmentOrigin} onOpen={onInstall ? url=>void open(url) : undefined} />
+      <AddToSlack
+        platformOrigin={platformOrigin}
+        allowDevelopmentOrigin={allowDevelopmentOrigin}
+        desktopPreviewHandle={desktopPreviewHandle}
+        onOpen={onInstall ? url => void open(url) : undefined}
+      />
       {error && <p role="alert">Unable to open installation. Try again.</p>}
       {!preview && <><ol style={{paddingLeft:20,lineHeight:1.7,marginTop:20}}>
         <li>Sign in to Matrix and choose your organization. An administrator installs the app.</li>

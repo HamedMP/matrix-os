@@ -21,19 +21,31 @@ export function browserPreviewCandidate(): string | undefined {
 
 // The installed Preview shell may have a newer installer page than the hosted
 // shell. Carry only the verified handle into the page URL, never OAuth data.
-function browserInstallUrl(hostedUrl: string | null): string | null {
-  const handle = browserPreviewCandidate();
+function previewInstallUrl(hostedUrl: string | null, handle: string | undefined, source: 'browser' | 'desktop'): string | null {
   if (!hostedUrl || !handle) return hostedUrl;
   const url = new URL(hostedUrl);
-  if (!isPrivatePreviewHandle(handle) || window.location.origin !== url.origin) return null;
+  if (!isPrivatePreviewHandle(handle) || (source === 'browser' && window.location.origin !== url.origin)) return null;
   url.pathname = `/vm/${handle}${url.pathname}`;
   return url.href;
 }
 
 /** Every install entry goes through Matrix; never a stateless Slack share URL. */
-export function AddToSlack({onClick,onOpen,busy=false,disabled=false,platformOrigin,allowDevelopmentOrigin=false}:{onClick?:()=>void;onOpen?:(url:string)=>void;busy?:boolean;disabled?:boolean;platformOrigin?:string|null;allowDevelopmentOrigin?:boolean}) {
+export function AddToSlack({
+  onClick, onOpen, busy = false, disabled = false, platformOrigin, desktopPreviewHandle, allowDevelopmentOrigin = false,
+}: {
+  onClick?: () => void;
+  onOpen?: (url: string) => void;
+  busy?: boolean;
+  disabled?: boolean;
+  platformOrigin?: string | null;
+  desktopPreviewHandle?: string;
+  allowDevelopmentOrigin?: boolean;
+}) {
   const hostedUrl=messagingPlatformUrl('/slack/install',platformOrigin,allowDevelopmentOrigin);
-  const url=onOpen || onClick ? hostedUrl : browserInstallUrl(hostedUrl);
+  // Electron takes the selected handle from its authenticated connection, never its file URL.
+  const url = onClick ? hostedUrl : onOpen
+    ? previewInstallUrl(hostedUrl, desktopPreviewHandle, 'desktop')
+    : previewInstallUrl(hostedUrl, browserPreviewCandidate(), 'browser');
   const contents=<><SlackMark />{busy ? 'Opening Slack…' : 'Add to Slack'}</>;
   if (!url) {
     return <Button className="matrix-add-to-slack" variant="secondary" disabled

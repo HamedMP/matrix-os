@@ -79,6 +79,35 @@ describe("SettingsView", () => {
     await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", {url:`${platformHost}/whatsapp/connect`}));
   });
 
+  it("opens Slack in the selected private Preview and leaves WhatsApp on the authenticated host", async () => {
+    const platformHost = "https://app.matrix-os.com";
+    const handle = "pv-2275-abcdef01";
+    useConnection.setState({
+      handle, platformHost,
+      api: { get: vi.fn().mockResolvedValue({ connected: false, admission: "public" }) } as never,
+    });
+    render(<SettingsView section="messaging" />);
+    const slack = await screen.findByRole("link", { name: "Add to Slack" });
+    const url = `${platformHost}/vm/${handle}/slack/install`;
+    expect(slack.getAttribute("href")).toBe(url);
+    fireEvent.click(slack);
+    await waitFor(() => expect(window.operator!.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
+    expect(screen.getByText(/This preview cannot install Slack for your company/)).not.toBeNull();
+    expect(screen.queryByText(/An administrator installs the app/)).toBeNull();
+    const whatsapp = await screen.findByRole("link", { name: "Connect WhatsApp" });
+    expect(whatsapp.getAttribute("href")).toBe(`${platformHost}/whatsapp/connect`);
+  });
+
+  it("refuses to send a malformed private Preview handle to either installer", async () => {
+    useConnection.setState({ handle: "pv-2275-abcdef01/../other" });
+    render(<SettingsView section="messaging" />);
+    const control = await screen.findByRole("button", { name: "Add to Slack" });
+    expect(control.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("link", { name: "Add to Slack" })).toBeNull();
+    fireEvent.click(control);
+    expect(window.operator!.invoke).not.toHaveBeenCalledWith("shell:open-external", expect.anything());
+  });
+
   it.each(["agent", "providers"] as const)("maps the legacy %s deep link to Agents & providers and consumes it", async (legacySection) => {
     useUi.setState({ requestedSettingsSection: legacySection });
 
