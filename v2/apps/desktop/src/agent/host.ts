@@ -1,10 +1,10 @@
-import { ChatRoute, type ComputerId } from "@mos/contracts";
-import { chatComputer, remoteCommand, watchComputers } from "../computers/chat.ts";
-import { z } from "zod";
 import path from "node:path";
 import { chatChannels } from "@mos/client/chat";
+import { ChatRoute, type ComputerId } from "@mos/contracts";
 import type { MessagePortMain } from "electron";
+import { z } from "zod";
 
+import { chatComputer, remoteCommand, watchComputers } from "../computers/chat.ts";
 import { superviseAgentProcess, type AgentProcess } from "./process.ts";
 import { AgentRelay } from "./relay.ts";
 
@@ -21,6 +21,8 @@ type Options = {
   readonly appDir: string;
   readonly cwd: string;
 };
+
+const RoutedRequest = ChatRoute.extend({ id: z.int().positive() });
 
 export const agentHostEntry = (appDir: string) =>
   process.env.MOS_AGENT_HOST ?? path.resolve(appDir, "../../../packages/agent-host/src/main.ts");
@@ -69,7 +71,7 @@ export const startAgentHost = ({ ipc, isTrusted, channel, appDir, cwd }: Options
     const { port1, port2 } = channel();
     let attached: { relay: AgentRelay; link: NonNullable<ReturnType<AgentRelay["attach"]>> } | undefined;
     port1.on("message", ({ data }) => {
-      const parsed = ChatRoute.extend({ id: z.int().positive() }).safeParse(data);
+      const parsed = RoutedRequest.safeParse(data);
       if (!parsed.success) return;
       const { computerId, id: requestId } = parsed.data;
       const entry = hostFor(computerId);

@@ -50,7 +50,10 @@ export async function connectHost(home: string, id: ComputerId) {
   await checkComputer(id);
   let socket = await dial(home);
   if (!socket) {
-    const child = spawn(process.execPath, [import.meta.filename, "serve", id], { detached: true, stdio: "ignore" });
+    const child = spawn(process.execPath, [process.argv[1] ?? join(import.meta.dirname, "main.ts"), "serve", id], {
+      detached: true,
+      stdio: "ignore",
+    });
     child.unref();
     for (let i = 0; i < 100 && !socket; i++) {
       await delay(100);

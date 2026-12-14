@@ -52,7 +52,8 @@ export function serve(host: Orchestrator, input: Readable, output: Writable, com
         if (target.computerId && target.computerId !== computerId) throw new HostError("Wrong computer.");
         const session = z.object({ sessionId: SessionId.optional(), forkFrom: SessionId.nullish() }).parse(params);
         const targetSession = session.sessionId ?? session.forkFrom;
-        if (targetSession && host.sink.session(targetSession).computerId !== computerId) throw new HostError("Wrong computer.");
+        if (targetSession && host.sink.session(targetSession).computerId !== computerId)
+          throw new HostError("Wrong computer.");
       }
       const tool = Object.hasOwn(routes, method) ? routes[method] : undefined;
       if (tool) return send({ id, result: await tool(params) });

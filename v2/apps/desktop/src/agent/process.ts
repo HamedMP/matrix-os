@@ -36,13 +36,19 @@ export const superviseAgentProcess = (options: Options): AgentProcess => {
   let reconnect = false;
   const queue: string[] = [];
   let queued = 0;
+  let queueTimeout: NodeJS.Timeout | undefined;
+  const clearQueue = () => {
+    clearTimeout(queueTimeout);
+    queueTimeout = undefined;
+    queued = 0;
+    queue.length = 0;
+  };
 
   const lost = (message: string) => {
     child = null;
     ready = false;
     connecting = false;
-    queued = 0;
-    queue.length = 0;
+    clearQueue();
     if (stopped) return;
     reconnect = true;
     options.onDown(message);
@@ -97,8 +103,7 @@ export const superviseAgentProcess = (options: Options): AgentProcess => {
           connecting = false;
           attempts = 0;
           for (const pending of queue) next.stdin.write(pending);
-          queued = 0;
-          queue.length = 0;
+          clearQueue();
           if (reconnect) options.onRestarted();
           reconnect = false;
         } else if (line.trim()) options.onLine(line);
@@ -131,6 +136,12 @@ export const superviseAgentProcess = (options: Options): AgentProcess => {
       if (queue.length >= 128 || queued + line.length > maxLine) return false;
       if (restartTimer) clearTimeout(restartTimer);
       restartTimer = null;
+      // Expire queued writes before the renderer times out and offers Retry.
+      queueTimeout ??= setTimeout(() => {
+        clearQueue();
+        reconnect = true;
+        options.onDown(unavailable);
+      }, 25000);
       queued += line.length;
       queue.push(line);
       void start();
@@ -138,6 +149,7 @@ export const superviseAgentProcess = (options: Options): AgentProcess => {
     },
     stop: () => {
       stopped = true;
+      clearQueue();
       if (restartTimer) clearTimeout(restartTimer);
       child?.kill("SIGTERM");
     },

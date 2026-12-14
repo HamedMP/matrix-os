@@ -66,7 +66,16 @@ export const createDesktopChats = (bridge: DesktopChatBridge, computerId: Comput
       console.warn("chat: subscribe failed", error.reason);
     });
 
-  rpc.onStream((sessionId: SessionId, item: StreamItem) => subscriptions.get(sessionId)?.onItem(item));
+  rpc.onStream((sessionId: SessionId, item: StreamItem) => {
+    const session =
+      item.kind === "snapshot"
+        ? item.session
+        : item.kind === "event" && item.event.type === "session.updated"
+          ? item.event.session
+          : null;
+    if (session && (session.computerId !== computerId || session.id !== sessionId)) return;
+    subscriptions.get(sessionId)?.onItem(item);
+  });
   rpc.onRestart(() => {
     for (const [sessionId, subscription] of subscriptions) void open(sessionId, subscription);
   });
@@ -76,10 +85,14 @@ export const createDesktopChats = (bridge: DesktopChatBridge, computerId: Comput
     harnesses: async () => {
       const raw = await rpc.request("harnesses", { computerId }, 45_000);
       const parsed = HarnessStatus.array().max(16).safeParse(raw);
-      if (!parsed.success) throw new ChatError("rejected", "The chat engine sent a bad harness list.");
+      if (!parsed.success || parsed.data.some((h) => h.computerId !== computerId))
+        throw new ChatError("rejected", "The chat engine sent a bad harness list.");
       return parsed.data;
     },
-    startChat: async (input) => parseTurn(await rpc.request("startChat", input)),
+    startChat: async (input) => {
+      if (input.computerId !== computerId) throw new ChatError("rejected", "Wrong computer.");
+      return parseTurn(await rpc.request("startChat", input));
+    },
     sendMessage: async (input) => parseTurn(await rpc.request("sendMessage", { ...input, intent: "turn" })),
     retryTurn: async (input) => parseTurn(await rpc.request("retryTurn", input)),
     stopTurn: async (turn) => {
@@ -89,7 +102,9 @@ export const createDesktopChats = (bridge: DesktopChatBridge, computerId: Comput
       await rpc.request("answerRequest", input);
     },
     listSessions: async () =>
-      decode(ChatSession.array().max(2000), await rpc.request("listSessions", { computerId }), "chat list"),
+      decode(ChatSession.array().max(2000), await rpc.request("listSessions", { computerId }), "chat list").filter(
+        (s) => s.computerId === computerId,
+      ),
     uploadAttachment: async (input) =>
       decode(ImageAttachment, await rpc.request("uploadAttachment", input, 60_000), "attachment"),
     readAttachment: async (id) => decode(AttachmentData, await rpc.request("readAttachment", { id }), "attachment"),
