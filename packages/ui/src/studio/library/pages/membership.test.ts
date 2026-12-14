@@ -6,12 +6,12 @@ const website = { computerId: "team", path: "projects/website" };
 const home = { computerId: "local" };
 
 test("a blank Space starts in Home even after attaching a tab", () => {
-  const space = linkTab({ tabs: [], projects: [] }, "terminal-1", true);
+  const space = linkTab({ tabs: [], projects: [], computerId: undefined }, "terminal-1", true);
   expect(defaults(space, home)).toEqual(home);
 });
 
 test("sharing a project does not copy sessions or change the start folder", () => {
-  const initial = { tabs: [], projects: [] };
+  const initial = { tabs: [], projects: [], computerId: undefined };
   const shared = linkProject(linkProject(initial, "website", true), "website", true);
   const other = linkProject(initial, "website", true);
   expect(linked(shared)).toEqual(["website"]);
