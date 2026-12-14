@@ -1,6 +1,6 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "confirm" | "files" | "chat";
+export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "confirm" | "files" | "chat" | "apps";
 
 export type Shortcut = {
   readonly id: string;
@@ -202,6 +202,16 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       },
       { id: "files-order", label: "Ascending / descending", keys: ["⌃", "⌥", "⌘", "↑ ↓"], scope: "files" },
       { id: "files-group", label: "Group by none / kind / date", keys: ["⌃", "⌥", "⌘", "0 5 6"], scope: "files" },
+    ],
+  },
+  {
+    id: "apps",
+    title: "Apps",
+    description: "In Apps or an installed app tab.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "apps-search", label: "Search apps", keys: ["⌘", "K"], scope: "apps", shadows: "go-to" },
+      { id: "apps-new", label: "New app", keys: ["⌘", "N"], scope: "apps", shadows: "chat-new" },
     ],
   },
   {

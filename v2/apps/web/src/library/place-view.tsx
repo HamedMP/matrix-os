@@ -1,7 +1,8 @@
-import type { WorldSnapshot } from "@mos/client";
-import { FolderOpen, FolderPlus, Folders, Layers, LayoutGrid, Settings, SquarePlus } from "lucide-react";
+import { appsOn, type WorldSnapshot } from "@mos/client";
+import { AppWindow, FolderOpen, FolderPlus, Folders, Layers, LayoutGrid, Settings, SquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { AppArtwork } from "../apps/app-presentation";
 import { fileIcon, fileLabel } from "../files/format";
 import type { Place } from "../keyboard/places";
 import { computerIcon } from "../labels";
@@ -25,6 +26,15 @@ export const placeView = (place: Place, world: WorldSnapshot, terminalLabel?: Te
       return { icon: <SquarePlus />, label: "New Space" };
     case "files":
       return { icon: <FolderOpen />, label: "Files" };
+    case "apps":
+      return { icon: <LayoutGrid />, label: "Apps" };
+    case "installed-app": {
+      const app = appsOn(world.appInstallations, place.computerId).find((entry) => entry.id === place.appId);
+      if (!app) return { icon: <AppWindow />, label: "App unavailable" };
+      const computer = world.computers.find((entry) => entry.id === place.computerId);
+      const label = computer && !computer.isThisComputer ? `${app.name} · ${computer.name}` : app.name;
+      return { icon: <AppArtwork app={app} small />, label };
+    }
     case "file":
       return { icon: fileIcon(place.path), label: fileLabel(place.path) };
     case "all-computers":

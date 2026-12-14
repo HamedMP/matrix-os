@@ -22,6 +22,23 @@ export const parseAppsLocation = (search: Record<string, unknown>): AppsLocation
   return parsed.success ? parsed.data : {};
 };
 
+export const SavedAppsLocation = AppsLocation.omit({ install: true });
+
+export const appsSearchLocation = (location: AppsLocation): AppsLocation => ({
+  view: "store",
+  computerId: location.computerId,
+  query: "",
+});
+
+export const focusAppsSearch = (
+  input: HTMLInputElement | null | undefined,
+  location: AppsLocation,
+  navigate: AppsPlaceProps["onNavigate"],
+) => {
+  if (input) input.focus();
+  else navigate(appsSearchLocation(location));
+};
+
 export type AppsPlaceProps = {
   readonly apps: AppsPort;
   readonly location: AppsLocation;

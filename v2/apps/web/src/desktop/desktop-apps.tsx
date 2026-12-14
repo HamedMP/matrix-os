@@ -1,10 +1,11 @@
 import { toast } from "@mos/ui/lib/toast";
 
+import { openNewAppChat } from "../apps/open-app-chat";
 import { appById, type AppProps, type MatrixApp } from "../apps/registry";
 import { ChatView } from "../chat/chat-view";
 import { NewChat } from "../chat/new-chat";
 import { thisComputer } from "../chat/open";
-import { newChatTab, setDraft, useChatTabs } from "../chat/tabs";
+import { newChatTab, useChatTabs } from "../chat/tabs";
 import { useWorld } from "../world";
 import chatImage from "./chat.png";
 import { maxWindows, openApp, useWindows } from "./windows";
@@ -46,12 +47,12 @@ export const useDesktopChat = () => {
       });
       return false;
     }
+    if (forApp) return openNewAppChat(computer.id, (tabId) => openApp(chat, tabId));
     const tab = newChatTab({ computerId: computer.id, projectId: null, spaceId: null });
     if (!tab) {
       toast({ title: "Too many open chats", body: "Archive a chat before starting another.", tone: "info" });
       return false;
     }
-    if (forApp) setDraft(tab.id, "Help me build a Matrix app. Ask what it should do and who will use it.");
     return openApp(chat, tab.id);
   };
 };

@@ -2,10 +2,13 @@ import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
 import { StateMark } from "@mos/ui/components/state-mark";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { List, PanelLeft, Plus } from "lucide-react";
+import { List, PanelLeft, Plus, Search } from "lucide-react";
+import { use } from "react";
 
+import { appsSearchShortcut, focusAppsSearch } from "../apps/place";
+import { AppsSearchContext, navigateApps } from "../apps/shell";
 import { useBindings } from "../keyboard/keymap";
-import { goToPlace } from "../keyboard/navigation";
+import { closeActivePlace, goToPlace } from "../keyboard/navigation";
 import { closePlace, placeKey, usePlaces, type Place } from "../keyboard/places";
 import { setFinderOpen } from "../library/finder";
 import { placeView, type PlaceView } from "../library/place-view";
@@ -23,7 +26,14 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
   const bindings = useBindings();
   const workspaces = useAllWorkspaces();
   const facts = useTerminalFacts();
+  const searchRef = use(AppsSearchContext);
   const currentKey = current ? placeKey(current) : undefined;
+  const appsLocation =
+    current?.kind === "apps"
+      ? current.search
+      : current?.kind === "installed-app"
+        ? { computerId: current.computerId }
+        : undefined;
 
   const showingPage = useRouterState({ select: (state) => Reflect.get(state.location.search, "view") !== undefined });
 
@@ -68,8 +78,8 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
                 active={active}
                 onSelect={() => void goToPlace(router, place)}
                 onClose={() => {
-                  const next = closePlace(key);
-                  if (active && next) void goToPlace(router, next);
+                  if (active) closeActivePlace(router);
+                  else closePlace(key);
                 }}
                 {...(index < 9 ? { hint: `${bindings.place}${index + 1}` } : {})}
                 {...(active ? { closeHint: `${bindings.place}W` } : {})}
@@ -83,7 +93,17 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
       </span>
       <span className="flex-1" />
       <span className="app-no-drag">
-        <IconButton label="Find any session ⌘K" icon={<List />} onClick={() => setFinderOpen(true)} />
+        {appsLocation ? (
+          <IconButton
+            label={`Search apps · ${appsSearchShortcut}`}
+            icon={<Search />}
+            onClick={() =>
+              focusAppsSearch(searchRef?.current, appsLocation, (search) => void navigateApps(router, search))
+            }
+          />
+        ) : (
+          <IconButton label="Find any session ⌘K" icon={<List />} onClick={() => setFinderOpen(true)} />
+        )}
       </span>
     </div>
   );
