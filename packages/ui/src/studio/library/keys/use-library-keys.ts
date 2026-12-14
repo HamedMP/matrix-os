@@ -28,7 +28,7 @@ interface Preferences {
 
 const initialPreferences: Preferences = { bindings: defaults, windowPosition: "top" };
 const modifierKeys = ["Meta", "Alt", "Control", "Shift"];
-const popupSelector = '[role="dialog"], [role="menu"], [role="listbox"], dialog[open]';
+const popupSelector = '[role="dialog"]:not([data-state="closed"]), [role="menu"], [role="listbox"], dialog[open]';
 
 export function useLibraryKeys({ enabled = true, browser, detached, onAction, onChoice }: LibraryKeysOptions) {
   const [{ bindings, windowPosition }, setPreferences] = useState(initialPreferences);
@@ -87,8 +87,10 @@ export function useLibraryKeys({ enabled = true, browser, detached, onAction, on
     if (terminal && modifier(event) === "Ctrl" && (event.code === "KeyK" || event.code === "KeyB")) return;
     const action = libraryAction(event, bindings, environment);
     if (popup) {
-      // The focused flyout/menu handles Esc. Cmd+, and the row close chord can still target Library's flyouts.
-      if (!popup.matches(".st-lib-key-flyout") || (action?.type !== "close" && action?.type !== "settings")) return;
+      // Session creation dismisses Library's nonmodal flyout through the same host action as the native menu.
+      const startsSession = (action?.type === "chat" || action?.type === "terminal") && popup.matches(".st-lib-flyout");
+      const controlsKeyFlyout = (action?.type === "close" || action?.type === "settings") && popup.matches(".st-lib-key-flyout");
+      if (!startsSession && !controlsKeyFlyout) return;
     }
 
     const selection = quickRef.current;
