@@ -371,7 +371,7 @@ function CanonicalChatWorkspaceContent({
   const botRouteAvailable = !botIdentityUnknown && (directBotId ? Boolean(botPresentation?.available) : canonicalComposerSelectionIsAvailable(providerCatalog, selection));
   const permissionResources = directBotId ? [...mentionResources, ...botExecution.consentResources] : mentionResources;
   const mentionPermission = useChatMentionPermission(routedComposerChatId ?? `new:${projectId ?? "global"}`, permissionResources,
-    selection?.permissionMode ?? "supervised", draftRequestIdentity);
+    selection?.permissionMode ?? "supervised", draftRequestIdentity, client.agents);
   const selectionAvailable = botRouteAvailable && (!botPresentation?.requiresFullAccess || mentionPermission.confirmed);
   const submissionSelectionKey = JSON.stringify([selection, selectionAvailable, mentionPermission.permissionMode]);
   // A committed settings change ends preparation even if those settings are restored before it settles.
@@ -825,7 +825,7 @@ function CanonicalChatWorkspaceContent({
         client: owner.client, currentClient: () => composerOwner.current.client,
         settle: () => {
           settleRequest();
-          mentionPermission.confirm(false);
+          mentionPermission.reset();
           submission.projectSkill?.onAccepted();
           updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
           for (const id of submittedAttachmentIds) attachments.remove(id);
@@ -928,7 +928,7 @@ function CanonicalChatWorkspaceContent({
         client: owner.client, currentClient: () => composerOwner.current.client,
         settle: () => {
           if (clientRequestId) mentionRequests.accepted(requestScope, clientRequestId);
-          mentionPermission.confirm(false);
+          mentionPermission.reset();
           submission.projectSkill?.onAccepted();
           updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
           for (const id of submittedAttachmentIds) attachments.remove(id);
@@ -1176,7 +1176,7 @@ function CanonicalChatWorkspaceContent({
       {botMention.pending ? <p role="status" className="px-3 text-xs">Opening bot Chat…</p> : null}
       {botMention.error ? <p role="alert" className="px-3 text-xs">{botMention.error}</p> : null}
       <ChatMentionControls client={client.agents} resources={permissionResources} permissionMode={selection?.permissionMode ?? "supervised"}
-        bot={Boolean(directBotId)} requiresFullAccess={botPresentation?.requiresFullAccess} confirmed={mentionPermission.confirmed} onConfirm={mentionPermission.confirm} />
+        bot={Boolean(directBotId)} requiresFullAccess={botPresentation?.requiresFullAccess} confirmed={mentionPermission.confirmed} declined={mentionPermission.declined} onConfirm={mentionPermission.confirm} />
       </></CanonicalChatIdentityGate>
     </>
   };

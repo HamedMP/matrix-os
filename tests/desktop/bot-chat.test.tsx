@@ -247,9 +247,15 @@ it("Electron Desktop custom Bot keeps its saved executor and request-scoped cons
   await screen.findAllByText(bot.name);
   await setSharedComposerText(screen.getByRole("textbox",{name:"Reply to chat"}), "Read only");
   expect(screen.getByRole("button",{name:"Send"})).toHaveProperty("disabled",true);
-  fireEvent.click(screen.getByRole("checkbox",{name:"Allow Full access on this computer for this Bot request."}));
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(client.admitTurn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   fireEvent.click(screen.getByRole("button",{name:"Send"}));
   await waitFor(()=>expect(client.admitTurn).toHaveBeenCalledWith(snapshot.chat.id,expect.objectContaining({selection:bot.selection,permissionMode:"full_access",parts:expect.arrayContaining([{type:"resource_reference",resource:{kind:"agent",id:bot.id,label:bot.name,revision:"1"}}])}),expect.anything()));
-  await waitFor(()=>expect(screen.getByRole("checkbox",{name:"Allow Full access on this computer for this Bot request."})).toHaveProperty("checked",false));
+  await screen.findByRole("button", { name: "Allow once" });
   expect(bots.authority).not.toHaveBeenCalled();expect(bots.tasks).not.toHaveBeenCalled();
 });
