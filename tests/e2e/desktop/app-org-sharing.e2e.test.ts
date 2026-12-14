@@ -85,8 +85,17 @@ describe.skipIf(!existsSync(main))("Electron owner app organization sharing", ()
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Share app" });
     await dialog.waitFor();
-    await dialog.getByRole("tab", { name: /Organization/ }).click();
-    await dialog.getByText("Matrix Team", { exact: true }).waitFor();
+    const organizationTab = dialog.getByRole("tab", { name: /Organization/ });
+    const organization = dialog.getByRole("group", { name: "Share in Matrix Team", exact: true });
+    try {
+      // The audience layout shows the org card in the dialog itself. Older
+      // flag configurations still expose the same actions under their tab.
+      await expect.poll(async () => await organizationTab.isVisible() || await organization.isVisible()).toBe(true);
+      if (await organizationTab.isVisible()) await organizationTab.click();
+      await organization.getByText("Matrix Team", { exact: true }).waitFor();
+    } catch (error: unknown) {
+      throw new Error(`The app's organization controls did not open: ${await dialog.innerText()}`, { cause: error });
+    }
     expect(await page.getByRole("button", { name: "Share", exact: true }).count()).toBe(1);
     // Readiness is rechecked on Share; a ready result shares at once.
     await dialog.getByRole("button", { name: "Share with Matrix Team" }).click();
