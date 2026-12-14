@@ -13,6 +13,9 @@
 @source "../../../../../packages/ui/src/project-board";
 @source "../../../../../packages/ui/src/terminal-status-sidebar";
 @source "../../../../../packages/ui/src/terminal-agents";
+@source "../../../../../packages/ui/src/terminal-appearance";
+@source "../../../../../packages/ui/src/terminal-engine";
+@source "../../../../../packages/ui/src/terminal-pane-layout";
 @source "../../../../../packages/ui/src/owned-computers";
 @source "../../../../../packages/ui/src/project-board";
 @source "../../../../../packages/ui/src/date-picker";
