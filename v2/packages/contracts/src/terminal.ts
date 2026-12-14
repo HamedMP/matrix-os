@@ -116,3 +116,26 @@ export type CoreHello = z.infer<typeof CoreHello>;
 export const frameKind = { data: 0, credit: 1, close: 2, resize: 3, focus: 4, facts: 5 } as const;
 
 export const creditWindow = 256 * 1024;
+
+export const maxImageBytes = 8 * 1024 * 1024;
+export const imageChunkBytes = 256 * 1024;
+export const TerminalImage = z
+  .strictObject({
+    sessionId: SessionId,
+    transfer: z.string().regex(/^img_[a-z0-9-]{1,64}$/),
+    offset: z
+      .int()
+      .min(0)
+      .max(maxImageBytes - 1),
+    data: z.instanceof(Uint8Array).refine((value) => value.length > 0 && value.length <= imageChunkBytes),
+    done: z.boolean(),
+  })
+  .refine(({ offset, data }) => offset + data.length <= maxImageBytes);
+export const ImageSaved = z.strictObject({
+  path: z
+    .string()
+    .startsWith("/")
+    .max(4096)
+    .refine((value) => !/\p{Cc}/u.test(value))
+    .nullable(),
+});

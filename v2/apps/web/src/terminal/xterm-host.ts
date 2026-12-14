@@ -7,6 +7,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 
+import { receiveImages, quotePath } from "./paste";
 import { enableAcceleration, followTitle } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
@@ -74,6 +75,16 @@ export class XtermHost {
     this.term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
     this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
     this.term.open(element);
+    this.cleanups.push(
+      receiveImages(element, async (file) => {
+        const { connection, sessionId } = this;
+        if (!connection || !sessionId) throw new Error("Terminal disconnected");
+        this.term.focus();
+        const path = await terminals.saveImage(sessionId, file);
+        if (this.connection !== connection || this.sessionId !== sessionId) throw new Error("Terminal changed");
+        this.term.paste(quotePath(path));
+      }),
+    );
     enableAcceleration(this.term);
     this.fit.fit();
     const disposables = [

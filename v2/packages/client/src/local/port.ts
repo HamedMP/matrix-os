@@ -44,6 +44,7 @@ export type TerminalsPort = {
   readonly facts: () => readonly TerminalFacts[];
   readonly subscribe: (onChange: () => void) => () => void;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
+  readonly saveImage: (sessionId: SessionId, image: Blob) => Promise<string>;
   readonly rename: (sessionId: SessionId, title: string) => Promise<void>;
   readonly end: (sessionId: SessionId) => Promise<void>;
   readonly attach: (params: AttachTerminal, handlers: AttachHandlers) => TerminalConnection;

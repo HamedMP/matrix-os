@@ -98,6 +98,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     description: "Panes in the open terminal tab.",
     modifierGroup: null,
     shortcuts: [
+      { id: "terminal-paste", label: "Paste text or image", keys: ["⌘", "V"], scope: "terminal" },
       { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
       { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"], scope: "terminal" },
       { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"], scope: "terminal" },
