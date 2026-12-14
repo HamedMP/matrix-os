@@ -47,17 +47,17 @@ it.each(["light", "dark"] as const)("uses Studio's %s palette for the Chat backg
   const page = await browser.newPage();
   try {
     await page.setContent(`<!doctype html><html data-theme="${otherTheme}" data-studio-v2 data-studio-theme="${theme}"><head><style>${css}</style></head>
-      <body style="background:var(--studio-surface-base)"><div id="palette" style="background:var(--studio-surface-base);color:var(--studio-text-primary)"><span style="background:var(--studio-surface-raised);color:var(--studio-text-muted)"></span></div>${markup}</body></html>`);
+      <body style="background:var(--studio-surface-base)"><div id="palette" style="background:var(--studio-surface-base);color:var(--studio-text-primary)"><span style="background:var(--studio-surface-raised);color:var(--studio-text-faint)"></span></div>${markup}</body></html>`);
     const palette = page.locator("#palette");
     const style = (selector: string, property: "backgroundColor" | "color") => page.locator(selector)
       .evaluate((element, key) => getComputedStyle(element)[key], property);
     const background = await palette.evaluate((element) => getComputedStyle(element).backgroundColor);
     const ink = await palette.evaluate((element) => getComputedStyle(element).color);
-    const mutedInk = await style("#palette span", "color");
+    const placeholderInk = await style("#palette span", "color");
     expect(await style("h1", "color")).toBe(ink);
     expect(await style("[data-slot=shared-chat-surface]", "backgroundColor")).toBe(background);
     expect(await style(".prompt-card", "backgroundColor")).toBe(await style("#palette span", "backgroundColor"));
-    expect(await style("[data-slot=prompt-input-placeholder]", "color")).toBe(mutedInk);
+    expect(await style("[data-slot=prompt-input-placeholder]", "color")).toBe(placeholderInk);
   } finally {
     await page.close();
   }

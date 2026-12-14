@@ -92,16 +92,20 @@ describe("E2E: File management", () => {
     expect(await res.text()).toBe(data);
   });
 
-  it("serves HTML with correct content-type", async () => {
+  it("returns owner HTML source safely for the shell's sandboxed app frame", async () => {
     const html = "<html><body>test</body></html>";
-    await fetch(`${gw.url}/files/page.html`, {
+    const put = await fetch(`${gw.url}/files/page.html`, {
       method: "PUT",
       body: html,
     });
+    expect(put.status).toBe(200);
 
     const res = await fetch(`${gw.url}/files/page.html`);
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("content-security-policy")).toContain("sandbox");
+    expect(res.headers.get("x-matrix-owner-page")).toBe("1");
     expect(await res.text()).toBe(html);
   });
 

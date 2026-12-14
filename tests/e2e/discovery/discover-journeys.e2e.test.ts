@@ -57,7 +57,7 @@ beforeAll(async () => {
     loader: { ".svg": "dataurl", ".png": "dataurl", ".woff2": "dataurl" },
     tsconfig: resolve(root, "shell/tsconfig.json"),
     plugins: [isolateDiscoverWindow()],
-    define: { "process.env.NODE_ENV": "\"production\"" },
+    define: { "process.env.NODE_ENV": "\"production\"", "process.env": "{}" },
   });
   const css = (await Promise.all([
     "packages/brand/src/studio/tokens.css", "packages/ui/src/studio/studio.css", "packages/ui/src/discovery/discovery.css",
@@ -106,6 +106,7 @@ afterAll(async () => {
 
 async function open(query: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  page.on("pageerror", (error) => console.error("Discovery fixture failed", error));
   await page.setExtraHTTPHeaders({ "x-test-actor": "admin" });
   await page.goto(`${origin}/?${query}`);
   return page;
