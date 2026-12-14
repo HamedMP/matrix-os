@@ -110,7 +110,17 @@ export const TurnTokenUsage = z.object({
   otherUsage: z.object({ inputTokens: count, outputTokens: count }).optional(),
 });
 export type TurnTokenUsage = z.infer<typeof TurnTokenUsage>;
+const hash = z.string().regex(/^[a-f0-9]{40,64}$/);
+export const Checkpoint = z.object({
+  before: hash,
+  after: hash,
+  guard: hash,
+  paths: z.string().max(4096).array().min(1).max(200),
+  restored: z.boolean(),
+});
+export type Checkpoint = z.infer<typeof Checkpoint>;
 export const Turn = z.object({
+  checkpoint: Checkpoint.optional(),
   id: TurnId,
   sessionId: SessionId,
   selection: Selection,

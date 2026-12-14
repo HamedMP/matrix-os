@@ -1,3 +1,4 @@
+import { Checkouts, repoRoot, restore } from "../tools/checkpoint.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import {
@@ -25,6 +26,7 @@ const titleOf = (text: string, attachments: readonly ImageAttachment[]) =>
     .join("") || (attachments.length > 0 ? "Image" : "Chat");
 
 export class Orchestrator {
+  readonly checkouts = new Checkouts();
   readonly sink: EventSink;
   readonly attachments: Attachments;
   private active = new Map<SessionId, EffectWorker>();
@@ -44,7 +46,20 @@ export class Orchestrator {
     this.sink.close();
   }
   get busy() {
-    return this.active.size > 0 || this.closing.size > 0;
+    return this.checkouts.busy || this.active.size > 0 || this.closing.size > 0;
+  }
+
+  async restore(sessionId: SessionId, turnId: TurnId) {
+    const cwd = this.sink.session(sessionId).cwd;
+    const root = cwd && (await repoRoot(cwd));
+    if (!cwd || !root) throw new HostError("This checkout is missing.");
+    await this.checkouts.exclusive(root, async () => {
+      const turn = this.sink.turn(sessionId, turnId);
+      const point = turn.checkpoint;
+      if (!point || this.active.has(sessionId)) throw new HostError("This turn cannot be restored now.");
+      await restore(cwd, root, point);
+      this.sink.commit(sessionId, [turnUpdate({ ...turn, checkpoint: { ...point, restored: true } })]);
+    });
   }
 
   async prepare(command: ChatCommand): Promise<Prepared> {
@@ -157,7 +172,7 @@ export class Orchestrator {
     this.active.set(session.id, worker);
     const previousRun = this.closing.get(session.id) ?? Promise.resolve();
     const completion = previousRun
-      .then(() => worker.run(adapter, input))
+      .then(() => worker.run(adapter, input, this.checkouts))
       .finally(() => {
         if (this.active.get(session.id) === worker) this.active.delete(session.id);
         if (this.closing.get(session.id) === completion) this.closing.delete(session.id);

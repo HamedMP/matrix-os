@@ -24,7 +24,7 @@ export type Route = (params: unknown) => Promise<unknown>;
 
 export function toolRoutes(host: Orchestrator): Readonly<Record<string, Route>> {
   return {
-    workspace,
+    workspace: async (params) => workspace(params, host),
     harnesses: async (params) => {
       const { computerId } = z.object({ computerId: ComputerId.default(local) }).parse(params ?? {});
       return harnesses(computerId);

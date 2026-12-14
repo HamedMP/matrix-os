@@ -1,3 +1,4 @@
+import { snapshot, checkpoint, type Checkouts } from "../tools/checkpoint.ts";
 import { randomUUID } from "node:crypto";
 import { ItemId, RequestId, type Approval, type ChatSession, type Turn, type ToolCall, type Item } from "../chat.ts";
 import type { ProviderImage, ProviderSession, ProviderAdapter, Terminal } from "../provider/ProviderAdapter.ts";
@@ -150,8 +151,9 @@ export class EffectWorker {
       }),
     ]);
   };
-  async run(adapter: ProviderAdapter, input: TurnInput) {
+  async run(adapter: ProviderAdapter, input: TurnInput, checkouts: Checkouts) {
     if (this.settled) return;
+    let checkout: Awaited<ReturnType<Checkouts["enter"]>> = null;
     try {
       const selection = this.turn.selection;
       const binary = await binaryPath(selection.harness);
@@ -161,6 +163,9 @@ export class EffectWorker {
       const own = this.sink.native(sessionId);
       const parentId = this.sink.session(sessionId).parentId;
       const fork = own === null && parentId !== null;
+      checkout = await checkouts.enter(input.cwd);
+      const before = checkout && !checkout.lease.overlap ? await snapshot(input.cwd, checkout.root) : null;
+      if (this.settled) return;
       const result = await adapter({
         binary,
         text: input.text,
@@ -178,6 +183,10 @@ export class EffectWorker {
         tool: this.tool,
         approve: this.approve,
       });
+      if (checkout && before && !this.settled) {
+        const point = await checkpoint(input.cwd, checkout.root, before);
+        if (point && !checkout.lease.overlap) this.turn.checkpoint = point;
+      }
       this.finish(result);
     } catch (error) {
       this.finish({
@@ -187,6 +196,8 @@ export class EffectWorker {
             ? providerFailure(error)
             : { class: "unknown", message: "The turn failed.", retryable: true, resetAt: null },
       });
+    } finally {
+      checkout?.release();
     }
   }
 }

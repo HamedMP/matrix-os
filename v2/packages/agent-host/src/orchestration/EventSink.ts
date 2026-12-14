@@ -61,6 +61,9 @@ export class EventSink {
       .object({ native: z.string().nullable() })
       .parse(this.db.prepare("SELECT native FROM sessions WHERE id=?").get(id)).native;
   }
+  turn(session: SessionId, turn: TurnId) {
+    return decode(Turn, this.db.prepare("SELECT body FROM turns WHERE session=? AND id=?").get(session, turn));
+  }
   latest(id: SessionId) {
     return decode(Turn, this.db.prepare("SELECT body FROM turns WHERE session=? ORDER BY rowid DESC LIMIT 1").get(id));
   }

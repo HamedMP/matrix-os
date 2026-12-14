@@ -1,3 +1,5 @@
+import type { Orchestrator } from "../orchestration/Orchestrator.ts";
+import { TurnId } from "../chat.ts";
 import { open, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
 import { relative, isAbsolute } from "node:path";
@@ -5,8 +7,13 @@ import { WorkspaceRequest, WorkspaceReply } from "../chat.ts";
 import { HostError } from "./errors.ts";
 import { expandFolder, resolveFolder } from "./cwd.ts";
 
-export async function workspace(raw: unknown) {
+export async function workspace(raw: unknown, host?: Orchestrator) {
   const input = WorkspaceRequest.parse(raw);
+  if (input.action === "restore") {
+    if (!host) throw new HostError("Chat host unavailable.");
+    await host.restore(input.sessionId, TurnId.parse(input.turnId));
+    return { action: input.action };
+  }
   const cwd = await realpath(await resolveFolder(input.cwd));
   if (input.action === "resolve") return WorkspaceReply.parse({ action: input.action, cwd });
   const path = await realpath(expandFolder(input.path));
