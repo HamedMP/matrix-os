@@ -1,5 +1,7 @@
 import { findLiveSpace, spaceName, tabName, terminalsByAddress } from "@mos/client";
 import type { SpaceId } from "@mos/contracts";
+import { Button } from "@mos/ui/components/button";
+import { InlineTitle } from "@mos/ui/components/inline-title";
 import { StateMessage } from "@mos/ui/components/state-message";
 import { Tag } from "@mos/ui/components/tag";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -11,10 +13,10 @@ import { Quiet } from "../library/place-lists";
 import { selectedTab, useWorkspace } from "../terminal/store";
 import { TerminalWorkspace } from "../terminal/workspace";
 import { useWorld } from "../world";
-import { useEndLive } from "./end-live";
+import { useLiveEdit, type LivePort } from "./live-edits";
 import { LiveTabCard } from "./live-tab-card";
 import { liveWorkspaceKey, openLiveTab, openLiveTerminal } from "./open-live";
-import { useComputers } from "./use-computers";
+import { computersPort, useComputers } from "./use-computers";
 
 /** A Space running on another computer: its page, or its terminals once a tab is open. */
 export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
@@ -24,7 +26,7 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   const navigate = useNavigate({ from: "/spaces/$spaceId" });
   const key = liveWorkspaceKey(spaceId);
   const workspace = useWorkspace(key);
-  const ending = useEndLive();
+  const { run, notice, busy } = useLiveEdit();
   const ref = findLiveSpace(state, spaceId);
   const computer = world.computers.find((candidate) => candidate.id === ref?.computer.id);
 
@@ -39,14 +41,11 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   }
 
   if (view === undefined && selectedTab(workspace)) {
-    return (
-      <>
-        <TerminalWorkspace workspaceKey={key} computer={computer} />
-        {ending.dialog}
-      </>
-    );
+    return <TerminalWorkspace workspaceKey={key} computer={computer} />;
   }
 
+  const port: LivePort | null = computersPort().terminals(computer.id);
+  const edit = port?.editLive;
   const byAddress = terminalsByAddress(ref.world);
   const showTerminals = (action: () => void) => {
     action();
@@ -56,9 +55,9 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   const tabs = (
     <div className="flex flex-col gap-3">
       <Quiet>
-        {`${plural(ref.space.tabs.length, "tab")}${ref.space.folder ? ` · ${ref.space.folder}` : ""}. These are the same running terminals; closing a pane here leaves them running.`}
+        {`${plural(ref.space.tabs.length, "tab")}${ref.space.folder ? ` · ${ref.space.folder}` : ""} · Ending a terminal stops it in every attached app.`}
       </Quiet>
-      {ending.problem ? <p className="text-small text-status-failed-text">{ending.problem}</p> : null}
+
       {ref.space.tabs.length === 0 ? (
         <Quiet>Tabs you open in this Space on the other computer show up here.</Quiet>
       ) : (
@@ -70,7 +69,9 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
             world={ref.world}
             onOpenTab={() => showTerminals(() => openLiveTab(key, tab, ref.world))}
             onOpen={(terminal) => showTerminals(() => openLiveTerminal(key, terminal))}
-            onEnd={(terminal) => ending.ask({ computerId: computer.id, computerName: computer.name, terminal })}
+            computer={computer}
+            space={ref.space}
+            port={port}
           />
         ))
       )}
@@ -78,25 +79,45 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   );
 
   return (
-    <>
-      <PlaceOverview
-        scope={{ kind: "space", spaceId }}
-        view={view}
-        onView={(next) => void navigate({ search: { view: next } })}
-        header={{
-          icon: <Layers aria-hidden="true" />,
-          title: (
-            <>
+    <PlaceOverview
+      scope={{ kind: "space", spaceId }}
+      view={view}
+      onView={(next) => void navigate({ search: { view: next } })}
+      header={{
+        icon: <Layers aria-hidden="true" />,
+        title: (
+          <>
+            {edit && !busy ? (
+              <InlineTitle
+                value={spaceName(ref.space)}
+                editLabel="Rename Space · ↵"
+                onCommit={(title) => void run(() => edit({ kind: "renameSpace", spaceId: ref.space.id, title }))}
+              />
+            ) : (
               <h1 className="truncate text-title">{spaceName(ref.space)}</h1>
-              <Tag>Live</Tag>
-            </>
-          ),
-          caption: `Live from ${computer.name} · ${computerMeta(computer)}`,
-          actions: null,
-        }}
-        pages={{ tabs }}
-      />
-      {ending.dialog}
-    </>
+            )}
+            <Tag>Live</Tag>
+          </>
+        ),
+        caption: `Live from ${computer.name} · ${computerMeta(computer)}`,
+        actions: edit ? (
+          <Button
+            title="New tab · ↵"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const created = await edit({ kind: "newTab", spaceId: ref.space.id });
+                void navigate({ search: { view: "tabs" } });
+                return created;
+              }, false)
+            }
+          >
+            New tab
+          </Button>
+        ) : null,
+      }}
+      lead={notice}
+      pages={{ tabs }}
+    />
   );
 };
