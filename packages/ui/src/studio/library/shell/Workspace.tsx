@@ -1,10 +1,13 @@
 import { PanelsTopLeft } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../../../Button";
+import { Cut, Row } from "../ui";
 import { PlaceBar, type PlaceBarProps } from "./PlaceBar";
+import { placeId, PlaceMark, type PlaceRow } from "./Places";
 
-export function Workspace({ bar, main, page, inline, rightPanel, onEngage }: {
+export function Workspace({ bar, main, page, inline, rightPanel, onEngage, location, onPlace }: {
   bar: PlaceBarProps; main: ReactNode; page?: ReactNode; inline?: ReactNode; rightPanel?: ReactNode; onEngage: () => void;
+  location: readonly PlaceRow[]; onPlace: (row: PlaceRow) => void;
 }) {
   const showingPage = page != null;
   return <main className="st-lib-work" id="st-lib-workspace" tabIndex={-1}>
@@ -12,7 +15,15 @@ export function Workspace({ bar, main, page, inline, rightPanel, onEngage }: {
       <PlaceBar {...bar} />
       <div className="st-lib-workspace" onPointerDownCapture={onEngage} onFocusCapture={onEngage}>
         {inline}
-        <div className="st-lib-engine" hidden={showingPage} inert={showingPage}>{main}</div>
+        <div className="st-lib-engine" hidden={showingPage} inert={showingPage}>
+          {location.length > 0 && <nav className="st-lib-breadcrumb" aria-label="Session location">
+            {location.map((row, index) => <span key={placeId(row)}>
+              {index > 0 && <span aria-hidden="true">/</span>}
+              <Row onClick={() => onPlace(row)} title={row.label}><PlaceMark row={row} /><Cut>{row.label}</Cut></Row>
+            </span>)}
+          </nav>}
+          {main}
+        </div>
         {showingPage && <div className="st-lib-page">{page}</div>}
       </div>
     </div>

@@ -210,13 +210,13 @@ function LibraryRoot(host: LibraryShellProps) {
   function showOverview() {
     navigate(overview(placeState.active ?? currentPlace));
   }
-  function choose(row: PlaceRow) {
+  function choose(row: PlaceRow, toOverview = false) {
     const id = placeId(row);
     const next = previewPlace(placeState, id);
     if (next.active !== id) return;
     const saved = next.tabs.find(tab => tab.id === id)?.location;
     setPlaceState(next);
-    navigate(saved && saved.kind === "session" && host.tabs.some(tab => tab.id === saved.tab) ? saved : overview(id));
+    navigate(!toOverview && saved?.kind === "session" && host.tabs.some(tab => tab.id === saved.tab) ? saved : overview(id));
   }
   function activate(id: string) {
     if (placeIds.includes(id)) {
@@ -523,6 +523,17 @@ function LibraryRoot(host: LibraryShellProps) {
   const openNew = (anchor: HTMLElement) => showFlyout("new", anchor);
   const topLabel = detached ? "⌘" : modifierLabel(keys.top);
   const leftLabel = detached ? "⌘" : modifierLabel(keys.left);
+  const activeSession = activeId && sessionRow(activeId);
+  const location: PlaceRow[] = [];
+  if (activeSession && (route.kind === "host" || route.kind === "session")) {
+    const computerId = activeSession.type === "chat" ? activeSession.chat.computerId : activeSession.computerId;
+    const projectId = activeSession.type === "chat" ? activeSession.chat.projectId : activeSession.projectId;
+    const computer = scopes.Computers.find(row => row.scope.id === computerId);
+    const project = scopes.Projects.find(row => row.scope.kind === "project" && row.scope.id === projectId && row.scope.computerId === computerId);
+    if (computer) location.push(computer);
+    if (project) location.push(project);
+    if (place.scope.kind === "space" && sessionIdSet.has(activeSession.key)) location.push(place);
+  }
 
   return <LibraryContext.Provider value={lib}>
     <Frame frameRef={frame} collapsed={collapsed} native={!browser} nativeLights={host.nativeLights}
@@ -550,7 +561,7 @@ function LibraryRoot(host: LibraryShellProps) {
           onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} scopeMenu={sidebarScopeMenu} />
       }>
       <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page ?? renderChatDraft()} inline={host.inline} rightPanel={host.rightPanel}
-        onEngage={lib.keep} bar={{
+        onEngage={lib.keep} location={location} onPlace={row => choose(row, true)} bar={{
           tabs: top.length ? items(top, "place") : [], sessionTabs: detached?.edge === "top" ? items(left, "session") : undefined,
           toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, placePicker: <LibraryPicker lib={pickerHost} />,
           onNewSession: openNew, onSearch, onSplit: page == null ? host.onSplit : undefined,
