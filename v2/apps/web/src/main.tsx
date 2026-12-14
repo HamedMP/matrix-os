@@ -1,16 +1,17 @@
 import "@mos/ui/styles.css";
 
-import { createSimulatedClient } from "@mos/client/simulated";
+import { createSimulatedClient, simulatedWorlds } from "@mos/client/simulated";
 import { TooltipProvider } from "@mos/ui/components/tooltip";
 import { RouterProvider } from "@tanstack/react-router";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
+import { selectedWorldName } from "./dev/world";
 import { router } from "./router";
-import { followSystemTheme } from "./theme";
+import { followTheme } from "./theme";
 import { ClientProvider } from "./world";
 
-followSystemTheme();
+followTheme();
 
 const TokenTuner = import.meta.env.DEV ? lazy(() => import("./dev/token-tuner")) : null;
 
@@ -19,7 +20,7 @@ if (!root) throw new Error("Missing #root");
 
 createRoot(root).render(
   <StrictMode>
-    <ClientProvider client={createSimulatedClient()}>
+    <ClientProvider client={createSimulatedClient(simulatedWorlds[selectedWorldName()])}>
       <TooltipProvider delay={400}>
         <RouterProvider router={router} />
         {TokenTuner ? (

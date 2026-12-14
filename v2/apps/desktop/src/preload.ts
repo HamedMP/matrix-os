@@ -1,5 +1,5 @@
-import { contextBridge } from "electron";
-import type { DesktopBridge, DesktopPlatform } from "../../../packages/client/src/host.ts";
+import { contextBridge, ipcRenderer } from "electron";
+import type { DesktopBridge, DesktopPlatform, ThemePreference } from "@mos/client/host";
 
 const platforms: readonly DesktopPlatform[] = ["darwin", "win32", "linux"];
 
@@ -11,6 +11,7 @@ const appVersion = process.argv.find((arg) => arg.startsWith(versionPrefix))?.sl
 const bridge: DesktopBridge = Object.freeze({
   platform: toPlatform(process.platform),
   appVersion,
+  setThemeSource: (preference: ThemePreference) => ipcRenderer.send("theme:set", preference),
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

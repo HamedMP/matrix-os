@@ -3,6 +3,8 @@ import "dialkit/styles.css";
 import { DialRoot, useDialKit } from "dialkit";
 import { useEffect } from "react";
 
+import { selectedWorldName, selectWorld } from "./world";
+
 type Bezier = [number, number, number, number];
 
 const rootStyle = getComputedStyle(document.documentElement);
@@ -23,6 +25,14 @@ const easing = (motion: string) => ({
 });
 
 const config = {
+  world: {
+    type: "select",
+    options: [
+      { value: "demo", label: "Demo data" },
+      { value: "fresh", label: "Fresh install" },
+    ],
+    default: selectedWorldName(),
+  },
   motion: { press: easing("press"), menuIn: easing("menu-in"), menuOut: easing("menu-out"), move: easing("move") },
   shape: {
     radiusSm: [px("--radius-sm"), 0, 16, 1],
@@ -40,6 +50,8 @@ const motionNames = { press: "press", menuIn: "menu-in", menuOut: "menu-out", mo
 
 export default function TokenTuner() {
   const values = useDialKit("Matrix tokens", config);
+
+  useEffect(() => selectWorld(values.world), [values.world]);
 
   useEffect(() => {
     const style = document.documentElement.style;

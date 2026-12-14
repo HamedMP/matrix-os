@@ -1,7 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, nativeTheme, net, protocol, session, shell } from "electron";
+import { themePreferences } from "@mos/client/host";
+import { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, session, shell } from "electron";
 import { colors } from "@mos/ui/tokens";
 
 import { developmentCsp, productionCsp } from "./csp.ts";
@@ -115,7 +116,19 @@ app.on("web-contents-created", (_event, contents) => {
   contents.on("will-attach-webview", (event) => event.preventDefault());
 });
 
-const devIcon = app.isPackaged ? null : path.resolve(__dirname, "../resources/icon-dev.png");
+const devIcon = app.isPackaged
+  ? null
+  : path.resolve(
+      __dirname,
+      process.platform === "darwin" ? "../resources/icon-dev-mac.png" : "../resources/icon-dev.png",
+    );
+
+ipcMain.on("theme:set", (event, preference: unknown) => {
+  const sender = event.senderFrame?.url;
+  if (!sender || !isAppUrl(sender)) return;
+  const source = themePreferences.find((candidate) => candidate === preference);
+  if (source) nativeTheme.themeSource = source;
+});
 
 let mainWindow: BrowserWindow | null = null;
 

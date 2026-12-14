@@ -130,6 +130,20 @@ export const simulatedWorld: WorldSnapshot = {
   openTabs: [ses("fix-ci"), ses("flaky-reconnect")],
 };
 
+export const freshInstallWorld: WorldSnapshot = {
+  computers: [
+    { id: cmp("this"), name: "This computer", connection: "local", reachability: "online", isThisComputer: true },
+  ],
+  sessions: [],
+  projects: [],
+  spaces: [],
+  accounts: [],
+  openTabs: [],
+};
+
+export const simulatedWorlds = { demo: simulatedWorld, fresh: freshInstallWorld } as const;
+export type SimulatedWorldName = keyof typeof simulatedWorlds;
+
 export const createSimulatedClient = (world: WorldSnapshot = simulatedWorld): MatrixClient => {
   const listeners = new Set<() => void>();
   return {
