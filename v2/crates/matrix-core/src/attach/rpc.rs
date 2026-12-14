@@ -73,7 +73,15 @@ pub async fn run(computer: &str, method: &str, params: Value) -> Result<Value> {
             let id = params["sessionId"].as_str().ok_or(Error::Params)?;
             kill(&Live::parse(id, &tag)?).await
         }
-        "terminals.rename" => Err(Error::Params),
+        "terminals.rename" | "live.edit" => {
+            let path = discover::socket(&Roots::from_env()?, SESSION)?.ok_or(Error::Missing)?;
+            if method == "live.edit" {
+                return super::edit::run(&path, params).await;
+            }
+            let live = Live::parse(params["sessionId"].as_str().ok_or(Error::Params)?, &tag)?;
+            let title = params["title"].as_str().ok_or(Error::Params)?;
+            super::edit::rename(&path, &live.address, title.to_owned()).await
+        }
         "live.world" => {
             if params.as_object().is_some_and(|p| p.len() > 1) {
                 return Err(Error::Params);

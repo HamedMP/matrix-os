@@ -66,10 +66,14 @@ fn terminal(t: &Value, tag: &str, session: &str) -> Option<Value> {
     let local = address(addr);
     let status = &t["status"];
     let agent = metadata::harness(t).map(|h| {
-        let detail = status["msg"]
+        let message = status["msg"]
             .as_str()
             .map(|m| clip(m, 200))
             .filter(|m| !m.is_empty());
+        let detail = match t["turn"].as_u64().filter(|n|*n>0) {
+            Some(turn) => Some(clip(&format!("Turn {turn}{}",message.map(|s|format!(" · {s}")).unwrap_or_default()),200)),
+            None => message,
+        };
         json!({"harness": h, "state": state(status["state"].as_str().unwrap_or("idle")), "detail": detail})
     });
     let text = |v: &Value, limit| v.as_str().map(|s| clip(s, limit)).filter(|s| !s.is_empty());

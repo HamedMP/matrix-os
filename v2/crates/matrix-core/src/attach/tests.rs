@@ -200,6 +200,34 @@ async fn attaches_types_and_ends_a_terminal_in_a_running_session() {
     assert_eq!(w["spaces"][0]["tabs"][0]["terminals"], json!([addr]));
     assert_eq!(w["terminals"][1]["parent"], addr.as_str());
 
+    super::edit::rename(&path, &addr, "Review".into())
+        .await
+        .unwrap();
+    super::edit::run(
+        &path,
+        json!({"kind":"renameSpace","spaceId":"sp1","title":"Studio"}),
+    )
+    .await
+    .unwrap();
+    let new_tab = super::edit::run(&path, json!({"kind":"newTab","spaceId":"sp1"}))
+        .await
+        .unwrap();
+    let second = new_tab["address"].as_str().unwrap();
+    let updated = snapshot(&path, "0123abcd").await.unwrap();
+    assert_eq!(updated["spaces"][0]["name"], "Studio");
+    assert_eq!(updated["spaces"][0]["tabs"][0]["name"], "Review");
+    assert_eq!(updated["terminals"][0]["where"], "Studio / Review");
+    assert_eq!(
+        updated["spaces"][0]["tabs"][1]["terminals"],
+        json!([second])
+    );
+    assert!(
+        super::edit::run(&path, json!({"kind":"newTab","spaceId":"missing"}))
+            .await
+            .is_err()
+    );
+    assert!(super::edit::rename(&path, &addr, " ".into()).await.is_err());
+    rpc::kill_at(&path, second).await.unwrap();
     let (mut client, mut theirs) = UnixStream::pair().unwrap();
     let mut stream = Stream::default();
     let attach = Attach::parse(json!({"sessionId": world::session_id("0123abcd", "default", &addr),
