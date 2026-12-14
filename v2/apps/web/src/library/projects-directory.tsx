@@ -1,19 +1,19 @@
+import { sessionsIn } from "@mos/client";
 import { Button } from "@mos/ui/components/button";
-import { IconButton } from "@mos/ui/components/icon-button";
-import { ListRow } from "@mos/ui/components/list-row";
 import { Link } from "@tanstack/react-router";
-import { Folders, Plus, Trash2 } from "lucide-react";
+import { Folders, Plus } from "lucide-react";
 
-import { closePlace } from "../keyboard/places";
 import { useDispatch, useWorld } from "../world";
-import { projectSummary } from "./describe";
-import { Directory, useDismissable } from "./directory";
+import { projectCheckouts, sessionCounts } from "./describe";
+import { Directory, Entry, useDismissable } from "./directory";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
+import { useLibraryActions } from "./library-actions";
 
 export const ProjectsDirectory = () => {
   const world = useWorld();
   const dispatch = useDispatch();
+  const actions = useLibraryActions();
   const [lastDeleted, dismiss] = useDismissable(world.lastDeleted);
   const deleted =
     lastDeleted?.kind === "project" ? { index: lastDeleted.index, name: lastDeleted.project.name } : undefined;
@@ -26,6 +26,7 @@ export const ProjectsDirectory = () => {
   return (
     <Directory
       title="Projects"
+      columns={["Name", "Checked out on", "Sessions", "Working", "Needs you"]}
       deleted={deleted}
       onUndo={() => dispatch({ type: "undoDelete" })}
       onDismiss={dismiss}
@@ -41,25 +42,21 @@ export const ProjectsDirectory = () => {
       rows={world.projects.map((project) => ({
         key: project.id,
         node: (
-          <ListRow
-            icon={libraryIcon(project)}
-            label={project.name}
-            description={projectSummary(world, project)}
-            render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
-            actions={
-              <IconButton
-                size="sm"
-                label={`Delete ${project.name}`}
-                icon={<Trash2 />}
-                onClick={() => {
-                  closePlace(`project:${project.id}`);
-                  dispatch({ type: "deleteProject", id: project.id });
-                }}
-              />
-            }
+          <Entry
+            onEdit={(anchor) => actions.edit({ kind: "project", id: project.id }, anchor)}
+            onDelete={() => actions.remove({ kind: "project", id: project.id })}
+            row={{
+              icon: libraryIcon(project),
+              label: project.name,
+              detail: projectCheckouts(world, project),
+              counts: sessionCounts(sessionsIn(world, project), "session"),
+              render: <Link to="/projects/$projectId" params={{ projectId: project.id }} />,
+            }}
           />
         ),
       }))}
-    />
+    >
+      {actions.ui}
+    </Directory>
   );
 };

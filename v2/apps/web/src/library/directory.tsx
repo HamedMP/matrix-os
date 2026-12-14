@@ -1,34 +1,83 @@
 import type { DeletedItem } from "@mos/client";
 import { Button } from "@mos/ui/components/button";
+import { ContextMenu } from "@mos/ui/components/context-menu";
+import { DirectoryList, DirectoryNotice, DirectoryRow } from "@mos/ui/components/directory-list";
 import { IconButton } from "@mos/ui/components/icon-button";
-import { Trash2, Undo2, X } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Pencil, Trash2, Undo2, X } from "lucide-react";
+import { Fragment, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 type Row = { readonly key: string; readonly node: ReactNode };
 
 const DeletedRow = ({ name, onUndo, onDismiss }: { name: string; onUndo: () => void; onDismiss: () => void }) => (
-  <div className="flex h-row items-center gap-2 rounded-sm bg-muted px-2 text-muted-foreground" role="status">
-    <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-    <span className="min-w-0 flex-1 truncate">Deleted {name}</span>
+  <DirectoryNotice>
+    <Trash2 aria-hidden="true" />
+    <span role="status" className="min-w-0 flex-1 truncate">
+      Deleted {name}
+    </span>
     <Button variant="ghost" onClick={onUndo}>
       <Undo2 />
       Undo
     </Button>
     <IconButton size="sm" label="Dismiss" icon={<X />} onClick={onDismiss} />
-  </div>
+  </DirectoryNotice>
 );
+
+type EntryProps = {
+  readonly row: Omit<ComponentProps<typeof DirectoryRow>, "actions">;
+  readonly onEdit: (anchor: Element) => void;
+  readonly onDelete: () => void;
+};
+
+export const Entry = ({ row, onEdit, onDelete }: EntryProps) => {
+  const entry = useRef<HTMLDivElement>(null);
+  const edit = () => {
+    if (entry.current) onEdit(entry.current);
+  };
+  return (
+    <div ref={entry}>
+      <ContextMenu
+        actions={[
+          { id: "edit", label: "Edit…", icon: <Pencil />, onSelect: edit },
+          { id: "delete", label: "Delete…", icon: <Trash2 />, tone: "danger", onSelect: onDelete },
+        ]}
+      >
+        <DirectoryRow
+          {...row}
+          actions={
+            <>
+              <IconButton size="sm" label={`Edit ${row.label}`} icon={<Pencil />} onClick={edit} />
+              <IconButton size="sm" label={`Delete ${row.label}`} icon={<Trash2 />} onClick={onDelete} />
+            </>
+          }
+        />
+      </ContextMenu>
+    </div>
+  );
+};
 
 type DirectoryProps = {
   readonly title: string;
+  readonly columns: readonly [string, string, string, string, string];
   readonly rows: readonly Row[];
   readonly deleted: { readonly index: number; readonly name: string } | undefined;
   readonly onUndo: () => void;
   readonly onDismiss: () => void;
   readonly create: ReactNode;
   readonly empty: ReactNode;
+  readonly children?: ReactNode;
 };
 
-export const Directory = ({ title, rows, deleted, onUndo, onDismiss, create, empty }: DirectoryProps) => {
+export const Directory = ({
+  title,
+  columns,
+  rows,
+  deleted,
+  onUndo,
+  onDismiss,
+  create,
+  empty,
+  children,
+}: DirectoryProps) => {
   const items = [...rows];
   if (deleted) {
     const node = <DeletedRow name={deleted.name} onUndo={onUndo} onDismiss={onDismiss} />;
@@ -36,22 +85,25 @@ export const Directory = ({ title, rows, deleted, onUndo, onDismiss, create, emp
   }
   const isEmpty = rows.length === 0 && !deleted;
   return (
-    <div className="flex min-h-full flex-col gap-4 px-6 pt-3 pb-8">
-      <header className="flex max-w-3xl items-center gap-2.5">
-        <h1 className="text-title text-balance">{title}</h1>
-        <span className="text-small text-faint-foreground tabular-nums">{rows.length}</span>
-        <span className="flex-1" />
-        {rows.length > 0 ? create : null}
-      </header>
-      {isEmpty ? (
-        <div className="flex flex-1 items-center justify-center pb-16">{empty}</div>
-      ) : (
-        <div className="flex max-w-3xl flex-col gap-0.5">
-          {items.map((item) => (
-            <Fragment key={item.key}>{item.node}</Fragment>
-          ))}
-        </div>
-      )}
+    <div className="flex min-h-full flex-col px-6 pt-8 pb-12">
+      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5">
+        <header className="flex h-control items-center gap-2.5">
+          <h1 className="text-title text-balance">{title}</h1>
+          {isEmpty ? null : <span className="text-small text-faint-foreground tabular-nums">{rows.length}</span>}
+          <span className="flex-1" />
+          {isEmpty ? null : create}
+        </header>
+        {isEmpty ? (
+          <div className="flex flex-1 items-center justify-center pb-24">{empty}</div>
+        ) : (
+          <DirectoryList label={title} columns={columns}>
+            {items.map((item) => (
+              <Fragment key={item.key}>{item.node}</Fragment>
+            ))}
+          </DirectoryList>
+        )}
+      </div>
+      {children}
     </div>
   );
 };

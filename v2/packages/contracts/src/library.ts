@@ -15,6 +15,8 @@ export const LibraryIcon = z.enum([
   "globe",
   "star",
   "heart",
+  "leaf",
+  "laptop",
 ]);
 export type LibraryIcon = z.infer<typeof LibraryIcon>;
 
@@ -121,6 +123,8 @@ export const CommandError = z.enum([
 export type CommandError = z.infer<typeof CommandError>;
 
 export type CommandResult = { readonly ok: true } | { readonly ok: false; readonly error: CommandError };
+
+export const sameLibraryName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
 const randomSlug = () => crypto.randomUUID();
 

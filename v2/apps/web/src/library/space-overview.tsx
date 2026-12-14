@@ -6,15 +6,15 @@ import { Card, Stat } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ListRow } from "@mos/ui/components/list-row";
 import { Select } from "@mos/ui/components/select";
-import { Link, useParams, useRouter } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { Folder, FolderPlus, House, Trash2, X } from "lucide-react";
 
-import { closePlace } from "../keyboard/places";
 import { computerIcon } from "../labels";
 import { useDispatch, useWorld } from "../world";
 import { projectSummary, spaceSummary } from "./describe";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
+import { useLibraryActions } from "./library-actions";
 import { LibraryHeader } from "./library-header";
 import { Gone } from "./project-overview";
 
@@ -79,7 +79,7 @@ const StartIn = ({ world, space }: { readonly world: WorldSnapshot; readonly spa
 const SpacePage = ({ space }: { readonly space: Space }) => {
   const world = useWorld();
   const dispatch = useDispatch();
-  const router = useRouter();
+  const actions = useLibraryActions();
   const projects = projectsIn(world, space);
   const computers = computersIn(world, space);
   const agents = world.sessions.filter((session) => space.sessionIds.includes(session.id) && session.kind === "agent");
@@ -106,19 +106,11 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
         item={space}
         noun="Space"
         caption={spaceSummary(world, space)}
-        onChange={(patch) => dispatch({ type: "updateSpace", id: space.id, ...patch })}
+        onEdit={(anchor) => actions.edit({ kind: "space", id: space.id }, anchor)}
         actions={
           <>
             {addProject}
-            <Button
-              variant="ghost"
-              size="md"
-              onClick={() => {
-                closePlace(`space:${space.id}`);
-                dispatch({ type: "deleteSpace", id: space.id });
-                void router.navigate({ to: "/spaces" });
-              }}
-            >
+            <Button variant="ghost" size="md" onClick={() => actions.remove({ kind: "space", id: space.id })}>
               <Trash2 />
               Delete
             </Button>
@@ -183,6 +175,7 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
           </Card>
         </aside>
       </div>
+      {actions.ui}
     </div>
   );
 };

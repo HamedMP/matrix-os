@@ -1,24 +1,27 @@
 import { Button } from "@mos/ui/components/button";
-import { IconButton } from "@mos/ui/components/icon-button";
-import { ListRow } from "@mos/ui/components/list-row";
 import { Link } from "@tanstack/react-router";
-import { LayoutGrid, Plus, Trash2 } from "lucide-react";
+import { LayoutGrid, Plus } from "lucide-react";
 
-import { closePlace } from "../keyboard/places";
 import { useDispatch, useWorld } from "../world";
-import { spaceSummary } from "./describe";
-import { Directory, useDismissable } from "./directory";
+import { sessionCounts, spaceProjects } from "./describe";
+import { Directory, Entry, useDismissable } from "./directory";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
+import { useLibraryActions } from "./library-actions";
 
 export const SpacesDirectory = () => {
   const world = useWorld();
   const dispatch = useDispatch();
+  const actions = useLibraryActions();
   const [lastDeleted, dismiss] = useDismissable(world.lastDeleted);
   const deleted =
     lastDeleted?.kind === "space" ? { index: lastDeleted.index, name: lastDeleted.space.name } : undefined;
-  const newSpace = (
-    <Button variant="primary" size="md" nativeButton={false} render={<Link to="/spaces/new" />}>
+  const newSpace = (align: "center" | "end") => (
+    <Button
+      variant="primary"
+      size="md"
+      onClick={(event) => actions.edit({ kind: "new-space" }, event.currentTarget, { align })}
+    >
       <Plus />
       New Space
     </Button>
@@ -26,40 +29,40 @@ export const SpacesDirectory = () => {
   return (
     <Directory
       title="Spaces"
+      columns={["Name", "Projects", "Tabs", "Working", "Needs you"]}
       deleted={deleted}
       onUndo={() => dispatch({ type: "undoDelete" })}
       onDismiss={dismiss}
-      create={newSpace}
+      create={newSpace("end")}
       empty={
         <EmptyState
           icon={<LayoutGrid />}
           title="No Spaces yet"
           body="A Space keeps the projects and sessions for one piece of work together, across all your computers."
-          action={newSpace}
+          action={newSpace("center")}
         />
       }
       rows={world.spaces.map((space) => ({
         key: space.id,
         node: (
-          <ListRow
-            icon={libraryIcon(space)}
-            label={space.name}
-            description={spaceSummary(world, space)}
-            render={<Link to="/spaces/$spaceId" params={{ spaceId: space.id }} />}
-            actions={
-              <IconButton
-                size="sm"
-                label={`Delete ${space.name}`}
-                icon={<Trash2 />}
-                onClick={() => {
-                  closePlace(`space:${space.id}`);
-                  dispatch({ type: "deleteSpace", id: space.id });
-                }}
-              />
-            }
+          <Entry
+            onEdit={(anchor) => actions.edit({ kind: "space", id: space.id }, anchor)}
+            onDelete={() => actions.remove({ kind: "space", id: space.id })}
+            row={{
+              icon: libraryIcon(space),
+              label: space.name,
+              detail: spaceProjects(world, space),
+              counts: sessionCounts(
+                world.sessions.filter((session) => space.sessionIds.includes(session.id)),
+                "tab",
+              ),
+              render: <Link to="/spaces/$spaceId" params={{ spaceId: space.id }} />,
+            }}
           />
         ),
       }))}
-    />
+    >
+      {actions.ui}
+    </Directory>
   );
 };

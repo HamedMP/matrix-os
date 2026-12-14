@@ -75,6 +75,24 @@ it("rejects invalid, duplicate and unknown references without changing the world
   expect(client.snapshot()).toBe(world);
 });
 
+it("keeps project names unique, ignoring case and spaces, on create, rename and undo", () => {
+  const client = createSimulatedClient({ storage: null });
+  client.dispatch(createProject(site, "site"));
+  client.dispatch(createProject(app, "app"));
+
+  expect(client.dispatch({ ...createProject(ProjectId.parse("prj_copy"), "x"), name: " SITE " })).toEqual({
+    ok: false,
+    error: "exists",
+  });
+  expect(client.dispatch({ type: "updateProject", id: app, name: "Site" })).toEqual({ ok: false, error: "exists" });
+  expect(client.dispatch({ type: "updateProject", id: site, name: "SITE", icon: "leaf" })).toEqual({ ok: true });
+
+  client.dispatch({ type: "deleteProject", id: app });
+  client.dispatch({ type: "updateProject", id: site, name: "App" });
+  expect(client.dispatch({ type: "undoDelete" })).toEqual({ ok: false, error: "exists" });
+  expect(client.snapshot().projects.map((project) => project.name)).toEqual(["App"]);
+});
+
 it("links and unlinks projects in a Space idempotently", () => {
   const client = createSimulatedClient({ storage: null });
   client.dispatch(createProject(site, "site"));

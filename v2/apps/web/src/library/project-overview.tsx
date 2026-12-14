@@ -5,14 +5,14 @@ import { Button } from "@mos/ui/components/button";
 import { Card, Stat } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ListRow } from "@mos/ui/components/list-row";
-import { Link, useParams, useRouter } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { FolderX, Layers, Trash2, X } from "lucide-react";
 
-import { closePlace } from "../keyboard/places";
 import { computerIcon, plural } from "../labels";
 import { useDispatch, useWorld } from "../world";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
+import { useLibraryActions } from "./library-actions";
 import { LibraryHeader } from "./library-header";
 
 export const Gone = ({ noun, to }: { readonly noun: "project" | "Space"; readonly to: "/projects" | "/spaces" }) => (
@@ -31,7 +31,7 @@ export const Gone = ({ noun, to }: { readonly noun: "project" | "Space"; readonl
 const ProjectPage = ({ project }: { readonly project: Project }) => {
   const world = useWorld();
   const dispatch = useDispatch();
-  const router = useRouter();
+  const actions = useLibraryActions();
   const sessions = sessionsIn(world, project);
   const spaces = spacesWith(world, project);
   const count = (kind: "agent" | "terminal" | "chat") => sessions.filter((session) => session.kind === kind).length;
@@ -43,7 +43,7 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
         item={project}
         noun="project"
         caption={plural(project.locations.length, "location")}
-        onChange={(patch) => dispatch({ type: "updateProject", id: project.id, ...patch })}
+        onEdit={(anchor) => actions.edit({ kind: "project", id: project.id }, anchor)}
         actions={
           <>
             <ActionMenu
@@ -58,15 +58,7 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
                 onSelect: () => dispatch({ type: "linkProject", spaceId: space.id, projectId: project.id }),
               }))}
             />
-            <Button
-              variant="ghost"
-              size="md"
-              onClick={() => {
-                closePlace(`project:${project.id}`);
-                dispatch({ type: "deleteProject", id: project.id });
-                void router.navigate({ to: "/projects" });
-              }}
-            >
+            <Button variant="ghost" size="md" onClick={() => actions.remove({ kind: "project", id: project.id })}>
               <Trash2 />
               Delete
             </Button>
@@ -124,6 +116,7 @@ const ProjectPage = ({ project }: { readonly project: Project }) => {
           </Card>
         </aside>
       </div>
+      {actions.ui}
     </div>
   );
 };

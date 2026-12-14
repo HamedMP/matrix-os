@@ -1,5 +1,6 @@
 import {
   LibraryCommand,
+  sameLibraryName,
   type CommandError,
   type CommandResult,
   type Computer,
@@ -26,6 +27,9 @@ const knowsComputers = (world: WorldSnapshot, ids: readonly ComputerId[]) =>
 
 const knowsProjects = (world: WorldSnapshot, ids: readonly ProjectId[]) =>
   ids.every((id) => world.projects.some((project) => project.id === id));
+
+const projectNameTaken = (world: WorldSnapshot, name: string, except?: ProjectId) =>
+  world.projects.some((project) => project.id !== except && sameLibraryName(project.name, name));
 
 const insertAt = <T>(items: readonly T[], index: number, item: T) => [
   ...items.slice(0, index),
@@ -56,7 +60,11 @@ const undoDelete = (world: WorldSnapshot): Outcome => {
   const deleted = world.lastDeleted;
   if (!deleted) return fail(world, "nothing-to-undo");
   if (deleted.kind === "project") {
-    if (world.projects.some((project) => project.id === deleted.project.id)) return fail(world, "exists");
+    if (
+      world.projects.some((project) => project.id === deleted.project.id) ||
+      projectNameTaken(world, deleted.project.name)
+    )
+      return fail(world, "exists");
     const spaces = world.spaces.map((space) =>
       deleted.spaceIds.includes(space.id) && !space.projectIds.includes(deleted.project.id)
         ? { ...space, projectIds: [...space.projectIds, deleted.project.id] }
@@ -76,6 +84,7 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
     case "createProject": {
       if (world.projects.some((project) => project.id === command.id)) return fail(world, "exists");
       if (world.projects.length >= projectLimit) return fail(world, "limit");
+      if (projectNameTaken(world, command.name)) return fail(world, "exists");
       if (
         !knowsComputers(
           world,
@@ -89,6 +98,7 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
     case "updateProject": {
       const project = world.projects.find((candidate) => candidate.id === command.id);
       if (!project) return fail(world, "not-found");
+      if (command.name !== undefined && projectNameTaken(world, command.name, project.id)) return fail(world, "exists");
       if (
         command.locations &&
         !knowsComputers(

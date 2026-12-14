@@ -1,36 +1,41 @@
-import { LibraryColor, LibraryIcon } from "@mos/contracts";
+import { LibraryColor, type LibraryIcon } from "@mos/contracts";
 import { ColorSwatch, PlaceIcon } from "@mos/ui/components/place-icon";
 import {
   BookOpen,
   Box,
-  Code,
+  CodeXml,
   Feather,
   FlaskConical,
   Folder,
   Globe,
   Heart,
+  Laptop,
   Layers,
+  Leaf,
   Rocket,
   Star,
   type LucideIcon,
 } from "lucide-react";
 
-const glyphs: Record<Exclude<LibraryIcon, "letter">, LucideIcon> = {
+type Glyph = Exclude<LibraryIcon, "letter">;
+
+const glyphs: Record<Glyph, LucideIcon> = {
   folder: Folder,
   rocket: Rocket,
   layers: Layers,
   feather: Feather,
   box: Box,
-  code: Code,
+  code: CodeXml,
   book: BookOpen,
   flask: FlaskConical,
   globe: Globe,
   star: Star,
   heart: Heart,
+  leaf: Leaf,
+  laptop: Laptop,
 };
 
-const iconLabels: Record<LibraryIcon, string> = {
-  letter: "First letter",
+const iconLabels: Record<Glyph, string> = {
   folder: "Folder",
   rocket: "Rocket",
   layers: "Layers",
@@ -38,10 +43,12 @@ const iconLabels: Record<LibraryIcon, string> = {
   box: "Box",
   code: "Code",
   book: "Book",
-  flask: "Flask",
+  flask: "Lab",
   globe: "Globe",
   star: "Star",
   heart: "Heart",
+  leaf: "Leaf",
+  laptop: "Laptop",
 };
 
 const colorLabels: Record<LibraryColor, string> = {
@@ -57,26 +64,32 @@ const colorLabels: Record<LibraryColor, string> = {
 
 type Labelled = { readonly name: string; readonly icon: LibraryIcon; readonly color: LibraryColor };
 
-const Glyph = ({ icon }: { readonly icon: Exclude<LibraryIcon, "letter"> }) => {
+const GlyphIcon = ({ icon }: { readonly icon: Glyph }) => {
   const Icon = glyphs[icon];
   return <Icon />;
 };
 
 export const libraryIcon = (item: Labelled, size: "sm" | "lg" = "sm") => (
   <PlaceIcon
-    icon={item.icon === "letter" ? null : <Glyph icon={item.icon} />}
+    icon={item.icon === "letter" ? null : <GlyphIcon icon={item.icon} />}
     letter={item.name}
     color={item.color}
     size={size}
   />
 );
 
-export const iconSwatches = (item: Labelled) =>
-  LibraryIcon.options.map((icon) => ({
-    value: icon,
-    label: iconLabels[icon],
-    content: libraryIcon({ ...item, icon }),
-  }));
+const markGlyphs = ["layers", "code", "feather", "rocket", "star", "leaf", "flask", "laptop", "box"] as const;
+
+export const markIcons = markGlyphs.map((icon) => ({
+  value: icon,
+  label: iconLabels[icon],
+  icon: <GlyphIcon icon={icon} />,
+}));
+
+export const markColors = LibraryColor.options.map((color) => ({ value: color, label: colorLabels[color] }));
+
+export const presetColor = (index: number): LibraryColor =>
+  LibraryColor.options[index % LibraryColor.options.length] ?? "gray";
 
 export const colorSwatches = LibraryColor.options.map((color) => ({
   value: color,

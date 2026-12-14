@@ -13,7 +13,10 @@ import { closePlace } from "../keyboard/places";
 import { leavePlace } from "../keyboard/navigation";
 import { computerIcon } from "../labels";
 import { useDispatch, useWorld } from "../world";
+import { nameProblem, type Draft } from "./edit-rules";
 import { FormPage } from "./form-page";
+import { presetColor } from "./icons";
+import { MarkFields } from "./mark-fields";
 
 type Mode = "new" | "existing";
 type Row = { readonly computerId: ComputerId; readonly location: string };
@@ -34,7 +37,12 @@ export const NewProject = () => {
   const router = useRouter();
   const home = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
   const [mode, setMode] = useState<Mode>("new");
-  const [name, setName] = useState("");
+  const [draft, setDraft] = useState<Draft>(() => ({
+    name: "",
+    icon: "code",
+    color: presetColor(world.projects.length),
+  }));
+  const name = draft.name;
   const [rows, setRows] = useState<readonly Row[]>(home ? [{ computerId: home.id, location: "~" }] : []);
   const [withSpace, setWithSpace] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -45,7 +53,8 @@ export const NewProject = () => {
     icon: computerIcon(computer),
   }));
   const unused = world.computers.filter((computer) => !rows.some((row) => row.computerId === computer.id));
-  const valid = name.trim().length > 0 && rows.length > 0 && rows.every((row) => row.location.trim().length > 0);
+  const problem = nameProblem(name, world.projects);
+  const valid = problem === null && rows.length > 0 && rows.every((row) => row.location.trim().length > 0);
   const update = (index: number, patch: Partial<Row>) =>
     setRows((current) => current.map((row, position) => (position === index ? { ...row, ...patch } : row)));
 
@@ -54,11 +63,26 @@ export const NewProject = () => {
     if (!valid) return;
     const id = newProjectId();
     const locations = rows.map((row) => ({ computerId: row.computerId, path: folderPath(mode, row.location, name) }));
-    const created = dispatch({ type: "createProject", id, name, locations });
+    const created = dispatch({
+      type: "createProject",
+      id,
+      name: name.trim(),
+      icon: draft.icon,
+      color: draft.color,
+      locations,
+    });
     const first = locations[0];
     const space =
       created.ok && withSpace && first
-        ? dispatch({ type: "createSpace", id: newSpaceId(), name, projectIds: [id], startIn: first })
+        ? dispatch({
+            type: "createSpace",
+            id: newSpaceId(),
+            name: name.trim(),
+            icon: draft.icon,
+            color: draft.color,
+            projectIds: [id],
+            startIn: first,
+          })
         : created;
     setFailed(!created.ok || !space.ok);
     if (!created.ok) return;
@@ -69,13 +93,13 @@ export const NewProject = () => {
   return (
     <FormPage title="New project" parent="projects" onSubmit={submit}>
       <SegmentedControl label="Folder" segments={modes} value={mode} onValueChange={setMode} />
-      <TextField
-        label="Project name"
-        value={name}
-        onValueChange={setName}
-        placeholder="e.g. matrix-studio"
+      <MarkFields
+        noun="project"
+        draft={draft}
+        onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+        problem={problem}
         autoFocus
-        maxLength={80}
+        creating
       />
       <div className="flex flex-col gap-3">
         {rows.map((row, index) => (
