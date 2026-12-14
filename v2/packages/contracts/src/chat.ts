@@ -223,3 +223,4 @@ export const ChatCommand = z.discriminatedUnion("method", [
   z.object({ method: z.literal("answerRequest"), params: AnswerRequest }),
 ]);
 export type ChatCommand = z.infer<typeof ChatCommand>;
+export * from "./chat-workspace.ts";

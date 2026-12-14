@@ -1,48 +1,45 @@
-import { ChatError } from "@mos/client/chat";
-import { AccountId, ComputerId, Selection, type Effort, type HarnessStatus } from "@mos/contracts";
+import { ChatError, hostChats } from "@mos/client/chat";
+import { AccountId, type ComputerId, Selection, type Effort, type HarnessStatus } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
-
-import { chats } from "./live";
 
 export type HarnessList =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly harnesses: readonly HarnessStatus[] }
   | { readonly kind: "failed"; readonly message: string };
 
-const local = ComputerId.parse("cmp_local");
 export const localAccount = AccountId.parse("acc_local");
 const storageKey = "mos.chat-selection";
 const listeners = new Set<() => void>();
-let list: HarnessList = { kind: "loading" };
-let loading: Promise<void> | null = null;
-
-const publish = (next: HarnessList) => {
-  list = next;
-  for (const listener of listeners) listener();
-};
-
-export const loadHarnesses = (force = false) => {
-  if (loading && !force) return loading;
-  if (chats.availability !== "available") return Promise.resolve();
-  if (force) publish({ kind: "loading" });
-  loading = chats.harnesses(local).then(
+const pending: HarnessList = { kind: "loading" };
+const lists = new Map<ComputerId, HarnessList>();
+const requests = new Map<ComputerId, Promise<readonly HarnessStatus[]>>();
+export const loadHarnesses = (id: ComputerId, force = false) => {
+  if (!force && lists.has(id)) return;
+  const port = hostChats(id);
+  if (port.availability !== "available") return;
+  const request = port.harnesses();
+  requests.set(id, request);
+  const publish = (list: HarnessList) => {
+    if (requests.get(id) !== request) return;
+    lists.set(id, list);
+    if (list.kind !== "loading") requests.delete(id);
+    for (const listener of listeners) listener();
+  };
+  publish(pending);
+  void request.then(
     (harnesses) => publish({ kind: "ready", harnesses }),
-    (error: unknown) => {
-      if (!(error instanceof ChatError)) throw error;
-      publish({ kind: "failed", message: error.message });
-    },
+    (error: unknown) =>
+      publish({ kind: "failed", message: error instanceof ChatError ? error.message : "Could not check the agents." }),
   );
-  return loading;
 };
-
-export const useHarnesses = () =>
+export const useHarnesses = (id: ComputerId) =>
   useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
-      void loadHarnesses();
+      loadHarnesses(id);
       return () => listeners.delete(listener);
     },
-    () => list,
+    () => lists.get(id) ?? pending,
   );
 
 export const ready = (harnesses: readonly HarnessStatus[]) =>

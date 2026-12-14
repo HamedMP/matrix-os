@@ -12,7 +12,7 @@ import { libraryIcon } from "../library/icons";
 import { useScope } from "../library/scope";
 import { openTab } from "../terminal/store";
 import { workspaceKeyOf } from "../terminal/actions";
-import { focusChat } from "./live";
+
 import { loadHarnesses, useHarnesses } from "./selection";
 import { useWorld } from "../world";
 import { setDraftPlace, type ChatTab } from "./tabs";
@@ -135,7 +135,7 @@ const ChatLinks = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }) => {
 
 export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }) => {
   const computer = world.computers.find((c) => c.id === tab.computerId);
-  const list = useHarnesses();
+  const list = useHarnesses(tab.computerId);
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const online = computer?.reachability === "online";
@@ -202,7 +202,12 @@ export const ChatSetup = ({ tab, world }: { tab: ChatTab; world: WorldSnapshot }
       <Button size="sm" title={`Open a terminal on ${name} · ↵`} onClick={terminal}>
         Open terminal
       </Button>
-      <Button size="sm" variant="ghost" title="Check again · ↵" onClick={() => void loadHarnesses(true)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        title="Check again · ↵"
+        onClick={() => void loadHarnesses(tab.computerId, true)}
+      >
         Check again
       </Button>
     </div>
@@ -213,9 +218,7 @@ export const ChatHeader = ({ tab, trailing, starting }: { tab: ChatTab; trailing
   const world = useWorld();
   const online = world.computers.some((c) => c.id === tab.computerId && c.reachability === "online");
   useLayoutEffect(() => {
-    const clear = focusChat(tab.computerId);
-    if (online) void loadHarnesses(true);
-    return clear;
+    if (online) void loadHarnesses(tab.computerId, true);
   }, [tab.computerId, online]);
 
   return (

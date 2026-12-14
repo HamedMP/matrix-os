@@ -1,4 +1,4 @@
-import { ChatError } from "@mos/client/chat";
+import { ChatError, hostChats } from "@mos/client/chat";
 import { FolderPath } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { ContextChip } from "@mos/ui/components/chip-select";
@@ -7,7 +7,7 @@ import { Folder } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 
 import type { ChatFolder } from "./folder";
-import { chats } from "./live";
+
 import { chatTab, setCheckout, useChatTab, type ChatTab } from "./tabs";
 
 const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => {
@@ -31,7 +31,7 @@ const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => 
     setBusy(true);
     setError("");
     try {
-      const diff = await chats.readDiff(parsed.data);
+      const diff = await hostChats(tab.computerId).readDiff(parsed.data);
       if (!active.current) return;
       if (diff.kind !== "repo") {
         setError("Choose a folder tracked by Git.");

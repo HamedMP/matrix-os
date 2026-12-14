@@ -1,4 +1,4 @@
-import type { FolderPath, HarnessCommands, HarnessKind, WorkspaceEntry } from "@mos/contracts";
+import type { ComputerId, FolderPath, HarnessCommands, HarnessKind, WorkspaceEntry } from "@mos/contracts";
 import { ComposerMenu, optionId, type ComposerMenuItem } from "@mos/ui/components/composer-menu";
 import { File, Folder, MessagesSquare, Sparkles, SquareSlash } from "lucide-react";
 import { useId, useState, type KeyboardEvent } from "react";
@@ -13,6 +13,7 @@ type Options = {
   readonly text: string;
   readonly cursor: number;
   readonly harness: HarnessKind | null;
+  readonly computerId: ComputerId;
   readonly cwd: FolderPath | null;
   readonly sideChat: boolean;
   readonly onReplace: (value: string, cursor: number) => void;
@@ -102,14 +103,14 @@ const skillPicks = (commands: HarnessCommands | null, query: string): Pick[] =>
 
 const ready = <T,>(loaded: Loaded<T>) => (loaded.state === "ready" ? loaded.value : null);
 
-export const useComposerMenu = ({ text, cursor, harness, cwd, sideChat, onReplace, onSide }: Options) => {
+export const useComposerMenu = ({ text, cursor, harness, computerId, cwd, sideChat, onReplace, onSide }: Options) => {
   const listId = useId();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const detected = detectTrigger(text, cursor);
   const trigger: Trigger | null = detected && dismissed !== `${detected.kind}:${detected.start}` ? detected : null;
-  const commands = useHarnessCommands(harness, cwd, trigger?.kind === "slash" || trigger?.kind === "skill");
-  const files = useFileSearch(cwd, trigger?.kind === "path" ? trigger.query : null);
+  const commands = useHarnessCommands(computerId, harness, cwd, trigger?.kind === "slash" || trigger?.kind === "skill");
+  const files = useFileSearch(computerId, cwd, trigger?.kind === "path" ? trigger.query : null);
 
   const picks: Pick[] = !trigger
     ? []

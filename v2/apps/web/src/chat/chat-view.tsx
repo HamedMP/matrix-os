@@ -6,7 +6,7 @@ import { useWorld } from "../world";
 import { ChatHeader } from "./chat-header";
 import { folderForPlace, folderOfSession } from "./folder";
 import { useChatState } from "./live";
-import { thisComputer } from "./open";
+
 import { PanelToggle, usePanelKeys } from "./panel/controls";
 import { SidePanel, type PanelChat } from "./panel/side-panel";
 import { ChatSplit } from "./panel/split";
@@ -36,7 +36,7 @@ export const ChatView = ({ tab, sessionId }: { tab: ChatTab; sessionId: SessionI
   const world = useWorld();
   const state = useChatState(sessionId);
   const scroll = useRef<HTMLDivElement>(null);
-  const computer = world.computers.find((candidate) => candidate.id === tab.computerId) ?? thisComputer(world);
+  const computer = world.computers.find((candidate) => candidate.id === tab.computerId);
   const folder = state.session ? folderOfSession(world, tab, state.session.cwd) : folderForPlace(world, tab);
 
   useEffect(() => {
@@ -51,7 +51,7 @@ export const ChatView = ({ tab, sessionId }: { tab: ChatTab; sessionId: SessionI
     if (text) setDraft(`side-${id}`, text);
   };
   const openTerminal = () => {
-    if (workspaceOf(chatWorkspaceKey(tab.id)).tabs.length === 0) openChatTerminal(tab.id, folder);
+    if (workspaceOf(chatWorkspaceKey(tab.id, folder)).tabs.length === 0) openChatTerminal(tab.id, folder);
     addPanelTab(tab.id, "terminal");
   };
   const chat: PanelChat | null = computer

@@ -1,4 +1,4 @@
-import { ChatError } from "@mos/client/chat";
+import { ChatError, hostChats } from "@mos/client/chat";
 import type { DiffResult } from "@mos/contracts";
 import { DiffView, type DiffViewFile } from "@mos/ui/components/diff-view";
 import { IconButton } from "@mos/ui/components/icon-button";
@@ -8,7 +8,7 @@ import { FileDiff, GitBranch, LoaderCircle, RotateCw, TriangleAlert } from "luci
 import { useEffect, useState } from "react";
 
 import type { ChatFolder } from "../folder";
-import { chats } from "../live";
+
 import { GitCommands } from "./git-commands";
 
 type Loaded =
@@ -36,14 +36,16 @@ export const toViewFiles = (diff: Extract<DiffResult, { kind: "repo" }>): DiffVi
   return diff.files.map((file) => ({ ...file, lines: lines.get(file.path) ?? [] }));
 };
 
-const read = (cwd: string, done: (loaded: Loaded) => void) =>
-  chats.readDiff(cwd).then(
-    (diff) => done({ state: "ready", diff }),
-    (error: unknown) => {
-      if (!(error instanceof ChatError)) throw error;
-      done({ state: "failed", message: error.message });
-    },
-  );
+const read = (folder: ChatFolder, cwd: string, done: (loaded: Loaded) => void) =>
+  hostChats(folder.computerId)
+    .readDiff(cwd)
+    .then(
+      (diff) => done({ state: "ready", diff }),
+      (error: unknown) => {
+        if (!(error instanceof ChatError)) throw error;
+        done({ state: "failed", message: error.message });
+      },
+    );
 
 export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
@@ -51,13 +53,13 @@ export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
   useEffect(() => {
     if (loaded.state !== "loading") return;
     let live = true;
-    read(cwd, (next) => {
+    read(folder, cwd, (next) => {
       if (live) setLoaded(next);
     });
     return () => {
       live = false;
     };
-  }, [cwd, loaded.state]);
+  }, [folder, cwd, loaded.state]);
   const refresh = () => {
     setLoaded({ state: "loading" });
   };

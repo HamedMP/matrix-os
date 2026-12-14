@@ -8,14 +8,7 @@ import {
   type ChatsPort,
   type ChatState,
 } from "@mos/client/chat";
-import {
-  AccountId,
-  type ChatSession,
-  ComputerId,
-  type SessionId,
-  type StreamItem,
-  type HarnessStatus,
-} from "@mos/contracts";
+import { AccountId, type ChatSession, ComputerId, type SessionId, type StreamItem } from "@mos/contracts";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { panelOf } from "./panel/state";
@@ -30,30 +23,6 @@ const owner = (sessionId: SessionId) => {
   if (!tab) throw new ChatError("unavailable", "That chat is no longer open.");
   return tab.computerId;
 };
-let focused: ComputerId | null = null;
-let latestProbe: Promise<readonly HarnessStatus[]> | undefined;
-export const focusChat = (id: ComputerId) => {
-  focused = id;
-  return () => {
-    if (focused === id) focused = null;
-  };
-};
-const target = () => {
-  if (!focused) throw new ChatError("unavailable", "Select a computer first.");
-  return focused;
-};
-const probe = async (): Promise<readonly HarnessStatus[]> => {
-  const request = hostChats(target()).harnesses();
-  latestProbe = request;
-  try {
-    const result = await request;
-    return latestProbe === request ? result : latestProbe;
-  } catch (error) {
-    if (request !== latestProbe) return latestProbe;
-    throw error;
-  }
-};
-
 let listing: Promise<readonly ChatSession[]> | undefined;
 const listAcrossComputers = async (computerId: ComputerId) => {
   const computers = hostComputers().snapshot();
@@ -86,11 +55,11 @@ const listAcrossComputers = async (computerId: ComputerId) => {
   return sessions;
 };
 
-export const chats: ChatsPort = {
+export const chats: Omit<ChatsPort, "commands" | "searchFiles" | "readDiff" | "harnesses"> = {
   get availability() {
     return hostChats(here).availability;
   },
-  harnesses: probe,
+
   listSessions: async (computerId) => {
     const request = listAcrossComputers(computerId);
     listing = request;
@@ -126,9 +95,6 @@ export const chats: ChatsPort = {
     }
     throw new ChatError("unavailable", "Open the chat to view its images.");
   },
-  commands: async (input) => hostChats(target()).commands(input),
-  searchFiles: async (cwd, query) => hostChats(target()).searchFiles(cwd, query),
-  readDiff: async (cwd) => hostChats(target()).readDiff(cwd),
 };
 
 type Live = {

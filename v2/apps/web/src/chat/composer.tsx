@@ -1,3 +1,4 @@
+import { useWorld } from "../world";
 import { isHarness } from "@mos/ui/components/harness-icon";
 import { DriverPicker } from "./driver";
 import type { HarnessStatus, ImageAttachment, Selection } from "@mos/contracts";
@@ -21,12 +22,12 @@ import { useComposerMenu } from "./use-composer-menu";
 
 const effortLabels = { low: "Low", medium: "Medium", high: "High", max: "Max" } as const;
 
-const groupsOf = (harnesses: readonly HarnessStatus[]): PickerGroup[] =>
+const groupsOf = (harnesses: readonly HarnessStatus[], computer: string): PickerGroup[] =>
   harnesses.flatMap((status): PickerGroup[] => {
     if (!isHarness(status.harness)) return [];
     const label = harnessNames[status.harness];
     if (status.state === "ready" && status.models.length > 0)
-      return [{ harness: status.harness, label: `${label} · This computer`, models: status.models }];
+      return [{ harness: status.harness, label: `${label} · ${computer}`, models: status.models }];
     if (status.harness !== "claude-code" && status.harness !== "codex") return [];
     if (status.state === "signed-out")
       return [{ harness: status.harness, label, models: [], note: `Sign in to ${label} in a terminal first.` }];
@@ -55,16 +56,18 @@ type ChatInputProps = {
 
 export const ChatInput = (props: ChatInputProps) => {
   const { draftKey, locked, busy, folder, onSend, onStop, onSideChat, notice, compact = false, inputRef } = props;
-  const list = useHarnesses();
+  const list = useHarnesses(folder.computerId);
+  const computer = useWorld().computers.find((c) => c.id === folder.computerId)?.name ?? "Unavailable";
   const text = useDraft(draftKey);
   const [cursor, setCursor] = useState(0);
-  const [picked, setPicked] = useState<Selection | null>(null);
+  const [picked, setPicked] = useState<{ computerId: string; value: Selection } | null>(null);
   const [sending, setSending] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? fallbackRef;
   const images = useAttachments();
   const harnesses = list.kind === "ready" ? list.harnesses : [];
-  const selection = picked ?? locked ?? defaultSelection(harnesses);
+  const selection =
+    (picked?.computerId === folder.computerId ? picked.value : null) ?? locked ?? defaultSelection(harnesses);
   const full = selection?.harness === "claude-code" || selection?.harness === "codex";
   const status = harnesses.find((candidate) => candidate.harness === selection?.harness);
   const model = status?.models.find((candidate) => candidate.id === selection?.model);
@@ -80,6 +83,7 @@ export const ChatInput = (props: ChatInputProps) => {
     text,
     cursor,
     harness: selection?.harness ?? null,
+    computerId: folder.computerId,
     cwd: folder.path,
     sideChat: full && !!onSideChat,
     onReplace: (value, at) => {
@@ -96,7 +100,7 @@ export const ChatInput = (props: ChatInputProps) => {
       : {}),
   });
   const pick = (next: Selection) => {
-    setPicked(next);
+    setPicked({ computerId: folder.computerId, value: next });
     rememberSelection(next);
   };
   const canSubmit =
@@ -197,7 +201,7 @@ export const ChatInput = (props: ChatInputProps) => {
               ) : null}
               {isHarness(selection.harness) ? (
                 <ModelPicker
-                  groups={groupsOf(harnesses)}
+                  groups={groupsOf(harnesses, computer)}
                   harness={selection.harness}
                   model={{ id: model.id, name: modelName(harnesses, selection) }}
                   effort={selection.effort}

@@ -78,7 +78,7 @@ type ChatThreadProps = {
 export const ChatThread = (props: ChatThreadProps) => {
   const { sessionId, draftKey, folder, lead, compact = false, onSideChat, onOpenTerminal } = props;
   const state = useChatState(sessionId);
-  const list = useHarnesses();
+  const list = useHarnesses(folder.computerId);
   useDismissVersion();
   const harnesses = list.kind === "ready" ? list.harnesses : [];
   const views = deriveTurns(state);
