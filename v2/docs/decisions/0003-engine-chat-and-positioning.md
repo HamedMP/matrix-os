@@ -52,3 +52,5 @@ Status: decided by Hamed on 2026-12-14.
 - Closing a live Herdr tab ends it in Herdr too, after asking. Removing a computer uninstalls matrix-core there but
   leaves running agents alone. Retrying after 20 s without a link, Offline after 2 min. Settings › Computers lists
   every computer under an "All computers" row.
+- No modals for computers (Hamed): Add computer is a page in the workspace; confirmations and pickers are anchored
+  to the control that opened them. Prefer pages and anchored popovers over centered modals everywhere.
