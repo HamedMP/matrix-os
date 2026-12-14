@@ -106,7 +106,7 @@ export const openTab = (key: string, pane: Pane = blank()) =>
     };
   });
 
-const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Partial<Workspace> | Tab) =>
+export const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Partial<Workspace> | Tab) =>
   update(key, (workspace) => {
     const tab = selectedTab(workspace);
     if (!tab) return workspace;

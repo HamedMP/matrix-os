@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { adjacent, redock, equalize, separate } from "./rearrange";
 
 import { layout, leaf, neighbor, panesOf, remove, split, type Direction, type PaneNode } from "./tree";
 
@@ -39,4 +40,19 @@ it("removing the last pane empties the tab and focus wraps around", () => {
   expect(neighbor(tree, "a", -1)).toBe("c");
   expect(remove(leaf("a"), "a")).toBeNull();
   expect(layout(tree).get("c")).toEqual({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 });
+});
+
+it("redocks without duplicating sessions and balances three adjacent columns", () => {
+  const tree = split(split(leaf("a"), "a", "b", "right"), "b", "c", "down");
+  expect(adjacent(tree, "c", "left")).toBe("a");
+  expect(adjacent(tree, "b", "down")).toBe("c");
+  expect(panesOf(redock(tree, "a", "c", "swap"))).toEqual(["c", "b", "a"]);
+  expect(redock(tree, "a", "gone", "right")).toBe(tree);
+  const next = equalize(redock(tree, "c", "b", "left"));
+  expect(panesOf(next)).toEqual(["a", "c", "b"]);
+  for (const area of layout(next).values()) expect(area.width).toBeCloseTo(1 / 3);
+  const rest = separate(next, "c");
+  expect(rest && panesOf(rest.tree)).toEqual(["a", "b"]);
+  expect(rest?.focused).toBe("a");
+  expect(separate(leaf("only"), "only")).toBeNull();
 });
