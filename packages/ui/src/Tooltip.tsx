@@ -1,4 +1,4 @@
-import { useState, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "./cn.js";
 
 export interface TooltipProps extends Omit<HTMLAttributes<HTMLDivElement>, "content"> {
@@ -45,8 +45,17 @@ export function Tooltip({
   const [visible, setVisible] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }, []);
+
   const show = () => {
-    timerRef.current = setTimeout(() => setVisible(true), delay);
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setVisible(true);
+    }, delay);
   };
 
   const hide = () => {

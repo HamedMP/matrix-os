@@ -50,6 +50,21 @@ describe("Tooltip", () => {
     expect(tooltip.style.opacity).toBe("0");
   });
 
+  it("cancels the pending tooltip when its hovered and focused trigger unmounts", () => {
+    const { unmount } = render(
+      <Tooltip content="Help text">
+        <button>Hover me</button>
+      </Tooltip>
+    );
+    const trigger = screen.getByRole("button", { name: "Hover me" });
+    fireEvent.mouseEnter(trigger.parentElement!);
+    fireEvent.focus(trigger);
+    expect(screen.getByRole("tooltip")).toHaveStyle({ opacity: 0 });
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("renders tooltip text", () => {
     render(
       <Tooltip content="Helpful info">
