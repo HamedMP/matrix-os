@@ -60,7 +60,7 @@ const LibrarySidebar = () => {
         label="All sessions"
         selected={allSessions}
         meta={items.length}
-        render={<Link to="/computers" search={{ view: "work" }} />}
+        render={<Link to="/computers" search={{ view: "work" }} activeOptions={{ exact: true, includeSearch: true }} />}
       />
       <span className="my-1.5 h-px shrink-0 bg-border" aria-hidden="true" />
       <SectionHeader
@@ -93,7 +93,13 @@ const LibrarySidebar = () => {
             label="All computers"
             title="All computers  ⌥0"
             selected={scope.kind === "all" && !allSessions}
-            render={<Link to="/computers" search={{ view: "overview" }} />}
+            render={
+              <Link
+                to="/computers"
+                search={{ view: "overview" }}
+                activeOptions={{ exact: true, includeSearch: true }}
+              />
+            }
             meta={
               <>
                 <span className="contents hints-computer:hidden">{runningLabel(running())}</span>

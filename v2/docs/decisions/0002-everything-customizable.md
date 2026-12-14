@@ -16,14 +16,14 @@ Spaces"). The agent needs no special integration: it reads one guide and uses th
 
 ## What is customizable, and where it lives
 
-| Thing | Contract | File (matrix-core) | CLI |
-| --- | --- | --- | --- |
-| Themes and appearance | `ThemeDocument` (`@mos/contracts`) | `~/matrix-os/themes/*.json`, `appearance.json` | `matrix theme list/apply/create/import` |
-| Keyboard shortcuts | keymap groups and modifiers | `keymap.json` | `matrix keys get/set/reset` |
-| Open places and layout | `Place[]` | `layout.json` | `matrix layout …` |
-| Rail and sidebar sections | rail items, order, visibility | `rail.json` | `matrix rail …` |
-| Settings | per-key schemas | `settings.json` | `matrix settings get/set` |
-| Mods | manifest (`matrix-mod.toml`) | `~/matrix-os/mods/` | `matrix mod add/enable/disable` |
+| Thing                     | Contract                           | File (matrix-core)                             | CLI                                     |
+| ------------------------- | ---------------------------------- | ---------------------------------------------- | --------------------------------------- |
+| Themes and appearance     | `ThemeDocument` (`@mos/contracts`) | `~/matrix-os/themes/*.json`, `appearance.json` | `matrix theme list/apply/create/import` |
+| Keyboard shortcuts        | keymap groups and modifiers        | `keymap.json`                                  | `matrix keys get/set/reset`             |
+| Open places and layout    | `Place[]`                          | `layout.json`                                  | `matrix layout …`                       |
+| Rail and sidebar sections | rail items, order, visibility      | `rail.json`                                    | `matrix rail …`                         |
+| Settings                  | per-key schemas                    | `settings.json`                                | `matrix settings get/set`               |
+| Mods                      | manifest (`matrix-mod.toml`)       | `~/matrix-os/mods/`                            | `matrix mod add/enable/disable`         |
 
 ## Rules for building it
 

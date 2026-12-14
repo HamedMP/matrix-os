@@ -34,6 +34,10 @@ side-panel feature of the agent GUI we used before, for all 24 agents in `docs/a
 | Computers     | Add computer over SSH (install matrix-core, tunnel with reconnect), live sessions from the old multiplexer shown as Spaces                                                                                            |
 | Notifications | Toasts and sounds for agent finished / needs you, desktop notifications                                                                                                                                               |
 
+- **Place scope (2026-12-14).** Sidebar scope (All computers / computer / project / Space) filters Tabs, Projects and
+  Spaces; one place page for all four (`library/place-overview.tsx`), ported from the prototype and the Figma
+  "10 · Library · Electron captures" captures. Tabs show every open terminal and chat across computers.
+
 ## In progress
 
 Nothing is mid-merge. A prototype UX inventory (`prototype/UX-INVENTORY.md`, private planning repo) is being written
