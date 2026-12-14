@@ -55,6 +55,7 @@ export const FileEntry = z.object({
 export type FileEntry = z.infer<typeof FileEntry>;
 
 export const ListFilesRequest = z.object({
+  computerId: ComputerId.optional(),
   path: FilePath,
   cursor: z.string().regex(/^\d+$/).max(filesLimits.cursorChars).optional(),
   limit: z.number().int().min(1).max(filesLimits.listEntries).optional(),
