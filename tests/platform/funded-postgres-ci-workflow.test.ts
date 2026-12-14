@@ -174,7 +174,8 @@ printf '\\n' >> "$WAIVER_CI_COMMANDS_PATH"
     expect(job.needs).toBe("changes");
     expect(job.if).toBe("always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')");
     expect(job["timeout-minutes"]).toBeGreaterThanOrEqual(20);
-    expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
+    // Include the bounded Remaining runner and time for its report upload.
+    expect(job["timeout-minutes"]).toBeLessThanOrEqual(45);
     expect(job.services.postgres.image).toBe("mirror.gcr.io/library/postgres:16");
     expect(job.services.postgres.env).toEqual({ POSTGRES_USER: "matrix_test",
       POSTGRES_PASSWORD: "matrix_test", POSTGRES_DB: "matrix_test" });
