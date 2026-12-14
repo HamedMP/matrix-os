@@ -9,6 +9,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { terminalLinks, activateLink } from "./links";
 import { Terminal } from "@xterm/xterm";
 
+import { terminalKeyboard } from "./keyboard";
 import { terminalClipboard } from "./clipboard";
 import { receiveImages, quotePath } from "./paste";
 import { enableAcceleration, followTitle, echoFrames, initialHistory, terminalWriter } from "./render";
@@ -49,6 +50,7 @@ const cwdOf = (data: string) => {
 export class XtermHost {
   private readonly term: Terminal;
   private readonly fit: TerminalFit;
+  private readonly resetKeyboard: ()=>boolean;
   private connection: TerminalConnection | null = null;
   private sessionId: SessionId | null = null;
   private disposed = false;
@@ -83,7 +85,7 @@ export class XtermHost {
     this.term.unicode.activeVersion = "11";
     const links = terminalLinks(this.term, open);
     this.cleanups.push(() => links.dispose());
-    this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
+    this.resetKeyboard = terminalKeyboard(this.term, events.isAppShortcut);
     this.term.open(element);
     this.cleanups.push(
       terminalClipboard(
@@ -169,6 +171,7 @@ export class XtermHost {
   private connect(sessionId: SessionId) {
     this.fit.attaching();
     this.term.reset();
+    this.resetKeyboard();
     const startup = freshScreen();
     const write = terminalWriter(this.term);
     const connection = this.terminals.attach(
