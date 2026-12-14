@@ -895,6 +895,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
+        overlay={<StudioPalette
+        open={paletteOpen && !folderBrowserOpen}
+        onOpenChange={setPaletteOpen}
+        recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
+        searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
+        files={paletteFilesComputer ? {
+          computer: paletteFilesComputer,
+          scopeKey: growthScope + "\u0000" + (startup.sessionId ?? ""),
+          openFile: (id, path) => studioHost.host.openFile?.(id, path),
+        } : null}
+        actions={paletteActions}
+        places={palettePlaces}
+        computerLabel={COMPUTER_LABEL}
+        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
+        />}
         onSearchStudio={() => { if (!folderBrowserOpen) setPaletteOpen(true); }}
         isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
         tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
@@ -998,21 +1013,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         ) : undefined}
         footer={<FleetStatus health={health} branch={activeBranch} />}
       />
-      <StudioPalette
-        open={paletteOpen && !folderBrowserOpen}
-        onOpenChange={setPaletteOpen}
-        recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
-        searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
-        files={paletteFilesComputer ? {
-          computer: paletteFilesComputer,
-          scopeKey: growthScope + "\u0000" + (startup.sessionId ?? ""),
-          openFile: (id, path) => studioHost.host.openFile?.(id, path),
-        } : null}
-        actions={paletteActions}
-        places={palettePlaces}
-        computerLabel={COMPUTER_LABEL}
-        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
-      />
+
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

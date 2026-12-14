@@ -36,14 +36,16 @@ export function Choice<T extends string | number>({ label, value, onChange, opti
   );
 }
 
-export function Flyout({ anchor, label, open = true, onClose, className, children }: {
-  anchor: HTMLElement; label: string; open?: boolean; onClose: () => void; className?: string; children: ReactNode;
+export function Flyout({ anchor, label, open = true, align = "start", onClose, className, children }: {
+  anchor: HTMLElement; label: string; open?: boolean; align?: "start" | "center" | "end"; onClose: () => void; className?: string; children: ReactNode;
 }) {
   const virtualRef = useMemo(() => ({ current: anchor }), [anchor]);
   return <Popover.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
     <Popover.Anchor virtualRef={virtualRef} />
     <Popover.Portal>
-      <Popover.Content aria-label={label} className={cn("st-lib-flyout", className)} align="start" sideOffset={6} collisionPadding={8}
+      <Popover.Content onPointerDownOutside={event => {
+        if (event.target instanceof Node && anchor.contains(event.target)) event.preventDefault();
+      }} aria-label={label} className={cn("st-lib-flyout", className)} align={align} sideOffset={6} collisionPadding={8}
         onOpenAutoFocus={event => {
           const content = event.target;
           if (!(content instanceof HTMLElement)) return;
@@ -52,7 +54,9 @@ export function Flyout({ anchor, label, open = true, onClose, className, childre
         }}
         onCloseAutoFocus={event => {
           event.preventDefault();
-          if (document.activeElement === document.body && anchor.isConnected) anchor.focus({ preventScroll: true });
+          const doc = anchor.ownerDocument;
+          if (anchor.isConnected && (doc.activeElement === doc.body
+            || event.target instanceof Node && event.target.contains(doc.activeElement))) anchor.focus({ preventScroll: true });
         }}>
         {children}
       </Popover.Content>

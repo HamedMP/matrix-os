@@ -19,6 +19,7 @@ export function remember(state: PlaceState, location: PlaceLocation): PlaceState
 
 export function keepPlace(state: PlaceState, location?: PlaceLocation): PlaceState {
   const saved = location ? remember(state, location) : state;
+  if (!saved.tabs.some(tab => tab.id === state.active && tab.preview)) return saved;
   return { ...saved, tabs: saved.tabs.map(tab => tab.id === state.active && tab.preview ? { ...tab, preview: false } : tab) };
 }
 

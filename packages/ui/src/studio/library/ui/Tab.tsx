@@ -44,7 +44,21 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
   const [target, setTarget] = useState<string>();
   const clear = () => { setDragged(undefined); setTarget(undefined); };
   return (
-    <nav ref={strip} aria-label={label} className="st-lib-strip" data-axis={orientation} data-hint-kind={hintKind} data-hints={showHints || undefined}>
+    <nav ref={strip} aria-label={label} className="st-lib-strip" data-axis={orientation} data-hint-kind={hintKind} data-hints={showHints || undefined}
+      role="tablist" aria-orientation={orientation} onKeyDown={event => {
+        if (!(event.target instanceof HTMLElement) || event.target.getAttribute("role") !== "tab" || !items.length) return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+        const current = buttons.findIndex(button => button === event.target);
+        const previous = vertical ? "ArrowUp" : "ArrowLeft";
+        const next = vertical ? "ArrowDown" : "ArrowRight";
+        const index = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+          : event.key === previous ? (current + buttons.length - 1) % buttons.length
+          : event.key === next ? (current + 1) % buttons.length : -1;
+        if (index < 0) return;
+        event.preventDefault();
+        buttons[index]?.focus();
+        items[index]?.onSelect();
+      }}>
       {items.map((item, index) => {
         const forward = items.findIndex(tab => tab.id === dragged) < index;
         const dropSide = item.id === target && (vertical ? (forward ? "bottom" : "top") : (forward ? "right" : "left"));
@@ -76,6 +90,7 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
               }}
               onDrop={drop} onDragEnd={clear}>
               <button type="button" id={item.focusId ?? `${stripId}-${index}`} className="st-lib-tab-focus" onClick={item.onSelect}
+                role="tab" aria-selected={Boolean(item.selected)} tabIndex={index === Math.max(0, active) ? 0 : -1}
                 title={(item.tooltip ?? item.label ?? item.title) + shortcut + (item.preview ? " · Preview · Click to keep" : "")}
                 aria-label={item.label ?? item.title} aria-current={item.selected ? "page" : undefined}
                 aria-description={item.preview ? "Preview. Click to keep this tab open." : undefined}>

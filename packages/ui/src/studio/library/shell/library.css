@@ -116,3 +116,7 @@
 .st-lib-new-menu { min-width: 224px; padding: 5px; }
 .st-lib-new-menu .st-lib-row { min-height: 32px; }
 .st-lib-new-menu kbd { margin-left: auto; font-size: 11px; color: var(--studio-text-muted); }
+.st-lib-library-groups { border-block: 1px solid var(--studio-border-default); margin-top: 6px; }
+.st-lib-place-group + .st-lib-place-group { border-top: 1px solid var(--studio-border-default); margin-top: 7px; padding-top: 5px; }
+.st-lib-place-group .st-lib-group-title > .st-lib-icon { width: 23px; height: 23px; }
+.st-lib-group-title .st-lib-icon svg { width: 13px; height: 13px; }

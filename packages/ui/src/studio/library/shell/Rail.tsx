@@ -2,6 +2,7 @@ import { DEFAULT_STUDIO_RAIL_PREFS } from "@matrix-os/contracts/studio";
 import { useRegistry } from "../../registry/create-registry";
 import { railItems, visibleEntries, type RailItem } from "../../registry/registries";
 import { railLayout } from "../../model/rail-layout";
+import { useLibrary } from "../../shell/LibraryContext";
 import type { RailCustomizeController } from "../../shell/rail-preferences";
 import { Icon, Menu } from "../ui";
 
@@ -17,12 +18,14 @@ export function LibraryRail({ activeId, onSelect, isFlagOn, customize }: {
   activeId: string; onSelect: (id: string) => void; isFlagOn: (flag: string) => boolean;
   customize?: RailCustomizeController | null;
 }) {
+  const library = useLibrary();
   const items = visibleEntries(useRegistry(railItems), isFlagOn).filter(item => item.id !== "agents");
   const layout = railLayout(items, customize?.prefs ?? DEFAULT_STUDIO_RAIL_PREFS);
   const lit = layout.unpinned.some(item => item.id === activeId) ? "more" : activeId;
   function run(item: RailItem) {
     item.onSelect?.();
     onSelect(item.id);
+    if (item.id === "studio" && library?.appsVisible) library.returnFromApps();
   }
   return <nav className="st-lib-rail-items" aria-label="Studio">
     {layout.rail.map(item => item.id === "more" ? <Menu key={item.id} label={item.label}

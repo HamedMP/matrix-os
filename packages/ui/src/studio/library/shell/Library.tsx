@@ -1,11 +1,11 @@
 "use client";
 
-import { ChevronDown, ChevronRight, LayoutList, MessageSquare, Plus, Search, SquareTerminal } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, LayoutList, MessageSquare, Plus, Search, SquareTerminal } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
 import { Cut, Icon, Row, TabStrip } from "../ui";
 import type { TabItem } from "../ui";
 import { domain, type Directory } from "./nav";
-import { directoryIcons, newPlaceLabels, placeId, PlaceContents, type PlaceRow, type PlacesByDirectory } from "./Places";
+import { newPlaceLabels, placeId, PlaceContents, type PlaceRow, type PlacesByDirectory } from "./Places";
 
 export interface LibrarySidebarProps {
   scopes: PlacesByDirectory;
@@ -16,6 +16,7 @@ export interface LibrarySidebarProps {
   onAllSessions: () => void;
   onChoose: (row: PlaceRow) => void;
   onCreate: (directory: Directory, anchor: HTMLElement) => void;
+  onDirectory: (directory: Directory) => void;
   onSearch: (anchor: HTMLElement) => void;
   onNewSession: (anchor: HTMLElement) => void;
   onNewChat: () => void;
@@ -32,7 +33,7 @@ export interface LibrarySidebarProps {
 }
 
 export function Library({ scopes, activePlace, selected, sessionCount, allSessions, onAllSessions, onChoose, onCreate,
-  onSearch, onNewSession, onNewChat, onNewTerminal, onOverview, searchRef, sessionTabs, modifier, showHints, detached,
+  onSearch, onNewSession, onNewChat, onNewTerminal, onOverview, searchRef, sessionTabs, modifier, showHints, detached, onDirectory,
   browser, onMoveSession, sidebarExtra }: LibrarySidebarProps) {
   const [folded, setFolded] = useState<Partial<Record<Directory, boolean>>>({});
   const scope = activePlace?.label ?? "All computers";
@@ -43,14 +44,14 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
       <Row className="st-lib-all-sessions" data-active={allSessions || undefined} aria-current={allSessions ? "page" : undefined} onClick={onAllSessions}>
         <LayoutList /><Cut>All sessions</Cut><small>{sessionCount}</small>
       </Row>
-      <div className="st-lib-library-groups">
+      <section className="st-lib-library-groups" aria-label="Sidebar scopes">
         {domain.map(directory => {
-          const Mark = directoryIcons[directory];
           const Chevron = folded[directory] ? ChevronRight : ChevronDown;
-          return <section className="st-lib-place-group" key={directory}>
+          return <section className="st-lib-place-group" key={directory} aria-label={directory}>
             <div className="st-lib-group-title">
               <Row onClick={() => setFolded(current => ({ ...current, [directory]: !current[directory] }))}
-                aria-expanded={!folded[directory]}><Chevron /><Mark />{directory}</Row>
+                aria-expanded={!folded[directory]}><Chevron />{directory}</Row>
+              <Icon label={`Manage ${directory.toLowerCase()}`} icon={ArrowUpRight} action={() => onDirectory(directory)} />
               <Icon label={newPlaceLabels[directory]} icon={Plus} onClick={event => onCreate(directory, event.currentTarget)} />
             </div>
             {!folded[directory] && scopes[directory].map(row => {
@@ -62,7 +63,7 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
             })}
           </section>;
         })}
-      </div>
+      </section>
     </>}
     {sidebarExtra ?? <>
       <div className="st-lib-tab-owner">

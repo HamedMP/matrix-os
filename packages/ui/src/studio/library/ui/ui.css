@@ -85,3 +85,9 @@
 .st-lib-menu-row kbd, .st-lib-menu-row svg:last-child:not(:first-child) { margin-left: auto; }
 .st-lib-menu-separator { height: 1px; margin: 4px 5px; background: var(--studio-border-default, #e5e5e5); }
 .st-lib-menu-label { padding: 3px 8px; font-size: 11px; color: var(--studio-text-muted, #666); }
+.st-lib-close-hint { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
+.st-lib-strip[data-hints] .st-lib-close-hint { display: block; }
+.st-lib-strip[data-hints] .st-lib-tab[data-active] .st-lib-icon { visibility: hidden; }
+.st-lib-strip[data-hints][data-axis="horizontal"] .st-lib-tab[data-active] { min-width: 135px; }
+.st-lib-strip[data-hints][data-axis="horizontal"] .st-lib-tab[data-active] .st-lib-tab-number { right: 14px; }
+.st-lib-strip[data-hints][data-axis="vertical"] .st-lib-tab[data-active] .st-lib-tab-number { right: 14px; }

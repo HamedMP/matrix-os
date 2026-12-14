@@ -18,6 +18,7 @@ import { Frame } from "./Frame";
 import { Library } from "./Library";
 import { domain, initialNavigation, loc, stepHistory, visit, type Directory, type LibraryLocation } from "./nav";
 import { closePlace, keepPlace, movePlace, openPlace, overview, pinPlace, previewPlace, type PlaceState } from "./placeTabs";
+import { readLibraryLayout, writeLibraryLayout } from "./preferences";
 import { Places, PlaceMark, placeDirectory, placeId, placeKind, type PlaceRow } from "./Places";
 import { NoOpenTabs, Workspace } from "./Workspace";
 import { closeSession, openFocus, reopenSession, setWindowTabs } from "./windowModel";
@@ -44,6 +45,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   rail: ReactNode;
   main: ReactNode;
   footer?: ReactNode;
+  overlay?: ReactNode;
   statusActions?: ReactNode;
   sidebarExtra?: ReactNode;
   rightPanel?: ReactNode;
@@ -85,8 +87,9 @@ function LibraryRoot(host: LibraryShellProps) {
   const [quick, setQuick] = useState(false);
   const [placesVisible, setPlacesVisible] = useState(true);
   const [detached, setDetached] = useState(() => host.focusedPlace ? openFocus(host.focusedPlace) : undefined);
-  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement }>();
+  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean }>();
   const [dialog, onDialog] = useState<PlaceDialog | null>(null);
+  const [restoredLayout, setRestoredLayout] = useState(false);
   const [sessionOrders, setSessionOrders] = useState<Record<string, TabOrder>>({});
   const jump = useRef<Array<() => void>>([]);
   const search = useRef<HTMLButtonElement>(null);
@@ -133,7 +136,32 @@ function LibraryRoot(host: LibraryShellProps) {
   const placeRow = (id: string) => places.find(row => placeId(row) === id);
   const placeIds = placeState.tabs.filter(tab => Boolean(placeRow(tab.id))).map(tab => tab.id);
   const hostTabs = host.tabs.filter(tab => !isSession(tab));
-  const dropTransient = () => { setFlyout(undefined); onDialog(null); setQuick(false); };
+  const dropTransient = () => { setFlyout(current => current?.open ? { ...current, open: false } : current); onDialog(null); setQuick(false); };
+
+  const storageKey = `studio.library.layout.v1:${host.account ?? "local"}`;
+  useEffect(() => {
+    if (detached) return;
+    try {
+      const layout = readLibraryLayout(window.localStorage.getItem(storageKey));
+      if (layout) {
+        setPlacesVisible(layout.placesVisible);
+        if (layout.places.tabs.length) setPlaceState(layout.places);
+        setSessionOrders(layout.sessions);
+      }
+    } catch (error) {
+      console.warn("Could not read the Studio Library layout", error instanceof Error ? error.name : "StorageError");
+    }
+    setRestoredLayout(true);
+  }, [storageKey, Boolean(detached)]);
+  useEffect(() => {
+    if (!restoredLayout || detached) return;
+    try {
+      const value = writeLibraryLayout({ placesVisible, places: placeState, sessions: sessionOrders });
+      window.localStorage.setItem(storageKey, value);
+    } catch (error) {
+      console.warn("Could not save the Studio Library layout", error instanceof Error ? error.name : "StorageError");
+    }
+  }, [restoredLayout, storageKey, placesVisible, placeState, sessionOrders, detached]);
 
   useEffect(() => {
     if (previous.current === activeId) return;
@@ -261,7 +289,7 @@ function LibraryRoot(host: LibraryShellProps) {
   const left = sessionIds.flatMap(id => sessionView(id) ?? []);
   const searchStudio = () => host.onSearchStudio?.();
   function showFlyout(kind: FlyoutKind, anchor: HTMLElement) {
-    setFlyout(current => current?.kind === kind && current.anchor === anchor ? undefined : { kind, anchor });
+    setFlyout(current => ({ kind, anchor, open: !(current?.open && current.kind === kind && current.anchor === anchor) }));
   }
   const onSearch = () => searchStudio();
   const pickPlaceAnchor = () => frame.current?.querySelector<HTMLButtonElement>('[aria-label="Open place"]') ?? search.current;
@@ -283,7 +311,11 @@ function LibraryRoot(host: LibraryShellProps) {
     appearance: () => undefined,
     owner: id => placeRow(id),
     appsVisible: Boolean(activeId && host.isAppsTab?.(activeId)),
-    returnFromApps: showOverview,
+    returnFromApps() {
+      const earlier = nav.entries.slice(0, nav.at).reverse().find(item => !("tab" in item) || item.tab && host.tabs.some(tab => tab.id === item.tab) && !host.isAppsTab?.(item.tab));
+      if (earlier) navigate(earlier);
+      else showOverview();
+    },
   };
   useLibraryKeys(lib, setHint, () => setQuick(false));
 
@@ -292,7 +324,7 @@ function LibraryRoot(host: LibraryShellProps) {
     else host.scopeMenu?.(place)?.flatMap(section => section.items).find(item => item.id === "space-rename")?.onSelect();
   }
   function membership(anchor: HTMLElement, entry: MenuEntry) {
-    setFlyout(undefined);
+    dropTransient();
     setMembershipMenu({ anchor, entry });
   }
   const [membershipMenu, setMembershipMenu] = useState<{ anchor: HTMLElement; entry: MenuEntry }>();
@@ -366,7 +398,7 @@ function LibraryRoot(host: LibraryShellProps) {
       sidebar={
         <Library scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} activePlace={place} selected={currentPlace}
           allSessions={route.kind === "sessions"} sessionCount={sessions.length} detached={Boolean(detached)} browser={browser}
-          onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch}
+          onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch} onDirectory={show}
           onNewSession={openNew} onNewChat={lib.onNewChat} onNewTerminal={lib.onNew} onOverview={showOverview} searchRef={search}
           sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "top" : "left")}
           onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} />
@@ -383,7 +415,7 @@ function LibraryRoot(host: LibraryShellProps) {
           chrome: collapsed && host.onCloseWindow ? <button className="st-lib-window-close" type="button" aria-label="Close Studio window" title="Close window" onClick={host.onCloseWindow} /> : undefined,
         }} />
     </Frame>
-    {flyout && <Flyout key={flyout.kind} anchor={flyout.anchor} label={flyout.kind === "places" ? "Go to" : "New session"} onClose={dropTransient}>
+    {flyout && <Flyout key={flyout.kind} anchor={flyout.anchor} open={flyout.open} label={flyout.kind === "places" ? "Go to" : "New session"} onClose={dropTransient}>
       {flyout.kind === "places" ? <Places scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} initial={placeDirectory(place)}
         onChoose={choose} onDirectory={directory => show(directory)} onClose={dropTransient}
         onCreate={directory => create(directory, flyout.anchor)} /> : flyout.kind === "agent" ? agentChooser?.() : <div className="st-lib-new-menu">
@@ -403,6 +435,7 @@ function LibraryRoot(host: LibraryShellProps) {
         }}>{item.label}</Row>)}
       </Sheet>
     </Flyout>}
+    {host.overlay}
     {host.renderDialogs?.(slots)}
   </LibraryContext.Provider>;
 }
