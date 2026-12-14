@@ -5,6 +5,8 @@ import { toast } from "@mos/ui/lib/toast";
 import { useEffect, useRef } from "react";
 
 import { openChatSession } from "../chat/open";
+import { openLiveSession } from "../computers/open-live";
+import { computersPort } from "../computers/use-computers";
 import { router } from "../router";
 import { useWorld } from "../world";
 import { deliver } from "./deliver";
@@ -29,6 +31,7 @@ const subjectFor = (world: WorldSnapshot, due: Due): Subject | null => {
 const jumpTo = (world: () => WorldSnapshot) => (sessionId: SessionId) => {
   const session = world().sessions.find((candidate) => candidate.id === sessionId);
   if (!session) return;
+  if (session.id.startsWith("ses_live-") && openLiveSession(router, computersPort().snapshot(), session)) return;
   if (session.kind === "chat" && openChatSession(router, session.id)) return;
   if (session.projectId) {
     void router.navigate({ to: "/projects/$projectId", params: { projectId: session.projectId } });
@@ -75,6 +78,7 @@ export const Notifications = () => {
     const snapshot = () => latest.current;
     const jump = jumpTo(snapshot);
     const created = createWatcher({
+      includeLive: true,
       delayMs,
       timers: { set: (run, ms) => window.setTimeout(run, ms), clear: (handle) => window.clearTimeout(handle) },
       statusOf: (sessionId) => snapshot().sessions.find((session) => session.id === sessionId)?.status,

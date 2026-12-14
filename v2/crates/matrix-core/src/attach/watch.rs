@@ -6,7 +6,6 @@ use super::{
 use crate::{Result, log};
 use serde_json::{Value, json};
 use std::{
-    future::pending,
     path::Path,
     sync::OnceLock,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -19,7 +18,7 @@ use tokio::{
 pub const LAYOUT_DOC: &str = "herdr-app";
 const SETTLE: Duration = Duration::from_millis(150);
 const RETRY: Duration = Duration::from_secs(2);
-const SILENCE: Duration = Duration::from_secs(45);
+const REFRESH: Duration = Duration::from_secs(3);
 
 static WORLD: OnceLock<watch::Receiver<Value>> = OnceLock::new();
 
@@ -51,7 +50,15 @@ pub async fn snapshot(path: &Path, tag: &str) -> Result<Value> {
     let mut conn = Plain::open(path).await?;
     let list = conn.call("terminal.list", json!({})).await?;
     let doc = conn.call("doc.get", json!({"name": LAYOUT_DOC})).await?;
-    Ok(world::build(&list, &doc, tag, SESSION))
+    let status = conn.call("server.status", json!({})).await?;
+    let mut snapshot = world::build(&list, &doc, tag, SESSION);
+    if let Some(id) = status["core"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+    {
+        snapshot["machineId"] = json!(id);
+    }
+    Ok(snapshot)
 }
 
 async fn follow(path: &Path, tag: &str, out: &mut Publisher) -> Result<()> {
@@ -63,22 +70,22 @@ async fn follow(path: &Path, tag: &str, out: &mut Publisher) -> Result<()> {
     })
     .await??;
     out.publish("ready", snapshot(path, tag).await?);
-    let mut due: Option<Instant> = None;
+    let mut due = Instant::now() + REFRESH;
     loop {
-        let wait = async {
-            match due {
-                Some(at) => sleep_until(at).await,
-                None => pending().await,
-            }
-        };
-        tokio::select! {
-            () = wait => {
-                due = None;
-                out.publish("ready", snapshot(path, tag).await?);
-            }
-            line = timeout(SILENCE, events.next()) => {
-                if line??["method"] == "event" {
-                    due.get_or_insert_with(|| Instant::now() + SETTLE);
+        let next = events.next();
+        tokio::pin!(next);
+        loop {
+            tokio::select! {
+                biased;
+                () = sleep_until(due) => {
+                    out.publish("ready", snapshot(path, tag).await?);
+                    due=Instant::now()+REFRESH;
+                }
+                line = &mut next => {
+                    if line?["method"] == "event" {
+                        due=due.min(Instant::now()+SETTLE);
+                    }
+                    break;
                 }
             }
         }

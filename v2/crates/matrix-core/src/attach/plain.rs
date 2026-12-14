@@ -67,6 +67,9 @@ impl Plain {
                 if reply["id"] != id {
                     continue;
                 }
+                if reply["error"]["data"]["kind"] == "conflict" {
+                    return Err(Error::Conflict);
+                }
                 if reply.get("error").is_some() {
                     return Err(Error::Missing);
                 }

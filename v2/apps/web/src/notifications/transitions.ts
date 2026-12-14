@@ -24,6 +24,7 @@ type Timers = {
 };
 
 type WatcherOptions = {
+  readonly includeLive?: boolean;
   readonly delayMs: number;
   readonly timers: Timers;
   readonly statusOf: (sessionId: SessionId) => SessionStatus | undefined;
@@ -35,7 +36,7 @@ export type Watcher = {
   readonly dispose: () => void;
 };
 
-export const createWatcher = ({ delayMs, timers, statusOf, flush }: WatcherOptions): Watcher => {
+export const createWatcher = ({ includeLive = false, delayMs, timers, statusOf, flush }: WatcherOptions): Watcher => {
   let seen: ReadonlyMap<SessionId, SessionStatus> | null = null;
   const pending = new Map<SessionId, AgentEvent>();
   let timer: number | null = null;
@@ -55,12 +56,17 @@ export const createWatcher = ({ delayMs, timers, statusOf, flush }: WatcherOptio
       seen = new Map(sessions.map((session) => [session.id, session.status]));
       if (previous === null) return;
       for (const sessionId of pending.keys()) if (!seen.has(sessionId)) pending.delete(sessionId);
+      const immediate: Due[] = [];
       for (const session of sessions) {
+        const live = session.id.startsWith("ses_live-");
+        if (live && !includeLive) continue;
         const event = eventFor(previous.get(session.id), session);
         if (event === null) continue;
         pending.delete(session.id);
-        pending.set(session.id, event);
+        if (live && event === "needs-you") immediate.push({ sessionId: session.id, event });
+        else pending.set(session.id, event);
       }
+      if (immediate.length) flush(immediate);
       if (pending.size > 0 && timer === null) timer = timers.set(fire, delayMs);
     },
     dispose: () => {

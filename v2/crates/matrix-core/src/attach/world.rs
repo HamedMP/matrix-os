@@ -1,5 +1,6 @@
+use super::metadata;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 const MAX_TERMINALS: usize = 1000;
 const MAX_SPACES: usize = 64;
@@ -53,15 +54,6 @@ fn state(word: &str) -> &'static str {
     }
 }
 
-fn harness(app: &str) -> Option<String> {
-    let app = app.to_ascii_lowercase();
-    let mut bytes = app.bytes();
-    let valid = app.len() <= 40
-        && bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-    valid.then_some(app)
-}
-
 pub fn session_id(tag: &str, session: &str, address: &str) -> String {
     format!("ses_live-{tag}-{session}-{address}")
 }
@@ -73,19 +65,24 @@ fn terminal(t: &Value, tag: &str, session: &str) -> Option<Value> {
     }
     let local = address(addr);
     let status = &t["status"];
-    let agent = status["app"].as_str().and_then(harness).map(|h| {
-        let detail = status["msg"]
+    let agent = metadata::harness(t).map(|h| {
+        let message = status["msg"]
             .as_str()
             .map(|m| clip(m, 200))
             .filter(|m| !m.is_empty());
+        let detail = match t["turn"].as_u64().filter(|n|*n>0) {
+            Some(turn) => Some(clip(&format!("Turn {turn}{}",message.map(|s|format!(" · {s}")).unwrap_or_default()),200)),
+            None => message,
+        };
         json!({"harness": h, "state": state(status["state"].as_str().unwrap_or("idle")), "detail": detail})
     });
     let text = |v: &Value, limit| v.as_str().map(|s| clip(s, limit)).filter(|s| !s.is_empty());
-    let parent = t["parent"].as_str().filter(|p| address(p));
+    let parent = t["parent"].as_str().filter(|p| local && address(p));
     Some(json!({
         "address": clip(addr, 64),
         "sessionId": local.then(|| session_id(tag, session, addr)),
-        "title": text(&t["title"], 240),
+        "title": text(&t["title"], 240).map(|s|crate::facts::title(&s)).filter(|s| !s.is_empty() && s!="~" && !s.ends_with(":~"))
+            .or_else(|| metadata::program(t)),
         "name": text(&t["name"], 120),
         "where": text(&t["labels"]["where"], 240),
         "cwd": path(&t["foreground"]["cwd"]).or_else(|| path(&t["cwd"])),
@@ -94,14 +91,22 @@ fn terminal(t: &Value, tag: &str, session: &str) -> Option<Value> {
     }))
 }
 
-fn node(value: &Value, depth: usize, seen: &mut BTreeSet<String>) -> Option<Value> {
+fn node(
+    value: &Value,
+    depth: usize,
+    seen: &mut Vec<String>,
+    live: &BTreeMap<&str, &Value>,
+) -> Option<Value> {
     if depth > MAX_DEPTH {
         return None;
     }
     match value["type"].as_str()? {
         "block" => {
             let addr = clip(value["content"]["terminal"].as_str()?, 64);
-            seen.insert(addr.clone());
+            if !live.contains_key(addr.as_str()) || seen.len() >= 64 || seen.contains(&addr) {
+                return None;
+            }
+            seen.push(addr.clone());
             Some(json!({"kind": "pane", "address": addr}))
         }
         kind @ ("row" | "column") => {
@@ -115,7 +120,7 @@ fn node(value: &Value, depth: usize, seen: &mut BTreeSet<String>) -> Option<Valu
                         .filter(|w| w.is_finite() && *w > 0.0)
                         .unwrap_or(1.0)
                         .min(1000.0);
-                    Some(json!({"weight": weight, "node": node(child, depth + 1, seen)?}))
+                    Some(json!({"weight": weight, "node": node(child, depth + 1, seen,live)?}))
                 })
                 .collect();
             match children.len() {
@@ -132,50 +137,97 @@ fn node(value: &Value, depth: usize, seen: &mut BTreeSet<String>) -> Option<Valu
     }
 }
 
-fn tab(value: &Value) -> Option<Value> {
-    let mut seen = BTreeSet::new();
-    let layout = node(&value["root"], 0, &mut seen)?;
+fn tab(value: &Value, live: &BTreeMap<&str, &Value>) -> Option<Value> {
+    let mut seen = Vec::new();
+    let layout = node(&value["root"], 0, &mut seen, live)?;
+    let location = seen
+        .iter()
+        .find_map(|a| metadata::location(live[a.as_str()]));
+    let name = clip(value["name"].as_str().unwrap_or_default(), 80);
+    let name = if name.is_empty() || name == "~" {
+        location.map(|(_, tab)| clip(tab, 80)).unwrap_or_default()
+    } else {
+        name
+    };
     Some(json!({
         "id": ident(&value["id"])?,
-        "name": value["name"].as_str().map(|n| clip(n, 80)).unwrap_or_default(),
+        "name": name,
         "layout": layout,
         "terminals": seen,
     }))
 }
 
-fn space(value: &Value) -> Option<Value> {
+fn space(value: &Value, live: &BTreeMap<&str, &Value>) -> Option<Value> {
     let tabs: Vec<Value> = value["tabs"]
         .as_array()?
         .iter()
         .take(MAX_TABS)
-        .filter_map(tab)
+        .filter_map(|item| tab(item, live))
         .collect();
+    let mut name = clip(value["name"].as_str().unwrap_or_default(), 80);
+    if matches!(name.as_str(), "" | "~" | "Space") {
+        name = tabs
+            .iter()
+            .flat_map(|tab| tab["terminals"].as_array().into_iter().flatten())
+            .find_map(|a| metadata::location(live[a.as_str()?]))
+            .map(|(s, _)| clip(s, 80))
+            .filter(|s| !s.is_empty() && s != "~" && s != "Space")
+            .or_else(|| {
+                path(&value["folder"])
+                    .and_then(|p| p.split('/').rfind(|s| !s.is_empty()).map(|s| clip(s, 80)))
+            })
+            .unwrap_or(name);
+    }
     Some(json!({
         "id": ident(&value["id"])?,
-        "name": value["name"].as_str().map(|n| clip(n, 80)).unwrap_or_default(),
+        "name": name,
         "folder": path(&value["folder"]),
         "tabs": tabs,
     }))
 }
 
 pub fn build(list: &Value, doc: &Value, tag: &str, session: &str) -> Value {
-    let terminals: Vec<Value> = list["terminals"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|t| terminal(t, tag, session))
-        .take(MAX_TERMINALS)
+    let mut terminals = Vec::new();
+    let mut details = Map::new();
+    for t in list["terminals"].as_array().into_iter().flatten() {
+        if let Some(item) = terminal(t, tag, session) {
+            if let Some(addr) = item["address"].as_str().filter(|s| address(s)) {
+                details.insert(addr.to_owned(), metadata::details(t, tag, session));
+            }
+            terminals.push(item);
+            if terminals.len() >= MAX_TERMINALS {
+                break;
+            }
+        }
+    }
+    let live = terminals
+        .iter()
+        .filter_map(|t| Some((t["address"].as_str()?, t)))
         .collect();
     let spaces: Vec<Value> = doc["value"]["spaces"]
         .as_array()
         .into_iter()
         .flatten()
         .take(MAX_SPACES)
-        .filter_map(space)
+        .filter_map(|item| space(item, &live))
         .collect();
-    let mut world = Map::new();
-    world.insert("session".into(), json!(session));
-    world.insert("spaces".into(), json!(spaces));
-    world.insert("terminals".into(), json!(terminals));
-    Value::Object(world)
+    let names: BTreeMap<_, _> = spaces
+        .iter()
+        .flat_map(|s| s["tabs"].as_array().into_iter().flatten())
+        .filter(|tab| tab["name"] != "")
+        .flat_map(|tab| {
+            tab["terminals"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|addr| Some((addr.as_str()?, &tab["name"])))
+        })
+        .collect();
+    for terminal in &mut terminals {
+        if let Some(name) = terminal["address"].as_str().and_then(|a| names.get(a)) {
+            terminal["title"] = (*name).clone();
+        }
+    }
+    json!({"session":session,"spaces":spaces,"terminals":terminals,"details":details,
+        "machines":metadata::machines(list),"hiddenFinished":list["hidden_finished"].as_u64().unwrap_or_default().min((1<<53)-1)})
 }

@@ -1,4 +1,7 @@
 mod discover;
+mod edit;
+mod locations;
+mod metadata;
 mod plain;
 mod rpc;
 mod stream;

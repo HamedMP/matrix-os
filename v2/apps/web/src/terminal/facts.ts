@@ -1,9 +1,11 @@
-import type { TerminalsPort } from "@mos/client";
+import type { ComputersState, TerminalsPort } from "@mos/client";
 import type { Session, SessionId, TerminalAgent, TerminalFacts } from "@mos/contracts";
 import { harnessNames, isHarness, type Harness } from "@mos/ui/components/harness-icon";
 import type { Status } from "@mos/ui/components/status";
 import { useMemo, useSyncExternalStore } from "react";
 
+import { liveFacts } from "../computers/live-model";
+import { useComputers } from "../computers/use-computers";
 import { useTerminals, useWorld } from "../world";
 import type { Pane } from "./store";
 
@@ -18,47 +20,47 @@ const basename = (path: string) => (path === "~" ? "~" : (path.split("/").findLa
 export const harnessOf = (name: string | null): Harness | undefined => {
   if (!name) return undefined;
   if (isHarness(name)) return name;
-  if (name === "claude") return "claude-code";
-  return (Object.keys(harnessNames) as Harness[]).find((id) => harnessNames[id] === name);
+  const value = name.trim().toLowerCase();
+  if (value === "claude") return "claude-code";
+  return Object.keys(harnessNames)
+    .filter(isHarness)
+    .find((id) => id === value || harnessNames[id].toLowerCase() === value);
 };
 
-/**
- * Terminals attached from another computer's Herdr report their agent through the live world, not through
- * terminal facts. Fill the agent in from the session so the icon and state show everywhere facts are read.
- */
-export const withSessionAgents = (facts: readonly TerminalFacts[], sessions: readonly Session[]) => {
-  const agents = new Map(
-    sessions.flatMap((session) => {
-      const harness = session.kind === "agent" ? harnessOf(session.harness) : undefined;
-      return harness ? [[session.id, { session, harness }] as const] : [];
-    }),
-  );
-  if (agents.size === 0) return facts;
-  const known = new Set(facts.map((entry) => entry.sessionId));
-  const filled = facts.map((entry) => {
-    const live = entry.agent ? undefined : agents.get(entry.sessionId);
-    return live ? { ...entry, agent: { harness: live.harness, state: live.session.status, detail: null } } : entry;
-  });
-  const missing = [...agents.values()]
-    .filter(({ session }) => !known.has(session.id))
-    .map(({ session, harness }): TerminalFacts => ({
+export const withSessionAgents = (
+  facts: readonly TerminalFacts[],
+  sessions: readonly Session[],
+  state?: ComputersState,
+  computerId?: string,
+) => {
+  const result = new Map(facts.map((fact) => [fact.sessionId, fact]));
+  for (const session of sessions) {
+    if (computerId && session.computerId !== computerId) continue;
+    const existing = result.get(session.id);
+    const harness = session.kind === "agent" ? harnessOf(session.harness) : undefined;
+    if (!harness || existing?.agent) continue;
+    result.set(session.id, {
       sessionId: session.id,
       title: session.title,
       name: null,
-      process: null,
       cwd: null,
-      agent: { harness, state: session.status, detail: null },
+      process: null,
       turn: 0,
-    }));
-  return [...filled, ...missing];
+      ...existing,
+      agent: { harness, state: session.status, detail: null },
+    });
+  }
+  if (state) for (const [id, fact] of liveFacts(state, computerId)) result.set(id, fact);
+  return [...result.values()];
 };
 
 export const useTerminalFacts = (port?: TerminalsPort) => {
   const local = useTerminals();
   const terminals = port ?? local;
   const sessions = useWorld().sessions;
+  const state = useComputers();
   const facts = useSyncExternalStore(terminals.subscribe, () => terminals.facts());
-  return useMemo(() => withSessionAgents(facts, sessions), [facts, sessions]);
+  return useMemo(() => withSessionAgents(facts, sessions, state), [facts, sessions, state]);
 };
 
 export const factsFor = (all: readonly TerminalFacts[], sessionId: SessionId | null) =>
@@ -90,6 +92,7 @@ export const paneCwd = (pane: Pane | undefined, facts: TerminalFacts | undefined
 
 export const paneName = (pane: Pane | undefined, facts?: TerminalFacts) => {
   if (!pane) return "Terminal";
+  if (facts?.sessionId.startsWith("ses_live-")) return facts.name || facts.title || pane.title;
   const named = pane.name?.trim() || facts?.name?.trim();
   if (named) return named;
   const title = (facts?.title ?? pane.title).trim();
@@ -118,6 +121,7 @@ const statusOf: Readonly<Record<TerminalAgent["state"], Status>> = {
 
 export const paneAgent = (facts: TerminalFacts | undefined): PaneAgent | undefined => {
   const agent = facts?.agent;
-  if (!agent || !isHarness(agent.harness)) return undefined;
-  return { harness: agent.harness, status: statusOf[agent.state], detail: agent.detail };
+  const harness = harnessOf(agent?.harness ?? null);
+  if (!agent || !harness) return undefined;
+  return { harness, status: statusOf[agent.state], detail: agent.detail };
 };
