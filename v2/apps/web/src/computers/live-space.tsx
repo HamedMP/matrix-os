@@ -113,7 +113,7 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
         caption: `Live from ${computer.name} · ${computerMeta(computer)}`,
         actions: edit ? (
           <Button
-            title="New tab · ↵"
+            title="New tab · ⌘T"
             disabled={busy}
             onClick={() =>
               void run(async () => {

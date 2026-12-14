@@ -17,6 +17,7 @@ const METHODS: &[&str] = &[
     "terminals.start",
     "terminals.rename",
     "terminals.end",
+    "live.edit",
     "live.world",
     "live.sessions",
 ];
@@ -188,7 +189,9 @@ async fn dispatch(
         "terminals.end" | "terminals.rename" if crate::attach::claims(&params) => {
             crate::attach::run(&core.computer, method, params).await
         }
-        "live.world" | "live.sessions" => crate::attach::run(&core.computer, method, params).await,
+        "live.world" | "live.sessions" | "live.edit" => {
+            crate::attach::run(&core.computer, method, params).await
+        }
         "terminals.attach" => planes.channels.open(&core.paths, stream, params).await,
         "terminals.start" | "terminals.rename" | "terminals.end" => {
             terminal::run(core, method, params).await

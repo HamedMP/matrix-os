@@ -175,9 +175,8 @@ const sessionItem = (
   const cwd = terminal?.cwd ?? null;
   const parentId = snapshot?.terminals.find((entry) => entry.address === terminal?.parent)?.sessionId ?? null;
   const harness = harnessOf(session.harness);
-  const lineage: Session & Lineage = session;
   return {
-    ...(lineage.childKind ? { childKind: lineage.childKind } : {}),
+    ...(session.childKind ? { childKind: session.childKind } : {}),
     id: `session:${session.id}`,
     kind: session.kind === "chat" ? "chat" : session.kind === "agent" ? "agent" : "terminal",
     title: session.title,
@@ -189,7 +188,7 @@ const sessionItem = (
     accountId: session.accountId,
     updatedAt: session.updatedAt,
     cwd,
-    parentId: lineage.parentId ?? parentId,
+    parentId: session.parentId ?? parentId,
     mark: harness ? (
       <HarnessIcon harness={harness} />
     ) : session.kind === "chat" ? (

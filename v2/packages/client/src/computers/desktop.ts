@@ -147,11 +147,14 @@ export const desktopComputers = (bridge: DesktopComputersBridge): ComputersPort 
       if (!state.computers.some((computer) => computer.id === computerId)) return null;
       const existing = terminals.get(computerId);
       if (existing) return existing;
-      const created = desktopTerminals({
-        requestPort: (id, role) => bridge.requestPort(id, role, computerId),
-        retry: () => bridge.retry(computerId),
-        quit: () => undefined,
-      });
+      const created = desktopTerminals(
+        {
+          requestPort: (id, role) => bridge.requestPort(id, role, computerId),
+          retry: () => bridge.retry(computerId),
+          quit: () => undefined,
+        },
+        true,
+      );
       terminals.set(computerId, created);
       return created;
     },

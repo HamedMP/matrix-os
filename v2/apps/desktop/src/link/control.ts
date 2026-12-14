@@ -4,6 +4,7 @@ import {
   ControlRequest,
   EndTerminal,
   LayoutWrite,
+  LiveEdit,
   RenameTerminal,
   StartTerminal,
   type ControlMessage,
@@ -14,6 +15,7 @@ import { z } from "zod";
 import { RpcError, type CoreLink } from "./core-link.ts";
 
 const paramsOf: Record<ControlMethod, z.ZodType> = {
+  "live.edit": LiveEdit,
   "terminals.start": StartTerminal,
   "terminals.rename": RenameTerminal,
   "terminals.end": EndTerminal,

@@ -89,12 +89,17 @@ export const TerminalProcess = z.strictObject({
 });
 export type TerminalProcess = z.infer<typeof TerminalProcess>;
 
+export const ChildKind = z.enum(["agent", "shell", "process"]);
+export type ChildKind = z.infer<typeof ChildKind>;
+
 export const TerminalFacts = z.strictObject({
   sessionId: SessionId,
   title: z.string().max(240),
   name: z.string().max(120).nullable(),
   process: TerminalProcess.nullable(),
   cwd: Cwd.nullable(),
+  parentId: SessionId.nullable().optional(),
+  childKind: ChildKind.optional(),
   agent: TerminalAgent.nullable(),
   turn: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
 });

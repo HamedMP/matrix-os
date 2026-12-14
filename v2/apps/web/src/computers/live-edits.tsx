@@ -4,14 +4,7 @@ import { Button } from "@mos/ui/components/button";
 import { InlineTitle } from "@mos/ui/components/inline-title";
 import { useRef, useState } from "react";
 
-type Change =
-  | { kind: "renameSpace"; spaceId: string; title: string }
-  | { kind: "renameTab"; spaceId: string; tabId: string; title: string }
-  | { kind: "newTab"; spaceId: string };
-
-export type LivePort = TerminalsPort & {
-  readonly editLive?: (edit: Change) => Promise<{ address: string | null; labelsPending: boolean }>;
-};
+export type LivePort = TerminalsPort;
 
 type Edit = () => Promise<{ labelsPending: boolean } | void>;
 

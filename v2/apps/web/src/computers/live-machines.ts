@@ -1,25 +1,15 @@
 import { liveSpaces, type ComputersState } from "@mos/client";
 import type { LiveWorld, RemoteComputer } from "@mos/contracts";
 
-type Machine = {
-  readonly name: string;
-  readonly id: string;
-  readonly state: "connected" | "connecting" | "needs_login" | "unreachable";
-};
+type Machine = NonNullable<LiveWorld["machines"]>[number];
 
-type World = LiveWorld & {
-  readonly machineId?: string;
-  readonly machines?: readonly Machine[];
-  readonly hiddenFinished?: number;
-};
+export const hiddenFinished = (world: LiveWorld) => world.hiddenFinished ?? 0;
 
-export const hiddenFinished = (world: World) => world.hiddenFinished ?? 0;
-
-export const peerComputers = (state: ComputersState, source: World) => {
+export const peerComputers = (state: ComputersState, source: LiveWorld) => {
   const spaces = liveSpaces(state);
   const owners = new Map<string, RemoteComputer | null>();
   for (const computer of state.computers) {
-    const world: World | undefined = state.live[computer.id]?.world;
+    const world: LiveWorld | undefined = state.live[computer.id]?.world;
     if (!world?.machineId || world.state !== "ready") continue;
     owners.set(world.machineId, owners.has(world.machineId) ? null : computer);
   }
@@ -40,7 +30,7 @@ export const peerComputers = (state: ComputersState, source: World) => {
   });
 };
 
-export const peerTerminals = (state: ComputersState, source: World) => {
+export const peerTerminals = (state: ComputersState, source: LiveWorld) => {
   const targets = new Map<string, string>();
   for (const peer of peerComputers(state, source)) {
     if (!peer.computer || peer.state !== "connected" || state.tunnels[peer.computer.id]?.state !== "online") continue;

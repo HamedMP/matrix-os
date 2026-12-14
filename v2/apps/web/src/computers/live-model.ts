@@ -1,20 +1,7 @@
 import { terminalLabel, type ComputersState } from "@mos/client";
-import type { LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
+import type { ChildKind, LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
 
-export type ChildKind = "agent" | "shell" | "process";
-type Detail = {
-  readonly turn: number;
-  readonly program: string | null;
-  readonly childKind: ChildKind;
-  readonly parentId: SessionId | null;
-};
-
-type Snapshot = LiveWorld & {
-  readonly details?: Readonly<Record<string, Detail>>;
-  readonly hiddenFinished?: number;
-};
-
-export const liveDetail = (world: Snapshot, terminal: LiveTerminal) => {
+export const liveDetail = (world: LiveWorld, terminal: LiveTerminal) => {
   const reported = world.details?.[terminal.address];
   const turn = reported?.turn ?? Number(/^Turn (\d+)/u.exec(terminal.agent?.detail ?? "")?.[1] ?? 0);
   const title = terminal.title ?? "";

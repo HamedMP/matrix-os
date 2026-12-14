@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ComputerId, SessionId } from "./ids.ts";
+import { ChildKind } from "./terminal.ts";
 import { ComputerIcon, LibraryColor } from "./library.ts";
 
 const Text = (max: number) => z.string().max(max);
@@ -155,10 +156,32 @@ export type LiveSpace = z.infer<typeof LiveSpace>;
 export const LiveState = z.enum(["starting", "ready", "missing", "unavailable"]);
 export type LiveState = z.infer<typeof LiveState>;
 
+const MachineId = Text(128)
+  .min(1)
+  .refine((id) => !/\p{Cc}/u.test(id));
+const LiveMachine = z.strictObject({
+  id: MachineId,
+  name: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/),
+  state: z.enum(["connected", "connecting", "needs_login", "unreachable"]),
+});
+const LiveDetail = z.strictObject({
+  turn: z.int().nonnegative(),
+  program: Text(64).nullable(),
+  parentId: SessionId.nullable(),
+  childKind: ChildKind,
+});
+
 export const LiveWorld = z.object({
   state: LiveState,
   revision: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   session: Text(32).optional(),
+  machineId: MachineId.optional(),
+  machines: z.array(LiveMachine).max(32).optional(),
+  hiddenFinished: z.int().nonnegative().optional(),
+  details: z
+    .record(Text(64), LiveDetail)
+    .refine((entries) => Object.keys(entries).length <= 1000)
+    .optional(),
   spaces: z.array(LiveSpace).max(64).default([]),
   terminals: z.array(LiveTerminal).max(1000).default([]),
 });

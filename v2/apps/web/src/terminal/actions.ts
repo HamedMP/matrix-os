@@ -1,6 +1,8 @@
-import type { WorldSnapshot } from "@mos/client";
+import { isLiveSpaceId, type WorldSnapshot } from "@mos/client";
 import type { useRouter } from "@tanstack/react-router";
 
+import { newLiveTab } from "../computers/new-live-tab";
+import { placeOfMatch } from "../keyboard/navigation";
 import { focusedRemote } from "../computers/focused";
 import { currentScope, startTarget } from "../library/scope";
 import { currentMode } from "../mode";
@@ -37,6 +39,10 @@ export const answerLookQuestion = (key: string) => {
 };
 
 export const newTerminal = (router: Router, world: WorldSnapshot, openTerminalApp: () => void) => {
+  const place = placeOfMatch(router.state.matches.at(-1));
+  const scope = place?.kind === "space" ? place : currentScope();
+  if (currentMode() !== "desktop" && scope.kind === "space" && isLiveSpaceId(scope.spaceId))
+    return void newLiveTab(router, scope.spaceId);
   const remote = currentMode() === "desktop" ? undefined : focusedRemote(router.state.location.pathname, world);
   const target = remote ? { computerId: remote.id, cwd: null } : startTarget(world, currentScope());
   if (!target) return;

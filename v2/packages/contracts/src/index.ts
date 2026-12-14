@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AccountId, ComputerId, ProjectId, SessionId } from "./ids.ts";
+import { ChildKind } from "./terminal.ts";
 import { ComputerIcon, LibraryColor } from "./library.ts";
 
 export * from "./ids.ts";
@@ -33,6 +34,8 @@ export const Session = z.object({
   id: SessionId,
   computerId: ComputerId,
   projectId: ProjectId.nullable(),
+  parentId: SessionId.nullable().optional(),
+  childKind: ChildKind.optional(),
   kind: SessionKind,
   title: z.string().min(1).max(120),
   harness: z.string().max(40).nullable(),

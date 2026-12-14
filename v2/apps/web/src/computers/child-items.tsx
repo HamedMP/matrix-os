@@ -5,9 +5,9 @@ import { Cpu } from "lucide-react";
 import type { LiveItem } from "../library/live";
 import { paneAgent } from "../terminal/facts";
 import { SessionMark } from "../terminal/marks";
-import { orderedTree, type Lineage } from "./live-model";
+import { orderedTree } from "./live-model";
 
-type Child = TerminalFacts & Lineage;
+type Child = TerminalFacts;
 
 const childItem = (parent: LiveItem, fact: Child): LiveItem => {
   const agent = paneAgent(fact);

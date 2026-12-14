@@ -37,7 +37,7 @@ const world = {
     terminals: [terminal("t3"), terminal("t6"), terminal("t4", "t5"), terminal("t5", "t6")],
   }),
   machineId: "permanent",
-  details: { t6: { turn: 15, program: "codex", childKind: "agent", parentId: null } },
+  details: { t6: { turn: 15, program: "codex", childKind: "agent" as const, parentId: null } },
 };
 const state: ComputersState = {
   loaded: true,
