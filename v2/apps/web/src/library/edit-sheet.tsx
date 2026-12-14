@@ -1,12 +1,16 @@
-import { newSpaceId, type ProjectId, type SpaceId } from "@mos/contracts";
+import { newSpaceId, type ProjectId, type SpaceId, type SpaceStart } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
+import { Kbd } from "@mos/ui/components/kbd";
 import { SheetFooter, SheetPopover, type Anchor } from "@mos/ui/components/sheet-popover";
 import { useRouter } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent, type RefObject } from "react";
 
+import { useFiles } from "../files/use-files";
 import { useDispatch, useWorld } from "../world";
 import { nameProblem, type Draft } from "./edit-rules";
 import { presetColor } from "./icons";
+import { prepareLocations, validLocation } from "./new-project-folders";
+import { SpaceFolder } from "./space-folder";
 import { MarkFields } from "./mark-fields";
 
 export type EditTarget =
@@ -50,63 +54,111 @@ const EditForm = ({ target, inputRef, onDone }: EditFormProps) => {
       ? { name: item.name, icon: item.icon, color: item.color }
       : { name: "", icon: "layers", color: presetColor(world.spaces.length) },
   );
-  const [failed, setFailed] = useState(false);
+  const files = useFiles();
+  const initial = item && "startIn" in item ? item.startIn : null;
+  const [startIn, setStartIn] = useState<SpaceStart | null>(initial);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const invalid = startIn !== null && !validLocation(startIn.path);
   const problem = nameProblem(draft.name, target.kind === "project" ? world.projects : [], item?.id);
 
   if (target.kind !== "new-space" && !item) {
     return <p className="text-body text-muted-foreground">It was deleted, so there is nothing to edit.</p>;
   }
 
-  const save = (event: FormEvent) => {
+  const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (problem) return;
+    if (problem || invalid || saving) return;
     const fields = { name: draft.name.trim(), icon: draft.icon, color: draft.color };
-    if (target.kind === "new-space") {
-      const id = newSpaceId();
-      const result = dispatch({ type: "createSpace", id, ...fields });
-      setFailed(!result.ok);
-      if (!result.ok) return;
+    setSaving(true);
+    setFailed(null);
+    const form = event.currentTarget;
+    try {
+      let start = startIn;
+      if (startIn && startIn !== initial) {
+        const checked = await prepareLocations(
+          files,
+          world.computers,
+          [{ computerId: startIn.computerId, location: startIn.path }],
+          "existing",
+          "",
+          new Map(),
+        );
+        if (!form.isConnected) return;
+        if (!checked.ok) return setFailed(checked.error);
+        start = checked.locations[0] ?? null;
+      }
+      const created = newSpaceId();
+      const result =
+        target.kind === "project"
+          ? dispatch({ type: "updateProject", id: target.id, ...fields })
+          : target.kind === "space"
+            ? dispatch({
+                type: "updateSpace",
+                id: target.id,
+                ...fields,
+                ...(start === initial ? {} : { startIn: start }),
+              })
+            : dispatch({ type: "createSpace", id: created, ...fields, startIn: start });
+      if (!result.ok) return setFailed("Matrix could not save these changes. Try again.");
       onDone();
-      void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: id } });
-      return;
+      if (target.kind === "new-space") void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: created } });
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      setFailed("Matrix could not access the start folder. Try again.");
+    } finally {
+      setSaving(false);
     }
-    const result =
-      target.kind === "project"
-        ? dispatch({ type: "updateProject", id: target.id, ...fields })
-        : dispatch({ type: "updateSpace", id: target.id, ...fields });
-    setFailed(!result.ok);
-    if (result.ok) onDone();
   };
 
   return (
     <form
-      onSubmit={save}
+      onSubmit={(event) => void save(event)}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-        if (!(event.target instanceof HTMLElement) || !event.target.closest("[role=radio]")) return;
+        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+        if (
+          !event.metaKey &&
+          !event.ctrlKey &&
+          (!(event.target instanceof HTMLElement) || !event.target.closest("[role=radio]"))
+        )
+          return;
         event.preventDefault();
         event.currentTarget.requestSubmit();
       }}
       className="flex flex-col gap-3.5"
     >
-      <MarkFields
-        noun={target.kind === "project" ? "project" : "Space"}
-        draft={draft}
-        onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
-        problem={problem}
-        inputRef={inputRef}
-      />
+      <fieldset disabled={saving} className="flex min-w-0 flex-col gap-3.5">
+        <MarkFields
+          noun={target.kind === "project" ? "project" : "Space"}
+          draft={draft}
+          onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+          problem={problem}
+          inputRef={inputRef}
+        />
+        {target.kind !== "project" ? (
+          <SpaceFolder
+            compact
+            startIn={startIn}
+            saving={saving}
+            onChange={(next) => {
+              setFailed(null);
+              setStartIn(next);
+            }}
+          />
+        ) : null}
+      </fieldset>
       {failed ? (
         <p role="alert" className="text-small text-destructive">
-          Matrix could not save these changes. Try again.
+          {failed}
         </p>
       ) : null}
       <SheetFooter>
         <Button variant="ghost" size="md" onClick={onDone}>
-          Cancel
+          Cancel<Kbd>Esc</Kbd>
         </Button>
-        <Button variant="primary" size="md" type="submit" disabled={problem !== null}>
-          {target.kind === "new-space" ? "Create Space" : "Save changes"}
+        <Button variant="primary" size="md" type="submit" disabled={problem !== null || saving || invalid}>
+          {saving ? "Saving…" : target.kind === "new-space" ? "Create Space" : "Save changes"}
+          <Kbd>⌘↵</Kbd>
         </Button>
       </SheetFooter>
     </form>

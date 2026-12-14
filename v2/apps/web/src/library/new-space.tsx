@@ -2,17 +2,15 @@ import { newSpaceId, type ProjectId, type SpaceStart } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { Checkbox } from "@mos/ui/components/checkbox";
 import { Kbd } from "@mos/ui/components/kbd";
-import { Select } from "@mos/ui/components/select";
 import { useRouter } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 
 import { useFiles } from "../files/use-files";
 import { leavePlace } from "../keyboard/navigation";
 import { closePlace } from "../keyboard/places";
-import { computerIcon } from "../labels";
 import { useDispatch, useWorld } from "../world";
 import { nameProblem, type Draft } from "./edit-rules";
-import { FolderBrowser } from "./folder-browser";
+import { SpaceFolder } from "./space-folder";
 import { FormPage } from "./form-page";
 import { libraryIcon, presetColor } from "./icons";
 import { MarkFields } from "./mark-fields";
@@ -33,7 +31,6 @@ export const NewSpace = () => {
   const [failed, setFailed] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const problem = nameProblem(draft.name, []);
-  const home = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
   const computer = world.computers.find((candidate) => candidate.id === startIn?.computerId);
   const valid = problem === null && (startIn === null || (computer !== undefined && validLocation(startIn.path)));
   const cancel = () => {
@@ -114,48 +111,14 @@ export const NewSpace = () => {
             ))
           )}
         </section>
-        {home ? (
-          <Checkbox
-            label="Set a start folder"
-            checked={startIn !== null}
-            onCheckedChange={(checked) => {
-              setFailed(null);
-              setStartIn(checked ? { computerId: home.id, path: "~" } : null);
-            }}
-          />
-        ) : null}
-        {startIn && computer ? (
-          <div className="grid grid-cols-11 items-end gap-2">
-            <div className="col-span-4">
-              <Select
-                label="Computer"
-                options={world.computers.map((candidate) => ({
-                  value: candidate.id,
-                  label: candidate.name,
-                  icon: computerIcon(candidate),
-                }))}
-                value={computer.id}
-                onValueChange={(computerId) => {
-                  setFailed(null);
-                  setStartIn({ computerId, path: "~" });
-                }}
-              />
-            </div>
-            <div className="col-span-7">
-              <FolderBrowser
-                key={computer.id}
-                label="Start folder"
-                computer={computer}
-                value={startIn.path}
-                disabled={saving}
-                onValueChange={(path) => {
-                  setFailed(null);
-                  setStartIn({ computerId: computer.id, path });
-                }}
-              />
-            </div>
-          </div>
-        ) : null}
+        <SpaceFolder
+          startIn={startIn}
+          saving={saving}
+          onChange={(next) => {
+            setFailed(null);
+            setStartIn(next);
+          }}
+        />
       </fieldset>
       {failed ? (
         <p role="alert" className="text-small text-destructive">
