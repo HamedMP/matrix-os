@@ -1,0 +1,24 @@
+.st-lib-flyout { transform-origin: var(--radix-popover-content-transform-origin); }
+.st-lib-select { transform-origin: var(--radix-select-content-transform-origin); }
+.st-lib-state[data-status="Working"] svg { animation: st-lib-spin .96s linear infinite; }
+
+@keyframes st-lib-spin { to { transform: rotate(360deg); } }
+@keyframes st-lib-open-surface { from { opacity: 0; transform: scale(.975); } }
+@keyframes st-lib-close-surface { to { opacity: 0; transform: scale(.988); } }
+@keyframes st-lib-fade-in { from { opacity: 0; } }
+@keyframes st-lib-fade-out { to { opacity: 0; } }
+
+:root[data-st-lib-input="pointer"] :is(.st-lib-flyout, .st-lib-select, .st-lib-menu)[data-state="open"] {
+  animation: st-lib-open-surface 165ms cubic-bezier(.25, 1, .5, 1);
+}
+:root[data-st-lib-input="pointer"] :is(.st-lib-flyout, .st-lib-select, .st-lib-menu)[data-state="closed"] {
+  animation: st-lib-close-surface 145ms cubic-bezier(.32, .08, .35, 1);
+  pointer-events: none;
+}
+:root:not([data-st-lib-input="pointer"]) :is(.st-lib-flyout, .st-lib-select, .st-lib-menu) { animation: none; transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .st-lib-state[data-status="Working"] svg { animation: none; }
+  :root[data-st-lib-input="pointer"] :is(.st-lib-flyout, .st-lib-select, .st-lib-menu)[data-state="open"] { animation: st-lib-fade-in 90ms ease; }
+  :root[data-st-lib-input="pointer"] :is(.st-lib-flyout, .st-lib-select, .st-lib-menu)[data-state="closed"] { animation: st-lib-fade-out 90ms ease; }
+}

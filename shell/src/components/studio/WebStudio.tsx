@@ -1,5 +1,8 @@
 "use client";
 
+import { LibraryShell } from "../../../../packages/ui/src/studio/library/shell";
+import { LibraryRail } from "../../../../packages/ui/src/studio/library/shell/Rail";
+
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
 import { createWebAppsPaneSource } from "../store/web-apps-pane-source";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -16,7 +19,7 @@ import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, studioPalettePlaces, studioSpaceRowMenu, StudioLibrary, LibrarySidebarSlot, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
-  ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
+  ComputerIdentityEditor, SidebarInlineCreate, StudioFolderBrowserDialog, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage, scopeNewMenu,
@@ -871,23 +874,29 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
-      <StudioLibrary onSearchStudio={() => setPaletteOpen(true)} browser account={spaceOwnerId} projectRename={({scope}) =>
-          scope.kind === "project" && scope.computerId === COMPUTER_ID ? terminals.renameProject?.(scope.id) : undefined}
-        model={sidebarV1.model} selection={sidebarV1.selection} onSelect={selectSidebarScope}
-        tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close}
+      <LibraryShell
+        browser
+        account={spaceOwnerId}
+        model={sidebarV1.model}
+        selection={sidebarV1.selection}
+        onSelect={selectSidebarScope}
+        tabs={studioTabs}
+        activeId={activeId}
+        onActivate={activate}
+        onClose={close}
         onNew={startHere}
-        onNewChat={newChat} newMenu={newMenu} onOpen={openRow} openScope={scopeOpener.open} canOpen={scopeOpener.canOpen}
-        folder={{controller:folderBrowser.controller, host:folderBrowser.host}} spacesController={spacesController} spacesState={spacesSnapshot.status}
+        onNewChat={newChat}
+        newMenu={newMenu}
+        onOpen={openRow}
+        openScope={scopeOpener.open}
+        canOpen={scopeOpener.canOpen}
+        folder={{ controller: folderBrowser.controller, host: folderBrowser.host }}
+        spacesController={spacesController}
+        spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
-        retrySpaces={() => {
-          void spacesController.refresh().catch((error: unknown) => {
-            console.warn("Spaces refresh failed", error instanceof Error ? error.name : "UnknownError");
-            attentionNotify.error("Couldn’t refresh Spaces. Try again.");
-          });
-        }}
+        onSearchStudio={() => { if (!folderBrowserOpen) setPaletteOpen(true); }}
         isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
-        disabled={pageActive || settingsTakeover || (!!railPane.pane && railPane.pane.railId !== "apps") || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed}
         tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
         sessionKey={id => {
           if (id === activeId && selectedSidebarKey) return selectedSidebarKey;
@@ -897,78 +906,50 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           const terminal = focusedTerminalPanes[id]?.terminalRef ?? openedTerminal;
           return terminal ? sidebarTerminalKey(COMPUTER_ID, terminal) : undefined;
         }}
-        create={{Computers:()=>open("Computers","__computers__"),Projects:folderBrowser.openDefault,Spaces:spacesReady?()=>openInlineSpace():undefined}}
-        inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
-        rowMenu={spaceActions.sections} scopeMenu={spaceRowMenu}>
-      <ShellLayout
-        computerOrder={sidebarComputerOrder}
-        banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
+        create={{
+          Computers: () => open("Computers", "__computers__"), Projects: folderBrowser.openDefault,
+          Spaces: spacesReady ? () => openInlineSpace() : undefined,
+        }}
+        inventory={() => {
+          const all = buildStudioSidebarV1(sidebarConfig, placedSources, STUDIO_SIDEBAR_ALL, {});
+          return [...all.rows, ...all.terminalRows];
+        }}
+        rowMenu={spaceActions.sections}
+        scopeMenu={spaceRowMenu}
+        collapsed={layout.sidebarCollapsed}
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed || pageActive}
-        onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)} isFlagOn={shellFlagLookup} onSelect={(id) => {
-          // Rail actions run before this callback. Only fall back if the full page is still active.
-          const stillOnPage = (useWindowManager.getState().focusedWindowId ?? activeId) === activeId;
-          if (pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
-          railPane.select(id);
-          // Figma 3b.8: Apps opens the Apps tab, or focuses it when it is already open (as on Electron).
-          if (id === "apps") open(WEB_APPS_TITLE, WEB_APPS_PATH);
-          // Settings is a takeover: its rail button toggles it, and any other rail item leaves it.
-          if (id === "settings") { if (settingsTakeover) setSettingsOpen(false); else openSettings(); }
-          else if (settingsTakeover) setSettingsOpen(false);
-          if (id === "files") projectNavigation.openFiles();
-        }} customize={railCustomize} />}
-        sidebar={(
-          // Chat titles and session names can carry prompt text: keep them out of session replay.
-          <div className="ph-no-capture" style={{ display: "contents" }}>
-          {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
-            // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
-            : mainAreaRail === "files" ? <FilesSidebarSlot />
-            : railPane.pane && railPane.pane.railId !== "apps" ? <RailPaneHost pane={railPane.pane} />
-          : <LibrarySidebarSlot apps={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <AppsSidebarPane source={createWebAppsPaneSource(studioHost.host)} />}><StudioSidebar
-            computers={sidebarTreeComputers} rows={rows} selection={selectedComputer ?? "all"}
-            onSelect={(id) => sidebarV1.onSelect(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
-            v1={sidebarV1}
-            signedIn search={search} onSearch={setSearch}
-            split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow} onToggle={toggleCollapsed} onNew={startHere} onNewChat={newChat}
-            onAddProject={folderBrowser.openDefault}
-            onNewSpace={spacesReady ? (restoreFocus) => openInlineSpace({ restoreFocus }) : undefined}
-            // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
-            onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
-            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
-            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
-            newMenuFor={(computerId, project) => scopeNewMenu(newMenu.map((section) => ({
-              ...section, items: section.items.filter((item) => item.id !== "new-space" || !!ownerSpaces.computers[computerId]),
-            })), {
-              "new-space": () => openInlineSpace({ computerId, project }),
-              "new-folder": () => openInline(computerId, "folder", project),
-              "open-folder-choose": () => folderBrowser.openOnComputer(computerId),
-              "open-folder-git-url": () => openInline(computerId, "git-url", project),
-              ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
-            })}
-            terminalChooserFor={rowTerminalChooser}
-            inlineCreate={inlineCreate && (!inlineCreate.spaceMode || (spacesReady && inlineCreate.spaceAuthority === spaceAuthorityKey))
-              ? { ...inlineCreate, modes: inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes } : null}
-            // The new folder or terminal shows up through the normal refresh.
-            onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
-            onAddComputer={() => open("Computers", "__computers__")}
-            inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
-            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
-            selectedKey={selectedSidebarKey}
-            spaceActions={spaceActions}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
-            onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
-            scopeRowMenu={spaceRowMenu}
-          /></LibrarySidebarSlot>}
-          </div>
-        )}
+        onSidebarWidthChange={sidebarWidth => setLayout({ sidebarWidth })}
+        onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
+        onSplit={activePaletteTerminal ? () => splitStudioFocusedPane(activePaletteTerminal) : undefined}
+        onSettings={() => openSettings()}
+        onShortcuts={() => setSheetOpen(true)}
+        brand={viewMenu}
+        rail={<LibraryRail activeId={settingsTakeover ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)}
+          isFlagOn={shellFlagLookup} customize={railCustomize} onSelect={id => {
+            const stillOnPage = (useWindowManager.getState().focusedWindowId ?? activeId) === activeId;
+            if (pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
+            railPane.select(id);
+            if (id === "apps") open(WEB_APPS_TITLE, WEB_APPS_PATH);
+            if (id === "settings") { if (settingsTakeover) setSettingsOpen(false); else openSettings(); }
+            else if (settingsTakeover) setSettingsOpen(false);
+            if (id === "files") projectNavigation.openFiles();
+          }} />}
+        sidebarExtra={settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
+          : mainAreaRail === "files" ? <FilesSidebarSlot />
+          : railPane.pane ? <RailPaneHost pane={railPane.pane} />
+          : mainAreaRail === "apps" ? <AppsSidebarPane source={createWebAppsPaneSource(studioHost.host)} />
+          : inlineCreate && (!inlineCreate.spaceMode || (spacesReady && inlineCreate.spaceAuthority === spaceAuthorityKey)) ? (
+            <SidebarInlineCreate place={inlineCreate.place} initialMode={inlineCreate.initialMode}
+              modes={inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes}
+              computerLabel={computers.find(item => item.id === inlineCreate.place.computerId)?.label ?? "This computer"}
+              onClose={result => { setInlineCreate(null); if (result) refreshTerminals(); }} />
+          ) : undefined}
         main={(
           <>
+            <ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={settingsTakeover} aria-hidden={settingsTakeover ? true : undefined}>
-            {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={startHere} newMenu={newMenu} />}
+            {folderBrowserOpen ? <StudioFolderBrowserDialog controller={folderBrowser.controller} host={folderBrowser.host} embedded /> : null}
             <StudioPageBackContext.Provider value={backFromPage}>
             <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
@@ -1015,7 +996,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => { if (!folderBrowserOpen) setPaletteOpen(true); }} />}
+        footer={<FleetStatus health={health} branch={activeBranch} />}
       />
       <StudioPalette
         open={paletteOpen && !folderBrowserOpen}
@@ -1032,7 +1013,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         computerLabel={COMPUTER_LABEL}
         fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
       />
-      </StudioLibrary>
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

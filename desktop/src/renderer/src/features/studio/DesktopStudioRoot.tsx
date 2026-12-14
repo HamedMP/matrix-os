@@ -1,3 +1,5 @@
+import { LibraryShell } from "../../../../../../packages/ui/src/studio/library/shell";
+import { LibraryRail } from "../../../../../../packages/ui/src/studio/library/shell/Rail";
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
 import { electronAppsPaneSource } from "../store/electron-apps-pane-source";
 import { localCheckoutRoot, useLibraryTarget } from "./library-target";
@@ -22,7 +24,7 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
   studioTabPanel, useStudioPaneFocus,
-  herdrTabTerminalIds, IconButton, WindowCloseButton,
+  herdrTabTerminalIds, IconButton, SidebarInlineCreate, StudioFolderBrowserDialog, WindowCloseButton,
 } from "@matrix-os/ui/studio";
 import { PanelLeft } from "lucide-react";
 import { FilesSidebarSlot } from "@matrix-os/ui/files-explorer";
@@ -298,7 +300,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Hamed 2026-12-13 (Figma collapsed shell): on macOS a collapsed sidebar drops the title row and keeps only the
   // close light; the toggle leads the tab strip. Pages and Settings keep the title row (they show no tab strip).
   // Compact only once the window has hidden its native lights (an older main process keeps them and the title row).
-  const wantCompactChrome = desktopTrafficLights() === "native" && layout.sidebarCollapsed && !pageActive && !settingsActive;
+  const wantCompactChrome = desktopTrafficLights() === "native" && layout.sidebarCollapsed;
   const [nativeLightsHidden, setNativeLightsHidden] = useState(false);
   const compactChrome = wantCompactChrome && nativeLightsHidden;
   useEffect(() => {
@@ -897,17 +899,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const main = (
     <MasterChatsChromeProvider value={masterChrome}>
-      {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
-      {/* Settings is a full view too (Figma 93.x, as on Web): its breadcrumb header replaces the strip. */}
-      {pageActive || settingsActive ? null : <TabBar
-        leading={compactChrome ? <IconButton icon={PanelLeft} label="Show sidebar" onClick={() => setLayout({ sidebarCollapsed: false })} /> : undefined}
-        tabs={mainTerminal ? tabViews.slice(0, -1) : tabViews}
-        activeId={mainTerminal ? null : activeTabId}
-        onActivate={activateStudioTab}
-        onClose={closeStudioTab}
-        onNew={newTerminal}
-        newMenu={newMenu}
-      />}
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <StudioPageBackContext.Provider value={backFromPage}>
       <StudioInboxContext.Provider value={inboxHost}>
@@ -1003,145 +994,98 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   };
   return (
     <div className="st-studio-root" data-testid="studio-root">
-      <StudioLibrary onSearchStudio={() => setPaletteOpen(true)} account={growthUser} projectRename={({scope}) => {
-          if (!api || scope.kind !== "project" || scope.computerId !== computerId) return;
-          const project = data.projects.find(p => (p.slug === scope.id || p.id === scope.id) && !p.archivedAt);
-          if (!project) return;
-          const generation = captureRuntimeGeneration();
-          return name => patchProjectMetadata(project, {name}, () => isCurrentRuntimeGeneration(generation)
-            && useConnection.getState().api === api
-            && useBoard.getState().projects.some(p => p.slug === project.slug && p.id === project.id && !p.archivedAt));
-        }} model={sidebarV1} selection={sidebarScope} onSelect={selectSidebarScope}
-        tabs={tabViews} activeId={activeTabId} onActivate={activateStudioTab} onClose={closeStudioTab}
-        reorder={ids=>useTabs.setState(state=>{
-          const ordered=ids.flatMap(id=>state.tabs.filter(t=>t.id===id));
-          let index=0;
-          return {tabs:state.tabs.map(tab=>ids.includes(tab.id)?ordered[index++]!:tab)};
-        })}
-        onNew={startHere} onNewChat={newChat} newMenu={newMenu} onOpen={row=>openRow(row,"tab")}
-        openScope={openScope} canOpen={scope=>Boolean(nativeProjectFor(scope))||scopeOpener.canOpen(scope)}
-        folder={{controller:nativeProject.controller, host:nativeProject.browserHost}} spacesController={spacesController} spacesState={spacesSnapshot.status}
+      <LibraryShell
+        account={growthUser}
+        model={sidebarV1}
+        selection={sidebarScope}
+        onSelect={selectSidebarScope}
+        tabs={tabViews}
+        activeId={activeTabId}
+        onActivate={activateStudioTab}
+        onClose={closeStudioTab}
+        onNew={startHere}
+        onNewChat={newChat}
+        newMenu={newMenu}
+        onOpen={row => openRow(row, "tab")}
+        openScope={openScope}
+        canOpen={scope => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
+        folder={{ controller: nativeProject.controller, host: nativeProject.browserHost }}
+        spacesController={spacesController}
+        spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
-        retrySpaces={() => {
-          void spacesController.refresh().catch((error: unknown) => {
-            console.warn("Spaces refresh failed", error instanceof Error ? error.name : "UnknownError");
-            attentionNotify.error("Couldn’t refresh Spaces. Try again.");
-          });
-        }}
+        onSearchStudio={() => setPaletteOpen(true)}
         isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.kind === "apps" || (tab.studioRef?.kind === "builtin" && tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH)))}
-        disabled={pageActive || settingsActive || (!!railPane.pane && railPane.pane.railId !== "apps") || mainAreaRail==="files"} collapsed={layout.sidebarCollapsed} sessionKey={sessionKey}
+        sessionKey={sessionKey}
         tabRef={id => panelTabs.find(tab => tab.id === id)?.studioRef}
-        create={{Computers:openComputersPage,Projects:openFolderBrowser,Spaces:newSpace}}
-        inventory={()=>{const all=buildStudioSidebarV1(sidebarConfig,placedSources,STUDIO_SIDEBAR_ALL,{});return [...all.rows,...all.terminalRows];}}
-        rowMenu={spaceActions.sections} scopeMenu={spaceRowMenu}>
-      <ShellLayout
-        computerOrder={sidebarComputerOrder}
-        banner={<ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />}
+        create={{ Computers: openComputersPage, Projects: openFolderBrowser, Spaces: newSpace }}
+        inventory={() => {
+          const all = buildStudioSidebarV1(sidebarConfig, placedSources, STUDIO_SIDEBAR_ALL, {});
+          return [...all.rows, ...all.terminalRows];
+        }}
+        rowMenu={spaceActions.sections}
+        scopeMenu={spaceRowMenu}
+        collapsed={layout.sidebarCollapsed}
+        nativeLights={desktopTrafficLights() === "native"}
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed || pageActive}
-        onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        windowControls={compactChrome ? <WindowCloseButton onClose={() => {
-          invoke("window:close", {}).catch((error: unknown) => console.warn("[studio] close window:", error instanceof Error ? error.name : "UnknownError"));
-        }} /> : undefined}
-        titlebar={(
-          <Titlebar
-            trafficLights={desktopTrafficLights()}
-            signedIn={status === "signed-in"}
-            actions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"
-              ? localFacts.filter(fact => fact.agent && !fact.finished && (fact.status === "working" || fact.status === "blocked")).length : null} />}
-            agentSlot={<DesktopRabbitMark part="talk" />}
-            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
-            sidebarCollapsed={layout.sidebarCollapsed}
-            onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
-          />
-        )}
-        rail={<Rail activeId={settingsActive ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)} isFlagOn={isFlagOn} onSelect={(id) => {
-          // Rail actions run before this callback. Only fall back if the full page is still active.
-          const stillOnPage = useTabs.getState().activeTabId === activeTabId;
-          const leavePage = pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
-          railPane.select(id);
-          if (leavePage) backFromSettings();
-          if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
-          if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
-          if (id === "files") useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
-          const active = useTabs.getState().activeTabId;
-          if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
-        }} customize={railCustomize} />}
-        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
-          // Files: one sidebar. Files' places and computer switcher replace Studio's sidebar (Hamed 2026-12-13).
+        onSidebarWidthChange={sidebarWidth => setLayout({ sidebarWidth })}
+        onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
+        onCloseWindow={compactChrome ? () => {
+          void invoke("window:close", {}).catch((error: unknown) => {
+            console.warn("[studio] close window:", error instanceof Error ? error.name : "UnknownError");
+          });
+        } : undefined}
+        onSplit={activeTerminalTabId && !activeTabEntry?.sharedScopeId ? () => splitStudioFocusedPane(activeTerminalTabId) : undefined}
+        onSettings={() => studioHost.host.openSettings("general")}
+        onShortcuts={() => setSheetOpen(true)}
+        brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews}
+          agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
+        statusActions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"
+          ? localFacts.filter(fact => fact.agent && !fact.finished && (fact.status === "working" || fact.status === "blocked")).length : null} />}
+        rail={<LibraryRail activeId={settingsActive ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)}
+          isFlagOn={isFlagOn} customize={railCustomize} onSelect={id => {
+            const stillOnPage = useTabs.getState().activeTabId === activeTabId;
+            const leavePage = pageActive && stillOnPage && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
+            railPane.select(id);
+            if (leavePage) backFromSettings();
+            if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
+            if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+            if (id === "files") useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
+            const active = useTabs.getState().activeTabId;
+            if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
+          }} />}
+        sidebarExtra={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
           : mainAreaRail === "files" ? <FilesSidebarSlot />
-          : railPane.pane && railPane.pane.railId !== "apps" ? <RailPaneHost pane={railPane.pane} />
-          : <LibrarySidebarSlot apps={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <AppsSidebarPane source={electronAppsPaneSource} />}>
-          <StudioSidebar
-            computers={sidebarTreeComputers}
-            onNewChat={newChat}
-            rows={rows}
-            v1={{ model: sidebarV1, selection: sidebarScope, onSelect: selectSidebarScope,
-              onPinScope: (scope, pinned) => { void writeDesktopSidebarScopePin(scope, pinned, patchSidebar, spacesController); } }}
-            selection={selection}
-            onSelect={(id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
-            signedIn={status === "signed-in"}
-            search={search}
-            onSearch={setSearch}
-            split={layout.paneSplit}
-            onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={(row) => openRow(row, "reuse")}
-            onOpenTerminalInTab={(row) => openRow(row, "tab")}
-            onToggle={toggleCollapsed}
-            // Hamed 2026-12-10: rename a terminal inline in the sidebar.
-            onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
-            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
-            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
-            onNew={newTerminal}
-            onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
-            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.
-            newMenuFor={(id) => scopeNewMenu(newMenu, {
-              "new-terminal": () => { void openNewStudioTerminal(id); },
-              "new-folder": () => openInline(id, "folder"),
-              "open-folder-git-url": () => openInline(id, "git-url"),
-            })}
-            terminalChooserFor={rowTerminalChooser}
-            inlineCreate={inlineCreate && (!inlineCreate.spaceMode || inlineCreate.authority===spacesAuthorityKey) ? { ...inlineCreate, modes: inlineCreate.spaceMode ? [inlineCreate.spaceMode]:inlineModes } : null}
-            // The new folder shows up through the normal refresh.
-            onInlineCreateClose={() => setInlineCreate(null)}
-            onAddComputer={openComputersPage}
-            onAddProject={openFolderBrowser}
-            scopeRowMenu={spaceRowMenu}
-            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
-            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
-            selectedKey={selectedSidebarKey}
-            spaceActions={spaceActions}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
-            onOpenScope={openScope} canOpenScope={(scope) => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
-          />
-          </LibrarySidebarSlot>}
-        main={main}
+          : railPane.pane ? <RailPaneHost pane={railPane.pane} />
+          : mainAreaRail === "apps" ? <AppsSidebarPane source={electronAppsPaneSource} />
+          : inlineCreate && (!inlineCreate.spaceMode || inlineCreate.authority === spacesAuthorityKey) ? (
+            <SidebarInlineCreate place={inlineCreate.place} initialMode={inlineCreate.initialMode}
+              modes={inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes}
+              computerLabel={computers.find(item => item.id === inlineCreate.place.computerId)?.label ?? "This computer"}
+              onClose={() => setInlineCreate(null)} />
+          ) : undefined}
+        main={<>
+          <ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />
+          {nativeProject.controller.request ? <StudioFolderBrowserDialog controller={nativeProject.controller}
+            host={nativeProject.browserHost} embedded /> : null}
+          {main}
+        </>}
         rightPanel={layout.rightPanel.open ? (
-          <RightPanelHost
-            context={panelContext}
-            tabId={layout.rightPanel.tab}
-            width={layout.rightPanel.width}
-            isFlagOn={isFlagOn}
-            onTabChange={(tab) => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
-            onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
-            onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
-          />
+          <RightPanelHost context={panelContext} tabId={layout.rightPanel.tab} width={layout.rightPanel.width} isFlagOn={isFlagOn}
+            onTabChange={tab => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
+            onWidthChange={width => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
+            onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })} />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} branch={activeBranch} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (
-          <ComputersPopover
-            open={popoverOpen}
-            onOpenChange={setPopoverOpen}
-            trigger={segment}
-            computers={computers.map((c) => ({ id: c.id, label: c.label, kind: c.kind, connection: c.connection, meta: c.meta ?? "", stale: c.stale, version: fleet.computers[c.id]?.version }))}
+        footer={<FleetStatus health={health} branch={activeBranch} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={segment => (
+          <ComputersPopover open={popoverOpen} onOpenChange={setPopoverOpen} trigger={segment}
+            computers={computers.map(c => ({ id: c.id, label: c.label, kind: c.kind, connection: c.connection, meta: c.meta ?? "", stale: c.stale, version: fleet.computers[c.id]?.version }))}
             onRefresh={refreshFleet}
-            onOpenComputer={(id) => openComputer(id, computers.find((c) => c.id === id)?.label)}
-            onReconnect={(id) => desktopComputersStore.reconnect(id)}
+            onOpenComputer={id => openComputer(id, computers.find(c => c.id === id)?.label)}
+            onReconnect={id => desktopComputersStore.reconnect(id)}
             onAddComputer={openComputersPage}
             onShowAll={() => selectSidebarScope(STUDIO_SIDEBAR_ALL)}
-            onManage={openComputersPage}
-          />
-        )} />} onOpenPalette={() => setPaletteOpen(true)} />}
+            onManage={openComputersPage} />
+        )} />}
       />
       <StudioPalette
         open={paletteOpen}
@@ -1158,7 +1102,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           askMatrix: newChat,
         }}
       />
-      </StudioLibrary>
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}
