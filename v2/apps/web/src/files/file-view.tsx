@@ -5,6 +5,7 @@ import type { KeyboardEvent } from "react";
 import { delimiterFor } from "./csv";
 import type { DocumentKind } from "./document-body";
 import { EntryIcon } from "./format";
+import { computerOf } from "./paths";
 import { StreamedView } from "./media-view";
 import { TextDocument } from "./text-document";
 import { useFiles } from "./use-files";
@@ -57,7 +58,11 @@ export const FileView = ({ entry, layout = "inline", onClose, onReveal }: FileVi
             <StateMessage
               icon={<EntryIcon entry={entry} />}
               title="No preview for this file"
-              body="Matrix can't show this kind of file yet. Open it in the app your computer uses for it."
+              body={
+                computerOf(entry.path)
+                  ? "Save a copy from the folder to open it on this computer."
+                  : "Matrix can’t show this kind of file yet. Open it in the app your computer uses for it."
+              }
               action={<OpenInDefaultApp entry={entry} />}
             />
           </div>

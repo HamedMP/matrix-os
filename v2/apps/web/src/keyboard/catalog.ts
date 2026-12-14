@@ -1,6 +1,15 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "confirm" | "files" | "chat";
+export type ShortcutScope =
+  | "everywhere"
+  | "terminal"
+  | "copy"
+  | "find"
+  | "confirm"
+  | "files"
+  | "chat"
+  | "folder-picker"
+  | "new-project";
 
 export type Shortcut = {
   readonly id: string;
@@ -165,6 +174,31 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "chat-approval", label: "Jump to the waiting approval", keys: ["⌘", "J"], scope: "chat" },
       { id: "chat-panel", label: "Toggle side panel", keys: ["⌘", "⌥", "B"], scope: "chat" },
       { id: "chat-panel-maximize", label: "Maximize or restore side panel", keys: ["⌘", "⌥", "E"], scope: "chat" },
+    ],
+  },
+  {
+    id: "folder-picker",
+    title: "Folder picker",
+    description: "When choosing a project or Space folder.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "folder-row", label: "Move between folders", keys: ["↑ ↓"], scope: "folder-picker" },
+      { id: "folder-column", label: "Move between columns", keys: ["← →"], scope: "folder-picker" },
+      { id: "folder-up", label: "Enclosing folder", keys: ["⌘", "↑"], scope: "folder-picker" },
+      { id: "folder-new", label: "New folder", keys: ["⌘", "⇧", "N"], scope: "folder-picker" },
+      { id: "folder-hidden", label: "Show or hide hidden folders", keys: ["⌘", "⇧", "."], scope: "folder-picker" },
+      { id: "folder-choose", label: "Choose folder or confirm name", keys: ["↵"], scope: "folder-picker" },
+      { id: "folder-close", label: "Cancel", keys: ["Esc"], scope: "folder-picker" },
+    ],
+  },
+  {
+    id: "new-project",
+    title: "New project form",
+    description: "When creating a project or Space.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "project-submit", label: "Create or open", keys: ["⌘", "↵"], scope: "new-project" },
+      { id: "project-cancel", label: "Cancel", keys: ["Esc"], scope: "new-project" },
     ],
   },
   {

@@ -2,6 +2,7 @@ import { FilePath, filesLimits, type FileEntry } from "@mos/contracts";
 import { useState, type DragEvent } from "react";
 import { z } from "zod";
 
+import { plainPath } from "./paths";
 import { knownEntry } from "./query-cache";
 
 export const entriesMime = "application/x-matrix-files";
@@ -47,7 +48,7 @@ export const useFileDrop = (folder: string, { onTransfer, onUpload }: DropAction
     const entry = entryAt(event.target);
     if (!entry) return;
     event.dataTransfer.setData(entriesMime, JSON.stringify([entry.path]));
-    event.dataTransfer.setData("text/plain", entry.path);
+    event.dataTransfer.setData("text/plain", plainPath(entry.path));
     event.dataTransfer.effectAllowed = "copyMove";
   };
   const onDragOver = (event: DragEvent<HTMLElement>) => {

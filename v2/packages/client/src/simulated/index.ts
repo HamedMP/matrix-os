@@ -3,11 +3,11 @@ import { ComputerId, defaultDesktopPreferences } from "@mos/contracts";
 import { hostChats } from "../chat/index.ts";
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
-import type { MatrixClient, WorldSnapshot } from "../index.ts";
+import type { WorldSnapshot } from "../index.ts";
 import { hostTerminals } from "../local/index.ts";
 import type { TerminalsPort } from "../local/port.ts";
 import { defaultApps, simulatedApps } from "./apps.ts";
-import { applyCommand } from "./commands.ts";
+import { applyCommand, type LibraryClient } from "./commands.ts";
 import { browserDesktopStorage, createDesktopPreferences } from "./desktop.ts";
 import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
 
@@ -44,7 +44,7 @@ export const createSimulatedClient = ({
   desktopStorage = storage === null ? null : undefined,
   files = hostFiles(),
   terminals = hostTerminals(),
-}: SimulatedOptions = {}): MatrixClient => {
+}: SimulatedOptions = {}): LibraryClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
   const desktop = createDesktopPreferences(
@@ -74,7 +74,7 @@ export const createSimulatedClient = ({
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
-    dispatch: (command) => {
+    dispatch: (command, discovered) => {
       if (command.type === "updateDesktopPreferences" || command.type === "undoDesktopPreferences") {
         const result = desktop.dispatch(command);
         if (result.ok) {
@@ -83,7 +83,7 @@ export const createSimulatedClient = ({
         }
         return result;
       }
-      const outcome = applyCommand(world, command);
+      const outcome = applyCommand(world, command, discovered);
       if (outcome.world !== world) publish(outcome.world);
       return outcome.result;
     },

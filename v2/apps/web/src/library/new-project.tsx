@@ -17,6 +17,7 @@ import { leavePlace } from "../keyboard/navigation";
 import { closePlace } from "../keyboard/places";
 import { computerIcon } from "../labels";
 import { useDispatch, useWorld } from "../world";
+import { useScope } from "./scope";
 import { nameProblem, takenMessage } from "./edit-rules";
 import { FolderBrowser } from "./folder-browser";
 import { FormPage } from "./form-page";
@@ -33,7 +34,11 @@ export const NewProject = () => {
   const dispatch = useDispatch();
   const router = useRouter();
   const files = useFiles();
-  const home = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
+  const scope = useScope();
+  const home =
+    world.computers.find((computer) => scope.kind === "computer" && computer.id === scope.computerId) ??
+    world.computers.find((computer) => computer.isThisComputer) ??
+    world.computers[0];
   const [mode, setMode] = useState<Mode>("new");
   const [enteredName, setEnteredName] = useState<string | null>(null);
   const [rows, setRows] = useState<readonly Row[]>(home ? [{ computerId: home.id, location: "~" }] : []);

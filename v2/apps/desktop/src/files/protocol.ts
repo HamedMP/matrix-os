@@ -38,6 +38,16 @@ export const serveMedia = async (request: Request, tokens: MediaTokens, home: Ho
   const token = url.pathname.split("/")[1] ?? "";
   const grant = tokens.use(token);
   if (!grant) return empty(404);
+  if ("bytes" in grant) {
+    const headers = contentHeaders(grant.mime, grant.name);
+    const size = grant.bytes.length;
+    const range = parseRange(request.headers.get("range"), size);
+    if (range === "unsatisfiable") return empty(416, { "Content-Range": `bytes */${size}` });
+    if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${size}`;
+    const bytes = grant.bytes.slice(range?.start, range ? range.end + 1 : undefined);
+    headers["Content-Length"] = String(bytes.length);
+    return new Response(request.method === "HEAD" ? null : bytes, { status: range ? 206 : 200, headers });
+  }
   let real: string;
   try {
     real = await realPathInside(home, grant.lexical);

@@ -40,9 +40,6 @@ export const parseFileResult = <T>(raw: unknown, value: Schema<T>): FileResult<T
   return { ok: false, error: ok === false && error.success ? error.data : "failed" };
 };
 
-const remote = (input: unknown) =>
-  typeof input === "object" && input !== null && Reflect.get(input, "computerId") !== undefined;
-
 const call =
   <Input, Request, Value>(
     bridge: DesktopFilesBridge,
@@ -53,8 +50,6 @@ const call =
   async (input: Input): Promise<FileResult<Value>> => {
     const parsed = request.safeParse(input);
     if (!parsed.success) return { ok: false, error: "invalid" };
-    const routesByComputer = method === "list" || (method === "create" && field(parsed.data, "kind") === "folder");
-    if (!routesByComputer && remote(parsed.data)) return { ok: false, error: "unavailable" };
     try {
       return parseFileResult(await bridge[method](parsed.data), value);
     } catch (error) {

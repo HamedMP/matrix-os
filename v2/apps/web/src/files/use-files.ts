@@ -1,10 +1,14 @@
 import { hostFiles, type FilesPort } from "@mos/client";
 import type { FileResult } from "@mos/contracts";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { use, useMemo, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
+import { FilesScope, filesOn } from "./computer";
 import { cachedResult, generationOf, rememberEntries, storeResult, subscribeCache } from "./query-cache";
 
-export const useFiles = (): FilesPort => hostFiles();
+export const useFiles = (): FilesPort => {
+  const id = use(FilesScope);
+  return useMemo(() => (id ? filesOn(hostFiles(), id) : hostFiles()), [id]);
+};
 
 type Loaded<T> = { readonly key: string; readonly result: FileResult<T> };
 

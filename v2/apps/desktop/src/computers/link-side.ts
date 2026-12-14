@@ -10,12 +10,14 @@ import {
 import type { MessagePortMain } from "electron";
 import { z } from "zod";
 
+import { FileMessage, serveFiles } from "../files/remote-port.ts";
 import { serveAttachment } from "../link/attachment.ts";
 import { serveControl } from "../link/control.ts";
 import { CoreLink } from "../link/core-link.ts";
 import { Tunnel } from "./tunnel.ts";
 
 const Message = z.discriminatedUnion("kind", [
+  FileMessage,
   z.strictObject({
     kind: z.literal("computers:set"),
     sshCommand: z.string().startsWith("/").max(4096).nullable(),
@@ -132,7 +134,10 @@ export const createRemoteLinks = () => {
     const message = parsed.data;
     if (message.kind === "computers:set") set(message.computers, message.sshCommand);
     else if (message.kind === "computers:retry") remotes.get(message.computerId)?.tunnel.retry();
-    else {
+    else if (message.kind === "computers:files") {
+      const [port] = ports;
+      if (port) void serveFiles(port, message, remotes.get(message.computerId)?.link);
+    } else {
       const [port] = ports;
       if (port) adopt(message.role, message.computerId, port);
     }

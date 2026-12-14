@@ -6,12 +6,12 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { computerIcon } from "../labels";
 import { arrangeKey } from "./arrange";
-import { useWorld } from "../world";
+import { FilesScope, useFileComputer } from "./computer";
 import { editorGroupLimit } from "./editor-groups";
 import { FileView } from "./file-view";
 import { FolderView } from "./folder-view";
 import { LoadingState } from "./loading";
-import { crumbsFor, homePath, parentOf } from "./paths";
+import { computerOf, plainPath, crumbsFor, homePath, parentOf } from "./paths";
 import { FilesPlaces } from "./places";
 import { FileProblem } from "./problem";
 import { knownEntry } from "./query-cache";
@@ -37,11 +37,20 @@ const PathBar = ({ children }: { readonly children: ReactNode }) => (
 const itemCount = (listing: ListFilesResult | undefined) =>
   listing ? `${listing.total} ${listing.total === 1 ? "item" : "items"}` : undefined;
 
-export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true }: FilesBrowserProps) => {
+export const FilesBrowser = (props: FilesBrowserProps) => {
+  const id = computerOf(props.path);
+  const computer = useFileComputer(props.path);
+  return (
+    <FilesScope value={id}>
+      <Browser key={id ? id + computer?.reachability : "local"} {...props} />
+    </FilesScope>
+  );
+};
+
+const Browser = ({ path, onNavigate, onOpenInTab, showPlaces = true }: FilesBrowserProps) => {
   const files = useFiles();
-  const world = useWorld();
   const prefs = useFilesPrefs();
-  const here = world.computers.find((computer) => computer.isThisComputer);
+  const here = useFileComputer(path);
   const [trail, setTrail] = useState<Trail>({ back: [], forward: [] });
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Picked>({ folder: path, entry: undefined });
@@ -50,7 +59,7 @@ export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true 
   const search = useRef<HTMLInputElement>(null);
   const target = useEntry(path);
   const listing = usePeek<ListFilesResult>(listKey(path, prefs.hidden));
-  const resolved = target.result?.ok ? target.result.value : knownEntry(path);
+  const resolved = target.result ? (target.result.ok ? target.result.value : undefined) : knownEntry(path);
   const pending = resolved === undefined && target.result === undefined;
   const slow = useDelayed(pending, 300);
   const entry = resolved ?? (pending && lastFolder ? lastFolder : undefined);
@@ -82,8 +91,8 @@ export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true 
 
   const crumbs = crumbsFor(entry?.path ?? path).map((crumb) => ({
     key: crumb.path,
-    label: crumb.path === homePath && here ? here.name : crumb.label,
-    ...(crumb.path === homePath && here ? { icon: computerIcon(here) } : {}),
+    label: plainPath(crumb.path) === homePath && here ? here.name : crumb.label,
+    ...(plainPath(crumb.path) === homePath && here ? { icon: computerIcon(here) } : {}),
     onSelect: () => open(crumb.path),
   }));
   const folder = entry?.kind === "folder" ? entry : undefined;
@@ -149,7 +158,9 @@ export const FilesBrowser = ({ path, onNavigate, onOpenInTab, showPlaces = true 
         {folder ? <FolderTools folder={folder} query={query} onQuery={setQuery} searchRef={search} /> : null}
       </PathBar>
       <div className="flex min-h-0 flex-1">
-        {showPlaces && files.availability === "available" ? <FilesPlaces path={path} onOpen={open} /> : null}
+        {showPlaces && files.availability === "available" ? (
+          <FilesPlaces path={path} onOpen={open} onComputer={onNavigate} />
+        ) : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
         {folder ? (
           <RightPane

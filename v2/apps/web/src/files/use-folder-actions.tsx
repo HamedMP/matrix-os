@@ -16,6 +16,7 @@ import {
   uploadFiles,
 } from "./file-ops";
 import { menuGroups } from "./entry-menu";
+import { computerOf } from "./paths";
 import { pickFiles } from "./pick-files";
 import { TrashDialog } from "./trash-dialog";
 import { useFiles } from "./use-files";
@@ -87,7 +88,7 @@ export const useFolderActions = ({ folder, selected, select, open, openInTab, qu
     duplicate: (entry: FileEntry) => void duplicateEntry(files, entry).then(reselect),
     copy: (entry: FileEntry) => copyEntries([entry.path]),
     paste: (into: string) => paste(into),
-    canPaste: copied.length > 0,
+    canPaste: copied.length > 0 && copied.every((path) => computerOf(path) === computerOf(folder.path)),
     download: (entry: FileEntry) => void downloadEntry(files, entry),
     reveal: (entry: FileEntry) => void revealEntry(files, entry),
     copyPath: (entry: FileEntry) => void copyPath(entry),

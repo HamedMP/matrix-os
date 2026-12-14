@@ -1,9 +1,10 @@
 import { useRouter, useSearch } from "@tanstack/react-router";
 
 import { forceClosePlace } from "../keyboard/navigation";
+import { FilesScope, useFileComputer } from "./computer";
 import { FileView } from "./file-view";
 import { LoadingState } from "./loading";
-import { homePath, parentOf, rememberFilesPath } from "./paths";
+import { computerOf, homePath, parentOf, rememberFilesPath } from "./paths";
 import { FileProblem } from "./problem";
 import { useDelayed, useFileQuery, useFiles } from "./use-files";
 import { rememberSelection } from "./view-state";
@@ -31,9 +32,17 @@ const FileTabBody = ({ path }: { readonly path: string }) => {
 
 export const FileTab = () => {
   const { path } = useSearch({ from: "/file" });
+  const id = computerOf(path ?? homePath);
+  const computer = useFileComputer(path ?? homePath);
   return (
-    <div className="flex size-full min-h-0 min-w-0 flex-col bg-background text-body text-foreground">
-      {path === undefined ? <FileProblem code="not-found" subject="file" /> : <FileTabBody key={path} path={path} />}
-    </div>
+    <FilesScope value={id}>
+      <div className="flex size-full min-h-0 min-w-0 flex-col bg-background text-body text-foreground">
+        {path === undefined ? (
+          <FileProblem code="not-found" subject="file" />
+        ) : (
+          <FileTabBody key={path + (id ? computer?.reachability : "")} path={path} />
+        )}
+      </div>
+    </FilesScope>
   );
 };

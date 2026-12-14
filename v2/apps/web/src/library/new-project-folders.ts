@@ -2,6 +2,7 @@ import type { FilesPort } from "@mos/client";
 import { FileName, FilePath, type Computer, type ComputerId, type FileErrorCode } from "@mos/contracts";
 import { cleanFolderPath, joinFolderPath, type FolderSource } from "@mos/ui/components/column-browser";
 
+import { locatedPath } from "../files/paths";
 import { refreshFolders } from "../files/file-ops";
 
 export type Mode = "new" | "existing";
@@ -54,7 +55,7 @@ export const foldersOn = (files: FilesPort, computerId: ComputerId | undefined, 
       if (!FileName.safeParse(name).success) return { ok: false, error: "Use a folder name without slashes." };
       const result = await files.create({ ...target, folder, name, kind: "folder" });
       if (!result.ok) return failed(result.error);
-      if (computerId === undefined) refreshFolders([folder]);
+      refreshFolders([locatedPath(computerId, folder)]);
       return result;
     },
   };

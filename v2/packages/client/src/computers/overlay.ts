@@ -1,6 +1,7 @@
 import { UpdateRemoteComputer, type CommandResult, type LibraryCommandInput } from "@mos/contracts";
 
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
+import type { LibraryClient } from "../simulated/commands.ts";
 import { isLiveSpaceId, liveAdditions } from "./live.ts";
 import type { ComputersPort, ComputersState } from "./port.ts";
 
@@ -13,7 +14,7 @@ const targetsLiveSpace = (command: LibraryCommandInput) => {
   return false;
 };
 
-export const withComputers = (client: MatrixClient, computers: ComputersPort): MatrixClient => {
+export const withComputers = (client: LibraryClient, computers: ComputersPort): MatrixClient => {
   let cache: { base: WorldSnapshot; state: ComputersState; world: WorldSnapshot } | null = null;
 
   const snapshot = () => {
@@ -60,7 +61,10 @@ export const withComputers = (client: MatrixClient, computers: ComputersPort): M
           return { ok: true };
         }
       }
-      return client.dispatch(command);
+      return client.dispatch(
+        command,
+        computers.snapshot().computers.map((computer) => computer.id),
+      );
     },
   };
 };

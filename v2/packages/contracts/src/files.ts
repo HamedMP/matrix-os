@@ -11,6 +11,7 @@ export const filesLimits = {
   editableBytes: 1024 * 1024,
   cursorChars: 16,
   urlChars: 512,
+  remoteBytes: 448 * 1024,
   uploadBytes: 100 * 1024 * 1024,
   batchPaths: 500,
 } as const;
@@ -54,8 +55,10 @@ export const FileEntry = z.object({
 });
 export type FileEntry = z.infer<typeof FileEntry>;
 
+const onComputer = { computerId: ComputerId.optional() };
+
 export const ListFilesRequest = z.object({
-  computerId: ComputerId.optional(),
+  ...onComputer,
   path: FilePath,
   cursor: z.string().regex(/^\d+$/).max(filesLimits.cursorChars).optional(),
   limit: z.number().int().min(1).max(filesLimits.listEntries).optional(),
@@ -72,7 +75,7 @@ export const ListFilesResult = z.object({
 });
 export type ListFilesResult = z.infer<typeof ListFilesResult>;
 
-export const FileRequest = z.object({ path: FilePath });
+export const FileRequest = z.object({ ...onComputer, path: FilePath });
 export type FileRequest = z.infer<typeof FileRequest>;
 
 export const ReadTextResult = z.object({
@@ -83,6 +86,7 @@ export const ReadTextResult = z.object({
 export type ReadTextResult = z.infer<typeof ReadTextResult>;
 
 export const WriteTextRequest = z.object({
+  ...onComputer,
   path: FilePath,
   text: z.string().max(filesLimits.textBytes),
   expected: FileVersion,
@@ -125,8 +129,6 @@ export type FileResult<T> =
 
 export const OpenedResult = z.object({ opened: z.literal(true) });
 export type OpenedResult = z.infer<typeof OpenedResult>;
-
-const onComputer = { computerId: ComputerId.optional() };
 
 export const CreateEntryRequest = z.object({
   ...onComputer,

@@ -1,3 +1,4 @@
+import { computerOf } from "./paths";
 import type { FileEntry } from "@mos/contracts";
 import { AlertDialog } from "@mos/ui/components/alert-dialog";
 
@@ -22,7 +23,11 @@ export const TrashDialog = ({ entries, onCancel, onConfirm }: TrashDialogProps) 
         if (!open) onCancel();
       }}
       title={`Move ${name} to the Trash?`}
-      description={`${what} leaves this folder. You can put it back from your computer's Trash until you empty it.`}
+      description={
+        computerOf(entries[0]?.path ?? "")
+          ? `${what} moves to ~/.Trash on the remote computer.`
+          : `${what} leaves this folder. You can put it back from your computer's Trash until you empty it.`
+      }
       confirmLabel="Move to Trash"
       onConfirm={() => onConfirm(entries)}
     />
