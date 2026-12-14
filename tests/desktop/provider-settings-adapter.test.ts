@@ -356,7 +356,7 @@ describe("desktop provider connection actions", () => {
     expect(useDesktopSurfaces.getState().surfaces[root]?.mode).toBe("window");
 
     expect(opened).toBe(true);
-    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces");
+    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?cwd=live");
     expect(post).not.toHaveBeenCalled();
     expect(useTabs.getState().tabs).toEqual([expect.objectContaining({ kind: "terminals", title: "Terminal" })]);
     expect(useTabs.getState().terminalSessionRequest?.sessionName).toBe(providerTerminalRef);

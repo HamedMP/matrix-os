@@ -115,6 +115,7 @@ export function renderLocalParityCloudInit(template, input) {
     collaborationPairEnv: "",
     previewRuntimeEnv: "",
     hostBundleUrl: input.hostBundleUrl,
+    apiPublicKey: "",
     platformRegisterUrl: `${input.platformUrl}/vps/register`,
     platformInternalUrl: input.platformUrl,
     platformVerificationToken: verificationToken,

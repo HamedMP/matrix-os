@@ -7,7 +7,11 @@ const mocks = vi.hoisted(() => ({ generate: vi.fn(), piClose: vi.fn(async () => 
 vi.mock('../../packages/gateway/src/app-ai/pi-sdk-completion.js', () => ({ createPiSdkAppCompletion: () => ({ close: mocks.piClose }) }));
 vi.mock('../../packages/gateway/src/app-ai/hermes-completion.js', () => ({ createHermesAppCompletion: () => ({ close: mocks.hermesClose }) }));
 vi.mock('../../packages/gateway/src/request-principal.js', () => ({ requireRequestPrincipal: () => ({ userId: 'owner' }) }));
-vi.mock('../../packages/gateway/src/kernel-credentials.js', () => ({ resolveKernelCredentialSources: async () => ({ selectedAccessSourceId: 'owner_anthropic_key' }), buildKernelCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: 'synthetic' } }) }));
+vi.mock(import('../../packages/gateway/src/kernel-credentials.js'), async (importOriginal) => ({
+  ...await importOriginal(),
+  resolveKernelCredentialSources: async () => ({ selectedAccessSourceId: 'owner_anthropic_key' }),
+  buildKernelCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: 'synthetic' } }),
+}));
 vi.mock('@matrix-os/kernel', () => ({ generateAppText: mocks.generate, DEFAULT_KERNEL_MODEL: 'claude-opus-5', DEFAULT_KERNEL_EFFORT: 'high' }));
 import { registerAppAiCapabilities } from '../../packages/gateway/src/server/app-capabilities.js';
 import { createAppAiLifecycle } from '../../packages/gateway/src/server/app-ai-lifecycle.js';
