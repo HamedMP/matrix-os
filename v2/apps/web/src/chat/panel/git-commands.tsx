@@ -1,70 +1,90 @@
+import { BranchName, type RepoState, type GitOperation } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { ChipSelect } from "@mos/ui/components/chip-select";
 import { TextField } from "@mos/ui/components/text-field";
 import { toast } from "@mos/ui/lib/toast";
-import { Copy, GitBranch } from "lucide-react";
 import { useState } from "react";
+import type { ChatFolder } from "../folder";
+import { GitConfirm, Repository } from "../repo";
 
-const choices = [
-  { value: "branch", label: "New branch" },
-  { value: "worktree", label: "New worktree" },
-  { value: "commit", label: "Commit staged changes" },
-  { value: "pr", label: "Draft pull request" },
-];
-
-const commandOf = (operation: string, name: string) => {
-  if (operation === "commit") return "git commit";
-  if (operation === "pr") return "gh pr create --draft --web";
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(name)) return null;
-  return operation === "branch" ? "git switch -c " + name : "git worktree add -b " + name + " ../" + name + " HEAD";
-};
-
-export const GitCommands = ({ cwd }: { cwd: string }) => {
-  const [operation, setOperation] = useState("branch");
-  const [name, setName] = useState("");
-  const [copying, setCopying] = useState(false);
-  const command = commandOf(operation, name);
-  const copy = async () => {
-    if (!command || copying) return;
-    setCopying(true);
-    try {
-      await navigator.clipboard.writeText(command);
-      toast({ title: "Command copied", body: "Review and run it in the checkout terminal." });
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      toast({ title: "Could not copy", body: "Select the command and copy it manually.", tone: "failed" });
-    } finally {
-      setCopying(false);
-    }
-  };
+type Props = { folder: ChatFolder; refresh: () => void };
+export const GitCommands = ({ folder, refresh }: Props) => {
+  const [open, setOpen] = useState(false);
+  if (!window.matrixDesktop) return null;
   return (
-    <details className="shrink-0 border-b border-border px-3 py-1.5 text-small">
-      <summary className="cursor-pointer">Git commands · ↵</summary>
-      <div className="flex flex-col items-start gap-2 py-2">
-        <ChipSelect
-          label="Git command"
-          options={choices.map((choice) => ({ ...choice, icon: <GitBranch /> }))}
-          value={operation}
-          onValueChange={setOperation}
-        />
-        {operation === "branch" || operation === "worktree" ? (
-          <TextField label="New branch" value={name} onValueChange={setName} placeholder="fix-layout" maxLength={80} />
-        ) : null}
-        {command ? (
-          <>
-            <p className="wrap-anywhere text-muted-foreground">Run in {cwd}</p>
-            <code className="select-all font-mono text-mono wrap-anywhere">{command}</code>
-            <Button onClick={() => void copy()} disabled={copying}>
-              <Copy />
-              {copying ? "Copying…" : "Copy command · ↵"}
-            </Button>
-          </>
-        ) : (
-          <p className="text-muted-foreground">
-            Start with a letter or number. Use letters, numbers, dashes or underscores.
-          </p>
-        )}
-      </div>
-    </details>
+    <div className="flex max-h-80 shrink-0 flex-col items-start gap-2 overflow-y-auto border-b border-border px-3 py-1.5 text-small">
+      <Button variant="ghost" onClick={() => setOpen(!open)}>
+        {open ? "Close Git actions ↵" : "Git actions ↵"}
+      </Button>
+      {open ? (
+        <Repository folder={folder}>
+          {(state) => <Actions state={state} folder={folder} refresh={refresh} />}
+        </Repository>
+      ) : null}
+    </div>
   );
 };
+
+function Actions({ state, folder, refresh }: Props & { state: RepoState }) {
+  const [choice, setChoice] = useState("branch");
+  const [value, setValue] = useState("");
+  const [pending, setPending] = useState<GitOperation | null>(null);
+  const submit = () => {
+    if (choice === "branch") setPending({ kind: "branch", name: value });
+    else if (choice === "commit") setPending({ kind: "commit", message: value });
+    else if (choice === "push" || choice === "pr" || choice === "remove") setPending({ kind: choice });
+  };
+  if (pending)
+    return (
+      <GitConfirm
+        state={state}
+        folder={folder}
+        operation={pending}
+        cancel={() => setPending(null)}
+        done={(result) => {
+          toast({ title: "Git", body: result.message });
+          refresh();
+        }}
+      />
+    );
+  const options = [
+    { value: "branch", label: "New branch" },
+    {
+      value: "commit",
+      label: "Commit staged changes",
+      disabled: !state.staged.length,
+      hint: state.staged.length ? String(state.staged.length) : "Stage files first",
+    },
+    { value: "push", label: "Push to origin", disabled: !state.origin || !state.branch },
+    ...(state.github && state.branch ? [{ value: "pr", label: "Draft pull request" }] : []),
+    ...(state.managed ? [{ value: "remove", label: "Remove worktree" }] : []),
+  ];
+  const valid = choice === "branch" ? BranchName.safeParse(value).success : choice !== "commit" || !!value.trim();
+  return (
+    <>
+      <ChipSelect
+        label="Git action"
+        options={options}
+        value={choice}
+        onValueChange={(next) => {
+          setChoice(next);
+          setValue("");
+        }}
+      />
+      {choice === "branch" || choice === "commit" ? (
+        <TextField
+          label={choice === "branch" ? "New branch" : "Commit message"}
+          value={value}
+          onValueChange={setValue}
+          maxLength={choice === "branch" ? 120 : 500}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && valid && !event.nativeEvent.isComposing) submit();
+          }}
+        />
+      ) : null}
+      <Button disabled={!valid} onClick={submit}>
+        Review ↵
+      </Button>
+    </>
+  );
+}

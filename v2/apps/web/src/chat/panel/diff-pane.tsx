@@ -97,7 +97,7 @@ export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
         <span className="flex-1" />
         <IconButton size="sm" label="Refresh diff" icon={<RotateCw />} onClick={refresh} />
       </div>
-      <GitCommands cwd={cwd} />
+      <GitCommands folder={folder} refresh={refresh} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {diff.files.length === 0 ? (
           <StateMessage icon={<FileDiff />} title="No changes" body="The working tree matches the last commit." />

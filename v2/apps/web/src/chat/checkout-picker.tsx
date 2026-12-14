@@ -1,3 +1,4 @@
+import { Worktrees } from "./worktrees";
 import { ChatError, hostChats } from "@mos/client/chat";
 import { FolderPath } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
@@ -10,7 +11,8 @@ import type { ChatFolder } from "./folder";
 
 import { chatTab, setCheckout, useChatTab, type ChatTab } from "./tabs";
 
-const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => {
+const ChooseCheckout = ({ tab, folder, close }: { tab: ChatTab; folder: ChatFolder; close: () => void }) => {
+  const [trees, setTrees] = useState(false);
   const [path, setPath] = useState(tab.checkout?.path ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -55,6 +57,12 @@ const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => 
   };
   return (
     <div className="flex flex-col gap-1">
+      {window.matrixDesktop && folder.path ? (
+        <Button variant="ghost" onClick={() => setTrees(!trees)}>
+          {trees ? "Hide worktrees ↵" : "Choose or create worktree ↵"}
+        </Button>
+      ) : null}
+      {trees ? <Worktrees folder={folder} tab={tab} close={close} /> : null}
       <TextField
         autoFocus
         label="Existing Git checkout"
@@ -94,6 +102,7 @@ export const CheckoutPicker = ({ draftKey, folder }: { draftKey: string; folder:
     return (
       <ChooseCheckout
         key={[tab.projectId, tab.spaceId, tab.computerId].join(":")}
+        folder={folder}
         tab={tab}
         close={() => setEditing(false)}
       />

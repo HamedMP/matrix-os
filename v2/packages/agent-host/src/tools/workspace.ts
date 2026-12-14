@@ -1,3 +1,4 @@
+import { repositoryAction } from "./repository.ts";
 import type { Orchestrator } from "../orchestration/Orchestrator.ts";
 import { TurnId } from "../chat.ts";
 import { open, realpath } from "node:fs/promises";
@@ -15,6 +16,10 @@ export async function workspace(raw: unknown, host?: Orchestrator) {
     return { action: input.action };
   }
   const cwd = await realpath(await resolveFolder(input.cwd));
+  if (input.action === "repo" || input.action === "git") {
+    if (!host) throw new HostError("Chat host unavailable.");
+    return repositoryAction(host, cwd, input);
+  }
   if (input.action === "resolve") return WorkspaceReply.parse({ action: input.action, cwd });
   const path = await realpath(expandFolder(input.path));
   const child = relative(cwd, path);
