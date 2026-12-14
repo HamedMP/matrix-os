@@ -5,10 +5,11 @@ import { IconButton } from "@mos/ui/components/icon-button";
 import { StateMessage } from "@mos/ui/components/state-message";
 import { Button } from "@mos/ui/components/button";
 import { FileDiff, GitBranch, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { ChatFolder } from "../folder";
 import { chats } from "../live";
+import { GitCommands } from "./git-commands";
 
 type Loaded =
   | { readonly state: "loading" }
@@ -47,21 +48,18 @@ const read = (cwd: string, done: (loaded: Loaded) => void) =>
 export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const cwd = folder.path ?? "~";
-  const live = useRef(true);
   useEffect(() => {
-    live.current = true;
+    if (loaded.state !== "loading") return;
+    let live = true;
     read(cwd, (next) => {
-      if (live.current) setLoaded(next);
+      if (live) setLoaded(next);
     });
     return () => {
-      live.current = false;
+      live = false;
     };
-  }, [cwd]);
+  }, [cwd, loaded.state]);
   const refresh = () => {
     setLoaded({ state: "loading" });
-    read(cwd, (next) => {
-      if (live.current) setLoaded(next);
-    });
   };
 
   if (loaded.state === "loading")
@@ -97,6 +95,7 @@ export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
         <span className="flex-1" />
         <IconButton size="sm" label="Refresh diff" icon={<RotateCw />} onClick={refresh} />
       </div>
+      <GitCommands cwd={cwd} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {diff.files.length === 0 ? (
           <StateMessage icon={<FileDiff />} title="No changes" body="The working tree matches the last commit." />
