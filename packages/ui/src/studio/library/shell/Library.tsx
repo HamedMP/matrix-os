@@ -2,8 +2,9 @@
 
 import { ArrowUpRight, ChevronDown, ChevronRight, LayoutList, MessageSquare, Plus, Search, SquareTerminal } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
-import { Cut, Icon, Row, TabStrip } from "../ui";
+import { ContextMenu, Cut, Icon, Row, TabStrip } from "../ui";
 import type { TabItem } from "../ui";
+import type { MenuSection } from "../../shell/Menu";
 import { domain, type Directory } from "./nav";
 import { newPlaceLabels, placeId, PlaceContents, type PlaceRow, type PlacesByDirectory } from "./Places";
 
@@ -30,11 +31,12 @@ export interface LibrarySidebarProps {
   browser?: boolean;
   onMoveSession: (id: string, dest: string) => void;
   sidebarExtra?: ReactNode;
+  scopeMenu?: (row: PlaceRow) => readonly MenuSection[];
 }
 
 export function Library({ scopes, activePlace, selected, sessionCount, allSessions, onAllSessions, onChoose, onCreate,
   onSearch, onNewSession, onNewChat, onNewTerminal, onOverview, searchRef, sessionTabs, modifier, showHints, detached, onDirectory,
-  browser, onMoveSession, sidebarExtra }: LibrarySidebarProps) {
+  browser, onMoveSession, sidebarExtra, scopeMenu }: LibrarySidebarProps) {
   const [folded, setFolded] = useState<Partial<Record<Directory, boolean>>>({});
   const scope = activePlace?.label ?? "All computers";
   const activate = (event: MouseEvent<HTMLButtonElement>) => onSearch(event.currentTarget);
@@ -56,10 +58,12 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
             </div>
             {!folded[directory] && scopes[directory].map(row => {
               const current = placeId(row) === selected && !allSessions;
-              return <Row className="st-lib-place" key={placeId(row)} aria-current={current ? "page" : undefined}
-                data-active={current || undefined} aria-label={row.label} onClick={() => onChoose(row)} title={row.label}>
+              const menu = scopeMenu?.(row);
+              const cell = <Row className="st-lib-place" key={placeId(row)} aria-current={current ? "page" : undefined}
+                data-active={current || undefined} aria-label={row.label} data-place-key={placeId(row)} onClick={() => onChoose(row)} title={row.label}>
                 <PlaceContents row={row} current={current} owner={placeId(row) === (activePlace && placeId(activePlace))} />
               </Row>;
+              return menu?.length ? <ContextMenu key={placeId(row)} label={row.label} sections={menu}>{cell}</ContextMenu> : cell;
             })}
           </section>;
         })}

@@ -56,6 +56,7 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
   const controller = useStudioFolderBrowser();
+  const [librarySession, setLibrarySession] = useState<AbortSignal>();
   const [inventory, setInventory] = useState<{ dialog: AbortSignal; profile: AbortSignal; bindings: readonly SavedSshFolderBinding[] }>();
   const [inventoryRevision, refreshInventory] = useState(0);
   const view = useRef<AbortController | null>(null);
@@ -78,7 +79,7 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
   }), []);
 
   const binding = authority?.deviceId === deviceId && authority?.authGeneration === authGeneration ? authority : undefined;
-  const dialog = controller.request?.signal;
+  const dialog = controller.request?.signal ?? librarySession;
   const hasSavedMachines = machines.some(({ temporary }) => !temporary);
   useEffect(() => {
     if (!dialog || !binding || !hasSavedMachines) return;
@@ -122,23 +123,46 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
   }, [binding, computerName, catalogRevision]);
 
   const catalog = host.catalog;
-  const open = (initial?: StudioFolderBrowserInitialContext) => {
+  const startSession = (observer?: AbortSignal) => {
     const origin = view.current;
     if (!origin || origin.signal.aborted) return;
-    controller.close(false);
     session.current?.lifetime.abort();
     const lifetime = new AbortController();
+    const signal = AbortSignal.any([origin.signal, lifetime.signal, ...(observer ? [observer] : [])]);
     const focusedPane = readFocusedPane?.();
-    const current = () => !lifetime.signal.aborted && !origin.signal.aborted && !initial?.signal?.aborted
+    const current = () => !signal.aborted
       && useConnection.getState().authGeneration === authGeneration
       && (!readForeground || readForeground() === foreground) && readFocusedPane?.() === focusedPane;
     if (!current()) return;
-    session.current = { lifetime, current };
+    const lease = { lifetime, current };
+    session.current = lease;
+    return {
+      signal,
+      close() {
+        lifetime.abort();
+        if (session.current === lease) session.current = null;
+      },
+    };
+  };
+  const open = (initial?: StudioFolderBrowserInitialContext) => {
+    const lease = startSession(initial?.signal);
+    if (!lease) return;
+    controller.close(false);
     const selection = StudioComputerIdSchema.safeParse(selectedComputerId === "all" ? focusedComputerId : selectedComputerId);
     controller.open({
       ...initial, computerId: initial?.computerId ?? (selection.success ? selection.data : undefined),
-      signal: AbortSignal.any([origin.signal, lifetime.signal, ...(initial?.signal ? [initial.signal] : [])]),
+      signal: lease.signal,
     });
+  };
+  const openLibrarySession = (observer: AbortSignal) => {
+    const lease = startSession(observer);
+    if (!lease) return;
+    controller.close(false);
+    setLibrarySession(lease.signal);
+    return () => {
+      lease.close();
+      setLibrarySession(current => current === lease.signal ? undefined : current);
+    };
   };
 
   const authorityCurrent = () => Boolean(binding && !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration);
@@ -193,17 +217,19 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
         return opened ? { status: "opened" } : { status: "error", code: current() ? "unavailable" : "target_changed" };
       }
     };
+  const librarySignal = controller.request ? undefined : librarySession;
+  const libraryCurrent = () => librarySignal?.aborted !== true;
   const local: StudioFolderBrowserBinding | null = binding && catalog && !/^win/i.test(navigator.platform) ? {
     key: catalog.key,
-    signal: binding.signal,
-    listFolders: listNative(STUDIO_LOCAL_COMPUTER_ID),
+    signal: librarySignal ? AbortSignal.any([binding.signal, librarySignal]) : binding.signal,
+    listFolders: listNative(STUDIO_LOCAL_COMPUTER_ID, libraryCurrent),
     async normalizeAbsolutePath(path, signal) {
-      const current = requestCurrent(signal);
+      const current = requestCurrent(signal, libraryCurrent);
       if (!current()) return null;
       const result = await invoke("deeplink:resolve-open-folder", { path });
       return current() ? result.path : null;
     },
-    openProject: projectOpener(STUDIO_LOCAL_COMPUTER_ID),
+    openProject: projectOpener(STUDIO_LOCAL_COMPUTER_ID, undefined, libraryCurrent),
   } : null;
 
   const bindingFor = (id: StudioComputerId): StudioFolderBrowserBinding | null => {
@@ -263,5 +289,5 @@ export function useNativeProjectIngress({ deviceId, computerName, computers, mac
     const id = StudioComputerIdSchema.safeParse(computerId);
     if (id.success) open({ computerId: id.data, path });
   };
-  return { host, controller, browserHost, open, browseFolders };
+  return { host, controller, browserHost, open, browseFolders, openLibrarySession };
 }

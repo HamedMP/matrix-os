@@ -12,6 +12,7 @@ export interface TabItem extends TabActions {
   title: string;
   focusId?: string;
   label?: string;
+  description?: string;
   detail?: ReactNode;
   tooltip?: string;
   mark?: ReactNode;
@@ -93,7 +94,7 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
                 role="tab" aria-selected={Boolean(item.selected)} tabIndex={index === Math.max(0, active) ? 0 : -1}
                 title={(item.tooltip ?? item.label ?? item.title) + shortcut + (item.preview ? " · Preview · Click to keep" : "")}
                 aria-label={item.label ?? item.title} aria-current={item.selected ? "page" : undefined}
-                aria-description={item.preview ? "Preview. Click to keep this tab open." : undefined}>
+                aria-description={item.preview ? "Preview. Click to keep this tab open." : item.description}>
                 {item.pinned && <Pin className="st-lib-pin" size={12} aria-label="Pinned" />}
                 {item.mark}
                 <span className="st-lib-cut st-lib-tab-name">{item.title}{item.detail}</span>

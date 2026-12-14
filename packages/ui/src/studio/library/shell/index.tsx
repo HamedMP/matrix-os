@@ -1,6 +1,7 @@
 "use client";
 
-import { Bell, ChevronLeft, ChevronRight, GitBranch, List, MessageSquare, PanelLeft, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, GitBranch, Layers, List, MessageSquare, PanelLeft, Pencil, Pin, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
+import { toast } from "sonner";
 import { cloneElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../model/sidebar-v1";
 import type { SidebarRow } from "../../model/session-tree";
@@ -47,6 +48,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   main: ReactNode;
   footer?: ReactNode;
   overlay?: ReactNode;
+  inline?: ReactNode;
   statusActions?: ReactNode;
   sidebarExtra?: ReactNode;
   rightPanel?: ReactNode;
@@ -67,6 +69,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
 const ALL: PlaceRow = { key: "all", scope: STUDIO_SIDEBAR_ALL, label: "All computers" };
 const EMPTY_ORDER: TabOrder = { order: [], pins: [] };
 const isSession = (tab: TabView) => tab.kind === "terminal" || tab.kind === "chat";
+const sessionBadge = { working: "Working", "needs-you": "Needs you", done: "Done", none: null, dirty: null } as const;
 
 function entriesFor(row: PlaceRow | undefined): TabView["computer"] {
   return row?.computer ? { ...row.computer, name: row.label } : { name: row?.label ?? "", kind: "matrix", connection: "unavailable" };
@@ -397,6 +400,36 @@ function LibraryRoot(host: LibraryShellProps) {
     if (host.renderDialogs) lib.editPlace(place);
     else host.scopeMenu?.(place)?.flatMap(section => section.items).find(item => item.id === "space-rename")?.onSelect();
   }
+  function sidebarScopeMenu(row: PlaceRow) {
+    if (row.scope.kind === "all" || !host.renderDialogs) return [];
+    const edit = {
+      id: "edit-place", label: row.scope.kind === "space" ? "Edit Space" : row.scope.kind === "project" ? "Edit project" : "Edit computer",
+      icon: Pencil, onSelect: () => lib.editPlace(row, Array.from(frame.current?.querySelectorAll<HTMLButtonElement>("[data-place-key]") ?? [])
+        .find(el => el.dataset.placeKey === placeId(row))),
+    };
+    const items: MenuEntry[] = [edit];
+    if (row.scope.kind === "project") {
+      items.push({ id: "add-project", label: "Add to Space", icon: Layers, onSelect: () => startMembership(row) });
+    } else if (row.scope.kind === "space") {
+      const controller = host.spacesController;
+      const snapshot = controller?.getSnapshot();
+      const record = snapshot?.status === "ready" && snapshot.spaces.find(({ id }) => `user:${id}` === row.scope.id);
+      const authority = controller?.captureAuthority();
+      if (controller && record && authority) {
+        items.push({ id: "pin-space", label: record.pinned ? "Unpin Space" : "Pin Space", icon: Pin, onSelect() {
+          const canDispatch = () => controller.captureAuthority() === authority;
+          if (!canDispatch()) return;
+          void controller.update({ id: record.id, baseRevision: record.revision, pinned: !record.pinned }, { canDispatch })
+            .catch((error: unknown) => {
+              if (!canDispatch()) return;
+              console.warn("[studio] Space pin update failed", error instanceof Error ? error.name : "UnknownError");
+              toast.error("Could not update the Space pin.");
+            });
+        } });
+      }
+    }
+    return [{ id: "place", items }];
+  }
   function membership(anchor: HTMLElement, entry: MenuEntry) {
     dropTransient();
     setMembershipMenu({ anchor, entry });
@@ -422,14 +455,19 @@ function LibraryRoot(host: LibraryShellProps) {
       const MachineIcon = STUDIO_COMPUTER_ICONS[tab.computer.kind];
       const Mark = tab.icon ?? (tab.kind === "chat" ? MessageSquare : STUDIO_KIND_ICONS[tab.kind === "project" ? "project" : "file"]);
       const pinned = lib.pinned.includes(tab.id);
+      const badge = tab.badge && sessionBadge[tab.badge];
       const move = kind === "place" ? moveTop : moveSession;
       const action = (id: string | undefined) => id && pinned === lib.pinned.includes(id) ? () => move(tab.id, id) : undefined;
       return {
         id: tab.id, title: tab.title, focusId: row ? undefined : `st-tab-${tab.id}`, label: row ? `${placeKind(row)} · ${row.label}` : tab.title,
+        description: kind === "session" ? machineName(tab.computer.name) : undefined,
         preview: lib.preview === tab.id, selected: tab.id === (kind === "place" ? selectedTop : sessionSelected), pinned,
         mark: row ? <PlaceMark row={row} /> : tab.kind === "terminal" ? <SessionMark driver={tab.agent} label={tab.agent ?? "Terminal"} terminal={!tab.agent} size={16} /> : <Mark size={16} aria-hidden />,
         detail: branch && <small className="st-lib-session-branch"><GitBranch size={11} />{branch}</small>,
-        accessory: kind === "session" && <Machine icon={MachineIcon} label={machineName(tab.computer.name)} />,
+        accessory: kind === "session" && <>
+          {badge && <State status={badge} />}
+          <Machine icon={MachineIcon} label={machineName(tab.computer.name)} />
+        </>,
         onSelect: () => activate(tab.id), onClose: () => close(tab.id), onPin: row || kind === "session" ? () => lib.pin(tab.id) : undefined,
         onMoveBefore: action(rows[index - 1]?.id), onMoveAfter: action(rows[index + 1]?.id),
         onEdit: row && row.scope.kind !== "computer" && row.scope.kind !== "all" ? { label: row.scope.kind === "space" ? "Edit Space" : "Edit project", select: () => placeEdit(row) } : undefined,
@@ -504,9 +542,9 @@ function LibraryRoot(host: LibraryShellProps) {
           onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch} onDirectory={show}
           onNewSession={openNew} onNewChat={lib.onNewChat} onNewTerminal={lib.onNew} onOverview={showOverview} searchRef={search}
           sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "place" : "session")}
-          onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} />
+          onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} scopeMenu={sidebarScopeMenu} />
       }>
-      <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page ?? renderChatDraft()} rightPanel={host.rightPanel}
+      <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page ?? renderChatDraft()} inline={host.inline} rightPanel={host.rightPanel}
         onEngage={lib.keep} bar={{
           tabs: top.length ? items(top, "place") : [], sessionTabs: detached?.edge === "top" ? items(left, "session") : undefined,
           toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, placePicker: <LibraryPicker lib={pickerHost} />,

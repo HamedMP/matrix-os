@@ -3,14 +3,15 @@ import type { ReactNode } from "react";
 import { Button } from "../../../Button";
 import { PlaceBar, type PlaceBarProps } from "./PlaceBar";
 
-export function Workspace({ bar, main, page, rightPanel, onEngage }: {
-  bar: PlaceBarProps; main: ReactNode; page?: ReactNode; rightPanel?: ReactNode; onEngage: () => void;
+export function Workspace({ bar, main, page, inline, rightPanel, onEngage }: {
+  bar: PlaceBarProps; main: ReactNode; page?: ReactNode; inline?: ReactNode; rightPanel?: ReactNode; onEngage: () => void;
 }) {
   const showingPage = page != null;
   return <main className="st-lib-work" id="st-lib-workspace" tabIndex={-1}>
     <div className="st-lib-card">
       <PlaceBar {...bar} />
       <div className="st-lib-workspace" onPointerDownCapture={onEngage} onFocusCapture={onEngage}>
+        {inline}
         <div className="st-lib-engine" hidden={showingPage} inert={showingPage}>{main}</div>
         {showingPage && <div className="st-lib-page">{page}</div>}
       </div>

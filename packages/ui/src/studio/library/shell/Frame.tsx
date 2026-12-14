@@ -42,9 +42,9 @@ export function Frame({ collapsed, native, nativeLights, sidebarWidth, onWidthCh
     data-native={native || undefined} data-native-lights={nativeLights || undefined} data-closing={closing || undefined}
     style={{ "--st-lib-sidebar-width": `${width}px` } as CSSProperties}>
     <a className="st-lib-skip" href="#st-lib-workspace">Skip to session</a>
-    <header className="st-lib-brand" inert={collapsed}>{brand}</header>
-    <div className="st-lib-rail" inert={collapsed}>{rail}</div>
-    <aside className="st-lib-sidebar ph-no-capture" aria-label="Library" inert={collapsed}>{sidebar}</aside>
+    <header className="st-lib-brand" data-studio-nav inert={collapsed}>{brand}</header>
+    <div className="st-lib-rail" data-studio-nav inert={collapsed}>{rail}</div>
+    <aside className="st-lib-sidebar ph-no-capture" data-studio-nav aria-label="Library" inert={collapsed}>{sidebar}</aside>
     {!collapsed && onWidthChange && <div className="st-lib-sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical"
       aria-valuemin={STUDIO_SIDEBAR_WIDTH.min} aria-valuemax={STUDIO_SIDEBAR_WIDTH.max} aria-valuenow={width} tabIndex={0}
       onPointerDown={event => {

@@ -27,7 +27,7 @@ export function PlaceBar({ tabs, sessionTabs, toggleSidebar, collapsed, onMoveTa
   onSplit, onTogglePlaces, placesVisible, overviewLabel, onOverview, detached, pageLabel, modifier, showHints, chrome }: PlaceBarProps) {
   const strip = sessionTabs ?? tabs;
   const showTabs = placesVisible || sessionTabs;
-  return <div className="st-lib-tabs">
+  return <div className="st-lib-tabs" data-studio-nav>
     {chrome}
     <Icon cls={collapsed && !detached ? undefined : "st-lib-mobile-sidebar"} icon={PanelLeft} label="Expand sidebar" action={toggleSidebar} />
     {!showTabs && overviewLabel && <Row className="st-lib-scope-tab" onClick={onOverview}>{overviewLabel}</Row>}

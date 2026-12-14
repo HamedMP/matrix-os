@@ -882,7 +882,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
-  const [projectSession, setProjectSession] = useState(false);
   const pageAgent = useLibraryAgentLaunch(message => toast.error(message));
   function launchLibraryPage(kind: LaunchKind, target: PageLaunchTarget) {
     const id = target.computerId ?? target.checkout?.computerId;
@@ -934,14 +933,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     },
     onLaunch: launchLibraryPage,
     onProjectComplete: refreshFleet,
-    onProjectSession(signal) {
-      setProjectSession(true);
-      nativeProject.open({ signal });
-      return () => {
-        nativeProject.controller.close(false);
-        setProjectSession(false);
-      };
-    },
+    onProjectSession: nativeProject.openLibrarySession,
   });
   const newSpace = spacesAuthorityKey && spacesSnapshot.status==="ready" ? () => {
     setLayout({ sidebarCollapsed:false });
@@ -1221,12 +1213,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
               computerLabel={computers.find(item => item.id === inlineCreate.place.computerId)?.label ?? "This computer"}
               onClose={() => setInlineCreate(null)} />
           ) : undefined}
-        main={<>
+        inline={<>
           <ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />
-          {nativeProject.controller.request && !projectSession ? <StudioFolderBrowserDialog controller={nativeProject.controller}
+          {nativeProject.controller.request ? <StudioFolderBrowserDialog controller={nativeProject.controller}
             host={nativeProject.browserHost} embedded /> : null}
-          {main}
         </>}
+        main={main}
         rightPanel={layout.rightPanel.open ? (
           <RightPanelHost context={panelContext} tabId={layout.rightPanel.tab} width={layout.rightPanel.width} isFlagOn={isFlagOn}
             onTabChange={tab => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
