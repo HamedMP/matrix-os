@@ -1,31 +1,29 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, GitBranch, List, MessageSquare, PanelLeft, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, GitBranch, List, MessageSquare, PanelLeft, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../model/sidebar-v1";
 import type { SidebarRow } from "../../model/session-tree";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS } from "../../icon-map";
-import { HerdrAgentMark } from "../../../terminal/HerdrAgentMark";
 import { LibraryContext, directories, type LibraryPage, type LibraryProps, type LibraryState } from "../../shell/LibraryContext";
-import { modifierLabel, useLibraryBindings } from "../../shell/library-bindings";
-import type { Row as KeyRow } from "../../shell/library-navigation";
 import type { MenuEntry } from "../../shell/Menu";
 import type { TabView } from "../../shell/TabBar";
-import { useLibraryKeys } from "../../shell/use-library-keys";
-import { Flyout, Icon, Machine, Row, Sheet, moveTab, orderedTabs, pin, type TabItem, type TabOrder } from "../ui";
+import { LibraryKeyFlyout, modifierLabel, saveWindowTabs, useLibraryKeys, type LibraryAction, type LibraryMode, type NumberTarget } from "../keys";
+import { LibraryFind, LibraryPicker, LibrarySessionsPage, SessionMark, sessionEntries } from "../sessions";
+import { Flyout, Icon, Machine, Row, Sheet, State, moveTab, orderedTabs, pin, type TabItem, type TabOrder } from "../ui";
 import { useLibraryMotion } from "../ui/motion";
 import { Frame } from "./Frame";
 import { Library } from "./Library";
 import { domain, initialNavigation, loc, stepHistory, visit, type Directory, type LibraryLocation } from "./nav";
 import { closePlace, keepPlace, movePlace, openPlace, overview, pinPlace, previewPlace, type PlaceState } from "./placeTabs";
 import { readLibraryLayout, writeLibraryLayout } from "./preferences";
-import { Places, PlaceMark, placeDirectory, placeId, placeKind, type PlaceRow } from "./Places";
+import { PlaceMark, placeId, placeKind, type PlaceRow } from "./Places";
 import { NoOpenTabs, Workspace } from "./Workspace";
 import { closeSession, openFocus, reopenSession, setWindowTabs } from "./windowModel";
 import "./library.css";
 
 type SessionRow = Extract<SidebarRow, { type: "session" | "chat" }>;
-type FlyoutKind = "places" | "new" | "agent";
+type FlyoutKind = "new" | "agent" | "find";
 type PlaceDialog =
   | { kind: "edit"; row: PlaceRow; anchor: HTMLElement }
   | { kind: "membership"; resource: "project"; place: PlaceRow; anchor: HTMLElement }
@@ -55,8 +53,6 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   onToggleSidebar: () => void;
   onCloseWindow?: () => void;
   onSplit?: () => void;
-  onSettings?: (anchor: HTMLElement) => void;
-  onShortcuts?: () => void;
   onDetach?: (place: PlaceRow) => void;
   focusedPlace?: string;
   renderPage?: (state: LibraryRenderState) => ReactNode;
@@ -82,13 +78,14 @@ export function LibraryShell(props: LibraryShellProps) {
 function LibraryRoot(host: LibraryShellProps) {
   const { activeId, model } = host;
   useLibraryMotion();
-  const keys = useLibraryBindings();
-  const [hint, setHint] = useState<KeyRow>();
-  const [quick, setQuick] = useState(false);
+  const [mode, setMode] = useState<LibraryMode>();
   const [placesVisible, setPlacesVisible] = useState(true);
   const [detached, setDetached] = useState(() => host.focusedPlace ? openFocus(host.focusedPlace) : undefined);
-  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean }>();
+  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean; status?: string }>();
   const [dialog, onDialog] = useState<PlaceDialog | null>(null);
+  const [keyPanel, setKeyPanel] = useState<{ panel: "keys" | "settings"; anchor: HTMLElement; open: boolean }>();
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const shortcutsButton = useRef<HTMLButtonElement>(null);
   const [restoredLayout, setRestoredLayout] = useState(false);
   const [sessionOrders, setSessionOrders] = useState<Record<string, TabOrder>>({});
   const jump = useRef<Array<() => void>>([]);
@@ -136,7 +133,8 @@ function LibraryRoot(host: LibraryShellProps) {
   const placeRow = (id: string) => places.find(row => placeId(row) === id);
   const placeIds = placeState.tabs.filter(tab => Boolean(placeRow(tab.id))).map(tab => tab.id);
   const hostTabs = host.tabs.filter(tab => !isSession(tab));
-  const dropTransient = () => { setFlyout(current => current?.open ? { ...current, open: false } : current); onDialog(null); setQuick(false); };
+  const closeKeyPanel = () => setKeyPanel(current => current?.open ? { ...current, open: false } : current);
+  const dropTransient = () => { setFlyout(current => current?.open ? { ...current, open: false } : current); closeKeyPanel(); onDialog(null); };
 
   const storageKey = `studio.library.layout.v1:${host.account ?? "local"}`;
   useEffect(() => {
@@ -272,11 +270,10 @@ function LibraryRoot(host: LibraryShellProps) {
     setPlaceState(current => keepPlace(current));
     action();
   }
-  function show(page: LibraryPage | null, jumpMode = false) {
+  function show(page: LibraryPage | null) {
     if (!page) showOverview();
     else if (directories.some(name => name === page)) navigate({ kind: "directory", directory: page as Directory });
     else navigate({ kind: "sessions", view: page as Extract<LibraryLocation, { kind: "sessions" }>["view"] });
-    setQuick(jumpMode);
   }
   const sessionSelected = route.kind === "session" || route.kind === "host" ? activeId : null;
   const activePlaceTab = "place" in route ? placeState.active : undefined;
@@ -287,18 +284,28 @@ function LibraryRoot(host: LibraryShellProps) {
     return [{ id: tab.id, title: row.label, kind: row.scope.kind === "project" ? "project" : "computer", computer: entriesFor(row) } satisfies TabView];
   }), ...hostTabs];
   const left = sessionIds.flatMap(id => sessionView(id) ?? []);
-  const searchStudio = () => host.onSearchStudio?.();
-  function showFlyout(kind: FlyoutKind, anchor: HTMLElement) {
-    setFlyout(current => ({ kind, anchor, open: !(current?.open && current.kind === kind && current.anchor === anchor) }));
+  function showKeyPanel(panel: "keys" | "settings") {
+    const anchor = (panel === "keys" ? shortcutsButton : settingsButton).current;
+    if (anchor) setKeyPanel(current => ({ panel, anchor, open: !(current?.open && current.panel === panel) }));
   }
-  const onSearch = () => searchStudio();
+  function showFlyout(kind: FlyoutKind, anchor: HTMLElement, status?: string) {
+    setFlyout(current => ({ kind, anchor, status, open: !(current?.open && current.kind === kind && current.anchor === anchor && current.status === status) }));
+  }
+  const onSearch = (anchor: HTMLElement) => showFlyout("find", anchor);
   const pickPlaceAnchor = () => frame.current?.querySelector<HTMLButtonElement>('[aria-label="Open place"]') ?? search.current;
+  const bindings = useLibraryKeys({ browser, detached: Boolean(detached), onAction: runShortcut, onChoice(index) {
+    const choice = jump.current[index];
+    if (!choice) return false;
+    choice();
+    return true;
+  } });
+  const { bindings: keys, hint, quick, windowPosition } = bindings;
   const lib: LibraryState = {
-    ...host, children: null, keys, top: detached ? [] : top, left, activeTop: selectedTop ?? null, activeLeft: sessionSelected,
+    ...host, children: null, keys: { ...keys, directory: keys.directory === "Meta+Shift" ? "Alt" : keys.directory }, top: detached ? [] : top, left, activeTop: selectedTop ?? null, activeLeft: sessionSelected,
     preview: placeState.tabs.find(tab => tab.preview)?.id ?? null,
     pinned: [...placeState.tabs.filter(tab => tab.pinned).map(tab => tab.id), ...sessionOrder.pins],
     scopes, page: route.kind === "directory" ? route.directory : route.kind === "sessions" ? route.view ?? "All sessions" : null,
-    quick, hint, jump, show, choose, onClose: close, onActivate: activate,
+    quick: Boolean(quick), hint: hint === "place" ? "top" : hint === "session" ? "left" : undefined, jump, show, choose, onClose: close, onActivate: activate,
     onOpen(row) { newSession(() => host.onOpen(row)); },
     onNew() { newSession(host.onNew); },
     onNewChat() { newSession(host.onNewChat); },
@@ -317,7 +324,59 @@ function LibraryRoot(host: LibraryShellProps) {
       else showOverview();
     },
   };
-  useLibraryKeys(lib, setHint, () => setQuick(false));
+  const meter = sessionEntries(lib);
+  const working = meter.filter(session => session.status === "Working").length;
+  const attention = meter.filter(session => session.status === "Needs you").length;
+  const pickerHost = {
+    ...lib, placeMark: (row: PlaceRow) => <PlaceMark row={row} />,
+    create: Object.fromEntries(domain.map(directory => [directory, (anchor: HTMLElement) => create(directory, anchor)])),
+  };
+  const views = ["All sessions", "Agents", "Terminals", "Chats"] as const;
+  const toggle = () => {
+    if (!detached) { host.onToggleSidebar(); return; }
+    const edge = detached.edge === "top" ? "left" : "top";
+    saveWindowTabs(edge);
+    setDetached(setWindowTabs(detached, edge));
+  };
+  function jumpTo(target: NumberTarget) {
+    if (target.type === "place" || target.type === "tab") {
+      const row = (target.type === "place" ? top : left)[target.i];
+      if (row) activate(row.id);
+      return;
+    }
+    const row = target.i === -1 && target.type === "machine" ? ALL : (target.type === "machine" ? scopes.Computers : scopes.Spaces)[target.i];
+    if (row) choose(row);
+  }
+  function runShortcut(action: LibraryAction) {
+    switch (action.type) {
+      case "view": {
+        const view = "kind" in action.target ? views[action.target.kind + 1] : domain[action.target.section];
+        if (view) show(view);
+        break;
+      }
+      case "history": travel(action.delta); break;
+      case "overview": showOverview(); break;
+      case "chat": lib.onNewChat(); break;
+      case "terminal": lib.onNew(); break;
+      case "toggle": toggle(); break;
+      case "find": {
+        const anchor = collapsed ? pickPlaceAnchor() : search.current;
+        if (anchor) onSearch(anchor);
+        break;
+      }
+      case "settings": showKeyPanel("settings"); break;
+      case "keys": showKeyPanel("keys"); break;
+      case "close": {
+        if (keyPanel?.open || flyout?.open || dialog) dropTransient();
+        else if (action.row === "top" && lib.page) { if (lib.backward) travel(-1); else showOverview(); }
+        else if (action.row === "top" && !detached && selectedTop) close(selectedTop);
+        else if (sessionSelected) close(sessionSelected);
+        break;
+      }
+      case "escape": dropTransient(); break;
+      default: jumpTo(action);
+    }
+  }
 
   function placeEdit(place: PlaceRow) {
     if (host.renderDialogs) lib.editPlace(place);
@@ -353,7 +412,7 @@ function LibraryRoot(host: LibraryShellProps) {
       return {
         id: tab.id, title: tab.title, focusId: row ? undefined : `st-tab-${tab.id}`, label: row ? `${placeKind(row)} · ${row.label}` : tab.title,
         preview: lib.preview === tab.id, selected: tab.id === (kind === "place" ? selectedTop : sessionSelected), pinned,
-        mark: row ? <PlaceMark row={row} /> : tab.kind === "terminal" ? <HerdrAgentMark agent={tab.agent} decorative /> : <Mark size={16} aria-hidden />,
+        mark: row ? <PlaceMark row={row} /> : tab.kind === "terminal" ? <SessionMark driver={tab.agent} label={tab.agent ?? "Terminal"} terminal={!tab.agent} size={16} /> : <Mark size={16} aria-hidden />,
         detail: branch && <small className="st-lib-session-branch"><GitBranch size={11} />{branch}</small>,
         accessory: kind === "session" && <Machine icon={MachineIcon} label={machineName(tab.computer.name)} />,
         onSelect: () => activate(tab.id), onClose: () => close(tab.id), onPin: row || kind === "session" ? () => lib.pin(tab.id) : undefined,
@@ -371,12 +430,10 @@ function LibraryRoot(host: LibraryShellProps) {
     if (!anchor.isConnected) search.current?.focus();
   }
   const slots: LibraryRenderState = { route, place, lib, dialog, onDialog, onRoute: navigate, onSearch };
-  const page = host.renderPage?.(slots) ?? (route.kind === "sessions" || route.kind === "directory" ? (
-    <div className="st-lib-empty"><h2>{route.kind === "directory" ? route.directory : route.view ?? "All sessions"}</h2></div>
-  ) : null);
+  const page = route.kind === "sessions" ? <LibrarySessionsPage key={mode?.name} lib={{ ...lib, onNewSession: anchor => showFlyout("new", anchor) }} />
+    : host.renderPage?.(slots) ?? (route.kind === "directory" ? <div className="st-lib-empty"><h2>{route.directory}</h2></div> : null);
   const openNew = (anchor: HTMLElement) => showFlyout("new", anchor);
   const agentChooser = host.newMenu?.flatMap(section => section.items).find(entry => entry.id === "new-terminal")?.panel;
-  const toggle = () => detached ? setDetached(setWindowTabs(detached, detached.edge === "top" ? "left" : "top")) : host.onToggleSidebar();
   const topLabel = detached ? "⌘" : modifierLabel(keys.top);
   const leftLabel = detached ? "⌘" : modifierLabel(keys.left);
 
@@ -392,37 +449,38 @@ function LibraryRoot(host: LibraryShellProps) {
         {quick ? <strong role="status">1–9 to open · Esc to cancel</strong> : host.footer}
         <span className="st-lib-spacer" />
         {host.statusActions}
-        {host.onSettings && <Icon icon={Settings2} label="Studio settings" onClick={event => host.onSettings?.(event.currentTarget)} />}
-        {host.onShortcuts && <Row onClick={host.onShortcuts}>Shortcuts <kbd>?</kbd></Row>}
+        <Icon ref={settingsButton} icon={Settings2} label="Studio settings" action={() => showKeyPanel("settings")} />
+        <Row ref={shortcutsButton} onClick={() => showKeyPanel("keys")}>Shortcuts <kbd>?</kbd></Row>
+        <Row onClick={event => showFlyout("find", event.currentTarget, "Working")}><State status="Working" />{working} working</Row>
+        <Row onClick={event => showFlyout("find", event.currentTarget, "Needs you")}><Bell />{attention} need you</Row>
       </>}
       sidebar={
         <Library scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} activePlace={place} selected={currentPlace}
           allSessions={route.kind === "sessions"} sessionCount={sessions.length} detached={Boolean(detached)} browser={browser}
           onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch} onDirectory={show}
           onNewSession={openNew} onNewChat={lib.onNewChat} onNewTerminal={lib.onNew} onOverview={showOverview} searchRef={search}
-          sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "top" : "left")}
+          sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "place" : "session")}
           onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} />
       }>
       <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page} rightPanel={host.rightPanel}
         onEngage={lib.keep} bar={{
           tabs: top.length ? items(top, "place") : [], sessionTabs: detached?.edge === "top" ? items(left, "session") : undefined,
-          toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, onOpenPlace: anchor => showFlyout("places", anchor),
+          toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, placePicker: <LibraryPicker lib={pickerHost} />,
           onNewSession: openNew, onSearch, onSplit: page == null ? host.onSplit : undefined,
           onTogglePlaces: detached ? toggle : () => setPlacesVisible(current => !current),
           placesVisible: placesVisible && !detached, overviewLabel: place.label, onOverview: showOverview, detached: Boolean(detached),
           pageLabel: route.kind === "sessions" ? route.view ?? "All sessions" : route.kind === "directory" ? route.directory : route.kind === "new-project" ? "New project" : undefined,
-          modifier: topLabel, showHints: hint === "top",
+          modifier: topLabel, showHints: hint === "place",
           chrome: collapsed && host.onCloseWindow ? <button className="st-lib-window-close" type="button" aria-label="Close Studio window" title="Close window" onClick={host.onCloseWindow} /> : undefined,
         }} />
     </Frame>
-    {flyout && <Flyout key={flyout.kind} anchor={flyout.anchor} open={flyout.open} label={flyout.kind === "places" ? "Go to" : "New session"} onClose={dropTransient}>
-      {flyout.kind === "places" ? <Places scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} initial={placeDirectory(place)}
-        onChoose={choose} onDirectory={directory => show(directory)} onClose={dropTransient}
-        onCreate={directory => create(directory, flyout.anchor)} /> : flyout.kind === "agent" ? agentChooser?.() : <div className="st-lib-new-menu">
+    {flyout?.kind === "find" && flyout.open && <LibraryFind lib={pickerHost} anchor={flyout.anchor} status={flyout.status} onClose={dropTransient} />}
+    {flyout && flyout.kind !== "find" && <Flyout key={flyout.kind} anchor={flyout.anchor} open={flyout.open} label="New session" onClose={dropTransient}>
+      {flyout.kind === "agent" ? agentChooser?.() : <div className="st-lib-new-menu">
         <Row onClick={lib.onNewChat}><MessageSquare />New chat <kbd>⌘N</kbd></Row>
         {agentChooser && <Row onClick={() => showFlyout("agent", flyout.anchor)}><Terminal />New agent</Row>}
         <Row onClick={lib.onNew}><SquareTerminal />New terminal <kbd>⌘T</kbd></Row>
-        <Row onClick={() => { dropTransient(); searchStudio(); }}><List />Open existing session</Row>
+        <Row onClick={() => onSearch(flyout.anchor)}><List />Open existing session</Row>
         <Row onClick={() => create("Projects", flyout.anchor)}><Plus />New project</Row>
         {host.create?.Spaces && <Row onClick={() => create("Spaces", flyout.anchor)}><Plus />New Space</Row>}
       </div>}
@@ -435,6 +493,12 @@ function LibraryRoot(host: LibraryShellProps) {
         }}>{item.label}</Row>)}
       </Sheet>
     </Flyout>}
+    {keyPanel && <LibraryKeyFlyout panel={keyPanel.panel} anchor={keyPanel.anchor} open={keyPanel.open}
+      bindings={keys} windowPosition={windowPosition} browser={browser} detached={Boolean(detached)}
+      rows={{ place: top, tab: left, machine: scopes.Computers.map(row => ({ id: placeId(row), title: row.label })),
+        space: scopes.Spaces.map(row => ({ id: placeId(row), title: row.label })) }}
+      onClose={closeKeyPanel} onJump={jumpTo} onCustomize={() => showKeyPanel("settings")}
+      onApplyMode={next => { setMode(next); show(next.view); }} />}
     {host.overlay}
     {host.renderDialogs?.(slots)}
   </LibraryContext.Provider>;

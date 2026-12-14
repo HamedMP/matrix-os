@@ -1051,8 +1051,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           });
         } : undefined}
         onSplit={activeTerminalTabId && !activeTabEntry?.sharedScopeId ? () => splitStudioFocusedPane(activeTerminalTabId) : undefined}
-        onSettings={() => studioHost.host.openSettings("general")}
-        onShortcuts={() => setSheetOpen(true)}
         brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews}
           agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
         statusActions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"

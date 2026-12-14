@@ -940,8 +940,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onSidebarWidthChange={sidebarWidth => setLayout({ sidebarWidth })}
         onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
         onSplit={activePaletteTerminal ? () => splitStudioFocusedPane(activePaletteTerminal) : undefined}
-        onSettings={() => openSettings()}
-        onShortcuts={() => setSheetOpen(true)}
         brand={viewMenu}
         rail={<LibraryRail activeId={settingsTakeover ? "settings" : mainAreaRail ?? (pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId)}
           isFlagOn={shellFlagLookup} customize={railCustomize} onSelect={id => {
