@@ -8,5 +8,5 @@ export const sessionTreeRowMeta = {
   limits: {},
   allowedClasses: [],
   allowedStyles: [],
-  example: "<ul><SessionTreeRow node={session} showComputer /></ul>",
+  example: "<ul><SessionTreeRow session={session} now={now} /></ul>",
 } satisfies ComponentMeta;

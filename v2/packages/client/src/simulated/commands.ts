@@ -159,6 +159,12 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
         }),
       );
     }
+    case "unlinkSession": {
+      const space = world.spaces.find((candidate) => candidate.id === command.spaceId);
+      if (!space || !space.sessionIds.includes(command.sessionId)) return fail(world, "not-found");
+      const sessionIds = space.sessionIds.filter((id) => id !== command.sessionId);
+      return done(replaceSpace(world, { ...space, sessionIds }));
+    }
     case "deleteSpace": {
       const index = world.spaces.findIndex((space) => space.id === command.id);
       const space = world.spaces[index];

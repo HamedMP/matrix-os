@@ -107,6 +107,7 @@ export const LibraryCommand = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("deleteSpace"), id: SpaceId }),
   z.object({ type: z.literal("linkProject"), spaceId: SpaceId, projectId: ProjectId }),
+  z.strictObject({ type: z.literal("unlinkSession"), spaceId: SpaceId, sessionId: SessionId }),
   z.object({ type: z.literal("unlinkProject"), spaceId: SpaceId, projectId: ProjectId }),
   z.object({ type: z.literal("undoDelete") }),
   z.object({

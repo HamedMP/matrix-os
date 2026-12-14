@@ -221,7 +221,7 @@ const localItem = (world: WorldSnapshot, computerId: ComputerId, facts: Terminal
     parentId: null,
     mark: <SessionMark facts={facts} />,
     sessionIds: [facts.sessionId],
-    spaceIds: [],
+    spaceIds: world.spaces.filter((space) => space.sessionIds.includes(facts.sessionId)).map((space) => space.id),
     tab: undefined,
     session: undefined,
     localTerminal: true,

@@ -3,6 +3,7 @@ import { ComputerId, SessionId } from "@mos/contracts";
 import { expect, it } from "vite-plus/test";
 
 import type { LiveItem } from "../library/live";
+import { rowId, scopedRows } from "../library/tab-tree";
 import { withChildren } from "./child-items";
 
 it("keeps a Matrix agent's attachable shells and processes in its Space without duplicating open panes", () => {
@@ -46,5 +47,17 @@ it("keeps a Matrix agent's attachable shells and processes in its Space without 
     ["node", 2, ["spc_review"]],
   ]);
   const mounted = { ...lead, id: "mounted", sessionIds: [shell], title: "Mounted" };
-  expect(render([mounted, lead]).map((item) => item.title)).toEqual(["Lead", "Mounted", "node"]);
+  const ordered = render([mounted, lead]);
+  expect(ordered.map((item) => item.title)).toEqual(["Lead", "Mounted", "node"]);
+  const visible = (fold: LiveItem) =>
+    scopedRows(freshInstallWorld, { kind: "all" }, ordered, new Set([rowId(fold)])).map((row) => [
+      row.item.title,
+      row.depth,
+      row.children,
+    ]);
+  expect(visible(lead)).toEqual([["Lead", 0, 1]]);
+  expect(visible(mounted)).toEqual([
+    ["Lead", 0, 1],
+    ["Mounted", 1, 1],
+  ]);
 });

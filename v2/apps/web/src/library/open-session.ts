@@ -15,7 +15,7 @@ type Router = ReturnType<typeof useRouter>;
 export const openItem = (router: Router, item: LiveItem) => {
   if (item.tab) return openSessionTab(router, item.tab);
   const child = item.sessionIds[0];
-  if (item.parentId && item.childKind && child && !child.startsWith("ses_live-"))
+  if (item.kind !== "chat" && item.parentId && item.childKind && child && !child.startsWith("ses_live-"))
     return openChildPane(router, item.computerId, child, item.title);
   if (item.localTerminal) {
     const id = item.sessionIds[0];

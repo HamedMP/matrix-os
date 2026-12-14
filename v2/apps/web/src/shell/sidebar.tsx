@@ -154,7 +154,7 @@ const LibrarySidebar = () => {
       <div className="library-tabs flex flex-1 flex-col">
         <ScrollArea key={scopeKey(scope)} label="Tabs">
           <div className="library-sessions px-sidebar-inset">
-            <ScopedTabs />
+            <ScopedTabs items={items} />
           </div>
         </ScrollArea>
       </div>
