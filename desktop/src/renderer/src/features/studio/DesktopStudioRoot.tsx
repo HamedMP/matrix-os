@@ -1,4 +1,11 @@
-import { LibraryShell } from "../../../../../../packages/ui/src/studio/library/shell";
+import { LibraryShell, saveDraftSpace, type LibraryDraftState } from "../../../../../../packages/ui/src/studio/library/shell";
+import type { StudioSpacesController } from "../../../../../../packages/ui/src/studio/shell/studio-spaces";
+import { LibraryChat } from "../../../../../../packages/ui/src/studio/library/sessions";
+import { useChatProviderCatalog } from "../chat/chat-provider-catalog";
+import { createLegacyGlobalProviderCatalog } from "../chat/canonical-composer-adapter";
+import { admitDesktopChatTurn } from "../chat/canonical-chat-turn-admission";
+import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
+import type { ApiClient } from "../../lib/api";
 import { LibraryRail } from "../../../../../../packages/ui/src/studio/library/shell/Rail";
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
 import { electronAppsPaneSource } from "../store/electron-apps-pane-source";
@@ -40,7 +47,8 @@ import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { openWorkProjectDraft } from "../work/work-navigation";
 import { createDesktopFolderPageHost, readDesktopProjectRoot } from "./desktop-folder-page-host";
-import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { createCanonicalChatAdmissionTracker, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { ProjectIdSchema } from "@matrix-os/contracts";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
@@ -223,6 +231,50 @@ function renameCurrentComputerTerminal(sessionName: string, name: string): void 
   });
 }
 
+const LIBRARY_PROVIDER_FALLBACK = createLegacyGlobalProviderCatalog({ hasProject: false });
+
+function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectIdFor, onStarted, onTerminal, spaces }: {
+  state: LibraryDraftState;
+  api: ApiClient;
+  computerId: string;
+  tracker: ReturnType<typeof createCanonicalChatAdmissionTracker>;
+  scope: string;
+  projectIdFor: (id: string) => string | undefined;
+  onStarted: (chatId: string, title: string) => void;
+  onTerminal: () => void;
+  spaces: { controller: StudioSpacesController; computers: SidebarOwnerSpaces["computers"] };
+}) {
+  const provider = useChatProviderCatalog(LIBRARY_PROVIDER_FALLBACK, { api });
+  const client = useMemo(() => createCanonicalChatClient(api), [api]);
+  return <LibraryChat draft={state.draft} places={state.places} activeSpace={state.activeSpace}
+    onChange={state.onChange} title="New chat" onOpenTerminal={onTerminal}
+    catalog={provider.hasTrustedCatalog && state.draft.placement.computerId === computerId ? provider.catalog : null}
+    navigate={{ computer: state.openComputer, project: state.openProject, space: state.openSpace }}
+    onSend={async submitted => {
+      const current = captureRuntimeGeneration();
+      const spacesAuthority = spaces.controller.captureAuthority();
+      const authorized = () => isCurrentRuntimeGeneration(current) && useConnection.getState().api === api;
+      if (!authorized() || submitted.placement.computerId !== computerId) throw new Error("Chat computer is unavailable");
+      const preferred = submitted.placement.projectId;
+      const projectId = preferred ? ProjectIdSchema.parse(projectIdFor(preferred)) : null;
+      const admitted = await admitDesktopChatTurn({ client, tracker, identity: scope, scope: submitted.id,
+        input: { selection: submitted.selection, interactionMode: submitted.selection.interactionMode,
+          permissionMode: submitted.selection.permissionMode, parts: [{ type: "text", text: submitted.text },
+          ...submitted.attachments.map(text => ({ type: "text" as const, text }))] },
+        title: submitted.text.slice(0, 80), projectId, detail: null, selectedChatId: null,
+        current: () => null, onSnapshot: () => undefined,
+        isCurrent: authorized, mayDispatch: authorized, canAcknowledge: authorized,
+        onAccepted: () => undefined, onConfirmed: () => undefined, onPrepared: () => undefined,
+      });
+      if (!admitted || !authorized()) throw new Error("Chat admission could not be verified");
+      const chatId = admitted.record.chat.id;
+      void saveDraftSpace(spaces.controller, spacesAuthority, spaces.computers[computerId], submitted.placement.spaceId, chatId)
+        .catch(() => { if (authorized()) toast.error("Could not add this chat to the Space."); });
+      return { chatId };
+    }}
+    onStarted={(chatId, submitted) => onStarted(chatId, submitted.text.slice(0, 80))} />;
+}
+
 export interface DesktopStudioRootProps {
   onViewChange: (mode: ClientViewMode) => void;
   /** A renderer overlay (palette, dialog) is open: native app views step back so they cannot cover it. */
@@ -247,6 +299,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
   const api = useConnection((s) => s.api);
+  const [libraryAdmissions] = useState(createCanonicalChatAdmissionTracker);
   const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const signedIn = status === "signed-in";
@@ -1005,6 +1058,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onClose={closeStudioTab}
         onNew={startHere}
         onNewChat={newChat}
+        chatDraft={api && activeTabEntry?.chatView === "draft" ? {
+          id: activeTabEntry.id,
+          placement: { computerId, projectId: libraryProject?.id ?? activeTabEntry.projectSlug ?? null,
+            spaceId: sidebarScope.kind === "space" ? sidebarScope.id : null },
+          render: state => <DesktopLibraryDraft key={state.draft.id} state={state} api={api} computerId={computerId}
+            tracker={libraryAdmissions} scope={growthScope}
+            spaces={{ controller: spacesController, computers: ownerSpaces.computers }}
+            projectIdFor={id => data.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id))?.id}
+            onStarted={(chatId, title) => useTabs.getState().updateChatRoute(activeTabEntry.id, { chatId, chatView: "conversation", title })}
+            onTerminal={startHere} />,
+        } : undefined}
         newMenu={newMenu}
         onOpen={row => openRow(row, "tab")}
         openScope={openScope}

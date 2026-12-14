@@ -9,9 +9,10 @@ import { LibraryContext, directories, type LibraryPage, type LibraryProps, type 
 import type { MenuEntry } from "../../shell/Menu";
 import type { TabView } from "../../shell/TabBar";
 import { LibraryKeyFlyout, modifierLabel, saveWindowTabs, useLibraryKeys, type LibraryAction, type LibraryMode, type NumberTarget } from "../keys";
-import { LibraryFind, LibraryPicker, LibrarySessionsPage, SessionMark, sessionEntries } from "../sessions";
+import { LibraryFind, LibraryPicker, LibrarySessionsPage, SessionMark, sessionEntries, type DraftPlacement, type LibraryChatDraft } from "../sessions";
 import { Flyout, Icon, Machine, Row, Sheet, State, moveTab, orderedTabs, pin, type TabItem, type TabOrder } from "../ui";
 import { useLibraryMotion } from "../ui/motion";
+import { draftPlaces, initialDraft, type LibraryDraftState } from "./ChatDraft";
 import { Frame } from "./Frame";
 import { Library } from "./Library";
 import { domain, initialNavigation, loc, stepHistory, visit, type Directory, type LibraryLocation } from "./nav";
@@ -38,6 +39,8 @@ export interface LibraryRenderState {
   onSearch: (anchor: HTMLElement) => void;
 }
 
+export { saveDraftSpace, type LibraryDraftState } from "./ChatDraft";
+
 export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   brand: ReactNode;
   rail: ReactNode;
@@ -55,6 +58,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   onSplit?: () => void;
   onDetach?: (place: PlaceRow) => void;
   focusedPlace?: string;
+  chatDraft?: { id: string; placement: DraftPlacement; render(state: LibraryDraftState): ReactNode };
   renderPage?: (state: LibraryRenderState) => ReactNode;
   renderDialogs?: (state: LibraryRenderState) => ReactNode;
 }
@@ -79,6 +83,7 @@ function LibraryRoot(host: LibraryShellProps) {
   const { activeId, model } = host;
   useLibraryMotion();
   const [mode, setMode] = useState<LibraryMode>();
+  const [drafts, setDrafts] = useState<Record<string, LibraryChatDraft>>({});
   const [placesVisible, setPlacesVisible] = useState(true);
   const [detached, setDetached] = useState(() => host.focusedPlace ? openFocus(host.focusedPlace) : undefined);
   const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean; status?: string }>();
@@ -429,6 +434,25 @@ function LibraryRoot(host: LibraryShellProps) {
     else host.create?.[directory]?.();
     if (!anchor.isConnected) search.current?.focus();
   }
+  function renderChatDraft() {
+    const source = host.chatDraft;
+    if (!source) return null;
+    const draft = drafts[source.id] ?? initialDraft(source.id, source.placement);
+    function openPlaceMatch(kind: PlaceRow["scope"]["kind"], id: string, computerId?: string) {
+      const row = places.find(c => c.scope.kind === kind && c.scope.id === id
+        && (c.scope.kind !== "project" || c.scope.computerId === computerId));
+      if (row) choose(row);
+    }
+    return source.render({
+      draft, places: draftPlaces(scopes), activeSpace: place.scope.kind === "space" ? place.scope.id : undefined,
+      onChange(next) {
+        setDrafts(current => Object.fromEntries([...Object.entries(current).filter(([id]) => id !== next.id).slice(-49), [next.id, next]]));
+      },
+      openComputer: id => openPlaceMatch("computer", id),
+      openProject: (id, computerId) => openPlaceMatch("project", id, computerId),
+      openSpace: id => openPlaceMatch("space", id),
+    });
+  }
   const slots: LibraryRenderState = { route, place, lib, dialog, onDialog, onRoute: navigate, onSearch };
   const page = route.kind === "sessions" ? <LibrarySessionsPage key={mode?.name} lib={{ ...lib, onNewSession: anchor => showFlyout("new", anchor) }} />
     : host.renderPage?.(slots) ?? (route.kind === "directory" ? <div className="st-lib-empty"><h2>{route.directory}</h2></div> : null);
@@ -456,13 +480,13 @@ function LibraryRoot(host: LibraryShellProps) {
       </>}
       sidebar={
         <Library scopes={{ ...scopes, Computers: [ALL, ...scopes.Computers] }} activePlace={place} selected={currentPlace}
-          allSessions={route.kind === "sessions"} sessionCount={sessions.length} detached={Boolean(detached)} browser={browser}
+          allSessions={route.kind === "sessions"} sessionCount={meter.length} detached={Boolean(detached)} browser={browser}
           onAllSessions={() => show("All sessions")} onChoose={choose} onCreate={create} onSearch={onSearch} onDirectory={show}
           onNewSession={openNew} onNewChat={lib.onNewChat} onNewTerminal={lib.onNew} onOverview={showOverview} searchRef={search}
           sessionTabs={items(left, "session")} modifier={leftLabel} showHints={hint === (detached ? "place" : "session")}
           onMoveSession={moveSession} sidebarExtra={host.sidebarExtra} />
       }>
-      <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page} rightPanel={host.rightPanel}
+      <Workspace main={host.main ?? <NoOpenTabs onSearch={onSearch} onNew={openNew} />} page={page ?? renderChatDraft()} rightPanel={host.rightPanel}
         onEngage={lib.keep} bar={{
           tabs: top.length ? items(top, "place") : [], sessionTabs: detached?.edge === "top" ? items(left, "session") : undefined,
           toggleSidebar: toggle, collapsed, onMoveTab: detached ? moveSession : moveTop, placePicker: <LibraryPicker lib={pickerHost} />,

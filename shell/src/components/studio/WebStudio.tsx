@@ -1,7 +1,10 @@
 "use client";
 
-import { LibraryShell } from "../../../../packages/ui/src/studio/library/shell";
+import { LibraryShell, saveDraftSpace, type LibraryDraftState } from "../../../../packages/ui/src/studio/library/shell";
+import type { StudioSpacesController } from "../../../../packages/ui/src/studio/shell/studio-spaces";
 import { useWebStudioComputerLabel } from "./use-web-studio-computer";
+import { LibraryChat } from "../../../../packages/ui/src/studio/library/sessions";
+import { useChatProviderState } from "../chat-app-provider-setup";
 import { LibraryRail } from "../../../../packages/ui/src/studio/library/shell/Rail";
 
 import { AppsSidebarPane, MATRIX_STORE_BUILTIN_PATH } from "@matrix-os/ui/store";
@@ -115,6 +118,50 @@ const COMPUTER_ID = "computer:primary";
 /** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
 const AGENTS_FLAG = "studio_v2_agents";
 
+function WebLibraryDraft({ state, chat, computerId, projectIdFor, onTerminal, onStarted, spaces }: {
+  state: LibraryDraftState;
+  chat: ChatState;
+  computerId: string;
+  projectIdFor: (id: string) => string | undefined;
+  onTerminal: () => void;
+  onStarted: (chatId: string) => void;
+  spaces: { controller: StudioSpacesController; computers: SidebarOwnerSpaces["computers"] };
+}) {
+  const draft = state.draft;
+  const projectId = draft.placement.projectId ? projectIdFor(draft.placement.projectId) : null;
+  const provider = useChatProviderState(undefined, undefined, { scopeKey: chat.authorityKey, projectId });
+  const selectedProject = chat.chatProjectId ?? null;
+  return <LibraryChat draft={draft} places={state.places} activeSpace={state.activeSpace}
+    onChange={next => {
+      state.onChange(next);
+      if (next.placement.projectId === draft.placement.projectId || !chat.setChatProject) return;
+      const projectId = next.placement.projectId ? projectIdFor(next.placement.projectId) : null;
+      if (projectId !== undefined) void chat.setChatProject(projectId);
+    }}
+    navigate={{ computer: state.openComputer, project: state.openProject, space: state.openSpace }}
+    onOpenTerminal={onTerminal}
+    catalog={provider.hasTrustedCatalog && draft.placement.computerId === computerId && projectId === selectedProject ? provider.catalog : null}
+    onSend={async submitted => {
+      const spacesAuthority = spaces.controller.captureAuthority();
+      if (!chat.isCurrentAuthority?.() || submitted.placement.computerId !== computerId || projectId !== selectedProject) {
+        throw new Error("Chat computer is unavailable");
+      }
+      let accepted: string | undefined;
+      const selection = submitted.selection;
+      const ok = await chat.submitMessage(submitted.text, undefined, {
+        instanceId: selection.instanceId, model: selection.model, interactionMode: selection.interactionMode,
+        permissionMode: selection.permissionMode, modelOptions: selection.options,
+        ...(submitted.attachments.length ? { promptText: [submitted.text, ...submitted.attachments].join("\n\n") } : {}),
+        onAccepted: id => { accepted = id; },
+      });
+      if (!ok || !accepted) throw new Error("Chat admission could not be verified");
+      void saveDraftSpace(spaces.controller, spacesAuthority, spaces.computers[computerId], submitted.placement.spaceId, accepted)
+        .catch(() => { if (chat.isCurrentAuthority?.()) toast.error("Could not add this chat to the Space."); });
+      return { chatId: accepted };
+    }}
+    onStarted={onStarted} />;
+}
+
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
   /** The Desktop palette. Unused while Studio shows: Studio has its own palette (3b.9) and claims ⌘K. */
@@ -137,6 +184,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openedTerminal, setOpenedTerminal] = useState<string | null>(null);
+  const [libraryDraftId, setLibraryDraftId] = useState<string>();
   // Figma 3g.1: with the Studio v2 Settings frame, Settings takes over the sidebar and main pane (no window).
   const settingsFrameOn = useStudioLifecycleEnabled();
   const mobileViewport = useMobileViewport();
@@ -658,6 +706,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (project) void chat?.newChat(project.id ?? project.slug);
     else if (scope.kind === "project" || launch.folder) { toast.error("Open this project on its computer to start a chat."); return; }
     else void chat?.newChat();
+    setLibraryDraftId(crypto.randomUUID());
     open("Chat", "__chat__");
   };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
@@ -890,6 +939,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onClose={close}
         onNew={startHere}
         onNewChat={newChat}
+        chatDraft={chat?.setChatProject && libraryDraftId && activeWindow?.path === "__chat__" && !chat.sessionId ? {
+          id: libraryDraftId,
+          placement: { computerId: COMPUTER_ID, projectId: chat.chatProjectId ?? null,
+            spaceId: sidebarV1.selection.kind === "space" ? sidebarV1.selection.id : null },
+          render: state => <WebLibraryDraft key={state.draft.id} state={state} chat={chat} computerId={COMPUTER_ID}
+            spaces={{ controller: spacesController, computers: ownerSpaces.computers }}
+            projectIdFor={id => terminals.projects.find(project => !project.archivedAt && (project.id === id || project.slug === id))?.id}
+            onStarted={() => setLibraryDraftId(current => current === libraryDraftId ? undefined : current)} onTerminal={startHere} />,
+        } : undefined}
         newMenu={newMenu}
         onOpen={openRow}
         openScope={scopeOpener.open}
