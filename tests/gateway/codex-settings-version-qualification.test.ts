@@ -161,3 +161,44 @@ describe('retained official 0.171.0 Settings authentication contract', () => {
     expect(variant(promoted, '#/definitions/v2/Account', 'type', 'chatgpt')).toMatchObject({ required: ['email', 'planType', 'type'] });
   });
 });
+
+describe('official 0.177.4 Settings authentication contract', () => {
+  const load = (version: string) => object(JSON.parse(gunzipSync(readFileSync(
+    new URL(`../fixtures/codex-${version}/app-server-schema-${version}.json.gz`, import.meta.url),
+  )).toString('utf8')));
+  const baseline = load('0171');
+  const current = load('01774');
+
+  it('preserves the public device login, cancellation and account methods', () => {
+    for (const method of ['initialize', 'account/login/start', 'account/login/cancel', 'account/read',
+      'account/rateLimits/read', 'config/read']) {
+      expect(variant(current, '#/definitions/ClientRequest', 'method', method))
+        .toEqual(variant(baseline, '#/definitions/ClientRequest', 'method', method));
+    }
+    expect(variant(current, '#/definitions/ServerNotification', 'method', 'account/login/completed'))
+      .toEqual(variant(baseline, '#/definitions/ServerNotification', 'method', 'account/login/completed'));
+  });
+
+  it('keeps the transitive ChatGPT identity and auth contract intact across the reviewed additions', () => {
+    const reviewed = structuredClone(current);
+    for (const type of ['amazonBedrock', 'amazonBedrockAccessKeys']) {
+      const properties = object(variant(reviewed, '#/definitions/v2/LoginAccountParams', 'type', type).properties);
+      expect(properties.providerId).toMatchObject({ anyOf: [{ $ref: '#/definitions/v2/BedrockProviderId' }, { type: 'null' }] });
+      delete properties.providerId;
+    }
+    const plans = resolve(reviewed, '#/definitions/v2/PlanType');
+    const added = ['hc_consumption', 'law', 'finserv'];
+    expect(plans.enum).toEqual(expect.arrayContaining(added));
+    plans.enum = (plans.enum as string[]).filter(value => !added.includes(value));
+    const limits = resolve(reviewed, '#/definitions/v2/GetAccountRateLimitsParams');
+    expect(object(limits.properties).threadId).toMatchObject({ type: ['string', 'null'] });
+    delete object(limits.properties).threadId;
+    limits.description = resolve(baseline, '#/definitions/v2/GetAccountRateLimitsParams').description;
+    const spend = object(resolve(reviewed, '#/definitions/v2/SpendControlLimitSnapshot').properties);
+    expect(spend.unit).toMatchObject({ default: 'credit', allOf: [{ $ref: '#/definitions/v2/SpendControlUnit' }] });
+    delete spend.unit;
+    delete object(spend.limit).description;
+    delete object(spend.remainingPercent).description;
+    expect(authenticationContract(reviewed)).toEqual(authenticationContract(baseline));
+  });
+});

@@ -79,7 +79,7 @@ describe("scope runtime supervisor", () => {
       uidMax: 65_519,
     });
     expect(SCOPE_RUNTIME_PROFILE.profileDigest)
-      .toBe("a12c383c31f1e2dcfc76a676bc7caade0d2166d122575f81e4775210a7d4e722");
+      .toBe("b4d9fcbaaa5d91e1b41e823020cb9b0a37f12ac9d20b93c78a579968aa40645b");
     expect(SCOPE_RUNTIME_PROFILE.adapters).toEqual([
       {
         adapterId: "claude-code",
@@ -88,7 +88,7 @@ describe("scope runtime supervisor", () => {
       },
       {
         adapterId: "codex",
-        harnessVersion: "0.171.0",
+        harnessVersion: "0.177.4",
         workloads: ["chat_ai"],
       },
     ]);
@@ -110,7 +110,7 @@ describe("scope runtime supervisor", () => {
       profileId: SCOPE_RUNTIME_PROFILE.profileId,
       workload: "chat_ai",
       adapterId: "codex",
-      harnessVersion: "0.171.0",
+      harnessVersion: "0.177.4",
     })).resolves.toMatchObject({ ok: true, runtimeHandle: RUNTIME_HANDLE, state: "running" });
     expect(native.start).toHaveBeenCalledWith({
       runtimeHandle: RUNTIME_HANDLE,
@@ -118,7 +118,7 @@ describe("scope runtime supervisor", () => {
       profileId: "scope-runtime-chat-v1",
       workload: "chat_ai",
       adapterId: "codex",
-      harnessVersion: "0.171.0",
+      harnessVersion: "0.177.4",
       executionGeneration: "10",
     });
   });

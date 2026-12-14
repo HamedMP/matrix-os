@@ -1,13 +1,13 @@
 // Named native/model transport fixture; exact retained JSON schemas validate consumed native contracts.
-// The managed 0.171.0 release by default; `schemaVersion: "0162"` keeps the historical boundary.
+// The managed 0.177.4 release by default; `schemaVersion: "0162"` keeps the historical boundary.
 import Ajv from "codex-fixture-ajv";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
 import { closeSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { createInterface } from "node:readline";
 const config = JSON.parse(await readFile(process.env.TEST_ROUTINE_NATIVE_FILE, "utf8"));
-const schemaVersion = config.schemaVersion ?? "0171";
-if (schemaVersion !== "0162" && schemaVersion !== "0171") throw new Error("Unknown fixture schema version");
+const schemaVersion = config.schemaVersion ?? "01774";
+if (!["0162", "0171", "01774"].includes(schemaVersion)) throw new Error("Unknown fixture schema version");
 const schema = JSON.parse(gunzipSync(readFileSync(new URL(`./codex-${schemaVersion}/app-server-schema-${schemaVersion}.json.gz`, import.meta.url))).toString("utf8"));
 const ajv = new Ajv({ schemaId: "auto", unknownFormats: "ignore", logger: false });
 const check = name => ajv.compile({ $ref: "#/definitions/" + name, definitions: schema.definitions });
@@ -59,7 +59,10 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     } else if (message.method === "thread/start" || message.method === "thread/resume") {
       if (message.method === "thread/resume" && Object.hasOwn(message.params, "dynamicTools")) throw new Error("Unsupported resume field");
       if (config.historyFile) await restoreHistory(message);
-      emit({ id: message.id, result: { thread: { id: message.params.threadId ?? "fixture_native_thread" } } });
+      emit({ id: message.id, result: {
+        thread: { id: message.params.threadId ?? "fixture_native_thread" },
+        ...(schemaVersion === "01774" ? { approvalsReviewer: "user" } : {}),
+      } });
     } else if (message.method === "turn/start") {
       turn++; processTurns++; const turnId = "fixture_native_turn_" + turn;
       if (history) {
