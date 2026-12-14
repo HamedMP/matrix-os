@@ -56,6 +56,30 @@ const catalog: CanonicalProviderCatalog = {
 };
 
 describe("compact shared Chat choices", () => {
+  it.each(["matrix_pi", "matrix_bot", "hermes", "openclaw", "pi", "codex", "claude_code", "opencode"] as const)(
+    "shows only model names for %s in both picker layouts",
+    (driverKind) => {
+      const choice = { ...matrix, driverKind, instanceId: driverKind === "matrix_pi" ? "matrix_pi_default" : `${driverKind}_default`,
+        modelId: "openai:gpt-example", modelLabel: "Example Model", harnessLabel: "Example Agent", connectionLabel: "Personal account" };
+      const instance = { ...catalog.instances[0]!, id: choice.instanceId, driverKind, displayName: choice.harnessLabel,
+        connectionLabel: choice.connectionLabel,
+        models: [{ ...catalog.instances[0]!.models[0]!, id: choice.modelId, displayName: choice.modelLabel }] };
+      const providerCatalog: CanonicalProviderCatalog = { ...catalog,
+        drivers: [{ kind: driverKind, displayName: choice.harnessLabel, adapterVersion: "1", capabilityClass: "coding_agent" }],
+        instances: [instance] };
+      for (const providerCatalogProp of [undefined, providerCatalog]) {
+        const select = vi.fn();
+        const view = render(<CompactChatProviderChoices catalog={providerCatalogProp} choices={[choice]} selected={choice} onSelect={select} />);
+        const option = screen.getByRole("option");
+        // Detect connection/provider/availability subtitles leaking back into a model row.
+        expect(option).toHaveTextContent(/^●?Example Model✓$/);
+        expect(option).toHaveAttribute("aria-selected", "true");
+        fireEvent.click(option);
+        expect(select).toHaveBeenCalledExactlyOnceWith(choice);
+        view.unmount();
+      }
+    },
+  );
   it("omits an empty unavailable plan placeholder while keeping real unavailable setup and selected models", () => {
     const placeholder = { ...catalog.instances[0]!, id: "matrix_chatgpt_plan", driverKind: "matrix_bot" as const,
       displayName: "Matrix_bot", availability: "unavailable" as const, models: [], setupActions: [] };
@@ -161,7 +185,7 @@ describe("compact shared Chat choices", () => {
     expect(screen.getByRole("option", { name: "Claude Sonnet 5 via Matrix AI" })).toBeVisible();
     expect(select).toHaveBeenCalledTimes(1);
   });
-  it("keeps a locally configured Codex choice selectable with qualified copy", () => {
+  it("keeps a locally configured Codex choice selectable with only its model name", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-26T00:00:00.000Z"));
     const codex: CanonicalProviderChoice = {
@@ -181,7 +205,7 @@ describe("compact shared Chat choices", () => {
     render(<CompactChatProviderChoices catalog={codexCatalog} choices={[codex]} selected={codex} onSelect={select} />);
     expect(screen.getByRole("button", { name: "Codex agent, Local login found; access not verified" })).toBeVisible();
     const option = screen.getByRole("option", { name: "GPT-5.4 via Codex" });
-    expect(within(option).getByText(/Local login found; access not verified/)).toBeVisible();
+    expect(option).toHaveTextContent(/^●GPT-5\.4✓$/);
     act(() => vi.advanceTimersByTime(5_001));
     expect(screen.getByRole("button", { name: "Codex agent, Local login last found; access not verified" })).toBeVisible();
     fireEvent.click(option);
