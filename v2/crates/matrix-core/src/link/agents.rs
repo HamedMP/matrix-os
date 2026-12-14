@@ -5,8 +5,8 @@ use serde_json::Value;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Launch {
-    id: String,
-    reference: Option<String>,
+    pub(super) id: String,
+    pub(super) reference: Option<String>,
 }
 
 fn program(id: &str) -> Option<&str> {
@@ -62,6 +62,22 @@ impl Launch {
         let id = self.id.as_str();
         let mut argv = vec![program(id).ok_or(Error::Params)?.to_owned()];
         let Some(reference) = &self.reference else {
+            if id == "claude" {
+                let mut bytes = [0; 16];
+                getrandom::fill(&mut bytes)?;
+                bytes[6] = (bytes[6] & 15) | 64;
+                bytes[8] = (bytes[8] & 63) | 128;
+                let hex = crate::files::hex(&bytes);
+                let session = format!(
+                    "{}-{}-{}-{}-{}",
+                    &hex[..8],
+                    &hex[8..12],
+                    &hex[12..16],
+                    &hex[16..20],
+                    &hex[20..]
+                );
+                argv.extend(["--session-id".to_owned(), session]);
+            }
             return Ok(argv);
         };
         let path = matches!(id, "pi" | "omp") && reference.starts_with('/');
@@ -74,7 +90,6 @@ impl Launch {
                     || !reference
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))))
-            || (id == "omp" && !path)
         {
             return Err(Error::Params);
         }
@@ -116,6 +131,17 @@ mod tests {
         let other = serde_json::json!({"name":"cat", "argv":["cat","/usr/bin/cursor-agent"]});
         assert_eq!(detect(&other), None);
     }
+    #[test]
+    fn fresh_claude_processes_have_distinct_session_ids() {
+        let launch = Launch {
+            id: "claude".into(),
+            reference: None,
+        };
+        let first = launch.argv().unwrap();
+        assert_eq!(&first[..2], ["claude", "--session-id"]);
+        assert_eq!(first[2].len(), 36);
+        assert_ne!(first, launch.argv().unwrap());
+    }
     fn plan(id: &str, value: &str) -> Result<Vec<String>> {
         Launch {
             id: id.into(),
@@ -137,6 +163,7 @@ mod tests {
             plan("omp", "/tmp/demo file").unwrap(),
             ["omp", "--resume=/tmp/demo file"]
         );
+        assert_eq!(plan("omp", "s").unwrap()[1], "--resume=s");
         assert_eq!(plan("copilot", "s").unwrap(), ["copilot", "--resume=s"]);
         assert_eq!(plan("codex", "s").unwrap(), ["codex", "resume", "s"]);
         assert_eq!(
@@ -155,7 +182,7 @@ mod tests {
             ("sh", "s"),
             ("claude", "-v"),
             ("pi", "/tmp/a\nb"),
-            ("omp", "relative"),
+            ("omp", "relative/path"),
             ("letta", "default:"),
             ("codex", ""),
             ("gemini", "s"),

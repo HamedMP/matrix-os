@@ -85,13 +85,22 @@ const flags: Partial<Record<AgentId, string>> = {
 export const resumeFor = (facts: TerminalFacts): AgentLaunch | undefined => {
   const id = agentId(facts.agent?.harness);
   if (!id) return undefined;
+  if (facts.resume?.id === id && facts.resume.reference) return facts.resume;
   const args = facts.process?.argv ?? [];
   const flag = flags[id];
   const command = args.findIndex((arg) => agentId(arg.split("/").at(-1)) === id);
   const index =
-    flag && command >= 0 ? args.findIndex((arg, i) => i > command && (arg === flag || arg.startsWith(flag + "="))) : -1;
+    flag && command >= 0
+      ? args.findIndex(
+          (arg, i) =>
+            i > command &&
+            (arg === flag ||
+              arg.startsWith(flag + "=") ||
+              (id === "claude" && (arg === "--session-id" || arg.startsWith("--session-id=")))),
+        )
+      : -1;
   const arg = args[index];
-  let value = arg && arg === flag ? args[index + 1] : arg?.split("=").slice(1).join("=");
+  let value = arg && (arg === flag || arg === "--session-id") ? args[index + 1] : arg?.split("=").slice(1).join("=");
   if (id === "letta" && value === "default") {
     const at = args.indexOf("--agent");
     const agent = at >= 0 ? args[at + 1] : undefined;
@@ -99,6 +108,6 @@ export const resumeFor = (facts: TerminalFacts): AgentLaunch | undefined => {
   }
   if (!value || value.length >= 256) return { id, reference: null };
   const path = (id === "pi" || id === "omp") && value.startsWith("/");
-  const valid = path || (id !== "omp" && /^[a-z0-9._:][a-z0-9._:-]*$/i.test(value));
+  const valid = path || /^[a-z0-9._:][a-z0-9._:-]*$/i.test(value);
   return { id, reference: valid ? value : null };
 };

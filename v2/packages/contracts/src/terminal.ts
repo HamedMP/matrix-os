@@ -139,6 +139,7 @@ export const TerminalProcess = z.strictObject({
 export type TerminalProcess = z.infer<typeof TerminalProcess>;
 
 export const TerminalFacts = z.strictObject({
+  resume: AgentLaunch.optional(),
   size: z.strictObject({ cols: Cols, rows: Rows }).optional(),
   sessionId: SessionId,
   title: z.string().max(240),

@@ -120,9 +120,21 @@ pub fn list(reply: &Value) -> Value {
     json!({ "terminals": terminals })
 }
 
-async fn publish(engine: &mut UnixStream, facts: &watch::Sender<Value>) -> Result<bool> {
+async fn publish(
+    discovery: &mut crate::link::discovery::Discovery,
+    engine: &mut UnixStream,
+    facts: &watch::Sender<Value>,
+) -> Result<bool> {
     let listed = wire::call(engine, "terminal.list", json!({})).await?;
-    let next = list(&listed);
+    let saved = std::mem::take(discovery);
+    let (state, next) = tokio::task::spawn_blocking(move || {
+        let mut state = saved;
+        let mut next = list(&listed);
+        state.enrich(&listed, &mut next);
+        (state, next)
+    })
+    .await?;
+    *discovery = state;
     let live = next["terminals"]
         .as_array()
         .is_some_and(|items| !items.is_empty());
@@ -155,7 +167,8 @@ async fn follow(
         .filter(|n| *n != 0)
         .ok_or(Error::Invalid("events without a channel"))?;
     let poll = |live: bool| live.then(|| Instant::now() + POLL);
-    let mut due = poll(publish(&mut lister, facts).await?);
+    let mut discovery = crate::link::discovery::Discovery::default();
+    let mut due = poll(publish(&mut discovery, &mut lister, facts).await?);
     let mut buf = Vec::new();
     loop {
         let wait = async {
@@ -172,7 +185,7 @@ async fn follow(
                 }
             }
             () = wait => {
-                due = poll(publish(&mut lister, facts).await?);
+                due = poll(publish(&mut discovery,&mut lister, facts).await?);
             }
             first = events.read_u8() => {
                 let (ch, kind) = timeout(wire::DEADLINE, wire::rest(&mut events, first?, &mut buf)).await??;
