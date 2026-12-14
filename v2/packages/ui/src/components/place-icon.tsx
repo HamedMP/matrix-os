@@ -59,7 +59,7 @@ const PlaceIcon = ({ icon, letter, color, size = "sm" }: PlaceIconProps) =>
       aria-hidden="true"
       className={cn(
         "inline-grid shrink-0 place-items-center",
-        size === "lg" ? "size-7 [&>svg]:size-5!" : "size-4.5",
+        size === "lg" ? "size-7 [&>svg]:size-5!" : "size-4.5 [&>svg]:size-4",
         iconTones[color],
       )}
     >

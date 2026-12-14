@@ -9,7 +9,7 @@ type MachineChipProps = {
 };
 
 const MachineChip = ({ name, icon, status }: MachineChipProps) => (
-  <span className="flex h-5.5 shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2 text-caption font-medium text-foreground [&>svg]:size-3 [&>svg]:shrink-0">
+  <span className="flex h-5.5 shrink-0 items-center gap-1.5 rounded-full border border-border bg-background px-2 text-caption font-medium text-foreground [&>[data-slot=place-icon]]:size-3 [&_svg]:size-3! [&_svg]:shrink-0">
     <StatusDot status={status} />
     {icon}
     <span className="truncate">{name}</span>

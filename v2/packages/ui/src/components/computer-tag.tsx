@@ -7,7 +7,7 @@ const ComputerTag = ({ name, icon, title }: ComputerTagProps) => (
   <span
     data-slot="computer-tag"
     title={title ?? name}
-    className="inline-flex h-5 max-w-24 shrink-0 items-center gap-1 rounded-sm bg-background px-1.5 text-caption font-normal text-muted-foreground border border-border [&>svg]:size-3 [&>svg]:shrink-0"
+    className="inline-flex h-5 max-w-24 shrink-0 items-center gap-1 rounded-sm bg-background px-1.5 text-caption font-normal text-muted-foreground border border-border [&>[data-slot=place-icon]]:size-3 [&_svg]:size-3! [&_svg]:shrink-0"
   >
     {icon}
     <span className="truncate">{name}</span>

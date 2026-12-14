@@ -5,7 +5,7 @@ export const stateMarkMeta = {
   whenNotToUse: [
     {
       when: "A list where the state needs to be read as words (a table column, an overview card)",
-      why: "The mark is a 13 px glyph for dense rows and headers; it does not spell the state out.",
+      why: "The mark is a coloured dot (a spinner while working) for dense rows and headers; it does not spell the state out.",
       instead: "<StatusPill>",
     },
     {

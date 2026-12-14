@@ -12,7 +12,9 @@ const statusLabels: Record<Status, string> = {
   idle: "Idle",
 };
 
-const pillVariants = cva("inline-flex h-5 items-center rounded-sm px-1.5 text-small font-medium", {
+const statuses: readonly Status[] = ["working", "needs-you", "done", "failed", "idle"];
+
+const pillVariants = cva("inline-grid h-5 items-center justify-items-center rounded-sm px-1.5 text-small font-medium", {
   variants: {
     status: {
       working: "bg-status-working-tint text-status-working-text",
@@ -40,7 +42,15 @@ type StatusProps = { readonly status: Status; readonly className?: string };
 
 const StatusPill = ({ status, className }: StatusProps) => (
   <span data-slot="status-pill" className={cn(pillVariants({ status }), className)}>
-    {statusLabels[status]}
+    {statuses.map((each) => (
+      <span
+        key={each}
+        aria-hidden={each === status ? undefined : true}
+        className={cn("col-start-1 row-start-1", each !== status && "invisible")}
+      >
+        {statusLabels[each]}
+      </span>
+    ))}
   </span>
 );
 

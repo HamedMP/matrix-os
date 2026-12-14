@@ -1,4 +1,4 @@
-import { Check, CircleAlert, CircleX, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 
 import { cn } from "../lib/utils";
 import type { Status } from "./status";
@@ -13,13 +13,19 @@ const labels: Record<Status, string> = {
 
 type StateMarkProps = { readonly status: Status; readonly className?: string };
 
-const glyph = (status: Status) => {
-  if (status === "working") return <LoaderCircle className="size-3 animate-spin text-status-working-text" />;
-  if (status === "done") return <Check className="size-3 text-status-done-text" />;
-  if (status === "needs-you") return <CircleAlert className="size-3 text-status-needs-you-text" />;
-  if (status === "failed") return <CircleX className="size-3 text-status-failed-text" />;
-  return <i className="size-1.5 rounded-full bg-status-idle" />;
+const dots: Record<Exclude<Status, "working">, string> = {
+  done: "bg-status-done",
+  "needs-you": "bg-status-needs-you",
+  failed: "bg-status-failed",
+  idle: "bg-status-idle",
 };
+
+const glyph = (status: Status) =>
+  status === "working" ? (
+    <LoaderCircle className="size-3 animate-spin text-status-working" />
+  ) : (
+    <i className={cn("size-2 rounded-full", dots[status])} />
+  );
 
 const StateMark = ({ status, className }: StateMarkProps) => (
   <span
