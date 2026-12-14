@@ -4,6 +4,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+const rollScript = 'distro/metal-host/roll-golden-disk.sh';
+const shellcheck = process.env.SHELLCHECK ?? 'shellcheck';
+
+it('parses the golden roll script and avoids grep pipelines that can fail with SIGPIPE', () => {
+  const parsed = spawnSync('bash', ['-n', rollScript], { encoding: 'utf8' });
+  expect(parsed.status, parsed.stderr).toBe(0);
+  const code = readFileSync(rollScript, 'utf8').split('\n').filter((line) => !line.trim().startsWith('#'));
+  expect(code.filter((line) => /\|\s*grep\s+-[a-zA-Z]*q/.test(line))).toEqual([]);
+});
+
+it.skipIf(spawnSync(shellcheck, ['--version']).error?.code === 'ENOENT')('passes ShellCheck for the golden roll script', () => {
+  const checked = spawnSync(shellcheck, ['--severity=style', '--shell=bash', '-x', rollScript], { encoding: 'utf8' });
+  expect(checked.status, checked.stdout || checked.stderr).toBe(0);
+});
+
 describe('metal golden release reconciliation', () => {
   const prior = { version: 'v2026.11.27-2196', sha256: 'a'.repeat(64) };
   const next = { version: 'v2026.12.07-3935', sha256: 'b'.repeat(64) };
@@ -21,7 +36,7 @@ describe('metal golden release reconciliation', () => {
     mkdirSync(join(state, 'golden'), { recursive: true });
     marker = join(state, 'active-golden.json');
     writeFileSync(marker, JSON.stringify(prior));
-    copyFileSync('distro/metal-host/roll-golden-disk.sh', join(dir, 'roll-golden-disk.sh'));
+    copyFileSync(rollScript, join(dir, 'roll-golden-disk.sh'));
     script('curl', 'cat "$FIXTURE/channel.json"');
     script('build-golden-disk.sh', 'echo "build $*" >>"$FIXTURE/calls"');
     script('smoke-host.sh', 'echo "smoke $*" >>"$FIXTURE/calls"\nexit "$SMOKE_EXIT"');

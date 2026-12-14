@@ -20,7 +20,6 @@ const SCRIPTS = [
   `${DIR}/matrix-vm-network`,
   `${DIR}/provision-host.sh`,
   `${DIR}/build-golden-disk.sh`,
-  `${DIR}/roll-golden-disk.sh`,
   `${DIR}/smoke-host.sh`,
   `${DIR}/matrix-hostd-nft`,
   `${DIR}/matrix-hostd-tls`,
