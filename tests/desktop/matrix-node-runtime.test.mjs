@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -68,10 +69,10 @@ async function fixture(t) {
         size: Buffer.byteLength(binary),
       }));
     },
-    open(userData, owner) {
+    open(userData, owner, session = () => ({ owner, generation: 1, token: "fixture-token" })) {
       const controller = createDesktopMatrixNode({
         platform: "linux", resources, home: temp, origin, userData,
-        session: () => ({ owner, generation: 1, token: "fixture-token" }),
+        session,
       });
       controllers.push(controller);
       return controller;
@@ -123,6 +124,45 @@ test("a status fallback checks ownership and stops a node that fails verificatio
     await assert.rejects(readFile(join(nodeData, "config", "run.lock")), { code: "ENOENT" });
   }
 });
+
+for (const [failure, liveStatus, expected] of [
+  ["an unreadable live status", "process.exit(1);", "linked"],
+  ["a mismatched live node ID", `status.nodeId = "${canaryId}";`, "linked"],
+  ["revocation", "status.revoked = true;", "unavailable"],
+  ["a session change", 'fs.writeFileSync(path.join(state, "signed-out"), "1"); process.exit(1);', "unavailable"],
+]) {
+  test(`the runtime handles ${failure} after the candidate starts`, async (t) => {
+    const app = await fixture(t);
+    const profile = app.profile("stable");
+    const nodeData = join(profile, "matrix-node");
+    await pair(nodeData, "alice", stableId);
+    await app.bundle(working);
+    const original = app.open(profile, "alice");
+    assert.deepEqual(await original.resume(), { status: "linked", nodeId: stableId });
+    await original.stop();
+
+    const candidate = working.replace("status.running = fs.existsSync(running);", `
+      status.running = fs.existsSync(running);
+      if (status.running) { ${liveStatus} }
+    `);
+    await app.bundle(candidate);
+    const upgraded = app.open(profile, "alice", () =>
+      existsSync(join(nodeData, "state", "signed-out"))
+        ? null
+        : { owner: "alice", generation: 1, token: "fixture-token" },
+    );
+    const result = await upgraded.resume();
+    assert.deepEqual(result, expected === "linked"
+      ? { status: "linked", nodeId: stableId }
+      : { status: "unavailable" });
+    if (expected === "linked") {
+      const active = JSON.parse(await readFile(join(profile, "matrix-node-versions", "active"), "utf8"));
+      assert.deepEqual(active, { active: createHash("sha256").update(working).digest("hex") });
+    } else {
+      await assert.rejects(readFile(join(nodeData, "config", "run.lock")), { code: "ENOENT" });
+    }
+  });
+}
 
 test("Stable and Canary can run different pairings for the same OS user", async (t) => {
   const app = await fixture(t);

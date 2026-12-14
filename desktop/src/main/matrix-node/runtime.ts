@@ -74,24 +74,40 @@ export function createDesktopMatrixNode(options: {
         throw new Error("Matrix Node pairing ownership did not match");
       }
     }
+    const checkLive = async (active: string): Promise<"linked" | "failed" | "revoked"> => {
+      let linked = false;
+      try {
+        ensureOwner();
+        let live;
+        try {
+          live = await readStatus(active, env, signal);
+        } catch (error) {
+          ensureOwner();
+          console.warn("[matrix-node] live status unavailable", error instanceof Error ? error.name : "UnknownError");
+          return "failed";
+        }
+        ensureOwner();
+        if (live.revoked === true) return "revoked";
+        if (live.running !== true || pairedNodeId(live, owner.owner, origin) !== id) return "failed";
+        await artifact.activated(active);
+        ensureOwner();
+        linked = true;
+        return "linked";
+      } finally {
+        if (!linked) await supervisor.stop();
+      }
+    };
+
     ensureOwner();
     const active = await supervisor.start(binary, artifact.previous);
     if (!active) return { status: "unavailable" };
-    let linked = false;
-    try {
+    let result = await checkLive(active);
+    if (result === "failed" && active === artifact.current && artifact.previous) {
       ensureOwner();
-      const live = await readStatus(active, env, signal);
-      ensureOwner();
-      if (live.running !== true || pairedNodeId(live, owner.owner, origin) !== id) {
-        return { status: "unavailable" };
-      }
-      await artifact.activated(active);
-      ensureOwner();
-      linked = true;
-      return { status: "linked", nodeId: id };
-    } finally {
-      if (!linked) await supervisor.stop();
+      const previous = await supervisor.start(artifact.previous);
+      if (previous) result = await checkLive(previous);
     }
+    return result === "linked" ? { status: "linked", nodeId: id } : { status: "unavailable" };
   }
 
   function run(link: boolean): Promise<SetupMatrixNodeResult> {
