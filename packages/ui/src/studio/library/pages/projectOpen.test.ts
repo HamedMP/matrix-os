@@ -48,3 +48,46 @@ describe("matrix open routing without shell evaluation", () => {
     expect(visited).toHaveLength(3);
   });
 });
+
+test("retrying a project on two computers preserves the first opened folder", async () => {
+  const { projectIngress } = await import("./projectIngress.js");
+  const register = projectIngress();
+  const observer = new AbortController().signal;
+  const opened: string[] = [];
+  const created: string[] = [];
+  let secondReady = false;
+  const host = {
+    computers: [],
+    bindingFor(computerId: string) {
+      return {
+        key: computerId, signal: observer,
+        async listFolders() { return { status: "error" as const, code: "unavailable" as const }; },
+        createFolderFor(parent: string) {
+          return async () => {
+            created.push(computerId);
+            return { ok: true as const, folder: parent + "/site" };
+          };
+        },
+        async openProject() {
+          if (computerId === remote.id && !secondReady) return { status: "error" as const, code: "offline" as const };
+          opened.push(computerId);
+          return { status: "opened" as const };
+        },
+      };
+    },
+  };
+  const options = {
+    title: "site", registerExisting: false, host, observer,
+    folderRequestId: () => "req_folder_test",
+    locations: [
+      { computerId: local.id, path: "~/projects/site", parent: "~/projects" },
+      { computerId: remote.id, path: "~/projects/site", parent: "~/projects" },
+    ],
+  };
+  expect(await register(options)).toHaveProperty("error");
+  expect(opened).toEqual([local.id]);
+  secondReady = true;
+  expect(await register(options)).toEqual({ first: { computerId: local.id, path: "projects/site" } });
+  expect(created).toEqual([local.id, remote.id]);
+  expect(opened).toEqual([local.id, remote.id]);
+});
