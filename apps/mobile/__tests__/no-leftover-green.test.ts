@@ -14,6 +14,7 @@ const GREEN_FREE = [
   "app/index.tsx",
   "app/_layout.tsx",
   "components/JourneyGate.tsx",
+  "components/journey/FreePlanIncludes.tsx",
   "components/AppRuntimeFrame.tsx",
   "components/TerminalControlBar.tsx",
   "app/sign-in-computer.tsx",

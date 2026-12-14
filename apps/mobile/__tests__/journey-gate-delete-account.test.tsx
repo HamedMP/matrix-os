@@ -2,13 +2,18 @@ const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockFetchMobileJourney = jest.fn();
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ replace: mockReplace, push: mockPush }) }));
+// Like Expo Router's, the router is the same object on every render.
+const mockRouter = { replace: mockReplace, push: mockPush };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+// Clerk's own hook returns the same functions on every render.
+const mockGetToken = async () => "session-token";
+const mockSignOut = jest.fn();
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({
     isSignedIn: true,
     userId: "user_a",
-    getToken: async () => "session-token",
-    signOut: jest.fn(),
+    getToken: mockGetToken,
+    signOut: mockSignOut,
   }),
 }));
 jest.mock("@/lib/storage", () => ({
@@ -17,11 +22,15 @@ jest.mock("@/lib/storage", () => ({
   isHostedGatewayUrl: () => true,
   getMobileJourneyGatewayUrl: (url: string) => url,
 }));
+const mockRequestProvisionStart = jest.fn();
 jest.mock("@/lib/journey", () => ({
   ...jest.requireActual("@/lib/journey"),
   fetchMobileJourney: (...args: unknown[]) => mockFetchMobileJourney(...args),
+  requestMobileProvisionStart: (...args: unknown[]) => mockRequestProvisionStart(...args),
 }));
 jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null }));
+jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
+jest.mock("@expo/ui/swift-ui/modifiers", () => require("./account-menu-test-utils").swiftUiModifiersMock());
 
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
@@ -34,7 +43,7 @@ const journey = (phase: string) => ({
 });
 
 // An account can exist without ever getting past this gate (no plan, a build
-// that failed), so deletion has to be reachable from the gate itself.
+// that failed), so deletion has to be reachable from the gate's ··· menu.
 describe("account deletion from the journey gate", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -56,7 +65,7 @@ describe("account deletion from the journey gate", () => {
   it.each([
     ["the session no longer resolves to an account", journey("account_required"), "journey-sign-in"],
     ["the session expired", { status: "unauthorized" }, "journey-sign-in"],
-    ["Matrix cannot be reached", { status: "unreachable" }, "journey-retry"],
+    ["Matrix cannot be reached", { status: "unreachable" }, "journey-check-connection"],
   ])("does not offer deletion when %s", async (_name, result, settledTestId) => {
     mockFetchMobileJourney.mockResolvedValue(result);
     render(<Index />);
@@ -72,5 +81,28 @@ describe("account deletion from the journey gate", () => {
 
     expect(screen.getByTestId("journey-loading")).toBeTruthy();
     expect(screen.queryByLabelText("Delete account")).toBeNull();
+  });
+});
+
+// Try again on "Can’t reach Matrix" only re-checks; starting a build from a
+// connection error would surprise someone who never pressed Set up.
+describe("Can’t reach Matrix", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("asks the platform again on Try again, without starting setup", async () => {
+    mockFetchMobileJourney.mockResolvedValueOnce({ status: "unreachable" });
+    mockFetchMobileJourney.mockResolvedValueOnce({
+      status: "ok",
+      journey: { phase: "install_choices_required", detail: "detail", nextAction: { kind: "start_provision" } },
+    });
+    render(<Index />);
+
+    fireEvent.press(await screen.findByLabelText("Try again"));
+
+    expect(await screen.findByText("Set up your free computer")).toBeTruthy();
+    expect(mockFetchMobileJourney).toHaveBeenCalledTimes(2);
+    expect(mockRequestProvisionStart).not.toHaveBeenCalled();
   });
 });

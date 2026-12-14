@@ -8,9 +8,12 @@ let mockGatewayUrl = "https://example.test";
 let mockSignedInUserId: string | null = "user_a";
 let mockSignedIn = true;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ replace: mockReplace }) }));
+// Expo Router hands out the same router on every render.
+const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args) };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isSignedIn: mockSignedIn, userId: "user_a", getToken: mockGetToken, signOut: jest.fn() }),
+  // @clerk/clerk-expo wraps getToken in a new function on every render.
+  useAuth: () => ({ isSignedIn: mockSignedIn, userId: "user_a", getToken: () => mockGetToken(), signOut: jest.fn() }),
   getClerkInstance: () => ({ user: mockSignedInUserId ? { id: mockSignedInUserId } : null }),
 }));
 jest.mock("@/lib/storage", () => ({
@@ -216,4 +219,84 @@ it("explains a free start the platform refused instead of silently reloading", a
   } finally {
     global.fetch = realFetch;
   }
+});
+
+it("asks for the journey once per check, though every render brings a new getToken", async () => {
+  mockFetchMobileJourney.mockResolvedValue(journey("plan_required"));
+  render(<Index />);
+  await flush();
+  await flush();
+  await flush();
+
+  expect(screen.getByTestId("journey-refresh")).toBeTruthy();
+  expect(mockFetchMobileJourney).toHaveBeenCalledTimes(1);
+});
+
+describe("starting a free computer", () => {
+  const setUp = { status: "ok", journey: { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } } };
+  const realFetch = global.fetch;
+  let settleStart: (response: Response) => Promise<void>;
+  const busyResponse = () => new Response(JSON.stringify({ error: "busy" }), { status: 503 });
+
+  /** The next retry-provision request stays in flight until the test answers it. */
+  function pendingStart() {
+    let resolve!: (response: Response) => void;
+    (global.fetch as jest.Mock).mockReturnValueOnce(new Promise<Response>((r) => { resolve = r; }));
+    settleStart = (response) => act(async () => { resolve(response); });
+  }
+
+  beforeEach(() => {
+    global.fetch = jest.fn(async () => busyResponse()) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  const busy = (testID: string) => screen.getByTestId(testID).props.accessibilityState?.busy;
+
+  it("keeps the capacity screen, its button busy, until Try again has its answer", async () => {
+    mockFetchMobileJourney.mockResolvedValue(setUp);
+    render(<Index />);
+    await flush();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    expect(await screen.findByTestId("journey-capacity-content")).toBeTruthy();
+    expect(busy("journey-start")).toBe(false);
+
+    pendingStart();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await flush();
+    expect(screen.getByTestId("journey-capacity-content")).toBeTruthy();
+    expect(screen.queryByTestId("journey-set-up-content")).toBeNull();
+    expect(busy("journey-start")).toBe(true);
+
+    const settleJourney = pendingJourney();
+    await settleStart(busyResponse());
+    await flush();
+    expect(screen.getByTestId("journey-capacity-content")).toBeTruthy();
+    expect(screen.queryByTestId("journey-loading")).toBeNull();
+    expect(busy("journey-start")).toBe(true);
+
+    await settleJourney(setUp);
+    expect(screen.getByTestId("journey-capacity-content")).toBeTruthy();
+    expect(busy("journey-start")).toBe(false);
+  });
+
+  it("goes from Set up straight to building once the start is accepted", async () => {
+    mockFetchMobileJourney.mockResolvedValue(setUp);
+    render(<Index />);
+    await flush();
+
+    pendingStart();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await flush();
+    const settleJourney = pendingJourney();
+    await settleStart(new Response(JSON.stringify({ status: "started" }), { status: 200 }));
+    await flush();
+    expect(screen.getByTestId("journey-set-up-content")).toBeTruthy();
+    expect(screen.queryByTestId("journey-loading")).toBeNull();
+    expect(busy("journey-start")).toBe(true);
+
+    await settleJourney(journey("provisioning"));
+    expect(screen.getByTestId("journey-building-content")).toBeTruthy();
+  });
 });
