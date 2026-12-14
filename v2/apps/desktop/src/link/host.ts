@@ -13,6 +13,7 @@ type HostDeps = {
   readonly resourcesPath: string;
   readonly home: string;
   readonly quit: () => void;
+  readonly onLinkProcess?: (child: UtilityProcess) => void;
 };
 
 const QuitRequest = z.strictObject({ endTerminals: z.boolean() });
@@ -42,6 +43,7 @@ export const startTerminalHost = (deps: HostDeps) => {
       [],
     );
     child = spawned;
+    deps.onLinkProcess?.(spawned);
     return spawned;
   };
 
@@ -84,5 +86,5 @@ export const startTerminalHost = (deps: HostDeps) => {
   });
 
   linkProcess();
-  return { shutdown };
+  return { shutdown, linkProcess: () => (quitting ? null : linkProcess()) };
 };

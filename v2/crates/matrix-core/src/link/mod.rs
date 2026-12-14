@@ -17,6 +17,8 @@ const METHODS: &[&str] = &[
     "terminals.start",
     "terminals.rename",
     "terminals.end",
+    "live.world",
+    "live.sessions",
 ];
 
 fn failure(id: &Value, code: i32, message: &str) -> Value {
@@ -65,9 +67,12 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
     status.mark_changed();
     let mut buf = Vec::new();
     let mut channels = attach::Channels::default();
+    let mut live = crate::attach::Stream::default();
+    let tag = crate::attach::tag(&core.computer);
     loop {
         tokio::select! {
             _ = stopping.changed() => {
+                timeout(wire::DEADLINE, live.disconnected(&mut stream)).await??;
                 return timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await?;
             }
             changed = status.changed(), if events => {
@@ -87,8 +92,19 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
                     timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await??;
                 }
             }
+            next = live.first() => {
+                if let Ok(first) = next {
+                    timeout(wire::DEADLINE, live.forward(first, &mut stream)).await??;
+                } else {
+                    timeout(wire::DEADLINE, live.disconnected(&mut stream)).await??;
+                }
+            }
             first = stream.read_u8() => {
                 let (channel, kind) = timeout(wire::DEADLINE, wire::rest(&mut stream, first?, &mut buf)).await??;
+                if crate::attach::owns(channel) {
+                    timeout(wire::DEADLINE, live.input(channel, kind, &buf)).await??;
+                    continue;
+                }
                 if channel != 0 {
                     timeout(wire::DEADLINE, channels.input(channel, kind, &buf)).await??;
                     continue;
@@ -96,10 +112,12 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
                 if kind != 0 {
                     return Err(Error::Params);
                 }
-                let (reply, stop) = dispatch(&core, &mut channels, &mut stream, &buf).await;
+                let mut planes = Planes { channels: &mut channels, live: &mut live, tag: &tag };
+                let (reply, stop) = dispatch(&core, &mut planes, &mut stream, &buf).await;
                 timeout(wire::DEADLINE, wire::control(&mut stream, reply)).await??;
                 if stop {
                     core.stop.send_replace(true);
+                    timeout(wire::DEADLINE, live.disconnected(&mut stream)).await??;
                     return timeout(wire::DEADLINE, channels.disconnected(&mut stream)).await?;
                 }
             }
@@ -107,9 +125,15 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
     }
 }
 
+struct Planes<'a> {
+    channels: &'a mut attach::Channels,
+    live: &'a mut crate::attach::Stream,
+    tag: &'a str,
+}
+
 async fn dispatch(
     core: &Core,
-    channels: &mut attach::Channels,
+    planes: &mut Planes<'_>,
     stream: &mut UnixStream,
     buf: &[u8],
 ) -> (Value, bool) {
@@ -131,7 +155,14 @@ async fn dispatch(
         }
         "core.status" => Ok(json!(*core.status.borrow())),
         "core.stop" => Ok(json!({})),
-        "terminals.attach" => channels.open(&core.paths, stream, params).await,
+        "terminals.attach" if crate::attach::claims(&params) => {
+            planes.live.open(planes.tag, stream, params).await
+        }
+        "terminals.end" | "terminals.rename" if crate::attach::claims(&params) => {
+            crate::attach::run(&core.computer, method, params).await
+        }
+        "live.world" | "live.sessions" => crate::attach::run(&core.computer, method, params).await,
+        "terminals.attach" => planes.channels.open(&core.paths, stream, params).await,
         "terminals.start" | "terminals.rename" | "terminals.end" => {
             terminal::run(core, method, params).await
         }

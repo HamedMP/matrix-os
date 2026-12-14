@@ -9,7 +9,7 @@ export * from "./library.ts";
 export const Connection = z.enum(["local", "ssh", "cloud", "relay"]);
 export type Connection = z.infer<typeof Connection>;
 
-export const Reachability = z.enum(["online", "retrying", "offline"]);
+export const Reachability = z.enum(["online", "connecting", "retrying", "offline"]);
 export type Reachability = z.infer<typeof Reachability>;
 
 export const Computer = z.object({
@@ -58,3 +58,4 @@ export * from "./chat.ts";
 export * from "./terminal.ts";
 export * from "./terminal-link.ts";
 export * from "./layout.ts";
+export * from "./computers.ts";

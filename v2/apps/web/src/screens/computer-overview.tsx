@@ -8,7 +8,12 @@ import { Monitor } from "lucide-react";
 import { connectionLabel, sessionIcon, sessionSubtitle } from "../labels";
 import { useWorld } from "../world";
 
-const reachabilityLabel = { online: "Online", retrying: "Retrying", offline: "Offline" } as const;
+const reachabilityLabel = {
+  online: "Online",
+  connecting: "Connecting",
+  retrying: "Retrying",
+  offline: "Offline",
+} as const;
 
 const SessionLine = ({ session, subtitle }: { session: Session; subtitle: string }) => (
   <div className="flex min-h-10 items-center gap-2.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground">

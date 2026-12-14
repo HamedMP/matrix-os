@@ -10,7 +10,12 @@ import { ComputerIdentity } from "./computer-identity";
 import { PageLayout } from "./page-layout";
 import { settingAnchor } from "./pages";
 
-const reachabilityLabel = { online: "Online", retrying: "Retrying", offline: "Offline" } as const;
+const reachabilityLabel = {
+  online: "Online",
+  connecting: "Connecting",
+  retrying: "Retrying",
+  offline: "Offline",
+} as const;
 
 const connectionDescription: Record<Computer["connection"], string> = {
   local: "Runs on the computer this app is open on.",

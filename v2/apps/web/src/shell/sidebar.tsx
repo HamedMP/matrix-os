@@ -1,9 +1,11 @@
 import type { ComputerId } from "@mos/contracts";
+import { IconButton } from "@mos/ui/components/icon-button";
 import { Kbd } from "@mos/ui/components/kbd";
 import { SearchField } from "@mos/ui/components/search-field";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
 import { StatusDot } from "@mos/ui/components/status";
-import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Link, useMatchRoute, useRouter } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 
 import { NewChatRow } from "../chat/tabs-section";
@@ -27,6 +29,7 @@ export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
 };
 
 const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
+  const router = useRouter();
   const world = useWorld();
   const bindings = useBindings();
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
@@ -44,6 +47,14 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
         count={world.computers.length}
         expanded={isOpen("computers")}
         onToggle={() => toggle("computers")}
+        actions={
+          <IconButton
+            size="sm"
+            label="Add computer"
+            icon={<Plus />}
+            onClick={() => void router.navigate({ to: "/computers/add" })}
+          />
+        }
       />
       {isOpen("computers")
         ? world.computers.map((computer, index) => (

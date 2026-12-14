@@ -5,7 +5,7 @@ import { LoaderCircle, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { computerIcon, computerStatus } from "../labels";
-import { useTerminals } from "../world";
+import { useTerminalsFor } from "../computers/use-computers";
 import { requestEndTerminal } from "./end-terminal";
 import { isPaneShortcut, noteStillRunning } from "./shortcuts";
 import { useActiveLook, type TerminalLook } from "./looks";
@@ -26,7 +26,7 @@ type PaneViewProps = {
 };
 
 export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCount }: PaneViewProps) => {
-  const terminals = useTerminals();
+  const terminals = useTerminalsFor(computer);
   const look = useActiveLook();
   const state = usePaneState(pane.id);
   const element = useRef<HTMLDivElement>(null);

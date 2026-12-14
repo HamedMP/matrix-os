@@ -1,4 +1,5 @@
-import { createConnection, type Socket } from "node:net";
+import { createConnection } from "node:net";
+import type { Duplex } from "node:stream";
 
 import { CoreHello, CoreStatus, type LinkStatus } from "@mos/contracts";
 
@@ -33,7 +34,7 @@ const hello = JSON.stringify({
 });
 
 export class CoreLink {
-  private socket: Socket | null = null;
+  private socket: Duplex | null = null;
   private nextId = 2;
   private readonly pending = new Map<number, Pending>();
   private readonly channels = new Map<number, ChannelSink>();
@@ -45,15 +46,24 @@ export class CoreLink {
   ) {}
 
   connect(socketPath: string) {
+    const socket = createConnection(socketPath);
+    socket.setNoDelay(true);
+    socket.on("connect", () => socket.write(`${hello}\n`));
+    this.adopt(socket);
+  }
+
+  connectStream(stream: Duplex) {
+    this.adopt(stream);
+    stream.write(`${hello}\n`);
+  }
+
+  private adopt(socket: Duplex) {
     this.disconnect();
     this.publish({ state: "connecting", computerId: null, core: null });
-    const socket = createConnection(socketPath);
     this.socket = socket;
     const lines = new LineReader();
     const frames = new FrameReader();
     let framed = false;
-    socket.setNoDelay(true);
-    socket.on("connect", () => socket.write(`${hello}\n`));
     socket.on("data", (chunk: Buffer) => {
       try {
         if (framed) return this.receive(frames.push(chunk));

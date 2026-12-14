@@ -28,6 +28,7 @@ import { isTrustedSender, type SenderEvent } from "./files/sender.ts";
 import { createMediaTokens } from "./files/tokens.ts";
 import { registerNotifications } from "./notifications.ts";
 import { startTerminalHost } from "./link/host.ts";
+import { registerComputers } from "./computers/main.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -391,7 +392,19 @@ if (!app.requestSingleInstanceLock()) {
       lockDownSession();
       installMenu();
       installCsp();
+      const computers = await registerComputers({
+        ipc: ipcMain,
+        isTrusted: trustedSender,
+        linkProcess: () => terminalHost?.linkProcess() ?? null,
+        userData: app.getPath("userData"),
+        home: app.getPath("home"),
+        appDir: __dirname,
+        packaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        env: process.env,
+      });
       terminalHost = startTerminalHost({
+        onLinkProcess: (child) => computers.attach(child),
         ipc: ipcMain,
         isTrusted: trustedSender,
         appDir: __dirname,

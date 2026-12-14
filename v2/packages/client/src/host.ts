@@ -1,8 +1,10 @@
 import type { DesktopFilesBridge } from "./files/port.ts";
+import type { DesktopComputersBridge } from "./computers/bridge.ts";
 import type { DesktopTerminalBridge } from "./local/bridge.ts";
 
 export { filesChannels, type DesktopFilesBridge, type FilesMethod } from "./files/port.ts";
 export { terminalChannels, type DesktopTerminalBridge } from "./local/bridge.ts";
+export { computersChannels, type DesktopComputersBridge } from "./computers/bridge.ts";
 
 export type DesktopPlatform = "darwin" | "win32" | "linux";
 
@@ -39,6 +41,7 @@ export type DesktopBridge = {
   readonly notify: (notification: DesktopNotification) => void;
   readonly onNotificationClick: (listener: (tag: string) => void) => () => void;
   readonly terminal: DesktopTerminalBridge;
+  readonly computers: DesktopComputersBridge;
 };
 
 export type Host = { readonly kind: "web" } | ({ readonly kind: "desktop" } & DesktopBridge);

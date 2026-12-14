@@ -1,9 +1,11 @@
+mod attach;
 mod engine;
 mod error;
 mod files;
 mod layout;
 mod link;
 mod paths;
+mod remote;
 mod wire;
 use error::{Error, Result};
 use paths::Paths;
@@ -119,11 +121,16 @@ async fn cli() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let action = match args.as_slice() {
         [cmd] if cmd == "__serve" => return serve(paths).await,
+        [cmd] if cmd == "connect" => return remote::connect(&paths).await,
+        [cmd] if cmd == "version" => {
+            println!("{}", remote::version());
+            return Ok(());
+        }
         [cmd] if matches!(cmd.as_str(), "start" | "stop" | "status") => cmd.as_str(),
         [cmd, flag] if cmd == "status" && flag == "--json" => "status",
         _ => {
             return Err(Error::Invalid(
-                "usage: matrix-core start | stop | status --json",
+                "usage: matrix-core start | stop | status --json | connect | version",
             ));
         }
     };

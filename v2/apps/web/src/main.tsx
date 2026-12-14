@@ -1,5 +1,6 @@
 import "@mos/ui/styles.css";
 
+import { hostComputers, withComputers } from "@mos/client";
 import { createSimulatedClient } from "@mos/client/simulated";
 import { TooltipProvider } from "@mos/ui/components/tooltip";
 import { RouterProvider } from "@tanstack/react-router";
@@ -23,7 +24,7 @@ if (!root) throw new Error("Missing #root");
 
 createRoot(root).render(
   <StrictMode>
-    <ClientProvider client={withChats(createSimulatedClient())}>
+    <ClientProvider client={withComputers(withChats(createSimulatedClient()), hostComputers())}>
       <TooltipProvider delay={400}>
         <RouterProvider router={router} />
         <QuitHint />

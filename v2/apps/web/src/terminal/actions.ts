@@ -1,6 +1,7 @@
 import type { WorldSnapshot } from "@mos/client";
 import type { useRouter } from "@tanstack/react-router";
 
+import { focusedRemote } from "../computers/focused";
 import { currentMode } from "../mode";
 import { lookPreference } from "./looks";
 import { openTab, workspaceOf } from "./store";
@@ -35,7 +36,8 @@ export const answerLookQuestion = (key: string) => {
 };
 
 export const newTerminal = (router: Router, world: WorldSnapshot, openTerminalApp: () => void) => {
-  const computer = thisComputer(world);
+  const remote = currentMode() === "desktop" ? undefined : focusedRemote(router.state.location.pathname, world);
+  const computer = remote ?? thisComputer(world);
   if (!computer) return;
   const key = workspaceKeyOf(computer.id);
   if (currentMode() === "desktop") openTerminalApp();

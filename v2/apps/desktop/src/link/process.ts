@@ -5,6 +5,7 @@ import { superviseCore } from "../engine/supervisor.ts";
 import { serveAttachment } from "./attachment.ts";
 import { serveControl } from "./control.ts";
 import { CoreLink } from "./core-link.ts";
+import { createRemoteLinks } from "../computers/link-side.ts";
 
 const ParentMessage = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -36,6 +37,8 @@ const link = new CoreLink(
   () => void supervisor?.boot(false),
 );
 
+const remotes = createRemoteLinks();
+
 const adopt = (role: PortRole, port: Electron.MessagePortMain) => {
   if (controls.size + attachments >= maxPorts) return port.close();
   if (role === "attach") {
@@ -48,6 +51,7 @@ const adopt = (role: PortRole, port: Electron.MessagePortMain) => {
 };
 
 process.parentPort.on("message", (event) => {
+  if (remotes.handle(event.data, event.ports)) return;
   const parsed = ParentMessage.safeParse(event.data);
   if (!parsed.success) return;
   const message = parsed.data;
@@ -58,6 +62,7 @@ process.parentPort.on("message", (event) => {
     void supervisor.boot(true);
   } else if (message.kind === "retry") void supervisor?.boot(true);
   else if (message.kind === "stop") {
+    remotes.stop();
     const stopping = supervisor?.stop() ?? Promise.resolve();
     stopping
       .catch((error: unknown) => {

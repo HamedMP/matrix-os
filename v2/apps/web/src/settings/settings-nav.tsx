@@ -1,5 +1,7 @@
 import type { Computer } from "@mos/contracts";
 import { SearchInput } from "@mos/ui/components/search-field";
+import { Link } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
 import { StatusDot } from "@mos/ui/components/status";
 import { useState, type Ref } from "react";
@@ -123,6 +125,9 @@ export const SettingsNav = ({ searchRef }: { readonly searchRef?: Ref<HTMLInputE
                 <ComputerRow key={computer.id} computer={computer} selected={computer.id === scope} />
               ))
             : null}
+          {isOpen("computers") ? (
+            <SidebarRow icon={<Plus />} label="Add computer…" render={<Link to="/computers/add" />} />
+          ) : null}
           {settingsGroups.map((group) => (
             <div key={group.id} className="flex flex-col gap-0.5 pt-1.5">
               <SectionHeader

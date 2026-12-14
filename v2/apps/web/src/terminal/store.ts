@@ -210,3 +210,18 @@ export const clearAll = () => {
   save();
   for (const listener of listeners) listener();
 };
+
+export const openTree = (key: string, tree: PaneNode, panes: readonly Pane[]) =>
+  update(key, (workspace) => {
+    const [first] = panes;
+    const ids = panesOf(tree);
+    if (!first || workspace.tabs.length >= 32 || ids.length > maxPanesPerTab) return workspace;
+    if (ids.length !== panes.length || !panes.every((pane) => ids.includes(pane.id))) return workspace;
+    const tab: Tab = { id: newId("tab"), tree, focused: first.id, zoomed: false };
+    return {
+      ...workspace,
+      tabs: [...workspace.tabs, tab],
+      panes: { ...workspace.panes, ...Object.fromEntries(panes.map((pane) => [pane.id, pane])) },
+      selected: tab.id,
+    };
+  });

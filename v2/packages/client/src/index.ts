@@ -19,6 +19,7 @@ export { filesChannels, hostFiles, unavailableFiles } from "./files/index.ts";
 import type { TerminalsPort } from "./local/port.ts";
 
 export { hostTerminals, webTerminals } from "./local/index.ts";
+export * from "./computers/index.ts";
 export {
   TerminalsError,
   type AttachHandlers,

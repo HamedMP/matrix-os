@@ -11,13 +11,14 @@ import { NewProject } from "./library/new-project";
 import { NewSpace } from "./library/new-space";
 import { ProjectOverview } from "./library/project-overview";
 import { ProjectsDirectory } from "./library/projects-directory";
-import { SpaceOverview } from "./library/space-overview";
 import { SpacesDirectory } from "./library/spaces-directory";
 import { useMode } from "./mode";
 import { NothingOpen } from "./screens/nothing-open";
 import { SettingsScreen } from "./screens/settings";
 import { WindowShell } from "./shell/window-shell";
 import { ComputerPlace } from "./terminal/computer-place";
+import { AddComputer } from "./computers/add-computer";
+import { SpaceRoute } from "./computers/space-route";
 
 const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />);
 
@@ -69,6 +70,12 @@ const computerRoute = createRoute({
     stringify: ({ computerId }) => ({ computerId }),
   },
   component: ComputerPlace,
+});
+
+const addComputerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/computers/add",
+  component: AddComputer,
 });
 
 const settingsRoute = createRoute({
@@ -130,13 +137,14 @@ const spaceRoute = createRoute({
     parse: ({ spaceId }) => ({ spaceId: SpaceId.parse(spaceId) }),
     stringify: ({ spaceId }) => ({ spaceId }),
   },
-  component: SpaceOverview,
+  component: SpaceRoute,
 });
 
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     indexRoute,
     computerRoute,
+    addComputerRoute,
     settingsRoute,
     projectsRoute,
     newProjectRoute,

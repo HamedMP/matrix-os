@@ -13,6 +13,8 @@ import type {
 import type { chatChannels, chatPortMessage, DesktopChatBridge } from "@mos/client/chat";
 import type { PortRole, terminalPortMessage } from "@mos/contracts";
 
+import { computersBridge } from "./computers/preload.ts";
+
 const platforms: readonly DesktopPlatform[] = ["darwin", "win32", "linux"];
 
 const toPlatform = (value: string): DesktopPlatform => platforms.find((platform) => platform === value) ?? "linux";
@@ -111,6 +113,7 @@ const bridge: DesktopBridge & { readonly chat: DesktopChatBridge } = Object.free
   },
   terminal,
   chat,
+  computers: computersBridge,
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

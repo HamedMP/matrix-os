@@ -45,6 +45,7 @@ const connectionLabels: Record<Computer["connection"], string> = {
 };
 
 export const computerMeta = (computer: Computer) => {
+  if (computer.reachability === "connecting") return "Connecting";
   if (computer.reachability === "retrying") return "Retrying";
   if (computer.reachability === "offline") return "Offline";
   return connectionLabels[computer.connection];
@@ -52,7 +53,7 @@ export const computerMeta = (computer: Computer) => {
 
 export const computerStatus = (computer: Computer): Status => {
   if (computer.reachability === "online") return "done";
-  if (computer.reachability === "retrying") return "working";
+  if (computer.reachability === "retrying" || computer.reachability === "connecting") return "working";
   return "idle";
 };
 
