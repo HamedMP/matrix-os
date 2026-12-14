@@ -19,6 +19,7 @@ export interface TabItem extends TabActions {
   accessory?: ReactNode;
   selected?: boolean;
   preview?: boolean;
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -74,14 +75,15 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
         return (
           <ContextMenu key={item.id} label={item.title} sections={tabActions(item, vertical)}>
             <div className="st-lib-tab" data-active={item.selected || undefined} data-preview={item.preview || undefined}
-              data-drop={dropSide || undefined} draggable
+              data-drop={dropSide || undefined} draggable={Boolean(item.onClose)}
               onDragStart={event => {
+                if (!item.onClose) return;
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("text/plain", String(index));
                 setDragged(item.id);
               }}
               onDragOver={event => {
-                if (!dragged || dragged === item.id) return;
+                if (!item.onClose || !dragged || dragged === item.id) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = "move";
                 setTarget(item.id);
@@ -91,7 +93,7 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
               }}
               onDrop={drop} onDragEnd={clear}>
               <button type="button" id={item.focusId ?? `${stripId}-${index}`} className="st-lib-tab-focus" onClick={item.onSelect}
-                role="tab" aria-selected={Boolean(item.selected)} tabIndex={index === Math.max(0, active) ? 0 : -1}
+                role="tab" aria-disabled={item.disabled || undefined} aria-selected={Boolean(item.selected)} tabIndex={index === Math.max(0, active) ? 0 : -1}
                 title={(item.tooltip ?? item.label ?? item.title) + shortcut + (item.preview ? " · Preview · Click to keep" : "")}
                 aria-label={item.label ?? item.title} aria-current={item.selected ? "page" : undefined}
                 aria-description={item.preview ? "Preview. Click to keep this tab open." : item.description}>
@@ -101,8 +103,8 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
                 {item.accessory && <span className="st-lib-tab-accessory">{item.accessory}</span>}
                 {index < 9 && <kbd className="st-lib-tab-number" aria-hidden>{index + 1}</kbd>}
               </button>
-              {item.selected && <kbd className="st-lib-close-hint" aria-hidden>{modifier}W</kbd>}
-              <Icon icon={X} label={close} title={close + (item.selected ? ` · ${modifier}W` : "")} action={item.onClose} />
+              {item.selected && item.onClose && <kbd className="st-lib-close-hint" aria-hidden>{modifier}W</kbd>}
+              {item.onClose && <Icon icon={X} label={close} title={close + (item.selected ? ` · ${modifier}W` : "")} action={item.onClose} />}
             </div>
           </ContextMenu>
         );

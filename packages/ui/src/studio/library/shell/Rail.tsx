@@ -1,10 +1,12 @@
 import { DEFAULT_STUDIO_RAIL_PREFS } from "@matrix-os/contracts/studio";
+import { useContext } from "react";
 import { useRegistry } from "../../registry/create-registry";
 import { railItems, visibleEntries, type RailItem } from "../../registry/registries";
 import { railLayout } from "../../model/rail-layout";
 import { useLibrary } from "../../shell/LibraryContext";
 import type { RailCustomizeController } from "../../shell/rail-preferences";
 import { Icon, Menu } from "../ui";
+import { libraryRailPage, LibraryRailPageContext } from "./railPages";
 
 function RailEntry({ item, selected, run }: { item: RailItem; selected: boolean; run: (item: RailItem) => void }) {
   const count = item.useBadge?.() ?? 0;
@@ -19,12 +21,15 @@ export function LibraryRail({ activeId, onSelect, isFlagOn, customize }: {
   customize?: RailCustomizeController | null;
 }) {
   const library = useLibrary();
+  const railPage = useContext(LibraryRailPageContext);
   const items = visibleEntries(useRegistry(railItems), isFlagOn).filter(item => item.id !== "agents");
   const layout = railLayout(items, customize?.prefs ?? DEFAULT_STUDIO_RAIL_PREFS);
-  const lit = layout.unpinned.some(item => item.id === activeId) ? "more" : activeId;
+  const selected = railPage && !railPage.visible && libraryRailPage(activeId) ? "studio" : activeId;
+  const lit = layout.unpinned.some(item => item.id === selected) ? "more" : selected;
   function run(item: RailItem) {
     item.onSelect?.();
     onSelect(item.id);
+    if (libraryRailPage(item.id)) railPage?.reveal();
     if (item.id === "studio" && library?.appsVisible) library.returnFromApps();
   }
   return <nav className="st-lib-rail-items" aria-label="Studio">
@@ -33,6 +38,6 @@ export function LibraryRail({ activeId, onSelect, isFlagOn, customize }: {
       sections={[{ id: "more", items: layout.unpinned.map(entry => ({ id: entry.id, label: entry.label, icon: entry.icon, onSelect: () => run(entry) })) }]} />
       : <RailEntry key={item.id} item={item} selected={lit === item.id} run={run} />)}
     <span className="st-lib-spacer" />
-    {layout.settings && <RailEntry item={layout.settings} selected={activeId === layout.settings.id} run={run} />}
+    {layout.settings && <RailEntry item={layout.settings} selected={selected === layout.settings.id} run={run} />}
   </nav>;
 }

@@ -1,6 +1,8 @@
 "use client";
 
-import { LibrarySessionRowMenu, LibraryShell, libraryPageSlots, saveDraftSpace, useLibraryAgentLaunch, type LibraryDraftState } from "../../../../packages/ui/src/studio/library/shell";
+import { focusLibraryRabbitSearch, LibraryRabbitDetails, LibraryRabbitSidebar, LibraryRabbitWelcome, LibrarySessionRowMenu,
+  LibraryShell, libraryBuiltinRail, libraryPageSlots, libraryRailPage, saveDraftSpace, useLibraryAgentLaunch,
+  type LibraryDraftState, type OpenLibraryRabbit } from "../../../../packages/ui/src/studio/library/shell";
 import { readLibraryStart, type LaunchKind, type PageLaunchTarget } from "../../../../packages/ui/src/studio/library/pages";
 import { StudioProjectCheckoutError, StudioProjectIdSchema } from "@matrix-os/contracts/studio";
 import { readWebHostedProject } from "./web-hosted-project-readback";
@@ -72,7 +74,8 @@ import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAg
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
-import { getShellMatrixClient } from "@/lib/matrix-client";
+import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
+import { createRabbitsClient } from "@matrix-os/ui/rabbits";
 import { createWebSpaceFolderAction, webInlineCreateModes } from "./web-inline-create-modes";
 import { consumeWebCreatedFolder } from "./web-folder-create-navigation";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
@@ -466,13 +469,20 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
   const activeWindow = windows.find((w) => w.id === activeId);
+  const [openedRabbit, setOpenedRabbit] = useState<OpenLibraryRabbit>();
+  const rabbitSource = useMemo(() => chat?.agentClient ? {
+    id: SHELL_DOCUMENT_SLOT, label: computerLabel,
+    client: createRabbitsClient(getShellMatrixClient().computer(SHELL_DOCUMENT_SLOT).rabbits),
+  } : undefined, [chat?.agentClient, chat?.authorityKey, computerLabel]);
+  const activeRabbit = openedRabbit && openedRabbit.client === chat?.agentClient && openedRabbit.chatId === chat?.sessionId
+    && activeWindow?.path === "__chat__" ? openedRabbit : undefined;
   // Hamed 2026-12-13: Files, Apps and Inbox light their own rail item while their tab is active.
   const mainAreaRail = activeWindow?.path === "__file-browser__" ? "files" : activeWindow?.path === WEB_APPS_PATH ? "apps"
     : activeWindow?.path === STUDIO_INBOX_PATH ? "inbox" : null;
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRef = useWebWindowRef(activeWindow?.path, COMPUTER_ID);
   const activeMeta = tabSurfaceMeta(activeRef);
-  const activeRail = activeWindow?.path === WEB_APPS_PATH ? "apps" : activeMeta.railId;
+  const activeRail = activeRabbit ? "rabbits" : libraryBuiltinRail(activeWindow?.path) ?? activeMeta.railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
   const homeRailOffRail = useFollowTabRail(activeId, activeRail, railPane.select, useRailItemOnRail(shellFlagLookup, railCustomize?.prefs), railPane.activeId);
   // Leaving a rail-bound tab (Apps) for a tab with no rail hands the sidebar back to Studio, unless the owner
@@ -999,6 +1009,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     />
   );
 
+  const railPage = libraryRailPage(settingsTakeover ? "settings" : mainAreaRail ?? activeRail ?? railPane.activeId);
+  const railSidebar = railPage === "settings" ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
+    : railPage === "files" ? <FilesSidebarSlot />
+    : railPage === "rabbits" ? <LibraryRabbitSidebar key={chat?.authorityKey} client={chat?.agentClient} computer={computerLabel}
+      source={rabbitSource} current={activeRabbit?.agent.id}
+      isCurrent={chat?.isCurrentAuthority} onOpen={rabbit => { setOpenedRabbit(rabbit); openChatRow(rabbit.chatId); }} />
+    : railPane.pane && railPane.pane.railId === railPage ? <RailPaneHost pane={railPane.pane} />
+    : railPage === "apps" ? <AppsSidebarPane source={createWebAppsPaneSource(studioHost.host)} /> : null;
+
   return (
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
@@ -1051,7 +1070,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         fallback={{ terminalContext: computerLabel, runInTerminal: newTerminal, askMatrix: newChat }}
         /></>}
         onSearchStudio={() => { if (!folderBrowserOpen) setPaletteOpen(true); }}
-        isAppsTab={id => windows.some(win => win.id === id && (win.path === WEB_APPS_PATH || win.path === MATRIX_STORE_BUILTIN_PATH))}
+        isAppsTab={id => windows.some(win => win.id === id && (activeRabbit && id === activeId || win.path === MATRIX_STORE_BUILTIN_PATH || libraryBuiltinRail(win.path)
+          || libraryRailPage(tabSurfaceMeta(webWindowRef(win.path, COMPUTER_ID)).railId)))}
         tabRef={id => webWindowRef(windows.find(win => win.id === id)?.path ?? "", COMPUTER_ID)}
         sessionKey={id => {
           if (id === activeId && selectedSidebarKey) return selectedSidebarKey;
@@ -1089,10 +1109,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             else if (settingsTakeover) setSettingsOpen(false);
             if (id === "files") projectNavigation.openFiles();
           }} />}
-        sidebarExtra={settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" />
-          : mainAreaRail === "files" ? <FilesSidebarSlot />
-          : railPane.pane ? <RailPaneHost pane={railPane.pane} />
-          : mainAreaRail === "apps" ? <AppsSidebarPane source={createWebAppsPaneSource(studioHost.host)} />
+        railPage={railPage ? { id: railPage, sidebar: railSidebar,
+          content: railPage === "rabbits" && !activeRabbit ? <LibraryRabbitWelcome /> : undefined,
+          details: railPage === "rabbits" && activeRabbit ? <LibraryRabbitDetails selection={activeRabbit} computer={computerLabel}
+            computerName={id => computers.find(entry => entry.id === id)?.label} /> : undefined,
+          onSearch: railPage === "rabbits" ? focusLibraryRabbitSearch : undefined,
+        } : undefined}
+        sidebarExtra={!railPage && railPane.pane ? <RailPaneHost pane={railPane.pane} />
           : inlineCreate && (!inlineCreate.spaceMode || (spacesReady && inlineCreate.spaceAuthority === spaceAuthorityKey)) ? (
             <SidebarInlineCreate place={inlineCreate.place} initialMode={inlineCreate.initialMode}
               modes={inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes}
@@ -1120,7 +1143,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />
-              ) : windows.map((win) => (
+              ) : windows.filter(win => libraryBuiltinRail(win.path) !== "rabbits").map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat}
                     active={win.id === activeId && !(settingsTakeover && (win.path === STUDIO_SPACE_PAGE_PATH || webOwnerSpaceWindowRef(win.path, COMPUTER_ID)))}

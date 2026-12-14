@@ -1,4 +1,6 @@
-import { LibrarySessionRowMenu, LibraryShell, libraryPageSlots, saveDraftSpace, useLibraryAgentLaunch, type LibraryDraftState } from "../../../../../../packages/ui/src/studio/library/shell";
+import { focusLibraryRabbitSearch, LibraryRabbitDetails, LibraryRabbitSidebar, LibraryRabbitWelcome, LibrarySessionRowMenu,
+  LibraryShell, libraryBuiltinRail, libraryPageSlots, libraryRailPage, saveDraftSpace, useLibraryAgentLaunch,
+  type LibraryDraftState, type OpenLibraryRabbit } from "../../../../../../packages/ui/src/studio/library/shell";
 import { readLibraryStart, type LaunchKind, type PageLaunchTarget } from "../../../../../../packages/ui/src/studio/library/pages";
 import type { StudioSpacesController } from "../../../../../../packages/ui/src/studio/shell/studio-spaces";
 import { LibraryChat } from "../../../../../../packages/ui/src/studio/library/sessions";
@@ -47,7 +49,7 @@ import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost, readDesktopProjectRoot } from "./desktop-folder-page-host";
 import { createCanonicalChatAdmissionTracker, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { ProjectIdSchema } from "@matrix-os/contracts";
-import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectIdSchema, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectIdSchema, studioComputerIdForSlot, type ClientViewMode, type StudioCheckout } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { approvalShortcutHint } from "@matrix-os/ui/agents";
@@ -88,7 +90,8 @@ import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { StudioTerminalPane } from "./StudioTerminalPane";
 import { StudioSettingsSidebar } from "./StudioSettingsSidebar";
 import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
-import { matrixClientFor } from "../../lib/matrix-client";
+import { createSessionMatrixClient, matrixClientFor } from "../../lib/matrix-client";
+import { createRabbitsClient } from "@matrix-os/ui/rabbits";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext, StudioHostedTerminalFactsContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
@@ -595,14 +598,20 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const registeredPaletteActions = useStudioCommandItems(isFlagOn);
   const newTerminalKey = useDesktopPaletteNewTerminalKey();
   const activeTabEntry = mainTerminal?.tab ?? tabs.find((t) => t.id === activeTabId);
+  const rabbitGeneration = useConnection((state) => state.authGeneration);
+  const rabbitClient = useMemo(() => api && signedIn ? createCanonicalChatClient(api).agents : undefined, [api, rabbitGeneration, growthSlot, signedIn]);
+  const [openedRabbit, setOpenedRabbit] = useState<OpenLibraryRabbit>();
+  const activeRabbit = openedRabbit && openedRabbit.client === rabbitClient && openedRabbit.chatId === activeTabEntry?.chatId ? openedRabbit : undefined;
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
-  const activeRail = activeTabEntry?.kind === "apps" ? "apps" : tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
+  const activeStudioRef = activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef : undefined;
+  const activeRail = activeRabbit ? "rabbits" : activeTabEntry?.kind === "apps" ? "apps" : libraryBuiltinRail(activeStudioRef?.kind === "builtin" ? activeStudioRef.path : undefined)
+    ?? tabSurfaceMeta(activeStudioRef ?? null).railId;
   // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
   const previousRail = useRef(activeRail);
   useLayoutEffect(() => {
     const left = previousRail.current;
     previousRail.current = activeRail;
-    if (left === "apps" && !activeRail && railPane.activeId === "apps") railPane.select("studio");
+    if (left && !activeRail && railPane.activeId === left) railPane.select("studio");
   }, [activeTabId, activeRail, railPane.activeId, railPane.select]);
   const homeRailOffRail = useFollowTabRail(activeTabId, activeRail, railPane.select, useRailItemOnRail(isFlagOn, railCustomize?.prefs), railPane.activeId);
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
@@ -1019,7 +1028,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         {panelTabs.length === 0 ? (
           <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal}
             checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
-        ): panelTabs.map((tab) => (
+        ): panelTabs.filter(tab => tab.studioRef?.kind !== "builtin" || libraryBuiltinRail(tab.studioRef.path) !== "rabbits").map((tab) => (
           <div key={tab.id} className="st-tab-panel" ref={tab.id === mainTerminal?.tab.id ? mainTerminalPanel : undefined}
             role={tab.id === mainTerminal?.tab.id ? "region" : "tabpanel"} aria-label={tab.id === mainTerminal?.tab.id ? `Main terminal · ${tab.sessionName ? displayNameOf(tab.sessionName) : tab.title}` : undefined}
             aria-labelledby={tab.id === mainTerminal?.tab.id ? undefined : `st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
@@ -1095,6 +1104,23 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if(!tab || tab.sharedScopeId)return;
     return tab.chatId ? sidebarChatKey(tab.chatId) : sidebarKeyForTab(tab,computerId)??undefined;
   };
+  const railPage = libraryRailPage(settingsActive ? "settings" : mainAreaRail ?? activeRail ?? railPane.activeId);
+  const rabbitPage = railPage === "rabbits";
+  const rabbitSource = useMemo(() => rabbitPage && rabbitClient && api ? {
+    id: studioComputerIdForSlot(growthSlot), label: data.label,
+    client: createRabbitsClient(createSessionMatrixClient(api, { authGeneration: rabbitGeneration, runtimeSlot: growthSlot }).computer(growthSlot).rabbits),
+  } : undefined, [api, rabbitClient, rabbitGeneration, rabbitPage, growthSlot, data.label]);
+  const railSidebar = railPage === "settings" ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
+    : railPage === "files" ? <FilesSidebarSlot />
+    : railPage === "rabbits" ? <LibraryRabbitSidebar key={`${rabbitGeneration}:${growthSlot}`} client={rabbitClient} computer={data.label}
+      source={rabbitSource} current={activeRabbit?.agent.id}
+      isCurrent={() => {
+        const authority = useConnection.getState();
+        return authority.status === "signed-in" && authority.authGeneration === rabbitGeneration && authority.runtimeSlot === growthSlot && authority.api === api;
+      }}
+      onOpen={rabbit => { setOpenedRabbit(rabbit); openStudioChatTab(rabbit.chatId, rabbit.agent.name); }} />
+    : railPane.pane && railPane.pane.railId === railPage ? <RailPaneHost pane={railPane.pane} />
+    : railPage === "apps" ? <AppsSidebarPane source={electronAppsPaneSource} /> : null;
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <LibraryShell
@@ -1157,7 +1183,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         }}
         /></>}
         onSearchStudio={() => setPaletteOpen(true)}
-        isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.kind === "apps" || (tab.studioRef?.kind === "builtin" && tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH)))}
+        isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.chatId && tab.chatId === activeRabbit?.chatId || tab.kind === "apps" || tab.kind === "files" || tab.kind === "settings"
+          || libraryRailPage(tabSurfaceMeta(tab.studioRef ?? null).railId)
+          || tab.studioRef?.kind === "builtin" && (tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH || libraryBuiltinRail(tab.studioRef.path))))}
         sessionKey={sessionKey}
         tabRef={id => panelTabs.find(tab => tab.id === id)?.studioRef}
         create={{ Computers: openComputersPage, Projects: openFolderBrowser, Spaces: newSpace }}
@@ -1196,10 +1224,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             const active = useTabs.getState().activeTabId;
             if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
           }} />}
-        sidebarExtra={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} />
-          : mainAreaRail === "files" ? <FilesSidebarSlot />
-          : railPane.pane ? <RailPaneHost pane={railPane.pane} />
-          : mainAreaRail === "apps" ? <AppsSidebarPane source={electronAppsPaneSource} />
+        railPage={railPage ? { id: railPage, sidebar: railSidebar,
+          content: railPage === "rabbits" && !activeRabbit ? <LibraryRabbitWelcome /> : undefined,
+          details: railPage === "rabbits" && activeRabbit ? <LibraryRabbitDetails selection={activeRabbit} computer={data.label}
+            computerName={id => computers.find(entry => entry.id === id)?.label} /> : undefined,
+          onSearch: railPage === "rabbits" ? focusLibraryRabbitSearch : undefined,
+        } : undefined}
+        sidebarExtra={!railPage && railPane.pane ? <RailPaneHost pane={railPane.pane} />
           : inlineCreate && (!inlineCreate.spaceMode || inlineCreate.authority === spacesAuthorityKey) ? (
             <SidebarInlineCreate place={inlineCreate.place} initialMode={inlineCreate.initialMode}
               modes={inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes}

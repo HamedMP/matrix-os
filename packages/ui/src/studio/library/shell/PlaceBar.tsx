@@ -31,7 +31,7 @@ export function PlaceBar({ tabs, sessionTabs, toggleSidebar, collapsed, onMoveTa
     {chrome}
     <Icon cls={collapsed && !detached ? undefined : "st-lib-mobile-sidebar"} icon={PanelLeft} label="Expand sidebar" action={toggleSidebar} />
     {!showTabs && overviewLabel && <Row className="st-lib-scope-tab" onClick={onOverview}>{overviewLabel}</Row>}
-    {showTabs && <TabStrip label={sessionTabs ? "Session tabs" : "Open places"} items={strip}
+    {(showTabs || pageLabel) && <TabStrip label={sessionTabs ? "Session tabs" : "Open places"} items={showTabs ? strip : []}
       hintKind="place" showHints={showHints} modifier={modifier} onMoveTab={onMoveTab}
       trailing={pageLabel && <span className="st-lib-current-page">{pageLabel}</span>} />}
     {showTabs && !detached && placePicker}

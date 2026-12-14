@@ -4,9 +4,9 @@ import { STUDIO_SIDEBAR_WIDTH } from "@matrix-os/contracts/studio";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clampSidebarWidth } from "../../model/layout";
 
-export function Frame({ collapsed, native, nativeLights, sidebarWidth, onWidthChange, frameRef, sidebar, brand, rail, children, footer }: {
+export function Frame({ collapsed, native, nativeLights, sidebarWidth, onWidthChange, frameRef, sidebar, sidebarLabel = "Library", brand, rail, children, footer }: {
   collapsed: boolean; native: boolean; nativeLights?: boolean; sidebarWidth?: number; onWidthChange?: (width: number) => void;
-  frameRef: React.RefObject<HTMLDivElement | null>; sidebar: ReactNode; brand: ReactNode; rail: ReactNode; children: ReactNode; footer: ReactNode;
+  frameRef: React.RefObject<HTMLDivElement | null>; sidebar: ReactNode; sidebarLabel?: string; brand: ReactNode; rail: ReactNode; children: ReactNode; footer: ReactNode;
 }) {
   const [dragWidth, setDragWidth] = useState<number>();
   const [closing, setClosing] = useState(false);
@@ -44,7 +44,7 @@ export function Frame({ collapsed, native, nativeLights, sidebarWidth, onWidthCh
     <a className="st-lib-skip" href="#st-lib-workspace">Skip to session</a>
     <header className="st-lib-brand" data-studio-nav inert={collapsed}>{brand}</header>
     <div className="st-lib-rail" data-studio-nav inert={collapsed}>{rail}</div>
-    <aside className="st-lib-sidebar ph-no-capture" data-studio-nav aria-label="Library" inert={collapsed}>{sidebar}</aside>
+    <aside className="st-lib-sidebar ph-no-capture" data-studio-nav aria-label={sidebarLabel} inert={collapsed}>{sidebar}</aside>
     {!collapsed && onWidthChange && <div className="st-lib-sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical"
       aria-valuemin={STUDIO_SIDEBAR_WIDTH.min} aria-valuemax={STUDIO_SIDEBAR_WIDTH.max} aria-valuenow={width} tabIndex={0}
       onPointerDown={event => {

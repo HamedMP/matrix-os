@@ -160,7 +160,7 @@ describe("Electron Studio root", () => {
       expect(sessions.getByRole("button", { name: /^Review queue/ })).not.toHaveAttribute("aria-current");
 
       items = [items[1]!, record("chat_smoke_exact", "Approve refreshed release", 2)];
-      now.mockReturnValue(Date.parse(updatedAt) + 61_000);
+      now.mockReturnValue(Date.now() + 61_000);
       fireEvent.focus(window);
       const refreshedRow = await sessions.findByRole("button", { name: /^Approve refreshed release/ });
       expect(reads).toHaveBeenCalledTimes(2);
@@ -860,7 +860,7 @@ describe("Electron Studio root", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(within(screen.getByRole("tablist", { name: "Session tabs" })).getByRole("tab", { name: "fix-ci" })).toHaveAttribute("aria-selected", "true");
     act(() => { useTabs.getState().openTab({ kind: "settings", title: "Settings" }); });
-    fireEvent.click(within(screen.getByRole("complementary", { name: "Library" })).queryByRole("button", { name: "Close Settings" })
+    fireEvent.click(within(screen.getByRole("complementary", { name: "Settings sidebar" })).queryByRole("button", { name: "Close Settings" })
       ?? (await screen.findAllByRole("button", { name: "Close Settings" })).at(-1)!);
     expect(within(screen.getByRole("tablist", { name: "Session tabs" })).getByRole("tab", { name: "fix-ci" })).toHaveAttribute("aria-selected", "true");
   });
@@ -955,7 +955,9 @@ describe("Electron Studio root", () => {
       expect(librarySidebar().getByRole("button", { name: /^All sessions/ })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Team" }));
       expect(screen.getByText("Team people")).toBeInTheDocument();
-      expect(screen.queryByRole("region", { name: "Sessions" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^All sessions/ })).toBeNull();
+      expect(within(screen.getByRole("main")).getByText("Team", { selector: ".st-lib-current-page" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
       fireEvent.click(studioRail().getByRole("button", { name: "Studio", exact: true }));
       expect(librarySidebar().getByRole("button", { name: /^All sessions/ })).toBeInTheDocument();
@@ -964,6 +966,65 @@ describe("Electron Studio root", () => {
       undoPane();
       undoRail();
     }
+  });
+
+  it("opens a Rabbit using the current Chat bot registry and keeps Rabbits as its sidebar", async () => {
+    const { registerRailItem, registerSidebarPane, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { Rabbit } = await import("lucide-react");
+    registerStudioBuiltins();
+    const unregister = registerRailItem({ id: "rabbits", label: "Rabbits", icon: Rabbit });
+    const unregisterPane = registerSidebarPane({ id: "rabbits", railId: "rabbits", title: "Rabbits", component: () => <div>Old Rabbit gallery</div> });
+    const previous = useConnection.getState();
+    const stamp = "2026-12-14T01:00:00.000Z";
+    const definition = { id: "bot_grok0001", name: "Grok bot", description: "Research assistant", instructions: "Research topics.",
+      selection: { instanceId: "matrix-ai", model: "grok" }, revision: 1, archived: false, createdAt: stamp, updatedAt: stamp };
+    const org = { ...definition, id: "bot_orgdot001", name: "Org Dot" };
+    const profile = { rabbitId: definition.id, handle: "grok", name: definition.name, career: "Researcher", isMatrixRabbit: false,
+      scope: "personal", look: { colour: "sky", ears: "up", eyes: "pill", accessory: "none" },
+      status: { state: "working", asOf: stamp }, home: { computerId: null, label: "Research computer", kind: "matrix" },
+      today: { kind: "usd", microUsd: 230_000, day: "2026-12-14" }, revision: 1, createdAt: stamp, updatedAt: stamp };
+    const chatId = "chat_rabbit_001";
+    const get = vi.fn(async (path: string) => {
+      if (path.startsWith("/api/chat-agents?")) return { enabled: true, agents: [definition, org, { ...definition, id: "bot_archived1", name: "Archived bot", archived: true }] };
+      if (path === "/api/chat-agents/bot-recipes") return { recipes: [] };
+      if (path === "/api/bot-routines") return { items: [], pending: [], nextCursor: null };
+      return {};
+    });
+    const post = vi.fn(async (path: string) => {
+      if (path === "/api/v1/rabbits.list") return { ok: true, result: { rabbits: [profile,
+        { ...profile, rabbitId: org.id, handle: "dot", name: org.name, scope: "org" },
+        { ...profile, rabbitId: "bot_other0001", handle: "other", name: "Unlinked Rabbit" }], nextCursor: null, asOf: stamp } };
+      if (path === "/api/v1/rabbits.warrens.list") return { ok: true, result: { warrens: [{
+        warrenId: "wrn_research00000001", name: "Research", revision: 1, rabbitIds: [definition.id, "bot_other0001"], people: 0,
+      }] } };
+      return { chatId };
+    });
+    const api = { baseUrl: "https://example.test", get, post, forRuntime: () => api, forSession: () => api };
+    useConnection.setState({ status: "signed-in", userId: "rabbit-owner", runtimeSlot: "primary", api: api as never });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      fireEvent.click(studioRail().getByRole("button", { name: "Rabbits" }));
+      const sidebar = within(await screen.findByRole("complementary", { name: "Rabbits sidebar" }));
+      const personal = within(sidebar.getByRole("region", { name: "Your Rabbits" }));
+      const rabbit = await personal.findByRole("button", { name: /Grok bot.*Researcher.*Research computer.*\$0\.23/ });
+      expect(personal.queryByRole("button", { name: /Org Dot/ })).toBeNull();
+      expect(within(sidebar.getByRole("region", { name: "Org Rabbits" })).getByRole("button", { name: /Org Dot/ })).toBeVisible();
+      const warren = within(sidebar.getByRole("region", { name: "Warrens" }));
+      const group = await warren.findByRole("button", { name: /Research/ });
+      expect(group).toHaveTextContent("1 Rabbit");
+      fireEvent.click(group);
+      expect(warren.getByRole("button", { name: /Grok bot/ })).toBeVisible();
+      expect(sidebar.queryByRole("button", { name: /Unlinked Rabbit/ })).toBeNull();
+      expect(sidebar.queryByRole("button", { name: /Archived bot/ })).toBeNull();
+      expect(sidebar.queryByText("Old Rabbit gallery")).toBeNull();
+      expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+      fireEvent.click(rabbit);
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/api/chat-agents/bot_grok0001/direct-chat", {}));
+      await waitFor(() => expect(useTabs.getState().tabs.find(tab => tab.id === useTabs.getState().activeTabId)?.chatId).toBe(chatId));
+      expect(screen.getByRole("complementary", { name: "Rabbits sidebar" })).toBeVisible();
+      expect(screen.getByRole("complementary", { name: "Rabbit details" })).toHaveTextContent("Grok bot");
+    } finally { view.unmount(); useConnection.setState(previous); unregisterPane(); unregister(); }
   });
 
   // Spec 2789 §19 (ENG-767). Fault: a restored shared-item tab leaving the Computers pane instead of Team (where Shared
@@ -1174,6 +1235,8 @@ describe("Electron Studio root", () => {
     render(<QueryClientProvider client={new QueryClient()}><DesktopStudioRoot onViewChange={vi.fn()} /></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(screen.getByRole("tree", { name: "Apps" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+    expect(within(screen.getByRole("main")).getByText("Apps", { selector: ".st-lib-current-page" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Studio" }));
     expect(useTabs.getState().activeTabId).toBe(previous);
     expect(screen.queryByRole("tree", { name: "Apps" })).toBeNull();
@@ -1297,7 +1360,7 @@ describe("Electron Studio root", () => {
     useConnection.setState({ api: { get: vi.fn(async () => ({})), forRuntime: () => ({ get: vi.fn(async () => ({})) }) } as never });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^New terminal$/ })); });
+      await act(async () => { fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /^New terminal$/ })); });
       await act(async () => { runStudioShortcut("tabs.new"); });
       expect(create).toHaveBeenCalledTimes(2);
       // Integration lead (gen 81): the tab title showed the workspace id "tws_…", not the session name.
@@ -1612,7 +1675,7 @@ describe("Electron Studio root", () => {
     useConnection.setState({ api: { get: vi.fn(async () => ({})), forRuntime: () => ({ get: vi.fn(async () => ({})) }) } as never });
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^New terminal$/ })); });
+      await act(async () => { fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /^New terminal$/ })); });
       expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals"]);
     } finally {
       useShellSessions.setState({ create: realCreate });

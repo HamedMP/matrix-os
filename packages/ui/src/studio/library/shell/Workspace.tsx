@@ -5,9 +5,10 @@ import { Cut, Row } from "../ui";
 import { PlaceBar, type PlaceBarProps } from "./PlaceBar";
 import { placeId, PlaceMark, type PlaceRow } from "./Places";
 
-export function Workspace({ bar, main, page, inline, rightPanel, onEngage, location, onPlace }: {
+export function Workspace({ bar, main, page, inline, rightPanel, onEngage, location, onPlace, appContent, appDetails }: {
   bar: PlaceBarProps; main: ReactNode; page?: ReactNode; inline?: ReactNode; rightPanel?: ReactNode; onEngage: () => void;
   location: readonly PlaceRow[]; onPlace: (row: PlaceRow) => void;
+  appContent?: ReactNode; appDetails?: ReactNode;
 }) {
   const showingPage = page != null;
   return <main className="st-lib-work" id="st-lib-workspace" tabIndex={-1}>
@@ -22,12 +23,16 @@ export function Workspace({ bar, main, page, inline, rightPanel, onEngage, locat
               <Row onClick={() => onPlace(row)} title={row.label}><PlaceMark row={row} /><Cut>{row.label}</Cut></Row>
             </span>)}
           </nav>}
-          {main}
+          <div className="st-lib-engine-row">
+            <div className="st-lib-engine-main" hidden={appContent != null} inert={appContent != null}>{main}</div>
+            {appContent}
+            {appDetails}
+          </div>
         </div>
         {showingPage && <div className="st-lib-page">{page}</div>}
       </div>
     </div>
-    {rightPanel}
+    {!appDetails && rightPanel}
   </main>;
 }
 
