@@ -11,6 +11,7 @@ import type {
   SpaceId,
 } from "@mos/contracts";
 
+import type { ChatRouter } from "./chat/port.ts";
 import type { FilesPort } from "./files/port.ts";
 
 export type { FilesAvailability, FilesPort } from "./files/port.ts";
@@ -49,6 +50,7 @@ export type WorldSnapshot = {
 };
 
 export type MatrixClient = {
+  readonly chats: ChatRouter;
   readonly snapshot: () => WorldSnapshot;
   readonly subscribe: (onChange: () => void) => () => void;
   readonly dispatch: (command: LibraryCommandInput) => CommandResult;

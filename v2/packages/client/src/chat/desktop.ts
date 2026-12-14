@@ -1,6 +1,7 @@
 import {
   AttachmentData,
   ChatSession,
+  type ComputerId,
   DiffResult,
   HarnessCommands,
   HarnessStatus,
@@ -11,7 +12,13 @@ import {
   type StreamItem,
 } from "@mos/contracts";
 
-import { ChatError, chatPortMessage, type ChatSubscription, type ChatsPort, type DesktopChatBridge } from "./port.ts";
+import {
+  ChatError,
+  chatPortMessage,
+  type ChatSubscription,
+  type ComputerChats,
+  type DesktopChatBridge,
+} from "./port.ts";
 import { createRpc } from "./rpc.ts";
 
 type Schema<T> = {
@@ -49,8 +56,8 @@ const requestPort = (bridge: DesktopChatBridge) =>
     bridge.requestPort(id);
   });
 
-export const createDesktopChats = (bridge: DesktopChatBridge): ChatsPort => {
-  const rpc = createRpc(requestPort(bridge));
+export const createDesktopChats = (bridge: DesktopChatBridge, computerId: ComputerId): ComputerChats => {
+  const rpc = createRpc(requestPort(bridge), computerId);
   const subscriptions = new Map<SessionId, ChatSubscription>();
 
   const open = (sessionId: SessionId, subscription: ChatSubscription) =>
@@ -66,8 +73,8 @@ export const createDesktopChats = (bridge: DesktopChatBridge): ChatsPort => {
 
   return {
     availability: "available",
-    harnesses: async (computerId) => {
-      const raw = await rpc.request("harnesses", { computerId }, 15_000);
+    harnesses: async () => {
+      const raw = await rpc.request("harnesses", { computerId }, 45_000);
       const parsed = HarnessStatus.array().max(16).safeParse(raw);
       if (!parsed.success) throw new ChatError("rejected", "The chat engine sent a bad harness list.");
       return parsed.data;
@@ -81,7 +88,7 @@ export const createDesktopChats = (bridge: DesktopChatBridge): ChatsPort => {
     answerRequest: async (input) => {
       await rpc.request("answerRequest", input);
     },
-    listSessions: async (computerId) =>
+    listSessions: async () =>
       decode(ChatSession.array().max(2000), await rpc.request("listSessions", { computerId }), "chat list"),
     uploadAttachment: async (input) =>
       decode(ImageAttachment, await rpc.request("uploadAttachment", input, 60_000), "attachment"),

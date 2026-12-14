@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ComputerId } from "./ids.ts";
 
 export const AttachmentId = z
   .string()
@@ -99,3 +100,6 @@ export const DiffResult = z.discriminatedUnion("kind", [
   }),
 ]);
 export type DiffResult = z.infer<typeof DiffResult>;
+
+export const ChatRoute = z.object({ computerId: ComputerId });
+export const ChatHostHello = z.object({ generation: z.literal(1), computerId: ComputerId });
