@@ -1,4 +1,3 @@
-import type { WorldSnapshot } from "@mos/client";
 import type { useRouter } from "@tanstack/react-router";
 
 import { closePlace, currentPlaces, placeKey, type Place } from "./places";
@@ -19,11 +18,10 @@ export const activePlace = (router: Router): Place | undefined => {
   return currentPlaces().find((place) => place.kind === "computer" && place.computerId === computerId);
 };
 
-export const closeActivePlace = (router: Router, world: WorldSnapshot) => {
+export const closeActivePlace = (router: Router) => {
   const active = activePlace(router);
   if (!active) return;
   const next = closePlace(placeKey(active));
-  const home = world.computers.find((computer) => computer.isThisComputer) ?? world.computers[0];
   if (next) void goToPlace(router, next);
-  else if (home) void router.navigate({ to: "/computers/$computerId", params: { computerId: home.id } });
+  else void router.navigate({ to: "/" });
 };

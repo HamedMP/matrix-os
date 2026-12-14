@@ -1,7 +1,9 @@
 import { ComputerId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
+import { currentPlaces, hasHistory } from "./keyboard/places";
 import { ComputerOverview } from "./screens/computer-overview";
+import { NothingOpen } from "./screens/nothing-open";
 import { SettingsScreen } from "./screens/settings";
 import { WindowShell } from "./shell/window-shell";
 
@@ -11,8 +13,14 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: () => {
-    throw redirect({ to: "/computers/$computerId", params: { computerId: ComputerId.parse("cmp_this") } });
+    const first = currentPlaces()[0];
+    if (first?.kind === "settings") throw redirect({ to: "/settings" });
+    if (first) throw redirect({ to: "/computers/$computerId", params: { computerId: first.computerId } });
+    if (!hasHistory()) {
+      throw redirect({ to: "/computers/$computerId", params: { computerId: ComputerId.parse("cmp_this") } });
+    }
   },
+  component: NothingOpen,
 });
 
 const computerRoute = createRoute({

@@ -48,6 +48,8 @@ export const closePlace = (key: string) => {
 
 export const currentPlaces = () => places;
 
+export const hasHistory = () => window.localStorage.getItem(storageKey) !== null;
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);

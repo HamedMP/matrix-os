@@ -32,7 +32,7 @@ export const useKeyboard = () => {
     const run = (command: DesktopCommand) => {
       if (command === "toggle-sidebar") toggleSidebar();
       else if (command === "open-settings") void router.navigate({ to: "/settings" });
-      else if (command === "close-tab") closeActivePlace(router, world);
+      else if (command === "close-tab") closeActivePlace(router);
       else if (command === "appearance-system") setThemePreference("system");
       else if (command === "appearance-light") setThemePreference("light");
       else setThemePreference("dark");
