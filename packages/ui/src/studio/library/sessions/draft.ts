@@ -20,7 +20,7 @@ export interface LibraryChatDraft {
 }
 
 export interface DraftPlaces {
-  computers: readonly { id: string; label: string; unavailable?: boolean; icon?: LucideIcon }[];
+  computers: readonly { id: string; label: string; unavailable?: boolean; unavailableReason?: string; icon?: LucideIcon }[];
   projects: readonly { id: string; label: string; computerIds: readonly string[] }[];
   spaces: readonly { id: string; label: string; chatIds?: readonly string[]; icon?: string | null; color?: string | null }[];
 }

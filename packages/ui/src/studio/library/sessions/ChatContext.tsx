@@ -42,9 +42,9 @@ export function ChatContext({ draft, places, activeSpace, onChange, navigate, di
     const hint = host ? (host !== computerId ? places.computers.find(computer => computer.id === host)?.label : undefined) : "Unavailable";
     return { id, text: hint ? `${label} · ${hint}` : label, disabled: !host };
   })];
-  const computerOptions = places.computers.map(({ id, label, unavailable }) => {
+  const computerOptions = places.computers.map(({ id, label, unavailable, unavailableReason }) => {
     const usable = projectHost(places, projectId, id) === id;
-    const hint = unavailable ? "Offline" : usable ? undefined : "No linked folder";
+    const hint = unavailable ? unavailableReason ?? "Unavailable" : usable ? undefined : "No linked folder";
     return { id, text: hint ? `${label} · ${hint}` : label, disabled: !usable };
   });
   const space = places.spaces.find(item => item.id === spaceId);
