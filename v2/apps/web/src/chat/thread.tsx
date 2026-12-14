@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type Ref
 import { ChatInput, type SendInput } from "./composer";
 import type { ChatFolder } from "./folder";
 import { chats, useChatState } from "./live";
+import { enqueue, pauseQueue, QueuedMessages, useFollowUps } from "./queue-view";
 import { modelName, useHarnesses } from "./selection";
 import { deriveTurns, type Notice, type TurnView } from "./timeline";
 import { TurnBlock } from "./turn-view";
@@ -82,12 +83,14 @@ export const ChatThread = (props: ChatThreadProps) => {
   const harnesses = list.kind === "ready" ? list.harnesses : [];
   const views = deriveTurns(state);
   const running = runningTurn(state);
+  const queued = useFollowUps(sessionId);
   const latest = state.turns.at(-1);
   const scroll = useStickToBottom(props.scrollRef);
   const notice = latestNotice(views);
   const width = compact ? "px-4" : "mx-auto max-w-180 px-6";
 
   const send = async ({ text, selection, attachments }: SendInput) => {
+    if (!compact && (running || queued.items.length)) return enqueue(sessionId, { text, selection, attachments });
     try {
       await chats.sendMessage({
         sessionId,
@@ -103,6 +106,7 @@ export const ChatThread = (props: ChatThreadProps) => {
     }
   };
   const stop = () => {
+    pauseQueue(sessionId);
     if (running) chats.stopTurn({ sessionId, turnId: running.id }).catch(report("Could not stop the turn"));
   };
   const retry = (turn: Turn) => () =>
@@ -128,7 +132,9 @@ export const ChatThread = (props: ChatThreadProps) => {
         </div>
       </div>
       <div className={cn("w-full shrink-0 pb-4", width)}>
+        {compact ? null : <QueuedMessages key={sessionId} id={sessionId} />}
         <ChatInput
+          queue={!compact && (!!running || queued.items.length > 0)}
           draftKey={draftKey}
           locked={latest?.selection ?? null}
           busy={running !== undefined}

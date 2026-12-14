@@ -1,4 +1,5 @@
 import type { HarnessStatus, ImageAttachment, Selection } from "@mos/contracts";
+import { Button } from "@mos/ui/components/button";
 import { ChatComposer } from "@mos/ui/components/chat-composer";
 import { ContextChip } from "@mos/ui/components/chip-select";
 import { harnessNames } from "@mos/ui/components/harness-icon";
@@ -39,6 +40,7 @@ type ChatInputProps = {
   readonly draftKey: string;
   readonly locked: Selection | null;
   readonly busy: boolean;
+  readonly queue?: boolean;
   readonly folder: ChatFolder;
   readonly onSend: (input: SendInput) => Promise<boolean>;
   readonly onStop?: () => void;
@@ -139,7 +141,13 @@ export const ChatInput = (props: ChatInputProps) => {
         inputRef={ref}
         autoFocus
         menu={menu.menu}
-        onInputKey={menu.onKey}
+        onInputKey={(event) => {
+          if (menu.onKey(event)) return true;
+          if (!props.queue || event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return false;
+          event.preventDefault();
+          void submit();
+          return true;
+        }}
         onCursor={setCursor}
         onFiles={images.add}
         notice={notice}
@@ -161,6 +169,11 @@ export const ChatInput = (props: ChatInputProps) => {
         }
         tools={
           <>
+            {props.queue && busy ? (
+              <Button type="button" disabled={!canSubmit || sending} onClick={() => void submit()}>
+                Queue ↵
+              </Button>
+            ) : null}
             <IconButton label="Attach images" icon={<Paperclip />} onClick={() => void attach()} tooltipSide="top" />
             <IconButton label="Mention a file" icon={<AtSign />} onClick={mention} tooltipSide="top" />
           </>
