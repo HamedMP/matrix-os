@@ -1,6 +1,5 @@
 import { currentHost } from "@mos/client/host";
 import { MachineChip } from "@mos/ui/components/machine-chip";
-import { MatrixMark } from "@mos/ui/components/matrix-mark";
 import { cn } from "@mos/ui/lib/utils";
 import { Monitor } from "lucide-react";
 
@@ -21,9 +20,9 @@ export const TopBar = () => {
         nativeMacFrame ? "pl-23" : "pl-3.5",
       )}
     >
-      <MatrixMark />
-      <span className="font-semibold">Matrix</span>
-      <ModeSwitcher trigger="chip" />
+      <span className="app-no-drag">
+        <ModeSwitcher trigger="brand" />
+      </span>
       <span className="flex-1" />
       {here ? <MachineChip name={here.name} icon={<Monitor />} status={computerStatus(here)} /> : null}
     </header>
