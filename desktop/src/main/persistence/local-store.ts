@@ -178,11 +178,10 @@ export function createLocalStore(options: LocalStoreOptions): LocalStore {
     await rename(tmpPath, filePath);
   }
 
-  function enqueue(mutate: (state: Record<string, unknown>) => void): Promise<void> {
+  function enqueue(mutate: (state: Record<string, unknown>) => void | false): Promise<void> {
     const task = writeChain.then(async () => {
       const state = await readState();
-      mutate(state);
-      await writeState(state);
+      if (mutate(state) !== false) await writeState(state);
     });
     // Keep the chain alive even if a write fails; the failure still
     // propagates to this call's awaiter.
@@ -205,13 +204,16 @@ export function createLocalStore(options: LocalStoreOptions): LocalStore {
 
   return {
     async getStudioDeviceId(legacyDeviceId) {
-      const current = KEY_SCHEMAS.studioDeviceId.safeParse((await readState()).studioDeviceId);
-      if (current.success) return current.data;
       const fallback = KEY_SCHEMAS.studioDeviceId.safeParse(legacyDeviceId);
       let id: string | undefined;
+      // Queue the initial read so the first caller adopts its ID even if filesystem reads finish out of order.
       await enqueue((state) => {
         const saved = KEY_SCHEMAS.studioDeviceId.safeParse(state.studioDeviceId);
-        id = saved.success ? saved.data : fallback.success ? fallback.data : randomUUID();
+        if (saved.success) {
+          id = saved.data;
+          return false;
+        }
+        id = fallback.success ? fallback.data : randomUUID();
         state.studioDeviceId = id;
       });
       return KEY_SCHEMAS.studioDeviceId.parse(id);
