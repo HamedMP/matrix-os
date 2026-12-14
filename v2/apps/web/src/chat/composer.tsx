@@ -1,14 +1,16 @@
 import type { HarnessStatus, ImageAttachment, Selection } from "@mos/contracts";
+import { Button } from "@mos/ui/components/button";
 import { ChatComposer } from "@mos/ui/components/chat-composer";
 import { ContextChip } from "@mos/ui/components/chip-select";
 import { harnessNames } from "@mos/ui/components/harness-icon";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ImageThumb } from "@mos/ui/components/image-thumb";
 import { ModelPicker, type PickerGroup } from "@mos/ui/components/model-picker";
-import { AtSign, Folder, Paperclip, ShieldCheck } from "lucide-react";
+import { AtSign, Paperclip, ShieldCheck } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { pickFiles } from "../files/pick-files";
+import { CheckoutPicker } from "./checkout-picker";
 import type { ChatFolder } from "./folder";
 import { choose, defaultSelection, modelName, ready, rememberSelection, useHarnesses } from "./selection";
 import { setDraft, useDraft } from "./tabs";
@@ -38,6 +40,7 @@ type ChatInputProps = {
   readonly draftKey: string;
   readonly locked: Selection | null;
   readonly busy: boolean;
+  readonly queue?: boolean;
   readonly folder: ChatFolder;
   readonly onSend: (input: SendInput) => Promise<boolean>;
   readonly onStop?: () => void;
@@ -138,7 +141,13 @@ export const ChatInput = (props: ChatInputProps) => {
         inputRef={ref}
         autoFocus
         menu={menu.menu}
-        onInputKey={menu.onKey}
+        onInputKey={(event) => {
+          if (menu.onKey(event)) return true;
+          if (!props.queue || event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return false;
+          event.preventDefault();
+          void submit();
+          return true;
+        }}
         onCursor={setCursor}
         onFiles={images.add}
         notice={notice}
@@ -160,6 +169,11 @@ export const ChatInput = (props: ChatInputProps) => {
         }
         tools={
           <>
+            {props.queue && busy ? (
+              <Button type="button" disabled={!canSubmit || sending} onClick={() => void submit()}>
+                Queue ↵
+              </Button>
+            ) : null}
             <IconButton label="Attach images" icon={<Paperclip />} onClick={() => void attach()} tooltipSide="top" />
             <IconButton label="Mention a file" icon={<AtSign />} onClick={mention} tooltipSide="top" />
           </>
@@ -185,7 +199,7 @@ export const ChatInput = (props: ChatInputProps) => {
       />
       {compact ? null : (
         <div className="flex min-w-0 items-center gap-1 px-1">
-          <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />
+          <CheckoutPicker draftKey={draftKey} folder={folder} />
           <span className="flex-1" />
           <ContextChip
             icon={<ShieldCheck />}

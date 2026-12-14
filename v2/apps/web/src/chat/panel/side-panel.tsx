@@ -5,16 +5,12 @@ import { StateMessage } from "@mos/ui/components/state-message";
 import {
   FileDiff,
   Files,
-  GitPullRequest,
-  Globe,
-  Link2,
   Maximize2,
   MessagesSquare,
   Minimize2,
   PanelBottom,
   PanelRight,
   PanelsTopLeft,
-  Smartphone,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -47,16 +43,10 @@ export type PanelChat = {
   readonly folder: ChatFolder;
 };
 
-const soon = { disabled: "Not built yet", badge: "Soon" } as const;
-
 const addItems = (chat: PanelChat): PanelAddItem[] => [
-  { id: "browser", icon: <Globe />, label: "Browser", shortcut: "B", ...soon },
   { id: "terminal", icon: <SquareTerminal />, label: "Terminal", shortcut: "T" },
   { id: "files", icon: <Files />, label: "Files", shortcut: "F" },
   { id: "diff", icon: <FileDiff />, label: "Diff", shortcut: "D" },
-  { id: "pull-request", icon: <GitPullRequest />, label: "Pull request", shortcut: "P", ...soon },
-  { id: "linked", icon: <Link2 />, label: "Linked items", shortcut: "L", ...soon },
-  { id: "device", icon: <Smartphone />, label: "Device", shortcut: "M", ...soon },
   {
     id: "side-chat",
     icon: <MessagesSquare />,
@@ -83,7 +73,7 @@ const PanelBody = ({ chat, tab }: { chat: PanelChat; tab: PanelTab }) => {
     case "files":
       return <FilesPane chatId={chat.chatId} tab={tab} folder={chat.folder} />;
     case "diff":
-      return <DiffPane folder={chat.folder} />;
+      return <DiffPane key={chat.folder.path} folder={chat.folder} />;
     case "side-chat":
       return <SideChatPane chat={chat} tab={tab} />;
   }

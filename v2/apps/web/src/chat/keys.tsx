@@ -5,6 +5,7 @@ import { router } from "../router";
 import { useWorld } from "../world";
 import { chats, watchChat } from "./live";
 import { openNewChat, thisComputer } from "./open";
+import { DispatchQueues } from "./queue-view";
 import { adoptSessions, useChatTabs } from "./tabs";
 
 const BackgroundChats = () => {
@@ -52,5 +53,10 @@ export const ChatKeys = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  return <BackgroundChats />;
+  return (
+    <>
+      <BackgroundChats />
+      <DispatchQueues />
+    </>
+  );
 };

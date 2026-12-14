@@ -12,6 +12,7 @@ import { Finder, setFinderOpen } from "../library/finder";
 import { useAllItems, useEffectiveScope } from "../library/live";
 import { ScopedTabs } from "../library/scoped-tabs";
 import { ProjectsSection, SpacesSection } from "../library/sidebar-sections";
+import { ChatSidebar } from "../chat/chat-sidebar";
 import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
@@ -24,6 +25,7 @@ export const Sidebar = () => {
   const matchRoute = useMatchRoute();
   if (matchRoute({ to: "/settings" }) !== false) return <SettingsSidebar />;
   if (matchRoute({ to: "/files" }) !== false || matchRoute({ to: "/file" }) !== false) return <FilesSidebar />;
+  if (matchRoute({ to: "/chats/$tabId" }) !== false) return <ChatSidebar />;
   return <LibrarySidebar />;
 };
 
