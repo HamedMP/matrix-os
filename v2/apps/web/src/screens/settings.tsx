@@ -4,7 +4,7 @@ import { ChoiceCards } from "@mos/ui/components/choice-cards";
 import { setThemePreference, useThemePreference } from "../theme";
 
 const WindowPreview = ({ mode }: { mode: "light" | "dark" }) => (
-  <span className={mode === "dark" ? "dark" : undefined}>
+  <span className={mode}>
     <span className="flex h-20 gap-1.5 bg-chrome p-1.5" aria-hidden="true">
       <span className="flex w-1/4 flex-col gap-1 pt-1">
         <span className="h-1.5 w-3/4 rounded-full bg-sidebar-selected" />
