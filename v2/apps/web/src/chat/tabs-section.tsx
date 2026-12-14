@@ -23,7 +23,7 @@ export const useViewedChatTab = () =>
 
 export const useOpenChatCount = () => useChatTabs().filter((tab) => tab.open).length;
 
-const chipName = (name: string, local: boolean) => (local ? "Local" : (name.split(" ")[0] ?? name));
+const chipName = (name: string) => name.split(" ")[0] ?? name;
 
 const harnessIcon = (tab: ChatTab) => (tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />);
 
@@ -53,9 +53,9 @@ export const ChatTabRows = () => {
             {tab.status === "working" || tab.status === "needs-you" || tab.status === "failed" ? (
               <StatusDot status={tab.status} />
             ) : null}
-            {computer ? (
+            {computer && !computer.isThisComputer ? (
               <MachineChip
-                name={chipName(computer.name, computer.isThisComputer)}
+                name={chipName(computer.name)}
                 icon={computerIcon(computer)}
                 status={computerStatus(computer)}
               />
