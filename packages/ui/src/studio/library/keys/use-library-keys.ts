@@ -114,7 +114,8 @@ export function useLibraryKeys({ enabled = true, browser, detached, directorySho
         return;
       }
     }
-    if (!action || !canRun(action) || (terminal && action.type === "escape")) return;
+    if (!action || !canRun(action)) return;
+    if (action.type === "escape" && (terminal || (event.target instanceof Element && event.target.closest(".st-inline-create")))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) run(action);

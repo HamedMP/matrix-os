@@ -40,12 +40,18 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   const [failedOnce, setFailedOnce] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const closed = useRef(false);
   const mode = modes.find((entry) => entry.id === modeId);
   const picker = modeId === "git-url" ? [] : modes.filter((entry) => entry.id !== "git-url");
 
   // The field takes focus when the row opens. A click on a mode returns focus to it; arrow keys keep focus on the picker.
-  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => {
+    const field = input.current;
+    const focused = field?.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && focused !== field) opener.current = focused;
+    field?.focus();
+  }, []);
   useLayoutEffect(() => () => { controller.current?.abort(); }, []);
 
   const close = (result?: Extract<InlineCreateResult, { ok: true }>, lightDismiss = false) => {
@@ -87,7 +93,11 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
       style={{ ...style, paddingLeft: 8 + indent }}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape") { event.preventDefault(); close(); }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          close();
+          if (opener.current?.isConnected) opener.current.focus();
+        }
       }}
       onClick={(event) => event.stopPropagation()}
       // Focus leaving the whole row with nothing typed cancels; moving between its own controls (Tab into the picker) never does.
