@@ -38,7 +38,7 @@ export function hasOtherBotBindingSql(chatId: Expression<string>, expectedBotId?
 }
 
 /** A source (or destination) must be an active, personal Chat with no wider audience. */
-export async function privateBotSourceChat(db: Executor, owner: ChatOwner, chatId: string, expectedBotId?: string) {
+export async function privateBotSourceChat(db: Pick<Executor, "selectFrom">, owner: ChatOwner, chatId: string, expectedBotId?: string) {
   if (owner.type !== "personal" || isRoutineDirectChatId(chatId)) return undefined;
   return db.selectFrom("chats").select("title")
     .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", owner.ownerId)

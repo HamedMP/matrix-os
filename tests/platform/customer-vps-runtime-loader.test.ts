@@ -12,7 +12,7 @@ describe('customer VPS production runtime loader', () => {
     const smoke = readFileSync(smokePath, 'utf8');
 
     expect(launcher).toContain(
-      '"$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/main.js" &',
+      'exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/main.js"',
     );
     expect(buildScript).toContain(
       'node --import=tsx "$ROOT_DIR/scripts/smoke-gateway-production-loader.mjs"',
@@ -30,6 +30,7 @@ describe('customer VPS production runtime loader', () => {
         cwd: root,
         encoding: 'utf8',
         timeout: 120_000,
+        env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=6144`.trim() },
       },
     );
     expect(build.status, build.stderr || build.stdout).toBe(0);
