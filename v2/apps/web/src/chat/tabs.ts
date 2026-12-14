@@ -17,6 +17,7 @@ const ChatTab = z.object({
     .object({ path: FolderPath, branch: z.string().max(255).nullable() })
     .nullable()
     .optional(),
+  pinned: z.boolean().optional(),
   renamed: z.boolean().optional(),
   unread: z.boolean().optional(),
 });
@@ -96,6 +97,7 @@ export const newChatTab = (place: {
       tab.spaceId === place.spaceId,
   );
   if (empty) return empty;
+  if (tabs.filter((tab) => tab.open).length >= maxTabs) return null;
   const tab: ChatTab = {
     id: crypto.randomUUID(),
     sessionId: null,
@@ -156,6 +158,15 @@ export const startedChat = (id: string, sessionId: SessionId, title: string, har
 export const renameChat = (id: string, value: string) => {
   const title = value.trim().slice(0, 120);
   if (title) patch(id, (tab) => ({ ...tab, title, renamed: true }));
+};
+
+export const togglePin = (id: string) => patch(id, (tab) => ({ ...tab, pinned: !tab.pinned }));
+export const toggleUnread = (id: string) => patch(id, (tab) => ({ ...tab, unread: !tab.unread }));
+export const swapChats = (a: string, b: string) => {
+  const left = chatTab(a),
+    right = chatTab(b);
+  if (!left || !right) return;
+  publish(tabs.map((tab) => (tab === left ? right : tab === right ? left : tab)));
 };
 
 export const markRead = (id: string) => {

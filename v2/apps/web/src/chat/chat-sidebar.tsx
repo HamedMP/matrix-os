@@ -20,11 +20,15 @@ import { scopeKey, setScope, type Scope } from "../library/scope";
 import { closeSessionTab, publishVisibleTabs } from "../terminal/session-tabs";
 import { QuickStarts } from "../terminal/sidebar-footer";
 import { useWorld } from "../world";
+import { chatState } from "./live";
+import { RowActions } from "./row-actions";
 import { openNewChat, showChat } from "./open";
 import { chatTab, markRead, renameChat, subscribeChatTabs, useChatTabs, type ChatTab } from "./tabs";
 import { useViewedChatTab } from "./tabs-section";
 
 const navigateRows = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.defaultPrevented || !(event.target instanceof Element) || !event.currentTarget.contains(event.target))
+    return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="button"]')];
   const index = rows.findIndex((row) => row === event.target);
@@ -89,7 +93,11 @@ export const ChatSidebar = () => {
       return false;
     const project = world.projects.find((item) => item.id === tab.projectId);
     const computer = world.computers.find((item) => item.id === tab.computerId);
+    if (!query.trim()) return true;
+    const loaded = tab.sessionId ? chatState(tab.sessionId) : null;
     const text = [
+      tab.checkout?.branch,
+      loaded?.session?.branch,
       tab.title,
       project?.name,
       computer?.name,
@@ -101,7 +109,15 @@ export const ChatSidebar = () => {
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
-    return words.every((word) => text.includes(word));
+    return words.every(
+      (word) =>
+        text.includes(word) ||
+        loaded?.items.some(
+          (item) =>
+            (item.type === "user_message" || item.type === "assistant_message") &&
+            item.text.toLowerCase().includes(word),
+        ),
+    );
   });
   const projects = world.projects.filter((project) =>
     scope.kind === "project"
@@ -112,18 +128,21 @@ export const ChatSidebar = () => {
         : !space || space.projectIds.includes(project.id) || matches.some((tab) => tab.projectId === project.id),
   );
   const groups = [
+    { key: "pinned", label: "Pinned", rows: matches.filter((tab) => tab.open && tab.pinned) },
     ...projects.map((project) => ({
       key: project.id,
       label: project.name,
-      rows: matches.filter((tab) => tab.open && tab.projectId === project.id),
+      rows: matches.filter((tab) => tab.open && !tab.pinned && tab.projectId === project.id),
     })),
     {
       key: "none",
       label: "No project",
-      rows: matches.filter((tab) => tab.open && !projects.some((project) => project.id === tab.projectId)),
+      rows: matches.filter(
+        (tab) => tab.open && !tab.pinned && !projects.some((project) => project.id === tab.projectId),
+      ),
     },
     { key: "archive", label: "Archived", rows: matches.filter((tab) => !tab.open) },
-  ].filter((group) => group.rows.length || (!query.trim() && group.key !== "none" && group.key !== "archive"));
+  ].filter((group) => group.rows.length || (!query.trim() && group.key.startsWith("prj_")));
   const expanded = (key: string) => !collapsed.includes(key);
   const order = groups.flatMap((group) => (expanded(group.key) && group.key !== "archive" ? group.rows : []));
   useChatOrder(order);
@@ -140,45 +159,49 @@ export const ChatSidebar = () => {
       document.removeEventListener("visibilitychange", read);
     };
   }, [current]);
-  const row = (tab: ChatTab) => {
+  const row = (tab: ChatTab, rows: readonly ChatTab[]) => {
     const computer = world.computers.find((item) => item.id === tab.computerId);
     const index = order.indexOf(tab);
     const active = tab.id === viewed;
     return (
-      <SessionTabRow
-        key={tab.id}
-        icon={tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />}
-        label={tab.title}
-        selected={active}
-        meta={
-          <>
-            {tab.unread ? (
-              <span role="img" aria-label="Unread" title="Unread" className="size-1.5 rounded-full bg-foreground" />
-            ) : null}
-            {tab.status !== "idle" && tab.status !== "done" ? (
-              <span title={tab.status === "needs-you" ? "Needs you" : tab.status === "working" ? "Working" : "Failed"}>
-                <StatusDot status={tab.status} />
-              </span>
-            ) : null}
-            {scope.kind !== "computer" && computer ? (
-              <ComputerTag name={computerShortName(computer)} icon={computerIcon(computer)} title={computer.name} />
-            ) : null}
-          </>
-        }
-        onSelect={() => {
-          setQuery("");
-          void showChat(router, tab.id);
-        }}
-        onRename={(name) => renameChat(tab.id, name)}
-        {...(index >= 0 && index < 9 ? { numberHint: left + (index + 1) } : {})}
-        {...(tab.open
-          ? {
-              onClose: () => closeSessionTab(router, world, { kind: "chat", id: tab.id }),
-              closeLabel: "Archive " + tab.title,
-              ...(active ? { closeHint: left + "W" } : {}),
-            }
-          : {})}
-      />
+      <RowActions key={tab.id} tab={tab} rows={rows} selected={active}>
+        <SessionTabRow
+          pinned={!!tab.pinned}
+          icon={tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />}
+          label={tab.title}
+          selected={active}
+          meta={
+            <>
+              {tab.unread ? (
+                <span role="img" aria-label="Unread" title="Unread" className="size-1.5 rounded-full bg-foreground" />
+              ) : null}
+              {tab.status !== "idle" && tab.status !== "done" ? (
+                <span
+                  title={tab.status === "needs-you" ? "Needs you" : tab.status === "working" ? "Working" : "Failed"}
+                >
+                  <StatusDot status={tab.status} />
+                </span>
+              ) : null}
+              {scope.kind !== "computer" && computer ? (
+                <ComputerTag name={computerShortName(computer)} icon={computerIcon(computer)} title={computer.name} />
+              ) : null}
+            </>
+          }
+          onSelect={() => {
+            setQuery("");
+            void showChat(router, tab.id);
+          }}
+          onRename={(name) => renameChat(tab.id, name)}
+          {...(index >= 0 && index < 9 ? { numberHint: left + (index + 1) } : {})}
+          {...(tab.open
+            ? {
+                onClose: () => closeSessionTab(router, world, { kind: "chat", id: tab.id }),
+                closeLabel: "Archive " + tab.title,
+                ...(active ? { closeHint: left + "W" } : {}),
+              }
+            : {})}
+        />
+      </RowActions>
     );
   };
   return (
@@ -245,7 +268,7 @@ export const ChatSidebar = () => {
                   ) : null
                 }
               />
-              {expanded(key) ? rows.map(row) : null}
+              {expanded(key) ? rows.map((tab) => row(tab, rows)) : null}
             </section>
           );
         })}

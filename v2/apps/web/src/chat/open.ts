@@ -1,5 +1,6 @@
 import type { WorldSnapshot } from "@mos/client";
 import type { ProjectId, SessionId } from "@mos/contracts";
+import { toast } from "@mos/ui/lib/toast";
 import type { useRouter } from "@tanstack/react-router";
 
 import { placeOfMatch } from "../keyboard/navigation";
@@ -43,8 +44,12 @@ export const openNewChat = (router: Router, world: WorldSnapshot, project?: Proj
     current && "tabId" in current && typeof current.tabId === "string" ? chatTab(current.tabId) : undefined;
   const tab = newChatTab({
     computerId: computer.id,
-    projectId: project !== undefined ? project : (projectId ?? viewing?.projectId ?? null),
+    projectId: project !== undefined ? project : (projectId ?? (space ? null : viewing?.projectId) ?? null),
     spaceId: space?.id ?? (project === undefined && !projectId ? (viewing?.spaceId ?? null) : null),
   });
+  if (!tab) {
+    toast({ title: "Too many open chats", body: "Archive a chat before starting another.", tone: "info" });
+    return;
+  }
   void showChat(router, tab.id);
 };
