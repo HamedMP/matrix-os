@@ -5,6 +5,8 @@ import {
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
 } from "@matrix-os/contracts/studio";
 import { invoke } from "../../lib/operator";
+import { useDesktopStudioGate } from "../../features/studio/use-desktop-studio-flags";
+import { useConnection } from "../connection";
 import { useNativeDesktopMode } from "../native-desktop-mode";
 
 const PERSIST_DEBOUNCE_MS = 250;
@@ -15,7 +17,7 @@ interface StudioShellState {
   lastNonStudioView: StudioShellPrefsV1["lastNonStudioView"];
   layout: StudioLayoutPrefsV1;
   load(): Promise<void>;
-  /** Desktop ↔ Canvas ↔ Studio. Studio lives in `studioShell.active`, never in `desktopShell.mode`. */
+  /** Select an ordinary view. Studio visits require explicit admission. */
   setView(mode: ClientViewMode): void;
   setLayout(patch: Partial<StudioLayoutPrefsV1>): void;
   flush(): void;
@@ -23,8 +25,8 @@ interface StudioShellState {
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-function snapshot(state: Pick<StudioShellState, "active" | "lastNonStudioView" | "layout">): StudioShellPrefsV1 {
-  return { version: 1, active: state.active, lastNonStudioView: state.lastNonStudioView, layout: state.layout };
+function snapshot({ layout }: Pick<StudioShellState, "layout">): StudioShellPrefsV1 {
+  return { version: 1, active: false, lastNonStudioView: useNativeDesktopMode.getState().mode, layout };
 }
 
 function write(value: StudioShellPrefsV1): void {
@@ -35,9 +37,8 @@ function write(value: StudioShellPrefsV1): void {
 }
 
 export const useStudioShell = create<StudioShellState>()((set, get) => {
-  type ViewPreference = Pick<StudioShellPrefsV1, "active" | "lastNonStudioView">;
   let loading: Promise<void> | null = null;
-  let pendingView: Partial<ViewPreference> | null = null;
+  let pendingView: StudioShellPrefsV1["lastNonStudioView"] | null = null;
   let pendingLayout: Partial<StudioLayoutPrefsV1> | null = null;
   const schedule = () => {
     if (!get().hydrated) return;
@@ -49,7 +50,7 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
   };
   return {
     hydrated: false,
-    active: DEFAULT_STUDIO_SHELL_PREFS.active,
+    active: false,
     lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
     layout: DEFAULT_STUDIO_LAYOUT_PREFS,
 
@@ -70,25 +71,23 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
         const layout = pendingLayout;
         pendingView = null;
         pendingLayout = null;
-        set({ hydrated: true, active: saved.active, lastNonStudioView: saved.lastNonStudioView, ...view,
+        set({ hydrated: true, lastNonStudioView: view ?? saved.lastNonStudioView,
           layout: { ...(saved.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS), ...layout } });
-        if (view || layout) schedule();
+        if (layout) schedule();
       })().finally(() => { loading = null; });
       return loading;
     },
 
     setView: (requested) => {
-      // Every launch passes the view gate: an unregistered or not-allowed id falls back to Studio.
       const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
-      if (refused) console.warn("[studio] view launch refused:", refused);
-      if (!get().hydrated) pendingView = mode === "studio" ? { ...pendingView, active: true } : { active: false, lastNonStudioView: mode };
-      if (mode === "studio") {
-        if (!get().active) set({ active: true });
-      } else {
-        set({ active: false, lastNonStudioView: mode });
-        useNativeDesktopMode.getState().setMode(mode);
+      if (refused) {
+        console.warn("[studio] view launch refused:", refused);
+        return;
       }
-      schedule();
+      if (mode === "studio") return;
+      if (!get().hydrated) pendingView = mode;
+      useNativeDesktopMode.getState().setMode(mode);
+      set({ active: false, lastNonStudioView: mode });
     },
 
     setLayout: (patch) => {
@@ -105,6 +104,17 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
     },
   };
 });
+
+export function studioViewOwner({ status, userId, platformHost, authGeneration }: ReturnType<typeof useConnection.getState>): string | null {
+  return status === "signed-in" && userId ? JSON.stringify([userId, platformHost, authGeneration]) : null;
+}
+
+/** Admit the current owner's explicit View picker or keyboard request. */
+export function enterDesktopStudio(owner: string | null): boolean {
+  if (!owner || studioViewOwner(useConnection.getState()) !== owner || useDesktopStudioGate.getState().shell !== true) return false;
+  useStudioShell.setState({ active: true });
+  return true;
+}
 
 /** Load the same installation layout in the signed-in and account-free Studio hosts. */
 export function useStudioShellPreferences(enabled = true): void {

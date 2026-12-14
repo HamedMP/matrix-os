@@ -9,7 +9,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { saveDesktopConfigPatch, useDesktopConfig, BUNDLED_WALLPAPERS, wallpaperUrl } from "@/hooks/useDesktopConfig";
 import { useAppearanceMode } from "@/hooks/use-appearance-mode";
-import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { useWebStudioShell, useWebStudioView } from "@/stores/studio/studio-shell";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 import { useShellTerminalLooks } from "@/components/terminal/TerminalAccountAppearance";
 import { getActiveContext, studioHost } from "@matrix-os/ui/studio";
@@ -34,7 +34,7 @@ export function StudioAppearanceSection() {
   const flag = useShellFlagLookup();
   const appearance = useAppearanceMode();
   const config = useDesktopConfig();
-  const active = useWebStudioShell((state) => state.active);
+  const active = useWebStudioView((state) => state.active);
   const lastNonStudioView = useWebStudioShell((state) => state.lastNonStudioView);
   const setView = useWebStudioShell((state) => state.setView);
   const terminal = useShellTerminalLooks(appearance.resolvedMode);

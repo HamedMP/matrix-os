@@ -9,6 +9,7 @@ import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
 import { AppViewer } from "@/components/AppViewer";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
+import { WebEditorWorkspace } from "@/components/editor/WebEditorWorkspace";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { ActivityMonitorApp } from "@/components/system-activity/ActivityMonitorApp";
@@ -49,8 +50,8 @@ function RegisteredSurface({ win, active, projectComputers }: {
 }
 
 /**
- * One Web Studio tab body. Built-in paths render through their surface (the four core built-ins here,
- * any other `__name__` through the registry), never `AppViewer` (R25).
+ * One Web Studio tab body. Built-in paths render through their dedicated surface here,
+ * or through the registry for other `__name__` paths (R25).
  */
 /** `warm`: a recent Terminal tab that stays attached while inactive, so switching back is instant (6.5). */
 export function WebTabSurface({ win, chat, active, warm = false, computerLabel, projectComputers }: {
@@ -98,6 +99,7 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel, 
     );
   }
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;
+  if (win.path === "__editor__") return <WebEditorWorkspace />;
   if (win.path === "__preview-window__") return <PreviewWindow />;
   if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
   if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} /> : null;

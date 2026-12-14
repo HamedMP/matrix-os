@@ -2,7 +2,6 @@ import { openFolderPage } from "@matrix-os/ui/studio";
 import { toast } from "sonner";
 import type { OpenFolderDeepLink } from "../../../../shared/open-folder-deep-link-ipc";
 import { invoke, onEvent } from "../../lib/operator";
-import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useTabs } from "../../stores/tabs";
 import { activateStudioTab } from "./studio-actions";
 
@@ -29,7 +28,6 @@ export function wireDesktopOpenFolderLinks(): () => void {
         toast.error("That folder isn't in This computer's files.");
         return;
       }
-      useStudioShell.getState().setView("studio");
       openDesktopFolderTab({ computerId: link.computerId, path });
     } catch (error: unknown) {
       console.warn("[open-folder] folder link failed", error instanceof Error ? error.name : "UnknownError");

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { createElement, useEffect, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { createRegistryFlagLookup, useRegistryFlagLookup, useStudioFlags, type RegistryFlagLookup, type StudioFlags } from "@matrix-os/ui/studio";
-import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { createDesktopFeatureFlagSource, desktopFeatureFlagClientRevision, onDesktopFeatureFlagClientChange } from "../support/desktop-feature-flags";
 import type { FeatureFlagSource } from "@matrix-os/ui/feature-flags";
 
 // swarm-stub: client.flags.get from WS-2 replaces PostHog + the local MATRIX_FLAGS list.
@@ -23,9 +23,23 @@ export function useDesktopStudioFlags(options?: { source: FeatureFlagSource | un
  */
 export const useDesktopStudioGate = create<{ shell: boolean | null }>(() => ({ shell: null }));
 
-export function DesktopStudioFlagsBridge(): null {
+function watchStudioFlagClient(update: () => void): () => void {
+  return onDesktopFeatureFlagClientChange(() => {
+    useDesktopStudioGate.setState({ shell: null });
+    update();
+  });
+}
+
+export function DesktopStudioFlagsBridge() {
+  const revision = useSyncExternalStore(watchStudioFlagClient, desktopFeatureFlagClientRevision);
+  return createElement(StudioFlagPublisher, { key: revision, revision });
+}
+
+function StudioFlagPublisher({ revision }: { revision: number }): null {
   const { shell } = useDesktopStudioFlags();
-  useEffect(() => { useDesktopStudioGate.setState({ shell }); }, [shell]);
+  useEffect(() => {
+    if (revision === desktopFeatureFlagClientRevision()) useDesktopStudioGate.setState({ shell });
+  }, [revision, shell]);
   return null;
 }
 

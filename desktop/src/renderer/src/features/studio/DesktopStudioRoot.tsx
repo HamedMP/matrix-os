@@ -1014,6 +1014,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         spacesState={spacesSnapshot.status}
         temporarySpaces={spacesSnapshot.temporary}
         startTemporarySpaces={spacesSnapshot.canStartTemporary ? spacesController.startTemporary : undefined}
+        overlay={<StudioPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        recent={[...paletteInventory.recent, ...restoredPaletteItems].slice(0, 3)}
+        searchItems={[...paletteInventory.searchItems, ...restoredPaletteItems]}
+        files={paletteFiles}
+        actions={paletteActions}
+        places={palettePlaces}
+        computerLabel={data.label}
+        fallback={{
+          terminalContext: data.label,
+          runInTerminal: () => { void openNewStudioTerminal(); },
+          askMatrix: newChat,
+        }}
+        />}
         onSearchStudio={() => setPaletteOpen(true)}
         isAppsTab={id => panelTabs.some(tab => tab.id === id && (tab.kind === "apps" || (tab.studioRef?.kind === "builtin" && tab.studioRef.path === MATRIX_STORE_BUILTIN_PATH)))}
         sessionKey={sessionKey}
@@ -1036,8 +1051,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           });
         } : undefined}
         onSplit={activeTerminalTabId && !activeTabEntry?.sharedScopeId ? () => splitStudioFocusedPane(activeTerminalTabId) : undefined}
-        onSettings={() => studioHost.host.openSettings("general")}
-        onShortcuts={() => setSheetOpen(true)}
         brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews}
           agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
         statusActions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"
@@ -1087,21 +1100,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onManage={openComputersPage} />
         )} />}
       />
-      <StudioPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        recent={[...paletteInventory.recent, ...restoredPaletteItems].slice(0, 3)}
-        searchItems={[...paletteInventory.searchItems, ...restoredPaletteItems]}
-        files={paletteFiles}
-        actions={paletteActions}
-        places={palettePlaces}
-        computerLabel={data.label}
-        fallback={{
-          terminalContext: data.label,
-          runInTerminal: () => { void openNewStudioTerminal(); },
-          askMatrix: newChat,
-        }}
-      />
+
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}

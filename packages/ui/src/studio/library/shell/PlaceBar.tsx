@@ -8,7 +8,7 @@ export interface PlaceBarProps {
   toggleSidebar: () => void;
   collapsed: boolean;
   onMoveTab: (id: string, dest: string) => void;
-  onOpenPlace: (anchor: HTMLElement) => void;
+  placePicker: ReactNode;
   onNewSession: (anchor: HTMLElement) => void;
   onSearch: (anchor: HTMLElement) => void;
   onSplit?: () => void;
@@ -23,7 +23,7 @@ export interface PlaceBarProps {
   chrome?: ReactNode;
 }
 
-export function PlaceBar({ tabs, sessionTabs, toggleSidebar, collapsed, onMoveTab, onOpenPlace, onNewSession, onSearch,
+export function PlaceBar({ tabs, sessionTabs, toggleSidebar, collapsed, onMoveTab, placePicker, onNewSession, onSearch,
   onSplit, onTogglePlaces, placesVisible, overviewLabel, onOverview, detached, pageLabel, modifier, showHints, chrome }: PlaceBarProps) {
   const strip = sessionTabs ?? tabs;
   const showTabs = placesVisible || sessionTabs;
@@ -34,7 +34,7 @@ export function PlaceBar({ tabs, sessionTabs, toggleSidebar, collapsed, onMoveTa
     {showTabs && <TabStrip label={sessionTabs ? "Session tabs" : "Open places"} items={strip}
       hintKind="place" showHints={showHints} modifier={modifier} onMoveTab={onMoveTab}
       trailing={pageLabel && <span className="st-lib-current-page">{pageLabel}</span>} />}
-    {showTabs && !detached && <Icon icon={Plus} label="Open place" onClick={event => onOpenPlace(event.currentTarget)} />}
+    {showTabs && !detached && placePicker}
     <span className="st-lib-spacer" />
     {(collapsed || detached) && <Icon icon={Plus} label="New session" onClick={event => onNewSession(event.currentTarget)} />}
     <Icon icon={detached && collapsed ? PanelLeftOpen : PanelTop}

@@ -129,7 +129,7 @@ it.each([
   } finally { view.unmount(); useStudioShell.setState(previous); }
 });
 
-it("keeps the saved split when Sign in selects Studio during layout hydration", async () => {
+it("keeps the saved split when Sign in opens during layout hydration", async () => {
   const previous = useStudioShell.getState();
   previous.flush();
   useStudioShell.setState({ active: false, hydrated: false, layout: DEFAULT_STUDIO_LAYOUT_PREFS });
@@ -147,24 +147,24 @@ it("keeps the saved split when Sign in selects Studio during layout hydration", 
     fireEvent.click(app.getByRole("button", { name: "Sign in", exact: true }));
     const approval = await screen.findByRole("dialog", { name: "Sign in to Matrix" });
     expect(approval).toBeVisible();
-    expect(useStudioShell.getState().active).toBe(true);
+    expect(useStudioShell.getState().active).toBe(false);
     act(() => useStudioShell.getState().flush());
     expect(writes()).toHaveLength(0);
     await act(async () => { response.resolve({ value: {
-      version: 1, active: false, lastNonStudioView: "desktop", layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, paneSplit: 0.62 },
+      version: 1, active: true, lastNonStudioView: "desktop", layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, paneSplit: 0.62 },
     } }); });
     await waitFor(() => expect(app.getByRole("separator", { name: "Resize scopes pane" })).toHaveAttribute("aria-valuenow", "62"));
-    expect(useStudioShell.getState().active).toBe(true);
+    expect(useStudioShell.getState().active).toBe(false);
     act(() => useStudioShell.getState().flush());
-    expect(writes()).toHaveLength(1);
-    expect(writes()[0]![1].value).toMatchObject({ active: true, layout: { paneSplit: 0.62 } });
+    expect(writes()).toHaveLength(0);
     fireEvent.click(within(approval).getByRole("button", { name: "Not now" }));
     const divider = app.getByRole("separator", { name: "Resize scopes pane" });
     fireEvent.keyDown(divider, { key: "ArrowDown" });
     act(() => useStudioShell.getState().flush());
     expect(divider).toHaveAttribute("aria-valuenow", "67");
-    expect(writes()).toHaveLength(2);
-    expect(writes()[1]![1].value.layout.paneSplit).toBeCloseTo(0.67);
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]![1].value).toMatchObject({ active: false });
+    expect(writes()[0]![1].value.layout.paneSplit).toBeCloseTo(0.67);
   } finally { view.unmount(); useStudioShell.setState(previous); }
 });
 
