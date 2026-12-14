@@ -78,7 +78,10 @@ pub fn machines(list: &Value) -> Vec<Value> {
                 s @ ("connected" | "connecting" | "needs_login" | "unreachable") => s,
                 _ => return None,
             };
-            Some(json!({"name":name,"id":clip(m["id"].as_str()?,128),"state":state}))
+            let id = m["id"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))?;
+            Some(json!({"name":name,"id":id,"state":state}))
         })
         .take(32)
         .collect()

@@ -4,7 +4,7 @@ import { Button } from "@mos/ui/components/button";
 import { InlineTitle } from "@mos/ui/components/inline-title";
 import { StateMessage } from "@mos/ui/components/state-message";
 import { Tag } from "@mos/ui/components/tag";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch, useRouter } from "@tanstack/react-router";
 import { Layers, Unplug } from "lucide-react";
 
 import { computerMeta, plural } from "../labels";
@@ -14,13 +14,16 @@ import { selectedTab, useWorkspace } from "../terminal/store";
 import { TerminalWorkspace } from "../terminal/workspace";
 import { useWorld } from "../world";
 import { useLiveEdit, type LivePort } from "./live-edits";
+import { peerTerminals, hiddenFinished } from "./live-machines";
+import { PeerSpaces } from "./peer-spaces";
 import { LiveTabCard } from "./live-tab-card";
-import { liveWorkspaceKey, openLiveTab, openLiveTerminal } from "./open-live";
+import { liveWorkspaceKey, openLiveSession, openLiveTab, openLiveTerminal } from "./open-live";
 import { computersPort, useComputers } from "./use-computers";
 
 /** A Space running on another computer: its page, or its terminals once a tab is open. */
 export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   const state = useComputers();
+  const router = useRouter();
   const world = useWorld();
   const { view } = useSearch({ from: "/spaces/$spaceId" });
   const navigate = useNavigate({ from: "/spaces/$spaceId" });
@@ -46,6 +49,8 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
 
   const port: LivePort | null = computersPort().terminals(computer.id);
   const edit = port?.editLive;
+  const targets = peerTerminals(state, ref.world);
+  const hidden = hiddenFinished(ref.world);
   const byAddress = terminalsByAddress(ref.world);
   const showTerminals = (action: () => void) => {
     action();
@@ -55,7 +60,7 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
   const tabs = (
     <div className="flex flex-col gap-3">
       <Quiet>
-        {`${plural(ref.space.tabs.length, "tab")}${ref.space.folder ? ` · ${ref.space.folder}` : ""} · Ending a terminal stops it in every attached app.`}
+        {`${plural(ref.space.tabs.length, "tab")}${hidden ? ` · ${hidden} finished terminals hidden on ${computer.name}` : ""}${ref.space.folder ? ` · ${ref.space.folder}` : ""} · Ending a terminal stops it in every attached app.`}
       </Quiet>
 
       {ref.space.tabs.length === 0 ? (
@@ -68,7 +73,13 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
             name={tabName(tab, index, byAddress)}
             world={ref.world}
             onOpenTab={() => showTerminals(() => openLiveTab(key, tab, ref.world))}
-            onOpen={(terminal) => showTerminals(() => openLiveTerminal(key, terminal))}
+            targets={targets}
+            onOpen={(terminal) => {
+              if (terminal.sessionId) return showTerminals(() => openLiveTerminal(key, terminal));
+              const id = targets.get(terminal.address);
+              const peer = world.sessions.find((session) => session.id === id);
+              if (peer) openLiveSession(router, state, peer);
+            }}
             computer={computer}
             space={ref.space}
             port={port}
@@ -116,7 +127,12 @@ export const LiveSpacePlace = ({ spaceId }: { readonly spaceId: SpaceId }) => {
           </Button>
         ) : null,
       }}
-      lead={notice}
+      lead={
+        <>
+          {notice}
+          {view === "computers" ? <PeerSpaces state={state} world={ref.world} /> : null}
+        </>
+      }
       pages={{ tabs }}
     />
   );

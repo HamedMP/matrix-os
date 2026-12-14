@@ -50,7 +50,15 @@ pub async fn snapshot(path: &Path, tag: &str) -> Result<Value> {
     let mut conn = Plain::open(path).await?;
     let list = conn.call("terminal.list", json!({})).await?;
     let doc = conn.call("doc.get", json!({"name": LAYOUT_DOC})).await?;
-    Ok(world::build(&list, &doc, tag, SESSION))
+    let status = conn.call("server.status", json!({})).await?;
+    let mut snapshot = world::build(&list, &doc, tag, SESSION);
+    if let Some(id) = status["core"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+    {
+        snapshot["machineId"] = json!(id);
+    }
+    Ok(snapshot)
 }
 
 async fn follow(path: &Path, tag: &str, out: &mut Publisher) -> Result<()> {
@@ -64,15 +72,20 @@ async fn follow(path: &Path, tag: &str, out: &mut Publisher) -> Result<()> {
     out.publish("ready", snapshot(path, tag).await?);
     let mut due = Instant::now() + REFRESH;
     loop {
-        tokio::select! {
-            biased;
-            () = sleep_until(due) => {
-                out.publish("ready", snapshot(path, tag).await?);
-                due=Instant::now()+REFRESH;
-            }
-            line = events.next() => {
-                if line?["method"] == "event" {
-                    due=due.min(Instant::now()+SETTLE);
+        let next = events.next();
+        tokio::pin!(next);
+        loop {
+            tokio::select! {
+                biased;
+                () = sleep_until(due) => {
+                    out.publish("ready", snapshot(path, tag).await?);
+                    due=Instant::now()+REFRESH;
+                }
+                line = &mut next => {
+                    if line?["method"] == "event" {
+                        due=due.min(Instant::now()+SETTLE);
+                    }
+                    break;
                 }
             }
         }

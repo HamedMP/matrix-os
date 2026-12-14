@@ -77,7 +77,7 @@ fn terminal(t: &Value, tag: &str, session: &str) -> Option<Value> {
         json!({"harness": h, "state": state(status["state"].as_str().unwrap_or("idle")), "detail": detail})
     });
     let text = |v: &Value, limit| v.as_str().map(|s| clip(s, limit)).filter(|s| !s.is_empty());
-    let parent = t["parent"].as_str().filter(|p| address(p));
+    let parent = t["parent"].as_str().filter(|p| local && address(p));
     Some(json!({
         "address": clip(addr, 64),
         "sessionId": local.then(|| session_id(tag, session, addr)),

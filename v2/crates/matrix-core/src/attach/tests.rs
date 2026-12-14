@@ -197,6 +197,7 @@ async fn attaches_types_and_ends_a_terminal_in_a_running_session() {
     .await
     .unwrap();
     let w = snapshot(&path, "0123abcd").await.unwrap();
+    assert!(w["machineId"].is_string());
     assert_eq!(w["spaces"][0]["tabs"][0]["terminals"], json!([addr]));
     assert_eq!(w["terminals"][1]["parent"], addr.as_str());
 
@@ -217,6 +218,7 @@ async fn attaches_types_and_ends_a_terminal_in_a_running_session() {
     assert_eq!(updated["spaces"][0]["name"], "Studio");
     assert_eq!(updated["spaces"][0]["tabs"][0]["name"], "Review");
     assert_eq!(updated["terminals"][0]["where"], "Studio / Review");
+    assert_eq!(updated["terminals"][1]["where"], "Studio / Review");
     assert_eq!(
         updated["spaces"][0]["tabs"][1]["terminals"],
         json!([second])

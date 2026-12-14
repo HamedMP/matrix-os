@@ -15,6 +15,7 @@ import { LiveTabTitle, type LivePort } from "./live-edits";
 import { liveDetail } from "./live-model";
 
 type CardProps = {
+  readonly targets: ReadonlyMap<string, string>;
   readonly space: LiveSpace;
   readonly tab: LiveTab;
   readonly name: string;
@@ -25,7 +26,7 @@ type CardProps = {
   readonly onOpen: (terminal: LiveTerminal) => void;
 };
 
-type BranchProps = Pick<CardProps, "computer" | "world" | "onOpen"> & {
+type BranchProps = Pick<CardProps, "computer" | "world" | "onOpen" | "targets"> & {
   readonly row: TreeRow;
   readonly childrenOf: ReadonlyMap<string, TreeRow[]>;
 };
@@ -82,7 +83,7 @@ const Branch = ({ row, childrenOf, ...props }: BranchProps) => {
             label={label}
             title={`${label} · ${terminal.address} · ${description} · ↵`}
             description={terminal.sessionId ? description : `On another computer · ${terminal.address}`}
-            disabled={!terminal.sessionId}
+            disabled={!terminal.sessionId && !props.targets.has(terminal.address)}
             onClick={() => onOpen(terminal)}
             meta={terminal.agent ? <StatusPill status={terminal.agent.state} /> : <span>Running</span>}
             actions={
@@ -105,7 +106,7 @@ const Branch = ({ row, childrenOf, ...props }: BranchProps) => {
   );
 };
 
-export const LiveTabCard = ({ tab, space, computer, port, name, world, onOpenTab, onOpen }: CardProps) => {
+export const LiveTabCard = ({ tab, space, computer, port, name, world, targets, onOpenTab, onOpen }: CardProps) => {
   const rows = terminalTree(tab, world);
   const roots: TreeRow[] = [];
   const childrenOf = new Map<string, TreeRow[]>();
@@ -133,6 +134,7 @@ export const LiveTabCard = ({ tab, space, computer, port, name, world, onOpenTab
         <ul className="flex flex-col">
           {roots.map((row) => (
             <Branch
+              targets={targets}
               key={row.terminal.address}
               row={row}
               computer={computer}

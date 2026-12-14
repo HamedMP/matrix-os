@@ -188,6 +188,22 @@ async fn apply(conn: &mut Plain, mut doc: Value, edit: Edit) -> Result<Value> {
             labels.push((addr, format!("{name} / {tab_name}")));
         }
     }
+    if created.is_none() && !labels.is_empty() {
+        let mut placed = Vec::new();
+        for space in doc["value"]["spaces"].as_array().into_iter().flatten() {
+            for tab in space["tabs"].as_array().into_iter().flatten() {
+                let mut addresses = Vec::new();
+                leaves(&tab["root"], &mut addresses, 0);
+                placed.extend(addresses);
+            }
+        }
+        let list = conn.call("terminal.list", json!({})).await?;
+        labels.extend(super::locations::inherited(
+            &list,
+            &labels,
+            &placed.into_iter().collect(),
+        ));
+    }
     let result = conn
         .call(
             "doc.set",
