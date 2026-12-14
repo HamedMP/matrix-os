@@ -64,6 +64,9 @@ read it and the `.meta.ts` of every component you use.
 - One sidebar only. A place with its own navigation (Settings, Files, …) switches the left sidebar into its mode:
   the computer picker on top when the place differs per computer, its own sections below. Never add a second
   sidebar inside the workspace. Desktop-mode windows, which have no left sidebar, may keep an inner one.
+- Destructive actions (delete a project, Space, file, computer, chat, terminal) always ask for confirmation in an
+  AlertDialog that names the item and the consequence; the destructive button is the danger variant and never
+  the default focus. Undo, where possible, comes in addition to confirmation, not instead of it.
 
 ## Code
 
