@@ -193,7 +193,7 @@ it("preserves held credit identity and reason during loading while keeping Stop 
   expect(trigger).toHaveAttribute("data-model", instance.models[0]!.id);
   expect(within(trigger).getByRole("status", { name: "Checking model availability" })).toBeVisible();
   fireEvent.click(trigger);
-  expect(within(screen.getByRole("option")).getByText(/Matrix AI credit reserved/)).toBeVisible();
+  expect(screen.getByRole("option")).toHaveAccessibleDescription("Matrix AI credit reserved");
   expect(screen.getByRole("option")).toBeDisabled();
   fireEvent.click(screen.getByRole("option"));
   expect(change).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ it.each(["credit_reserved", "credit_required"] as const)("keeps the confirmed %s
   expect(reads).toBe(2);
   const option = within(screen.getByRole("listbox")).getByRole("option");
   expect(option).toBeDisabled();
-  expect(within(option).getByText(creditState === "credit_reserved" ? /Matrix AI credit reserved/ : /Matrix AI credit required/)).toBeVisible();
+  expect(option).toHaveAccessibleDescription(creditState === "credit_reserved" ? "Matrix AI credit reserved" : "Matrix AI credit required");
   expect(within(trigger).queryByRole("status", { name: "Checking model availability" })).toBeNull();
   expect(trigger).toHaveAttribute("data-provider-instance", instance.id);
   expect(trigger).toHaveAttribute("data-model", instance.models[0]!.id);
