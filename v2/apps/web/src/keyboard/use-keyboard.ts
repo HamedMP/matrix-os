@@ -10,6 +10,7 @@ import { setMode, toggleMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
 import { runNewTerminal } from "../terminal/keys";
 import { quitEndingTerminals } from "../terminal/quit";
+import { closeFocusedPane } from "../terminal/shortcuts";
 import { setThemePreference } from "../theme";
 import { useTerminals, useWorld } from "../world";
 import { binding, isTyping, modifierOf } from "./keymap";
@@ -26,7 +27,8 @@ const webMenu: Readonly<Record<string, DesktopCommand>> = {
 const showHints = (event: KeyboardEvent | FocusEvent) => {
   if (quickSelectTarget()) return;
   const root = document.documentElement;
-  const modifier = event instanceof KeyboardEvent && !isTyping(event.target) ? modifierOf(event) : "";
+  const modifier =
+    event instanceof KeyboardEvent && (event.metaKey || !isTyping(event.target)) ? modifierOf(event) : "";
   if (modifier && modifier === binding("place")) root.dataset.hints = "place";
   else if (modifier && modifier === binding("computer")) root.dataset.hints = "computer";
   else delete root.dataset.hints;
@@ -51,7 +53,7 @@ export const useKeyboard = () => {
       } else if (command === "open-settings") openSettings();
       else if (command === "close-tab") {
         if (onDesktop) closeTopWindow();
-        else closeActivePlace(router);
+        else if (!closeFocusedPane()) closeActivePlace(router);
       } else if (command === "mode-studio") setMode("studio");
       else if (command === "mode-desktop") setMode("desktop");
       else if (command === "appearance-system") setThemePreference("system");

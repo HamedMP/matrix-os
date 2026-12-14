@@ -25,7 +25,8 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-const fontFamily = "'Geist Mono Variable', ui-monospace, monospace";
+const fontFamily =
+  "'MesloLGS NF', 'MesloLGM Nerd Font', 'JetBrainsMono Nerd Font', 'Hack Nerd Font', 'FiraCode Nerd Font', 'Symbols Nerd Font Mono', 'Geist Mono Variable', ui-monospace, monospace";
 const fontSize = 12;
 const historyLines = 3000;
 const reconnectMs = 1000;

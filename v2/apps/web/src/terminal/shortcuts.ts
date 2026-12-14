@@ -1,5 +1,6 @@
 import { modifierOf } from "../keyboard/keymap";
-import { moveFocus, splitFocused, toggleZoom } from "./store";
+import { closePane, moveFocus, selectedTab, splitFocused, toggleZoom, workspaceOf } from "./store";
+import { panesOf } from "./tree";
 
 export const isPaneShortcut = (event: KeyboardEvent) =>
   event.metaKey || (event.ctrlKey && !event.altKey && event.code === "Tab");
@@ -29,5 +30,14 @@ export const runPaneShortcut = (event: KeyboardEvent) => {
   event.preventDefault();
   event.stopPropagation();
   if (!event.repeat) action(activeWorkspace);
+  return true;
+};
+
+export const closeFocusedPane = () => {
+  if (!activeWorkspace || !(document.activeElement instanceof HTMLElement)) return false;
+  if (!document.activeElement.closest(".xterm")) return false;
+  const tab = selectedTab(workspaceOf(activeWorkspace));
+  if (!tab || panesOf(tab.tree).length < 2) return false;
+  closePane(activeWorkspace, tab.focused, true);
   return true;
 };

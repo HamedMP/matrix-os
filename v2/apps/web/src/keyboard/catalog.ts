@@ -72,6 +72,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"] },
       { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"] },
       { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"] },
+      { id: "terminal-close-pane", label: "Close pane (last pane closes the tab)", keys: ["⌘", "W"] },
     ],
   },
   {
