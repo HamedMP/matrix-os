@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { ComputerId, SessionId } from "./ids.ts";
-import { SessionChildKind } from "./agents.ts";
+import { SessionChildKind, StartedAt } from "./agents.ts";
 import { ComputerIcon, LibraryColor } from "./library.ts";
 
 const Text = (max: number) => z.string().max(max);
@@ -113,6 +113,7 @@ export const LiveTerminal = z.strictObject({
   name: Text(120).nullable(),
   where: Text(240).nullable(),
   cwd: AbsolutePath.nullable(),
+  startedAt: StartedAt.nullable().optional(),
   parent: Text(13).nullable(),
   agent: LiveAgent.nullable(),
 });

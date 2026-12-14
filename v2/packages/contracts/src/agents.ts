@@ -52,9 +52,18 @@ export const AgentInstallations = z
 export const SessionChildKind = z.enum(["agent", "shell", "process"]);
 export type SessionChildKind = z.infer<typeof SessionChildKind>;
 
+export const StartedAt = z.union([
+  z.iso.datetime(),
+  z
+    .int()
+    .min(0)
+    .max(253402300799999)
+    .transform((ms) => new Date(ms).toISOString()),
+]);
+
 export const SessionTreeFields = {
   parentId: SessionId.nullable().optional(),
   childKind: SessionChildKind.nullable().optional(),
   name: z.string().max(120).nullable().optional(),
-  startedAt: z.iso.datetime().nullable().optional(),
+  startedAt: StartedAt.nullable().optional(),
 };

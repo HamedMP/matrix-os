@@ -26,9 +26,12 @@ export const liveFacts = (state: ComputersState, computerId?: string) => {
     );
     for (const terminal of world.terminals) {
       if (!terminal.sessionId) continue;
-      const { turn, program } = liveDetail(world, terminal);
+      const { turn, program, childKind, parentId } = liveDetail(world, terminal);
       facts.set(terminal.sessionId, {
         sessionId: terminal.sessionId,
+        startedAt: terminal.startedAt,
+        parentId,
+        childKind,
         name: names.get(terminal.address) ?? terminal.name,
         title: terminalLabel(terminal),
         agent: terminal.agent,
@@ -51,7 +54,9 @@ export type Lineage = {
 type Item = Lineage & { readonly computerId?: string; readonly sessionIds: readonly SessionId[] };
 
 export const orderedTree = <T extends Item>(items: readonly T[], state: ComputersState): (T & Lineage)[] => {
-  const bySession = new Map(items.flatMap((item) => item.sessionIds.map((id) => [id, item] as const)));
+  const key = (item: Item, id: SessionId) => `${item.computerId ?? ""}:${id}`;
+  const bySession = new Map(items.flatMap((item) => item.sessionIds.map((id) => [key(item, id), item] as const)));
+  const live = new Map(items.flatMap((item) => item.sessionIds.map((id) => [id, item] as const)));
   const lineage = new Map<SessionId, Lineage>();
   const order = new Set<T>();
   for (const { world } of Object.values(state.live)) {
@@ -69,7 +74,7 @@ export const orderedTree = <T extends Item>(items: readonly T[], state: Computer
       for (const tab of space.tabs)
         for (const address of tab.terminals) {
           const sessionId = ids.get(address);
-          const item = sessionId && bySession.get(sessionId);
+          const item = sessionId && live.get(sessionId);
           if (item) order.add(item);
         }
   }
@@ -79,7 +84,7 @@ export const orderedTree = <T extends Item>(items: readonly T[], state: Computer
   for (const item of items) order.add(item);
   for (const item of order) {
     const id = info(item)?.parentId ?? item.parentId;
-    const parent = id && bySession.get(id);
+    const parent = id && bySession.get(key(item, id));
     if (!parent || item === parent || parent.computerId !== item.computerId) roots.push(item);
     else {
       const group = children.get(parent) ?? [];
