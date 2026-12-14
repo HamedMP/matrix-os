@@ -233,10 +233,10 @@ describe("shared Chat two-account lifecycle", () => {
     );
     expect(await within(owner.container).findByLabelText("Message Chat")).toBeVisible();
     expect(owner.container.querySelector('[data-slot="message-scroller-content"]')).not.toBeNull();
-    expect(await within(owner.container).findByRole("button", { name: "Ask the agent" })).toBeEnabled();
+    await waitFor(() => expect(within(owner.container).getByRole("button", { name: "Ask the agent" })).toBeEnabled());
     expect(await within(editor.container).findByLabelText("Message Chat")).toBeVisible();
     expect(editor.container.querySelector('[data-slot="message-scroller-content"]')).not.toBeNull();
-    expect(await within(editor.container).findByRole("button", { name: "Ask the agent" })).toBeEnabled();
+    await waitFor(() => expect(within(editor.container).getByRole("button", { name: "Ask the agent" })).toBeEnabled());
 
     fireEvent.click(within(editor.container).getByRole("button", { name: "Open discussion" }));
     fireEvent.change(await within(editor.container).findByLabelText("Add a discussion note"), {

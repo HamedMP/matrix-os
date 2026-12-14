@@ -113,7 +113,7 @@ describe("Web Studio shared Chat tab", () => {
 
   it("gives an Editor Message team and Ask the agent; Message team posts no AI request", async () => {
     surface();
-    expect(await screen.findByRole("button", { name: "Ask the agent" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask the agent" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "Message team" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByLabelText("Message Chat"), { target: { value: "Same on my iMac" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

@@ -79,7 +79,7 @@ describe("shared Chat composer: Message team and Ask the agent", () => {
     const sendDiscussion = vi.fn(async () => undefined);
     render(controls({ api, draft: { text: "Same on my iMac", mode: "discussion" }, sendDiscussion }));
 
-    expect(await screen.findByRole("button", { name: "Ask the agent" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask the agent" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "Message team" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("Message Chat")).toHaveAttribute("placeholder", "Message the team…");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -94,7 +94,9 @@ describe("shared Chat composer: Message team and Ask the agent", () => {
     const sendDiscussion = vi.fn(async () => undefined);
     const { rerender } = render(controls({ api, changeDraftMode, sendDiscussion,
       draft: { text: "Run the test 20 times", mode: "discussion" } }));
-    fireEvent.click(await screen.findByRole("button", { name: "Ask the agent" }));
+    const askAgent = screen.getByRole("button", { name: "Ask the agent" });
+    await waitFor(() => expect(askAgent).toBeEnabled());
+    fireEvent.click(askAgent);
     expect(changeDraftMode).toHaveBeenCalledWith("ai");
 
     rerender(controls({ api, changeDraftMode, sendDiscussion, draft: { text: "Run the test 20 times", mode: "ai" } }));
