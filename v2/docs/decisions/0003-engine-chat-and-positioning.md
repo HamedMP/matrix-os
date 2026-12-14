@@ -35,4 +35,4 @@ Status: decided by Hamed on 2026-12-14.
 - Add computer over SSH: pick a host from `~/.ssh/config`; Matrix installs matrix-core there over SSH and tunnels to it.
 - Existing Herdr work is attached live, not copied: Matrix connects to the same running terminals, so both apps see
   the same sessions. Closing from Matrix asks first.
-- A Herdr workspace becomes a Space; its tabs become that Space's tabs; subagent terminals nest under their parent.
+- A Herdr space becomes a Matrix Space; its tabs become that Space's tabs; subagent terminals nest under their parent.
