@@ -14,7 +14,7 @@ const uniqueMarker = (css: string, marker: string) => {
   }
   return index;
 };
-const desktopDarkMarker = '[data-theme="dark"]';
+const desktopDarkMarker = '\n[data-theme="dark"] {';
 const desktopDarkIndex = uniqueMarker(desktopCss, desktopDarkMarker);
 const light = desktopCss.slice(0, desktopDarkIndex);
 const dark = desktopCss.slice(desktopDarkIndex + desktopDarkMarker.length);
