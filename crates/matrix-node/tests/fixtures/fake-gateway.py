@@ -36,7 +36,8 @@ while buffered.count(b"\n") < 2:
     buffered += piece
 secret, identity = buffered.decode().split("\n")[:2]
 
-open_fds = sorted(int(name) for name in os.listdir("/proc/self/fd") if name.isdigit())
+fd_directory = "/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"
+open_fds = sorted(int(name) for name in os.listdir(fd_directory) if name.isdigit())
 with open(os.path.join(home, "seen.json"), "w") as out:
     json.dump({"env": dict(os.environ), "argv": sys.argv[1:], "identity": json.loads(identity),
                "secretLength": len(secret), "cwd": os.getcwd(), "fds": open_fds}, out)
