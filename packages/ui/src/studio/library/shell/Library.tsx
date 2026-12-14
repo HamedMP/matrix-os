@@ -57,7 +57,7 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
             {!folded[directory] && scopes[directory].map(row => {
               const current = placeId(row) === selected && !allSessions;
               return <Row className="st-lib-place" key={placeId(row)} aria-current={current ? "page" : undefined}
-                data-active={current || undefined} onClick={() => onChoose(row)} title={row.label}>
+                data-active={current || undefined} aria-label={row.label} onClick={() => onChoose(row)} title={row.label}>
                 <PlaceContents row={row} current={current} owner={placeId(row) === (activePlace && placeId(activePlace))} />
               </Row>;
             })}

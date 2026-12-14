@@ -1,7 +1,7 @@
 "use client";
 
 import { Bell, ChevronLeft, ChevronRight, GitBranch, List, MessageSquare, PanelLeft, Plus, Settings2, SquareTerminal, Terminal } from "lucide-react";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey } from "../../model/sidebar-v1";
 import type { SidebarRow } from "../../model/session-tree";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS } from "../../icon-map";
@@ -59,7 +59,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   onDetach?: (place: PlaceRow) => void;
   focusedPlace?: string;
   chatDraft?: { id: string; placement: DraftPlacement; render(state: LibraryDraftState): ReactNode };
-  wrapSessionRow?: (row: SessionRow, content: ReactElement) => ReactElement;
+  wrapSessionRow?: (row: SessionRow, content: ReactElement, revealWorkspace: () => void) => ReactElement;
   renderPage?: (state: LibraryRenderState) => ReactNode;
   renderDialogs?: (state: LibraryRenderState) => ReactNode;
 }
@@ -271,9 +271,18 @@ function LibraryRoot(host: LibraryShellProps) {
     setNav(next);
     apply(target);
   }
-  function newSession(action: () => void) {
+  function revealWorkspace() {
     dropTransient();
     setPlaceState(current => keepPlace(current));
+    const active = host.tabs.find(tab => tab.id === activeId);
+    if (active) {
+      const location = isSession(active) ? { kind: "session", place: currentPlace, tab: active.id } as const
+        : { kind: "host", tab: active.id } as const;
+      setNav(current => visit(current, location));
+    }
+  }
+  function newSession(action: () => void) {
+    revealWorkspace();
     action();
   }
   function show(page: LibraryPage | null) {
@@ -457,7 +466,14 @@ function LibraryRoot(host: LibraryShellProps) {
   }
   const slots: LibraryRenderState = { route, place, lib, dialog, onDialog, onRoute: navigate, onSearch };
   const page = route.kind === "sessions" ? <LibrarySessionsPage key={mode?.name} lib={{ ...lib,
-    wrapRow: host.wrapSessionRow, onNewSession: anchor => showFlyout("new", anchor),
+    wrapRow: host.wrapSessionRow && ((row, content) => {
+      const current = activeId ? host.sessionKey?.(activeId) : undefined;
+      const trigger = cloneElement(content as ReactElement<{ "aria-current"?: boolean }>, {
+        "aria-current": current === row.key || (row.type === "session" && current != null && current === row.terminalKey) || undefined,
+      });
+      return host.wrapSessionRow!(row, trigger, revealWorkspace);
+    }),
+    onNewSession: anchor => showFlyout("new", anchor),
   }} />
     : host.renderPage?.(slots) ?? (route.kind === "directory" ? <div className="st-lib-empty"><h2>{route.directory}</h2></div> : null);
   const openNew = (anchor: HTMLElement) => showFlyout("new", anchor);

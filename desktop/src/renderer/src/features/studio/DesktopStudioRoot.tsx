@@ -882,6 +882,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
+  const [projectSession, setProjectSession] = useState(false);
   const pageAgent = useLibraryAgentLaunch(message => toast.error(message));
   function launchLibraryPage(kind: LaunchKind, target: PageLaunchTarget) {
     const id = target.computerId ?? target.checkout?.computerId;
@@ -933,6 +934,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     },
     onLaunch: launchLibraryPage,
     onProjectComplete: refreshFleet,
+    onProjectSession(signal) {
+      setProjectSession(true);
+      nativeProject.open({ signal });
+      return () => {
+        nativeProject.controller.close(false);
+        setProjectSession(false);
+      };
+    },
   });
   const newSpace = spacesAuthorityKey && spacesSnapshot.status==="ready" ? () => {
     setLayout({ sidebarCollapsed:false });
@@ -1139,7 +1148,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onTerminal={startHere} />,
         } : undefined}
         newMenu={newMenu}
-        onOpen={row => openRow(row, "tab")}
+        onOpen={row => openRow(row, "reuse")}
         openScope={openScope}
         canOpen={scope => Boolean(nativeProjectFor(scope)) || scopeOpener.canOpen(scope)}
         folder={{ controller: nativeProject.controller, host: nativeProject.browserHost }}
@@ -1172,7 +1181,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           return [...all.rows, ...all.terminalRows];
         }}
         rowMenu={spaceActions.sections}
-        wrapSessionRow={(row, content) => <LibrarySessionRowMenu row={row} flags={isFlagOn} folderFor={rowFolderFor}
+        wrapSessionRow={(row, content, revealWorkspace) => <LibrarySessionRowMenu row={row} flags={isFlagOn} folderFor={rowFolderFor} revealWorkspace={revealWorkspace}
           sections={spaceActions.sections(row)}>{content}</LibrarySessionRowMenu>}
         scopeMenu={spaceRowMenu}
         collapsed={layout.sidebarCollapsed}
@@ -1214,7 +1223,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           ) : undefined}
         main={<>
           <ShellBannerOutlet key={growthScope} isFlagOn={isFlagOn} />
-          {nativeProject.controller.request ? <StudioFolderBrowserDialog controller={nativeProject.controller}
+          {nativeProject.controller.request && !projectSession ? <StudioFolderBrowserDialog controller={nativeProject.controller}
             host={nativeProject.browserHost} embedded /> : null}
           {main}
         </>}

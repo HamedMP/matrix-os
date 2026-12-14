@@ -819,6 +819,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
+  const [projectSession, setProjectSession] = useState(false);
   const pageAgent = useLibraryAgentLaunch(message => toast.error(message));
   function launchLibraryPage(kind: LaunchKind, target: PageLaunchTarget) {
     const id = target.computerId ?? target.checkout?.computerId;
@@ -881,6 +882,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     },
     onLaunch: launchLibraryPage,
     onProjectComplete: refreshTerminals,
+    onProjectSession(signal) {
+      setProjectSession(true);
+      folderBrowser.controller.open({ signal });
+      return () => {
+        folderBrowser.controller.close(false);
+        setProjectSession(false);
+      };
+    },
   });
   const startHere = () => {
     const row = [...sidebarV1.model.sections.flatMap(section => section.rows), ...(sidebarV1.model.spaces ?? [])]
@@ -1067,7 +1076,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           return [...all.rows, ...all.terminalRows];
         }}
         rowMenu={spaceActions.sections}
-        wrapSessionRow={(row, content) => <LibrarySessionRowMenu row={row} flags={shellFlagLookup} folderFor={rowFolderFor}
+        wrapSessionRow={(row, content, revealWorkspace) => <LibrarySessionRowMenu row={row} flags={shellFlagLookup} folderFor={rowFolderFor} revealWorkspace={revealWorkspace}
           sections={spaceActions.sections(row)}>{content}</LibrarySessionRowMenu>}
         scopeMenu={spaceRowMenu}
         collapsed={layout.sidebarCollapsed}
@@ -1101,7 +1110,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={settingsTakeover} aria-hidden={settingsTakeover ? true : undefined}>
-            {folderBrowserOpen ? <StudioFolderBrowserDialog controller={folderBrowser.controller} host={folderBrowser.host} embedded /> : null}
+            {folderBrowserOpen && !projectSession ? <StudioFolderBrowserDialog controller={folderBrowser.controller} host={folderBrowser.host} embedded /> : null}
             <StudioPageBackContext.Provider value={backFromPage}>
             <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import type { TerminalChooserSource } from "../../shell/SourcedTerminalChooser";
 import { LibraryPageSlot, isLibraryPage } from "../pages/LibraryPageSlot";
@@ -8,12 +8,27 @@ import { SessionMark } from "../sessions";
 import { Flyout, Row, Sheet } from "../ui";
 import type { LibraryRenderState } from "./index";
 
-type PageServices = Omit<Parameters<typeof LibraryPageSlot>[0], "state" | "dialogOnly">;
+type ProjectSession = (signal: AbortSignal) => (() => void) | void;
+type PageServices = Omit<Parameters<typeof LibraryPageSlot>[0], "state" | "dialogOnly"> & { onProjectSession?: ProjectSession };
 
-export function libraryPageSlots(services: PageServices) {
+function ProjectSessionLease({ open, children }: { open: ProjectSession; children: ReactNode }) {
+  const start = useEffectEvent(open);
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    const close = start(lifetime.signal);
+    return () => { lifetime.abort(); close?.(); };
+  }, []);
+  return children;
+}
+
+export function libraryPageSlots({ onProjectSession, ...services }: PageServices) {
   return {
-    renderPage: (state: LibraryRenderState) => isLibraryPage(state.route)
-      ? <LibraryPageSlot state={state} {...services} /> : null,
+    renderPage: (state: LibraryRenderState) => {
+      if (!isLibraryPage(state.route)) return null;
+      const page = <LibraryPageSlot state={state} {...services} />;
+      return state.route.kind === "new-project" && onProjectSession
+        ? <ProjectSessionLease open={onProjectSession}>{page}</ProjectSessionLease> : page;
+    },
     renderDialogs: (state: LibraryRenderState) => state.dialog && !isLibraryPage(state.route)
       ? <LibraryPageSlot state={state} {...services} dialogOnly /> : null,
   };

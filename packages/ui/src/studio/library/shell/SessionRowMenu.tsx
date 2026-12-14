@@ -10,9 +10,9 @@ import { ContextMenu } from "../ui";
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function LibrarySessionRowMenu({ row, flags, folderFor, sections = [], children }: {
+export function LibrarySessionRowMenu({ row, flags, folderFor, sections = [], children, revealWorkspace }: {
   row: SidebarRow; flags: (flag: string) => boolean; folderFor?: RowFolderLookup;
-  sections?: readonly MenuSection[]; children: ReactElement;
+  sections?: readonly MenuSection[]; children: ReactElement; revealWorkspace?: () => void;
 }) {
   const entries = useRegistry(sidebarRowMenus);
   const ctx = rowMenuContext(row, { folderFor });
@@ -39,7 +39,14 @@ export function LibrarySessionRowMenu({ row, flags, folderFor, sections = [], ch
     return () => controller.abort();
   }, [request]);
   const available = resolved && resolved.key === request ? resolved.ids : NONE;
-  const items = ctx ? [...rowMenuToSections(buildRowMenu(ctx, entries, flags, available), ctx), ...sections] : sections;
+  const registered = ctx ? rowMenuToSections(buildRowMenu(ctx, entries, flags, available), ctx) : [];
+  const items = [
+    ...registered.map(section => ({ ...section, items: section.items.map(item => {
+      if (!revealWorkspace || (item.id !== "session.open" && item.id !== "session.open-side")) return item;
+      return { ...item, onSelect: () => { revealWorkspace(); item.onSelect(); } };
+    }) })),
+    ...sections,
+  ];
   if (!items.length && (!ctx || !rowMenuCandidates(ctx, entries, flags).some(item => item.resolve))) return children;
   return <ContextMenu sections={items} label={`${ctx?.rowKind ?? "Session"} actions`} onOpenChange={next => {
     setOpen(next ? ++sequence.current : null);

@@ -24,7 +24,8 @@ export function PlaceContents({ row, owner, current }: { row: PlaceRow; owner?: 
   return <>
     <PlaceMark row={row} />
     <Cut className="st-lib-place-name">{row.label}
-      {row.computer && <span className="st-lib-host-dot" data-connection={row.computer.connection} aria-hidden />}
+      {row.computer && <span className="st-lib-host-dot" data-connection={row.computer.connection} role="img"
+        aria-label={row.computer.connection} />}
     </Cut>
     {(owner && !current) ? <small>Tabs</small> : row.unavailable ? <small>Unavailable</small>
       : row.scope.kind === "computer" && row.running != null ? <small>{row.running} running</small>
