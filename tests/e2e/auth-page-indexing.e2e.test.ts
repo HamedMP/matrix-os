@@ -22,6 +22,9 @@ describe("Web Desktop account-page indexing over HTTP", () => {
   let origin: string;
   let output = "";
   let originalNextEnvironment: Buffer | undefined;
+  // The Library shell compiles account routes on first request. Give the
+  // shared runner time to finish cold compilation before the HTTP assertions.
+  const warmupTimeoutMs = 220_000;
 
   beforeAll(async () => {
     originalNextEnvironment = await readFile(nextEnvironment);
@@ -55,7 +58,7 @@ describe("Web Desktop account-page indexing over HTTP", () => {
     processHandle.stdout?.on("data", capture);
     processHandle.stderr?.on("data", capture);
 
-    const deadline = Date.now() + 110_000;
+    const deadline = Date.now() + warmupTimeoutMs;
     // Compile every tested route during setup; cold Next compilation is not an
     // assertion about the response time of an already-running production page.
     for (const route of ["sign-in", "sign-up", "runtime"]) {
@@ -77,7 +80,7 @@ describe("Web Desktop account-page indexing over HTTP", () => {
       }
       if (!ready) throw new Error(`Auth test route ${route} did not become ready: ${output}`);
     }
-  }, 120_000);
+  }, warmupTimeoutMs + 20_000);
 
   afterAll(async () => {
     try {
