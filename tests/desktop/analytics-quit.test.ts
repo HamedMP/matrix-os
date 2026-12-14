@@ -47,6 +47,7 @@ function registerMacQuitWiring(dependencies: {
   const { outputText } = ts.transpileModule(`
     const { app, handleAnalyticsBeforeQuit, chatElectronPreview, macTerminalChecks, macActivity, handleUpdateBeforeQuit } = dependencies;
     const organizationDriveTransfers = null, nativeAppChatNavigation = null, cancelDesktopPairing = null;
+    const desktopMatrixNode = undefined;
     const disposeDesktopPairing = dependencies.disposeDesktopPairing;
     let disposeNotifications = dependencies.disposeNotifications;
     const navigationCacheDrained = true, planDrained = true, planDiagnosticsDrained = true, importsDrained = true, downloadsDrained = true;
