@@ -1,8 +1,16 @@
 import { Box, CodeXml, Feather, FlaskConical, Laptop, Layers, Leaf, Rocket, Star } from "lucide-react";
+import { STUDIO_TOKENS } from "@matrix-os/brand/studio";
 
+// Spaces persist a color value, so the palette takes its fixed values from the theme export.
 export const colors = {
-  Amber: "#b96e09", Blue: "#3261dc", Violet: "#9353c1", Teal: "#148574",
-  Rose: "#d24669", Orange: "#dd5c24", Green: "#469439", Graphite: "#626773",
+  Amber: STUDIO_TOKENS.light["place-mark-amber"],
+  Blue: STUDIO_TOKENS.light["place-mark-blue"],
+  Violet: STUDIO_TOKENS.light["place-mark-violet"],
+  Teal: STUDIO_TOKENS.light["place-mark-teal"],
+  Rose: STUDIO_TOKENS.light["place-mark-rose"],
+  Orange: STUDIO_TOKENS.light["place-mark-orange"],
+  Green: STUDIO_TOKENS.light["place-mark-green"],
+  Graphite: STUDIO_TOKENS.light["place-mark-graphite"],
 };
 export const icons = { Layers, Code: CodeXml, Feather, Rocket, Star, Leaf, Lab: FlaskConical, Laptop, Box };
 const presets = Object.values(colors);

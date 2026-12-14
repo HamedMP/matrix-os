@@ -105,11 +105,11 @@
 /* shadcn `focus-visible:ring-[3px] ring-ring/50` halos become the same 1px ring; unlayered, so it wins over utilities. */
 [data-studio-v2] body [class*="focus-visible:ring"]:focus-visible,
 [data-studio-v2] body [class*="focus:ring"]:focus-visible {
-  --tw-ring-offset-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 transparent;
   --tw-ring-shadow: 0 0 0 1px var(--studio-focus-color);
 }
-[data-studio-v2] body :is(input, textarea, select)[class*="ring"]:focus-visible { --tw-ring-shadow: 0 0 #0000; }
-[data-studio-v2] body [class*="focus:ring"]:focus:not(:focus-visible) { --tw-ring-offset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; }
+[data-studio-v2] body :is(input, textarea, select)[class*="ring"]:focus-visible { --tw-ring-shadow: 0 0 transparent; }
+[data-studio-v2] body [class*="focus:ring"]:focus:not(:focus-visible) { --tw-ring-offset-shadow: 0 0 transparent; --tw-ring-shadow: 0 0 transparent; }
 
 .st-focus:focus-visible,
 .st-btn:focus-visible,
@@ -310,18 +310,18 @@
 }
 .st-agent-mark-logo { display: block; width: 11px; height: 11px; background: center / contain no-repeat; }
 .st-agent-mark-art { display: block; width: 12px; height: 12px; }
-.st-agent-mark[data-agent="claude"] { background: #d97757; }
+.st-agent-mark[data-agent="claude"] { background: var(--studio-agent-tile-claude); }
 .st-agent-mark[data-agent="claude"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/claude.svg"); }
-.st-agent-mark[data-agent="codex"] { background: #111; }
+.st-agent-mark[data-agent="codex"] { background: var(--studio-agent-tile-codex); }
 .st-agent-mark[data-agent="codex"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/openai.svg"); }
-.st-agent-mark[data-agent="opencode"] { background: #1f1f1f; }
+.st-agent-mark[data-agent="opencode"] { background: var(--studio-agent-tile-opencode); }
 .st-agent-mark[data-agent="opencode"] .st-agent-mark-logo { width: 9px; background-image: url("./primitives/agent-marks/opencode.svg"); }
-.st-agent-mark[data-agent="pi"] { background: #fff; border: 1px solid #e5e5e5; }
+.st-agent-mark[data-agent="pi"] { background: var(--studio-agent-tile-light); border: 1px solid var(--studio-agent-tile-light-border); }
 .st-agent-mark[data-agent="pi"] .st-agent-mark-logo { width: 12px; height: 12px; background-image: url("./primitives/agent-marks/pi.svg"); }
 .st-agent-mark[data-agent="shell"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/shell.svg"); }
-.st-agent-mark[data-agent="hermes"] { background: #0e7490; color: var(--studio-brand-on-accent); }
+.st-agent-mark[data-agent="hermes"] { background: var(--studio-agent-tile-hermes); color: var(--studio-brand-on-accent); }
 .st-agent-mark[data-agent="matrix"] { background: var(--studio-brand-accent); color: var(--studio-brand-on-accent); }
-.st-agent-mark[data-agent="antigravity"] { background: #fff; }
+.st-agent-mark[data-agent="antigravity"] { background: var(--studio-agent-tile-light); }
 /* Dark: pi and OpenCode sit on a dark tile with a hairline, not a white square. */
 [data-studio-theme="dark"] .st-agent-mark[data-agent="pi"],
 [data-studio-theme="dark"] .st-agent-mark[data-agent="opencode"] { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-strong, var(--studio-border-default)); }
@@ -381,7 +381,7 @@
 .st-identity-swatch[aria-checked="true"] { border-color: var(--studio-text-primary); }
 .st-identity-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--studio-surface-sunken); }
 .st-identity-tab { flex: 1; padding: 3px 0; border: 0; border-radius: 5px; background: transparent; font-size: 12px; color: var(--studio-text-muted); cursor: pointer; }
-.st-identity-tab[aria-selected="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.st-identity-tab[aria-selected="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-identity-tab); }
 .st-identity-grid { display: flex; flex-wrap: wrap; gap: 4px; }
 .st-identity-cell {
   display: inline-flex; align-items: center; justify-content: center; width: 29px; height: 29px; padding: 0; box-sizing: border-box;

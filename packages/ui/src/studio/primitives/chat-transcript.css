@@ -29,35 +29,35 @@
 /* Supervised tool approval (packages/ui/src/chat/SupervisedToolApprovalCard.tsx). Classic layout first — the same
    values the card had inline — then Studio/Approval (active Studio view), Figma 4.2 `3064:23226`. */
 .st-approval {
-  --st-approval-warning: var(--surface-warning-emphasis, var(--warning, #e0aa52));
+  --st-approval-warning: var(--surface-warning-emphasis, var(--warning, var(--studio-status-needs-you, currentColor)));
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "dot kicker details" "title title title" "summary summary summary" "actions actions actions";
   align-items: center; column-gap: 8px; row-gap: 14px; width: 100%; padding: 16px;
-  border: 1px solid var(--st-approval-warning); border-radius: 12px; background: var(--bg-overlay, #fff);
+  border: 1px solid var(--st-approval-warning); border-radius: 12px; background: var(--bg-overlay, var(--popover));
 }
-.st-approval[data-expired="true"] { border-color: var(--border-default, #e5e5e5); grid-template-areas: "kicker kicker details" "title title title" "summary summary summary" "actions actions actions"; }
+.st-approval[data-expired="true"] { border-color: var(--border-default, var(--border)); grid-template-areas: "kicker kicker details" "title title title" "summary summary summary" "actions actions actions"; }
 .st-approval-dot { grid-area: dot; width: 7px; height: 7px; border-radius: 999px; background: var(--st-approval-warning); }
-.st-approval-kicker { grid-area: kicker; margin: 0; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--text-secondary, #6e6969); }
-.st-approval-details, .st-approval-access { grid-area: details; height: 24px; padding: 0 8px; border: 0; background: none; font-size: 12px; font-weight: 500; color: var(--text-secondary, #6e6969); cursor: pointer; }
-.st-approval-title { grid-area: title; margin: 0; font-size: 14px; font-weight: 500; line-height: 21px; color: var(--text-primary, #171717); }
+.st-approval-kicker { grid-area: kicker; margin: 0; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--text-secondary, var(--muted-foreground)); }
+.st-approval-details, .st-approval-access { grid-area: details; height: 24px; padding: 0 8px; border: 0; background: none; font-size: 12px; font-weight: 500; color: var(--text-secondary, var(--muted-foreground)); cursor: pointer; }
+.st-approval-title { grid-area: title; margin: 0; font-size: 14px; font-weight: 500; line-height: 21px; color: var(--text-primary, var(--foreground)); }
 .st-approval-pill { grid-area: pill; display: none; }
-.st-approval-summary { grid-area: summary; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 20px; background: var(--bg-sunken, #f3f2f0); color: var(--text-primary, #171717); }
+.st-approval-summary { grid-area: summary; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 20px; background: var(--bg-sunken, var(--muted)); color: var(--text-primary, var(--foreground)); }
 .st-approval-pre { margin: 8px 0 0; white-space: pre-wrap; font-family: inherit; }
 .st-approval-actions { grid-area: actions; position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .st-approval-btn { height: var(--studio-size-control, 28px); border-radius: 10px; padding: 0 10px; border: 0; font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer; }
-.st-approval-btn[data-variant="primary"] { background: var(--text-primary, #171717); color: var(--bg-overlay, #fff); }
-.st-approval-btn[data-variant="ghost"] { background: transparent; color: var(--text-primary, #171717); }
-.st-approval-btn[data-variant="secondary"] { background: var(--bg-sunken, #f3f2f0); color: var(--text-primary, #171717); }
+.st-approval-btn[data-variant="primary"] { background: var(--text-primary, var(--foreground)); color: var(--bg-overlay, var(--popover)); }
+.st-approval-btn[data-variant="ghost"] { background: transparent; color: var(--text-primary, var(--foreground)); }
+.st-approval-btn[data-variant="secondary"] { background: var(--bg-sunken, var(--muted)); color: var(--text-primary, var(--foreground)); }
 .st-approval-btn:disabled { cursor: default; opacity: 0.5; }
-.st-approval-context { font-size: 11px; line-height: 14px; color: var(--text-tertiary, #8a8585); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.st-approval-settled { color: var(--text-secondary, #6e6969); }
-.st-approval-retry { grid-area: actions; justify-self: start; border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; text-decoration: underline; color: var(--text-primary, #171717); cursor: pointer; }
+.st-approval-context { font-size: 11px; line-height: 14px; color: var(--text-tertiary, var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.st-approval-settled { color: var(--text-secondary, var(--muted-foreground)); }
+.st-approval-retry { grid-area: actions; justify-self: start; border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; text-decoration: underline; color: var(--text-primary, var(--foreground)); cursor: pointer; }
 
 [data-studio-active] .st-approval {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "dot title pill details" "summary summary summary summary" "actions actions actions actions";
   row-gap: 10px; padding: 12px; border-radius: var(--studio-radius-xl, 14px);
-  border-color: var(--studio-status-needs-you); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-card, 0 1px 2px #0000000a);
+  border-color: var(--studio-status-needs-you); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-card);
 }
 [data-studio-active] .st-approval[data-expired="true"] { border-color: var(--studio-border-default); grid-template-areas: "title title pill details" "summary summary summary summary" "actions actions actions actions"; }
 [data-studio-active] .st-approval-dot { width: 8px; height: 8px; background: var(--studio-status-needs-you); }
@@ -256,9 +256,9 @@
 .st-approval-marker {
   display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-md, 8px);
   background: none; cursor: pointer; font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking);
-  color: var(--studio-text-muted, var(--text-secondary, #6e6969));
+  color: var(--studio-text-muted, var(--text-secondary, var(--muted-foreground)));
 }
 .st-approval-marker:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
-.st-approval-marker-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--studio-status-needs-you, var(--warning, #e0aa52)); }
+.st-approval-marker-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--studio-status-needs-you, var(--warning, var(--studio-status-needs-you, currentColor))); }
 .st-approval:focus { outline: none; }
-.st-approval:focus-visible { outline: 2px solid var(--studio-status-needs-you, var(--warning, #e0aa52)); outline-offset: 2px; }
+.st-approval:focus-visible { outline: 2px solid var(--studio-status-needs-you, var(--warning, var(--studio-status-needs-you, currentColor))); outline-offset: 2px; }

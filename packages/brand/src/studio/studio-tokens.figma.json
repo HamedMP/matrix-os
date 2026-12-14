@@ -117,10 +117,36 @@
   "effects": {
     "card": [{"x": 0, "y": 1, "blur": 2, "spread": 0, "color": "#0000000a"}],
     "float": [{"x": 0, "y": 1, "blur": 2, "spread": 0, "color": "#0000000f"}, {"x": 0, "y": 8, "blur": 24, "spread": 0, "color": "#0000001f"}],
-    "dialog": [{"x": 0, "y": 2, "blur": 4, "spread": 0, "color": "#0000000f"}, {"x": 0, "y": 24, "blur": 64, "spread": 0, "color": "#00000038"}]
+    "dialog": [{"x": 0, "y": 2, "blur": 4, "spread": 0, "color": "#0000000f"}, {"x": 0, "y": 24, "blur": 64, "spread": 0, "color": "#00000038"}],
+    "lens": [{"x": 0, "y": 1, "blur": 2, "spread": 0, "color": "rgb(0 0 0 / 0.06)"}],
+    "identity-tab": [{"x": 0, "y": 1, "blur": 2, "spread": 0, "color": "rgb(0 0 0 / 0.08)"}]
   },
   "brandAliases": [
-    {"name": "logo/mark", "type": "COLOR", "values": {"Light": "#0e3422", "Dark": "#fafafa"}, "alias": "Matrix DS logo/forest (teal-800) on light, logo/sentinel (neutral-25) on dark; Figma 18.7 3084:32753"}
+    {"name": "logo/mark", "type": "COLOR", "values": {"Light": "#0e3422", "Dark": "#fafafa"}, "alias": "Matrix DS logo/forest (teal-800) on light, logo/sentinel (neutral-25) on dark; Figma 18.7 3084:32753"},
+    {"name": "place-mark/amber", "type": "COLOR", "values": {"Light": "#b96e09", "Dark": "#b96e09"}},
+    {"name": "place-mark/blue", "type": "COLOR", "values": {"Light": "#3261dc", "Dark": "#3261dc"}},
+    {"name": "place-mark/violet", "type": "COLOR", "values": {"Light": "#9353c1", "Dark": "#9353c1"}},
+    {"name": "place-mark/teal", "type": "COLOR", "values": {"Light": "#148574", "Dark": "#148574"}},
+    {"name": "place-mark/rose", "type": "COLOR", "values": {"Light": "#d24669", "Dark": "#d24669"}},
+    {"name": "place-mark/orange", "type": "COLOR", "values": {"Light": "#dd5c24", "Dark": "#dd5c24"}},
+    {"name": "place-mark/green", "type": "COLOR", "values": {"Light": "#469439", "Dark": "#469439"}},
+    {"name": "place-mark/graphite", "type": "COLOR", "values": {"Light": "#626773", "Dark": "#626773"}},
+    {"name": "agent-tile/claude", "type": "COLOR", "values": {"Light": "#d97757", "Dark": "#d97757"}},
+    {"name": "agent-tile/codex", "type": "COLOR", "values": {"Light": "#111111", "Dark": "#111111"}},
+    {"name": "agent-tile/opencode", "type": "COLOR", "values": {"Light": "#1f1f1f", "Dark": "#1f1f1f"}},
+    {"name": "agent-tile/hermes", "type": "COLOR", "values": {"Light": "#0e7490", "Dark": "#0e7490"}},
+    {"name": "agent-tile/light", "type": "COLOR", "values": {"Light": "#ffffff", "Dark": "#ffffff"}},
+    {"name": "agent-tile/light-border", "type": "COLOR", "values": {"Light": "#e5e5e5", "Dark": "#e5e5e5"}},
+    {"name": "window-close/top", "type": "COLOR", "values": {"Light": "#dcdcdc", "Dark": "#dcdcdc"}},
+    {"name": "window-close/bottom", "type": "COLOR", "values": {"Light": "#d0d0d0", "Dark": "#d0d0d0"}},
+    {"name": "window-close/rim", "type": "COLOR", "values": {"Light": "rgb(0 0 0 / 0.16)", "Dark": "rgb(0 0 0 / 0.16)"}},
+    {"name": "window-close/dark-top", "type": "COLOR", "values": {"Light": "#4f4f4f", "Dark": "#4f4f4f"}},
+    {"name": "window-close/dark-bottom", "type": "COLOR", "values": {"Light": "#474747", "Dark": "#474747"}},
+    {"name": "window-close/dark-rim", "type": "COLOR", "values": {"Light": "rgb(255 255 255 / 0.1)", "Dark": "rgb(255 255 255 / 0.1)"}},
+    {"name": "window-close/focused-top", "type": "COLOR", "values": {"Light": "#e97367", "Dark": "#e97367"}},
+    {"name": "window-close/focused-bottom", "type": "COLOR", "values": {"Light": "#e99388", "Dark": "#e99388"}},
+    {"name": "window-close/focused-rim", "type": "COLOR", "values": {"Light": "rgb(180 11 10 / 0.85)", "Dark": "rgb(180 11 10 / 0.85)"}},
+    {"name": "window-close/glyph", "type": "COLOR", "values": {"Light": "rgb(110 10 6 / 0.8)", "Dark": "rgb(110 10 6 / 0.8)"}}
   ],
   "motion": {"source": "02 Foundations \u00b7 Motion 3055:17456", "dialogInMs": 150, "dialogOutMs": 100, "dialogRisePx": 4, "toastInMs": 120, "toastAutoDismissMs": 6000, "statusCrossfadeMs": 120, "spinnerMs": 1000, "easing": "cubic-bezier(0.16, 1, 0.3, 1)"}
 }
