@@ -2,7 +2,8 @@
 # Build and qualify the currently promoted release before advertising a golden.
 set -euo pipefail
 
-readonly script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly script_dir
 readonly state_dir="${MATRIX_GOLDEN_STATE_DIR:-/var/lib/matrix-hostd}"
 readonly lock_dir="${MATRIX_GOLDEN_LOCK_DIR:-/run/lock}"
 readonly channel="${MATRIX_GOLDEN_CHANNEL:-stable}"
