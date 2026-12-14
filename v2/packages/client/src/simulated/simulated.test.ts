@@ -1,6 +1,7 @@
-import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
+import { ComputerId, ProjectId, SpaceId, RemoteComputer } from "@mos/contracts";
 import { expect, it } from "vite-plus/test";
 
+import { webComputers, withComputers } from "../computers/index.ts";
 import { createSimulatedClient, freshInstallWorld, type WorldStorage } from "./index.ts";
 
 const here = ComputerId.parse("cmp_this");
@@ -228,4 +229,32 @@ it("renames, re-icons and recolours a computer, and keeps it after a reload", ()
     error: "not-found",
   });
   expect(client.dispatch({ type: "updateComputer", id: here, name: "  " })).toEqual({ ok: false, error: "invalid" });
+});
+
+it("keeps discovered locations through cold reload without persisting live computers or accepting stale IDs", () => {
+  const storage = memory();
+  const computerId = ComputerId.parse("cmp_build");
+  const remote = RemoteComputer.parse({
+    id: computerId,
+    name: "Build",
+    host: "build",
+    os: "linux",
+    arch: "x64",
+    addedAt: new Date().toISOString(),
+  });
+  const connected = { ...webComputers, snapshot: () => ({ ...webComputers.snapshot(), computers: [remote] }) };
+  const client = withComputers(createSimulatedClient({ storage }), connected);
+  const startIn = { computerId, path: "~/work" };
+  expect(client.dispatch({ ...createProject(site, "work"), locations: [startIn] })).toEqual({ ok: true });
+  expect(client.dispatch({ type: "createSpace", id: launch, name: "Work", startIn, projectIds: [site] })).toEqual({
+    ok: true,
+  });
+  const cold = createSimulatedClient({ storage });
+  expect(cold.snapshot().computers).toEqual(freshInstallWorld.computers);
+  expect(cold.snapshot().projects).toEqual(client.snapshot().projects);
+  expect(cold.snapshot().spaces).toEqual(client.snapshot().spaces);
+  expect(cold.dispatch({ type: "updateSpace", id: launch, startIn })).toEqual({ ok: false, error: "unknown-computer" });
+  const reopened = withComputers(cold, connected);
+  expect(reopened.snapshot().computers).toHaveLength(2);
+  expect(reopened.dispatch({ type: "updateSpace", id: launch, startIn })).toEqual({ ok: true });
 });

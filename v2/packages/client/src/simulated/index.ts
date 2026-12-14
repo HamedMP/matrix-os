@@ -2,10 +2,10 @@ import { ComputerId } from "@mos/contracts";
 
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
-import type { MatrixClient, WorldSnapshot } from "../index.ts";
+import type { WorldSnapshot } from "../index.ts";
 import { hostTerminals } from "../local/index.ts";
 import type { TerminalsPort } from "../local/port.ts";
-import { applyCommand } from "./commands.ts";
+import { applyCommand, type LibraryClient } from "./commands.ts";
 import { browserStorage, loadWorld, saveWorld, type WorldStorage } from "./storage.ts";
 
 export type { WorldStorage } from "./storage.ts";
@@ -36,7 +36,7 @@ export const createSimulatedClient = ({
   storage,
   files = hostFiles(),
   terminals = hostTerminals(),
-}: SimulatedOptions = {}): MatrixClient => {
+}: SimulatedOptions = {}): LibraryClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
   let world = loadWorld(store, seed);
@@ -48,8 +48,8 @@ export const createSimulatedClient = ({
       listeners.add(onChange);
       return () => listeners.delete(onChange);
     },
-    dispatch: (command) => {
-      const outcome = applyCommand(world, command);
+    dispatch: (command, discovered) => {
+      const outcome = applyCommand(world, command, discovered);
       if (outcome.world !== world) {
         world = outcome.world;
         saveWorld(store, world);

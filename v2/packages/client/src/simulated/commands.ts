@@ -12,7 +12,7 @@ import {
   type SpaceId,
 } from "@mos/contracts";
 
-import type { WorldSnapshot } from "../index.ts";
+import type { MatrixClient, WorldSnapshot } from "../index.ts";
 
 export const projectLimit = 500;
 export const spaceLimit = 200;
@@ -22,8 +22,9 @@ type Outcome = { readonly world: WorldSnapshot; readonly result: CommandResult }
 const fail = (world: WorldSnapshot, error: CommandError): Outcome => ({ world, result: { ok: false, error } });
 const done = (world: WorldSnapshot): Outcome => ({ world, result: { ok: true } });
 
-const knowsComputers = (world: WorldSnapshot, ids: readonly ComputerId[]) =>
-  ids.every((id) => world.computers.some((computer) => computer.id === id));
+export type LibraryClient = Omit<MatrixClient, "dispatch"> & {
+  readonly dispatch: (command: LibraryCommandInput, discovered?: readonly ComputerId[]) => CommandResult;
+};
 
 const knowsProjects = (world: WorldSnapshot, ids: readonly ProjectId[]) =>
   ids.every((id) => world.projects.some((project) => project.id === id));
@@ -79,19 +80,15 @@ const undoDelete = (world: WorldSnapshot): Outcome => {
   return done({ ...world, spaces, lastDeleted: null });
 };
 
-const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
+const apply = (world: WorldSnapshot, command: LibraryCommand, discovered: readonly ComputerId[]): Outcome => {
+  const knowsComputers = (ids: readonly ComputerId[]) =>
+    ids.every((id) => discovered.includes(id) || world.computers.some((computer) => computer.id === id));
   switch (command.type) {
     case "createProject": {
       if (world.projects.some((project) => project.id === command.id)) return fail(world, "exists");
       if (world.projects.length >= projectLimit) return fail(world, "limit");
       if (projectNameTaken(world, command.name)) return fail(world, "exists");
-      if (
-        !knowsComputers(
-          world,
-          command.locations.map((at) => at.computerId),
-        )
-      )
-        return fail(world, "unknown-computer");
+      if (!knowsComputers(command.locations.map((at) => at.computerId))) return fail(world, "unknown-computer");
       const { type: _type, ...project } = command;
       return done({ ...world, projects: [...world.projects, project] });
     }
@@ -99,13 +96,7 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
       const project = world.projects.find((candidate) => candidate.id === command.id);
       if (!project) return fail(world, "not-found");
       if (command.name !== undefined && projectNameTaken(world, command.name, project.id)) return fail(world, "exists");
-      if (
-        command.locations &&
-        !knowsComputers(
-          world,
-          command.locations.map((at) => at.computerId),
-        )
-      ) {
+      if (command.locations && !knowsComputers(command.locations.map((at) => at.computerId))) {
         return fail(world, "unknown-computer");
       }
       return done(
@@ -138,8 +129,7 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
       if (world.spaces.some((space) => space.id === command.id)) return fail(world, "exists");
       if (world.spaces.length >= spaceLimit) return fail(world, "limit");
       if (!knowsProjects(world, command.projectIds)) return fail(world, "unknown-project");
-      if (command.startIn && !knowsComputers(world, [command.startIn.computerId]))
-        return fail(world, "unknown-computer");
+      if (command.startIn && !knowsComputers([command.startIn.computerId])) return fail(world, "unknown-computer");
       const { type: _type, ...fields } = command;
       const space: Space = { ...fields, projectIds: [...new Set(fields.projectIds)], sessionIds: [] };
       return done({ ...world, spaces: [...world.spaces, space] });
@@ -147,8 +137,7 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
     case "updateSpace": {
       const space = world.spaces.find((candidate) => candidate.id === command.id);
       if (!space) return fail(world, "not-found");
-      if (command.startIn && !knowsComputers(world, [command.startIn.computerId]))
-        return fail(world, "unknown-computer");
+      if (command.startIn && !knowsComputers([command.startIn.computerId])) return fail(world, "unknown-computer");
       return done(
         replaceSpace(world, {
           ...space,
@@ -189,7 +178,11 @@ const apply = (world: WorldSnapshot, command: LibraryCommand): Outcome => {
   }
 };
 
-export const applyCommand = (world: WorldSnapshot, input: LibraryCommandInput): Outcome => {
+export const applyCommand = (
+  world: WorldSnapshot,
+  input: LibraryCommandInput,
+  discovered: readonly ComputerId[] = [],
+): Outcome => {
   const parsed = LibraryCommand.safeParse(input);
-  return parsed.success ? apply(world, parsed.data) : fail(world, "invalid");
+  return parsed.success ? apply(world, parsed.data, discovered) : fail(world, "invalid");
 };
