@@ -17,3 +17,14 @@ it("keeps coordinates out of paths and leaves web URLs to the web provider", () 
   ])
     expect(locationOf(text)).toBeUndefined();
 });
+
+it("keeps quoted paths containing spaces together and maps coordinates to the right text", () => {
+  const text = `at "src/Hello World.ts:12:8" and 'test dir/one.rs' ./two.c:1`;
+  const links = pathsOnLine(text);
+  expect(links.map((link) => link.target)).toEqual([
+    { path: "src/Hello World.ts", line: 12, column: 8 },
+    { path: "test dir/one.rs", line: 1, column: 1 },
+    { path: "./two.c", line: 1, column: 1 },
+  ]);
+  for (const { raw, offset } of links) expect(text.slice(offset, offset + raw.length)).toBe(raw);
+});

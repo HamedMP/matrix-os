@@ -31,11 +31,11 @@ export const locationOf = (raw: string): Location | URL | undefined => {
   return { path, line: Number(match[2] ?? 1), column: Number(match[3] ?? 1) };
 };
 
-const words = /(?:^|[\s([<"'=])([^\s()[\]<>"',;`]+)/gu;
+const words = /(?:^|[\s([<=])(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s()[\]<>"',;`]+))/gu;
 export const pathsOnLine = (text: string) => {
   const links = [];
   for (const match of text.matchAll(words)) {
-    const raw = match[1]?.replace(/[.:!?]+$/, "");
+    const raw = match[1] ?? match[2] ?? match[3]?.replace(/[.:!?]+$/, "");
     if (!raw || (!raw.includes("/") && !/:\d+$/.test(raw) && !/\.[a-z][\w-]*$/i.test(raw))) continue;
     const target = locationOf(raw);
     if (!target || target instanceof URL) continue;
@@ -59,7 +59,7 @@ export const terminalLinks = (terminal: Terminal, open: Open) => {
       let first = row - 1;
       while (first > 0 && row - first < 64 && buffer.getLine(first)?.isWrapped) first--;
       let text = "";
-      const cells: { x:number; y:number }[] = [];
+      const cells: { x: number; y: number }[] = [];
       for (let y = first; y < first + 128 && text.length <= 8192; y++) {
         const line = buffer.getLine(y);
         if (!line || (y > first && !line.isWrapped)) break;
