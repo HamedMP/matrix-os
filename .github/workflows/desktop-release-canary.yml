@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "desktop/**"
+      - "crates/**"
       - "packages/brand/**"
       - "packages/ui/**"
       - "packages/contracts/**"
@@ -19,6 +20,7 @@ on:
       - "home/system/icons/**"
       - "scripts/release/**"
       - ".github/workflows/desktop-build.yml"
+      - ".github/workflows/matrix-node-release.yml"
       - ".github/workflows/desktop-release-canary.yml"
       - ".github/actions/**"
       - "pnpm-lock.yaml"

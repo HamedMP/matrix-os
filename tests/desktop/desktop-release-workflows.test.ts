@@ -2,13 +2,25 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 const root = process.cwd();
 
 describe("desktop release workflows", () => {
+  it.each([
+    "crates/matrix-node/src/main.rs",
+    "crates/Cargo.toml",
+    "crates/Cargo.lock",
+    "crates/rust-toolchain.toml",
+    ".github/workflows/matrix-node-release.yml",
+  ])("triggers Desktop Canary when %s changes on main", (file) => {
+    const canary = parse(readFileSync(join(root, ".github/workflows/desktop-release-canary.yml"), "utf8"));
+    expect(canary.on.push.branches).toContain("main");
+    expect(canary.on.push.paths.some((pattern: string) => matchesGlob(file, pattern))).toBe(true);
+  });
+
   it("keeps protected Windows signing out of branch-only artifact previews", () => {
     const build = readFileSync(join(root, ".github/workflows/desktop-build.yml"), "utf8");
     const release = readFileSync(join(root, ".github/workflows/desktop-release.yml"), "utf8");

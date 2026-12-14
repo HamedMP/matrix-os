@@ -233,7 +233,12 @@ jobs:
           if-no-files-found: error
           retention-days: 4
 
+  matrix_node:
+    if: ${{ inputs.candidate_sha == '' }}
+    uses: ./.github/workflows/matrix-node-release.yml
+
   mac:
+    needs: [matrix_node]
     if: ${{ inputs.candidate_sha == '' }}
     name: macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -340,6 +345,16 @@ jobs:
       - name: Fetch pinned herdr-core
         run: node scripts/release/fetch-herdr-core.mjs --platform darwin --arch ${{ matrix.arch }}
 
+      - name: Download same-source macOS Matrix Node
+        uses: actions/download-artifact@v8
+        with:
+          name: matrix-node-release-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-apple-darwin
+          path: ${{ runner.temp }}/matrix-node
+      - name: Stage macOS Matrix Node before app signing
+        env:
+          MATRIX_NODE_TARGET: ${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-apple-darwin
+        run: node scripts/release/stage-matrix-node.mjs bundle "$RUNNER_TEMP/matrix-node" desktop/build/matrix-node "$MATRIX_NODE_TARGET" "$(git rev-parse HEAD)"
+
       - name: Package desktop app
         working-directory: desktop
         env:
@@ -414,6 +429,12 @@ jobs:
             exit 1
           fi
           codesign --verify --deep --strict --verbose=2 "$app_path"
+          bundled_node="$app_path/Contents/Resources/matrix-node/matrix-node"
+          codesign --verify --strict --verbose=2 "$bundled_node"
+          app_team="$(codesign -dv --verbose=4 "$app_path" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+          node_team="$(codesign -dv --verbose=4 "$bundled_node" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+          test "$app_team" = "$node_team"
+          lipo -verify_arch ${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }} "$bundled_node"
           codesign -dv --verbose=4 "$app_path" 2>&1 \
             | grep "Authority=Developer ID Application" >/dev/null
           bash scripts/release/stapler-validate-with-retry.sh "$app_path"
@@ -701,6 +722,7 @@ jobs:
           retention-days: ${{ inputs.retention_days }}
 
   linux:
+    needs: [matrix_node]
     if: ${{ inputs.candidate_sha == '' }}
     name: Linux x64
     runs-on: ubuntu-latest
@@ -752,6 +774,14 @@ jobs:
       - name: Fetch pinned herdr-core
         run: node scripts/release/fetch-herdr-core.mjs --platform linux --arch x64
 
+      - name: Download same-source Linux Matrix Node
+        uses: actions/download-artifact@v8
+        with:
+          name: matrix-node-release-x86_64-unknown-linux-musl
+          path: ${{ runner.temp }}/matrix-node
+      - name: Stage Linux Matrix Node
+        run: node scripts/release/stage-matrix-node.mjs bundle "$RUNNER_TEMP/matrix-node" desktop/build/matrix-node x86_64-unknown-linux-musl "$(git rev-parse HEAD)"
+
       - name: Package desktop app
         working-directory: desktop
         run: pnpm exec electron-builder --config "$DESKTOP_BUILDER_CONFIG" --linux AppImage --x64 --publish never
@@ -773,6 +803,16 @@ jobs:
             echo "Packaged herdr-core is missing or is not $expected_hc" >&2
             exit 1
           fi
+
+      - name: Verify the AppImage contains the exact release binary
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          appimage="$(find "$PWD/dist" -maxdepth 1 -name '*.AppImage' -type f -print -quit)"
+          test -x "$appimage"
+          cd "$RUNNER_TEMP"
+          "$appimage" --appimage-extract resources/matrix-node/matrix-node
+          cmp squashfs-root/resources/matrix-node/matrix-node "$GITHUB_WORKSPACE/desktop/build/matrix-node/matrix-node"
 
       - name: Create Linux channel update manifest
         shell: bash
