@@ -67,3 +67,4 @@ export { studioPreferenceClient, fetchMainGatewayJson, type StudioPreferenceReso
 export { loadSystemSummary, startComputerUpdate, type SystemJsonGet, type SystemJsonPost, type SystemSummary, type SystemComputerVersion } from "./system/system-client.js";
 export { createChatDefaultsClient, subscribeChatDefaultsChanges, type ChatDefaultsClient } from "./chat/chat-defaults-client.js";
 export { COMPUTER_DEFAULTS_PATH, createComputerDefaultsClient } from "./studio/computer-defaults-client.js";
+export { readTerminalEngineStatus, type EngineStatusRequest } from "./studio/terminal-engine.js";

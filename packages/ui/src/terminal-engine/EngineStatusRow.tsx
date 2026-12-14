@@ -1,9 +1,10 @@
 // Settings · Terminal engine row (spec 2772 A1; Figma 6.2 engine data):
 // "Engine: Zellij · herdr-core 0.1.23 ready". Fixed copy per reason code.
 import { useEffect, useState, type ReactElement } from "react";
-import { TerminalEngineStatusSchema, type TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
+import type { TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
+import { readTerminalEngineStatus, type EngineStatusRequest } from "@matrix-os/client";
 
-export type EngineStatusRequest = (path: string, init?: { signal?: AbortSignal }) => Promise<Response>;
+export type { EngineStatusRequest } from "@matrix-os/client";
 
 const ENGINE_LABEL = { herdr: "herdr-core", zellij: "Zellij" } as const;
 const REASON_COPY = {
@@ -23,10 +24,8 @@ export function EngineStatusRow({ request }: { request: EngineStatusRequest }): 
   const [status, setStatus] = useState<TerminalEngineStatus | null | "unavailable">(null);
   useEffect(() => {
     const controller = new AbortController();
-    void request("/api/terminal/engine", { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) { setStatus("unavailable"); return; }
-      const parsed = TerminalEngineStatusSchema.safeParse(await response.json());
-      setStatus(parsed.success ? parsed.data : "unavailable");
+    void readTerminalEngineStatus(request, controller.signal).then((status) => {
+      if (!controller.signal.aborted) setStatus(status ?? "unavailable");
     }, (error: unknown) => {
       if (!controller.signal.aborted) {
         console.warn("[terminal-engine] status unavailable", error instanceof Error ? error.name : "unknown_error");
