@@ -298,28 +298,26 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     const entries = chosen as Entry[];
     const parts: string[] = [];
     let bytes = 0;
-    const take = (result: GitResult) => {
+    const take = (result: GitResult, untracked = false) => {
+      // The bounded collector can terminate Git after it reaches the size limit.
+      if (result.truncated) throw new SourceControlError("too_large");
+      // `git diff --no-index` exits 1 when an untracked file differs from /dev/null.
+      if (result.code !== 0 && !(untracked && result.code === 1)) {
+        console.warn("[studio-source-control] draft diff failed", { code: result.code, untracked });
+        throw new SourceControlError("unavailable");
+      }
       bytes += Buffer.byteLength(result.stdout);
-      if (result.truncated || bytes > DRAFT_DIFF_BYTES) throw new SourceControlError("too_large");
+      if (bytes > DRAFT_DIFF_BYTES) throw new SourceControlError("too_large");
       parts.push(result.stdout);
     };
     const tracked = [...new Set(entries.filter((entry) => entry.status !== "U").flatMap((entry) => (entry.orig ? [entry.orig, entry.path] : [entry.path])))];
     if (tracked.length > 0) {
       const result = await git(root, ["diff", "--no-ext-diff", "-U3", parsed.hasHead ? "HEAD" : EMPTY_TREE, "--", ...tracked], { maxBytes: DRAFT_DIFF_BYTES + 1 });
-      if (result.code !== 0) {
-        console.warn("[studio-source-control] draft diff failed", result.code);
-        throw new SourceControlError("unavailable");
-      }
       take(result);
     }
     for (const entry of entries.filter((candidate) => candidate.status === "U")) {
       const result = await git(root, ["diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", entry.path], { maxBytes: DRAFT_DIFF_BYTES + 1 });
-      // `--no-index` exits 1 when the files differ, which they always do here.
-      if (result.code !== 0 && result.code !== 1) {
-        console.warn("[studio-source-control] draft diff failed", result.code);
-        throw new SourceControlError("unavailable");
-      }
-      take(result);
+      take(result, true);
     }
     return parts.join("");
   }

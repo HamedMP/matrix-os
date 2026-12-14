@@ -88,7 +88,8 @@ describe("commit message draft route", () => {
     const draft = vi.fn(async () => ({ subject: "x", body: "" }));
     const hono = app(s, { draft });
     expect(await (await post(hono, { slug: "demo" })).json()).toEqual({ error: "nothing_to_commit" });
-    writeFileSync(join(s.project, "big.ts"), "x".repeat(70 * 1024));
+    // Keep Git writing after the diff pipe fills so the collector must stop it at the cap.
+    writeFileSync(join(s.project, "big.ts"), "x".repeat(1024 * 1024));
     const big = await post(hono, { slug: "demo" });
     expect([big.status, await big.json()]).toEqual([413, { error: "too_large" }]);
     rmSync(join(s.project, ".git"), { recursive: true, force: true });
