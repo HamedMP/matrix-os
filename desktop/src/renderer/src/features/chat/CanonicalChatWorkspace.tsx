@@ -825,7 +825,6 @@ function CanonicalChatWorkspaceContent({
         client: owner.client, currentClient: () => composerOwner.current.client,
         settle: () => {
           settleRequest();
-          mentionPermission.reset();
           submission.projectSkill?.onAccepted();
           updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
           for (const id of submittedAttachmentIds) attachments.remove(id);
@@ -843,6 +842,7 @@ function CanonicalChatWorkspaceContent({
         }),
         settle: acknowledgeAccepted,
       });
+      mentionPermission.reset();
       const admitted = attempt?.operation === "queue"
         ? await controller.queueTurn({ ...input, clientRequestId }, handoff.accepted)
         : await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId, handoff.accepted, settleRequest,
@@ -928,12 +928,12 @@ function CanonicalChatWorkspaceContent({
         client: owner.client, currentClient: () => composerOwner.current.client,
         settle: () => {
           if (clientRequestId) mentionRequests.accepted(requestScope, clientRequestId);
-          mentionPermission.reset();
           submission.projectSkill?.onAccepted();
           updateDraftIfUnchanged(draftRevision, { text: "", referenceTokens: [] });
           for (const id of submittedAttachmentIds) attachments.remove(id);
         },
       });
+      mentionPermission.reset();
       const response = editingQueuedTurn
         ? await controller.updateQueuedTurn(editingQueuedTurn.id, updatedParts, acknowledgeAccepted)
         : attempt?.operation === "send"

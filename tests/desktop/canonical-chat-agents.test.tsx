@@ -65,7 +65,7 @@ it("resets optional Full access when the same Agent replaces a draft, while reta
   expect(client.create).not.toHaveBeenCalled();
 });
 
-it("opens a mentioned saved Bot's dedicated Chat before admitting its own executor request", async () => {
+it.each(["send", "queue"])("opens a mentioned saved Bot's Chat and requires fresh consent after an unconfirmed %s", async (operation) => {
   const client = createCanonicalChatWorkspaceClient();
   const botChatId = "chat_meeting_bot";
   const sourceChatId = canonicalChatRecord.chat.id;
@@ -85,12 +85,17 @@ it("opens a mentioned saved Bot's dedicated Chat before admitting its own execut
   const hermes = catalog.instances.find(instance => instance.id === saved.selection.instanceId)!;
   hermes.supports = { ...hermes.supports, permissionModes: ["full_access"] };
   const sourceDetail = await client.getDetail(sourceChatId);
+  const queued = operation === "queue";
+  const running = queued ? createCanonicalChatFixture("running").snapshot : undefined;
+  const dispatch = queued ? client.queueTurn : client.admitTurn;
+  const other = queued ? client.admitTurn : client.queueTurn;
   vi.mocked(client.getDetail).mockImplementation(async chatId => chatId === botChatId ? {
     record: { ...canonicalChatRecord, providerBinding: undefined,
+      ...(running ? { activeRun: running.chat.activeRun } : {}),
       chat: { ...canonicalChatRecord.chat, id: botChatId, title: saved.name, currentSelection: saved.selection } },
-    messages: [], turns: [], runs: [], activities: [],
+    messages: [], turns: [], runs: running?.runs.map(run => ({ ...run, chatId })) ?? [], activities: [],
   } : sourceDetail);
-  vi.mocked(client.admitTurn).mockRejectedValue(new Error("Service unavailable"));
+  vi.mocked(dispatch).mockRejectedValue(new Error("Service unavailable"));
   const onActiveChatChanged = vi.fn();
   render(<CanonicalChatWorkspace client={client} projectId="matrix-os" initialChatId={sourceChatId}
     initialView="conversation" active catalog={catalog} onActiveChatChanged={onActiveChatChanged} />);
@@ -106,23 +111,42 @@ it("opens a mentioned saved Bot's dedicated Chat before admitting its own execut
   expect(client.create).not.toHaveBeenCalled();
   expect(client.admitTurn).not.toHaveBeenCalled();
   expect(client.queueTurn).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  const expectSendBlocked = () => {
+    if (queued) expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  };
+  expectSendBlocked();
   fireEvent.click(consent);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(client.admitTurn).toHaveBeenCalledWith(botChatId, expect.objectContaining({
+  await screen.findByText(queued ? "The message could not be queued. Refresh and try again."
+    : "Message status is unconfirmed. You can retry safely.");
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const calls = vi.mocked(dispatch).mock.calls;
+  const firstRequest = calls[0]![1];
+  expect(dispatch).toHaveBeenCalledWith(botChatId, expect.objectContaining({
+    clientRequestId: expect.any(String),
     selection: saved.selection, permissionMode: "full_access",
     parts: expect.arrayContaining([{ type: "text", text: "Review this meeting" },
       { type: "resource_reference", resource: { ...agent, revision: String(saved.revision) } }]),
-  }), expect.anything()));
+  }), ...(queued ? [] : [expect.anything()]));
   expect(editor.textContent).toBe("Review this meeting");
-  const firstRequest = vi.mocked(client.admitTurn).mock.calls[0]![1];
-  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false));
+  expectSendBlocked();
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(client.admitTurn).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(client.admitTurn).mock.calls.every(([chatId]) => chatId === botChatId)).toBe(true);
-  expect(vi.mocked(client.admitTurn).mock.calls[1]![1].clientRequestId).toBe(firstRequest.clientRequestId);
+  await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2));
+  expect(calls[1]![1].clientRequestId).toBe(firstRequest.clientRequestId);
+  await waitFor(() => expect(editor.textContent).toBe("Review this meeting"));
+  await setSharedComposerText(editor, "Review another meeting");
+  expectSendBlocked();
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(3));
+  expect(calls[2]![1].clientRequestId).toEqual(expect.any(String));
+  expect(calls[2]![1].clientRequestId).not.toBe(firstRequest.clientRequestId);
+  expect(calls[2]![1].parts).toContainEqual({ type: "text", text: "Review another meeting" });
+  expect(calls.every(([chatId, request]) => chatId === botChatId && request.permissionMode === "full_access")).toBe(true);
   expect(client.create).not.toHaveBeenCalled();
-  expect(client.queueTurn).not.toHaveBeenCalled();
+  expect(other).not.toHaveBeenCalled();
   expect(botRequest.mock.calls.some(([path]) => /\/(authority|interactions|bot-tasks)$/.test(path))).toBe(false);
 });
 
