@@ -42,6 +42,6 @@ it("filters shortcuts by label and keeps whole groups that match by title", () =
   const sidebar = filterShortcuts(groups, "SIDEBAR");
   expect(sidebar.map((group) => group.id)).toEqual(["window"]);
   expect(sidebar[0]?.shortcuts.map((shortcut) => shortcut.id)).toEqual(["sidebar"]);
-  expect(filterShortcuts(groups, "navigation")[0]?.shortcuts).toHaveLength(5);
+  expect(filterShortcuts(groups, "navigation")[0]?.shortcuts).toHaveLength(7);
   expect(filterShortcuts(groups, "nothing like this")).toEqual([]);
 });
