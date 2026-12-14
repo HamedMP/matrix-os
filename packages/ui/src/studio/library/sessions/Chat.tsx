@@ -10,7 +10,7 @@ import { Button } from "../../../Button.js";
 import { Choice, Cut, Flyout, Icon, PickerList, Row, Sheet } from "../ui/index.js";
 import { ChatContext, type ChatPlaceNavigation } from "./ChatContext.js";
 import { ChatModels, libraryChatSelection } from "./ChatModels.js";
-import { type DraftPlaces, type LibraryChatDraft } from "./draft.js";
+import { projectHost, type DraftPlaces, type LibraryChatDraft } from "./draft.js";
 import { sessionHarness } from "./harness.js";
 import { PickerSheet } from "./Picker.js";
 import { SessionMark } from "./SessionMark.js";
@@ -54,13 +54,16 @@ export function LibraryChat({
   navigate, checkouts, checkoutLink, onOpenTerminal, onAddToSpace, onChangeComputer, references = [], conversation,
 }: LibraryChatProps) {
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const mention = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [accepted, setAccepted] = useState<{ draftId: string; chatId: string }>();
   const [flyout, setFlyout] = useState<{ kind: "reference" | "attachment"; anchor: HTMLElement; open: boolean }>();
   const [query, setQuery] = useState("");
   const [paste, setPaste] = useState("");
-  const sent = Boolean(draft.chatId);
+  const sentChatId = draft.chatId ?? (accepted?.draftId === draft.id ? accepted.chatId : undefined);
+  const sent = Boolean(sentChatId);
   const selection = catalog ? libraryChatSelection(catalog, draft.selection) : null;
   const instance = catalog?.instances.find(item => item.id === selection?.instanceId);
   const harnessDriver = driver ?? instance?.driverKind;
@@ -68,14 +71,15 @@ export function LibraryChat({
   const project = places.projects.find(item => item.id === draft.placement.projectId);
   const match = references.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
   const firstCheckout = checkouts?.[0];
-  const canSend = Boolean(draft.text.trim() && catalog && canonicalComposerSelectionIsRunnable(catalog, selection));
+  const targetAvailable = projectHost(places, draft.placement.projectId, draft.placement.computerId) === draft.placement.computerId;
+  const canSend = Boolean(targetAvailable && draft.text.trim() && catalog && canonicalComposerSelectionIsRunnable(catalog, selection));
   const setupLocked = pending || sent;
   const planning = selection?.interactionMode === "plan";
   const permission = planning ? "plan" : selection?.permissionMode ?? "supervised";
   const permissions = instance?.supports.permissionModes ?? ["supervised"];
   const permissionOptions = [
-    ...permissions.map(id => ({ id, text: studioPermissionModeLabel(id) })),
-    ...(instance?.supports.interactionModes.includes("plan") ? [{ id: "plan", text: "Plan only" }] : []),
+    ...permissions.map(id => ({ id, text: id === "plan" ? "Plan only" : studioPermissionModeLabel(id) })),
+    ...(instance?.supports.interactionModes.includes("plan") && !permissions.includes("plan") ? [{ id: "plan", text: "Plan only" }] : []),
   ];
 
   useLayoutEffect(() => {
@@ -94,15 +98,23 @@ export function LibraryChat({
     setPending(true);
     setFailed(false);
     const submitted = { ...draft, text: draft.text.trim(), selection };
+    let chatId: string;
     try {
-      const { chatId } = await onSend(submitted);
-      onStarted(chatId, submitted);
+      ({ chatId } = await onSend(submitted));
+      setAccepted({ draftId: draft.id, chatId });
     } catch (error) {
       console.warn("Studio chat could not send", error instanceof Error ? error.name : "UnknownError");
       setFailed(true);
+      return;
     } finally {
       sending.current = false;
       setPending(false);
+    }
+    try {
+      onStarted(chatId, submitted);
+    } catch (error) {
+      console.warn("Studio chat was accepted but could not be opened", error instanceof Error ? error.name : "UnknownError");
+      setFailed(true);
     }
   }
 
@@ -111,13 +123,14 @@ export function LibraryChat({
     <header>
       <SessionMark driver={harnessDriver} label={harness} />
       <strong><Cut>{title}</Cut></strong>
-      <ChatContext draft={draft} places={places} activeSpace={activeSpace} onChange={onChange} navigate={navigate} disabled={pending} />
+      <ChatContext draft={sentChatId ? { ...draft, chatId: sentChatId } : draft} places={places} activeSpace={activeSpace} onChange={onChange} navigate={navigate} disabled={pending} />
       <span className="st-lib-chat-spacer" aria-hidden />
       <UsageButton title={title} driver={harnessDriver} harness={harness} hasTurns={sent} usage={usage ?? (sent ? {} : { elapsedMs: 0 })} />
       {onOpenTerminal && <Icon icon={SquareTerminal} label="Open terminal here" action={onOpenTerminal} disabled={pending || Boolean(draft.placement.pendingCheckout)} />}
       {sent && onAddToSpace && <Icon icon={PanelsTopLeft} label="Add chat to Space" onClick={event => onAddToSpace(event.currentTarget)} />}
     </header>
     {sent ? <>
+      {failed && <p className="st-lib-chat-error" role="alert">Message sent. Could not open this chat.</p>}
       <div className="st-lib-chat-conversation">{conversation}</div>
       {(checkoutLink || onChangeComputer) && <div className="st-lib-chat-related">
         {checkoutLink && <Row onClick={checkoutLink.open}><GitBranch aria-hidden />{checkoutLink.label}</Row>}
@@ -133,7 +146,14 @@ export function LibraryChat({
           </Row>)}
           <textarea ref={textarea} aria-label="Ask anything" placeholder="Ask anything. @ files, / commands" value={draft.text}
             rows={2} maxLength={12_000} disabled={pending}
-            onChange={event => fill(event.target.value)}
+            onChange={event => {
+              const value = event.target.value;
+              fill(value);
+              if (value.endsWith("@") && mention.current && references.length) {
+                setQuery("");
+                setFlyout({ kind: "reference", anchor: mention.current, open: true });
+              }
+            }}
             onKeyDown={event => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -142,7 +162,7 @@ export function LibraryChat({
             }} />
           <div className="st-lib-compose-tools">
             <Icon icon={Paperclip} label="Attach text" disabled={pending} onClick={event => setFlyout({ kind: "attachment", anchor: event.currentTarget, open: true })} />
-            <Icon icon={AtSign} label="Mention a file" disabled={pending} onClick={event => {
+            <Icon ref={mention} icon={AtSign} label="Mention a file" disabled={pending} onClick={event => {
               setQuery("");
               setFlyout({ kind: "reference", anchor: event.currentTarget, open: true });
             }} />
@@ -161,7 +181,7 @@ export function LibraryChat({
           <Choice compact icon={ShieldCheck} label="Permission" value={permission} options={permissionOptions}
             disabled={pending || !selection} onChange={id => {
               if (!selection || !instance) return;
-              if (id === "plan") changeSelection({ ...selection, interactionMode: id });
+              if (id === "plan" && !permissions.includes("plan")) changeSelection({ ...selection, interactionMode: id });
               else changeSelection({ ...selection, permissionMode: id,
                 interactionMode: planning ? instance.supports.interactionModes.find(mode => mode !== "plan") ?? selection.interactionMode : selection.interactionMode });
             }} />

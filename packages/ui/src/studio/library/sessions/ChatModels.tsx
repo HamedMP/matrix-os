@@ -75,7 +75,7 @@ export function ChatModels({ catalog, selection, onChange, disabled }: {
           }} />
         {catalog && selection && option && option.values && option.values.length > 1 && <>
           <span className="st-lib-model-effort-label">Effort</span>
-          <PickerSegments>{option.values.map(item => <Row key={String(item.value)} aria-pressed={effort?.value === item.value}
+          <PickerSegments label="Effort" active={option.values.findIndex(item => item.value === effort?.value)}>{option.values.map(item => <Row key={String(item.value)} aria-pressed={effort?.value === item.value}
             onClick={() => onChange(updateCanonicalComposerOption(catalog, selection, option.id, item.value))}>{item.label ?? item.value}</Row>)}</PickerSegments>
         </>}
       </PickerSheet>

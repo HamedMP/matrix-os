@@ -37,6 +37,7 @@
 .st-lib-sessions[data-metered] .st-lib-session-line { grid-template-columns: minmax(0, 1fr) 17% 12% 12% 12% 15px; }
 .st-lib-session-identity { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--studio-text-primary); font: var(--studio-text-body); }
 .st-lib-session-identity > svg { flex: none; }
+.st-lib-session-rabbit { display: grid; flex: none; place-items: center; border: 1px solid var(--studio-border-default); border-radius: 5px; background: var(--studio-surface-base); color: var(--studio-logo-mark); }
 .st-lib-session-line .st-lib-cut small { display: block; overflow: hidden; text-overflow: ellipsis; font: var(--studio-text-caption); color: var(--studio-text-muted); margin-top: 2px; }
 .st-lib-session-results .st-lib-session-columns {
   position: sticky;

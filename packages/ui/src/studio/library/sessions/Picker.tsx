@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowUpRight, Layers, List, Monitor, Plus, Search, X } from "lucide-react";
-import { useId, useState, type Ref, type ReactNode, type MouseEvent } from "react";
+import { Children, useId, useState, type CSSProperties, type Ref, type ReactNode, type MouseEvent } from "react";
 import { Checkbox } from "../../../Checkbox.js";
 import { STUDIO_COMPUTER_ICONS } from "../../icon-map.js";
 import { STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, type StudioSidebarV1ScopeRow } from "../../model/sidebar-v1.js";
@@ -34,8 +34,17 @@ function PlaceMark({ row }: { row: StudioSidebarV1ScopeRow }) {
   return <Mark size={15} aria-hidden />;
 }
 
-export function PickerSegments({ children }: { children: ReactNode }) {
-  return <div className="st-lib-segment">{children}</div>;
+export function PickerSegments({ children, active, className, label }: {
+  children: ReactNode; active?: number; className?: string; label?: string;
+}) {
+  const count = Children.count(children);
+  const position = active !== undefined && active >= 0 ? {
+    "--st-lib-segment-active": active, "--st-lib-segment-count": count,
+  } as CSSProperties : undefined;
+  return <div className={className ? `st-lib-segment ${className}` : "st-lib-segment"}
+    role={label ? "group" : undefined} aria-label={label} data-highlight={position ? "" : undefined} style={position}>
+    {children}
+  </div>;
 }
 
 export function PickerSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -128,7 +137,7 @@ function PickerMenu({ lib, anchor, open, onClose, initial, options }: {
   };
   return <Flyout anchor={anchor} open={open} label={title} onClose={onClose} className="st-lib-picker">
     <PickerSheet title={title} onClose={onClose}>
-      {!options?.status && !options?.addToSpace && <PickerSegments>
+      {!options?.status && !options?.addToSpace && <PickerSegments active={mode === "Find" ? undefined : directories.indexOf(mode)} label="Go to collection">
         {directories.map(name => <Row key={name} aria-pressed={mode === name} onClick={event => switchTo(name, event)}>{name}</Row>)}
       </PickerSegments>}
       {mode === "Find" ? <FindChoices lib={lib} options={options} query={query} onQuery={setQuery} onClose={onClose} />
@@ -137,20 +146,27 @@ function PickerMenu({ lib, anchor, open, onClose, initial, options }: {
   </Flyout>;
 }
 
+/** Mount beside an existing top-bar or directory trigger. */
+export function LibraryGoTo({ lib, anchor, initialDirectory, open = true, onClose }: {
+  lib: LibraryPickerHost; anchor: HTMLElement; initialDirectory?: Directory; open?: boolean; onClose: () => void;
+}) {
+  const directory = initialDirectory ?? (lib.selection.kind === "computer" ? "Computers" : lib.selection.kind === "space" ? "Spaces" : "Projects");
+  return <PickerMenu lib={lib} anchor={anchor} initial={directory} open={open} onClose={onClose} />;
+}
+
 export function LibraryPicker({ lib, initialDirectory, buttonRef }: {
   lib: LibraryPickerHost; initialDirectory?: Directory; buttonRef?: Ref<HTMLButtonElement>;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [visit, setVisit] = useState(0);
-  const directory = initialDirectory ?? (lib.selection.kind === "computer" ? "Computers" : lib.selection.kind === "space" ? "Spaces" : "Projects");
   return <>
     <Icon ref={buttonRef} icon={Plus} label="Open place" aria-haspopup="dialog" aria-expanded={open} onClick={event => {
       setAnchor(event.currentTarget);
       if (!open) setVisit(previous => previous + 1);
       setOpen(!open);
     }} />
-    {anchor && <PickerMenu key={visit} lib={lib} anchor={anchor} initial={directory} open={open} onClose={() => setOpen(false)} />}
+    {anchor && <LibraryGoTo key={visit} lib={lib} anchor={anchor} initialDirectory={initialDirectory} open={open} onClose={() => setOpen(false)} />}
   </>;
 }
 
@@ -176,8 +192,8 @@ export function LibrarySearch({ lib, buttonRef, compact = false, ...options }: F
 }
 
 /** The same find flow for a contextual trigger, such as a status count or Add tabs to Space. */
-export function LibraryFind({ lib, anchor, onClose, ...options }: FindOptions & {
-  lib: LibraryPickerHost; anchor: HTMLElement; onClose: () => void;
+export function LibraryFind({ lib, anchor, open = true, onClose, ...options }: FindOptions & {
+  lib: LibraryPickerHost; anchor: HTMLElement; open?: boolean; onClose: () => void;
 }) {
-  return <PickerMenu lib={lib} anchor={anchor} initial="Find" open onClose={onClose} options={options} />;
+  return <PickerMenu lib={lib} anchor={anchor} initial="Find" open={open} onClose={onClose} options={options} />;
 }
