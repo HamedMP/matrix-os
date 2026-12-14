@@ -585,7 +585,7 @@ describe('App Store billing source', () => {
       const tables = await db.executor.selectFrom('information_schema.tables' as never)
         .select('table_name' as never).where('table_name' as never, 'like', 'app_store_%' as never).execute();
       expect((tables as Array<{ table_name: string }>).map((table) => table.table_name).sort()).toEqual([
-        'app_store_accounts', 'app_store_notifications', 'app_store_purchase_intents',
+        'app_store_accounts', 'app_store_job_runs', 'app_store_notifications', 'app_store_purchase_intents',
         'app_store_request_windows', 'app_store_subscriptions', 'app_store_transactions',
       ]);
     });

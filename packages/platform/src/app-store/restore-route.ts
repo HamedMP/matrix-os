@@ -3,6 +3,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import { loadRuntimeCatalog } from '../billing.js';
 import { errorNameOf, logEvent } from '../structured-log.js';
+import { appStoreApiEnvironment } from './apple-state.js';
+import { settleClaimedAppStoreSubscription } from './claim.js';
 import { fulfillAppStoreTransaction } from './fulfillment.js';
 import { appStoreFailure, appStoreRefusal, readAppStoreRequest, type AppStoreRouteContext } from './route-helpers.js';
 import { appStoreEnvironmentAllowed } from './sandbox.js';
@@ -50,7 +52,8 @@ export function registerAppStoreRestoreRoute(app: Hono, ctx: AppStoreRouteContex
         if (item.claimedSubscription) claimedSubscriptions.push(item.claimedSubscription);
       }
     } finally {
-      // Claims commit one by one, so each one already made gets its token at Apple.
+      // Claims commit one by one, so each one already made is settled and gets its token at Apple.
+      await settleClaims(ctx, owner, claimedSubscriptions);
       await syncClaimedTokens(ctx, owner, claimedSubscriptions, now);
     }
     return c.json(counts, 200);
@@ -104,6 +107,23 @@ function logRestoreItemFailure(owner: string, originalTransactionId: string | un
     ...(originalTransactionId ? { originalTransactionId } : {}),
     errorName: errorNameOf(err),
   });
+}
+
+/** Best effort: the daily job settles any claim this leaves unsettled. */
+async function settleClaims(ctx: AppStoreRouteContext, owner: string, claimed: VerifiedAppStoreTransaction[]): Promise<void> {
+  for (const transaction of claimed) {
+    const environment = appStoreApiEnvironment(transaction.environment);
+    if (!environment) continue;
+    try {
+      await settleClaimedAppStoreSubscription(ctx, {
+        clerkUserId: owner, originalTransactionId: transaction.originalTransactionId, environment,
+      });
+    } catch (err: unknown) {
+      logEvent('WARNING', 'app_store.claim_settle_failed', {
+        clerkUserId: owner, originalTransactionId: transaction.originalTransactionId, errorName: errorNameOf(err),
+      });
+    }
+  }
 }
 
 /**

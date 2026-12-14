@@ -2,6 +2,7 @@ import { rememberGoogleAttribution } from './billing/google-attribution-store.js
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
 import { appStoreRefusesStripe, refuseAppStoreTestAccounts } from './app-store/double-billing.js';
+import { registerAppStoreNotificationRoute } from './app-store/notifications-route.js';
 import { createAppStoreRoutes } from './app-store/routes.js';
 import { resolveNewCardTrialDays } from './billing/trial-policy.js';
 import { Hono, type Context } from 'hono';
@@ -753,6 +754,7 @@ export function createBillingRoutes(options: {
       ...(options.fundedAiRepository ? { credit: options.fundedAiRepository } : {}),
       ...(options.fundedModelProbes ? { fundedModelProbes: options.fundedModelProbes } : {}),
     }));
+    registerAppStoreNotificationRoute(app, { db: options.db, env, now, purchases: options.appStore.purchases, ...(options.fundedAiRepository ? { credit: options.fundedAiRepository } : {}) });
   }
 
   app.post('/webhooks/stripe', bodyLimit({ maxSize: STRIPE_WEBHOOK_BODY_LIMIT }), createStripeWebhookHandler(options, emitTelemetry));
