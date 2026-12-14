@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { previewDriveActionCanonical } from "@matrix-os/contracts";
+import { permitsProjectTaskRunPath } from "../project-tasks/agent-session.js";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { createIntegrationToolAuthority } from "./integration-tool-authority.js";
 
@@ -198,6 +199,7 @@ function permitted(method: string, path: string, scope: MatrixMcpRunScope, integ
   if (scope === "preview_drive_call") return (method === "GET" && (path === "/api/integrations" || path === "/api/integrations/agent-catalog"))
     || (method === "POST" && path === "/api/integrations/call");
   if (scope === "chat_call" || scope === "chat_discovery") {
+    if (permitsProjectTaskRunPath(method, path, scope === "chat_discovery")) return true;
     if (method === "GET" && (path === "/api/integrations" || path === "/api/integrations/agent-catalog")) return true;
     if (scope === "chat_call" && ((method === "POST" && ["/api/integrations/call", "/api/integrations/connect", "/api/integrations/sync"].includes(path))
       || (method === "DELETE" && new RegExp(`^/api/integrations/${SERVER_ID}$`).test(path)))) return true;

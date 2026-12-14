@@ -144,18 +144,23 @@ describe("the checks of one stream", () => {
 
 it("keeps the slot of a closed stream until its terminal setup has settled", async () => {
   const admitted = Promise.withResolvers<void>();
-  const h = await appOsHarness({}, { withWorkspace: async (_owner: string, _workspace: string, _action: string, run: () => Promise<unknown>) => {
+  const withWorkspace = vi.fn(async (_owner: string, _workspace: string, _action: string, run: () => Promise<unknown>) => {
     await admitted.promise;
     return run();
-  } });
+  });
+  const h = await appOsHarness({}, { withWorkspace });
   const peer = await h.connect();
   for (let index = 0; index < APP_OS_STREAMS_PER_DOCUMENT; index++) peer.open(`s${index}`);
-  await pass();
-  for (let index = 0; index < APP_OS_STREAMS_PER_DOCUMENT; index++) peer.send({ type: "close", id: `s${index}` });
-  await pass();
-  peer.open("more");
-  expect(peer.refusedWith("more")).toEqual(["busy"]);
-  admitted.resolve();
+  try {
+    await until(() => expect(withWorkspace).toHaveBeenCalledTimes(APP_OS_STREAMS_PER_DOCUMENT));
+    for (let index = 0; index < APP_OS_STREAMS_PER_DOCUMENT; index++) peer.send({ type: "close", id: `s${index}` });
+    await pass();
+    peer.open("more");
+    expect(peer.refusedWith("more")).toEqual(["busy"]);
+  } finally {
+    admitted.resolve();
+  }
+  await Promise.all(withWorkspace.mock.results.map(({ value }) => value));
   await pass();
   peer.open("after");
   expect(peer.refusedWith("after")).toEqual([]);

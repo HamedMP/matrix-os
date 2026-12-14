@@ -103,7 +103,7 @@ export function createMobileServices(options: MobileServicesOptions): MobileServ
       }
       return decoratePush({ ownerId, pushToken, approval });
     },
-    register(app) {
+    register(app: Hono) {
       if (!tokens || !devices) {
         console.error("[mobile] owner database unavailable; mobile routes answer 503");
         registerUnavailableMobileRoutes(app);

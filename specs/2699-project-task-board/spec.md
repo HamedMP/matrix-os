@@ -503,6 +503,7 @@ Desktop, then Electron Desktop.
 | `/api/workspace/events` | Existing owner gate | Owner |
 | `/ws/collaboration/scopes/:scopeId/events` | Existing ticket | Scope members |
 | Agent tools and `matrix tasks` from a session | Run-scoped token (chat) or pane loopback token (terminal) | Bounded to the session's own project |
+| `GET /api/project-tasks/session` | Owner session or run-scoped Chat token | Returns the run's project and linked task from the active private Chat. Discovery tokens can read the bound board. Owner sessions receive an empty binding. |
 
 ### Input validation
 

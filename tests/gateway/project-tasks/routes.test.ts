@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Kysely } from "kysely";
 import { Hono } from "hono";
-import { ListTasksResponseSchema, ProjectTaskErrorSchema, TaskResponseSchema, type ProjectTask } from "@matrix-os/contracts/project-tasks";
+import { ListTasksResponseSchema, PROJECT_TASK_SESSION_PATH, ProjectTaskErrorSchema, TaskResponseSchema, type ProjectTask } from "@matrix-os/contracts/project-tasks";
+import { createProjectTaskHttpClient } from "@matrix-os/contracts/project-task-client";
+import { authMiddleware } from "../../../packages/gateway/src/auth.js";
+import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
+import { createMatrixMcpCapabilityRegistry } from "../../../packages/gateway/src/chat/matrix-mcp-launch.js";
+import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import { createProjectTaskRunSessionResolver } from "../../../packages/gateway/src/project-tasks/agent-session.js";
+import { requireRequestPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../../../packages/gateway/src/project-tasks/database.js";
 import { ProjectTaskRepository } from "../../../packages/gateway/src/project-tasks/repository.js";
@@ -36,7 +43,7 @@ describe("project task routes", () => {
   let events: Parameters<TaskEventPublisher>[0][];
   let legacyTasks: ReturnType<typeof legacy>;
 
-  async function build(records: TaskRecord[] = [], withService = true) {
+  async function build(records: TaskRecord[] = [], withService = true, wire?: (app: Hono) => Partial<Parameters<typeof createProjectTaskRoutes>[0]>) {
     db = new Kysely<ProjectTaskDatabase>({ dialect: (await createTestPGlite()).dialect });
     await bootstrapProjectTaskDatabase(db);
     events = [];
@@ -54,7 +61,7 @@ describe("project task routes", () => {
       publish: async (event) => { events.push(event); },
     });
     app = new Hono();
-    app.route("/", createProjectTaskRoutes({ service: withService ? service : null, getOwnerScope: () => OWNER }));
+    app.route("/", createProjectTaskRoutes({ service: withService ? service : null, getOwnerScope: () => OWNER, ...wire?.(app) }));
   }
 
   function call(method: string, path: string, body?: unknown) {
@@ -82,6 +89,73 @@ describe("project task routes", () => {
   it("applies the schema once", async () => {
     expect((await bootstrapProjectTaskDatabase(db)).applied).toEqual([]);
   });
+
+  it("binds a chat-run client to its own board and keeps discovery read-only", async () => {
+    const owner = { type: "personal", ownerId: OWNER.id };
+    const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: OWNER.id });
+    const runId = "run_board";
+    const chatId = "chat_board";
+    const grant = registry.issue({ owner, runId, scope: "chat_discovery" })!;
+    const writer = registry.issue({ owner, runId, scope: "chat_call" })!;
+    const headers = { authorization: `Bearer ${grant.token}` };
+    await db.destroy();
+    let chats!: ChatRepository;
+    await build([], true, (gateway) => {
+      gateway.use("*", authMiddleware("machine-secret", { resolveMatrixMcpRunContext: registry.resolveRunContext }));
+      chats = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
+      return {
+        getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),
+        resolveRunSession: createProjectTaskRunSessionResolver({
+          chats,
+          projects: {
+            getProjectById: async (scope, id) => scope.id === OWNER.id && id === PROJECT.id
+              ? { ok: true, project: PROJECT as never }
+              : { ok: false, status: 404, error: { code: "not_found", message: "Project was not found" } },
+          },
+          tasks: new ProjectTaskRepository(db),
+        }),
+      };
+    });
+    try {
+      await chats.bootstrap();
+      const { chat } = await chats.create(owner, { id: chatId, clientRequestId: "req_board_chat", title: "Board", projectId: PROJECT.id });
+      const now = new Date().toISOString();
+      const turnId = "cturn_board";
+      await chats.admitTurn(owner, {
+        chatId, baseRevision: chat.revision,
+        message: { id: "msg_board", chatId, seq: 1, role: "user", state: "committed", purpose: "ai_request", turnId, parts: [{ type: "text", text: "Read this board" }], createdAt: now },
+        turn: { id: turnId, chatId, clientRequestId: "req_board_turn", baseMessageSeq: 0, inputMessageId: "msg_board", status: "accepted", createdAt: now, updatedAt: now },
+        run: { id: runId, chatId, turnId, attempt: 1, driverKind: "claude_code", instanceId: "claude_default", selection: { instanceId: "claude_default", model: "model" },
+          interactionMode: "default", permissionMode: "supervised", status: "accepted", historyBoundarySeq: 0, createdAt: now, updatedAt: now,
+          capabilitySnapshot: { revision: "catalog_1", rootChat: true, resume: true, cancellation: true, steering: "same_run", attachments: [], tools: [],
+            approvals: true, userInput: true, worktrees: "optional", resources: [], interactionModes: ["default"], permissionModes: ["supervised"] } },
+      });
+      const client = createProjectTaskHttpClient({
+        baseUrl: "http://localhost:4000",
+        headers: () => headers,
+        fetch: async (url, init) => app.request(url, init),
+      });
+      await expect(client.getSession()).resolves.toEqual({ projectId: PROJECT.id, projectSlug: PROJECT.slug });
+      await expect(client.listTasks(PROJECT.slug)).resolves.toMatchObject({ tasks: [] });
+      expect((await app.request("/api/projects/other/tasks", { headers })).status).toBe(403);
+      expect((await app.request(`/api/projects/${PROJECT.slug}/tasks`, { method: "POST", headers })).status).toBe(401);
+      expect((await app.request(`${PROJECT_TASK_SESSION_PATH}?chatId=chat_other`, { headers })).status).toBe(400);
+      expect((await app.request(PROJECT_TASK_SESSION_PATH)).status).toBe(401);
+      const created = await app.request(`/api/projects/${PROJECT.slug}/tasks`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${writer.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ title: "Run task", clientRequestId: "req_run_task" }),
+      });
+      expect(created.status).toBe(201);
+      expect(TaskResponseSchema.parse(await created.json()).task.createdBy).toBe("agent:chat_board");
+      await chats.finishRun(owner, { chatId, runId, outcome: "completed", completedAt: new Date().toISOString() });
+      expect((await app.request(PROJECT_TASK_SESSION_PATH, { headers })).status).toBe(403);
+      grant.revoke();
+      expect((await app.request(PROJECT_TASK_SESSION_PATH, { headers })).status).toBe(401);
+    } finally {
+      registry.close();
+    }
+  }, 30_000);
 
   it("creates numbered tasks at the top of their column and signals the change", async () => {
     const first = await create("First");

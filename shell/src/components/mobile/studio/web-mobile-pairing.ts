@@ -1,4 +1,4 @@
-import { EnrollmentLookupSchema, type EnrollmentLookup } from "@matrix-os/contracts/mobile";
+import { computeEnrollmentPath, EnrollmentLookupSchema, type EnrollmentLookup } from "@matrix-os/contracts/mobile";
 
 // swarm-stub: WS-15 platform `/api/auth/compute-enrollments/{lookup,approve,deny}` (spec 2798 §5.2).
 // Lookup and Approve send the Clerk owner bearer. Deny also needs a CSRF token whose contract WS-15
@@ -13,9 +13,9 @@ export class PairingRequestError extends Error {
   }
 }
 
-async function post(origin: string, path: string, body: { userCode: string; networkMode?: "matrix_headscale" }, ownerToken: string | null, fetchImpl: typeof fetch): Promise<Response> {
+async function post(origin: string, action: "lookup" | "approve" | "deny", body: { userCode: string; networkMode?: "matrix_headscale" }, ownerToken: string | null, fetchImpl: typeof fetch): Promise<Response> {
   if (!ownerToken) throw new PairingRequestError("signed_out");
-  const response = await fetchImpl(`${origin}/api/auth/compute-enrollments/${path}`, {
+  const response = await fetchImpl(`${origin}${computeEnrollmentPath(action)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${ownerToken}` },
     body: JSON.stringify(body),

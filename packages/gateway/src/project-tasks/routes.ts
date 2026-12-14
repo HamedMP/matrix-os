@@ -10,19 +10,22 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
   ArchiveTaskBodySchema, AttachSessionBodySchema, CreateCommentBodySchema, CreatePullRequestBodySchema, StartTaskBodySchema, TaskSessionRefSchema, CreateTaskBodySchema, TaskCommentIdSchema, UpdateCommentBodySchema, ListTasksQuerySchema, MoveTaskBodySchema, TASK_LIMITS, TaskIdSchema,
-  UpdateBoardSettingsBodySchema, UpdateTaskBodySchema, type ActorRef,
+  PROJECT_TASK_SESSION_PATH, UpdateBoardSettingsBodySchema, UpdateTaskBodySchema, type ActorRef,
 } from "@matrix-os/contracts/project-tasks";
+import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
 import { PROJECT_SLUG_REGEX } from "../project-registry.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import type { OwnerScope } from "../state-ops.js";
 import { ProjectFenceError, type LegacyProjectOperationAdmission } from "../collaboration/project-fence.js";
 import { ProjectTaskError, projectTaskErrorBody } from "./errors.js";
+import { permitsProjectTaskRunPath, type ProjectTaskRunSession } from "./agent-session.js";
 import { LegacyLinkBodySchema, isLegacyLinkBody, isLegacyListQuery, toLegacyTask } from "./legacy-client.js";
 import { ownerActor } from "./members.js";
 import type { ProjectTaskService, TaskCaller } from "./service.js";
 import type { ProjectTaskWork } from "./work.js";
 
 const SlugSchema = z.string().regex(PROJECT_SLUG_REGEX);
+const SessionQuerySchema = z.strictObject({});
 const ActivityQuerySchema = z.object({
   after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   limit: z.coerce.number().int().min(1).max(TASK_LIMITS.listMax).default(TASK_LIMITS.listDefault),
@@ -44,6 +47,7 @@ export interface ProjectTaskRouteOptions {
   work?: ProjectTaskWork | null;
   /** The request principal, used to admit a chat's first turn on start. */
   getPrincipal?(c: Context): RequestPrincipal;
+  resolveRunSession?(ownerId: string, runId: string): Promise<ProjectTaskRunSession | null>;
 }
 
 class InvalidInput extends Error {}
@@ -123,8 +127,25 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     return c.json(projectTaskErrorBody("board_unavailable"), 503);
   }
 
-  function caller(c: Context): TaskCaller {
+  async function runSession(c: Context, ownerScope: OwnerScope): Promise<ProjectTaskRunSession | null> {
+    const run = c.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
+    if (!run) return null;
+    if (ownerScope.type !== "user" || ownerScope.id !== run.actorId || (run.scope !== "chat_call" && run.scope !== "chat_discovery")) {
+      throw new ProjectTaskError("task_forbidden");
+    }
+    if (!options.resolveRunSession) throw new ProjectTaskError("board_unavailable");
+    const session = await options.resolveRunSession(ownerScope.id, run.runId);
+    const path = new URL(c.req.raw.url).pathname;
+    if (!session || !permitsProjectTaskRunPath(c.req.method, path, run.scope === "chat_discovery", session.projectSlug)) {
+      throw new ProjectTaskError("task_forbidden");
+    }
+    return session;
+  }
+
+  async function caller(c: Context): Promise<TaskCaller> {
     const ownerScope = options.getOwnerScope(c);
+    const session = await runSession(c, ownerScope);
+    if (session) return { ownerScope, actor: `agent:${session.chatId}`, boundProjectId: session.projectId };
     return { ownerScope, actor: options.getActor?.(c, ownerScope) ?? ownerActor(ownerScope) };
   }
 
@@ -147,10 +168,22 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
 
   const base = "/api/projects/:slug/tasks";
 
+  app.get(PROJECT_TASK_SESSION_PATH, async (c) => {
+    try {
+      const ownerScope = options.getOwnerScope(c);
+      query(c, SessionQuerySchema);
+      const bound = await runSession(c, ownerScope);
+      c.header("Cache-Control", "private, no-store");
+      if (!bound) return c.json({ session: null });
+      const { projectId, projectSlug, taskId } = bound;
+      return c.json({ session: { projectId, projectSlug, ...(taskId ? { taskId } : {}) } });
+    } catch (error: unknown) { return respond(c, error); }
+  });
+
   app.get(base, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      const result = await service().listTasks(caller(c), slug, query(c, ListTasksQuerySchema));
+      const result = await service().listTasks(await caller(c), slug, query(c, ListTasksQuerySchema));
       if (isLegacyListQuery(c.req.query())) return c.json({ ...result, tasks: result.tasks.map((task) => toLegacyTask(task, slug)) });
       return c.json(result);
     } catch (error: unknown) { return respond(c, error); }
@@ -159,7 +192,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
   app.post(base, limited, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      const who = caller(c);
+      const who = await caller(c);
       const body = await readBody(c, CreateTaskBodySchema);
       const { task, created } = await write(who, slug, () => service().createTask(who, slug, body));
       return c.json({ task }, created ? 201 : 200);
@@ -169,7 +202,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
   app.get(`${base}/:taskId`, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      return c.json({ task: await service().getTask(caller(c), slug, param(TaskIdSchema, c.req.param("taskId"))) });
+      return c.json({ task: await service().getTask(await caller(c), slug, param(TaskIdSchema, c.req.param("taskId"))) });
     } catch (error: unknown) { return respond(c, error); }
   });
 
@@ -177,7 +210,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const raw = await readBody(c, z.unknown());
       if (isLegacyLinkBody(raw)) {
         const link = param(LegacyLinkBodySchema, raw);
@@ -193,29 +226,31 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const body = await readBody(c, MoveTaskBodySchema);
       return c.json({ task: await write(who, slug, () => service().moveTask(who, slug, taskId, body)) });
     } catch (error: unknown) { return respond(c, error); }
   });
 
-  for (const [action, archived] of [["archive", true], ["unarchive", false]] as const) {
+  function registerArchiveAction(action: "archive" | "unarchive", archived: boolean): void {
     app.post(`${base}/:taskId/${action}`, limited, async (c) => {
       try {
         const slug = param(SlugSchema, c.req.param("slug"));
         const taskId = param(TaskIdSchema, c.req.param("taskId"));
-        const who = caller(c);
+        const who = await caller(c);
         await readBody(c, ArchiveTaskBodySchema);
         return c.json({ task: await write(who, slug, () => service().setArchived(who, slug, taskId, archived)) });
       } catch (error: unknown) { return respond(c, error); }
     });
   }
+  registerArchiveAction("archive", true);
+  registerArchiveAction("unarchive", false);
 
   app.delete(`${base}/:taskId`, limited, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       if (c.req.header("content-length") !== "0" && c.req.header("content-type")?.includes("json")) await readBody(c, ArchiveTaskBodySchema);
       await write(who, slug, () => service().deleteTask(who, slug, taskId));
       return c.json({ ok: true });
@@ -227,7 +262,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const { after, limit } = query(c, ActivityQuerySchema);
-      return c.json(await service().listActivity(caller(c), slug, taskId, after, limit));
+      return c.json(await service().listActivity(await caller(c), slug, taskId, after, limit));
     } catch (error: unknown) { return respond(c, error); }
   });
 
@@ -236,7 +271,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const { cursor, limit } = query(c, CommentsQuerySchema);
-      return c.json(await service().listComments(caller(c), slug, taskId, cursor, limit));
+      return c.json(await service().listComments(await caller(c), slug, taskId, cursor, limit));
     } catch (error: unknown) { return respond(c, error); }
   });
 
@@ -244,7 +279,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const { body } = await readBody(c, CreateCommentBodySchema);
       return c.json({ comment: await write(who, slug, () => service().addComment(who, slug, taskId, body)) }, 201);
     } catch (error: unknown) { return respond(c, error); }
@@ -255,7 +290,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const commentId = param(TaskCommentIdSchema, c.req.param("commentId"));
-      const who = caller(c);
+      const who = await caller(c);
       const { body } = await readBody(c, UpdateCommentBodySchema);
       return c.json({ comment: await write(who, slug, () => service().editComment(who, slug, taskId, commentId, body)) });
     } catch (error: unknown) { return respond(c, error); }
@@ -266,7 +301,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const commentId = param(TaskCommentIdSchema, c.req.param("commentId"));
-      const who = caller(c);
+      const who = await caller(c);
       await write(who, slug, () => service().deleteComment(who, slug, taskId, commentId));
       return c.json({ ok: true });
     } catch (error: unknown) { return respond(c, error); }
@@ -276,7 +311,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const body = await readBody(c, StartTaskBodySchema);
       const principal = body.selection ? options.getPrincipal?.(c) : undefined;
       return c.json(await write(who, slug, () => work().start(who, slug, taskId, body, principal)), 201);
@@ -287,7 +322,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const { ref } = await readBody(c, AttachSessionBodySchema);
       return c.json({ task: await write(who, slug, () => work().attach(who, slug, taskId, ref)) });
     } catch (error: unknown) { return respond(c, error); }
@@ -298,7 +333,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
       const ref = param(TaskSessionRefSchema, c.req.param("ref"));
-      const who = caller(c);
+      const who = await caller(c);
       return c.json({ task: await write(who, slug, () => work().detach(who, slug, taskId, ref)) });
     } catch (error: unknown) { return respond(c, error); }
   });
@@ -307,7 +342,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       // The read is open to the caller; storing the refreshed summary goes behind the write fence.
       const { git } = await work().git(who, slug, taskId, (run) => write(who, slug, run));
       return c.json({ git });
@@ -318,7 +353,7 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
       const taskId = param(TaskIdSchema, c.req.param("taskId"));
-      const who = caller(c);
+      const who = await caller(c);
       const { draft } = await readBody(c, CreatePullRequestBodySchema);
       return c.json(await write(who, slug, () => work().openPullRequest(who, slug, taskId, draft === true)));
     } catch (error: unknown) { return respond(c, error); }
@@ -327,28 +362,28 @@ export function createProjectTaskRoutes(options: ProjectTaskRouteOptions): Hono 
   app.get("/api/projects/:slug/board/attachable-sessions", async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      return c.json({ sessions: await work().attachable(caller(c), slug) });
+      return c.json({ sessions: await work().attachable(await caller(c), slug) });
     } catch (error: unknown) { return respond(c, error); }
   });
 
   app.get("/api/projects/:slug/board/members", async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      return c.json({ members: await service().listMembers(caller(c), slug) });
+      return c.json({ members: await service().listMembers(await caller(c), slug) });
     } catch (error: unknown) { return respond(c, error); }
   });
 
   app.get("/api/projects/:slug/board/settings", async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      return c.json({ settings: await service().getSettings(caller(c), slug) });
+      return c.json({ settings: await service().getSettings(await caller(c), slug) });
     } catch (error: unknown) { return respond(c, error); }
   });
 
   app.put("/api/projects/:slug/board/settings", limited, async (c) => {
     try {
       const slug = param(SlugSchema, c.req.param("slug"));
-      const who = caller(c);
+      const who = await caller(c);
       const body = await readBody(c, UpdateBoardSettingsBodySchema);
       return c.json({ settings: await write(who, slug, () => service().updateSettings(who, slug, body)) });
     } catch (error: unknown) { return respond(c, error); }

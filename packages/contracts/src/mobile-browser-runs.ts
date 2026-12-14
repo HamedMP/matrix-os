@@ -1,5 +1,13 @@
 import { z } from "zod/v4";
 
+export function mobileBrowserRunControlPath(action: "takeControl" | "handBack" | "stop"): string {
+  switch (action) {
+    case "takeControl": return "/api/v1/browser.runs.takeControl";
+    case "handBack": return "/api/v1/browser.runs.handBack";
+    case "stop": return "/api/v1/browser.runs.stop";
+  }
+}
+
 /**
  * M16 browser use on phones (M16.1 watch `3287:213395`, M16.2 approve a risky
  * step `3288:213497`, M16.3 take control `3287:213493`, M16.6 run finished
