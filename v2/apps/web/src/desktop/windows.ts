@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
 import { appById, type MatrixApp } from "../apps/registry";
+import { closeChatTab } from "../chat/tabs";
 
 export const maxWindows = 24;
 const storageKey = "mos.desktop.windows";
@@ -13,6 +14,7 @@ const dockReserve = 80;
 const WindowRecord = z.object({
   id: z.string().regex(/^win_[0-9a-z]{1,32}$/),
   appId: z.string().min(1).max(64),
+  chatId: z.uuid().optional(),
   x: z.number().finite(),
   y: z.number().finite(),
   width: z.number().min(240).max(4096),
@@ -116,6 +118,7 @@ export const closeWindow = (id: string) => {
     order: state.order.filter((entry) => entry !== id),
   });
   appById(record.appId)?.onClose?.(id);
+  if (record.chatId) closeChatTab(record.chatId);
 };
 
 export const closeTopWindow = () => {
@@ -125,11 +128,18 @@ export const closeTopWindow = () => {
 
 const newId = () => `win_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 
-export const openApp = (app: MatrixApp) => {
+export const openApp = (app: MatrixApp, chatId?: string) => {
   const siblings = state.windows.filter((record) => record.appId === app.id);
-  const existing = app.instances === "single" ? siblings.at(-1) : undefined;
-  if (existing) return restoreWindow(existing.id);
-  if (state.windows.length >= maxWindows) return;
+  const existing = chatId
+    ? siblings.find((record) => record.chatId === chatId)
+    : app.instances === "single"
+      ? siblings.at(-1)
+      : undefined;
+  if (existing) {
+    restoreWindow(existing.id);
+    return true;
+  }
+  if (state.windows.length >= maxWindows) return false;
   const width = Math.min(app.size.width, Math.max(240, area.width - 32));
   const height = Math.min(app.size.height, Math.max(160, area.height - 32));
   const top = state.windows.find((record) => record.id === topWindowId());
@@ -141,22 +151,27 @@ export const openApp = (app: MatrixApp) => {
   const id = newId();
   fresh.add(id);
   publish({
-    windows: [...state.windows, { id, appId: app.id, width, height, minimized: false, maximized: false, ...position }],
+    windows: [
+      ...state.windows,
+      { id, appId: app.id, chatId, width, height, minimized: false, maximized: false, ...position },
+    ],
     order: [...state.order, id],
   });
   app.onOpen?.(
     id,
     siblings.map((record) => record.id),
   );
+  return true;
 };
 
-export const launchApp = (app: MatrixApp) => {
+export const launchApp = (app: MatrixApp, onEmpty: () => void = () => openApp(app)) => {
   const windows = state.windows.filter((record) => record.appId === app.id);
   const ranked = state.order.filter((id) => windows.some((record) => record.id === id));
   const visible = ranked.findLast((id) => windows.some((record) => record.id === id && !record.minimized));
   const target = visible ?? ranked.at(-1);
-  if (target) restoreWindow(target);
-  else openApp(app);
+  if (!target) return onEmpty();
+  restoreWindow(target);
+  return true;
 };
 
 const subscribe = (listener: () => void) => {

@@ -1,9 +1,10 @@
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { maxWallpaperPhotoBytes, wallpaperImageType, wallpaperPhotoChannel, type WallpaperPhoto } from "@mos/contracts";
 
 const readPhoto = async (path: string): Promise<WallpaperPhoto> => {
-  const file = await open(path, "r");
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size === 0 || stat.size > maxWallpaperPhotoBytes) return { status: "invalid" };

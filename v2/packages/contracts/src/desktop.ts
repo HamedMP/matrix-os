@@ -54,7 +54,7 @@ export const DesktopItemName = z
   .trim()
   .min(1)
   .max(80)
-  .regex(/^[^\u0000-\u001f\u007f]+$/u);
+  .refine((value) => [...value].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127));
 export const DesktopCell = z.object({
   column: z.number().int().min(0).max(255),
   row: z.number().int().min(0).max(255),

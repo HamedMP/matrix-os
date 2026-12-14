@@ -1,4 +1,4 @@
-import { ComputerId } from "@mos/contracts";
+import { ComputerId, defaultDesktopPreferences } from "@mos/contracts";
 
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
@@ -14,6 +14,7 @@ export type { WorldStorage } from "./storage.ts";
 const cmp = (slug: string) => ComputerId.parse(`cmp_${slug}`);
 
 export const freshInstallWorld: WorldSnapshot = {
+  desktop: defaultDesktopPreferences,
   computers: [
     { id: cmp("this"), name: "This computer", connection: "local", reachability: "online", isThisComputer: true },
   ],
@@ -45,7 +46,9 @@ export const createSimulatedClient = ({
   const desktop = createDesktopPreferences(
     desktopStorage === null ? undefined : (desktopStorage ?? browserDesktopStorage()),
   );
-  let world = { ...loadWorld(store, seed), desktop: desktop.snapshot() };
+  const loaded = loadWorld(store, seed);
+  const preferences = desktop.snapshot();
+  let world: WorldSnapshot = loaded.desktop === preferences ? loaded : { ...loaded, desktop: preferences };
   return {
     files,
     terminals,
@@ -65,7 +68,7 @@ export const createSimulatedClient = ({
       }
       const outcome = applyCommand(world, command);
       if (outcome.world !== world) {
-        world = { ...outcome.world, desktop: world.desktop };
+        world = outcome.world;
         saveWorld(store, world);
         for (const listener of listeners) listener();
       }
