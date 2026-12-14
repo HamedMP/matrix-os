@@ -41,6 +41,7 @@ export interface HandlerContext {
   getUpdateSnapshot: () => DesktopUpdateSnapshot;
   installUpdate: () => Promise<boolean> | boolean;
   toggleWindowMaximize: () => void;
+  getWindowFullscreen: () => boolean;
   /** The main renderer is signed in with its app, Chat and task listeners attached. */
   nativeActionsReady: () => void;
   /** Rejects invokes from any frame that is not a trusted window allowed on that channel. */
@@ -389,6 +390,7 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     ctx.toggleWindowMaximize();
     return { ok: true };
   });
+  handle("window:get-fullscreen", () => ({ fullscreen: ctx.getWindowFullscreen() }));
   handle("window:set-traffic-lights", ({ mode }) => {
     ctx.setTrafficLights?.(mode);
     return { ok: true };

@@ -3,7 +3,7 @@
 import React from "react";
 import { GettingStartedVisibilityProvider } from "@matrix-os/ui";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { cleanup, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NavigationHeader from "../../desktop/src/renderer/src/features/mission-control/NavigationHeader";
 import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
@@ -149,15 +149,23 @@ describe("Desktop navigation header", () => {
     expect(openStudio).toHaveBeenCalledTimes(1);
   });
 
-  it("uses compact native top-bar controls with an accessible mode switcher", async () => {
+  it("keeps the sidebar, Matrix and the view switch together at the front of the native titlebar", async () => {
     render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
 
-    const desktopTab = screen.getByRole("tab", { name: "Desktop" });
-    expect(desktopTab.textContent).toBe("");
-    expect(screen.getByRole("tab", { name: "Sidebar" })).toBeTruthy();
+    const header = within(screen.getByRole("banner"));
+    const sidebarTab = header.getByRole("tab", { name: "Sidebar" });
+    const title = header.getByText("Matrix", { exact: true });
+    const desktopTab = header.getByRole("tab", { name: "Desktop" });
+    expect(sidebarTab.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(title.compareDocumentPosition(desktopTab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sidebarTab.closest(".no-drag")).toBeTruthy();
+    expect(desktopTab.closest(".no-drag")).toBeTruthy();
+    expect(desktopTab.textContent).toBe("Desktop");
     expect(screen.getByRole("button", { name: "Open account menu" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Workspace mode" })).toBeNull();
-    fireEvent.pointerDown(screen.getByRole("tab", { name: "Desktop" }), { button: 0, ctrlKey: false });
+    fireEvent.pointerDown(desktopTab, { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole("menu", { name: "View" });
+    expect(menu.classList.contains("st-lib-view-menu")).toBe(true);
     await screen.findByRole("menuitemradio", { name: "Canvas view" });
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Canvas view" }));
     expect(useNativeDesktopMode.getState().mode).toBe("canvas");
@@ -167,6 +175,35 @@ describe("Desktop navigation header", () => {
         value: { mode: "canvas" },
       });
     });
+    expect(desktopTab.textContent).toBe("Canvas");
+  });
+
+  it("drops the macOS lights inset in fullscreen and restores it when the native window leaves fullscreen", async () => {
+    setPlatform("MacIntel");
+    let publish: ((payload: { fullscreen: boolean }) => void) | undefined;
+    let completeSnapshot: ((payload: { fullscreen: boolean }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    vi.mocked(window.operator.on).mockImplementation((channel, listener) => {
+      if (channel === "window:fullscreen-changed") publish = listener;
+      return unsubscribe;
+    });
+    vi.mocked(window.operator.invoke).mockImplementation(async (channel) => {
+      if (channel === "window:get-fullscreen") return new Promise(resolve => { completeSnapshot = resolve; });
+      return { ok: true };
+    });
+    const view = render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
+    const banner = screen.getByRole("banner");
+    expect(banner.style.gridTemplateColumns).toBe("96px minmax(0, 1fr)");
+    expect(publish).toBeTypeOf("function");
+    await act(async () => {
+      publish?.({ fullscreen: true });
+      completeSnapshot?.({ fullscreen: false });
+    });
+    expect(banner.style.gridTemplateColumns).toBe("minmax(0, 1fr)");
+    act(() => publish?.({ fullscreen: false }));
+    expect(banner.style.gridTemplateColumns).toBe("96px minmax(0, 1fr)");
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalled();
   });
 
 });

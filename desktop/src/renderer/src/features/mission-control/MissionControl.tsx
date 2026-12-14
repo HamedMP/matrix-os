@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useConnection } from "../../stores/connection";
 import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
@@ -25,7 +25,7 @@ import { useDesktopAccountTerminalAppearance } from "../terminal/desktop-account
 import { moveChatToCreatedProject, projectMoveAuthorityKey } from "../work/work-rail/new-project-chat-move";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 
-export default function MissionControl() {
+export default function MissionControl({ chromeStatus }: { chromeStatus?: ReactNode }) {
   const api = useConnection((s) => s.api);
   // D42: the account terminal look, once for the signed-in window (Desktop, Canvas and Studio terminals).
   useDesktopAccountTerminalAppearance(api);
@@ -148,7 +148,7 @@ export default function MissionControl() {
         background: "var(--bg-app)",
       }}
     >
-      <DesktopViewHost desktopHeader={<NavigationHeader />} overlayOpen={rendererOverlayOpen} />
+      <DesktopViewHost desktopHeader={<NavigationHeader status={chromeStatus} />} overlayOpen={rendererOverlayOpen} />
       <Composer />
       <CommandPalette />
       <QuickOpen />

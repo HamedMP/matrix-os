@@ -436,6 +436,7 @@ export const INVOKE_CHANNELS = {
     response: ZoomFactorResultSchema,
   },
   "window:toggle-maximize": { request: Empty, response: Ok },
+  "window:get-fullscreen": { request: Empty, response: z.strictObject({ fullscreen: z.boolean() }) },
   /** macOS: "close-only" hides the native traffic lights while Studio draws its own close light (compact chrome). */
   "window:set-traffic-lights": { request: z.strictObject({ mode: z.enum(["all", "close-only"]) }), response: Ok },
   "window:close": { request: Empty, response: Ok },
@@ -665,6 +666,7 @@ export const EVENT_CHANNELS = {
   "update:manual-check-requested": z.strictObject({}),
   "update:state-changed": DesktopUpdateSnapshotSchema,
   "window:focus-changed": z.object({ focused: z.boolean() }).strict(),
+  "window:fullscreen-changed": z.strictObject({ fullscreen: z.boolean() }),
   "app:zoom-changed": ZoomFactorResultSchema,
 } as const;
 

@@ -6,7 +6,12 @@ export const MAC_TRAFFIC_LIGHT_INSET_PX = 80;
 export const WINDOWS_CAPTION_INSET_CLASS = "status-banner-windows";
 /** Slim top-of-window identity strip shared by preview-pair and dev-run banners. */
 /** `fullText` is the untruncated banner text, shown as a hover tooltip when the single line is cut off. */
-export function StatusBanner({ children, fullText, platform = currentNavigatorPlatform() }: { children: ReactNode; fullText: string; platform?: string }) {
+export function StatusBanner({ children, fullText, inline, platform = currentNavigatorPlatform() }: {
+  children: ReactNode; fullText: string; inline?: boolean; platform?: string;
+}) {
+  if (inline) return <div role="status" data-status-banner="" title={fullText} className="titlebar-drag min-w-0 truncate px-2 text-xs text-muted-foreground">
+    {children}
+  </div>;
   const kind = desktopPlatform(platform);
   const paddingLeft = kind === "mac" ? MAC_TRAFFIC_LIGHT_INSET_PX : undefined;
   const insetClass = kind === "windows" ? ` ${WINDOWS_CAPTION_INSET_CLASS}` : "";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useGettingStartedBlocker, DesktopTab, DesktopViewMenu } from "@matrix-os/ui";
+import { useGettingStartedBlocker, DesktopTab, DesktopTitlebarTabs, DesktopViewMenu } from "@matrix-os/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { PanelLeft, X } from "@/lib/hugeicons";
@@ -56,19 +56,20 @@ export function WebDesktopHeader({
         className="pointer-events-auto absolute inset-x-0 top-0 flex h-[38px] items-stretch border-b border-border/70 bg-card/82 text-foreground shadow-[0_1px_0_rgba(255,255,255,0.45)] backdrop-blur-[34px]"
         style={{ zIndex: SHELL_Z_INDEX.desktopHeader }}
       >
-        <div role="tablist" aria-label="Workspace tabs" className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <button
+        <DesktopTitlebarTabs
+          sidebar={<button
             type="button"
             role="tab"
             aria-label="Open app previews"
             aria-selected={previewsOpen}
             title="Open app previews"
-            className="flex w-[44px] shrink-0 items-center justify-center border-r border-border/70 text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground aria-selected:bg-card aria-selected:text-foreground focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary"
+            className="flex h-full w-[44px] shrink-0 items-center justify-center border-r border-border/70 text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground aria-selected:bg-card aria-selected:text-foreground focus-visible:outline-1 focus-visible:outline-inset focus-visible:outline-primary"
             onClick={() => setPreviewsOpen((open) => !open)}
           >
             <PanelLeft className="size-3.5" aria-hidden="true" />
-          </button>
-          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+          </button>}
+          view={<DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />}
+        >
           {leadingAction ? <div role="presentation" className="flex shrink-0 items-center border-r border-border/70 px-2">{leadingAction}</div> : null}
           {tabs.map((windowRecord, index) => (
             <DesktopTab
@@ -85,7 +86,7 @@ export function WebDesktopHeader({
               onClose={() => onCloseWindow(windowRecord.id)}
             />
           ))}
-        </div>
+        </DesktopTitlebarTabs>
         {rightActions ? (
           <div className="flex shrink-0 items-center border-l border-border/70 px-2">
             {rightActions}

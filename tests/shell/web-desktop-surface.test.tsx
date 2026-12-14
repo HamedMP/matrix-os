@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   desktopAppearanceForApp,
@@ -73,8 +73,13 @@ describe("WebDesktopSurface", () => {
     expect(screen.getByRole("navigation", { name: "Running apps" })).toBeTruthy();
     expect(screen.getByRole("banner")).toBeTruthy();
     expect(screen.getByRole("tablist", { name: "Workspace tabs" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Open app previews" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Desktop" })).toBeTruthy();
+    const header = within(screen.getByRole("banner"));
+    const previews = header.getByRole("tab", { name: "Open app previews" });
+    const brand = header.getByText("Matrix", { exact: true });
+    const viewSwitch = header.getByRole("tab", { name: "Desktop" });
+    expect(previews.compareDocumentPosition(brand) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(brand.compareDocumentPosition(viewSwitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(viewSwitch.textContent).toBe("Desktop");
     expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
     expect(screen.queryByText("File")).toBeNull();
     expect(screen.queryByText("Edit")).toBeNull();
