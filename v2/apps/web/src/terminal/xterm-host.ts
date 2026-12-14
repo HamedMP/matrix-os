@@ -9,6 +9,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { terminalLinks, activateLink } from "./links";
 import { Terminal } from "@xterm/xterm";
 
+import { terminalGraphics } from "./graphics";
 import { terminalKeyboard } from "./keyboard";
 import { terminalClipboard } from "./clipboard";
 import { receiveImages, quotePath } from "./paste";
@@ -50,6 +51,7 @@ const cwdOf = (data: string) => {
 export class XtermHost {
   private readonly term: Terminal;
   private readonly fit: TerminalFit;
+  private readonly graphics:ReturnType<typeof terminalGraphics>;
   private readonly resetKeyboard: ()=>boolean;
   private connection: TerminalConnection | null = null;
   private sessionId: SessionId | null = null;
@@ -87,6 +89,8 @@ export class XtermHost {
     this.cleanups.push(() => links.dispose());
     this.resetKeyboard = terminalKeyboard(this.term, events.isAppShortcut);
     this.term.open(element);
+    this.graphics=terminalGraphics(this.term,data=>this.connection?.write(data));
+    this.cleanups.push(this.graphics.dispose);
     this.cleanups.push(
       terminalClipboard(
         this.term,
@@ -173,6 +177,7 @@ export class XtermHost {
     this.term.reset();
     this.resetKeyboard();
     const startup = freshScreen();
+    const graphics=this.graphics.connect();
     const write = terminalWriter(this.term);
     const connection = this.terminals.attach(
       { sessionId, cols: this.term.cols, rows: this.term.rows, history: replayLines, display: this.facts() },
@@ -181,7 +186,7 @@ export class XtermHost {
           this.fit.attached(connection);
           this.events.onState({ kind: "live" });
         },
-        onData: (bytes, done) => write(startup(bytes, this.term.rows), done),
+        onData: (bytes, done) => write(graphics(startup(bytes, this.term.rows)), done),
         onEnd: (end) => {
           this.connection = null;
           this.fit.disconnected();

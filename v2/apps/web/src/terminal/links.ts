@@ -59,7 +59,7 @@ export const terminalLinks = (terminal: Terminal, open: Open) => {
       let first = row - 1;
       while (first > 0 && row - first < 64 && buffer.getLine(first)?.isWrapped) first--;
       let text = "";
-      const cells = [];
+      const cells: { x:number; y:number }[] = [];
       for (let y = first; y < first + 128 && text.length <= 8192; y++) {
         const line = buffer.getLine(y);
         if (!line || (y > first && !line.isWrapped)) break;
