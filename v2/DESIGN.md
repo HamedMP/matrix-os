@@ -155,6 +155,15 @@ motion:
   drawer:
     duration: 300ms
     timingFunction: cubic-bezier(0.32, 0.72, 0, 1)
+  sidebar-open:
+    duration: 255ms
+    timingFunction: cubic-bezier(0.25, 0.84, 0.27, 1)
+  sidebar-close:
+    duration: 255ms
+    timingFunction: cubic-bezier(0.32, 0.12, 0.25, 1)
+  settle:
+    duration: 245ms
+    timingFunction: cubic-bezier(0.25, 1, 0.5, 1)
 ---
 
 # Matrix design system
@@ -218,6 +227,9 @@ Flat by default: borders, not shadows, separate surfaces. Menus and dialogs get 
 - Animate only `transform` and `opacity`. Press: `scale(0.97)` on pointer-down (`press`).
 - Menus scale from their trigger: from `scale(0.975)` and `opacity: 0`, `menu-in` / `menu-out`.
 - Moving things use `move`; sheets and drawers use `drawer`. Exits are faster than entrances.
+- The sidebar opens with `sidebar-open` and closes with `sidebar-close` (the column) while its content
+  slides 30 px and fades with `settle`. Only pointer-driven changes animate; the `data-input` attribute on
+  `<html>` turns every transition off after a key press.
 - Respect `prefers-reduced-motion`: cross-fade instead of moving.
 
 ## Voice & Content Strategy

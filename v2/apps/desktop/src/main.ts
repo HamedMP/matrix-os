@@ -1,8 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { themePreferences } from "@mos/client/host";
-import { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, session, shell } from "electron";
+import { themePreferences, type DesktopCommand } from "@mos/client/host";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from "electron";
 import { colors } from "@mos/ui/tokens";
 
 import { developmentCsp, productionCsp } from "./csp.ts";
@@ -123,9 +123,48 @@ const devIcon = app.isPackaged
       process.platform === "darwin" ? "../resources/icon-dev-mac.png" : "../resources/icon-dev.png",
     );
 
+const trustedSender = (event: Electron.IpcMainEvent) => {
+  const url = event.senderFrame?.url;
+  return Boolean(url && isAppUrl(url) && event.senderFrame === event.sender.mainFrame);
+};
+
+ipcMain.on("window:sidebar-collapsed", (event, collapsed: unknown) => {
+  if (!trustedSender(event) || typeof collapsed !== "boolean" || process.platform !== "darwin") return;
+  BrowserWindow.fromWebContents(event.sender)?.setWindowButtonVisibility(!collapsed);
+});
+
+ipcMain.on("window:close", (event) => {
+  if (trustedSender(event)) BrowserWindow.fromWebContents(event.sender)?.close();
+});
+
+const sendCommand = (command: DesktopCommand) => {
+  const target = BrowserWindow.getFocusedWindow() ?? mainWindow;
+  if (target && !target.isDestroyed()) target.webContents.send("command", command);
+};
+
+const installMenu = () =>
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: "appMenu" },
+      { role: "editMenu" },
+      {
+        label: "View",
+        submenu: [
+          { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => sendCommand("toggle-sidebar") },
+          { type: "separator" },
+          { role: "togglefullscreen" },
+          { role: "resetZoom" },
+          { role: "zoomIn" },
+          { role: "zoomOut" },
+          ...(app.isPackaged ? [] : [{ type: "separator" as const }, { role: "toggleDevTools" as const }]),
+        ],
+      },
+      { role: "windowMenu" },
+    ]),
+  );
+
 ipcMain.on("theme:set", (event, preference: unknown) => {
-  const sender = event.senderFrame?.url;
-  if (!sender || !isAppUrl(sender)) return;
+  if (!trustedSender(event)) return;
   const source = themePreferences.find((candidate) => candidate === preference);
   if (source) nativeTheme.themeSource = source;
 });
@@ -187,6 +226,7 @@ if (!app.requestSingleInstanceLock()) {
     .then(async () => {
       if (devIcon && process.platform === "darwin") app.dock?.setIcon(devIcon);
       lockDownSession();
+      installMenu();
       installCsp();
       if (!devUrl) await registerAppProtocol();
       createWindow();

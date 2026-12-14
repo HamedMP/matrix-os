@@ -4,10 +4,17 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export const themePreferences: readonly ThemePreference[] = ["system", "light", "dark"];
 
+export type DesktopCommand = "toggle-sidebar";
+
+export const desktopCommands: readonly DesktopCommand[] = ["toggle-sidebar"];
+
 export type DesktopBridge = {
   readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly setThemeSource: (preference: ThemePreference) => void;
+  readonly setSidebarCollapsed: (collapsed: boolean) => void;
+  readonly closeWindow: () => void;
+  readonly onCommand: (listener: (command: DesktopCommand) => void) => () => void;
 };
 
 export type Host = { readonly kind: "web" } | ({ readonly kind: "desktop" } & DesktopBridge);

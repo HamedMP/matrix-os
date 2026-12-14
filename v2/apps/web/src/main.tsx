@@ -6,11 +6,13 @@ import { RouterProvider } from "@tanstack/react-router";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
+import { trackInputModality } from "./input-modality";
 import { router } from "./router";
 import { followTheme } from "./theme";
 import { ClientProvider } from "./world";
 
 followTheme();
+trackInputModality();
 
 const TokenTuner = import.meta.env.DEV ? lazy(() => import("./dev/token-tuner")) : null;
 

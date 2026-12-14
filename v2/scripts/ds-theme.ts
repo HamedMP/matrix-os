@@ -60,7 +60,7 @@ export function renderTheme(design: Design) {
         "@theme inline",
         Object.keys(colors.light).map((name) => `  --color-${name}: var(--${name});`),
       ),
-      block("@theme", [
+      block("@theme static", [
         '  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;',
         '  --font-mono: "Geist Mono Variable", ui-monospace, monospace;',
         ...Object.entries(typography).flatMap(([name, value]) => [

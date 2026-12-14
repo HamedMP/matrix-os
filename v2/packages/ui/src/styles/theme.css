@@ -45,6 +45,9 @@
   --duration-menu-out: 145ms;
   --duration-move: 240ms;
   --duration-drawer: 300ms;
+  --duration-sidebar-open: 255ms;
+  --duration-sidebar-close: 255ms;
+  --duration-settle: 245ms;
 }
 
 .dark {
@@ -130,7 +133,7 @@
   --color-scrim: var(--scrim);
 }
 
-@theme {
+@theme static {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
   --text-title: 18px;
@@ -179,4 +182,7 @@
   --ease-menu-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-move: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-sidebar-open: cubic-bezier(0.25, 0.84, 0.27, 1);
+  --ease-sidebar-close: cubic-bezier(0.32, 0.12, 0.25, 1);
+  --ease-settle: cubic-bezier(0.25, 1, 0.5, 1);
 }

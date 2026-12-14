@@ -39,7 +39,7 @@ export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
   const openTabs = world.openTabs.flatMap((id) => world.sessions.filter((session) => session.id === id));
 
   return (
-    <nav aria-label="Library" className="flex w-sidebar shrink-0 flex-col gap-0.5 overflow-y-auto px-2 pt-0.5 pb-2">
+    <nav aria-label="Library" className="flex w-full flex-col gap-0.5 overflow-y-auto px-2 pt-0.5 pb-2">
       <SearchField placeholder="Search Studio" shortcut="⌘K" onOpen={() => undefined} />
       <SidebarRow icon={<List />} label="All sessions" meta={world.sessions.length} />
 

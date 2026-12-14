@@ -1,0 +1,88 @@
+@layer components {
+  .window-shell {
+    --shell-rail: var(--spacing-rail);
+    --shell-side: var(--spacing-sidebar);
+    display: grid;
+    height: 100dvh;
+    overflow: hidden;
+    grid-template-columns: var(--shell-rail) var(--shell-side) minmax(0, 1fr);
+    grid-template-rows: var(--spacing-titlebar) minmax(0, 1fr) var(--spacing-status-bar);
+    background: var(--color-chrome);
+  }
+
+  .window-shell[data-collapsed] {
+    --shell-side: 0px;
+  }
+
+  .window-shell > .shell-brand {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+
+  .window-shell > .shell-rail {
+    grid-area: 2 / 1 / 3 / 2;
+  }
+
+  .window-shell > .shell-sidebar {
+    grid-area: 2 / 2 / 3 / 3;
+    width: var(--spacing-sidebar);
+    overflow: hidden;
+    transform: translateX(0);
+    opacity: 1;
+  }
+
+  .window-shell[data-collapsed] > .shell-sidebar {
+    pointer-events: none;
+    transform: translateX(-30px);
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .window-shell > .shell-workspace {
+    grid-area: 1 / 3 / 3 / 4;
+    margin: 6px 6px 0 0;
+  }
+
+  .window-shell[data-collapsed] > .shell-brand {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+
+  .window-shell > .shell-status {
+    grid-area: 3 / 1 / 4 / 4;
+  }
+
+  :root[data-input="pointer"] .window-shell {
+    transition: grid-template-columns var(--duration-sidebar-open) var(--ease-sidebar-open);
+  }
+
+  :root[data-input="pointer"] .window-shell[data-collapsed] {
+    transition-timing-function: var(--ease-sidebar-close);
+  }
+
+  :root[data-input="pointer"] .window-shell > .shell-sidebar {
+    transition:
+      transform var(--duration-settle) var(--ease-settle),
+      opacity 200ms ease,
+      visibility 0s;
+  }
+
+  :root[data-input="pointer"] .window-shell[data-collapsed] > .shell-sidebar {
+    transition:
+      transform var(--duration-settle) ease,
+      opacity 205ms ease,
+      visibility 0s var(--duration-sidebar-close);
+  }
+
+  :root[data-input="key"] *,
+  :root[data-input="key"] *::before,
+  :root[data-input="key"] *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-input="pointer"] .window-shell,
+    :root[data-input="pointer"] .window-shell > .shell-sidebar {
+      transition: opacity 90ms ease !important;
+    }
+  }
+}
