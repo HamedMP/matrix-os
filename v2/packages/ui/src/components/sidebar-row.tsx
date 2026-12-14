@@ -19,7 +19,7 @@ const SidebarRow = ({ icon, label, meta, selected = false, render, className, ..
     props: mergeProps<"button">(
       {
         className: cn(
-          "flex h-row w-full items-center gap-2.5 rounded-sm px-2 text-left text-body text-foreground outline-none select-none hover:bg-sidebar-hover focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-selected aria-[current=page]:font-medium [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+          "flex h-row w-full items-center gap-2.5 rounded-sm px-2 text-left text-body text-foreground outline-none select-none hover:bg-sidebar-hover focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-sidebar-selected [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
           className,
         ),
         "aria-current": selected ? "page" : undefined,

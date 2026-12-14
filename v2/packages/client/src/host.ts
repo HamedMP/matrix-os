@@ -4,9 +4,15 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export const themePreferences: readonly ThemePreference[] = ["system", "light", "dark"];
 
-export type DesktopCommand = "toggle-sidebar";
+export const desktopCommands = [
+  "toggle-sidebar",
+  "open-settings",
+  "appearance-system",
+  "appearance-light",
+  "appearance-dark",
+] as const;
 
-export const desktopCommands: readonly DesktopCommand[] = ["toggle-sidebar"];
+export type DesktopCommand = (typeof desktopCommands)[number];
 
 export type DesktopBridge = {
   readonly platform: DesktopPlatform;

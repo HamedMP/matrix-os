@@ -1,4 +1,4 @@
-import { Bell, Cloud, GitBranch, Keyboard, LoaderCircle } from "lucide-react";
+import { Bell, Cloud, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useWorld } from "../world";
@@ -16,16 +16,15 @@ export const StatusBar = () => {
   const unavailable = world.computers.length - online;
   const working = world.sessions.filter((session) => session.status === "working").length;
   const needYou = world.sessions.filter((session) => session.status === "needs-you").length;
-  const branch = world.projects[0]?.branch;
 
   return (
-    <footer className="flex h-status-bar shrink-0 items-center gap-3.5 px-3.5 text-caption text-muted-foreground tabular-nums">
-      <Item icon={<Cloud />}>{`${online} online · ${unavailable} unavailable`}</Item>
-      {branch ? <Item icon={<GitBranch />}>{branch}</Item> : null}
+    <footer className="flex h-status-bar items-center gap-3.5 px-3.5 text-caption text-muted-foreground tabular-nums select-none">
+      <Item icon={<Cloud />}>
+        {unavailable > 0 ? `${online} online · ${unavailable} unavailable` : `${online} online`}
+      </Item>
       <span className="flex-1" />
-      <Item icon={<Keyboard />}>Shortcuts</Item>
-      <Item icon={<LoaderCircle />}>{`${working} working`}</Item>
-      <Item icon={<Bell />}>{`${needYou} need you`}</Item>
+      {working > 0 ? <Item icon={<LoaderCircle />}>{`${working} working`}</Item> : null}
+      {needYou > 0 ? <Item icon={<Bell />}>{`${needYou} need you`}</Item> : null}
     </footer>
   );
 };

@@ -25,10 +25,8 @@ catalog:
   babel-plugin-react-compiler: ^1.0.0
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1
-  dialkit: ^2.3.0
   electron: ^45.6.0
   lucide-react: ^1.80.0
-  motion: ^15.0.0
   react: ^19.3.0
   react-dom: ^19.3.0
   tailwind-merge: ^3.4.0

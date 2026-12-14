@@ -16,7 +16,6 @@ Status: proposed by the orchestrator on 2026-12-14; Hamed to confirm.
 - **Design system**: `DESIGN.md` (Google design.md format) is the source of truth; `scripts/ds-theme.ts`
   generates the Tailwind theme; every component has a `.meta.ts`; `scripts/ds-validate.ts` and
   `@shadcn/lint` enforce it after every agent edit and in CI.
-- **Fine tuning**: DialKit, dev-only, drives the design tokens live. Values are written back to `DESIGN.md`.
 - **Data first on fake data**: screens run on `@mos/client/simulated` until their contract is approved.
 
 ## Storage (open, needs Hamed)

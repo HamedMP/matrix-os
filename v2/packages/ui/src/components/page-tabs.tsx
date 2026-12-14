@@ -13,7 +13,7 @@ const PageTabs = <T extends string>({ tabs, value, onValueChange }: PageTabsProp
         <TabsPrimitive.Tab
           key={tab.value}
           value={tab.value}
-          className="h-7.5 pb-2 text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:font-medium data-active:text-foreground"
+          className="h-7.5 pb-2 text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:text-foreground"
         >
           {tab.label}
         </TabsPrimitive.Tab>

@@ -12,8 +12,7 @@ Hamed approves three things; agents verify everything else.
 
 1. Figma frame approved.
 2. A worker builds it in `apps/web` on the simulated world: every click, key, empty, loading and error
-   state. Fine details (timing, easing, radius, density) are tuned with the dev token tuner, then the
-   chosen values go back into `DESIGN.md`.
+   state.
 3. An evaluator agent with clean context (brief + diff only) runs the app in web and Electron on the
    fixtures, compares with the Figma screenshot and reports pass/fail per acceptance check.
 4. Hamed reviews in the browser and Electron. Fixes loop back to step 2.

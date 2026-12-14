@@ -1,5 +1,6 @@
 @layer components {
   .window-shell {
+    isolation: isolate;
     --shell-rail: var(--spacing-rail);
     --shell-side: var(--spacing-sidebar);
     display: grid;
@@ -20,6 +21,9 @@
 
   .window-shell > .shell-rail {
     grid-area: 2 / 1 / 3 / 2;
+    position: relative;
+    z-index: 1;
+    background: var(--color-chrome);
   }
 
   .window-shell > .shell-sidebar {
@@ -39,6 +43,8 @@
 
   .window-shell > .shell-workspace {
     grid-area: 1 / 3 / 3 / 4;
+    position: relative;
+    z-index: 1;
     margin: 6px 6px 0 0;
   }
 

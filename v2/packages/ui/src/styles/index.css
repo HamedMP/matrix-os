@@ -7,6 +7,7 @@
 @source "..";
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant hints-computer (&:where([data-hints="computer"] *));
 
 @utility app-drag {
   app-region: drag;

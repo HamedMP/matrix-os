@@ -142,15 +142,43 @@ const sendCommand = (command: DesktopCommand) => {
   if (target && !target.isDestroyed()) target.webContents.send("command", command);
 };
 
+const appearance = (label: string, command: DesktopCommand, source: "system" | "light" | "dark") => ({
+  label,
+  type: "radio" as const,
+  checked: nativeTheme.themeSource === source,
+  click: () => sendCommand(command),
+});
+
 const installMenu = () =>
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { role: "appMenu" },
+      {
+        role: "appMenu",
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => sendCommand("open-settings") },
+          { type: "separator" },
+          { role: "hide" },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      },
       { role: "editMenu" },
       {
         label: "View",
         submenu: [
           { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => sendCommand("toggle-sidebar") },
+          {
+            label: "Appearance",
+            submenu: [
+              appearance("System", "appearance-system", "system"),
+              appearance("Light", "appearance-light", "light"),
+              appearance("Dark", "appearance-dark", "dark"),
+            ],
+          },
           { type: "separator" },
           { role: "togglefullscreen" },
           { role: "resetZoom" },
@@ -166,7 +194,9 @@ const installMenu = () =>
 ipcMain.on("theme:set", (event, preference: unknown) => {
   if (!trustedSender(event)) return;
   const source = themePreferences.find((candidate) => candidate === preference);
-  if (source) nativeTheme.themeSource = source;
+  if (!source || nativeTheme.themeSource === source) return;
+  nativeTheme.themeSource = source;
+  installMenu();
 });
 
 let mainWindow: BrowserWindow | null = null;
