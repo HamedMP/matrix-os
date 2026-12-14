@@ -42,3 +42,13 @@ Status: decided by Hamed on 2026-12-14.
   If something other than the idle shell is running, closing asks first. Quitting the app (⌘Q) still keeps every
   terminal running, and they come back on the next launch.
 - Closing a chat archives it. Archived chats stay searchable in ⌘K and can be restored; deleting one asks first.
+
+## Several computers (Hamed, 2026-12-14; Figma "70 · Computers" approved)
+- Sidebar Tabs: under All computers, tabs are grouped per computer (collapsible); selecting one computer, project or
+  Space shows only its tabs ("Tabs · <place>").
+- ⌘T opens on the focused computer (or the project's or Space's); only under All computers it asks which. ⌥⌘T or
+  right-click on New terminal opens "New on…".
+- Sidebar rows stay 29px.
+- Closing a live Herdr tab ends it in Herdr too, after asking. Removing a computer uninstalls matrix-core there but
+  leaves running agents alone. Retrying after 20 s without a link, Offline after 2 min. Settings › Computers lists
+  every computer under an "All computers" row.
