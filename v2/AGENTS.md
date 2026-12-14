@@ -9,7 +9,10 @@ import from it, and do not copy code from it without a review note in the PR.
 
 Outside-in, one screen at a time:
 
-1. **Design**: the screen exists in Figma (file "Desktop app", page "Matrix 2.0"). No Figma, no screen.
+1. **Design**: the screen exists in the Figma file "Desktop app". Never reinvent a screen, icon or component
+   that is already designed there: search the "Matrix 2.0" page, the Studio page (its "03 · Components"
+   section is the base library) and the Studio info hierarchy page first, and build exactly that, with its
+   icons and assets. No Figma, no screen.
 2. **Prototype**: build it in `apps/web` on the simulated world (`@mos/client/simulated`). Every click,
    key, empty state and error state works on fake data. Hamed reviews it in the browser and in Electron.
 3. **Contract**: once the screen is approved, its data needs become types in `@mos/contracts` and
