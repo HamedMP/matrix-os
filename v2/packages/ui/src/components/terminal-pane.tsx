@@ -1,4 +1,4 @@
-import { Columns2, Maximize2, Minimize2, Rows2, X } from "lucide-react";
+import { Columns2, Maximize2, Minimize2, Power, Rows2, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
@@ -16,6 +16,7 @@ type TerminalPaneProps = {
   readonly onSplitDown: () => void;
   readonly onZoom: () => void;
   readonly onClose: () => void;
+  readonly onEnd?: () => void;
   readonly onPointerDown?: () => void;
   readonly children: ReactNode;
 };
@@ -32,6 +33,7 @@ const TerminalPane = ({
   onSplitDown,
   onZoom,
   onClose,
+  onEnd,
   onPointerDown,
   children,
 }: TerminalPaneProps) => (
@@ -66,7 +68,8 @@ const TerminalPane = ({
           active={zoomed}
           onClick={onZoom}
         />
-        <IconButton size="sm" label="Close pane" icon={<X />} onClick={onClose} />
+        {onEnd ? <IconButton size="sm" label="End terminal ⌥⌘W" icon={<Power />} onClick={onEnd} /> : null}
+        <IconButton size="sm" label="Close pane · keeps running ⌘W" icon={<X />} onClick={onClose} />
       </span>
     </header>
     <div className="relative min-h-0 flex-1">{children}</div>

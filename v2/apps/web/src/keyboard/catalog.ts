@@ -72,7 +72,9 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"] },
       { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"] },
       { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"] },
-      { id: "terminal-close-pane", label: "Close pane (last pane closes the tab)", keys: ["⌘", "W"] },
+      { id: "terminal-close-pane", label: "Close pane, keeps running (last pane closes the tab)", keys: ["⌘", "W"] },
+      { id: "terminal-end", label: "End terminal (asks first)", keys: ["⌘", "⌥", "W"] },
+      { id: "terminal-reopen", label: "Reopen last closed terminal", keys: ["⌘", "⇧", "T"] },
     ],
   },
   {

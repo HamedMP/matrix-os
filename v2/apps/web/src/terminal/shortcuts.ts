@@ -1,5 +1,7 @@
 import { modifierOf } from "../keyboard/keymap";
-import { closePane, moveFocus, selectedTab, splitFocused, toggleZoom, workspaceOf } from "./store";
+import { toast } from "@mos/ui/lib/toast";
+
+import { closePane, moveFocus, openTab, selectedTab, splitFocused, toggleZoom, workspaceOf } from "./store";
 import { panesOf } from "./tree";
 
 export const isPaneShortcut = (event: KeyboardEvent) =>
@@ -33,11 +35,36 @@ export const runPaneShortcut = (event: KeyboardEvent) => {
   return true;
 };
 
+const focusedInTerminal = () =>
+  document.activeElement instanceof HTMLElement && document.activeElement.closest(".xterm") !== null;
+
+export const noteStillRunning = () =>
+  toast({
+    id: "terminal-still-running",
+    title: "Still running in the background",
+    body: "⌘⇧T reopens it. To stop it for good, use End terminal (⏻) or ⌥⌘W.",
+    tone: "info",
+  });
+
 export const closeFocusedPane = () => {
-  if (!activeWorkspace || !(document.activeElement instanceof HTMLElement)) return false;
-  if (!document.activeElement.closest(".xterm")) return false;
+  if (!activeWorkspace || !focusedInTerminal()) return false;
   const tab = selectedTab(workspaceOf(activeWorkspace));
   if (!tab || panesOf(tab.tree).length < 2) return false;
+  const running = workspaceOf(activeWorkspace).panes[tab.focused]?.sessionId;
   closePane(activeWorkspace, tab.focused, true);
+  if (running) noteStillRunning();
+  return true;
+};
+
+export const focusedPane = () => {
+  if (!activeWorkspace) return null;
+  const tab = selectedTab(workspaceOf(activeWorkspace));
+  return tab ? { key: activeWorkspace, paneId: tab.focused } : null;
+};
+
+export const reopenLastClosed = (key: string) => {
+  const pane = workspaceOf(key).background[0];
+  if (!pane) return false;
+  openTab(key, pane);
   return true;
 };

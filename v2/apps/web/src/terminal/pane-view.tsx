@@ -6,7 +6,8 @@ import { useEffect, useRef, type RefObject } from "react";
 
 import { computerIcon, computerStatus } from "../labels";
 import { useTerminals } from "../world";
-import { isPaneShortcut } from "./shortcuts";
+import { requestEndTerminal } from "./end-terminal";
+import { isPaneShortcut, noteStillRunning } from "./shortcuts";
 import { useActiveLook, type TerminalLook } from "./looks";
 import { PaneNotice } from "./pane-notice";
 import { setPaneState, usePaneState } from "./runtime";
@@ -91,7 +92,11 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
         focusPane(workspaceKey, pane.id);
         toggleZoom(workspaceKey);
       }}
-      onClose={() => closePane(workspaceKey, pane.id, !ended)}
+      onClose={() => {
+        closePane(workspaceKey, pane.id, !ended);
+        if (!ended && pane.sessionId) noteStillRunning();
+      }}
+      {...(ended || !pane.sessionId ? {} : { onEnd: () => requestEndTerminal(workspaceKey, pane.id) })}
     >
       <TerminalSurface look={look} refTarget={element} />
       {state ? (

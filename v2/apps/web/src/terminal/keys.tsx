@@ -5,9 +5,10 @@ import { appById } from "../apps/registry";
 import { openApp } from "../desktop/windows";
 import { modifierOf } from "../keyboard/keymap";
 import { useWorld } from "../world";
-import { newTerminal, terminalAppId } from "./actions";
+import { newTerminal, terminalAppId, thisComputer, workspaceKeyOf } from "./actions";
+import { EndTerminalDialog, requestEndTerminal } from "./end-terminal";
 import { noteTerminalsKeepRunning } from "./quit";
-import { runPaneShortcut } from "./shortcuts";
+import { focusedPane, reopenLastClosed, runPaneShortcut } from "./shortcuts";
 
 const openTerminalApp = () => {
   const app = appById(terminalAppId);
@@ -27,6 +28,23 @@ export const TerminalKeys = () => {
         if (!event.repeat) newTerminal(router, world, openTerminalApp);
         return;
       }
+      if (modifierOf(event) === "⌘⌥" && event.code === "KeyW") {
+        const target = focusedPane();
+        if (!target) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) requestEndTerminal(target.key, target.paneId);
+        return;
+      }
+      if (modifierOf(event) === "⌘⇧" && event.code === "KeyT") {
+        const computer = thisComputer(world);
+        if (!computer) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || !reopenLastClosed(workspaceKeyOf(computer.id))) return;
+        void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
+        return;
+      }
       runPaneShortcut(event);
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -39,7 +57,7 @@ export const TerminalKeys = () => {
     };
   }, [router, world]);
 
-  return null;
+  return <EndTerminalDialog />;
 };
 
 export const runNewTerminal = (router: ReturnType<typeof useRouter>, world: Parameters<typeof newTerminal>[1]) =>
