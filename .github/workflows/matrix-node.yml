@@ -16,7 +16,7 @@ on:
       - "desktop/src/shared/matrix-node.ts"
       - "scripts/install.sh"
       - "scripts/release/stage-matrix-node.mjs"
-      - "tests/desktop/matrix-node-*.test.mjs"
+      - "tests/desktop/matrix-node-*.mjs"
       - "tests/scripts/matrix-node-*.test.mjs"
   push:
     branches: [main]
@@ -31,7 +31,7 @@ on:
       - "desktop/src/shared/matrix-node.ts"
       - "scripts/install.sh"
       - "scripts/release/stage-matrix-node.mjs"
-      - "tests/desktop/matrix-node-*.test.mjs"
+      - "tests/desktop/matrix-node-*.mjs"
       - "tests/scripts/matrix-node-*.test.mjs"
 
 permissions:
