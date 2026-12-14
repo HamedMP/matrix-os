@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from "rea
 import { flushSync } from "react-dom";
 
 import type { MatrixApp } from "../apps/registry";
+import { DesktopSettings } from "./desktop-settings";
 import { animateWindowIn, animateWindowOut, animateZoom } from "./motion";
 import {
   clampPosition,
@@ -23,13 +24,14 @@ type DesktopWindowProps = {
   readonly record: WindowRecord;
   readonly app: MatrixApp;
   readonly focused: boolean;
+  readonly hidden?: boolean;
   readonly layer: number;
   readonly area: Area;
 };
 
 const onControl = (target: EventTarget) => target instanceof Element && target.closest("button") !== null;
 
-export const DesktopWindow = ({ record, app, focused, layer, area }: DesktopWindowProps) => {
+export const DesktopWindow = ({ record, app, focused, hidden = false, layer, area }: DesktopWindowProps) => {
   const frame = useRef<HTMLElement>(null);
   const drag = useRef<Drag | null>(null);
   const leaving = useRef(false);
@@ -107,10 +109,10 @@ export const DesktopWindow = ({ record, app, focused, layer, area }: DesktopWind
     if (!onControl(event.target)) zoom();
   };
 
-  const Content = app.component;
+  const Content = app.id === "settings" ? DesktopSettings : app.component;
 
   return (
-    <div className="contents" hidden={record.minimized}>
+    <div className={record.minimized || hidden ? "hidden" : "contents"}>
       <WindowFrame
         ref={frame}
         title={app.name}

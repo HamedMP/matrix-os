@@ -1,6 +1,9 @@
+import { DesktopContextMenu } from "@mos/ui/components/desktop-context-menu";
 import { DesktopIcon } from "@mos/ui/components/desktop-icon";
 import { LauncherSearch } from "@mos/ui/components/launcher-search";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+
+import { Monitor } from "lucide-react";
 
 import type { MatrixApp } from "../apps/registry";
 import { animateWindowIn, animateWindowOut } from "./motion";
@@ -9,6 +12,8 @@ type LauncherProps = {
   readonly apps: readonly MatrixApp[];
   readonly onOpen: (app: MatrixApp) => void;
   readonly onClose: () => void;
+  readonly showOnDesktop: (app: MatrixApp) => void;
+  readonly trashed: readonly string[];
 };
 
 const arrows: Readonly<Record<string, "left" | "right" | "up" | "down">> = {
@@ -23,7 +28,7 @@ const columnsOf = (tiles: readonly HTMLButtonElement[]) => {
   return Math.max(1, tiles.filter((tile) => tile.offsetTop === top).length);
 };
 
-export const Launcher = ({ apps, onOpen, onClose }: LauncherProps) => {
+export const Launcher = ({ apps, onOpen, onClose, showOnDesktop, trashed }: LauncherProps) => {
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -104,13 +109,42 @@ export const Launcher = ({ apps, onOpen, onClose }: LauncherProps) => {
           onKeyDown={onSearchKey}
         />
       </div>
-      <p className="mt-4 text-small text-muted-foreground">
-        {matches.length > 0 ? "Open an app." : `No apps match “${query.trim()}”.`}
-      </p>
-      <div ref={grid} className="mt-5 flex w-full max-w-264 flex-wrap">
-        {matches.map((app) => (
-          <DesktopIcon key={app.id} size="launcher" label={app.name} icon={app.icon} onOpen={() => open(app)} />
-        ))}
+      {matches.length === 0 ? (
+        <p className="mt-4 text-small text-muted-foreground">No apps match “{query.trim()}”.</p>
+      ) : null}
+      <div ref={grid} className="mt-5 flex w-full max-w-264 flex-wrap justify-center">
+        {matches.map((app) => {
+          const tile = <DesktopIcon size="launcher" label={app.name} icon={app.icon} onOpen={() => open(app)} />;
+          return trashed.includes(`app:${app.id}`) ? (
+            <div
+              key={app.id}
+              onKeyDown={(event) => {
+                if (event.key === "Insert") {
+                  event.preventDefault();
+                  showOnDesktop(app);
+                }
+              }}
+            >
+              <DesktopContextMenu
+                groups={[
+                  [
+                    {
+                      id: "show-on-desktop",
+                      label: "Show on Desktop",
+                      shortcut: "Ins",
+                      icon: <Monitor />,
+                      onSelect: () => showOnDesktop(app),
+                    },
+                  ],
+                ]}
+              >
+                {tile}
+              </DesktopContextMenu>
+            </div>
+          ) : (
+            <div key={app.id}>{tile}</div>
+          );
+        })}
       </div>
     </div>
   );

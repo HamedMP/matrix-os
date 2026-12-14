@@ -29,6 +29,7 @@ import { createMediaTokens } from "./files/tokens.ts";
 import { registerNotifications } from "./notifications.ts";
 import { startTerminalHost } from "./link/host.ts";
 import { registerComputers } from "./computers/main.ts";
+import { registerWallpaperPhoto } from "./wallpaper-photo.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -395,6 +396,7 @@ if (!app.requestSingleInstanceLock()) {
       lockDownSession();
       installMenu();
       installCsp();
+      registerWallpaperPhoto(trustedSender);
       const computers = await registerComputers({
         ipc: ipcMain,
         isTrusted: trustedSender,
