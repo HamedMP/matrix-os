@@ -1,5 +1,6 @@
-import { ComputerId } from "@mos/contracts";
+import { ComputerId, type AgentInstallation, type ComputerId as ComputerKey } from "@mos/contracts";
 
+import { listPortAgents } from "../agent-list.ts";
 import { hostFiles } from "../files/index.ts";
 import type { FilesPort } from "../files/port.ts";
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
@@ -29,6 +30,7 @@ type SimulatedOptions = {
   readonly storage?: WorldStorage | null;
   readonly files?: FilesPort;
   readonly terminals?: TerminalsPort;
+  readonly agentInstallations?: Readonly<Partial<Record<ComputerKey, readonly AgentInstallation[]>>>;
 };
 
 export const createSimulatedClient = ({
@@ -36,6 +38,7 @@ export const createSimulatedClient = ({
   storage,
   files = hostFiles(),
   terminals = hostTerminals(),
+  agentInstallations,
 }: SimulatedOptions = {}): MatrixClient => {
   const store = storage === null ? undefined : (storage ?? browserStorage());
   const listeners = new Set<() => void>();
@@ -43,6 +46,7 @@ export const createSimulatedClient = ({
   return {
     files,
     terminals,
+    listAgents: async (computerId) => agentInstallations?.[computerId] ?? listPortAgents(terminals, computerId),
     snapshot: () => world,
     subscribe: (onChange) => {
       listeners.add(onChange);

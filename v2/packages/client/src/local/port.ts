@@ -1,4 +1,7 @@
 import type {
+  AgentId,
+  AgentInstallation,
+  ComputerId,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -11,6 +14,7 @@ import type {
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
 export type NewTerminal = {
+  readonly agentId?: AgentId;
   readonly cwd: string | null;
   readonly cols: number;
   readonly rows: number;
@@ -43,6 +47,7 @@ export type TerminalsPort = {
   readonly status: () => LinkStatus;
   readonly facts: () => readonly TerminalFacts[];
   readonly subscribe: (onChange: () => void) => () => void;
+  readonly listAgents?: (computerId: ComputerId) => Promise<readonly AgentInstallation[]>;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
   readonly rename: (sessionId: SessionId, title: string) => Promise<void>;
   readonly end: (sessionId: SessionId) => Promise<void>;

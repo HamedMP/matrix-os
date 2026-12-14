@@ -1,5 +1,6 @@
 import { UpdateRemoteComputer, type CommandResult, type LibraryCommandInput } from "@mos/contracts";
 
+import { listPortAgents } from "../agent-list.ts";
 import type { MatrixClient, WorldSnapshot } from "../index.ts";
 import { isLiveSpaceId, liveAdditions } from "./live.ts";
 import type { ComputersPort, ComputersState } from "./port.ts";
@@ -35,6 +36,10 @@ export const withComputers = (client: MatrixClient, computers: ComputersPort): M
   return {
     ...client,
     snapshot,
+    listAgents: (computerId) =>
+      computers.snapshot().computers.some((computer) => computer.id === computerId)
+        ? listPortAgents(computers.terminals(computerId), computerId)
+        : client.listAgents(computerId),
     subscribe: (onChange) => {
       const stopBase = client.subscribe(onChange);
       const stopComputers = computers.subscribe(onChange);
