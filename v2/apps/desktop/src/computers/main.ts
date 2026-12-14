@@ -13,6 +13,7 @@ import { MessageChannelMain, type IpcMain, type IpcMainInvokeEvent, type Utility
 import { z } from "zod";
 
 import type { SenderEvent } from "../files/sender.ts";
+import { setChatComputers } from "./chat.ts";
 import { joinHost } from "./join.ts";
 import { openRegistry } from "./registry.ts";
 import { readSshHosts } from "./ssh-config.ts";
@@ -42,9 +43,6 @@ export const registerComputers = async (deps: ComputersDeps) => {
     computers: list.map((computer) => ({ id: computer.id, host: computer.host })),
   });
 
-  const registry = await openRegistry(path.join(deps.userData, "computers.json"), (list) =>
-    link?.postMessage(tunnels(list), []),
-  );
   const roots = {
     packaged: deps.packaged,
     appDir: deps.appDir,
@@ -52,6 +50,11 @@ export const registerComputers = async (deps: ComputersDeps) => {
     cacheDir: path.join(deps.userData, "engine-cache"),
     env: deps.env,
   };
+  const registry = await openRegistry(path.join(deps.userData, "computers.json"), (list) => {
+    setChatComputers({ roots, ssh, computers: list });
+    link?.postMessage(tunnels(list), []);
+  });
+  setChatComputers({ roots, ssh, computers: registry.list() });
   const running = new Set<string>();
 
   const trusted =

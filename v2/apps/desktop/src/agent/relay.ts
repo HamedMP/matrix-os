@@ -137,10 +137,10 @@ export class AgentRelay {
     } else this.reply(attached, portId, { result: field(message, "result") });
   }
 
-  hostDown() {
+  hostDown(message = "The chat engine stopped. Try again.") {
     for (const attached of this.ports.values()) {
       for (const id of attached.pending) {
-        this.reply(attached, id, { error: { message: "The chat engine stopped. Try again." } });
+        this.reply(attached, id, { error: { message } });
       }
     }
   }

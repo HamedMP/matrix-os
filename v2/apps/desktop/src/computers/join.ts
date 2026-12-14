@@ -1,6 +1,7 @@
 import type { JoinProgress, JoinRequest, JoinStep, RemoteComputer } from "@mos/contracts";
 
 import { findCore, findEngine, platformOf, readPinName, sha256, type ArtifactRoots } from "./artifacts.ts";
+import { installChat } from "./chat.ts";
 import type { Registry } from "./registry.ts";
 import { handshake, probe, upload } from "./remote.ts";
 import { SshError, type SshOptions } from "./ssh.ts";
@@ -60,6 +61,8 @@ export const joinHost = async (
     } else if (!engine && !found.engineSum) {
       throw new SshError("missing-build", `No terminal engine for ${platform.engine}.`);
     }
+    tell("running", "Installing chat");
+    installed = (await installChat(deps.roots, ssh, request.host)) || installed;
     tell("done", installed ? "Installed" : "Up to date");
 
     step = "join";
