@@ -343,7 +343,6 @@ const gotLock = app.requestSingleInstanceLock(previewContext ? {
 const previewLease = previewContext && gotLock ? await claimPreviewProfile(dirname(app.getPath("userData"))).catch((error: unknown) => {
   logMainError("preview profile unavailable", error); app.exit(1); throw new Error("Preview profile is unavailable");
 }) : null;
-if (previewLease) app.once("will-quit", () => { void previewLease.release().catch((error: unknown) => logMainError("preview profile release failed", error)); });
 if (!gotLock) {
   app.quit();
 } else {
@@ -1069,6 +1068,7 @@ if (!gotLock) {
       // ask for the main window while one is still being created.
       let reopening: Promise<void> | null = null;
       reopenMainWindow = () => {
+        if (matrixNodeDraining) return Promise.resolve();
         if (mainWindow && !mainWindow.isDestroyed()) { focusMainWindow(); return Promise.resolve(); }
         reopening ??= (reopenPreviewWindow ? reopenPreviewWindow() : openMainWindow()).finally(() => { reopening = null; });
         return reopening;
@@ -1200,6 +1200,12 @@ if (!gotLock) {
       }
       return;
     }
+    handleUpdateBeforeQuit?.(event);
+    macActivityQuit?.allowWindowClose(event);
+  });
+
+  app.on("will-quit", (event) => {
+    // All windows have accepted the close. A veto must leave the node usable.
     if (desktopMatrixNode && !matrixNodeDrained) {
       event.preventDefault();
       matrixNodeDraining ??= desktopMatrixNode.stop()
@@ -1207,11 +1213,9 @@ if (!gotLock) {
         .finally(() => { matrixNodeDrained = true; app.quit(); });
       return;
     }
-    handleUpdateBeforeQuit?.(event);
-    macActivityQuit?.allowWindowClose(event);
-  });
-
-  app.on("will-quit", () => {
+    if (previewLease) {
+      void previewLease.release().catch((error: unknown) => logMainError("preview profile release failed", error));
+    }
     disposeNotifications?.();
     disposeNotifications = null;
     disposeDesktopPairing?.();
