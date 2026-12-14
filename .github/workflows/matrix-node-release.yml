@@ -1,0 +1,90 @@
+name: Matrix Node Release Artifacts
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/matrix-node-release.yml"
+      - "scripts/release/stage-matrix-node.mjs"
+      - "tests/scripts/matrix-node-distribution.test.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { target: armv7-unknown-linux-musleabihf, runner: ubuntu-latest, qemu: qemu-arm }
+          - { target: aarch64-apple-darwin, runner: macos-latest }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+    env:
+      TARGET: ${{ matrix.target }}
+      QEMU: ${{ matrix.qemu }}
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Test release artifact contract
+        run: node --test tests/scripts/matrix-node-distribution.test.mjs
+      - name: Install pinned Rust toolchain and target
+        working-directory: crates
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+      - name: Build Linux static binary
+        if: runner.os == 'Linux'
+        working-directory: crates
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/pip" install --quiet "cargo-zigbuild==0.24.1" "ziglang==0.17.1"
+          export PATH="$RUNNER_TEMP/zigbuild/bin:$PATH"
+          cargo zigbuild --release --locked --target "$TARGET"
+          binary="target/$TARGET/release/matrix-node"
+          readelf -d "$binary" > "$RUNNER_TEMP/matrix-node-dynamic"
+          readelf -l "$binary" > "$RUNNER_TEMP/matrix-node-headers"
+          ! grep -E 'NEEDED|INTERP' "$RUNNER_TEMP/matrix-node-dynamic" "$RUNNER_TEMP/matrix-node-headers"
+      - name: Build macOS binary
+        if: runner.os == 'macOS'
+        working-directory: crates
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Smoke test ARMv7 binary with QEMU
+        if: matrix.qemu != ''
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user
+      - name: Prepare release binary and checksum
+        run: |
+          binary="crates/target/$TARGET/release/matrix-node"
+          export HOME="$RUNNER_TEMP/node-home"
+          mkdir -p "$HOME"
+          version_line="$($QEMU "$binary" --version)"
+          read -r name version target extra <<< "$version_line"
+          test "$name" = matrix-node
+          test "$target" = "($TARGET)"
+          test -z "$extra"
+          $QEMU "$binary" self-check
+          node scripts/release/stage-matrix-node.mjs produce "$binary" "$RUNNER_TEMP/matrix-node-release" "$version" "$TARGET" "$(git rev-parse HEAD)"
+          {
+            git log -1 --format='commit=%H%ntree=%T'
+            git rev-parse HEAD:crates/Cargo.lock | sed 's/^/cargo_lock_blob=/'
+          } > "$RUNNER_TEMP/matrix-node-release/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: matrix-node-release-${{ matrix.target }}
+          path: ${{ runner.temp }}/matrix-node-release
+          if-no-files-found: error
+          retention-days: 14

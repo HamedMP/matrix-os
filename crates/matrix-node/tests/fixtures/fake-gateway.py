@@ -36,7 +36,8 @@ while buffered.count(b"\n") < 2:
     buffered += piece
 secret, identity = buffered.decode().split("\n")[:2]
 
-open_fds = sorted(int(name) for name in os.listdir("/proc/self/fd") if name.isdigit())
+fd_directory = "/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"
+open_fds = sorted(int(name) for name in os.listdir(fd_directory) if name.isdigit())
 with open(os.path.join(home, "seen.json"), "w") as out:
     json.dump({"env": dict(os.environ), "argv": sys.argv[1:], "identity": json.loads(identity),
                "secretLength": len(secret), "cwd": os.getcwd(), "fds": open_fds}, out)
@@ -49,7 +50,7 @@ if mode == "never-listen":
     time.sleep(600)
 
 bearer = secrets.token_urlsafe(32)
-state = {"claimed": False, "started": time.time()}
+state = {"claimed": False, "started": time.time(), "exit_armed": False}
 
 
 def watch_supervisor():
@@ -67,8 +68,6 @@ def watch_supervisor():
 threading.Thread(target=watch_supervisor, daemon=True).start()
 
 LATER_EXIT = {"crash-after": 1, "exit3-after": 3, "quit-after": 0}
-if mode in LATER_EXIT:
-    threading.Timer(0.5, lambda: os._exit(LATER_EXIT[mode])).start()
 
 listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 path = os.environ["MATRIX_SOCKET"]
@@ -118,7 +117,13 @@ while True:
         if headers.get("host") != "localhost" or "origin" in headers:
             reply(conn, 401, {"error": "unauthorized"})
         elif method == "GET" and target == "/health":
-            reply(conn, 200, {"state": health_state(), "version": "0.0.0-fake"})
+            health = health_state()
+            reply(conn, 200, {"state": health, "version": "0.0.0-fake"})
+            # Budget the ready window from observed readiness, excluding
+            # process startup, socket setup and bootstrap scheduling time.
+            if health == "ready" and state["claimed"] and mode in LATER_EXIT and not state["exit_armed"]:
+                state["exit_armed"] = True
+                threading.Timer(0.5, lambda: os._exit(LATER_EXIT[mode])).start()
         elif method == "POST" and target == "/bootstrap":
             ok = False
             try:

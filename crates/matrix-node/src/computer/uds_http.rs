@@ -236,6 +236,11 @@ mod tests {
                 asked.extend_from_slice(&chunk[..read]);
             }
             stream.write_all(reply).unwrap();
+            // Give the client EOF without closing its request side. On
+            // Darwin a full close can reset the socket before the client
+            // reads the reply, particularly when a POST body is in flight.
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            stream.read_to_end(&mut asked).unwrap();
             String::from_utf8(asked).unwrap()
         });
         (dir, thread)
