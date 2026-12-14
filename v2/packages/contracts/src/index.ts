@@ -1,9 +1,10 @@
 import { z } from "zod";
 
+import { SessionTreeFields } from "./agents.ts";
 import { AccountId, ComputerId, ProjectId, SessionId } from "./ids.ts";
-import { ChildKind } from "./terminal.ts";
 import { ComputerIcon, LibraryColor } from "./library.ts";
 
+export * from "./agents.ts";
 export * from "./ids.ts";
 export * from "./library.ts";
 export * from "./desktop.ts";
@@ -32,11 +33,10 @@ export const SessionStatus = z.enum(["working", "needs-you", "done", "failed", "
 export type SessionStatus = z.infer<typeof SessionStatus>;
 
 export const Session = z.object({
+  ...SessionTreeFields,
   id: SessionId,
   computerId: ComputerId,
   projectId: ProjectId.nullable(),
-  parentId: SessionId.nullable().optional(),
-  childKind: ChildKind.optional(),
   kind: SessionKind,
   title: z.string().min(1).max(120),
   harness: z.string().max(40).nullable(),

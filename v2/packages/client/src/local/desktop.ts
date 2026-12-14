@@ -1,4 +1,5 @@
 import {
+  AgentInstallations,
   AttachMessage,
   imageChunkBytes,
   ImageSaved,
@@ -124,6 +125,12 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
     subscribe: (onChange) => {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
+    },
+    listAgents: async (id) => {
+      if (status.state === "connecting") await waitForLink();
+      const computerId = status.computerId;
+      if (!computerId || (remote && computerId !== id)) throw new TerminalsError("unavailable");
+      return AgentInstallations.parse(await call("agents.list", { computerId }));
     },
     start: async (input) => {
       const computerId = status.computerId;

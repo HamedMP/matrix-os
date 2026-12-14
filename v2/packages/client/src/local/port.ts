@@ -1,5 +1,7 @@
 import type {
   AgentLaunch,
+  AgentInstallation,
+  ComputerId,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -47,6 +49,7 @@ export type TerminalsPort = {
   readonly status: () => LinkStatus;
   readonly facts: () => readonly TerminalFacts[];
   readonly subscribe: (onChange: () => void) => () => void;
+  readonly listAgents?: (computerId: ComputerId) => Promise<readonly AgentInstallation[]>;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
   readonly editLive?: (edit: LiveEdit) => Promise<LiveEdited>;
   readonly saveImage: (sessionId: SessionId, image: Blob) => Promise<string>;

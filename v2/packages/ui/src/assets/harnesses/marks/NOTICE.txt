@@ -1,0 +1,6 @@
+The distributed artwork includes brand assets from LobeHub (MIT), Simple Icons
+(CC0), Lucide and Feather (ISC and MIT), and Oh My Pi (MIT). See the license
+files in this directory. The working spinner is under Apache 2.0.
+
+Factory Droid uses the icon shipped by Factory AI in its Apache 2.0 Zed
+extension. Maki uses the favicon from its MIT-licensed repository.

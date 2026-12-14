@@ -1,5 +1,5 @@
 import { terminalLabel, type ComputersState } from "@mos/client";
-import type { ChildKind, LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
+import type { SessionChildKind, LiveTerminal, LiveWorld, SessionId, TerminalFacts } from "@mos/contracts";
 
 export const liveDetail = (world: LiveWorld, terminal: LiveTerminal) => {
   const reported = world.details?.[terminal.address];
@@ -43,7 +43,7 @@ export const liveFacts = (state: ComputersState, computerId?: string) => {
 
 export type Lineage = {
   readonly parentId?: SessionId | null;
-  readonly childKind?: ChildKind;
+  readonly childKind?: SessionChildKind;
   readonly turn?: number;
   readonly depth?: number;
 };

@@ -2,6 +2,7 @@ pub(crate) mod agents;
 mod attach;
 pub mod contracts;
 mod images;
+mod inventory;
 mod shell;
 mod terminal;
 
@@ -21,6 +22,7 @@ const METHODS: &[&str] = &[
     "terminals.image",
     "terminals.rename",
     "terminals.end",
+    "agents.list",
     "live.edit",
     "live.world",
     "live.sessions",
@@ -188,6 +190,11 @@ async fn dispatch(
             crate::layout::rpc(core.paths.clone(), method, params).await
         }
         "terminals.image" => planes.upload.receive(&core.paths, params).await,
+        "agents.list" if params["computerId"] == core.computer => inventory::list()
+            .await
+            .map(|items| json!(items))
+            .map_err(|_| Error::Invalid("agent inventory unavailable")),
+        "agents.list" => Err(Error::Params),
         "core.status" => Ok(json!(*core.status.borrow())),
         "core.stop" => Ok(json!({})),
         "terminals.attach" if crate::attach::claims(&params) => {

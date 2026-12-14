@@ -43,6 +43,7 @@ export const LiveEdited = z.strictObject({
 export type LiveEdited = z.infer<typeof LiveEdited>;
 
 export const ControlMethod = z.enum([
+  "agents.list",
   "live.edit",
   "terminals.start",
   "terminals.image",

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { ComputerId, SessionId } from "./ids.ts";
-import { ChildKind } from "./terminal.ts";
+import { SessionChildKind } from "./agents.ts";
 import { ComputerIcon, LibraryColor } from "./library.ts";
 
 const Text = (max: number) => z.string().max(max);
@@ -168,7 +168,7 @@ const LiveDetail = z.strictObject({
   turn: z.int().nonnegative(),
   program: Text(64).nullable(),
   parentId: SessionId.nullable(),
-  childKind: ChildKind,
+  childKind: SessionChildKind,
 });
 
 export const LiveWorld = z.object({
