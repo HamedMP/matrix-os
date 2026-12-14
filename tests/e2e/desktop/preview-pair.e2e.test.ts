@@ -215,11 +215,16 @@ await import(${JSON.stringify(pathToFileURL(main).href)});`);
     await stage("owner-renderer-state");
     expect(await opened.owner.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)!.webContents.isCrashed(), ownerWindowId),
       "Verified reopen must recover a crashed renderer before acknowledging success").toBe(false);
-    // Playwright's old Page retains its crash marker. Inspect the actual reloaded
-    // renderer through Electron instead; preload, normal IPC and AuthService stay real.
+    // Playwright's old Page retains its crash marker. Electron's did-finish-load
+    // can precede the React boot and preview metadata IPC on a busy runner.
     await stage("owner-renderer-ready");
     await expect.poll(async () => opened.owner.app.evaluate(async ({ BrowserWindow }, id) =>
-      BrowserWindow.fromId(id)!.webContents.executeJavaScript('document.body.textContent.includes("Collaboration preview")'), ownerWindowId)).toBe(true);
+      BrowserWindow.fromId(id)!.webContents.executeJavaScript(
+        `Array.from(document.querySelectorAll('[role="status"][data-status-banner]'), banner => banner.textContent)`,
+      ), ownerWindowId), {
+      timeout: 10_000,
+      message: "The reloaded renderer must show the owner's pinned preview banner",
+    }).toContainEqual(expect.stringContaining(`Collaboration preview · Owner · PR #${manifest.pr} · ${sha.slice(0, 12)}`));
     await stage("owner-renderer-auth");
     expect(await opened.owner.app.evaluate(async ({ BrowserWindow }, id) =>
       BrowserWindow.fromId(id)!.webContents.executeJavaScript('window.operator.invoke("auth:status", {})'), ownerWindowId))
