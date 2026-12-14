@@ -17,6 +17,7 @@ const BACK_LEFT = 16 - (BACK_TARGET - BACK_ICON_SIZE) / 2;
 
 export interface AuthFormScreenProps {
   title: string;
+  /** A line of secondary text, or a node of its own (such as text with a link). */
   subtitle?: ReactNode;
   /** Shows the back button. `null` when there is nowhere to go back to. */
   onBack: (() => void) | null;
@@ -48,7 +49,7 @@ export function AuthFormScreen({ title, subtitle, onBack, children, testID }: Au
             <Text accessibilityRole="header" style={styles.title}>
               {title}
             </Text>
-            {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+            {typeof subtitle === "string" ? <Text style={styles.subtitle}>{subtitle}</Text> : subtitle}
           </View>
           {children}
         </View>

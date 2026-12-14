@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
-import { AccessibilityInfo, ActivityIndicator } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, View } from "react-native";
 
 import { Button, type ButtonVariant } from "../components/ui/Button";
 import { Icon } from "../components/ui/Icon";
@@ -89,6 +89,21 @@ describe("Button", () => {
       alignItems: "center",
       gap: 6,
     });
+  });
+
+  it("draws given artwork in place of the icon, such as a logo in its own colours", () => {
+    render(
+      <Button
+        label="Continue with Google"
+        variant="outline"
+        icon={AddIcon}
+        leading={<View testID="google-logo" />}
+        testID="google"
+      />,
+    );
+
+    expect(screen.getByTestId("google-content").props.children[0].props.testID).toBe("google-logo");
+    expect(screen.UNSAFE_queryByType(Icon)).toBeNull();
   });
 
   it("calls onPress when pressed", () => {

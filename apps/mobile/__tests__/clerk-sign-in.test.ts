@@ -1,8 +1,12 @@
 import {
+  AccountNotFoundError,
+  CodeVerificationError,
   EmailCodeSignInError,
   MAX_VERIFICATION_CODE_INPUT_LENGTH,
-  PasswordUnavailableError,
-  signInWithPassword,
+  WrongPasswordError,
+  sendEmailCode,
+  startEmailSignIn,
+  submitPassword,
   supportsPassword,
   describeClerkError,
   describeKnownClerkError,
@@ -12,7 +16,6 @@ import {
   isLikelyEmail,
   isValidVerificationCode,
   normalizeSignInIdentifier,
-  requestEmailCode,
   submitEmailCode,
 } from "../lib/clerk-sign-in";
 
@@ -171,78 +174,6 @@ describe("supportsPassword", () => {
   });
 });
 
-describe("signInWithPassword", () => {
-  function passwordSignIn(result: Record<string, unknown>) {
-    return { create: jest.fn(() => Promise.resolve(result)) };
-  }
-
-  it("signs in with one call and returns the session id", async () => {
-    const signIn = passwordSignIn({ status: "complete", createdSessionId: "sess_1" });
-
-    const sessionId = await signInWithPassword(signIn as never, "Neo@Matrix-OS.com", "hunter2");
-
-    expect(signIn.create).toHaveBeenCalledWith({
-      identifier: "neo@matrix-os.com",
-      strategy: "password",
-      password: "hunter2",
-    });
-    expect(sessionId).toBe("sess_1");
-  });
-
-  it("flags an account with no password so the caller can offer a code", async () => {
-    const signIn = {
-      create: jest.fn(() =>
-        Promise.reject({
-          errors: [
-            {
-              code: "strategy_for_user_invalid",
-              longMessage: "The verification strategy is not valid for this account",
-            },
-          ],
-        }),
-      ),
-    };
-
-    await expect(
-      signInWithPassword(signIn as never, "neo@matrix-os.com", "hunter2"),
-    ).rejects.toBeInstanceOf(PasswordUnavailableError);
-  });
-
-  it("surfaces the Clerk message for a wrong password", async () => {
-    const signIn = {
-      create: jest.fn(() =>
-        Promise.reject({
-          errors: [{ code: "form_password_incorrect", longMessage: "Password is incorrect." }],
-        }),
-      ),
-    };
-
-    await expect(
-      signInWithPassword(signIn as never, "neo@matrix-os.com", "wrong"),
-    ).rejects.toThrow("Password is incorrect.");
-  });
-
-  it.each([
-    ["   ", "hunter2"],
-    ["neo@matrix-os.com", ""],
-  ])("rejects incomplete credentials before calling Clerk (%s)", async (identifier, password) => {
-    const signIn = passwordSignIn({ status: "complete", createdSessionId: "sess_1" });
-
-    await expect(
-      signInWithPassword(signIn as never, identifier, password),
-    ).rejects.toBeInstanceOf(EmailCodeSignInError);
-    expect(signIn.create).not.toHaveBeenCalled();
-  });
-
-  it("reports an incomplete sign-in instead of silently succeeding", async () => {
-    const signIn = passwordSignIn({ status: "needs_second_factor" });
-
-    await expect(
-      signInWithPassword(signIn as never, "neo@matrix-os.com", "hunter2"),
-    ).rejects.toThrow(/could not be completed/i);
-  });
-});
-
 function createSignIn(overrides: Record<string, unknown> = {}) {
   const attempt: Record<string, unknown> = {
     status: "needs_first_factor",
@@ -261,59 +192,155 @@ function createSignIn(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("requestEmailCode", () => {
-  it("creates the attempt and prepares the email code factor", async () => {
-    const { signIn, attempt } = createSignIn();
+function clerkError(code: string, longMessage = "Whatever Clerk chose to say about it.") {
+  return { errors: [{ code, longMessage }] };
+}
 
-    const result = await requestEmailCode(signIn as never, "neo@matrix-os.com");
+describe("startEmailSignIn", () => {
+  it("looks the account up by its lowercased email and reports how it can sign in", async () => {
+    const { signIn, attempt } = createSignIn({
+      supportedFirstFactors: [
+        { strategy: "password" },
+        { strategy: "email_code", emailAddressId: "idn_1", safeIdentifier: "n***@matrix-os.com" },
+      ],
+    });
+
+    const result = await startEmailSignIn(signIn as never, "  Neo@Matrix-OS.com ");
 
     expect(signIn.create).toHaveBeenCalledWith({ identifier: "neo@matrix-os.com" });
-    expect(attempt.prepareFirstFactor).toHaveBeenCalledWith({
-      strategy: "email_code",
-      emailAddressId: "idn_1",
-    });
     expect(result.attempt).toBe(attempt);
-    expect(result.maskedIdentifier).toBe("n***@matrix-os.com");
-  });
-
-  it("falls back to the typed identifier when Clerk returns no safe identifier", async () => {
-    const { signIn } = createSignIn({
-      supportedFirstFactors: [{ strategy: "email_code", emailAddressId: "idn_1" }],
+    expect(result.methods).toEqual({
+      password: true,
+      emailCode: { strategy: "email_code", emailAddressId: "idn_1", safeIdentifier: "n***@matrix-os.com" },
     });
-
-    const result = await requestEmailCode(signIn as never, "neo@matrix-os.com");
-
-    expect(result.maskedIdentifier).toBe("neo@matrix-os.com");
+    expect(attempt.prepareFirstFactor).not.toHaveBeenCalled();
   });
 
-  it("rejects an empty identifier before calling Clerk", async () => {
+  it("reports an account without a password, which signs in with a code", async () => {
     const { signIn } = createSignIn();
 
-    await expect(requestEmailCode(signIn as never, "   ")).rejects.toBeInstanceOf(
-      EmailCodeSignInError,
-    );
+    const { methods } = await startEmailSignIn(signIn as never, "neo@matrix-os.com");
+
+    expect(methods.password).toBe(false);
+    expect(methods.emailCode?.emailAddressId).toBe("idn_1");
+  });
+
+  it("asks for a real email address before calling Clerk", async () => {
+    const { signIn } = createSignIn();
+
+    await expect(startEmailSignIn(signIn as never, "neo")).rejects.toThrow("Enter a valid email address.");
     expect(signIn.create).not.toHaveBeenCalled();
   });
 
-  it("explains that the account has no email code option instead of hanging", async () => {
-    const { signIn } = createSignIn({ supportedFirstFactors: [{ strategy: "oauth_google" }] });
+  it("says when no account uses that email", async () => {
+    const signIn = { create: jest.fn(() => Promise.reject(clerkError("form_identifier_not_found"))) };
 
-    await expect(requestEmailCode(signIn as never, "neo@matrix-os.com")).rejects.toThrow(
-      /Google or GitHub/,
+    const failure = startEmailSignIn(signIn as never, "nobody@matrix-os.com");
+
+    await expect(failure).rejects.toBeInstanceOf(AccountNotFoundError);
+    await expect(failure).rejects.toThrow("We couldn’t find an account with that email.");
+  });
+
+  it("uses this app's own words for any other Clerk failure", async () => {
+    const signIn = { create: jest.fn(() => Promise.reject(clerkError("form_param_format_invalid", "pq: leaked"))) };
+
+    await expect(startEmailSignIn(signIn as never, "neo@matrix-os.com")).rejects.toThrow(
+      "We couldn’t start sign-in. Try again in a moment.",
     );
   });
 
-  it("surfaces the Clerk message when the account does not exist", async () => {
-    const signIn = {
-      create: jest.fn(() =>
-        Promise.reject({
-          errors: [{ code: "form_identifier_not_found", longMessage: "Couldn't find your account." }],
-        }),
-      ),
-    };
+  it("points an account with neither a password nor an email code at the other providers", async () => {
+    const { signIn } = createSignIn({ supportedFirstFactors: [{ strategy: "oauth_google" }] });
 
-    await expect(requestEmailCode(signIn as never, "ghost@matrix-os.com")).rejects.toThrow(
-      "Couldn't find your account.",
+    await expect(startEmailSignIn(signIn as never, "neo@matrix-os.com")).rejects.toThrow(
+      "This account doesn’t use email sign-in. Continue with Apple, Google or GitHub instead.",
+    );
+  });
+});
+
+describe("submitPassword", () => {
+  it("signs in with the password on the same attempt and returns the session", async () => {
+    const { attempt } = createSignIn();
+
+    await expect(submitPassword(attempt as never, "hunter2")).resolves.toBe("sess_1");
+    expect(attempt.attemptFirstFactor).toHaveBeenCalledWith({ strategy: "password", password: "hunter2" });
+  });
+
+  it("asks for the password before calling Clerk", async () => {
+    const { attempt } = createSignIn();
+
+    await expect(submitPassword(attempt as never, "")).rejects.toThrow("Enter your password.");
+    expect(attempt.attemptFirstFactor).not.toHaveBeenCalled();
+  });
+
+  it("says a wrong password is wrong, and offers the code", async () => {
+    const { attempt } = createSignIn({
+      attemptFirstFactor: jest.fn(() => Promise.reject(clerkError("form_password_incorrect"))),
+    });
+
+    const failure = submitPassword(attempt as never, "nope");
+
+    await expect(failure).rejects.toBeInstanceOf(WrongPasswordError);
+    await expect(failure).rejects.toThrow("That password isn’t right. Try again or email yourself a code.");
+  });
+
+  it("asks the user to wait after too many tries", async () => {
+    const { attempt } = createSignIn({
+      attemptFirstFactor: jest.fn(() => Promise.reject(clerkError("too_many_requests"))),
+    });
+
+    await expect(submitPassword(attempt as never, "nope")).rejects.toThrow(
+      "Too many attempts. Wait a few minutes, then try again.",
+    );
+  });
+
+  it("keeps this app's copy for a locked account", async () => {
+    const { attempt } = createSignIn({
+      attemptFirstFactor: jest.fn(() => Promise.reject(clerkError("user_locked"))),
+    });
+
+    await expect(submitPassword(attempt as never, "nope")).rejects.toThrow(
+      "This account is locked. Try again later or contact support.",
+    );
+  });
+
+  it("reports a sign-in that needs more than a password instead of silently succeeding", async () => {
+    const { attempt } = createSignIn({
+      attemptFirstFactor: jest.fn(() => Promise.resolve({ status: "needs_second_factor" })),
+    });
+
+    await expect(submitPassword(attempt as never, "hunter2")).rejects.toThrow(/could not be completed/i);
+  });
+});
+
+describe("sendEmailCode", () => {
+  const factor = { strategy: "email_code" as const, emailAddressId: "idn_1", safeIdentifier: "n***@matrix-os.com" };
+
+  it("emails a code to the account's address", async () => {
+    const { attempt } = createSignIn();
+
+    await sendEmailCode(attempt as never, factor);
+
+    expect(attempt.prepareFirstFactor).toHaveBeenCalledWith({ strategy: "email_code", emailAddressId: "idn_1" });
+  });
+
+  it("uses this app's own words when the code cannot be sent", async () => {
+    const { attempt } = createSignIn({
+      prepareFirstFactor: jest.fn(() => Promise.reject(clerkError("internal_error", "pq: leaked"))),
+    });
+
+    await expect(sendEmailCode(attempt as never, factor)).rejects.toThrow(
+      "We couldn’t send the code. Try again in a moment.",
+    );
+  });
+
+  it("asks the user to wait when codes are being sent too often", async () => {
+    const { attempt } = createSignIn({
+      prepareFirstFactor: jest.fn(() => Promise.reject(clerkError("too_many_requests"))),
+    });
+
+    await expect(sendEmailCode(attempt as never, factor)).rejects.toThrow(
+      "Too many attempts. Wait a few minutes, then try again.",
     );
   });
 });
@@ -360,16 +387,21 @@ describe("submitEmailCode", () => {
     );
   });
 
-  it("surfaces the Clerk message for an incorrect code", async () => {
+  it.each([
+    ["form_code_incorrect", "wrong", "That code isn’t right. Check the email and try again."],
+    ["verification_expired", "expired", "This code has expired. Send a new one."],
+    ["too_many_requests", "locked", "Too many attempts. Wait a few minutes, then try again."],
+    ["verification_failed", "locked", "Too many attempts. Wait a few minutes, then try again."],
+    ["internal_error", "other", "That code didn’t work. Send a new one and try again."],
+  ])("names a %s failure as %s, in this app's words", async (code, kind, copy) => {
     const { attempt } = createSignIn({
-      attemptFirstFactor: jest.fn(() =>
-        Promise.reject({ errors: [{ longMessage: "Incorrect code. Try again." }] }),
-      ),
+      attemptFirstFactor: jest.fn(() => Promise.reject(clerkError(code))),
     });
 
-    await expect(submitEmailCode(attempt as never, "000000")).rejects.toThrow(
-      "Incorrect code. Try again.",
-    );
+    const failure = submitEmailCode(attempt as never, "000000");
+
+    await expect(failure).rejects.toMatchObject({ kind, message: copy });
+    await expect(failure).rejects.toBeInstanceOf(CodeVerificationError);
   });
 });
 

@@ -6,8 +6,8 @@ describe("how the root screens come and go", () => {
     expect(ROOT_SCREEN_OPTIONS["(drawer)"]).toMatchObject({ animation: "fade" });
   });
 
-  it("pushes the settings pages as pages, which go back with a swipe from the edge", () => {
-    for (const name of ["settings-detail", "integration-detail"] as const) {
+  it("pushes the settings pages and the self-hosted sign-in as pages, which go back with a swipe from the edge", () => {
+    for (const name of ["settings-detail", "integration-detail", "sign-in-computer"] as const) {
       expect(ROOT_SCREEN_OPTIONS[name]).not.toHaveProperty("presentation");
       expect(ROOT_SCREEN_OPTIONS[name]).not.toHaveProperty("gestureEnabled");
     }
