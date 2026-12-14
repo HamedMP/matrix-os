@@ -42,6 +42,21 @@ colors:
     brand: "#748e59"
     brand-foreground: "#fafafa"
     scrim: "#00000066"
+    window-close: "#ff5f57"
+    window-minimize: "#febc2e"
+    window-zoom: "#28c840"
+    window-inactive: "#a3a3a3"
+    window-glyph: "#0000008c"
+    wallpaper-glow: "#748e59"
+    wallpaper-glow-cool: "#3b82f6"
+    shadow-contact: "#0000000f"
+    shadow-float: "#0000001f"
+    shadow-window: "#00000038"
+    tag-orange: "#d9730d"
+    tag-green: "#2f9e5f"
+    tag-blue: "#2f6fe4"
+    tag-purple: "#8b5cf6"
+    tag-pink: "#d6407f"
   dark:
     background: "#0c0c0c"
     foreground: "#f0f0f0"
@@ -81,6 +96,21 @@ colors:
     brand: "#9ac059"
     brand-foreground: "#171f0a"
     scrim: "#0000009e"
+    window-close: "#ff5f57"
+    window-minimize: "#febc2e"
+    window-zoom: "#28c840"
+    window-inactive: "#4a4a4a"
+    window-glyph: "#0000008c"
+    wallpaper-glow: "#748e59"
+    wallpaper-glow-cool: "#3b82f6"
+    shadow-contact: "#00000033"
+    shadow-float: "#00000066"
+    shadow-window: "#0000008c"
+    tag-orange: "#f59e4b"
+    tag-green: "#5cc98c"
+    tag-blue: "#6ea3f7"
+    tag-purple: "#a98bfa"
+    tag-pink: "#f07ab0"
 typography:
   title:
     fontFamily: Geist Variable
@@ -129,6 +159,7 @@ rounded:
   md: 8px
   lg: 10px
   xl: 14px
+  dock: 18px
   full: 999px
 spacing:
   titlebar: 36px
@@ -196,6 +227,16 @@ Token names follow shadcn so components and models share one vocabulary. Matrix 
   Avoid for anything that is not a state; use `brand` for brand moments.
 - **brand**: Matrix green. Use: onboarding, empty states, logo. Avoid: buttons and links.
 - **scrim**: dims the workspace behind a dialog.
+- **window-close / window-minimize / window-zoom**: the three lights of a Desktop window, from the Figma
+  Desktop frames (macOS colours, so they read as window controls). **window-inactive**: all three lights
+  on an unfocused window. **window-glyph**: the ×, − and zoom marks shown on the lights on hover.
+- **wallpaper-glow / wallpaper-glow-cool**: the two blurred glows of the calm Desktop wallpaper (brand
+  green bottom right, a faint blue top left). Avoid anywhere else; use `brand`.
+- **shadow-contact / shadow-float / shadow-window**: shadow colours for floating surfaces. Float (dock,
+  menus, unfocused windows) is `0 8px 24px shadow-float, 0 1px 2px shadow-contact`; a focused window is
+  `0 24px 64px shadow-window, 0 2px 4px shadow-contact`.
+- **tag-***: the colour a person picks for a project or Space icon. Use: that icon and its swatch only.
+  Avoid for state; use `status-*`.
 
 ## Typography
 
@@ -219,7 +260,7 @@ Flat by default: borders, not shadows, separate surfaces. Menus and dialogs get 
 ## Shapes
 
 `rounded-sm` (6) controls and rows, `rounded-md` (8) tabs and inputs, `rounded-lg` (10) cards,
-`rounded-xl` (14) dialogs, `rounded-full` pills and dots.
+`rounded-xl` (14) dialogs and Desktop windows, `rounded-dock` (18) the Desktop dock, `rounded-full` pills and dots.
 
 ## Motion & Micro-interaction
 

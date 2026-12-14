@@ -5,18 +5,18 @@ export const desktopIconMeta = {
   whenNotToUse: [
     {
       when: "An app in the dock",
-      why: "Desktop icons carry a visible label and a 52 px tile; the dock uses 44 px tiles, a tooltip and a running dot.",
+      why: "Desktop icons carry a visible label under a 52 px icon (64 px in the launcher); the dock uses 44 px icons, a tooltip and a running dot.",
       instead: "<DockItem>",
     },
     {
       when: "A file or project in a list",
-      why: "Desktop icons launch apps on the wallpaper; lists need rows that fit text and metadata.",
+      why: "Desktop icons launch apps on the wallpaper or in the launcher; lists need rows that fit text and metadata.",
       instead: "a row inside a <Card>",
     },
   ],
-  limits: { maxLabelChars: 14 },
-  aliases: ["app shortcut"],
+  limits: { maxLabelChars: 16 },
+  aliases: ["app shortcut", "launcher tile"],
   allowedClasses: [],
   allowedStyles: [],
-  example: '<DesktopIcon label="Notes" icon={<NotebookPen />} onOpen={() => openApp("notes")} />',
+  example: '<DesktopIcon label="Notes" icon={<AppIcon name="notes" />} onOpen={() => openApp(notes)} />',
 } satisfies ComponentMeta;

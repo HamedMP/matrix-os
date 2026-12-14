@@ -10,7 +10,7 @@ export const dockMeta = {
     },
     {
       when: "A toolbar of actions inside a window",
-      why: "Dock items are 44 px app tiles with a running dot; actions need labels or compact icon buttons.",
+      why: "Dock items are 44 px 3D app icons with a running dot; actions need labels or compact icon buttons.",
       instead: "<IconButton> or <Button>",
     },
   ],
@@ -19,5 +19,5 @@ export const dockMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    '<Dock><DockItem label="Notes" icon={<NotebookPen />} running={open} onSelect={launch} /><DockSeparator /></Dock>',
+    '<Dock><DockItem label="Notes" icon={<AppIcon name="notes" />} running={open} onSelect={launch} /><DockSeparator /></Dock>',
 } satisfies ComponentMeta;

@@ -14,25 +14,54 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    background:
-      radial-gradient(
-        ellipse 62% 70% at 76% 84%,
-        color-mix(in oklab, var(--color-brand) 22%, transparent),
-        transparent 72%
-      ),
-      radial-gradient(
-        ellipse 42% 48% at 12% 14%,
-        color-mix(in oklab, var(--color-status-working) 8%, transparent),
-        transparent 72%
-      ),
-      var(--color-chrome);
+    background: var(--color-chrome);
+  }
+
+  .desktop-surface::before,
+  .desktop-surface::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    border-radius: 50%;
+    pointer-events: none;
+    transform: translateZ(0);
+  }
+
+  .desktop-surface::before {
+    top: -9.26%;
+    left: -8.33%;
+    width: 41.67%;
+    height: 48.61%;
+    background: var(--color-wallpaper-glow-cool);
+    opacity: 0.08;
+    filter: blur(100px);
+  }
+
+  .desktop-surface::after {
+    top: 48.61%;
+    left: 44.44%;
+    width: 62.5%;
+    height: 69.44%;
+    background: var(--color-wallpaper-glow);
+    opacity: 0.22;
+    filter: blur(110px);
+  }
+
+  .desktop-launcher {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    overflow-y: auto;
+    padding-bottom: calc(var(--spacing) * 24);
+    background: color-mix(in oklab, var(--color-chrome) 50%, transparent);
+    backdrop-filter: blur(24px) saturate(1.4);
   }
 
   .desktop-dock {
     position: absolute;
     bottom: calc(var(--spacing) * 2.5);
     left: 50%;
-    z-index: 30;
+    z-index: 50;
     translate: -50% 0;
   }
 }

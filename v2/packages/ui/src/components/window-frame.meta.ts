@@ -19,5 +19,5 @@ export const windowFrameMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    "<WindowFrame title={app.name} icon={<app.icon />} focused={focused} x={w.x} y={w.y} width={w.width} height={w.height} layer={layer} onClose={close} onMinimize={minimize} onFocus={focus} header={dragHandlers}>{content}</WindowFrame>",
+    '<WindowFrame title={app.name} subtitle="Main computer" icon={<AppIcon name="notes" />} focused={focused} zoomed={w.maximized} x={x} y={y} width={width} height={height} layer={layer} onClose={close} onMinimize={minimize} onZoom={zoom} onFocus={focus} header={dragHandlers}>{content}</WindowFrame>',
 } satisfies ComponentMeta;

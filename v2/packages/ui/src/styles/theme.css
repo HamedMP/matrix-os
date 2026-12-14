@@ -40,6 +40,21 @@
   --brand: #748e59;
   --brand-foreground: #fafafa;
   --scrim: #00000066;
+  --window-close: #ff5f57;
+  --window-minimize: #febc2e;
+  --window-zoom: #28c840;
+  --window-inactive: #a3a3a3;
+  --window-glyph: #0000008c;
+  --wallpaper-glow: #748e59;
+  --wallpaper-glow-cool: #3b82f6;
+  --shadow-contact: #0000000f;
+  --shadow-float: #0000001f;
+  --shadow-window: #00000038;
+  --tag-orange: #d9730d;
+  --tag-green: #2f9e5f;
+  --tag-blue: #2f6fe4;
+  --tag-purple: #8b5cf6;
+  --tag-pink: #d6407f;
   --duration-press: 160ms;
   --duration-menu-in: 165ms;
   --duration-menu-out: 145ms;
@@ -90,6 +105,21 @@
   --brand: #9ac059;
   --brand-foreground: #171f0a;
   --scrim: #0000009e;
+  --window-close: #ff5f57;
+  --window-minimize: #febc2e;
+  --window-zoom: #28c840;
+  --window-inactive: #4a4a4a;
+  --window-glyph: #0000008c;
+  --wallpaper-glow: #748e59;
+  --wallpaper-glow-cool: #3b82f6;
+  --shadow-contact: #00000033;
+  --shadow-float: #00000066;
+  --shadow-window: #0000008c;
+  --tag-orange: #f59e4b;
+  --tag-green: #5cc98c;
+  --tag-blue: #6ea3f7;
+  --tag-purple: #a98bfa;
+  --tag-pink: #f07ab0;
 }
 
 @theme inline {
@@ -131,6 +161,21 @@
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-scrim: var(--scrim);
+  --color-window-close: var(--window-close);
+  --color-window-minimize: var(--window-minimize);
+  --color-window-zoom: var(--window-zoom);
+  --color-window-inactive: var(--window-inactive);
+  --color-window-glyph: var(--window-glyph);
+  --color-wallpaper-glow: var(--wallpaper-glow);
+  --color-wallpaper-glow-cool: var(--wallpaper-glow-cool);
+  --color-shadow-contact: var(--shadow-contact);
+  --color-shadow-float: var(--shadow-float);
+  --color-shadow-window: var(--shadow-window);
+  --color-tag-orange: var(--tag-orange);
+  --color-tag-green: var(--tag-green);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-purple: var(--tag-purple);
+  --color-tag-pink: var(--tag-pink);
 }
 
 @theme static {
@@ -168,6 +213,7 @@
   --radius-md: 8px;
   --radius-lg: 10px;
   --radius-xl: 14px;
+  --radius-dock: 18px;
   --radius-full: 999px;
   --spacing-titlebar: 36px;
   --spacing-rail: 40px;

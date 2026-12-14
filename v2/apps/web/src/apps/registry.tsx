@@ -1,4 +1,4 @@
-import { MonitorCloud, NotebookPen, Settings } from "lucide-react";
+import { AppIcon } from "@mos/ui/components/app-icon";
 import { useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 
 import { ComputersApp } from "./computers";
@@ -23,7 +23,7 @@ const builtIn: readonly MatrixApp[] = [
   {
     id: "computers",
     name: "Computers",
-    icon: <MonitorCloud />,
+    icon: <AppIcon name="computers" />,
     component: ComputersApp,
     size: { width: 400, height: 440 },
     instances: "single",
@@ -31,7 +31,7 @@ const builtIn: readonly MatrixApp[] = [
   {
     id: "notes",
     name: "Notes",
-    icon: <NotebookPen />,
+    icon: <AppIcon name="notes" />,
     component: NotesApp,
     size: { width: 380, height: 340 },
     instances: "many",
@@ -43,7 +43,7 @@ const builtIn: readonly MatrixApp[] = [
   {
     id: "settings",
     name: "Settings",
-    icon: <Settings />,
+    icon: <AppIcon name="settings" />,
     component: SettingsApp,
     size: { width: 640, height: 480 },
     instances: "single",

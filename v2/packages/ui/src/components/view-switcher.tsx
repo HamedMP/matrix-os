@@ -10,6 +10,7 @@ type View<T extends string> = {
   readonly label: string;
   readonly description: string;
   readonly icon: ReactNode;
+  readonly shortcut?: string;
 };
 
 type ViewSwitcherProps<T extends string> = {
@@ -19,6 +20,7 @@ type ViewSwitcherProps<T extends string> = {
   readonly trigger: "brand" | "chip";
   readonly heading: string;
   readonly shortcut?: string;
+  readonly footer?: { readonly icon: ReactNode; readonly text: string };
 };
 
 const triggerClasses = {
@@ -34,6 +36,7 @@ const ViewSwitcher = <T extends string>({
   trigger,
   heading,
   shortcut,
+  footer,
 }: ViewSwitcherProps<T>) => {
   const current = views.find((view) => view.value === value);
   return (
@@ -63,13 +66,13 @@ const ViewSwitcher = <T extends string>({
         <Menu.Positioner side="bottom" align="start" sideOffset={4} className="z-50 outline-none">
           <Menu.Popup
             className={cn(
-              "flex w-85 origin-(--transform-origin) flex-col gap-0.5 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-md outline-none",
+              "flex w-85 origin-(--transform-origin) flex-col gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_var(--shadow-float),0_1px_2px_var(--shadow-contact)] outline-none",
               "transition-[opacity,scale] duration-(--duration-menu-in) ease-menu-in data-ending-style:duration-(--duration-menu-out) data-ending-style:ease-menu-out",
               "data-starting-style:scale-[0.975] data-starting-style:opacity-0 data-ending-style:scale-[0.975] data-ending-style:opacity-0",
             )}
           >
             <Menu.Group>
-              <Menu.GroupLabel className="text-caption font-medium tracking-wider text-faint-foreground uppercase">
+              <Menu.GroupLabel className="px-2.5 pt-2 pb-1 text-caption font-medium text-faint-foreground">
                 {heading}
               </Menu.GroupLabel>
               <Menu.RadioGroup
@@ -78,31 +81,43 @@ const ViewSwitcher = <T extends string>({
                   const view = views.find((candidate) => candidate.value === next);
                   if (view) onValueChange(view.value);
                 }}
-                className="mt-0.5 flex flex-col gap-0.5"
+                className="flex flex-col gap-0.5"
               >
                 {views.map((view) => (
                   <Menu.RadioItem
                     key={view.value}
                     value={view.value}
                     closeOnClick
-                    className={cn(
-                      "flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-1.75 outline-none select-none",
-                      "data-checked:bg-sidebar-selected data-highlighted:not-data-checked:bg-accent",
-                      "[&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
-                    )}
+                    className="flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-2 outline-none select-none data-checked:bg-accent data-highlighted:bg-accent"
                   >
-                    {view.icon}
-                    <span className="flex min-w-0 flex-1 flex-col gap-px">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-accent text-foreground [&>svg]:size-4">
+                      {view.icon}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-body font-medium text-foreground">{view.label}</span>
                       <span className="truncate text-small text-muted-foreground">{view.description}</span>
                     </span>
-                    <Menu.RadioItemIndicator className="text-foreground">
-                      <Check className="size-3.5" aria-hidden="true" />
-                    </Menu.RadioItemIndicator>
+                    {view.shortcut === undefined ? null : (
+                      <span className="text-caption text-faint-foreground">{view.shortcut}</span>
+                    )}
+                    <span className="grid size-3.5 shrink-0 place-items-center">
+                      <Menu.RadioItemIndicator className="text-foreground">
+                        <Check className="size-3.5" aria-hidden="true" />
+                      </Menu.RadioItemIndicator>
+                    </span>
                   </Menu.RadioItem>
                 ))}
               </Menu.RadioGroup>
             </Menu.Group>
+            {footer === undefined ? null : (
+              <>
+                <Menu.Separator className="h-px bg-border" />
+                <p className="flex items-center gap-2 px-2.5 py-2 text-caption text-muted-foreground [&>svg]:size-3 [&>svg]:shrink-0">
+                  {footer.icon}
+                  {footer.text}
+                </p>
+              </>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

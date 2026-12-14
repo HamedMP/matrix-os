@@ -8,6 +8,7 @@ const storageKey = "mos.desktop.windows";
 const titleBar = 36;
 const visibleEdge = 96;
 const cascade = 28;
+const dockReserve = 80;
 
 const WindowRecord = z.object({
   id: z.string().regex(/^win_[0-9a-z]{1,32}$/),
@@ -17,6 +18,7 @@ const WindowRecord = z.object({
   width: z.number().min(240).max(4096),
   height: z.number().min(160).max(4096),
   minimized: z.boolean(),
+  maximized: z.boolean().default(false),
 });
 export type WindowRecord = z.infer<typeof WindowRecord>;
 
@@ -90,7 +92,21 @@ export const restoreWindow = (id: string) => {
 
 export const minimizeWindow = (id: string) => publish({ ...state, windows: update(id, { minimized: true }) });
 
-export const moveWindow = (id: string, x: number, y: number) => publish({ ...state, windows: update(id, { x, y }) });
+export const moveWindow = (id: string, x: number, y: number) =>
+  publish({ ...state, windows: update(id, { x, y, maximized: false }) });
+
+export const toggleZoom = (id: string) => {
+  const record = state.windows.find((candidate) => candidate.id === id);
+  if (!record) return;
+  publish({ windows: update(id, { maximized: !record.maximized }), order: raise(state.order, id) });
+};
+
+export const zoomedFrame = (bounds: Area) => ({
+  x: 0,
+  y: 0,
+  width: bounds.width,
+  height: Math.max(160, bounds.height - dockReserve),
+});
 
 export const closeWindow = (id: string) => {
   const record = state.windows.find((candidate) => candidate.id === id);
@@ -125,7 +141,7 @@ export const openApp = (app: MatrixApp) => {
   const id = newId();
   fresh.add(id);
   publish({
-    windows: [...state.windows, { id, appId: app.id, width, height, minimized: false, ...position }],
+    windows: [...state.windows, { id, appId: app.id, width, height, minimized: false, maximized: false, ...position }],
     order: [...state.order, id],
   });
   app.onOpen?.(

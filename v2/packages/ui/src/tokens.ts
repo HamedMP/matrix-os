@@ -38,7 +38,22 @@ export const colors = {
     "status-failed-text": "#b91c1c",
     "brand": "#748e59",
     "brand-foreground": "#fafafa",
-    "scrim": "#00000066"
+    "scrim": "#00000066",
+    "window-close": "#ff5f57",
+    "window-minimize": "#febc2e",
+    "window-zoom": "#28c840",
+    "window-inactive": "#a3a3a3",
+    "window-glyph": "#0000008c",
+    "wallpaper-glow": "#748e59",
+    "wallpaper-glow-cool": "#3b82f6",
+    "shadow-contact": "#0000000f",
+    "shadow-float": "#0000001f",
+    "shadow-window": "#00000038",
+    "tag-orange": "#d9730d",
+    "tag-green": "#2f9e5f",
+    "tag-blue": "#2f6fe4",
+    "tag-purple": "#8b5cf6",
+    "tag-pink": "#d6407f"
   },
   "dark": {
     "background": "#0c0c0c",
@@ -78,6 +93,21 @@ export const colors = {
     "status-failed-text": "#fca5a5",
     "brand": "#9ac059",
     "brand-foreground": "#171f0a",
-    "scrim": "#0000009e"
+    "scrim": "#0000009e",
+    "window-close": "#ff5f57",
+    "window-minimize": "#febc2e",
+    "window-zoom": "#28c840",
+    "window-inactive": "#4a4a4a",
+    "window-glyph": "#0000008c",
+    "wallpaper-glow": "#748e59",
+    "wallpaper-glow-cool": "#3b82f6",
+    "shadow-contact": "#00000033",
+    "shadow-float": "#00000066",
+    "shadow-window": "#0000008c",
+    "tag-orange": "#f59e4b",
+    "tag-green": "#5cc98c",
+    "tag-blue": "#6ea3f7",
+    "tag-purple": "#a98bfa",
+    "tag-pink": "#f07ab0"
   }
 } as const;

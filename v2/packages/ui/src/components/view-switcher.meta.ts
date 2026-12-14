@@ -19,5 +19,5 @@ export const viewSwitcherMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    '<ViewSwitcher trigger="brand" heading="Built-in" views={views} value={mode} onValueChange={setMode} shortcut="⌘⇧D" />',
+    '<ViewSwitcher trigger="chip" heading="View" views={views} value={mode} onValueChange={setMode} shortcut="⌘⇧D" footer={{ icon: <RefreshCw />, text: "Open tabs stay running." }} />',
 } satisfies ComponentMeta;
