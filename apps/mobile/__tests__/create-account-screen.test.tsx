@@ -252,12 +252,15 @@ describe("Create account", () => {
     expect(mockPrepareVerification).toHaveBeenCalledTimes(2);
   });
 
-  it("verifies the code on the sixth digit and opens the app", async () => {
+  // A new account has no computer yet, so it goes to the setup check at "/"
+  // (which shows "Set up your free computer"), not straight into the app.
+  it("verifies the code on the sixth digit and hands the new account to the setup check", async () => {
     await reachCode();
 
     fireEvent.changeText(screen.getByLabelText("Verification code"), "482615");
 
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(drawer)"));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/"));
+    expect(mockReplace).not.toHaveBeenCalledWith("/(drawer)");
     expect(mockAttemptVerification).toHaveBeenCalledWith({ code: "482615" });
     expect(mockSetActive).toHaveBeenCalledWith({ session: "sess_new" });
   });
@@ -286,7 +289,7 @@ describe("Create account", () => {
     ).toBeTruthy();
     fireEvent.press(screen.getByLabelText("Try again"));
 
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(drawer)"));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/"));
     expect(mockSetActive).toHaveBeenCalledTimes(2);
     expect(mockAttemptVerification).toHaveBeenCalledTimes(1);
     expect(mockPrepareVerification).toHaveBeenCalledTimes(1);

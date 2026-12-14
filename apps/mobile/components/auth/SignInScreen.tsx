@@ -70,17 +70,20 @@ export function SignInScreen() {
     };
   }, []);
 
+  // A new session goes through the index route, not straight into the app:
+  // its setup check opens the app for an account with a ready computer and
+  // shows the setup screen to one without, such as an account made just now.
   useEffect(() => {
     if (isSignedIn && !redirectedRef.current) {
       redirectedRef.current = true;
-      router.replace("/(drawer)" as never);
+      router.replace("/" as never);
     }
   }, [isSignedIn, router]);
 
-  const goToApps = useCallback(() => {
+  const afterSignIn = useCallback(() => {
     setWelcomeError(null);
     redirectedRef.current = true;
-    router.replace("/(drawer)" as never);
+    router.replace("/" as never);
   }, [router]);
 
   // Persist the chosen computer before Clerk is involved, so a bad URL reports
@@ -131,7 +134,7 @@ export function SignInScreen() {
             : null);
         if (sessionId && setActive) {
           await setActive({ session: sessionId });
-          goToApps();
+          afterSignIn();
         }
       } catch (err: unknown) {
         console.warn(`[mobile] ${provider} sign-in failed:`, err);
@@ -140,23 +143,23 @@ export function SignInScreen() {
         setOAuthProvider(null);
       }
     },
-    [gatewayUrl, goToApps, showProviderFailure, startSSOFlow],
+    [afterSignIn, gatewayUrl, showProviderFailure, startSSOFlow],
   );
 
   const appleSignIn = useAppleSignIn({
     prepareGateway,
     onError: (message, error) => showProviderFailure("apple", message, error),
-    onSuccess: goToApps,
+    onSuccess: afterSignIn,
   });
 
-  const emailSignIn = useEmailSignIn({ prepareGateway, onSuccess: goToApps });
+  const emailSignIn = useEmailSignIn({ prepareGateway, onSuccess: afterSignIn });
   const { back: emailBack, changeEmail, setEmail: setSignInEmail } = emailSignIn;
 
   const showSignUpBlocked = useCallback((reason: SignUpBlocked) => {
     setView(reason === "sign_ups_paused" ? { name: "sign-ups-paused" } : { name: "finish-on-web" });
   }, []);
 
-  const emailSignUp = useEmailSignUp({ prepareGateway, onSuccess: goToApps, onBlocked: showSignUpBlocked });
+  const emailSignUp = useEmailSignUp({ prepareGateway, onSuccess: afterSignIn, onBlocked: showSignUpBlocked });
   const { start: startSignUp, step: signUpStep, editForm } = emailSignUp;
 
   const backToWelcome = useCallback(() => {
