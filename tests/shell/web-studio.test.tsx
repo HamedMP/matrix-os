@@ -24,6 +24,12 @@ function render(ui: React.ReactElement) {
 
 const enterStudio = () => fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
 
+function openStudioCommandPalette() {
+  const mac = /mac/i.test(navigator.platform);
+  fireEvent.keyDown(window, { code: "KeyK", key: "k", ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) });
+  return screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+}
+
 function renderInStudio(ui: React.ReactElement) {
   const view = render(ui);
   enterStudio();
@@ -154,6 +160,15 @@ beforeAll(async () => {
 const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
 const appsTab = () => screen.getByRole("tab", { name: /Apps/ });
 
+function studioRailButton(name: string) {
+  return within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name, exact: true });
+}
+
+async function openInboxFromRail() {
+  fireEvent.keyDown(studioRailButton("More"), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Inbox", exact: true }));
+}
+
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   localStorage.clear();
@@ -207,8 +222,7 @@ describe("Web Studio", () => {
       if (entry !== "palette") {
         fireEvent.click(screen.getByRole("button", { name: "Brain", exact: true }));
       } else {
-        fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
-        const search = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+        const search = openStudioCommandPalette();
         fireEvent.change(search, { target: { value: "Open Brain" } });
         fireEvent.click(await screen.findByRole("option", { name: /^Open Brain/ }));
       }
@@ -236,10 +250,13 @@ describe("Web Studio", () => {
     };
     const source = createComputerBindingStore({ status: "bound", binding });
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 404 }));
+    if (entry === "Command palette") {
+      act(() => { useWindowManager.getState().openWindow("Notes", "apps/notes/index.html", 0); });
+    }
     const view = renderInStudio(<ComputerBindingContext.Provider value={source}><WebViewHost /></ComputerBindingContext.Provider>);
     try {
       if (entry === "Command palette") {
-        fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
+        openStudioCommandPalette();
         const palette = screen.getByRole("dialog", { name: "Command palette" });
         fireEvent.click(within(palette).getByRole("option", { name: /^Open folder/ }));
         expect(palette).not.toBeInTheDocument();
@@ -331,10 +348,10 @@ describe("Web Studio", () => {
       <WebViewHost sessionId="web-owner-session" />
     </WebComputerBindingProvider>);
     try {
-      if (outcome === "retargeted") act(() => openFolderPage({ computerId: "computer:primary", path: "projects/original" }));
-      const projects = within(screen.getByRole("region", { name: "Projects" }));
       await waitFor(() => expect(inventory).toHaveBeenCalled());
-      fireEvent.click(projects.getAllByRole("button", { name: "Open folder…", exact: true })[0]!);
+      act(() => openFolderPage({ computerId: "computer:staging", path: "projects/original" }));
+      const originalWindow = useWindowManager.getState().focusedWindowId;
+      fireEvent.click(await screen.findByRole("button", { name: "Browse folders", exact: true }));
       // No computer step (Hamed 2026-12-13): it opens on the current computer (Staging); Main is chosen in the view.
       expect(await screen.findByRole("button", { name: "Computer: Staging" })).toBeVisible();
       const dialog = await browseFolderComputer("Main computer");
@@ -372,13 +389,13 @@ describe("Web Studio", () => {
             status: "present", target: { ownerId: "user_web", machineId: "main-machine", runtimeSlot: "primary" },
           });
         }
-        expect(useWindowManager.getState().windows).toHaveLength(0);
+        expect(useWindowManager.getState().windows.map(({ id }) => id)).toEqual([originalWindow]);
         return;
       }
       fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
       if (outcome === "changed catalog") {
         expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
-        expect(useWindowManager.getState().windows).toHaveLength(0);
+        expect(useWindowManager.getState().windows.map(({ id }) => id)).toEqual([originalWindow]);
       } else if (outcome !== "accepted") {
         await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
         if (outcome === "dismissed") fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
@@ -395,12 +412,16 @@ describe("Web Studio", () => {
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
         expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
         const tab = screen.getByRole("tab", { name: privateFolder, exact: true });
-        const tooltip = screen.getByTitle(privateFolder);
+        const tooltip = screen.getByTitle(new RegExp(`^${privateFolder} · `));
         const close = screen.getByRole("button", { name: `Close ${privateFolder}`, exact: true });
-        for (const element of [within(tab).getByText(privateFolder), tooltip, close]) {
-          expect(element.closest(".ph-no-capture")).toBe(tooltip);
-        }
-        const [opened] = useWindowManager.getState().windows;
+        const obscured = tooltip.closest(".ph-no-capture");
+        expect(obscured).not.toBeNull();
+        for (const element of [within(tab).getByText(privateFolder), tab, close]) expect(obscured).toContainElement(element);
+        fireEvent.contextMenu(tab);
+        const menu = await screen.findByRole("menu", { name: privateFolder, exact: true });
+        expect(menu).toHaveClass("ph-no-capture");
+        fireEvent.keyDown(menu, { key: "Escape" });
+        const opened = useWindowManager.getState().windows.find((win) => webWindowRef(win.path, "computer:staging")?.kind === "project");
         act(() => { useWindowManager.getState().closeWindow(opened!.id); });
         act(() => { useWindowManager.getState().openWindow(opened!.title, opened!.path, 0); });
         expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
@@ -577,21 +598,22 @@ describe("Web Studio", () => {
     expect(row()).toHaveAttribute("aria-current", "true");
   });
 
-  it("filters the lower pane and reuses the preview when explicitly opening the same computer", () => {
+  it("shows a computer's sessions and keeps its existing preview tab when selected", () => {
     renderInStudio(<WebViewHost />);
     const scope = within(screen.getByRole("region", { name: "Sidebar scopes" }));
     const all = scope.getByRole("button", { name: "All computers" });
     fireEvent.click(scope.getByRole("button", { name: /^Main computer$/ }));
-    expect(all).toHaveAttribute("aria-pressed", "false");
-    expect(upperTerminalTab("api")).toBeVisible();
-    expect(within(browseSessionTree()).getByRole("treeitem", { name: /^api/ })).toBeVisible();
-    expect(screen.getByText("Sessions · Main computer · 2")).toBeVisible();
-    expect(useWindowManager.getState().windows).toHaveLength(1);
-    expect(document.querySelector(".st-tab[data-preview]")).toBeTruthy();
-    fireEvent.click(scope.getByRole("button", { name: "Open Main computer in tab" }));
-    expect(useWindowManager.getState().windows).toHaveLength(1);
-    expect(document.querySelector(".st-tab[data-preview]")).toBeNull();
-    expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toBeVisible();
+    expect(all).not.toHaveAttribute("aria-current");
+    const overview = within(screen.getByRole("region", { name: "Main computer overview" }));
+    expect(overview.getByRole("button", { name: /^api/ })).toBeVisible();
+    expect(overview.getByRole("button", { name: /^web/ })).toBeVisible();
+    const places = within(screen.getByRole("tablist", { name: "Open places" }));
+    const preview = places.getByRole("tab", { name: "Computer · Main computer", selected: true });
+    expect(preview).toHaveAccessibleDescription(/Preview/);
+    fireEvent.click(preview);
+    expect(places.getAllByRole("tab", { name: "Computer · Main computer", selected: true })).toEqual([preview]);
+    expect(preview).not.toHaveAccessibleDescription(/Preview/);
+    expect(screen.getByRole("separator", { name: "Resize sidebar" })).toBeVisible();
   });
 
   it("finds and opens a terminal from the inventory before it has a window", async () => {
@@ -601,8 +623,7 @@ describe("Web Studio", () => {
     try {
       renderInStudio(<WebViewHost />);
       expect(useWindowManager.getState().windows).toHaveLength(0);
-      fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
-      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      const input = openStudioCommandPalette();
       const actions = within(screen.getByRole("group", { name: "Actions" }));
       expect(actions.getAllByRole("option").slice(0, 2).map((option) => option.textContent)).toEqual([
         expect.stringContaining("New terminal"), expect.stringContaining("New chat"),
@@ -630,21 +651,16 @@ describe("Web Studio", () => {
     });
     vi.stubGlobal("fetch", requests);
     pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
-    const openPalette = () => {
-      const mac = /mac/i.test(navigator.platform);
-      fireEvent.keyDown(window, { code: "KeyK", key: "k", ...(mac ? { metaKey: true } : { ctrlKey: true }) });
-      return screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
-    };
     try {
       renderInStudio(<WebViewHost />);
-      const input = openPalette();
+      const input = openStudioCommandPalette();
       fireEvent.change(input, { target: { value: "  anchor  " } });
       expect(await screen.findByRole("option", { name: /anchor\.ts.*src/ })).toBeVisible();
       fireEvent.keyDown(input, { key: "Escape" });
 
-      fireEvent.click(screen.getByRole("button", { name: "Open build-box in tab" }));
+      fireEvent.click(within(screen.getByRole("region", { name: "Computers" })).getByRole("button", { name: "build-box", exact: true }));
       expect(screen.getByRole("heading", { name: "build-box", level: 1 })).toBeVisible();
-      fireEvent.change(openPalette(), { target: { value: "anchor" } });
+      fireEvent.change(openStudioCommandPalette(), { target: { value: "anchor" } });
       expect(await screen.findByText("No matches for “anchor”")).toBeVisible();
       const fileRequests = requests.mock.calls.filter(([url]) => String(url).includes("/api/files/search"));
       expect(fileRequests).toEqual([[expect.stringContaining("/api/files/search?q=anchor&limit=100"), expect.objectContaining({ signal: expect.any(AbortSignal) })]]);
@@ -766,32 +782,38 @@ describe("Web Studio", () => {
     expect(within(stacks[0]!).getByText("second toast")).toBeInTheDocument();
   });
 
-  it("the launcher lists Studio only when available, and launching it never opens a window", () => {
+  it("keeps Studio out of the launcher even when available and opens it through the view picker", async () => {
+    const { DesktopViewMenu } = await import("@matrix-os/ui");
+    render(<><WebViewHost /><DesktopViewMenu mode="desktop" onModeChange={vi.fn()} onShowDesktop={vi.fn()} /></>);
     expect(launch.buildWebDesktopLauncherApps([], "desktop", false).some((a) => a.path === "__studio__")).toBe(false);
-    launch.setWebStudioAvailable(true);
     expect(useWebStudioShell.getState().available).toBe(true);
     const apps = launch.buildWebDesktopLauncherApps([], "desktop", useWebStudioShell.getState().available);
-    expect(apps.slice(0, 2).map((a) => a.name)).toEqual(["Web Canvas", "Studio"]);
+    expect(apps[0]?.name).toBe("Web Canvas");
+    expect(apps.some((app) => app.path === "__studio__")).toBe(false);
     expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
     expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
-    expect(useWebStudioShell.getState().active).toBe(true);
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Workspace view" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Studio view" }));
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+    expect(useWindowManager.getState().windows).toHaveLength(0);
   });
 
   // Figma 3b.8 (integration lead QA): Apps is a Studio tab titled "Apps", as on Electron, not a full-page overlay.
   // Faults: Apps covering the tabs as a page; a second Apps click opening a duplicate tab instead of focusing it.
-  it("the Apps rail item opens an Apps tab with the Apps icon, and clicking it again focuses that tab", () => {
+  it("the Apps rail item opens one Apps window and returns to it without replacing Notes", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
     renderInStudio(<WebViewHost />);
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(tabNames()).toEqual([expect.stringContaining("Notes"), expect.stringContaining("Apps")]);
-    expect(appsTab()).toHaveAttribute("aria-selected", "true");
-    expect(appsTab().querySelector("svg.lucide-layout-grid")).not.toBeNull();
+    fireEvent.click(studioRailButton("Apps"));
+    expect(studioRailButton("Apps")).toHaveAttribute("aria-current", "page");
+    expect(studioRailButton("Apps").querySelector("svg.lucide-layout-grid")).not.toBeNull();
+    const appsId = useWindowManager.getState().focusedWindowId;
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-    expect(appsTab()).toHaveAttribute("aria-selected", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(studioRailButton("Studio"));
+    expect(useWindowManager.getState().focusedWindowId).toBe("w1");
+    fireEvent.click(studioRailButton("Apps"));
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["apps/notes/index.html", "__apps__"]);
-    expect(appsTab()).toHaveAttribute("aria-selected", "true");
+    expect(useWindowManager.getState().focusedWindowId).toBe(appsId);
   });
 
   it("Settings opens the real Settings overlay, and Apps opens as a tab beside the mounted tabs", () => {
@@ -847,10 +869,12 @@ describe("Web Studio", () => {
       fireEvent.click(railButton("Apps"));
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
       expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
-      fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-      expect(screen.getByRole("button", { name: "Browse sessions in sidebar" })).toBeInTheDocument();
+      fireEvent.click(railButton("Studio"));
+      expect(useWindowManager.getState().focusedWindowId).toBe("w1");
+      expect(screen.getByRole("complementary", { name: "Library" })).toBeInTheDocument();
+      expect(screen.queryByText("Apps pane")).toBeNull();
       expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
-      fireEvent.click(appsTab());
+      fireEvent.click(railButton("Apps"));
       expect(screen.getByText("Apps pane")).toBeInTheDocument();
     } finally {
       cleanup();
@@ -984,13 +1008,12 @@ describe("Web Studio", () => {
     }
   });
 
-  // Hamed P0 (215a05d947): no way back to Studio from Desktop; ⌘K "Studio" found nothing.
-  it("⌘K offers Switch to Studio from Web Desktop and Canvas, and it opens Studio", async () => {
+  it.each(["desktop", "canvas"] as const)("keeps the Web %s palette free of the Studio view switch and opens Studio by shortcut", async (mode) => {
     const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useDesktopMode.getState().setMode(mode);
     render(<WebViewHost />);
-    await waitFor(() => expect(useCommandStore.getState().commands.has("view:studio")).toBe(true));
-    expect(useCommandStore.getState().commands.get("view:studio")!.label).toBe("Switch to Studio");
-    act(() => { useCommandStore.getState().commands.get("view:studio")!.execute(); });
+    expect(useCommandStore.getState().commands.has("view:studio")).toBe(false);
+    enterStudio();
     expect(screen.getByTestId("web-studio")).toBeInTheDocument();
     expect(useCommandStore.getState().commands.has("view:studio")).toBe(false);
   });
@@ -1090,15 +1113,16 @@ describe("Web Studio", () => {
 
   // Slice 1c (Figma 97.9). Fault: the sidebar Inbox row missing its needs-you count, not opening an Inbox tab, the tab
   // not getting the host's sources (it would say "Open Studio…"), or an Inbox row not opening its terminal.
-  it("the sidebar Inbox row counts what needs you and opens the Inbox tab, whose rows open like the sidebar's", () => {
+  it("the footer counts sessions that need you and the Inbox opens the exact terminal", async () => {
     const api = terminalSessions[0] as { visualStatus: string };
     api.visualStatus = "waiting";
     try {
       renderInStudio(<WebViewHost />);
-      fireEvent.click(screen.getByRole("button", { name: "Inbox, 1 need you" }));
+      expect(screen.getByRole("button", { name: "1 need you" })).toBeVisible();
+      await openInboxFromRail();
       expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__inbox__"]);
       expect(screen.getByRole("tab", { name: /Inbox/ })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("button", { name: "Inbox, 1 need you" })).toHaveAttribute("aria-current", "page");
+      expect(studioRailButton("More")).toHaveAttribute("aria-current", "page");
       expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toBeInTheDocument();
       openWebTerminalRef.mockClear();
       fireEvent.click(within(screen.getByRole("listitem", { name: /^api/ })).getByRole("button", { name: "Open" }));
@@ -1110,13 +1134,13 @@ describe("Web Studio", () => {
 
   // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
   // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
-  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", () => {
+  it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", async () => {
     renderInStudio(<WebViewHost />);
-    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    await openInboxFromRail();
     const before = { inbox: hostProbe.inbox.at(-1), scope: hostProbe.scope.at(-1) };
     hostProbe.inbox.length = 0;
     hostProbe.scope.length = 0;
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     expect(hostProbe.inbox.length).toBeGreaterThan(0);
     expect(before.inbox).toBeTruthy();
     expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
@@ -1168,8 +1192,9 @@ describe("Web Studio", () => {
       fireEvent.click(within(screen.getByRole("region", { name: "Projects" })).getByText("Library"));
       openNewWebTerminal.mockClear();
       openWebTerminalInProject.mockClear();
-      fireEvent.keyDown(screen.getByRole("button", { name: "New session" }), {key:"ArrowDown"});
-      fireEvent.click(await screen.findByRole("menuitem", { name: /New terminal/ }));
+      fireEvent.click(screen.getByRole("button", { name: "New tab in Library" }));
+      const menu = await screen.findByRole("dialog", { name: "New session" });
+      fireEvent.click(within(menu).getByRole("button", { name: /^New terminal/ }));
       expect(openWebTerminalInProject).toHaveBeenCalledWith(project);
       fireEvent.keyDown(window, { altKey: true, shiftKey: true, code: "KeyT", key: "T" });
       expect(openWebTerminalInProject).toHaveBeenCalledTimes(2);
@@ -1182,8 +1207,7 @@ describe("Web Studio", () => {
   it("opens an owner-only empty Space and pins through the owner Space writer", async () => {
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
     const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
-    const { studioScopeToken } = await import("@matrix-os/ui/studio/model");
-    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const { studioSidebarV1ScopeKey } = await import("@matrix-os/ui/studio/model");
     const ownerSpace = StudioSpaceSchema.parse({
       id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Release planning",
       placement: { kind: "all" }, linkedProject: null, color: null, pinned: false,
@@ -1195,18 +1219,19 @@ describe("Web Studio", () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
     try {
       renderInStudio(<WebViewHost cacheScope={{ userId: "user_web", runtimeScope: "", storageKey: "v1-space-page" }} sessionId="sess_web" />);
-      fireEvent.click(await screen.findByRole("button", { name: "Open Release planning in tab" }));
+      const sidebar = within(screen.getByRole("region", { name: "Spaces", exact: true }));
+      const place = await sidebar.findByRole("button", { name: "Release planning", exact: true });
+      expect(place).toHaveAttribute("data-place-key", studioSidebarV1ScopeKey({ kind: "space", id: `user:${ownerSpace.id}` }));
+      fireEvent.click(place);
       expect(await screen.findByRole("heading", { name: "Release planning", level: 1 })).toBeVisible();
-      expect(screen.getByText("Nothing live in Release planning")).toBeVisible();
-      const activePath = useWindowManager.getState().windows[0]!.path;
-      const token = studioScopeToken(`user:${ownerSpace.id}`);
-      expect(activePath).toBe(`__space__:${token}`);
-      expect(webWindowRef(activePath, "computer:main")).toMatchObject({ kind: "builtin", path: "__space__", params: { space: token } });
-      fireEvent.click(screen.getByRole("button", { name: "Pin Release planning" }));
-      expect(await screen.findByRole("region", { name: "Pinned" })).toBeVisible();
+      expect(screen.getByText("Add a session from any computer to get started.")).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Space · Release planning", selected: true })).toBeVisible();
+      fireEvent.contextMenu(place);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Pin Space", exact: true }));
+      await waitFor(() => expect(update).toHaveBeenCalledOnce());
       expect(update).toHaveBeenCalledExactlyOnceWith({ id: ownerSpace.id, baseRevision: 1, pinned: true }, expect.anything());
-      expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Unpin Release planning" })).toBeVisible();
-      expect(screen.getByText("In the sidebar")).toBeVisible();
+      fireEvent.contextMenu(sidebar.getByRole("button", { name: "Release planning", exact: true }));
+      expect(await screen.findByRole("menuitem", { name: "Unpin Space", exact: true })).toBeVisible();
     } finally {
       list.mockRestore();
       update.mockRestore();
@@ -1552,26 +1577,29 @@ describe("Web Studio", () => {
   });
 
   // Apps owns its sidebar. After returning to Studio, both terminal entry points must leave Apps open.
-  it("a sidebar session click and the sidebar's New terminal switch to the Terminal tab and keep the Apps tab", () => {
+  it("reopening a session and starting a new terminal leave the Apps window open", () => {
     useWindowManager.setState({ windows: [
       { id: "t1", title: "api", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
       { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
     ], focusedWindowId: "w1" });
     renderInStudio(<WebViewHost />);
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(appsTab()).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
-    fireEvent.click(upperTerminalTab("api"));
+    fireEvent.click(studioRailButton("Apps"));
+    expect(studioRailButton("Apps")).toHaveAttribute("aria-current", "page");
+    const appsId = useWindowManager.getState().focusedWindowId;
+    fireEvent.click(studioRailButton("Studio"));
+    fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+    const sessions = within(screen.getByRole("region", { name: "Sessions", exact: true }));
+    fireEvent.click(sessions.getByRole("button", { name: /^api/ }));
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+    fireEvent.click(studioRailButton("Apps"));
+    fireEvent.click(studioRailButton("Studio"));
     openNewWebTerminal.mockClear();
-    // Hamed 2026-12-09: the computer "+" opens the New… menu; New terminal is in it.
-    fireEvent.pointerDown(screen.getAllByRole("button", { name: /^New in / })[0]!, { button: 0, ctrlKey: false, pointerType: "mouse" });
-    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ }));
+    const sidebar = within(screen.getByRole("complementary", { name: "Library", exact: true }));
+    fireEvent.click(sidebar.getByRole("button", { name: /^New terminal/ }));
     expect(screen.getByRole("tab", { name: /api/ })).toHaveAttribute("aria-selected", "true");
-    expect(appsTab()).toHaveAttribute("aria-selected", "false");
+    expect(studioRailButton("Apps")).not.toHaveAttribute("aria-current");
+    expect(useWindowManager.getState().windows.find(({ path }) => path === "__apps__")?.id).toBe(appsId);
     // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
     expect(openNewWebTerminal).toHaveBeenCalledOnce();
   });
@@ -1625,7 +1653,8 @@ describe("Web Studio", () => {
       : win.id === "setup" ? { ...win, terminalPersistence: "ephemeral" } : win), focusedWindowId: "one" });
     const pane = (n: string, cwd: string) => ({ terminalRef: `tws_${"1".repeat(32)}:tt_${n.repeat(32)}`, cwd });
     renderInStudio(<WebViewHost />);
-    fireEvent.click(upperTerminalTab("web"));
+    fireEvent.click(screen.getByRole("button", { name: /^All sessions/ }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Sessions", exact: true })).getByRole("button", { name: /^web/ }));
     expect(screen.getByRole("tab", { name: /^Window shared/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Window setup/ })).toBeVisible();
     act(() => {
@@ -1766,8 +1795,8 @@ describe("Web Studio", () => {
       { id: "w2", title: "Files", path: "__file-browser__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
     ], focusedWindowId: "w1" });
     renderInStudio(<WebViewHost />);
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(appsTab()).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(studioRailButton("Apps"));
+    expect(studioRailButton("Apps")).toHaveAttribute("aria-current", "page");
     act(() => { useWindowManager.getState().restoreAndFocusWindow("w2"); });
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["apps/notes/index.html:bg", "__file-browser__:active", "__apps__:bg"]);
   });
@@ -1878,37 +1907,43 @@ describe("Web Studio", () => {
 
   // ui-review (8d7fd812c4). Fault: a folder made in the inline row is created but nothing opens, so the user has to
   // find it in the sidebar; Web must open the new folder's page (one __folder__ window, titled and keyed by its path).
-  it("a computer row's New folder, named and confirmed with Enter, opens the new folder's page", async () => {
+  it("confirming a new folder from the folder page opens the exact created folder", async () => {
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
     const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
     createWebFolder.mockReset();
     createWebFolder.mockResolvedValue({ ok: true, folder: "projects/kiki-notes" });
     renderInStudio(<WebViewHost />);
-    const plus = screen.getByRole("button", { name: "New in Main computer" });
-    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "New folder" })); });
+    act(() => openFolderPage({ computerId: "computer:primary", path: "projects" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New", exact: true }));
     const input = within(screen.getByRole("group", { name: "New in Main computer" })).getByRole("textbox", { name: "Folder name" });
     fireEvent.change(input, { target: { value: "kiki-notes" } });
+    expect(createWebFolder).not.toHaveBeenCalled();
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
-    await waitFor(() => expect(useWindowManager.getState().windows.some((win) => win.path === "__folder__")).toBe(true));
-    expect(createWebFolder).toHaveBeenCalledWith(expect.objectContaining({ name: "kiki-notes" }), expect.anything());
-    const folderWindow = useWindowManager.getState().windows.find((win) => win.path === "__folder__")!;
+    expect(await screen.findByRole("heading", { name: "kiki-notes", level: 1 })).toBeVisible();
+    expect(createWebFolder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "kiki-notes", parent: "projects" }), expect.anything());
+    const folderWindow = useWindowManager.getState().windows.find((win) => win.path === "__folder__" && win.title === "kiki-notes")!;
     expect(folderWindow.title).toBe("kiki-notes");
     expect(useWindowManager.getState().focusedWindowId).toBe(folderWindow.id);
     expect(webWindowRef(folderWindow.path, "computer:staging")).toMatchObject({ kind: "builtin", path: "__folder__", params: { path: "projects/kiki-notes" } });
   });
 
-  it("keeps a scoped selection after searching and clicking a separate tab", () => {
+  it("keeps a scoped selection after searching and clicking a separate tab", async () => {
     renderInStudio(<WebViewHost />);
     const scope = within(screen.getByRole("region", { name: "Sidebar scopes" }));
     const computer = scope.getByRole("button", { name: "Main computer" });
     fireEvent.click(computer);
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "web" } });
-    expect(within(browseSessionTree()).queryByRole("treeitem", { name: /api/i })).toBeNull();
+    const input = openStudioCommandPalette();
+    fireEvent.change(input, { target: { value: "web" } });
+    expect(await screen.findByRole("option", { name: /^web.*Main computer/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /^api.*Main computer/ })).toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(computer).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Computer · Main computer" }));
+    expect(scope.getByRole("button", { name: "Main computer" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("finds and opens Studio from the command palette", async () => {
+  it("keeps the Studio view switch out of Web command-palette search", () => {
     const list = HTMLElement.prototype;
     const previousScrollTo = list.scrollTo;
     const previousScrollIntoView = list.scrollIntoView;
@@ -1917,9 +1952,8 @@ describe("Web Studio", () => {
     try {
       render(<><WebViewHost /><CommandPalette open onOpenChange={vi.fn()} /></>);
       fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
-      fireEvent.click(await screen.findByRole("option", { name: /Switch to Studio/ }));
-      expect(screen.getByTestId("web-studio")).toBeInTheDocument();
       expect(screen.queryByRole("option", { name: /Switch to Studio/ })).toBeNull();
+      expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
     } finally {
       list.scrollTo = previousScrollTo;
       list.scrollIntoView = previousScrollIntoView;

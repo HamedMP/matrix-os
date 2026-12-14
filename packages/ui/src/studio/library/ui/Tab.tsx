@@ -20,6 +20,7 @@ export interface TabItem extends TabActions {
   selected?: boolean;
   preview?: boolean;
   disabled?: boolean;
+  privateTitle?: boolean;
   onSelect: () => void;
 }
 
@@ -73,8 +74,9 @@ export function TabStrip({ items, orientation = "horizontal", label, modifier, h
           clear();
         }
         return (
-          <ContextMenu key={item.id} label={item.title} sections={tabActions(item, vertical)}>
-            <div className="st-lib-tab" data-active={item.selected || undefined} data-preview={item.preview || undefined}
+          <ContextMenu key={item.id} label={item.title} sections={tabActions(item, vertical)} privateLabel={item.privateTitle}>
+            <div className={item.privateTitle ? "st-lib-tab ph-no-capture" : "st-lib-tab"}
+              data-active={item.selected || undefined} data-preview={item.preview || undefined}
               data-drop={dropSide || undefined} draggable={Boolean(item.onClose)}
               onDragStart={event => {
                 if (!item.onClose) return;
