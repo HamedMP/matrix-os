@@ -4,14 +4,14 @@ import { openWebSignUp } from "@/lib/web-sign-up";
 
 import { AuthStatusScreen } from "./AuthStatusScreen";
 
-/** 4.7: a provider account Clerk needs more from than the app can ask for. */
-export function FinishOnWebView({ provider, onBack }: { provider: string; onBack: () => void }) {
+/** 4.7: an account Clerk needs more from than the app can ask for. */
+export function FinishOnWebView({ provider, onBack }: { provider?: string; onBack: () => void }) {
   return (
     <AuthStatusScreen
       testID="sign-in-finish-on-web"
       icon={GlobeIcon}
       title="Finish creating your account"
-      body={`Your ${provider} account needs one more step. Finish on the web, then come back and sign in.`}
+      body={`Your ${provider ? `${provider} ` : ""}account needs one more step. Finish on the web, then come back and sign in.`}
       actions={
         <>
           <Button label="Finish on the web" size="large" fullWidth onPress={openWebSignUp} />
