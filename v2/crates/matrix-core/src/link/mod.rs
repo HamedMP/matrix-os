@@ -8,6 +8,17 @@ use std::sync::Arc;
 use tokio::{io::AsyncReadExt, net::UnixStream, time::timeout};
 
 const METHODS: &[&str] = &[
+    "files.list",
+    "files.stat",
+    "files.create",
+    "files.read",
+    "files.write",
+    "files.download",
+    "files.upload",
+    "files.rename",
+    "files.transfer",
+    "files.duplicate",
+    "files.trash",
     "layout.read",
     "layout.write",
     "core.status",
@@ -177,6 +188,7 @@ async fn dispatch(
             "engine": *core.status.borrow(), "running": true, "pid": std::process::id(),
             "computerId": core.computer, "socket": core.paths.socket
         })),
+        m if m.starts_with("files.") && METHODS.contains(&m) => crate::files::rpc(m, params).await,
         "layout.read" | "layout.write" => {
             crate::layout::rpc(core.paths.clone(), method, params).await
         }
