@@ -1,5 +1,5 @@
 import { ConversationSubagentActivity } from "@matrix-os/ui";
-import { WorkStepRow, formatStepDuration, workStepVerb, type WorkStep, type WorkStepIcon } from "@matrix-os/ui/studio";
+import { WorkStepList, WorkStepRow, formatStepDuration, workStepVerb, type WorkStep, type WorkStepIcon } from "@matrix-os/ui/studio";
 import { CopyAction } from "./message";
 import { Marker, MarkerContent } from "./marker";
 import type {
@@ -22,7 +22,7 @@ function activityStep(activity: ConversationActivityPresentation): WorkStep {
   const duration = formatStepDuration(activity.startedAt, activity.endedAt);
   return {
     id: activity.id,
-    verb: mapped.verb,
+    verb: activity.preview ? mapped.verb : activity.label,
     icon: mapped.icon,
     state: activity.state,
     detail: activity.preview,
@@ -76,7 +76,6 @@ export function ConversationActivity({
   );
 }
 
-/** Figma 3b.3 `3036:1861`: every step of the turn, 14 px apart, under the turn's work header. */
 export function ConversationActivityGroup({
   activities,
   callbacks,
@@ -85,10 +84,10 @@ export function ConversationActivityGroup({
   callbacks: ConversationPresentationCallbacks;
 }) {
   return (
-    <div className="st-work-list">
-      {activities.map((activity) => (
-        <ConversationActivity key={activity.id} activity={activity} callbacks={callbacks} />
-      ))}
-    </div>
+    <WorkStepList
+      steps={activities}
+      keepVisible={(activity) => Boolean(activity.subagent)}
+      renderStep={(activity) => <ConversationActivity activity={activity} callbacks={callbacks} />}
+    />
   );
 }

@@ -23,7 +23,7 @@ it("shows the full command and result when a finished canonical tool expands", (
   expect(screen.getAllByLabelText("Failed").length).toBeGreaterThan(0);
 });
 
-it("lists running steps open under a Working header with Figma verbs and a step count (3b.3)", () => {
+it("shows the latest running step and lets readers drill into earlier steps", () => {
   render(<ToolCallGroup tools={[
     tool("a", "dynamic_tool", "Read", "completed", "packages/gateway/src/terminal/reconnect.ts"),
     tool("b", "command", "Run command", "running", "bun run test -- terminal/reconnect"),
@@ -31,10 +31,18 @@ it("lists running steps open under a Working header with Figma verbs and a step 
   const header = screen.getByRole("button", { name: /Working/ });
   expect(header.getAttribute("aria-expanded")).toBe("true");
   expect(header.textContent).toContain("· 2 steps");
-  expect(screen.getByText("Read")).toBeTruthy();
   expect(screen.getByText("Ran")).toBeTruthy();
+  expect(screen.getByLabelText("Running")).toBeTruthy();
+  const earlier = screen.getByRole("button", { name: "1 previous activity" });
+  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("packages/gateway/src/terminal/reconnect.ts")).toBeNull();
+  fireEvent.click(earlier);
+  expect(earlier.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Read")).toBeTruthy();
   expect(screen.getByText("packages/gateway/src/terminal/reconnect.ts")).toBeTruthy();
   expect(screen.getByLabelText("Running")).toBeTruthy();
+  fireEvent.click(earlier);
+  expect(screen.queryByText("packages/gateway/src/terminal/reconnect.ts")).toBeNull();
 });
 
 it("treats the live tail of an active run as working even between tool calls", () => {
@@ -43,6 +51,7 @@ it("treats the live tail of an active run as working even between tool calls", (
     tool("b", "dynamic_tool", "Search files", "failed", "reconnect"),
   ]} />);
   expect(screen.getByRole("button", { name: /^Working for / }).getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "1 previous activity" }));
   expect(screen.getAllByText("Searched")).toHaveLength(2);
 });
 
@@ -53,6 +62,7 @@ it("shows each settled step's duration on its row", () => {
     tool("b", "command", "Run command", "completed", "bun test", { toolDisplay: { id: "b", kind: "command", state: "completed", label: "Run command", preview: "bun test", startedAt: "2026-12-09T18:00:01.000Z", endedAt: "2026-12-09T18:00:13.000Z" } }),
     tool("c", "command", "Run command", "running", "bun test --repeat 20", { toolDisplay: { id: "c", kind: "command", state: "running", label: "Run command", preview: "bun test --repeat 20", startedAt: "2026-12-09T18:00:14.000Z" } }),
   ]} />);
+  fireEvent.click(screen.getByRole("button", { name: "2 previous activities" }));
   expect([...container.querySelectorAll(".st-work-row")].map((row) => row.querySelector(".st-work-meta")?.textContent ?? null)).toEqual(["0.1s", "12s", null]);
 });
 
