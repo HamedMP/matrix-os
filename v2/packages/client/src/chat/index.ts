@@ -43,3 +43,4 @@ export const hostChats = (computerId: ComputerId): ComputerChats => {
   hosted.set(computerId, port);
   return port;
 };
+export { draftImages } from "./drafts.ts";
