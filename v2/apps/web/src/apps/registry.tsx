@@ -6,6 +6,7 @@ import { ComputersApp } from "./computers";
 import { NotesApp } from "./notes";
 import { claimShelvedNote, shelveNote } from "./notes-store";
 import { SettingsApp } from "./settings";
+import { TerminalApp } from "../terminal/terminal-app";
 
 export type AppProps = { readonly windowId: string };
 
@@ -48,6 +49,14 @@ const builtIn: readonly MatrixApp[] = [
       if (siblings.length === 0) claimShelvedNote(windowId);
     },
     onClose: shelveNote,
+  },
+  {
+    id: "terminal",
+    name: "Terminal",
+    icon: <AppIcon name="terminal" />,
+    component: TerminalApp,
+    size: { width: 760, height: 480 },
+    instances: "single",
   },
   {
     id: "settings",

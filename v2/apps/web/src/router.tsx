@@ -12,10 +12,10 @@ import { ProjectsDirectory } from "./library/projects-directory";
 import { SpaceOverview } from "./library/space-overview";
 import { SpacesDirectory } from "./library/spaces-directory";
 import { useMode } from "./mode";
-import { ComputerOverview } from "./screens/computer-overview";
 import { NothingOpen } from "./screens/nothing-open";
 import { SettingsScreen } from "./screens/settings";
 import { WindowShell } from "./shell/window-shell";
+import { ComputerPlace } from "./terminal/computer-place";
 
 const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />);
 
@@ -64,7 +64,7 @@ const computerRoute = createRoute({
     parse: ({ computerId }) => ({ computerId: ComputerId.parse(computerId) }),
     stringify: ({ computerId }) => ({ computerId }),
   },
-  component: ComputerOverview,
+  component: ComputerPlace,
 });
 
 const settingsRoute = createRoute({

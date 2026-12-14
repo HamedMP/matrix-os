@@ -4,8 +4,9 @@ import launcher from "../assets/apps/launcher.png";
 import notes from "../assets/apps/notes.png";
 import projects from "../assets/apps/projects.png";
 import settings from "../assets/apps/settings.png";
+import terminal from "../assets/apps/terminal.png";
 
-const appIcons = { computers, files, launcher, notes, projects, settings } as const;
+const appIcons = { computers, files, launcher, notes, projects, settings, terminal } as const;
 
 type AppIconName = keyof typeof appIcons;
 

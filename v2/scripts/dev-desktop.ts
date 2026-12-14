@@ -83,9 +83,22 @@ const run = (label: string, args: string[], cwd: string): Promise<void> =>
     });
   });
 
+const buildCore = (): Promise<void> =>
+  new Promise((resolve) => {
+    const child = spawn("cargo", ["build", "-p", "matrix-core"], { cwd: root, stdio: "inherit", shell: isWindows });
+    children.add(child);
+    const done = (ok: boolean) => {
+      children.delete(child);
+      if (!ok) console.warn("[dev-desktop] matrix-core did not build; terminals will show as unavailable");
+      resolve();
+    };
+    child.on("error", () => done(false));
+    child.on("exit", (code) => done(code === 0));
+  });
+
 const main = async (): Promise<void> => {
   start("web", vp, ["dev", "--host", hostname, "--port", port || "5310", "--strictPort"], webDir);
-  await Promise.all([run("desktop build", ["pack"], desktopDir), waitForServer(devUrl, 60_000)]);
+  await Promise.all([run("desktop build", ["pack"], desktopDir), waitForServer(devUrl, 60_000), buildCore()]);
   if (shuttingDown) return;
   const electron = createRequire(path.join(desktopDir, "package.json"))("electron") as string;
   const env: NodeJS.ProcessEnv = { ...process.env, MOS_DEV_URL: devUrl };

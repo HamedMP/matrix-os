@@ -13,6 +13,7 @@ import { mediaScheme, serveMedia } from "./files/protocol.ts";
 import { isTrustedSender, type SenderEvent } from "./files/sender.ts";
 import { createMediaTokens } from "./files/tokens.ts";
 import { registerNotifications } from "./notifications.ts";
+import { startTerminalHost } from "./link/host.ts";
 
 const APP_SCHEME = "app";
 const APP_HOST = "matrix";
@@ -226,11 +227,19 @@ const installMenu = () =>
           { role: "unhide" },
           { type: "separator" },
           { role: "quit" },
+          { label: "Quit and End Terminals", accelerator: "Alt+CmdOrCtrl+Q", click: quitEndingTerminals },
         ],
       },
       {
         label: "File",
-        submenu: [{ label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => sendCommand("close-tab") }],
+        submenu: [
+          {
+            label: "New Terminal",
+            ...(process.platform === "darwin" ? { accelerator: "Cmd+T" } : {}),
+            click: () => sendCommand("new-terminal"),
+          },
+          { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => sendCommand("close-tab") },
+        ],
       },
       { role: "editMenu" },
       {
@@ -281,6 +290,19 @@ ipcMain.on("theme:set", (event, preference: unknown) => {
 
 let mainWindow: BrowserWindow | null = null;
 
+let terminalHost: ReturnType<typeof startTerminalHost> | null = null;
+
+let quitting = false;
+
+function quitEndingTerminals() {
+  const target = mainWindow;
+  if (!target || target.isDestroyed() || target.webContents.isCrashed()) {
+    app.quit();
+    return;
+  }
+  target.webContents.send("command", "quit-end-terminals");
+}
+
 const createWindow = (): void => {
   const isMac = process.platform === "darwin";
   const window = new BrowserWindow({
@@ -324,6 +346,11 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus();
   });
 
+  app.on("before-quit", () => {
+    quitting = true;
+    terminalHost?.shutdown();
+  });
+
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
@@ -339,6 +366,17 @@ if (!app.requestSingleInstanceLock()) {
       lockDownSession();
       installMenu();
       installCsp();
+      terminalHost = startTerminalHost({
+        ipc: ipcMain,
+        isTrusted: trustedSender,
+        appDir: __dirname,
+        packaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        home: app.getPath("home"),
+        quit: () => {
+          if (!quitting) app.quit();
+        },
+      });
       if (!devUrl) await registerAppProtocol();
       await registerFiles();
       createWindow();

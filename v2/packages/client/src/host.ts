@@ -1,6 +1,8 @@
 import type { DesktopFilesBridge } from "./files/port.ts";
+import type { DesktopTerminalBridge } from "./local/bridge.ts";
 
 export { filesChannels, type DesktopFilesBridge, type FilesMethod } from "./files/port.ts";
+export { terminalChannels, type DesktopTerminalBridge } from "./local/bridge.ts";
 
 export type DesktopPlatform = "darwin" | "win32" | "linux";
 
@@ -18,6 +20,8 @@ export const desktopCommands = [
   "mode-studio",
   "mode-desktop",
   "quit-hint",
+  "new-terminal",
+  "quit-end-terminals",
 ] as const;
 
 export type DesktopCommand = (typeof desktopCommands)[number];
@@ -34,6 +38,7 @@ export type DesktopBridge = {
   readonly files: DesktopFilesBridge;
   readonly notify: (notification: DesktopNotification) => void;
   readonly onNotificationClick: (listener: (tag: string) => void) => () => void;
+  readonly terminal: DesktopTerminalBridge;
 };
 
 export type Host = { readonly kind: "web" } | ({ readonly kind: "desktop" } & DesktopBridge);

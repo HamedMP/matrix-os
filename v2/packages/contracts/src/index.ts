@@ -55,3 +55,6 @@ export * from "./theme.ts";
 export * from "./files.ts";
 export * from "./notifications.ts";
 export * from "./chat.ts";
+export * from "./terminal.ts";
+export * from "./terminal-link.ts";
+export * from "./layout.ts";

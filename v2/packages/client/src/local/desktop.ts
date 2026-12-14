@@ -1,0 +1,160 @@
+import {
+  AttachMessage,
+  ControlMessage,
+  maxInputBytes,
+  StartedTerminal,
+  terminalPortMessage,
+  type AttachRequest,
+  type ControlMethod,
+  type LinkStatus,
+  type PortRole,
+} from "@mos/contracts";
+
+import type { DesktopTerminalBridge } from "./bridge.ts";
+import { TerminalsError, type TerminalsPort } from "./port.ts";
+
+type Waiter = (port: MessagePort) => void;
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+
+const connecting: LinkStatus = { state: "connecting", computerId: null, core: null };
+const encoder = new TextEncoder();
+const callTimeoutMs = 15_000;
+
+const randomId = () => crypto.randomUUID();
+
+export const desktopTerminals = (bridge: DesktopTerminalBridge): TerminalsPort => {
+  const waiters = new Map<string, Waiter>();
+  const pending = new Map<number, Pending>();
+  const listeners = new Set<() => void>();
+  let status = connecting;
+  let control: MessagePort | null = null;
+  let nextId = 1;
+
+  window.addEventListener("message", (event) => {
+    const data: unknown = event.data;
+    if (event.source !== window || typeof data !== "object" || data === null) return;
+    if (Reflect.get(data, "type") !== terminalPortMessage) return;
+    const id = Reflect.get(data, "id");
+    const port = event.ports[0];
+    const waiter = typeof id === "string" ? waiters.get(id) : undefined;
+    if (!waiter || !port || typeof id !== "string") return;
+    waiters.delete(id);
+    waiter(port);
+  });
+
+  const openPort = (role: PortRole, ready: Waiter) => {
+    const id = randomId();
+    waiters.set(id, ready);
+    bridge.requestPort(id, role);
+  };
+
+  const publish = (next: LinkStatus) => {
+    status = next;
+    for (const listener of listeners) listener();
+  };
+
+  openPort("control", (port) => {
+    control = port;
+    port.addEventListener("message", (event) => {
+      const message = ControlMessage.safeParse(event.data);
+      if (!message.success) return;
+      if (message.data.kind === "status") return publish(message.data.status);
+      const waiting = pending.get(message.data.id);
+      if (!waiting) return;
+      pending.delete(message.data.id);
+      if (message.data.kind === "reply") waiting.resolve(message.data.result);
+      else waiting.reject(new TerminalsError(message.data.code === -32009 ? "conflict" : "rejected"));
+    });
+    port.start();
+  });
+
+  const call = (method: ControlMethod, params: Record<string, unknown>) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (!control || status.state !== "ready") return reject(new TerminalsError("unavailable"));
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new TerminalsError("unavailable"));
+      }, callTimeoutMs);
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      control.postMessage({ id, method, params }, []);
+    });
+
+  return {
+    availability: "desktop",
+    status: () => status,
+    subscribe: (onChange) => {
+      listeners.add(onChange);
+      return () => listeners.delete(onChange);
+    },
+    start: async (input) => {
+      const computerId = status.computerId;
+      if (!computerId) throw new TerminalsError("unavailable");
+      const reply = StartedTerminal.parse(await call("terminals.start", { ...input, computerId }));
+      return reply.sessionId;
+    },
+    rename: async (sessionId, title) => {
+      await call("terminals.rename", { sessionId, title });
+    },
+    end: async (sessionId) => {
+      await call("terminals.end", { sessionId });
+    },
+    attach: (params, handlers) => {
+      let port: MessagePort | null = null;
+      let closed = false;
+      const queue: AttachRequest[] = [{ kind: "attach", params }];
+      const send = (request: AttachRequest) => {
+        if (closed) return;
+        if (port) port.postMessage(request);
+        else queue.push(request);
+      };
+      openPort("attach", (opened) => {
+        if (closed) return opened.close();
+        port = opened;
+        opened.addEventListener("message", (event) => {
+          const message = AttachMessage.safeParse(event.data);
+          if (!message.success || closed) return;
+          const value = message.data;
+          if (value.kind === "attached") return handlers.onAttached();
+          if (value.kind === "data") {
+            const bytes = value.data.byteLength;
+            return handlers.onData(value.data, () => send({ kind: "credit", bytes }));
+          }
+          closed = true;
+          opened.close();
+          if (value.kind === "end") handlers.onEnd(value.end);
+          else handlers.onFailed(value.reason);
+        });
+        opened.start();
+        for (const request of queue.splice(0)) opened.postMessage(request, []);
+      });
+      return {
+        write: (data) => {
+          const bytes = encoder.encode(data);
+          for (let at = 0; at < bytes.byteLength; at += maxInputBytes) {
+            send({ kind: "input", data: bytes.slice(at, at + maxInputBytes) });
+          }
+        },
+        resize: (cols, rows) => send({ kind: "resize", cols, rows }),
+        focus: (focused) => send({ kind: "focus", focused }),
+        facts: (display) => send({ kind: "facts", display }),
+        detach: () => {
+          send({ kind: "detach" });
+          closed = true;
+          port?.close();
+        },
+      };
+    },
+    retry: () => bridge.retry(),
+    quit: (endTerminals) => bridge.quit(endTerminals),
+  };
+};

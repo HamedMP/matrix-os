@@ -8,8 +8,10 @@ import { markKeyboardInput } from "../input-modality";
 import { setGoToOpen } from "../library/go-to";
 import { setMode, toggleMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
+import { runNewTerminal } from "../terminal/keys";
+import { quitEndingTerminals } from "../terminal/quit";
 import { setThemePreference } from "../theme";
-import { useWorld } from "../world";
+import { useTerminals, useWorld } from "../world";
 import { binding, isTyping, modifierOf } from "./keymap";
 import { activePlace, closeActivePlace, goToPlace, placeAt } from "./navigation";
 import { endQuickSelect, quickSelectTarget, quickTargetFor, startQuickSelect } from "./quick-select";
@@ -34,6 +36,7 @@ export const useKeyboard = () => {
   const router = useRouter();
   const world = useWorld();
   const mode = useMode();
+  const terminals = useTerminals();
 
   useEffect(() => {
     const onDesktop = mode === "desktop";
@@ -54,6 +57,8 @@ export const useKeyboard = () => {
       else if (command === "appearance-system") setThemePreference("system");
       else if (command === "appearance-light") setThemePreference("light");
       else if (command === "appearance-dark") setThemePreference("dark");
+      else if (command === "new-terminal") runNewTerminal(router, world);
+      else if (command === "quit-end-terminals") void quitEndingTerminals(terminals);
     };
 
     const desktop = window.matrixDesktop;
@@ -167,5 +172,5 @@ export const useKeyboard = () => {
       window.removeEventListener("keyup", showHints);
       window.removeEventListener("blur", showHints);
     };
-  }, [router, world, mode]);
+  }, [router, world, mode, terminals]);
 };

@@ -17,5 +17,6 @@ export default defineConfig({
   pack: [
     { ...shared, entry: { main: "src/main.ts" } },
     { ...shared, entry: { preload: "src/preload.ts" } },
+    { ...shared, entry: { link: "src/link/process.ts" } },
   ],
 });

@@ -14,7 +14,8 @@
   "dependencies": {
     "@mos/client": "workspace:*",
     "@mos/contracts": "workspace:*",
-    "@mos/ui": "workspace:*"
+    "@mos/ui": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

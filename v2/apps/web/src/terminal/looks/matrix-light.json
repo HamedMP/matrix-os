@@ -1,0 +1,28 @@
+{
+  "id": "matrix-light",
+  "name": "Matrix Light",
+  "order": 1,
+  "scheme": "light",
+  "background": "#ffffff",
+  "foreground": "#0a0a0a",
+  "cursor": "#0a0a0a",
+  "selection": "#d4d4d4",
+  "ansi": [
+    "#0a0a0a",
+    "#c4302b",
+    "#2f8a4c",
+    "#9a6a00",
+    "#2f6fe4",
+    "#8b5cf6",
+    "#0f7f8f",
+    "#a3a3a3",
+    "#6b6b6b",
+    "#dc2626",
+    "#3a9e5f",
+    "#b7791f",
+    "#3b82f6",
+    "#a98bfa",
+    "#1595a8",
+    "#d4d4d4"
+  ]
+}

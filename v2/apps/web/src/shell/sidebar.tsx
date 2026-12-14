@@ -13,6 +13,8 @@ import { FilesSidebar } from "../files/files-sidebar";
 import { useWorld } from "../world";
 import { useBindings } from "../keyboard/keymap";
 import { SettingsSidebar } from "../settings/settings-sidebar";
+import { NewTerminalRow } from "../terminal/sidebar-footer";
+import { TerminalTabsSection } from "../terminal/tabs-section";
 
 type SectionId = "computers" | "projects" | "spaces";
 
@@ -69,6 +71,11 @@ const LibrarySidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
 
       <ProjectsSection expanded={isOpen("projects")} onToggle={() => toggle("projects")} />
       <SpacesSection expanded={isOpen("spaces")} onToggle={() => toggle("spaces")} />
+      <TerminalTabsSection />
+      <span className="flex-1" />
+      <div className="border-t border-border pt-2">
+        <NewTerminalRow />
+      </div>
       <GoTo />
     </nav>
   );

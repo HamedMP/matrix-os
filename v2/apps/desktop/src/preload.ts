@@ -5,9 +5,12 @@ import type {
   DesktopFilesBridge,
   DesktopNotification,
   DesktopPlatform,
+  DesktopTerminalBridge,
   filesChannels,
+  terminalChannels,
   ThemePreference,
 } from "@mos/client/host";
+import type { PortRole, terminalPortMessage } from "@mos/contracts";
 
 const platforms: readonly DesktopPlatform[] = ["darwin", "win32", "linux"];
 
@@ -34,6 +37,27 @@ const files: DesktopFilesBridge = Object.freeze({
   openWithSystem: (request: unknown) => ipcRenderer.invoke(channels.openWithSystem, request),
 });
 
+const terminalChannelNames: typeof terminalChannels = {
+  port: "terminal:port",
+  retry: "terminal:retry",
+  quit: "terminal:quit",
+};
+
+const portMessage: typeof terminalPortMessage = "mos:terminal-port";
+
+ipcRenderer.on(terminalChannelNames.port, (event, reply: unknown) => {
+  const [port] = event.ports;
+  const id = typeof reply === "object" && reply !== null ? Reflect.get(reply, "id") : null;
+  if (!port || typeof id !== "string" || !/^[a-z0-9-]{8,64}$/.test(id)) return;
+  window.postMessage({ type: portMessage, id }, window.location.origin, [port]);
+});
+
+const terminal: DesktopTerminalBridge = Object.freeze({
+  requestPort: (id: string, role: PortRole) => ipcRenderer.send(terminalChannelNames.port, { id, role }),
+  retry: () => ipcRenderer.send(terminalChannelNames.retry),
+  quit: (endTerminals: boolean) => ipcRenderer.send(terminalChannelNames.quit, { endTerminals }),
+});
+
 const bridge: DesktopBridge = Object.freeze({
   platform: toPlatform(process.platform),
   appVersion,
@@ -54,6 +78,7 @@ const bridge: DesktopBridge = Object.freeze({
     ipcRenderer.on("notification:click", forward);
     return () => ipcRenderer.removeListener("notification:click", forward);
   },
+  terminal,
 });
 
 contextBridge.exposeInMainWorld("matrixDesktop", bridge);

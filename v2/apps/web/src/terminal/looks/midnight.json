@@ -1,0 +1,28 @@
+{
+  "id": "midnight",
+  "name": "Midnight",
+  "order": 4,
+  "scheme": "dark",
+  "background": "#0f1729",
+  "foreground": "#dbe4f3",
+  "cursor": "#7aa2f7",
+  "selection": "#24324f",
+  "ansi": [
+    "#1b2540",
+    "#f7768e",
+    "#9ece6a",
+    "#e0af68",
+    "#7aa2f7",
+    "#bb9af7",
+    "#7dcfff",
+    "#a9b1d6",
+    "#4a5578",
+    "#ff8fa3",
+    "#b4e08a",
+    "#edc88f",
+    "#9bbaff",
+    "#cdb2ff",
+    "#a5ddff",
+    "#e6ecf8"
+  ]
+}

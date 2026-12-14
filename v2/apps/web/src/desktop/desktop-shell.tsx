@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { appById, useApps } from "../apps/registry";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
 import { useKeyboard } from "../keyboard/use-keyboard";
+import { TerminalKeys } from "../terminal/keys";
 import { DesktopWindow } from "./desktop-window";
 import { Launcher } from "./launcher";
 import { TopBar } from "./top-bar";
@@ -109,6 +110,7 @@ export const DesktopShell = () => {
         </div>
       </div>
       <ShortcutsSheet />
+      <TerminalKeys />
     </div>
   );
 };

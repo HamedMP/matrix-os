@@ -18,6 +18,7 @@ import { useBindings } from "../keyboard/keymap";
 import { lastFilesPath } from "../files/paths";
 import { useKeyboard } from "../keyboard/use-keyboard";
 import { placeView } from "../library/place-view";
+import { TerminalKeys } from "../terminal/keys";
 import { useWorld } from "../world";
 import { Sidebar } from "./sidebar";
 import {
@@ -169,6 +170,7 @@ export const WindowShell = () => {
         <StatusBar />
       </div>
       <ShortcutsSheet />
+      <TerminalKeys />
     </div>
   );
 };

@@ -1,0 +1,28 @@
+{
+  "id": "matrix-night",
+  "name": "Matrix Night",
+  "order": 2,
+  "scheme": "dark",
+  "background": "#0c0c0c",
+  "foreground": "#f0f0f0",
+  "cursor": "#9ac059",
+  "selection": "#2c2c2c",
+  "ansi": [
+    "#1a1a1a",
+    "#f87171",
+    "#9ac059",
+    "#e5c07b",
+    "#6ea3f7",
+    "#a98bfa",
+    "#5fc4c9",
+    "#d4d4d4",
+    "#6b6b6b",
+    "#fca5a5",
+    "#b5d67f",
+    "#f2d59b",
+    "#93c5fd",
+    "#c4b0fc",
+    "#8fdde0",
+    "#ffffff"
+  ]
+}

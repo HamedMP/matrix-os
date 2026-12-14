@@ -1,0 +1,28 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "order": 3,
+  "scheme": "light",
+  "background": "#f6f1e7",
+  "foreground": "#3b3326",
+  "cursor": "#3b3326",
+  "selection": "#e6dcc8",
+  "ansi": [
+    "#3b3326",
+    "#b5482f",
+    "#5f7a2e",
+    "#a0701b",
+    "#3c6a9e",
+    "#8a4f8f",
+    "#2f7d76",
+    "#8c8270",
+    "#8c8270",
+    "#c9573a",
+    "#718e38",
+    "#b88423",
+    "#4a7db5",
+    "#9e5fa3",
+    "#3a9188",
+    "#c9bfa9"
+  ]
+}

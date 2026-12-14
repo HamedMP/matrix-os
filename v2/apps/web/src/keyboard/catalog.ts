@@ -60,6 +60,19 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     ],
   },
   {
+    id: "terminals",
+    title: "Terminals",
+    description: "Panes in the open terminal tab.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "terminal-new", label: "New terminal", keys: ["⌘", "T"] },
+      { id: "terminal-split-right", label: "Split right", keys: ["⌘", "D"] },
+      { id: "terminal-split-down", label: "Split down", keys: ["⌘", "⇧", "D"] },
+      { id: "terminal-focus", label: "Previous / next pane", keys: ["⌘", "[ ]"] },
+      { id: "terminal-zoom", label: "Zoom pane", keys: ["⌘", "⇧", "↵"] },
+    ],
+  },
+  {
     id: "window",
     title: "Window",
     description: "The whole window.",
@@ -69,7 +82,12 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       { id: "mode", label: "Studio / Desktop", keys: ["⌘", "⇧", "D"] },
       { id: "settings", label: "Settings", keys: ["⌘", ","] },
       { id: "shortcuts", label: "Show shortcuts", keys: ["?"] },
-      ...(macDesktop ? [{ id: "quit", label: "Quit (hold, or press twice)", keys: ["⌘", "Q"] }] : []),
+      ...(macDesktop
+        ? [
+            { id: "quit", label: "Quit (hold, or press twice)", keys: ["⌘", "Q"] },
+            { id: "quit-end", label: "Quit and end terminals", keys: ["⌥", "⌘", "Q"] },
+          ]
+        : []),
     ],
   },
 ];

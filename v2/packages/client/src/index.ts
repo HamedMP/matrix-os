@@ -16,6 +16,18 @@ import type { FilesPort } from "./files/port.ts";
 export type { FilesAvailability, FilesPort } from "./files/port.ts";
 export { filesChannels, hostFiles, unavailableFiles } from "./files/index.ts";
 
+import type { TerminalsPort } from "./local/port.ts";
+
+export { hostTerminals, webTerminals } from "./local/index.ts";
+export {
+  TerminalsError,
+  type AttachHandlers,
+  type NewTerminal,
+  type TerminalConnection,
+  type TerminalsAvailability,
+  type TerminalsPort,
+} from "./local/port.ts";
+
 export type DeletedItem =
   | {
       readonly kind: "project";
@@ -40,6 +52,7 @@ export type MatrixClient = {
   readonly subscribe: (onChange: () => void) => () => void;
   readonly dispatch: (command: LibraryCommandInput) => CommandResult;
   readonly files: FilesPort;
+  readonly terminals: TerminalsPort;
 };
 
 export const sessionsOn = (world: WorldSnapshot, computerId: ComputerId) =>
