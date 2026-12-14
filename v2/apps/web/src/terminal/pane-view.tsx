@@ -99,6 +99,7 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
       onRename={(name) => renamePane(terminals, workspaceKey, pane.id, name)}
     >
       <TerminalSurface look={look} refTarget={element} />
+      <div data-end-slot="" className="absolute inset-x-1 top-1 z-10" />
       {focused && state?.kind === "live" ? <Scrollback host={host} /> : null}
       {state ? (
         <PaneNotice

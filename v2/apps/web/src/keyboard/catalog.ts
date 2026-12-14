@@ -1,6 +1,6 @@
 import type { BindingGroup, Bindings } from "./modifiers";
 
-export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "files" | "chat";
+export type ShortcutScope = "everywhere" | "terminal" | "copy" | "find" | "confirm" | "files" | "chat";
 
 export type Shortcut = {
   readonly id: string;
@@ -98,6 +98,8 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     description: "Panes in the open terminal tab.",
     modifierGroup: null,
     shortcuts: [
+      { id: "terminal-confirm", label: "Confirm end terminal", keys: ["⌘", "↵"], scope: "confirm" },
+      { id: "terminal-cancel", label: "Cancel end terminal", keys: ["Esc"], scope: "confirm" },
       { id: "terminal-resume", label: "Restart agent in ended pane", keys: ["⌘", "⇧", "R"], scope: "terminal" },
       { id: "terminal-restart", label: "New shell in ended pane", keys: ["⌘", "⇧", "N"], scope: "terminal" },
       { id: "terminal-find", label: "Find in terminal", keys: ["⌘", "F"], scope: "terminal" },
