@@ -11,10 +11,11 @@ afterEach(cleanup);
 
 describe("status marks", () => {
   it("draws a Working tab as a spinner and names each tab status on hover", () => {
-    const tabs = [
-      { id: "a", title: "worker", kind: "terminal", badge: "working" },
-      { id: "b", title: "review", kind: "terminal", badge: "needs-you" },
-    ] as TabView[];
+    const computer = { name: "Main computer", kind: "matrix", connection: "connected" } as const;
+    const tabs: TabView[] = [
+      { id: "a", title: "worker", kind: "terminal", badge: "working", computer },
+      { id: "b", title: "review", kind: "terminal", badge: "needs-you", computer },
+    ];
     render(<TabBar tabs={tabs} activeId="a" onActivate={vi.fn()} onClose={vi.fn()} />);
     const working = screen.getByRole("img", { name: "Working" });
     expect(working.querySelector(".st-status-dot")).toBeNull();

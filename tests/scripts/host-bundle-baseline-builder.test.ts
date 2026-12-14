@@ -23,6 +23,9 @@ function fixture(docker: string) {
   for (const file of ["build-host-bundle.sh", "host-bundle-baseline-builder.mjs", "host-bundle-builder.Dockerfile"]) {
     if (existsSync(join(repo, "scripts", file))) cpSync(join(repo, "scripts", file), join(root, "scripts", file));
   }
+  const flagHelper = "distro/customer-vps/host-bin/matrix-studio-v2-dev-flags";
+  mkdirSync(dirname(join(root, flagHelper)), { recursive: true });
+  cpSync(join(repo, flagHelper), join(root, flagHelper));
   writeFileSync(join(root, ".env.private"), "PRIVATE_FIXTURE_VALUE=do-not-transfer\n");
   mkdirSync(join(root, "packages/fixture/node_modules"), { recursive: true });
   mkdirSync(join(root, "packages/fixture/dist"));
@@ -37,7 +40,7 @@ function fixture(docker: string) {
     const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0); return result.stdout.trim();
   };
-  git(["init", "-q"]); git(["add", "scripts", ".env.private", "packages"]);
+  git(["init", "-q"]); git(["add", "scripts", "distro", ".env.private", "packages"]);
   git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"]);
   const sha = git(["rev-parse", "HEAD"]);
   const env = { PATH: join(root, "bin") + delimiter + process.env.PATH, HOME: join(root, "home"),
