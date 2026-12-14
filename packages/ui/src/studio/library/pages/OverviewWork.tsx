@@ -1,6 +1,7 @@
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Folder, Plus } from "lucide-react";
 import type { MouseEvent } from "react";
 import { Cut } from "../ui/index.js";
+import { sessionHarness } from "../sessions/harness.js";
 import { BranchLink } from "./CheckoutViews.js";
 import { PageButton, PagePlaceMark, SessionBadge, SessionMark } from "./PageControls.js";
 import { attention, sessionFacts, sessionsFor, working } from "./pageData.js";
@@ -74,6 +75,9 @@ export function OverviewWork({ host, row, overview, group, filter, finished, ite
       <PagePlaceMark row={place} appearance={preferences.appearance(place)} />{preferences.label(place)} <small>{entries.length}</small>
       <ChevronRight size={12} aria-hidden />
     </PageButton>}
+    {!place && !space && !groupByComputer && <div className="st-lib-work-group-link st-lib-work-unprojected">
+      <Folder size={15} aria-hidden />No project <small>{entries.length}</small>
+    </div>}
     {entries.map((item) => {
       const session = sessionFacts(item);
       const machine = computers.get(session.computerId ?? "");
@@ -85,7 +89,7 @@ export function OverviewWork({ host, row, overview, group, filter, finished, ite
           onContextMenu={host.spaces ? (event) => addToSpace(event, item) : undefined}>
           <SessionMark row={item} />
           <Cut>{session.title}<Cut className="st-lib-page-details">
-            {session.kind === "agent" ? [session.driver, session.account].filter(Boolean).join(" · ") || "Agent"
+            {session.kind === "agent" ? [sessionHarness(session.driver).name, session.account].filter(Boolean).join(" · ") || "Agent"
               : [session.kind === "chat" ? "Chat" : "Terminal", relatedProject?.label].filter(Boolean).join(" · ")}
           </Cut></Cut>
         </PageButton>

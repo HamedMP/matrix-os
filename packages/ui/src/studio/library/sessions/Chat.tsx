@@ -18,11 +18,18 @@ import { UsageButton } from "./Usage.js";
 import type { SessionUsage } from "./usage-model.js";
 import "./chat.css";
 
+type LibraryChatRuntime = {
+  kind: "matrix-node-required";
+  onSetup(computerId: string): void;
+};
+
 export interface LibraryChatProps {
   draft: LibraryChatDraft;
   places: DraftPlaces;
   /** The trusted Provider V3 catalog for the computer selected by draft.placement.computerId. */
   catalog?: CanonicalProviderCatalog | null;
+  /** Runtime setup for this draft’s selected computer. Omit when the host can use canonical Chat. */
+  runtime?: LibraryChatRuntime;
   activeSpace?: string | null;
   onChange(draft: LibraryChatDraft): void;
   /** The host's existing Chat admission. Keep the same request identity when retrying an unconfirmed turn. */
@@ -50,7 +57,7 @@ const suggestions = [
 ];
 
 export function LibraryChat({
-  draft, places, catalog, activeSpace, onChange, onSend, onStarted, title = "New chat", driver, usage,
+  draft, places, catalog, runtime, activeSpace, onChange, onSend, onStarted, title = "New chat", driver, usage,
   navigate, checkouts, checkoutLink, onOpenTerminal, onAddToSpace, onChangeComputer, references = [], conversation,
 }: LibraryChatProps) {
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -64,15 +71,17 @@ export function LibraryChat({
   const [paste, setPaste] = useState("");
   const sentChatId = draft.chatId ?? (accepted?.draftId === draft.id ? accepted.chatId : undefined);
   const sent = Boolean(sentChatId);
-  const selection = catalog ? libraryChatSelection(catalog, draft.selection) : null;
-  const instance = catalog?.instances.find(item => item.id === selection?.instanceId);
+  const activeCatalog = runtime ? null : catalog;
+  const selection = activeCatalog ? libraryChatSelection(activeCatalog, draft.selection) : null;
+  const instance = activeCatalog?.instances.find(item => item.id === selection?.instanceId);
   const harnessDriver = driver ?? instance?.driverKind;
   const harness = sessionHarness(harnessDriver).name ?? "Matrix Chat";
   const project = places.projects.find(item => item.id === draft.placement.projectId);
+  const computer = places.computers.find(item => item.id === draft.placement.computerId);
   const match = references.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
   const firstCheckout = checkouts?.[0];
   const targetAvailable = projectHost(places, draft.placement.projectId, draft.placement.computerId) === draft.placement.computerId;
-  const canSend = Boolean(targetAvailable && draft.text.trim() && catalog && canonicalComposerSelectionIsRunnable(catalog, selection));
+  const canSend = Boolean(targetAvailable && draft.text.trim() && activeCatalog && canonicalComposerSelectionIsRunnable(activeCatalog, selection));
   const setupLocked = pending || sent;
   const planning = selection?.interactionMode === "plan";
   const permission = planning ? "plan" : selection?.permissionMode ?? "supervised";
@@ -167,7 +176,7 @@ export function LibraryChat({
               setFlyout({ kind: "reference", anchor: event.currentTarget, open: true });
             }} />
             <span className="st-lib-chat-spacer" aria-hidden />
-            <ChatModels catalog={catalog} selection={selection} onChange={changeSelection} disabled={pending} />
+            <ChatModels catalog={activeCatalog} selection={selection} onChange={changeSelection} disabled={pending || Boolean(runtime)} />
             <Button tone="studio" type="submit" className="st-lib-chat-send" aria-label="Send" disabled={pending || !canSend}>
               <ArrowUp size={16} aria-hidden />
             </Button>
@@ -186,6 +195,12 @@ export function LibraryChat({
                 interactionMode: planning ? instance.supports.interactionModes.find(mode => mode !== "plan") ?? selection.interactionMode : selection.interactionMode });
             }} />
         </div>
+        {runtime?.kind === "matrix-node-required" && <div className="st-lib-chat-runtime-note">
+          <span role="status">Chat on {computer?.label ?? "this computer"} needs Matrix Node</span>
+          <Button tone="studio" variant="outline" size="sm" onClick={() => runtime.onSetup(draft.placement.computerId)}>
+            Set up Matrix Node
+          </Button>
+        </div>}
         {failed && <p className="st-lib-chat-error" role="alert">Could not send this message. Try again.</p>}
         <div className="st-lib-chat-suggestions">
           {suggestions.map(({ label, icon: Mark }) => <Row key={label} disabled={pending}
