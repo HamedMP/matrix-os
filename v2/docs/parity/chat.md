@@ -16,7 +16,7 @@ Use ADR 0003 for archive and one-sidebar semantics. Keep provider capabilities e
 | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Project folders, collapse, counts, new in folder                                           | Partial, mixed scoped tabs W/library/scoped-tabs.tsx:70              | Done in 32d2bf48e8. Chat routes switch the single sidebar.                                                  |
 | New draft, scratch without project, default project, previous model                        | Partial, home folder open.ts:26, folder.ts:16, selection.ts:67       | Empty draft reuse in 32d2bf48e8. Isolated scratch and promotion need host support.                          |
-| Computer, project and Space scope, change draft location                                   | Partial, local open.ts:27, new-chat.tsx:32                           | Scope picker in 32d2bf48e8. Remote launch requires computer routing.                                        |
+| Computer, project and Space scope, change draft location                                   | Partial, local open.ts:27, new-chat.tsx:32                           | Done in 8477be8690 and 0d5652c9f3. Draft reuse and folder selection respect the target.                     |
 | Rename, generated titles, regenerate and title instructions                                | First prompt only new-chat.tsx:23                                    | Local alias survives sync in 32d2bf48e8. Host metadata and regeneration remain.                             |
 | Close, archive, undo, restore, discard, delete                                             | Local open bit tabs.ts:187, finder W/library/finder-entries.tsx:84   | Archive, restore and keep named/text drafts in 32d2bf48e8. Undo and delete remain.                          |
 | Search title, project, machine, harness, branch, PR, message, exact phrase                 | Partial W/library/finder-entries.tsx:84                              | 32d2bf48e8 and afe18040d9 cover metadata, archives and loaded messages. PRs, phrases and full index remain. |
@@ -30,74 +30,79 @@ Use ADR 0003 for archive and one-sidebar semantics. Keep provider capabilities e
 
 ## Timeline, review and workspace
 
-| Capability                                                                                                      | Baseline and evidence                                                              | Plan / progress                                                                                              |
-| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Stream, resume cursor, reasoning, tool progress, folded work log, notices                                       | Present live.ts:26, timeline.ts:37, turn-view.tsx:58                               | Keep                                                                                                         |
-| Tool details, input/output, command rerun, file links, activity log                                             | Partial previews C/chat.ts:121                                                     | Extend structured tool results                                                                               |
-| Markdown, copy, image attachments, duration, retry, reset time                                                  | Present turn-view.tsx:18, turn-view.tsx:51                                         | Keep                                                                                                         |
-| Find in thread, jump, folds, older history, quote, edit and replay prompts, response audio, HTML/media previews | Partial follow thread.tsx:41, C/chat.ts:162                                        | Search and quote loaded messages, add history/branch API                                                     |
-| Per-tool, turn and thread diffs, checkpoints, restore files and conversation                                    | Missing, working tree only H/tools/diff.ts:49, C/chat.ts:199                       | Edit previews in be177cd742. Need authoritative host checkpoints and guarded revert.                         |
-| Diff scope, branch/base, file tree, split/unified, collapse, hide tests, inline comments                        | Partial panel/diff-pane.tsx:49                                                     | Add scope and review controls                                                                                |
-| Branch create/switch, lock running checkouts, stage, commit, push, sync                                         | Missing C/chat-tools.ts:85                                                         | Copy commands for a new branch and staged commit in c3b0e2d7a8. Git writes need a typed port.                |
-| Clone/init/publish, PR create/link/review/merge/watch, stacks, issues, repository pins                          | Missing panel/state.ts:5                                                           | Draft PR command in c3b0e2d7a8. Source-control provider integration remains.                                 |
-| Root, existing or new worktree per thread, base, setup scripts, multi-repo                                      | Partial first location folder.ts:31                                                | Choose existing Git folder in 950e5248e8. Worktree command in c3b0e2d7a8. Need managed creation and cleanup. |
-| Queue, pause/resume, edit, remove, reorder, send now, offline, steer                                            | Missing thread.tsx:90, C/chat.ts:190                                               | Main chat queue, edit, confirm removal, pause and retry in ad4879b005. Host queue, reorder and steer remain. |
-| Proposed plans, steps, progress, accept/revise, goals and tasks                                                 | Missing timeline.ts:37                                                             | Task progress in be177cd742. Need structured plan actions and plan-only enforcement.                         |
-| Approve/deny, jump, stop, retry                                                                                 | Present approval.tsx:11, chat-view.tsx:20, thread.tsx:105                          | Keep                                                                                                         |
-| Remember permission, session overrides, tool and file scopes, questions with choices/attachments                | Missing C/chat.ts:115                                                              | Add typed requests and decisions                                                                             |
-| Side panel tabs, resize, dock, maximize and shortcuts                                                           | Present panel/state.ts:25, panel/state.ts:79, W/keyboard/catalog.ts:128            | Keep                                                                                                         |
-| Terminal splits, files and diff                                                                                 | Present panel/terminal-pane.tsx:24, panel/files-pane.tsx:8, panel/diff-pane.tsx:49 | Keep folder aligned                                                                                          |
-| Browser, previews, local servers, device, PR, linked items, issue tabs                                          | Missing panel/state.ts:5                                                           | Removed unavailable panel options in c3b0e2d7a8. Desktop isolation and integrations remain.                  |
-| Side question, context fork, return to parent, ask from selection, promote                                      | Partial panel/side-chat-pane.tsx:36, chat-view.tsx:51                              | Quote selection and expand lifecycle                                                                         |
-| Subagents, lineage, delegated stop, inspector, proactive panels, thread details                                 | Missing except usage C/chat.ts:90                                                  | Expose child sessions and events                                                                             |
+| Capability                                                                                                      | Baseline and evidence                                                              | Plan / progress                                                                                               |
+| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Stream, resume cursor, reasoning, tool progress, folded work log, notices                                       | Present live.ts:26, timeline.ts:37, turn-view.tsx:58                               | Keep                                                                                                          |
+| Tool details, input/output, command rerun, file links, activity log                                             | Partial previews C/chat.ts:121                                                     | Extend structured tool results                                                                                |
+| Markdown, copy, image attachments, duration, retry, reset time                                                  | Present turn-view.tsx:18, turn-view.tsx:51                                         | Keep                                                                                                          |
+| Find in thread, jump, folds, older history, quote, edit and replay prompts, response audio, HTML/media previews | Partial follow thread.tsx:41, C/chat.ts:162                                        | Search and quote loaded messages, add history/branch API                                                      |
+| Per-tool, turn and thread diffs, checkpoints, restore files and conversation                                    | Missing, working tree only H/tools/diff.ts:49, C/chat.ts:199                       | Turn file checkpoints and guarded revert in 2bea319ae9. Conversation rewind and historical diffs remain.      |
+| Diff scope, branch/base, file tree, split/unified, collapse, hide tests, inline comments                        | Partial panel/diff-pane.tsx:49                                                     | Add scope and review controls                                                                                 |
+| Branch create/switch, lock running checkouts, stage, commit, push, sync                                         | Missing C/chat-tools.ts:85                                                         | Create branch, commit staged files, push and checkout lock in aa997656a3. Staging and sync remain.            |
+| Clone/init/publish, PR create/link/review/merge/watch, stacks, issues, repository pins                          | Missing panel/state.ts:5                                                           | Confirmed draft PR via signed-in GitHub CLI in aa997656a3. Other operations remain.                           |
+| Root, existing or new worktree per thread, base, setup scripts, multi-repo                                      | Partial first location folder.ts:31                                                | Pick, create from base and remove clean managed worktrees in aa997656a3 and 0d5652c9f3. Setup scripts remain. |
+| Queue, pause/resume, edit, remove, reorder, send now, offline, steer                                            | Missing thread.tsx:90, C/chat.ts:190                                               | Host queue, pause, edit, remove, reorder and Codex steering in d450189465. Offline adds and send now remain.  |
+| Proposed plans, steps, progress, accept/revise, goals and tasks                                                 | Missing timeline.ts:37                                                             | Task progress in be177cd742. Need structured plan actions and plan-only enforcement.                          |
+| Approve/deny, jump, stop, retry                                                                                 | Present approval.tsx:11, chat-view.tsx:20, thread.tsx:105                          | Keep                                                                                                          |
+| Remember permission, session overrides, tool and file scopes, questions with choices/attachments                | Missing C/chat.ts:115                                                              | Add typed requests and decisions                                                                              |
+| Side panel tabs, resize, dock, maximize and shortcuts                                                           | Present panel/state.ts:25, panel/state.ts:79, W/keyboard/catalog.ts:128            | Keep                                                                                                          |
+| Terminal splits, files and diff                                                                                 | Present panel/terminal-pane.tsx:24, panel/files-pane.tsx:8, panel/diff-pane.tsx:49 | Scoped terminal and diff in 8477be8690 and 0d5652c9f3. Remote folders and previews in 6c297edd58.             |
+| Browser, previews, local servers, device, PR, linked items, issue tabs                                          | Missing panel/state.ts:5                                                           | Removed unavailable panel options in c3b0e2d7a8. Desktop isolation and integrations remain.                   |
+| Side question, context fork, return to parent, ask from selection, promote                                      | Partial panel/side-chat-pane.tsx:36, chat-view.tsx:51                              | Quote selection and expand lifecycle                                                                          |
+| Subagents, lineage, delegated stop, inspector, proactive panels, thread details                                 | Missing except usage C/chat.ts:90                                                  | Expose child sessions and events                                                                              |
 
 ## Composer and preferences
 
-| Capability                                                                                 | Baseline and evidence                                                   | Plan / progress                                 |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------- |
-| Model, effort, previous selection, harness lock, account, custom models, project defaults  | Partial composer.tsx:165, selection.ts:13                               | Expose capability-driven account/model settings |
-| Permission modes, sandbox, plan, fast mode, reasoning controls                             | Fixed ask composer.tsx:189                                              | Enforce in host before offering                 |
-| Attach, paste, drop, preview/remove images                                                 | Present use-attachments.ts:23, C/chat-tools.ts:11                       | Keep                                            |
-| Documents, large pastes, snippets, videos, external file access                            | Missing C/chat-tools.ts:8                                               | Add typed attachment formats and consent        |
-| @files, /commands, $skills, side questions                                                 | Present commands.ts:33, commands.ts:66, use-composer-menu.tsx:105       | Keep                                            |
-| Thread, selection, terminal, URL, issue, PR and context chips                              | Partial text composer.tsx:108                                           | Insert explicit references                      |
-| Draft persistence, recall, stash, formatting, list continuation, code, suggestions         | Partial tabs.ts:37, new-chat.tsx:17                                     | Preserve drafts, add recall and quote           |
-| Voice input, read aloud, dictation settings                                                | Missing composer.tsx:127                                                | Desktop audio permissions and preferences       |
-| Interrupt, clear/restart session, compact, context window, usage limit resume              | Partial thread.tsx:105, turn-view.tsx:13                                | Add session control and reset-aware actions     |
-| Active time, token breakdown, usage filters, costs, quotas                                 | Partial usage.tsx:10                                                    | Add provider usage readers and price settings   |
-| Send behavior, shortcuts, appearance, panel defaults, thread rules, storage, notifications | Partial W/keyboard/catalog.ts:123, panel/state.ts:25                    | Settings owner adds chat preferences            |
-| Tools, MCP, plugins, skills, secrets, providers per computer, logs, diagnostics, updates   | Partial command discovery commands.ts:33, W/settings/agents-page.tsx:20 | Provider configuration and health by computer   |
-| Scheduled tasks, workflows, triage, linked agents, mobile alerts, guest sharing            | Missing C/chat.ts:199                                                   | Separate orchestration and sharing decisions    |
+| Capability                                                                                 | Baseline and evidence                                                   | Plan / progress                                                                              |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Model, effort, previous selection, harness lock, account, custom models, project defaults  | Partial composer.tsx:165, selection.ts:13                               | Expose capability-driven account/model settings                                              |
+| Permission modes, sandbox, plan, fast mode, reasoning controls                             | Fixed ask composer.tsx:189                                              | Enforce in host before offering                                                              |
+| Attach, paste, drop, preview/remove images                                                 | Present use-attachments.ts:23, C/chat-tools.ts:11                       | Keep                                                                                         |
+| Documents, large pastes, snippets, videos, external file access                            | Missing C/chat-tools.ts:8                                               | Add typed attachment formats and consent                                                     |
+| @files, /commands, $skills, side questions                                                 | Present commands.ts:33, commands.ts:66, use-composer-menu.tsx:105       | Keep                                                                                         |
+| Thread, selection, terminal, URL, issue, PR and context chips                              | Partial text composer.tsx:108                                           | Insert explicit references                                                                   |
+| Draft persistence, recall, stash, formatting, list continuation, code, suggestions         | Partial tabs.ts:37, new-chat.tsx:17                                     | Preserve drafts, add recall and quote                                                        |
+| Voice input, read aloud, dictation settings                                                | Missing composer.tsx:127                                                | Desktop audio permissions and preferences                                                    |
+| Interrupt, clear/restart session, compact, context window, usage limit resume              | Partial thread.tsx:105, turn-view.tsx:13                                | Add session control and reset-aware actions                                                  |
+| Active time, token breakdown, usage filters, costs, quotas                                 | Partial usage.tsx:10                                                    | Add provider usage readers and price settings                                                |
+| Send behavior, shortcuts, appearance, panel defaults, thread rules, storage, notifications | Partial W/keyboard/catalog.ts:123, panel/state.ts:25                    | Settings owner adds chat preferences                                                         |
+| Tools, MCP, plugins, skills, secrets, providers per computer, logs, diagnostics, updates   | Partial command discovery commands.ts:33, W/settings/agents-page.tsx:20 | Per-computer probes and setup hints in c40fa6aedc. Provider settings and diagnostics remain. |
+| Scheduled tasks, workflows, triage, linked agents, mobile alerts, guest sharing            | Missing C/chat.ts:199                                                   | Separate orchestration and sharing decisions                                                 |
 
 ## Scope of verification
 
-The UI uses the existing chat port. The queue lives in the current window and restores paused
-after a reload. Archived conversations remain available in the global finder. Archived draft
-text is available in chat search. Aliases, pins and read state are local.
-A tool preview is limited to complete input records within the host’s 4,096-character preview.
-Shell writes, truncated edits and full-file overwrites need host snapshots for reliable review.
-The diff pane still reads the current working tree. Git commands are copied for review and manual execution.
+Desktop follow-ups live in the selected computer’s host. They continue across renderer
+disconnects. A stopped or interrupted turn pauses pending work. Browser simulation still
+uses the window queue. Aliases, pins and read state remain local.
+
+The diff panel shows the current checkout. The host snapshots tracked and non-ignored
+untracked files under the chat folder using a temporary Git index. Revert covers all
+captured edits during that turn, including manual edits. It preserves chat history and
+requires matching branch, commit, index and working tree. Overlapping turns skip capture.
+Git can eventually collect unreachable checkpoint objects. A tool preview still needs
+complete input within 4,096 characters.
 
 ## Drivers
 
-H/main.ts:13 registers exactly two adapters. C/chat.ts:18 limits harness IDs.
-U/harness-icon.tsx:14 supplies five marks. Each additional provider needs registration,
-binary and account discovery, model/effort and command catalogs, permission policy,
-capability checks, stream/resume/interrupt tests and its own mark before exposure.
-The new modules in H/drivers have fixture coverage only. They are unregistered and
-must stay out of the picker until the host and contract owners complete those steps.
-Registry metadata is read-only. Only a trusted local configuration can supply executable arguments.
+H/drivers/index.ts and H/provider/probe.ts register and check agents on the target
+computer. Missing or unverified drivers offer setup guidance. Claude Code and Codex
+use built-in catalogs. Antigravity requires a separate ACP login. The remaining
+adapters require a trusted local MATRIX_CHAT_PROFILES entry with a tested CLI version,
+passive status arguments and model list. A registry entry also pins a local binary and
+arguments. Registry metadata never supplies executable commands.
+The shared icon library still needs marks for Cursor, Kiro, Fx, Muse and registry agents.
+Chat uses letter tiles where marks are missing.
 
-| Provider                                  | Baseline and evidence                    | Plan / progress                                                                                           |
-| ----------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Claude Code                               | Partial H/adapters/ClaudeAdapterV2.ts:36 | Accounts, presets, compact, usage, tasks, browser, routers                                                |
-| Codex                                     | Partial H/adapters/CodexAdapterV2.ts:183 | Profiles, accounts, service tier, usage, browser                                                          |
-| Cursor                                    | Missing H/main.ts:13                     | Local ACP adapter 424874b27d. SDK integration and usage remain.                                           |
-| OpenCode                                  | Icon only U/harness-icon.tsx:17          | Local ACP adapter 424874b27d. External server and catalog refresh remain.                                 |
-| Pi                                        | Icon only U/harness-icon.tsx:18          | Text RPC in 424874b27d. Tools and extensions disabled until supervised.                                   |
-| Kiro                                      | Missing C/chat.ts:18                     | CLI v3 ACP adapter in 424874b27d. Agent profiles and compact remain.                                      |
-| Antigravity                               | Icon only U/harness-icon.tsx:19          | Local ACP adapter in 424874b27d. Login, goals and quotas remain.                                          |
-| Fx                                        | Missing C/chat.ts:18                     | ACP adapter in 424874b27d. Backends and child sessions remain.                                            |
-| Muse Code                                 | Missing C/chat.ts:18                     | Read-only text adapter in 424874b27d. Interactive tool support and usage remain.                          |
-| ACP registry including third-party agents | Missing H/main.ts:13                     | Metadata and trusted local adapter in 424874b27d. Install, login, terminal and checkpoint support remain. |
-| Hermes and Gemini                         | Fallback initials U/harness-icon.tsx:22  | Separate local catalog targets outside the built-in set                                                   |
+| Provider                                  | Baseline and evidence                    | Plan / progress                                                                                     |
+| ----------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Claude Code                               | Partial H/adapters/ClaudeAdapterV2.ts:36 | Per-computer check in c40fa6aedc. Accounts, presets, compact and usage remain.                      |
+| Codex                                     | Partial H/adapters/CodexAdapterV2.ts:183 | Per-computer check in c40fa6aedc and live steering in d450189465. Profiles and service tier remain. |
+| Cursor                                    | Missing H/main.ts:13                     | Host registration in c40fa6aedc. Profile required. CLI unavailable for live validation.             |
+| OpenCode                                  | Icon only U/harness-icon.tsx:17          | Host registration in c40fa6aedc. Profile required. CLI unavailable for live validation.             |
+| Pi                                        | Icon only U/harness-icon.tsx:18          | Text RPC registered in c40fa6aedc. Profile required. CLI unavailable for live validation.           |
+| Kiro                                      | Missing C/chat.ts:18                     | CLI v3 ACP registered in c40fa6aedc. Profile required. CLI unavailable for live validation.         |
+| Antigravity                               | Icon only U/harness-icon.tsx:19          | Registered in c40fa6aedc. Live ACP initialization succeeded. Login required before the first turn.  |
+| Fx                                        | Missing C/chat.ts:18                     | ACP registered in c40fa6aedc. Profile required. CLI unavailable for live validation.                |
+| Muse Code                                 | Missing C/chat.ts:18                     | Text adapter registered in c40fa6aedc. Profile required. CLI unavailable for live validation.       |
+| ACP registry including third-party agents | Missing H/main.ts:13                     | Profile-based registration in c40fa6aedc. No configured third-party agent. Installer remains.       |
+| Hermes and Gemini                         | Fallback initials U/harness-icon.tsx:22  | Separate local catalog targets outside the built-in set                                             |
