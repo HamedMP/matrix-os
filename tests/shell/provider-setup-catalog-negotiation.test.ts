@@ -9,6 +9,8 @@ import { openWebProviderAgentSetup, openWebProviderTerminalCommand } from "../..
 import { useShellSessions } from "../../desktop/src/renderer/src/stores/shell-sessions";
 import { openDesktopGithubDeveloperDisconnect, openDesktopProviderAgentSetup } from "../../desktop/src/renderer/src/features/settings/provider-settings-desktop-adapter.js";
 
+const shellHandback = '; exec "${SHELL:-sh}" -l';
+
 describe("Settings catalog connection-label negotiation", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   it.each(["web", "electron"])("opens the installed OpenClaw setup command on %s when its saved route is unavailable", async host => {
@@ -41,7 +43,7 @@ describe("Settings catalog connection-label negotiation", () => {
     const post = vi.fn(async (path:string, body:unknown) => {
       if (path === "/api/terminal/workspaces/ensure") return {workspace:{id:workspaceId,revision:1}};
       expect(path).toBe(`/api/terminal/workspaces/${workspaceId}/tabs`);
-      expect(body).toMatchObject({command:["sh","-lc",command]});
+      expect(body).toMatchObject({command:["sh","-lc",command + shellHandback]});
       return {tab};
     });
     const get = async (path:string) => {
@@ -71,7 +73,7 @@ describe("Settings catalog connection-label negotiation", () => {
     const post = vi.fn(async (path: string, body: unknown) => {
       if (path === "/api/terminal/workspaces/ensure") return { workspace: { id: workspaceId, revision: 1 } };
       expect(path).toBe(`/api/terminal/workspaces/${workspaceId}/tabs`);
-      expect(body).toMatchObject({ command: ["sh", "-lc", OPENCODE_TERMINAL_SIGN_IN.command] });
+      expect(body).toMatchObject({ command: ["sh", "-lc", OPENCODE_TERMINAL_SIGN_IN.command + shellHandback] });
       return { tab };
     });
     let selected = false;
@@ -146,7 +148,7 @@ describe("Settings catalog connection-label negotiation", () => {
     });
     expect(await openDesktopProviderAgentSetup({ get } as never, "hermes", () => current)).toBe(false);
     if (scenario === "identity_switch") expect(create).not.toHaveBeenCalled();
-    else expect(create).toHaveBeenCalledExactlyOnceWith({ get }, { cmd: "server-issued-hermes-command" });
+    else expect(create).toHaveBeenCalledExactlyOnceWith({ get }, { cmd: "server-issued-hermes-command" + shellHandback });
   });
   it("opts Electron Settings into labels without losing bounded response and timeout", async () => {
     const api = { get: vi.fn(async () => ({ revision: "revision", drivers: [], instances: [] })) };

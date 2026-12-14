@@ -37,10 +37,10 @@ describe("Studio pane header and hints", () => {
   it("shows the agent's mark and activity next to the status, and nothing extra for a plain shell", () => {
     const { rerender } = render(<StudioPaneHeader title="fix-ci" path="~/matrix-os" status="working" agent="claude" activity="Running tests again" />);
     const header = screen.getByRole("group", { name: "fix-ci pane" });
-    expect(within(header).getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    expect(within(header).getByRole("img", { name: "Claude Code" })).toBeInTheDocument();
     expect(header).toHaveTextContent("Running tests again");
     rerender(<StudioPaneHeader title="shell" />);
-    expect(screen.queryByRole("img", { name: "Claude" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Claude Code" })).toBeNull();
   });
 
   // Launch item: an agent at a usage limit offers "Choose another account" in its header; nothing otherwise.

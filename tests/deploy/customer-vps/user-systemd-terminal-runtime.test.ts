@@ -107,14 +107,12 @@ describe("customer VPS user-systemd terminal runtime", () => {
   });
 
   it("connects the gateway only to the shared runtime socket", () => {
-    // The shell terminal routes were extracted out of the composition root, so this
-    // guarantee spans two files. They are joined rather than checked separately: the six
-    // negative assertions below are the point of this test — they assert retired
-    // user-systemd and Zellij paths have not been reintroduced — and scoping them to
-    // server.ts alone would stop them covering the module that now owns those routes.
+    // Cover the composition root, shell routes, and credential wrapper so the
+    // negative assertions still catch retired in-process terminal paths.
     const server = [
       readFileSync(join(root, "packages/gateway/src/server.ts"), "utf8"),
       readFileSync(join(root, "packages/gateway/src/server/shell-terminal-routes.ts"), "utf8"),
+      readFileSync(join(root, "packages/gateway/src/terminal-agent/credentialed-runtime.ts"), "utf8"),
     ].join("\n");
     const build = readFileSync(join(root, "scripts/build-host-bundle.sh"), "utf8");
     const service = readFileSync(
@@ -129,7 +127,8 @@ describe("customer VPS user-systemd terminal runtime", () => {
     expect(server).toContain('const terminalAcceptanceEnabled = /^pr-[1-9][0-9]{0,9}$/.test(runtimeHandle)');
     expect(server).toContain('process.env.MATRIX_RUNTIME_SLOT === runtimeHandle');
     expect(server).toContain('secret: () => process.env.UPGRADE_TOKEN ?? ""');
-    expect(server).toContain("new TerminalRuntimeSocketClient");
+    expect(server).toContain("new CredentialedTerminalRuntimeClient");
+    expect(server).toContain("CredentialedTerminalRuntimeClient extends TerminalRuntimeSocketClient");
     expect(server).toContain("process.env.MATRIX_TERMINAL_RUNTIME_SOCKET");
     expect(server).not.toContain("createUserSystemdZellijRuntime");
     expect(server).not.toContain("createUserSystemdZellijAdapter");
