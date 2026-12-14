@@ -36,7 +36,10 @@ export function ChatModels({ catalog, selection, onChange, disabled }: {
   const option = findEffortOption(instance?.options ?? []);
   const effort = option?.values?.find(entry => entry.value === selection?.options.find(value => value.id === option.id)?.value);
   const words = query.trim().toLowerCase().split(/\s+/);
-  const matches = menus.filter(row => words.every(word => [row.modelLabel, row.harnessLabel, row.connectionLabel].join(" ").toLowerCase().includes(word)));
+  const matches = menus.filter(row => {
+    const searchable = `${row.modelLabel} ${row.harnessLabel} ${row.connectionLabel ?? ""}`.toLowerCase();
+    return words.every(word => searchable.includes(word));
+  });
   const modelId = (row: typeof matches[number]) => JSON.stringify([row.instanceId, row.modelId]);
   const close = () => setOpen(false);
   return <>
@@ -56,7 +59,7 @@ export function ChatModels({ catalog, selection, onChange, disabled }: {
             disabled: !row.choice || !catalog?.instances.find(instance => instance.id === row.instanceId)?.supports.rootChat,
             content: <>
               <SessionMark driver={row.driverKind} label={row.modelLabel} size={18} />
-              <Cut>{row.modelLabel}<small>{[row.harnessLabel, row.connectionLabel].filter(Boolean).join(" · ")}</small></Cut>
+              <Cut>{row.modelLabel}<small>{row.harnessLabel}{row.connectionLabel ? ` · ${row.connectionLabel}` : ""}</small></Cut>
               {selection?.instanceId === row.instanceId && selection.model === row.modelId && <Check size={14} aria-hidden />}
             </>,
           }))}
