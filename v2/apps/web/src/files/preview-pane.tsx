@@ -1,92 +1,82 @@
-import { filesLimits, viewerFor, type FileEntry, type ListFilesResult } from "@mos/contracts";
+import type { FileEntry } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
-import { SquareArrowOutUpRight } from "lucide-react";
+import { cn } from "@mos/ui/lib/utils";
+import { AppWindow, FolderOpen } from "lucide-react";
+import { useState } from "react";
 
-import { EntryIcon, formatSize, kindLabel } from "./format";
-import { Markdown } from "./markdown/render";
-import { homePath } from "./paths";
-import { useFileQuery, useFiles } from "./use-files";
+import { useWorld } from "../world";
+import { FilePreview, type Dimensions } from "./content";
+import { detailedKind, formatFullDate, formatSize, kindLabel } from "./format";
+import { crumbsFor, homePath, parentOf } from "./paths";
 import { OpenInDefaultApp } from "./viewer-bar";
 
-const PreviewBody = ({ entry }: { readonly entry: FileEntry }) => {
-  const files = useFiles();
-  const viewer = viewerFor(entry.mime);
-  const textual = (viewer === "markdown" || viewer === "text") && entry.size <= filesLimits.editableBytes;
-  const streamed = viewer === "image" || viewer === "audio" || viewer === "video";
-  const text = useFileQuery(textual ? `preview-text:${entry.path}:${entry.modifiedAt}` : null, () =>
-    files.readText({ path: entry.path }),
-  );
-  const media = useFileQuery(streamed ? `preview-media:${entry.path}:${entry.modifiedAt}` : null, () =>
-    files.mediaUrl({ path: entry.path }),
-  );
-
-  if (textual && text.result?.ok) {
-    return (
-      <div className="max-h-80 w-full overflow-hidden rounded-md bg-muted p-3">
-        {viewer === "markdown" ? (
-          <Markdown source={text.result.value.text.slice(0, 4000)} size="card" />
-        ) : (
-          <pre className="font-mono text-mono text-muted-foreground">
-            {text.result.value.text.split("\n").slice(0, 24).join("\n")}
-          </pre>
-        )}
-      </div>
-    );
-  }
-  if (streamed && media.result?.ok) {
-    const src = media.result.value.url;
-    if (viewer === "image") {
-      return (
-        <img
-          src={src}
-          alt={entry.name}
-          className="max-h-60 w-full rounded-md bg-muted object-contain"
-          draggable={false}
-        />
-      );
-    }
-    if (viewer === "video")
-      return <video src={src} controls preload="metadata" className="w-full rounded-md bg-muted" />;
-    return <audio src={src} controls preload="metadata" className="w-full" />;
-  }
-  return (
-    <div className="grid h-28 w-full place-items-center rounded-md bg-muted text-muted-foreground [&_svg]:size-8 [&_svg]:stroke-1">
-      <EntryIcon entry={entry} />
-    </div>
-  );
-};
-
 type PreviewPaneProps = {
-  readonly folder: FileEntry;
-  readonly entries: ListFilesResult;
-  readonly selected: FileEntry | undefined;
-  readonly onOpen: (entry: FileEntry) => void;
+  readonly subject: FileEntry;
+  readonly summary?: string;
+  readonly opensInTab?: boolean;
+  readonly onOpen?: (entry: FileEntry) => void;
+  readonly fill?: boolean;
 };
 
-export const PreviewPane = ({ folder, entries, selected, onOpen }: PreviewPaneProps) => {
-  const subject = selected ?? folder;
-  const meta = selected
-    ? [kindLabel(selected), ...(selected.kind === "file" ? [formatSize(selected)] : []), "This computer"]
-    : [`${entries.total} ${entries.total === 1 ? "item" : "items"}`, "This computer"];
+const useComputerName = () => {
+  const world = useWorld();
+  return world.computers.find((computer) => computer.isThisComputer)?.name ?? "This computer";
+};
+
+const whereOf = (path: string, computer: string) => {
+  const parent = parentOf(path);
+  if (parent === null) return computer;
+  return crumbsFor(parent)
+    .map((crumb) => (crumb.path === homePath ? computer : crumb.label))
+    .join(" › ");
+};
+
+const InfoRow = ({ label, value }: { readonly label: string; readonly value: string }) => (
+  <div className="flex w-full items-start gap-2 text-small">
+    <dt className="w-17.5 shrink-0 text-muted-foreground">{label}</dt>
+    <dd className="min-w-0 flex-1 break-words">{value}</dd>
+  </div>
+);
+
+export const PreviewPane = ({ subject, summary, opensInTab = false, onOpen, fill = false }: PreviewPaneProps) => {
+  const computer = useComputerName();
+  const [dimensions, setDimensions] = useState<Dimensions | null>(null);
+  const file = subject.kind === "file";
+  const name = subject.path === homePath ? computer : subject.name;
+  const meta = summary ?? [kindLabel(subject), ...(file ? [formatSize(subject)] : []), computer].join(" · ");
 
   return (
     <aside
       aria-label="Preview"
-      className="hidden w-80 shrink-0 flex-col items-start gap-2 overflow-y-auto border-l border-border p-4 @3xl/folder:flex"
+      className={cn(
+        "flex min-h-0 flex-col items-start gap-2 overflow-y-auto p-4",
+        fill ? "flex-1" : "w-full border-l border-border",
+      )}
     >
-      <h2 className="w-full truncate text-heading">{subject.path === homePath ? "Home" : subject.name}</h2>
-      <p className="text-small text-muted-foreground">{meta.join(" · ")}</p>
-      {selected?.kind === "file" ? <PreviewBody key={selected.path} entry={selected} /> : null}
-      {selected && selected.kind !== "symlink" ? (
-        <div className="flex flex-wrap gap-1">
-          <Button onClick={() => onOpen(selected)}>
-            <SquareArrowOutUpRight />
-            Open
+      <h2 className="w-full truncate text-heading">{name}</h2>
+      <p className="text-small text-muted-foreground">{meta}</p>
+      {file ? <FilePreview key={subject.path} entry={subject} variant="pane" onDimensions={setDimensions} /> : null}
+      {summary === undefined ? (
+        <dl className="flex w-full flex-col gap-2 py-1">
+          <InfoRow label="Kind" value={detailedKind(subject)} />
+          {file ? (
+            <InfoRow label="Size" value={`${formatSize(subject)} (${subject.size.toLocaleString()} bytes)`} />
+          ) : null}
+          {dimensions ? <InfoRow label="Dimensions" value={`${dimensions.width} × ${dimensions.height}`} /> : null}
+          <InfoRow label="Where" value={whereOf(subject.path, computer)} />
+          <InfoRow label="Modified" value={formatFullDate(subject.modifiedAt)} />
+        </dl>
+      ) : null}
+      {onOpen && subject.kind !== "symlink" && summary === undefined ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <Button onClick={() => onOpen(subject)}>
+            {file ? <AppWindow /> : <FolderOpen />}
+            {file && opensInTab ? "Open in new tab" : "Open"}
           </Button>
-          <OpenInDefaultApp entry={selected} variant="ghost" />
+          {file ? <OpenInDefaultApp entry={subject} variant="ghost" /> : null}
         </div>
       ) : null}
-      {selected?.kind === "symlink" ? (
+      {subject.kind === "symlink" ? (
         <p className="text-small text-muted-foreground">This link points outside your home folder.</p>
       ) : null}
     </aside>

@@ -1,4 +1,4 @@
-import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
+import { ComputerId, FilePath, ProjectId, SpaceId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -12,6 +12,7 @@ const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("new-project") }),
   z.object({ kind: z.literal("new-space") }),
   z.object({ kind: z.literal("files") }),
+  z.object({ kind: z.literal("file"), path: FilePath }),
 ]);
 export type Place = z.infer<typeof Place>;
 
@@ -37,6 +38,7 @@ export const placeKey = (place: Place) => {
   if (place.kind === "computer") return `computer:${place.computerId}`;
   if (place.kind === "project") return `project:${place.projectId}`;
   if (place.kind === "space") return `space:${place.spaceId}`;
+  if (place.kind === "file") return `file:${place.path}`;
   return place.kind;
 };
 
@@ -46,13 +48,43 @@ const publish = (next: readonly Place[]) => {
   for (const listener of listeners) listener();
 };
 
+type CloseGuard = (place: Place, ask: boolean) => boolean;
+const guards = new Map<Place["kind"], CloseGuard>();
+const placeLimit = 20;
+
 export const openPlace = (place: Place) => {
-  if (!places.some((open) => placeKey(open) === placeKey(place))) publish([...places, place].slice(-20));
+  if (places.some((open) => placeKey(open) === placeKey(place))) return;
+  const next = [...places, place];
+  while (next.length > placeLimit) {
+    const index = next.slice(0, -1).findIndex((open) => guards.get(open.kind)?.(open, false) !== false);
+    next.splice(index === -1 ? 0 : index, 1);
+  }
+  publish(next);
 };
 
-export const closePlace = (key: string) => {
+const blockedListeners = new Set<(place: Place) => void>();
+
+export const guardClose = (kind: Place["kind"], guard: CloseGuard) => {
+  guards.set(kind, guard);
+};
+
+export const onCloseBlocked = (listener: (place: Place) => void) => {
+  blockedListeners.add(listener);
+  return () => {
+    blockedListeners.delete(listener);
+  };
+};
+
+export const isPlaceOpen = (key: string) => places.some((place) => placeKey(place) === key);
+
+export const closePlace = (key: string, force = false) => {
   const index = places.findIndex((place) => placeKey(place) === key);
-  if (index === -1) return undefined;
+  const closing = places[index];
+  if (closing === undefined) return undefined;
+  if (!force && guards.get(closing.kind)?.(closing, true) === false) {
+    for (const listener of blockedListeners) listener(closing);
+    return undefined;
+  }
   const next = places.filter((_, position) => position !== index);
   publish(next);
   return next[Math.min(index, next.length - 1)];

@@ -21,7 +21,7 @@ type SectionId = "computers" | "projects" | "spaces";
 export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
   const matchRoute = useMatchRoute();
   if (matchRoute({ to: "/settings" }) !== false) return <SettingsSidebar />;
-  if (matchRoute({ to: "/files" }) !== false) return <FilesSidebar />;
+  if (matchRoute({ to: "/files" }) !== false || matchRoute({ to: "/file" }) !== false) return <FilesSidebar />;
   return <LibrarySidebar activeComputerId={activeComputerId} />;
 };
 

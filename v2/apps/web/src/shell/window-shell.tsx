@@ -58,7 +58,7 @@ export const WindowShell = () => {
   useKeyboard();
   const current = useCurrentPlace();
   const onSettings = current?.kind === "settings";
-  const onFiles = current?.kind === "files";
+  const onFiles = current?.kind === "files" || current?.kind === "file";
   const places = usePlaces();
   const bindings = useBindings();
   const currentKey = current ? placeKey(current) : undefined;

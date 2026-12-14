@@ -25,7 +25,7 @@ const Breadcrumb = ({ label, items }: { readonly label: string; readonly items: 
           {last || item.onSelect === undefined ? (
             <span
               aria-current={last ? "page" : undefined}
-              className={cn(crumbClass, last ? "font-medium text-foreground" : "text-muted-foreground")}
+              className={cn(crumbClass, "font-medium", last ? "text-foreground" : "text-muted-foreground")}
             >
               {item.icon}
               <span className="truncate">{item.label}</span>
@@ -36,7 +36,7 @@ const Breadcrumb = ({ label, items }: { readonly label: string; readonly items: 
               onClick={item.onSelect}
               className={cn(
                 crumbClass,
-                "text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                "font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
               )}
             >
               {item.icon}

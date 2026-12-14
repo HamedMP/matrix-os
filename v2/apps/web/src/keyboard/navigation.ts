@@ -1,15 +1,15 @@
-import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
+import { ComputerId, FilePath, ProjectId, SpaceId } from "@mos/contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import { lastFilesPath } from "../files/paths";
-import { closePlace, currentPlaces, placeKey, type Place } from "./places";
+import { closePlace, currentPlaces, isPlaceOpen, onCloseBlocked, placeKey, type Place } from "./places";
 
 type Router = ReturnType<typeof useRouter>;
-type Match = { readonly routeId: string; readonly params: unknown };
+type Match = { readonly routeId: string; readonly params: unknown; readonly search?: unknown };
 
-const param = (params: unknown, key: string): unknown =>
-  typeof params === "object" && params !== null && key in params ? Reflect.get(params, key) : undefined;
+const field = (record: unknown, key: string): unknown =>
+  typeof record === "object" && record !== null && key in record ? Reflect.get(record, key) : undefined;
 
 export const placeOfMatch = (match: Match | undefined): Place | undefined => {
   switch (match?.routeId) {
@@ -25,16 +25,20 @@ export const placeOfMatch = (match: Match | undefined): Place | undefined => {
       return { kind: "new-space" };
     case "/files":
       return { kind: "files" };
+    case "/file": {
+      const path = FilePath.safeParse(field(match.search, "path"));
+      return path.success ? { kind: "file", path: path.data } : undefined;
+    }
     case "/computers/$computerId": {
-      const computerId = ComputerId.safeParse(param(match.params, "computerId"));
+      const computerId = ComputerId.safeParse(field(match.params, "computerId"));
       return computerId.success ? { kind: "computer", computerId: computerId.data } : undefined;
     }
     case "/projects/$projectId": {
-      const projectId = ProjectId.safeParse(param(match.params, "projectId"));
+      const projectId = ProjectId.safeParse(field(match.params, "projectId"));
       return projectId.success ? { kind: "project", projectId: projectId.data } : undefined;
     }
     case "/spaces/$spaceId": {
-      const spaceId = SpaceId.safeParse(param(match.params, "spaceId"));
+      const spaceId = SpaceId.safeParse(field(match.params, "spaceId"));
       return spaceId.success ? { kind: "space", spaceId: spaceId.data } : undefined;
     }
     default:
@@ -50,6 +54,7 @@ export const useCurrentPlace = () => {
       return place ? placeKey(place) : undefined;
     },
   });
+  useEffect(() => onCloseBlocked((place) => void goToPlace(router, place)), [router]);
   return useMemo(() => (key ? placeOfMatch(router.state.matches.at(-1)) : undefined), [key, router]);
 };
 
@@ -67,6 +72,8 @@ export const goToPlace = (router: Router, place: Place) => {
       return router.navigate({ to: "/spaces/new" });
     case "files":
       return router.navigate({ to: "/files", search: { path: lastFilesPath() } });
+    case "file":
+      return router.navigate({ to: "/file", search: { path: place.path } });
     case "computer":
       return router.navigate({ to: "/computers/$computerId", params: { computerId: place.computerId } });
     case "project":
@@ -85,13 +92,18 @@ export const activePlace = (router: Router): Place | undefined => {
   return currentPlaces().find((open) => placeKey(open) === key);
 };
 
+const closeAndGo = (router: Router, key: string, force: boolean) => {
+  const next = closePlace(key, force);
+  if (next) void goToPlace(router, next);
+  else if (!isPlaceOpen(key)) void router.navigate({ to: "/" });
+};
+
 export const closeActivePlace = (router: Router) => {
   const active = activePlace(router);
-  if (!active) return;
-  const next = closePlace(placeKey(active));
-  if (next) void goToPlace(router, next);
-  else void router.navigate({ to: "/" });
+  if (active) closeAndGo(router, placeKey(active), false);
 };
+
+export const forceClosePlace = (router: Router, place: Place) => closeAndGo(router, placeKey(place), true);
 
 export const leavePlace = (router: Router, place: Place, fallback: Place) => {
   const next = closePlace(placeKey(place));

@@ -19,5 +19,5 @@ export const fileListMeta = {
   allowedClasses: [],
   allowedStyles: [],
   example:
-    '<FileList label="Files in docs" tabIndex={0} onKeyDown={onKey}><FileRow id={id} icon={<Folder />} name="docs" kind="Folder" size="—" modified="Dec 7 17:40" selected={false} onSelect={select} onOpen={open} /></FileList>',
+    '<FileList label="Files in docs" tabIndex={0} sort={sort} onSort={changeSort} onKeyDown={onKey}><FileRow id={id} icon={<Folder />} name="docs" kind="Folder" size="—" modified="Dec 7 17:40" selected={false} onSelect={select} onOpen={open} /></FileList>',
 } satisfies ComponentMeta;

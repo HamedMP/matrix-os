@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../lib/utils";
@@ -8,21 +9,57 @@ const columns = {
   modified: "w-27.5 shrink-0 truncate tabular-nums",
 };
 
+type FileColumnKey = "name" | "kind" | "size" | "modified";
+type FileListSort = { readonly key: FileColumnKey; readonly direction: "ascending" | "descending" };
+
+const headings: readonly { readonly key: FileColumnKey; readonly label: string; readonly className: string }[] = [
+  { key: "name", label: "Name", className: "min-w-0 flex-1" },
+  { key: "kind", label: "Kind", className: columns.kind },
+  { key: "size", label: "Size", className: columns.size },
+  { key: "modified", label: "Modified", className: columns.modified },
+];
+
 type FileListProps = Omit<ComponentProps<"div">, "role" | "className"> & {
   readonly label: string;
   readonly children: ReactNode;
+  readonly sort?: FileListSort;
+  readonly onSort?: (key: FileColumnKey) => void;
 };
 
-const FileList = ({ label, children, ...props }: FileListProps) => (
+const SortMark = ({ direction }: { readonly direction: FileListSort["direction"] }) =>
+  direction === "ascending" ? (
+    <ChevronUp aria-hidden="true" className="size-3 shrink-0" />
+  ) : (
+    <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+  );
+
+const FileList = ({ label, children, sort, onSort, ...props }: FileListProps) => (
   <div className="@container flex min-h-0 flex-1 flex-col">
-    <div
-      aria-hidden="true"
-      className="flex shrink-0 items-center gap-2.5 border-b border-border px-3 py-1.5 text-caption font-medium tracking-wider text-faint-foreground uppercase select-none"
-    >
-      <span className="min-w-0 flex-1">Name</span>
-      <span className={columns.kind}>Kind</span>
-      <span className={columns.size}>Size</span>
-      <span className={columns.modified}>Modified</span>
+    <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-3 py-1.5 text-caption font-medium tracking-wider text-faint-foreground uppercase select-none">
+      {headings.map((heading) => {
+        const active = sort?.key === heading.key;
+        return onSort === undefined ? (
+          <span key={heading.key} aria-hidden="true" className={heading.className}>
+            {heading.label}
+          </span>
+        ) : (
+          <button
+            key={heading.key}
+            type="button"
+            tabIndex={-1}
+            aria-label={`Sort by ${heading.label.toLowerCase()}`}
+            aria-pressed={active}
+            onClick={() => onSort(heading.key)}
+            className={cn(
+              heading.className,
+              "flex items-center gap-1 text-left uppercase outline-none hover:text-muted-foreground aria-pressed:text-muted-foreground",
+            )}
+          >
+            <span className="truncate">{heading.label}</span>
+            {active && sort ? <SortMark direction={sort.direction} /> : null}
+          </button>
+        );
+      })}
     </div>
     <div role="listbox" aria-label={label} className="min-h-0 flex-1 overflow-y-auto pb-2 outline-none" {...props}>
       {children}
@@ -74,4 +111,4 @@ const FileRow = ({
   </div>
 );
 
-export { FileList, FileRow };
+export { FileList, FileRow, type FileColumnKey, type FileListSort };

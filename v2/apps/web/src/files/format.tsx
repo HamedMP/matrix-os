@@ -1,16 +1,17 @@
-import { extensionOf, viewerFor, type FileEntry } from "@mos/contracts";
+import { extensionOf, mimeForName, viewerFor, type FileEntry } from "@mos/contracts";
 import {
   File,
   FileCode,
   FileImage,
   FileMusic,
+  FileSpreadsheet,
   FileText,
   FileVideo,
   Folder,
   Globe,
   Link2Off,
-  type LucideIcon,
 } from "lucide-react";
+import type { ReactElement } from "react";
 
 const units = ["KB", "MB", "GB", "TB"];
 
@@ -78,20 +79,41 @@ export const kindLabel = (entry: FileEntry): string => {
   return extension ? `${extension.toUpperCase().slice(0, 8)} file` : "Document";
 };
 
-const icons: Readonly<Record<ReturnType<typeof viewerFor>, LucideIcon>> = {
-  markdown: FileText,
-  image: FileImage,
-  html: Globe,
-  pdf: FileText,
-  audio: FileMusic,
-  video: FileVideo,
-  text: FileCode,
-  other: File,
+const icons: Readonly<Record<ReturnType<typeof viewerFor>, ReactElement>> = {
+  markdown: <FileText aria-hidden="true" />,
+  image: <FileImage aria-hidden="true" />,
+  html: <Globe aria-hidden="true" />,
+  pdf: <FileText aria-hidden="true" />,
+  audio: <FileMusic aria-hidden="true" />,
+  video: <FileVideo aria-hidden="true" />,
+  text: <FileCode aria-hidden="true" />,
+  other: <File aria-hidden="true" />,
 };
+
+const spreadsheet = <FileSpreadsheet aria-hidden="true" />;
+
+const iconForMime = (mime: string | undefined): ReactElement =>
+  mime === "text/csv" || mime === "text/tab-separated-values" ? spreadsheet : icons[viewerFor(mime)];
 
 export const EntryIcon = ({ entry }: { readonly entry: FileEntry }) => {
   if (entry.kind === "folder") return <Folder aria-hidden="true" />;
   if (entry.kind === "symlink") return <Link2Off aria-hidden="true" />;
-  const Icon = icons[viewerFor(entry.mime)];
-  return <Icon aria-hidden="true" />;
+  return iconForMime(entry.mime);
 };
+
+export const fileLabel = (path: string) => path.slice(path.lastIndexOf("/") + 1) || path;
+
+export const fileIcon = (path: string) => iconForMime(mimeForName(fileLabel(path)));
+
+export const detailedKind = (entry: FileEntry): string => {
+  const kind = kindLabel(entry);
+  const extension = extensionOf(entry.name).toUpperCase();
+  if (entry.kind !== "file" || extension === "") return kind;
+  const viewer = viewerFor(entry.mime);
+  if (viewer === "image" || viewer === "audio" || viewer === "video") return `${extension} ${kind.toLowerCase()}`;
+  return kind;
+};
+
+const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export const formatFullDate = (iso: string) => fullDate.format(new Date(iso));
