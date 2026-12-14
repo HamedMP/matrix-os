@@ -34,26 +34,30 @@ async function fixture(kind: typeof kinds[number], reconcile: boolean, multipleP
   vi.stubEnv("XDG_CONFIG_HOME", join(homePath, ".config"));
   vi.stubEnv("XDG_DATA_HOME", join(homePath, ".local/share"));
   const canonical = providerSettingsCanonicalFixture();
+  const nativeDirectories = kind === "pi" ? [".pi", ".pi/agent"]
+    : [".config", ".config/opencode", ".local", ".local/share", ".local/share/opencode"];
+  for (const directory of nativeDirectories) await mkdir(join(homePath, directory), { mode: 0o700 });
   {
     const directory = kind === "pi" ? join(homePath, ".pi/agent") : join(homePath, ".config/opencode");
-    await mkdir(directory, { recursive: true });
     await writeFile(join(directory, kind === "pi" ? "settings.json" : "opencode.json"), JSON.stringify(!hasDefault ? {} :
       kind === "pi" ? { defaultProvider: multipleProviders ? "z-working" : "native", defaultModel: multipleProviders ? "saved-model" : "working-model" }
-        : { model: multipleProviders ? "z-working/saved-model" : "native/working-model" }));
+        : { model: multipleProviders ? "z-working/saved-model" : "native/working-model" }), { mode: 0o600 });
   }
-  const credentialDirectory = kind === "pi" ? join(homePath, ".pi/agent") : join(homePath, ".local/share/opencode");
-  await mkdir(credentialDirectory, { recursive: true });
+  const credentialDirectory = homePathFor(homePath, kind);
   await writeFile(join(credentialDirectory, "auth.json"), JSON.stringify({ [multipleProviders ? "z-working" : "native"]:
-    kind === "pi" ? { type: "api_key", key: "dummy-local-fixture" } : { type: "api", key: "dummy-local-fixture" } }));
+    kind === "pi" ? { type: "api_key", key: "dummy-local-fixture" } : { type: "api", key: "dummy-local-fixture" } }), { mode: 0o600 });
   const nativeCatalogMode = { fail: false };
   const nativeCatalog = createGenericHarnessModelCatalogReader({ homePath, enabledHarnesses: [kind], now: () => PROVIDER_SETTINGS_NOW,
     run: async () => { if (nativeCatalogMode.fail) throw new Error("Catalog unavailable");
       return { stdout: multipleProviders
         ? kind === "pi" ? "provider model context max-out thinking images\na-no-auth listed-model 200000 32000 yes no\nz-working saved-model 200000 32000 yes no" : "a-no-auth/listed-model\nz-working/saved-model"
         : kind === "pi" ? "provider model context max-out thinking images\nnative working-model 200000 32000 yes no" : "native/working-model", stderr: "" }; } });
-  const readNative = createCanonicalNativeHarnessCatalogReader(nativeCatalog);
+  const readNative = createCanonicalNativeHarnessCatalogReader(nativeCatalog, { now: () => PROVIDER_SETTINGS_NOW });
   const store = new ProviderSettingsStore({
-    homePath, providerSnapshotReader: { getSnapshot: async ({ refresh } = {}) => AiProviderSnapshotV3Schema.parse({ ...canonical, nativeHarnessCatalog: await readNative(refresh ?? false) }) },
+    homePath, providerSnapshotReader: { getSnapshot: async ({ refresh, signal, nativeObservationDeadline, includeDisabledOpenCodeDiscovery } = {}) =>
+      AiProviderSnapshotV3Schema.parse({ ...canonical, nativeHarnessCatalog: await readNative(refresh ?? false, {
+        signal, deadline: nativeObservationDeadline ?? +PROVIDER_SETTINGS_NOW + 1_000, includeDisabledOpenCodeDiscovery,
+      }) }) },
     now: () => PROVIDER_SETTINGS_NOW,
     runtimeCoordinator: { supportedActions: ["set_harness_enabled", "update_harness", "set_route", "select_access_source"], supportedHarnessKinds: [kind],
       isRecoveryReady: () => true, reconcilePending: async () => undefined,
