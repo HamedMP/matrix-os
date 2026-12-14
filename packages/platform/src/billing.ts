@@ -5,6 +5,7 @@ import {
   MATRIX_HOSTED_BILLING_REGION_SLUGS,
   MATRIX_HOSTED_MACHINE_PROFILES,
   type MatrixBillingPublicEntitlement,
+  type MatrixBillingPublicEntitlementV2,
   type MatrixFreePlanSlug,
   type MatrixHostedBillingRegionSlug,
   type SubstrateKind,
@@ -15,7 +16,7 @@ export const BILLING_GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000;
 export type MatrixBillingPlanSlug = 'matrix_starter' | 'matrix_builder' | 'matrix_max';
 export type MatrixBillingInterval = 'monthly' | 'annual';
 export type RuntimeCatalogSku = 'starter' | 'builder' | 'max';
-export type BillingEntitlementSource = 'stripe' | 'override' | 'free';
+export type BillingEntitlementSource = 'stripe' | 'override' | 'free' | 'app_store';
 export type BillingEntitlementPlanSlug = MatrixBillingPlanSlug | 'internal' | MatrixFreePlanSlug;
 export type BillingEntitlementStatus =
   | 'active'
@@ -106,6 +107,8 @@ export interface BillingEntitlement {
   effectiveFrom: string;
   effectiveUntil: string | null;
   updatedAt: string;
+  /** The App Store subscription behind an `app_store` entitlement (spec 2796). */
+  appStoreOriginalTransactionId?: string | null;
 }
 
 export interface BillingEntitlementOverride {
@@ -152,8 +155,9 @@ export function projectPublicBillingEntitlement(
   entitlement: BillingEntitlement,
   runtimeCatalog: RuntimeCatalog,
   details: PublicBillingEntitlementDetails = {},
-): MatrixBillingPublicEntitlement {
-  const entitledPlan = entitlement.source === 'stripe' && entitlement.planSlug !== 'internal'
+): Omit<MatrixBillingPublicEntitlementV2, 'appStore'> {
+  const entitledPlan = (entitlement.source === 'stripe' || entitlement.source === 'app_store')
+    && entitlement.planSlug !== 'internal'
     && entitlement.planSlug !== MATRIX_FREE_PLAN_SLUG
     ? getPlanDefinition(entitlement.planSlug)
     : undefined;
@@ -552,12 +556,14 @@ export function parseBillingEntitlementRecord(record: {
   effectiveFrom: string;
   effectiveUntil: string | null;
   updatedAt: string;
+  appStoreOriginalTransactionId?: string | null;
 } | null | undefined): BillingEntitlement | null {
   if (!record) return null;
   if (!isEntitlementSource(record.source) || !isPlanSlug(record.planSlug) || !isEntitlementStatus(record.status)) {
     return null;
   }
   if ((record.source === 'free') !== (record.planSlug === MATRIX_FREE_PLAN_SLUG)) return null;
+  if (record.source === 'app_store' && (record.planSlug === 'internal' || !record.appStoreOriginalTransactionId)) return null;
   return {
     ...record,
     source: record.source,
@@ -627,7 +633,7 @@ export function computeEffectiveEntitlement(input: {
 }
 
 function isEntitlementSource(value: string): value is BillingEntitlementSource {
-  return value === 'stripe' || value === 'override' || value === 'free';
+  return value === 'stripe' || value === 'override' || value === 'free' || value === 'app_store';
 }
 
 function isPlanSlug(value: string): value is BillingEntitlement['planSlug'] {

@@ -6,6 +6,7 @@ import {
   type MatrixHostedBillingPlanSlug,
 } from "#billing-catalog";
 import { IsoTimestampSchema } from "#contract-primitives";
+import { MatrixAppStoreEntitlementSchema, MatrixAppStoreOfferSchema } from "#app-store-catalog";
 
 export const MatrixBillingPublicEntitlementSchema = z.object({
   source: z.enum(["stripe", "override", "free"]),
@@ -119,6 +120,26 @@ export const MatrixBillingStatusSchema = z.object({
   activeCheckout: MatrixBillingActiveCheckoutSchema.nullable().default(null),
 }).strict();
 
+/**
+ * Status v2 (`entitlementSourceVersion=2`, spec 2796). Released clients parse
+ * the schemas above strictly, so only upgraded clients that ask for v2 see the
+ * `app_store` source and the App Store fields. v1 projects `app_store` as
+ * `override` with no portal.
+ */
+export const MatrixBillingPublicEntitlementV2Schema = MatrixBillingPublicEntitlementSchema.extend({
+  source: z.enum(["stripe", "override", "free", "app_store"]),
+  appStore: MatrixAppStoreEntitlementSchema.nullable().default(null),
+}).strict();
+
+export const MatrixBillingStatusV2Schema = MatrixBillingStatusSchema.extend({
+  entitlement: MatrixBillingPublicEntitlementV2Schema.nullable(),
+  /** Capability AND the `app-store-purchases` flag; false means 6.7b "Purchases are turned off". */
+  canPurchaseInApp: z.boolean(),
+  appStoreOffer: MatrixAppStoreOfferSchema.nullable(),
+}).strict();
+
 export type MatrixBillingPublicEntitlement = z.infer<typeof MatrixBillingPublicEntitlementSchema>;
+export type MatrixBillingPublicEntitlementV2 = z.infer<typeof MatrixBillingPublicEntitlementV2Schema>;
+export type MatrixBillingStatusV2 = z.infer<typeof MatrixBillingStatusV2Schema>;
 export type MatrixBillingStatus = z.infer<typeof MatrixBillingStatusSchema>;
 export type MatrixBillingActiveCheckout = z.infer<typeof MatrixBillingActiveCheckoutSchema>;

@@ -629,6 +629,7 @@ export interface BillingEntitlementsTable {
   effective_from: string;
   effective_until: string | null;
   updated_at: string;
+  app_store_original_transaction_id?: string | null; // spec 2796: set exactly when source is app_store
 }
 
 export interface BillingSubscriptionsTable {
@@ -686,7 +687,8 @@ export interface BillingWebhookEventsTable {
 interface BillingRuntimeActionsTable {
   id: string;
   machine_id: string;
-  stripe_subscription_id: string;
+  stripe_subscription_id: string | null; // exactly one of these two references is set (spec 2796)
+  app_store_original_transaction_id?: string | null;
   action: string;
   reason: string;
   status: string;
@@ -883,7 +885,8 @@ export interface AccountDeletionJobsTable {
 
 import type { GooglePurchaseTable, GoogleCheckoutAttributionTable } from './billing/google-tracking-migration.js';
 
-export interface PlatformDatabase {
+import type { AppStoreTables } from './app-store/tables.js';
+export interface PlatformDatabase extends AppStoreTables {
   preview_pairs: import('./preview-pair/types.js').PreviewPairsTable;
   preview_pair_fixtures: import('./preview-pair/types.js').PreviewPairFixturesTable;
   preview_pair_generations: import('./preview-pair/types.js').PreviewPairGenerationsTable;
@@ -1259,6 +1262,7 @@ export interface BillingEntitlementRecord {
   effectiveFrom: string;
   effectiveUntil: string | null;
   updatedAt: string;
+  appStoreOriginalTransactionId?: string | null;
 }
 
 export interface BillingSubscriptionRecord {

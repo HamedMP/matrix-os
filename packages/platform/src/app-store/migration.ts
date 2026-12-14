@@ -1,0 +1,170 @@
+import { sql } from 'kysely';
+import type { PlatformMigrationExecutor } from '../database/migration-types.js';
+
+/**
+ * Apple In-App Purchase schema (spec 2796). It runs in its own migration scope
+ * after core, so the shared core revision is untouched. Purchase state is
+ * never held in memory: every App Store fact the platform acts on is a row.
+ */
+export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<void> {
+  // One random UUID per owner, sent to Apple as appAccountToken. Clerk IDs are not UUIDs.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_accounts (
+      clerk_user_id TEXT PRIMARY KEY CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      app_account_token UUID NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL
+    )
+  `.execute(db);
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_purchase_intents (
+      intent_id UUID PRIMARY KEY,
+      clerk_user_id TEXT NOT NULL CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      kind TEXT NOT NULL CHECK (kind IN ('plan', 'credit')),
+      product_id TEXT NOT NULL CHECK (product_id ~ '^com\\.matrixos\\.mobile\\.[a-z0-9.]{1,64}$'),
+      plan_slug TEXT CHECK (plan_slug IN ('matrix_starter', 'matrix_builder', 'matrix_max')),
+      region_slug TEXT CHECK (region_slug ~ '^region_[a-z0-9]{1,16}$'),
+      credit_pack TEXT CHECK (credit_pack IN ('usd_5', 'usd_10', 'usd_25')),
+      runtime_slot TEXT NOT NULL DEFAULT 'primary' CHECK (runtime_slot = 'primary'),
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'fulfilled', 'expired')),
+      transaction_id TEXT CHECK (transaction_id ~ '^[0-9]{1,32}$'),
+      created_at TIMESTAMPTZ NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      fulfilled_at TIMESTAMPTZ,
+      CHECK (
+        (kind = 'plan' AND plan_slug IS NOT NULL AND region_slug IS NOT NULL AND credit_pack IS NULL)
+        OR (kind = 'credit' AND credit_pack IS NOT NULL AND plan_slug IS NULL AND region_slug IS NULL)
+      ),
+      CHECK ((status = 'fulfilled') = (fulfilled_at IS NOT NULL))
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_purchase_intents_owner
+    ON app_store_purchase_intents (clerk_user_id, created_at DESC)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_purchase_intents_open
+    ON app_store_purchase_intents (expires_at) WHERE status = 'open'
+  `.execute(db);
+
+  // One row per App Store subscription (original_transaction_id). The first
+  // owner to link it wins; a deleted account leaves a tombstone so later
+  // notifications are recorded and ignored, never claimed by someone else.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_subscriptions (
+      original_transaction_id TEXT PRIMARY KEY CHECK (original_transaction_id ~ '^[0-9]{1,32}$'),
+      clerk_user_id TEXT CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      product_id TEXT NOT NULL CHECK (product_id ~ '^com\\.matrixos\\.mobile\\.plan\\.[a-z]{1,16}\\.monthly$'),
+      plan_slug TEXT NOT NULL CHECK (plan_slug IN ('matrix_starter', 'matrix_builder', 'matrix_max')),
+      renewal_product_id TEXT CHECK (renewal_product_id ~ '^com\\.matrixos\\.mobile\\.plan\\.[a-z]{1,16}\\.monthly$'),
+      status TEXT NOT NULL CHECK (status IN ('active', 'billing_retry', 'grace_period', 'expired', 'revoked')),
+      expires_at TIMESTAMPTZ,
+      grace_expires_at TIMESTAMPTZ,
+      auto_renew BOOLEAN NOT NULL,
+      environment TEXT NOT NULL CHECK (environment IN ('Production', 'Sandbox', 'Xcode', 'LocalTesting')),
+      region_slug TEXT CHECK (region_slug ~ '^region_[a-z0-9]{1,16}$'),
+      runtime_slot TEXT NOT NULL DEFAULT 'primary' CHECK (runtime_slot = 'primary'),
+      claimed_by TEXT NOT NULL CHECK (claimed_by IN ('purchase', 'restore')),
+      app_account_token_synced_at TIMESTAMPTZ,
+      last_signed_at TIMESTAMPTZ NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+      tombstoned_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL,
+      CHECK ((clerk_user_id IS NULL) = (tombstoned_at IS NOT NULL))
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_subscriptions_owner
+    ON app_store_subscriptions (clerk_user_id) WHERE clerk_user_id IS NOT NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_subscriptions_reconcile
+    ON app_store_subscriptions (status, expires_at) WHERE clerk_user_id IS NOT NULL
+  `.execute(db);
+
+  // Each renewal and each credit pack has its own transaction_id, so a purchase
+  // posted by the app and announced by a notification is fulfilled once.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_transactions (
+      transaction_id TEXT PRIMARY KEY CHECK (transaction_id ~ '^[0-9]{1,32}$'),
+      original_transaction_id TEXT NOT NULL CHECK (original_transaction_id ~ '^[0-9]{1,32}$'),
+      clerk_user_id TEXT CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      product_id TEXT NOT NULL CHECK (product_id ~ '^com\\.matrixos\\.mobile\\.[a-z0-9.]{1,64}$'),
+      kind TEXT NOT NULL CHECK (kind IN ('subscription', 'credit')),
+      credit_pack TEXT CHECK (credit_pack IN ('usd_5', 'usd_10', 'usd_25')),
+      intent_id UUID,
+      purchase_date TIMESTAMPTZ NOT NULL,
+      revocation_date TIMESTAMPTZ,
+      environment TEXT NOT NULL CHECK (environment IN ('Production', 'Sandbox', 'Xcode', 'LocalTesting')),
+      outcome TEXT NOT NULL CHECK (outcome IN ('fulfilled', 'credited', 'revoked', 'refused')),
+      created_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL,
+      CHECK ((kind = 'credit') = (credit_pack IS NOT NULL))
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_transactions_original
+    ON app_store_transactions (original_transaction_id)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_transactions_owner
+    ON app_store_transactions (clerk_user_id, created_at DESC) WHERE clerk_user_id IS NOT NULL
+  `.execute(db);
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_notifications (
+      notification_uuid UUID PRIMARY KEY,
+      notification_type TEXT NOT NULL CHECK (notification_type ~ '^[A-Z_]{1,64}$'),
+      subtype TEXT CHECK (subtype ~ '^[A-Z_]{1,64}$'),
+      original_transaction_id TEXT CHECK (original_transaction_id ~ '^[0-9]{1,32}$'),
+      transaction_id TEXT CHECK (transaction_id ~ '^[0-9]{1,32}$'),
+      environment TEXT NOT NULL CHECK (environment IN ('Production', 'Sandbox', 'Xcode', 'LocalTesting')),
+      signed_date TIMESTAMPTZ NOT NULL,
+      received_at TIMESTAMPTZ NOT NULL,
+      processed_at TIMESTAMPTZ,
+      outcome TEXT CHECK (outcome IN ('applied', 'unclaimed', 'refused', 'recorded')),
+      CHECK ((processed_at IS NULL) = (outcome IS NULL))
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_notifications_unclaimed
+    ON app_store_notifications (original_transaction_id) WHERE outcome = 'unclaimed'
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_notifications_received
+    ON app_store_notifications (received_at)
+  `.execute(db);
+
+  // The entitlement names the App Store subscription it comes from.
+  await sql`ALTER TABLE billing_entitlements ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);
+  await sql`
+    ALTER TABLE billing_entitlements
+      DROP CONSTRAINT IF EXISTS billing_entitlements_app_store_reference_check,
+      ADD CONSTRAINT billing_entitlements_app_store_reference_check CHECK (
+        (source = 'app_store') = (app_store_original_transaction_id IS NOT NULL)
+        AND (source <> 'app_store' OR plan_slug IN ('matrix_starter', 'matrix_builder', 'matrix_max'))
+      )
+  `.execute(db);
+  // One Apple subscription backs at most one owner's entitlement.
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_entitlements_app_store_subscription
+    ON billing_entitlements (app_store_original_transaction_id)
+    WHERE app_store_original_transaction_id IS NOT NULL
+  `.execute(db);
+
+  // A suspend or resume is driven by exactly one subscription: Stripe or App Store.
+  await sql`ALTER TABLE billing_runtime_actions ALTER COLUMN stripe_subscription_id DROP NOT NULL`.execute(db);
+  await sql`ALTER TABLE billing_runtime_actions ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);
+  await sql`
+    ALTER TABLE billing_runtime_actions
+      DROP CONSTRAINT IF EXISTS billing_runtime_actions_subscription_reference_check,
+      ADD CONSTRAINT billing_runtime_actions_subscription_reference_check
+        CHECK (num_nonnulls(stripe_subscription_id, app_store_original_transaction_id) = 1)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_billing_runtime_actions_app_store
+    ON billing_runtime_actions (app_store_original_transaction_id)
+    WHERE app_store_original_transaction_id IS NOT NULL
+  `.execute(db);
+}
