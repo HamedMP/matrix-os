@@ -29,6 +29,7 @@
 .st-lib-chat-conversation { display: flex; flex: 1; min-height: 0; overflow: auto; }
 .st-lib-chat-related { padding: 4px 15px; }
 .st-lib-chat-related .st-lib-row.st-btn { width: auto; color: var(--studio-text-muted); font: var(--studio-text-small); }
+.st-lib-chat-runtime-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 4px; color: var(--studio-text-muted); font: var(--studio-text-small); }
 .st-lib-chat-error { margin: 2px 0; color: var(--studio-status-failed); font: var(--studio-text-small); }
 
 @media (max-height: 740px) { .st-lib-chat-empty { padding-bottom: 5vh; } }
