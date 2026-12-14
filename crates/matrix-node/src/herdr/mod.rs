@@ -402,6 +402,10 @@ impl<'a> Upkeep<'a> {
 
     fn run(&mut self, now_ms: u64) -> Result<CoreState> {
         use crate::install::InstallRecord;
+        // Desktop owns its terminal socket and keeps existing sessions attached.
+        if (self.env)("MATRIX_NODE_DESKTOP").as_deref() == Some("1") {
+            return Ok(CoreState::NotInstalled);
+        }
         let Some(record) = InstallRecord::load(&self.paths)? else {
             return Ok(CoreState::NotInstalled);
         };
