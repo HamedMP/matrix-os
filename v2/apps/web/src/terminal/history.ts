@@ -25,49 +25,59 @@ const cellAt = (buffer: IBuffer, row: number, offset: number, cols: number) => {
   return buffer.length * cols - 1;
 };
 
-export const findText = (term: Terminal, query: string, from: number, backward: boolean) => {
+// Start at the viewport, visit each wrapped line once and yield during long misses.
+export const findText = async (term: Terminal, query: string, from: number, backward: boolean, signal: AbortSignal) => {
   if (!query) return undefined;
   const buffer = term.buffer.active;
   const needle = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), query === query.toLowerCase() ? "giu" : "gu");
-  type Hit = { row: number; offset: number };
-  let best: Hit | undefined;
-  let wrap: Hit | undefined;
-  const startRow = Math.floor(from / term.cols);
-  for (let row = 0; row < buffer.length; row++) {
-    const start = row;
+  const cols = term.cols;
+  const length = buffer.length;
+  const origin = Math.floor(from / cols);
+  const beginning = (row: number) => {
+    while (row > 0 && buffer.getLine(row)?.isWrapped) row--;
+    return row;
+  };
+  const initial = beginning(clamp(origin, length - 1));
+  let start = initial;
+  let visited = 0;
+  let wrap: number | undefined;
+  let deadline = performance.now() + 6;
+  const select = (row: number, offset: number) => {
+    const pos = cellAt(buffer, row, offset, cols);
+    const end = cellAt(buffer, row, offset + query.length - 1, cols);
+    showRange(term, pos, end);
+    return pos;
+  };
+  do {
+    if (performance.now() > deadline) {
+      // eslint-disable-next-line no-await-in-loop -- yield between batches of ordered buffer reads
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (signal.aborted || term.cols !== cols || term.buffer.active !== buffer) return undefined;
+      deadline = performance.now() + 6;
+    }
     let text = "";
-    let pivot = start > startRow ? -1 : Infinity;
+    let row = start;
+    let pivot = Infinity;
     do {
       const line = buffer.getLine(row);
-      if (row === startRow) pivot = text.length + (line?.translateToString(false, 0, from % term.cols).length ?? 0);
+      if (row === origin) pivot = text.length + (line?.translateToString(false, 0, from % cols).length ?? 0);
       text += line?.translateToString(false) ?? "";
-      if (!buffer.getLine(row + 1)?.isWrapped) break;
       row++;
-    } while (row < buffer.length);
+    } while (row < length && buffer.getLine(row)?.isWrapped);
     text = text.trimEnd();
     needle.lastIndex = 0;
+    let hit: number | undefined;
     for (let match = needle.exec(text); match; match = needle.exec(text)) {
-      const hit = { row: start, offset: match.index };
-      if (backward) {
-        wrap = hit;
-        if (hit.offset < pivot) best = hit;
-        else if (best) break;
-      } else {
-        wrap ??= hit;
-        if (hit.offset > pivot) {
-          best = hit;
-          break;
-        }
-      }
+      if (start !== initial || (backward ? match.index < pivot : match.index > pivot)) {
+        hit = match.index;
+        if (!backward) break;
+      } else if (backward || wrap === undefined) wrap = match.index;
     }
-    if (best && (!backward || row >= startRow)) break;
-  }
-  const hit = best ?? wrap;
-  if (!hit) return undefined;
-  const pos = cellAt(buffer, hit.row, hit.offset, term.cols);
-  const end = cellAt(buffer, hit.row, hit.offset + query.length - 1, term.cols);
-  showRange(term, pos, end);
-  return pos;
+    if (hit !== undefined) return select(start, hit);
+    visited += row - start;
+    start = backward ? beginning(start ? start - 1 : length - 1) : row % length;
+  } while (start !== initial && visited < length);
+  return wrap === undefined ? undefined : select(initial, wrap);
 };
 
 const words = (term: Terminal, pos: number, key: string) => {
