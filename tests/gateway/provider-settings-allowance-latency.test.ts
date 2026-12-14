@@ -6,6 +6,7 @@ import { createProviderSettingsRoutes } from '../../packages/gateway/src/ai-prov
 import { ProviderSettingsStore } from '../../packages/gateway/src/ai-providers/provider-settings-store.js';
 import { bindNativeAccountMetadata } from '../../packages/gateway/src/ai-providers/native-account-metadata-binding.js';
 import type { ClaudeNativeAccountMetadata } from '../../packages/gateway/src/ai-providers/claude-native-account-metadata.js';
+import type { CodexNativeAccountReadOptions } from '../../packages/gateway/src/ai-providers/codex-native-account-metadata.js';
 import { PROVIDER_SETTINGS_NOW as now } from './provider-settings-test-support.js';
 import { terminalClaudeCanonicalFixture } from './fixtures/claude-terminal-auth.js';
 
@@ -13,7 +14,12 @@ it('serves the owner snapshot during a stalled allowance read and rechecks the l
   const root = await mkdtemp(join(tmpdir(), 'settings-allowance-'));
   const pending = Promise.withResolvers<ClaudeNativeAccountMetadata | null>();
   const codex = Promise.withResolvers<null>();
-  const codexReader = vi.fn(() => codex.promise);
+  const codexIdentity = bindNativeAccountMetadata({
+    accountLabel: 'codex-owner@example.test', authMethod: 'terminal' as const,
+    checkedAt: now.toISOString(), staleAfter: new Date(+now + 30_000).toISOString(),
+  }, async () => true, 'codex-fixture-principal');
+  const codexReader = vi.fn((options?: CodexNativeAccountReadOptions) =>
+    options?.includeUsage === false ? Promise.resolve(codexIdentity) : codex.promise);
   const canonical = terminalClaudeCanonicalFixture();
   canonical.drivers.push({ ...canonical.drivers[1]!, id: 'codex', displayName: 'Codex' });
   const readSignedOut = vi.fn(async () => null);
@@ -41,7 +47,7 @@ it('serves the owner snapshot during a stalled allowance read and rechecks the l
       expect(snapshot.harnesses.length).toBeGreaterThan(0);
       expect(snapshot.accessSources.find((source: {id: string}) => source.id === 'owner_claude_profile')?.usage?.windows).toBeUndefined();
     }
-    expect(codexReader).toHaveBeenCalledTimes(1);
+    expect(codexReader.mock.calls.filter(([options]) => options?.includeUsage !== false)).toHaveLength(1);
     expect(reader).toHaveBeenCalledTimes(1);
     expect(readSignedOut).not.toHaveBeenCalled();
     pending.resolve(metadata);
