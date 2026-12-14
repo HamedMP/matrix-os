@@ -1,29 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fixture, origin } from "./matrix-node-runtime-fixture.mjs";
 
-const runtime = new URL("../../desktop/src/main/matrix-node/runtime.ts", import.meta.url);
-// The Electron bundler accepts extensionless imports. Resolve them for the
-// Node test runner so the tests can call the same runtime without bundling it.
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    return next(context.parentURL === runtime.href && specifier.startsWith("./") ? specifier + ".ts" : specifier, context);
-  },
-});
-const { createDesktopMatrixNode } = await import(runtime.href);
-hooks.deregister();
-
-const origin = "https://app.matrix-os.com";
 const stableId = "dc586819-930f-42ca-93fb-b6ef3a838e8e";
 const canaryId = "fc586819-930f-42ca-93fb-b6ef3a838e8e";
 
 const working = `#!${process.execPath}
 const fs = require("node:fs");
+const net = require("node:net");
 const path = require("node:path");
 const config = process.env.MATRIX_NODE_CONFIG_DIR;
 const state = process.env.MATRIX_NODE_STATE_DIR;
@@ -38,51 +26,26 @@ if (process.argv[2] === "status") {
   fs.mkdirSync(state, { recursive: true });
   fs.writeFileSync(running, String(process.pid), { flag: "wx" });
   fs.writeFileSync(path.join(state, "bin-directory"), process.env.MATRIX_NODE_BIN_DIR);
-  process.on("SIGTERM", () => { fs.unlinkSync(running); process.exit(0); });
+  const bindingId = status.nodeId;
+  const socketPath = path.join(config, "computer.sock");
+  const server = bindingId && net.createServer(socket => {
+    socket.once("data", data => {
+      if (data.toString() !== '{"v":1,"op":"status"}\\n') return socket.destroy();
+      socket.end(JSON.stringify({ v: 1, ok: true, machineId: bindingId, ownerId: status.ownerId, state: "no_slot" }) + "\\n");
+    });
+  }).listen(socketPath, () => fs.chmodSync(socketPath, 0o600));
+  process.on("SIGTERM", () => {
+    fs.unlinkSync(running);
+    if (server) server.close(() => process.exit(0));
+    else process.exit(0);
+  });
   setInterval(() => {}, 1000);
 }
 `;
 
-async function fixture(t) {
-  const temp = await mkdtemp(join(tmpdir(), "matrix-node-runtime-"));
-  const resources = join(temp, "resources");
-  const resourceDir = join(resources, "matrix-node");
-  const shared = join(temp, "Matrix Node");
-  const controllers = [];
-  t.after(async () => {
-    await Promise.all(controllers.map(controller => controller.stop()));
-    await rm(temp, { recursive: true, force: true });
-  });
-  await mkdir(resourceDir, { recursive: true });
-
-  return {
-    shared,
-    profile(name) {
-      return join(temp, name);
-    },
-    async bundle(binary) {
-      await writeFile(join(resourceDir, "matrix-node"), binary);
-      const cpu = process.arch === "arm64" ? "aarch64" : "x86_64";
-      await writeFile(join(resourceDir, "matrix-node.json"), JSON.stringify({
-        target: `${cpu}-unknown-linux-musl`,
-        sha256: createHash("sha256").update(binary).digest("hex"),
-        size: Buffer.byteLength(binary),
-      }));
-    },
-    open(userData, owner, session = () => ({ owner, generation: 1, token: "fixture-token" })) {
-      const controller = createDesktopMatrixNode({
-        platform: "linux", resources, home: temp, origin, userData,
-        session,
-      });
-      controllers.push(controller);
-      return controller;
-    },
-  };
-}
-
 async function pair(nodeData, ownerId, nodeId, extra = {}) {
   const config = join(nodeData, "config");
-  await mkdir(config, { recursive: true });
+  await mkdir(config, { recursive: true, mode: 0o700 });
   await writeFile(join(config, "pairing.json"), JSON.stringify({
     paired: true, ownerId, nodeId, platformUrl: origin, revoked: false, ...extra,
   }));
@@ -125,9 +88,11 @@ test("a status fallback checks ownership and stops a node that fails verificatio
   }
 });
 
-for (const [failure, liveStatus, expected] of [
+for (const [failure, liveStatus, expected, bindingId = "status.nodeId"] of [
   ["an unreadable live status", "process.exit(1);", "linked"],
   ["a mismatched live node ID", `status.nodeId = "${canaryId}";`, "linked"],
+  ["a missing binding socket", "", "linked", "null"],
+  ["a mismatched binding node ID", "", "linked", JSON.stringify(canaryId)],
   ["revocation", "status.revoked = true;", "unavailable"],
   ["a session change", 'fs.writeFileSync(path.join(state, "signed-out"), "1"); process.exit(1);', "unavailable"],
 ]) {
@@ -144,7 +109,7 @@ for (const [failure, liveStatus, expected] of [
     const candidate = working.replace("status.running = fs.existsSync(running);", `
       status.running = fs.existsSync(running);
       if (status.running) { ${liveStatus} }
-    `);
+    `).replace("const bindingId = status.nodeId;", `const bindingId = ${bindingId};`);
     await app.bundle(candidate);
     const upgraded = app.open(profile, "alice", () =>
       existsSync(join(nodeData, "state", "signed-out"))

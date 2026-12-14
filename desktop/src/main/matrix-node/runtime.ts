@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { desktopMatrixNodeSigner, stageDesktopMatrixNode } from "./artifacts";
+import { hasLiveNodeBinding } from "./binding";
 import { enrollDesktopMatrixNode, matrixNodeId, pairDesktopMatrixNode, type PairingSession } from "./pairing";
 import { createMatrixNodeSupervisor } from "./supervisor";
 import type { SetupMatrixNodeResult } from "../../shared/matrix-node";
@@ -78,17 +79,20 @@ export function createDesktopMatrixNode(options: {
       let linked = false;
       try {
         ensureOwner();
-        let live;
         try {
-          live = await readStatus(active, env, signal);
+          const live = await readStatus(active, env, signal);
+          ensureOwner();
+          if (live.revoked === true) return "revoked";
+          if (live.running !== true || pairedNodeId(live, owner.owner, origin) !== id ||
+              !await hasLiveNodeBinding(env.MATRIX_NODE_CONFIG_DIR, platform, owner.owner, id, signal)) {
+            return "failed";
+          }
         } catch (error) {
           ensureOwner();
-          console.warn("[matrix-node] live status unavailable", error instanceof Error ? error.name : "UnknownError");
+          console.warn("[matrix-node] live verification unavailable", error instanceof Error ? error.name : "UnknownError");
           return "failed";
         }
         ensureOwner();
-        if (live.revoked === true) return "revoked";
-        if (live.running !== true || pairedNodeId(live, owner.owner, origin) !== id) return "failed";
         await artifact.activated(active);
         ensureOwner();
         linked = true;

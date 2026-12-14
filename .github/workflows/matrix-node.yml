@@ -118,6 +118,16 @@ jobs:
             cargo test --locked --test gateway_launch a_gateway_is_started_claimed_and_stopped_as_the_contract_says
           fi
           cargo test --locked
+      - uses: actions/setup-node@v6
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - name: Desktop activation with a live daemon
+        if: runner.os == 'Linux'
+        working-directory: .
+        env:
+          MATRIX_NODE_TEST_BINARY: ${{ github.workspace }}/crates/target/debug/matrix-node
+        run: node --test tests/desktop/matrix-node-native.integration.mjs
 
   # The Rust tests write the wire fixtures; this checks the platform-side Zod
   # contract against the same files, so neither side can drift alone.
