@@ -7,12 +7,17 @@ import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
 import { Outlet, useMatchRoute, useParams, useRouter } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, Layers, PanelLeft, Settings } from "lucide-react";
+import { useEffect } from "react";
 
+import { goToPlace } from "../keyboard/navigation";
+import { closePlace, openPlace, placeKey, usePlaces, type Place } from "../keyboard/places";
+import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
+import { useBindings } from "../keyboard/keymap";
+import { useKeyboard } from "../keyboard/use-keyboard";
 import { computerIcon } from "../labels";
 import { useWorld } from "../world";
 import { Sidebar } from "./sidebar";
 import { toggleSidebar, useSidebarCollapsed } from "./sidebar-state";
-import { useCommands } from "./use-commands";
 import { StatusBar } from "./status-bar";
 
 const host = currentHost();
@@ -39,8 +44,22 @@ export const WindowShell = () => {
   const collapsed = useSidebarCollapsed();
   const { computerId } = useParams({ strict: false });
   const activeComputer = world.computers.find((computer) => computer.id === computerId);
-  useCommands();
+  useKeyboard();
   const onSettings = useMatchRoute()({ to: "/settings" }) !== false;
+  const places = usePlaces();
+  const bindings = useBindings();
+  const current: Place | undefined = onSettings
+    ? { kind: "settings" }
+    : activeComputer
+      ? { kind: "computer", computerId: activeComputer.id }
+      : undefined;
+  const currentKey = current ? placeKey(current) : undefined;
+
+  const activeComputerId = activeComputer?.id;
+  useEffect(() => {
+    if (onSettings) openPlace({ kind: "settings" });
+    else if (activeComputerId) openPlace({ kind: "computer", computerId: activeComputerId });
+  }, [onSettings, activeComputerId]);
 
   return (
     <div className="window-shell text-body text-foreground antialiased" data-collapsed={collapsed ? "" : undefined}>
@@ -88,18 +107,29 @@ export const WindowShell = () => {
               <IconButton label="Show sidebar ⌘B" icon={<PanelLeft />} onClick={toggleSidebar} />
             </span>
           ) : null}
-          <span className="app-no-drag">
-            {onSettings ? (
-              <PlaceTab icon={<Settings />} label="Settings" active onSelect={() => undefined} />
-            ) : activeComputer ? (
-              <PlaceTab
-                icon={computerIcon(activeComputer)}
-                label={activeComputer.name}
-                active
-                onSelect={() => undefined}
-              />
-            ) : null}
-          </span>
+          {places.map((place, index) => {
+            const key = placeKey(place);
+            const computer =
+              place.kind === "computer"
+                ? world.computers.find((candidate) => candidate.id === place.computerId)
+                : undefined;
+            if (place.kind === "computer" && !computer) return null;
+            return (
+              <span key={key} className="app-no-drag">
+                <PlaceTab
+                  icon={computer ? computerIcon(computer) : <Settings />}
+                  label={computer ? computer.name : "Settings"}
+                  active={key === currentKey}
+                  onSelect={() => void goToPlace(router, place)}
+                  onClose={() => {
+                    const next = closePlace(key);
+                    if (key === currentKey && next) void goToPlace(router, next);
+                  }}
+                  {...(index < 9 ? { hint: `${bindings.place}${index + 1}` } : {})}
+                />
+              </span>
+            );
+          })}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Outlet />
@@ -109,6 +139,7 @@ export const WindowShell = () => {
       <div className="shell-status">
         <StatusBar />
       </div>
+      <ShortcutsSheet />
     </div>
   );
 };

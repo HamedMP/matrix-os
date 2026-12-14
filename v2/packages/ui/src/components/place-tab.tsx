@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Kbd } from "./kbd";
 
 type PlaceTabProps = {
   readonly icon: ReactNode;
@@ -9,9 +10,10 @@ type PlaceTabProps = {
   readonly active: boolean;
   readonly onSelect: () => void;
   readonly onClose?: () => void;
+  readonly hint?: string;
 };
 
-const PlaceTab = ({ icon, label, active, onSelect, onClose }: PlaceTabProps) => (
+const PlaceTab = ({ icon, label, active, onSelect, onClose, hint }: PlaceTabProps) => (
   <div
     role="tab"
     aria-selected={active}
@@ -28,12 +30,17 @@ const PlaceTab = ({ icon, label, active, onSelect, onClose }: PlaceTabProps) => 
       {icon}
       <span className="truncate">{label}</span>
     </button>
+    {hint === undefined ? null : (
+      <span className="hidden hints-place:contents">
+        <Kbd>{hint}</Kbd>
+      </span>
+    )}
     {onClose === undefined ? null : (
       <button
         type="button"
         aria-label={`Close ${label}`}
         onClick={onClose}
-        className="grid size-4 place-items-center rounded-sm text-faint-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative grid size-4 place-items-center rounded-sm text-faint-foreground outline-none before:absolute before:-inset-1.5 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring hints-place:hidden"
       >
         <X className="size-3.5" />
       </button>

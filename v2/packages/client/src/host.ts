@@ -7,6 +7,7 @@ export const themePreferences: readonly ThemePreference[] = ["system", "light", 
 export const desktopCommands = [
   "toggle-sidebar",
   "open-settings",
+  "close-tab",
   "appearance-system",
   "appearance-light",
   "appearance-dark",

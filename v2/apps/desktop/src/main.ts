@@ -166,6 +166,10 @@ const installMenu = () =>
           { role: "quit" },
         ],
       },
+      {
+        label: "File",
+        submenu: [{ label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => sendCommand("close-tab") }],
+      },
       { role: "editMenu" },
       {
         label: "View",
@@ -187,7 +191,17 @@ const installMenu = () =>
           ...(app.isPackaged ? [] : [{ type: "separator" as const }, { role: "toggleDevTools" as const }]),
         ],
       },
-      { role: "windowMenu" },
+      {
+        label: "Window",
+        submenu: [
+          { role: "minimize" },
+          { role: "zoom" },
+          { type: "separator" },
+          { label: "Close Window", accelerator: "Shift+CmdOrCtrl+W", role: "close" },
+          { type: "separator" },
+          { role: "front" },
+        ],
+      },
     ]),
   );
 

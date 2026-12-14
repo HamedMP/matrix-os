@@ -8,12 +8,13 @@ import { useState } from "react";
 
 import { computerIcon, computerMeta, computerStatus, spaceIcon } from "../labels";
 import { useWorld } from "../world";
-import { computerChordLabel } from "./use-commands";
+import { useBindings } from "../keyboard/keymap";
 
 type SectionId = "computers" | "projects" | "spaces";
 
 export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | undefined }) => {
   const world = useWorld();
+  const bindings = useBindings();
   const [closed, setClosed] = useState<readonly SectionId[]>([]);
   const toggle = (id: SectionId) =>
     setClosed((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
@@ -43,7 +44,7 @@ export const Sidebar = ({ activeComputerId }: { activeComputerId: ComputerId | u
                   </span>
                   {index < 9 ? (
                     <span className="hidden hints-computer:contents">
-                      <Kbd>{`${computerChordLabel}${index + 1}`}</Kbd>
+                      <Kbd>{`${bindings.computer}${index + 1}`}</Kbd>
                     </span>
                   ) : null}
                 </>
