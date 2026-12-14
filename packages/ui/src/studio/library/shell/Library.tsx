@@ -59,8 +59,11 @@ export function Library({ scopes, activePlace, selected, sessionCount, allSessio
             {!folded[directory] && scopes[directory].map(row => {
               const current = placeId(row) === selected && !allSessions;
               const menu = scopeMenu?.(row);
+              const computerId = row.scope.kind === "space" ? row.scope.computerId : undefined;
+              const computer = scopes.Computers.find(place => place.scope.id === computerId)?.label;
               const cell = <Row className="st-lib-place" key={placeId(row)} aria-current={current ? "page" : undefined}
-                data-active={current || undefined} aria-label={row.label} data-place-key={placeId(row)} onClick={() => onChoose(row)} title={row.label}>
+                data-active={current || undefined} aria-label={row.label} aria-description={computer}
+                data-place-key={placeId(row)} onClick={() => onChoose(row)} title={row.label}>
                 <PlaceContents row={row} current={current} owner={placeId(row) === (activePlace && placeId(activePlace))} />
               </Row>;
               return menu?.length ? <ContextMenu key={placeId(row)} label={row.label} sections={menu}>{cell}</ContextMenu> : cell;

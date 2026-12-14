@@ -9,11 +9,13 @@ import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS } from "../../icon-map";
 import { LibraryContext, directories, type LibraryPage, type LibraryProps, type LibraryState } from "../../shell/LibraryContext";
 import type { MenuEntry } from "../../shell/Menu";
 import type { TabView } from "../../shell/TabBar";
+import type { TerminalChooserSource } from "../../shell/SourcedTerminalChooser";
 import { LibraryKeyFlyout, modifierLabel, saveWindowTabs, useLibraryKeys, type LibraryAction, type LibraryMode, type NumberTarget } from "../keys";
 import { LibraryFind, LibraryPicker, LibrarySessionsPage, SessionMark, sessionEntries, type DraftPlacement, type LibraryChatDraft } from "../sessions";
 import { Flyout, Icon, Machine, Row, Sheet, State, moveTab, orderedTabs, pin, type TabItem, type TabOrder } from "../ui";
 import { useLibraryMotion } from "../ui/motion";
 import { draftPlaces, initialDraft, type LibraryDraftState } from "./ChatDraft";
+import { LibraryAgentChoices } from "./AgentLaunch";
 import { Frame } from "./Frame";
 import { Library } from "./Library";
 import { domain, initialNavigation, loc, stepHistory, visit, type Directory, type LibraryLocation } from "./nav";
@@ -61,6 +63,7 @@ export interface LibraryShellProps extends Omit<LibraryProps, "children"> {
   onDetach?: (place: PlaceRow) => void;
   focusedPlace?: string;
   chatDraft?: { id: string; placement: DraftPlacement; render(state: LibraryDraftState): ReactNode };
+  agentSource?: () => TerminalChooserSource | null;
   wrapSessionRow?: (row: SessionRow, content: ReactElement, revealWorkspace: () => void) => ReactElement;
   renderPage?: (state: LibraryRenderState) => ReactNode;
   renderDialogs?: (state: LibraryRenderState) => ReactNode;
@@ -90,7 +93,7 @@ function LibraryRoot(host: LibraryShellProps) {
   const [drafts, setDrafts] = useState<Record<string, LibraryChatDraft>>({});
   const [placesVisible, setPlacesVisible] = useState(true);
   const [detached, setDetached] = useState(() => host.focusedPlace ? openFocus(host.focusedPlace) : undefined);
-  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean; status?: string }>();
+  const [flyout, setFlyout] = useState<{ kind: FlyoutKind; anchor: HTMLElement; open: boolean; status?: string; agent?: TerminalChooserSource | null }>();
   const [dialog, onDialog] = useState<PlaceDialog | null>(null);
   const [keyPanel, setKeyPanel] = useState<{ panel: "keys" | "settings"; anchor: HTMLElement; open: boolean }>();
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -102,11 +105,14 @@ function LibraryRoot(host: LibraryShellProps) {
   const frame = useRef<HTMLDivElement>(null);
   const pendingOverview = useRef(false);
   const previous = useRef(activeId);
+  const computers = (model.sections.find(section => section.id === "computers")?.rows ?? []).filter(row => row.scope.kind === "computer")
+    .map(row => row.label === "This Mac" ? { ...row, label: machineName(row.label) } : row);
   const scopes = {
-    Computers: (model.sections.find(section => section.id === "computers")?.rows ?? []).filter(row => row.scope.kind === "computer")
-      .map(row => row.label === "This Mac" ? { ...row, label: machineName(row.label) } : row),
+    Computers: computers,
     Projects: model.sections.find(section => section.id === "projects")?.rows ?? [],
-    Spaces: model.spaces ?? [],
+    Spaces: [...(model.spaces ?? []), ...computers.flatMap(computer => (computer.children ?? [])
+      .filter(row => row.scope.kind === "space" && !row.scope.id.startsWith("user:") && !row.scope.id.startsWith("unsorted:"))
+      .map(row => ({ ...row, computer: computer.computer })))],
   };
   const places = [ALL, ...scopes.Computers, ...scopes.Projects, ...scopes.Spaces];
   const selection = studioSidebarV1ScopeKey(host.selection);
@@ -282,7 +288,7 @@ function LibraryRoot(host: LibraryShellProps) {
       const location = isSession(active) ? { kind: "session", place: currentPlace, tab: active.id } as const
         : { kind: "host", tab: active.id } as const;
       setNav(current => visit(current, location));
-    }
+    } else setNav(current => visit(current, { kind: "host" }));
   }
   function newSession(action: () => void) {
     revealWorkspace();
@@ -515,7 +521,6 @@ function LibraryRoot(host: LibraryShellProps) {
   }} />
     : host.renderPage?.(slots) ?? (route.kind === "directory" ? <div className="st-lib-empty"><h2>{route.directory}</h2></div> : null);
   const openNew = (anchor: HTMLElement) => showFlyout("new", anchor);
-  const agentChooser = host.newMenu?.flatMap(section => section.items).find(entry => entry.id === "new-terminal")?.panel;
   const topLabel = detached ? "⌘" : modifierLabel(keys.top);
   const leftLabel = detached ? "⌘" : modifierLabel(keys.left);
 
@@ -557,10 +562,12 @@ function LibraryRoot(host: LibraryShellProps) {
         }} />
     </Frame>
     {flyout?.kind === "find" && flyout.open && <LibraryFind lib={pickerHost} anchor={flyout.anchor} status={flyout.status} onClose={dropTransient} />}
-    {flyout && flyout.kind !== "find" && <Flyout key={flyout.kind} anchor={flyout.anchor} open={flyout.open} label="New session" onClose={dropTransient}>
-      {flyout.kind === "agent" ? agentChooser?.() : <div className="st-lib-new-menu">
+    {flyout && flyout.kind !== "find" && <Flyout key={flyout.kind} anchor={flyout.anchor} open={flyout.open}
+      label={flyout.kind === "agent" ? "New agent" : "New session"} onClose={dropTransient}>
+      {flyout.kind === "agent" ? <LibraryAgentChoices source={flyout.agent ?? null} shell={lib.onNew}
+        shortcut={browser ? "⌥⇧T" : "⌘T"} close={dropTransient} reportError={message => toast.error(message)} /> : <div className="st-lib-new-menu">
         <Row onClick={lib.onNewChat}><MessageSquare />New chat <kbd>⌘N</kbd></Row>
-        {agentChooser && <Row onClick={() => showFlyout("agent", flyout.anchor)}><Terminal />New agent</Row>}
+        {host.agentSource && <Row onClick={() => setFlyout({ kind: "agent", anchor: flyout.anchor, open: true, agent: host.agentSource?.() })}><Terminal />New agent</Row>}
         <Row onClick={lib.onNew}><SquareTerminal />New terminal <kbd>⌘T</kbd></Row>
         <Row onClick={() => onSearch(flyout.anchor)}><List />Open existing session</Row>
         <Row onClick={() => create("Projects", flyout.anchor)}><Plus />New project</Row>
@@ -586,5 +593,6 @@ function LibraryRoot(host: LibraryShellProps) {
   </LibraryContext.Provider>;
 }
 
-export { libraryPageSlots, useLibraryAgentLaunch } from "./PageSlots";
+export { libraryPageSlots } from "./PageSlots";
+export { useLibraryAgentLaunch } from "./AgentLaunch";
 export { LibrarySessionRowMenu } from "./SessionRowMenu";

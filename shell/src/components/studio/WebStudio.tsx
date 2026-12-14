@@ -1023,6 +1023,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onClose={close}
         onNew={startHere}
         onNewChat={newChat}
+        agentSource={() => launch?.computerId === COMPUTER_ID && !launch.folder
+          && sidebarV1.selection.kind !== "project" ? rowTerminalChooser(COMPUTER_ID)?.source() ?? null : null}
         chatDraft={chat?.setChatProject && libraryDraftId && activeWindow?.path === "__chat__" && !chat.sessionId ? {
           id: libraryDraftId,
           placement: { computerId: COMPUTER_ID, projectId: chat.chatProjectId ?? null,

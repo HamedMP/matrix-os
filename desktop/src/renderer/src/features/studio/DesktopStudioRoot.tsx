@@ -1122,6 +1122,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onClose={closeStudioTab}
         onNew={startHere}
         onNewChat={newChat}
+        agentSource={() => {
+          if (sidebarScope.kind === "project" || sidebarScope.kind === "space") return null;
+          const target = resolveNewTerminalTarget(launch?.computerId ?? selection, activeTabEntry, computerId);
+          const id = target.kind === "matrix" ? computerId : target.kind === "local" && !target.machine ? STUDIO_LOCAL_COMPUTER_ID : null;
+          return id ? rowTerminalChooser(id)?.source() ?? null : null;
+        }}
         chatDraft={api && activeTabEntry?.chatView === "draft" ? {
           id: activeTabEntry.id,
           placement: { computerId, projectId: activeTabEntry.projectSlug ?? null,
