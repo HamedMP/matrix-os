@@ -6,6 +6,7 @@ import {
   LayoutWrite,
   RenameTerminal,
   StartTerminal,
+  TerminalImage,
   type ControlMessage,
   type ControlMethod,
 } from "@mos/contracts";
@@ -15,6 +16,10 @@ import { RpcError, type CoreLink } from "./core-link.ts";
 
 const paramsOf: Record<ControlMethod, z.ZodType> = {
   "terminals.start": StartTerminal,
+  "terminals.image": TerminalImage.transform(({ data, ...part }) => ({
+    ...part,
+    data: Buffer.from(data).toString("hex"),
+  })),
   "terminals.rename": RenameTerminal,
   "terminals.end": EndTerminal,
   "layout.read": z.strictObject({}),

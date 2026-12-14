@@ -2,6 +2,7 @@ import type { Computer } from "@mos/contracts";
 import { SplitDivider } from "@mos/ui/components/split-divider";
 import { useEffect, useState } from "react";
 
+import { useDock, indicators } from "./use-dock";
 import { TerminalBreadcrumb } from "./breadcrumb";
 import { PaneView } from "./pane-view";
 import { releaseActiveWorkspace, setActiveWorkspace } from "./shortcuts";
@@ -24,11 +25,12 @@ const TabLayer = ({ workspaceKey, computer, workspace, tab, active }: TabLayerPr
   const [preview, setPreview] = useState<Preview>(null);
   const tree = preview ? resize(tab.tree, preview.path, preview.ratio) : tab.tree;
   const order = panesOf(tree);
+  const dock = useDock(workspaceKey, !tab.zoomed && order.length > 1);
   const rects = layout(tree);
   const splits = tab.zoomed ? [] : dividers(tree);
 
   return (
-    <div className="absolute inset-0" hidden={!active} data-resizing={preview ? "" : undefined}>
+    <div className="absolute inset-0" hidden={!active} {...dock.handlers} data-resizing={preview ? "" : undefined}>
       {order.map((paneId) => {
         const pane = workspace.panes[paneId];
         const rect = rects.get(paneId);
@@ -38,6 +40,7 @@ const TabLayer = ({ workspaceKey, computer, workspace, tab, active }: TabLayerPr
         return (
           <div
             key={paneId}
+            data-pane-id={paneId}
             hidden={hidden}
             className="absolute p-1"
             style={{
@@ -55,6 +58,11 @@ const TabLayer = ({ workspaceKey, computer, workspace, tab, active }: TabLayerPr
               zoomed={tab.zoomed}
               paneCount={order.length}
             />
+            {dock.destination?.target === paneId ? (
+              <div
+                className={`pointer-events-none absolute rounded-md bg-primary/10 ring-2 ring-ring ${indicators[dock.destination.zone]}`}
+              />
+            ) : null}
           </div>
         );
       })}
@@ -111,16 +119,7 @@ export const TerminalWorkspace = ({ workspaceKey, computer }: { workspaceKey: st
     >
       <TerminalBreadcrumb computer={computer} pane={workspace.panes[tab.focused]} />
       <div className="relative mx-1 mb-1 min-h-0 flex-1">
-        {workspace.tabs.map((entry) => (
-          <TabLayer
-            key={entry.id}
-            workspaceKey={workspaceKey}
-            computer={computer}
-            workspace={workspace}
-            tab={entry}
-            active={entry.id === tab.id}
-          />
-        ))}
+        <TabLayer key={tab.id} workspaceKey={workspaceKey} computer={computer} workspace={workspace} tab={tab} active />
       </div>
     </div>
   );

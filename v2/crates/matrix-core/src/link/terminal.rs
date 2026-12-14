@@ -41,8 +41,12 @@ pub async fn run(core: &Core, method: &str, params: Value) -> Result<Value> {
                 .ok()
                 .filter(|s| s.starts_with('/'))
                 .unwrap_or_else(|| "/bin/sh".into());
+            let argv = match start.agent {
+                Some(agent) => agent.argv()?,
+                None => super::shell::command(&core.paths, shell).await?,
+            };
             let params = json!({
-                "argv": [shell, "-l"],
+                "argv": argv,
                 "cwd": start.cwd,
                 "size": {"cols": start.cols, "rows": start.rows},
                 "display": start.display,

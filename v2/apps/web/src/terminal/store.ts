@@ -1,4 +1,4 @@
-import { SessionId } from "@mos/contracts";
+import { AgentLaunch, SessionId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -9,6 +9,7 @@ const Pane = z.strictObject({
   sessionId: SessionId.nullable(),
   title: z.string().max(120),
   cwd: z.string().max(4096).nullable(),
+  agent: AgentLaunch.optional(),
   name: z.string().max(120).optional(),
 });
 export type Pane = z.infer<typeof Pane>;
@@ -77,14 +78,14 @@ const update = (key: string, change: (workspace: Workspace) => Workspace) => {
   for (const listener of listeners) listener();
 };
 
-const subscribe = (listener: () => void) => {
+export const subscribeWorkspaces = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
 
-export const useAllWorkspaces = () => useSyncExternalStore(subscribe, () => state);
+export const useAllWorkspaces = () => useSyncExternalStore(subscribeWorkspaces, () => state);
 
-export const useWorkspace = (key: string) => useSyncExternalStore(subscribe, () => state[key] ?? empty);
+export const useWorkspace = (key: string) => useSyncExternalStore(subscribeWorkspaces, () => state[key] ?? empty);
 
 export const workspaceOf = (key: string) => state[key] ?? empty;
 
@@ -106,7 +107,7 @@ export const openTab = (key: string, pane: Pane = blank()) =>
     };
   });
 
-const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Partial<Workspace> | Tab) =>
+export const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Partial<Workspace> | Tab) =>
   update(key, (workspace) => {
     const tab = selectedTab(workspace);
     if (!tab) return workspace;
@@ -119,7 +120,7 @@ const changeTab = (key: string, change: (tab: Tab, workspace: Workspace) => Part
 export const splitFocused = (key: string, direction: Direction) =>
   changeTab(key, (tab, workspace) => {
     if (panesOf(tab.tree).length >= maxPanesPerTab) return tab;
-    const pane = blank();
+    const pane = { ...blank(), cwd: workspace.panes[tab.focused]?.cwd ?? null };
     const next = { ...tab, tree: split(tab.tree, tab.focused, pane.id, direction), focused: pane.id, zoomed: false };
     return {
       panes: { ...workspace.panes, [pane.id]: pane },
@@ -195,6 +196,8 @@ export const updatePane = (key: string, paneId: string, change: Partial<Omit<Pan
     if (
       next.sessionId === pane.sessionId &&
       next.title === pane.title &&
+      next.agent?.id === pane.agent?.id &&
+      next.agent?.reference === pane.agent?.reference &&
       next.cwd === pane.cwd &&
       next.name === pane.name
     )

@@ -1,8 +1,8 @@
-import type { WorldSnapshot } from "@mos/client";
+import { useAllItems, useFactsByComputer, openItem } from "../library/live";
 import type { SessionId, TerminalFacts } from "@mos/contracts";
-import { harnessNames } from "@mos/ui/components/harness-icon";
+import { agentName } from "./agents";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { deliver } from "../notifications/deliver";
 import { currentViewedSession } from "../notifications/notify";
@@ -12,10 +12,9 @@ import { windowFocused } from "../notifications/system";
 import { createWatcher, type Watcher } from "../notifications/transitions";
 import { placeOfMatch } from "../keyboard/navigation";
 import { useWorld } from "../world";
-import { thisComputer, workspaceKeyOf } from "./actions";
-import { paneAgent, paneName, useTerminalFacts } from "./facts";
-import { focusPane, selectedTab, selectTab, workspaceOf } from "./store";
-import { panesOf } from "./tree";
+import { workspaceKeyOf } from "./actions";
+import { paneAgent, paneName } from "./facts";
+import { focusPane, selectedTab, workspaceOf } from "./store";
 
 type Router = ReturnType<typeof useRouter>;
 
@@ -27,21 +26,18 @@ const observed = (facts: readonly TerminalFacts[]) =>
     return agent ? [{ id: entry.sessionId, kind: "agent" as const, status: agent.status }] : [];
   });
 
-const locate = (world: WorldSnapshot, sessionId: SessionId) => {
-  const computer = thisComputer(world);
-  if (!computer) return undefined;
-  const key = workspaceKeyOf(computer.id);
+const viewedTerminal = (router: Router): SessionId | null => {
+  const match = router.state.matches.at(-1);
+  if (Reflect.get(match?.search ?? {}, "view") !== undefined) return null;
+  const place = placeOfMatch(match);
+  const key =
+    place?.kind === "computer"
+      ? workspaceKeyOf(place.computerId)
+      : place?.kind === "space"
+        ? "space:" + place.spaceId
+        : null;
+  if (!key) return null;
   const workspace = workspaceOf(key);
-  const paneId = Object.values(workspace.panes).find((pane) => pane.sessionId === sessionId)?.id;
-  const tab = paneId ? workspace.tabs.find((entry) => panesOf(entry.tree).includes(paneId)) : undefined;
-  return { computer, key, paneId, tab };
-};
-
-const viewedTerminal = (router: Router, world: WorldSnapshot): SessionId | null => {
-  const computer = thisComputer(world);
-  const place = placeOfMatch(router.state.matches.at(-1));
-  if (!computer || place?.kind !== "computer" || place.computerId !== computer.id) return null;
-  const workspace = workspaceOf(workspaceKeyOf(computer.id));
   const tab = selectedTab(workspace);
   return (tab && workspace.panes[tab.focused]?.sessionId) ?? null;
 };
@@ -49,32 +45,46 @@ const viewedTerminal = (router: Router, world: WorldSnapshot): SessionId | null 
 export const AgentNotifications = () => {
   const world = useWorld();
   const router = useRouter();
-  const facts = useTerminalFacts();
-  const latest = useRef({ world, facts });
+  const items = useAllItems();
+  const byComputer = useFactsByComputer();
+  const facts = useMemo(
+    () => [
+      ...new Map(
+        world.computers.flatMap((computer) => byComputer(computer.id)).map((fact) => [fact.sessionId, fact]),
+      ).values(),
+    ],
+    [world.computers, byComputer],
+  );
+  const latest = useRef({ world, facts, items });
   const watcher = useRef<Watcher | null>(null);
 
   useEffect(() => {
     const now = () => latest.current;
+    const locate = (sessionId: SessionId) => {
+      const item = now().items.find((candidate) => candidate.sessionIds.includes(sessionId));
+      if (!item) return undefined;
+      const computer = now().world.computers.find((c) => c.id === item.computerId);
+      const key = item.tab?.kind === "terminal" ? item.tab.key : undefined;
+      const pane = key ? Object.values(workspaceOf(key).panes).find((p) => p.sessionId === sessionId) : undefined;
+      return { item, computer, key, pane };
+    };
     const jump = (sessionId: SessionId) => {
-      const found = locate(now().world, sessionId);
+      const found = locate(sessionId);
       if (!found) return;
-      if (found.tab && found.paneId) {
-        selectTab(found.key, found.tab.id);
-        focusPane(found.key, found.paneId);
-      }
-      void router.navigate({ to: "/computers/$computerId", params: { computerId: found.computer.id } });
+      openItem(router, found.item);
+      if (found.key && found.pane) focusPane(found.key, found.pane.id);
     };
     const subject = (sessionId: SessionId, event: Subject["event"]): Subject | null => {
       const entry = now().facts.find((candidate) => candidate.sessionId === sessionId);
       const agent = paneAgent(entry);
       if (!entry || !agent) return null;
-      const found = locate(now().world, sessionId);
-      const pane = found?.paneId ? workspaceOf(found.key).panes[found.paneId] : undefined;
-      const detail = [agent.detail, harnessNames[agent.harness], found?.computer.name].filter(Boolean).join(" · ");
+      const found = locate(sessionId);
+      const pane = found?.pane;
+      const detail = [agent.detail, agentName(entry), found?.computer?.name].filter(Boolean).join(" · ");
       return {
         sessionId,
         event,
-        name: pane ? paneName(pane, entry) : entry.title || harnessNames[agent.harness],
+        name: pane ? paneName(pane, entry) : entry.title || agentName(entry),
         detail,
       };
     };
@@ -87,7 +97,7 @@ export const AgentNotifications = () => {
         const plan = planFor(subjects, {
           preferences: currentNotificationPreferences(),
           windowFocused: windowFocused(),
-          viewedSessionId: currentViewedSession() ?? viewedTerminal(router, now().world),
+          viewedSessionId: currentViewedSession() ?? viewedTerminal(router),
         });
         deliver(plan, jump);
       },
@@ -101,9 +111,9 @@ export const AgentNotifications = () => {
   }, [router]);
 
   useEffect(() => {
-    latest.current = { world, facts };
+    latest.current = { world, facts, items };
     watcher.current?.observe(observed(facts));
-  }, [world, facts]);
+  }, [world, facts, items]);
 
   return null;
 };

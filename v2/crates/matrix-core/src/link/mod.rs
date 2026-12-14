@@ -1,5 +1,8 @@
+pub(crate) mod agents;
 mod attach;
 pub mod contracts;
+mod images;
+mod shell;
 mod terminal;
 
 use crate::{Core, Error, Result, wire};
@@ -15,6 +18,7 @@ const METHODS: &[&str] = &[
     "core.stop",
     "terminals.attach",
     "terminals.start",
+    "terminals.image",
     "terminals.rename",
     "terminals.end",
     "live.world",
@@ -81,6 +85,7 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
     let mut facts = core.facts.clone();
     facts.mark_changed();
     let mut buf = Vec::new();
+    let mut upload = images::Upload::default();
     let mut channels = attach::Channels::default();
     let mut live = crate::attach::Stream::default();
     let tag = crate::attach::tag(&core.computer);
@@ -139,7 +144,7 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
                 if kind != 0 {
                     return Err(Error::Params);
                 }
-                let mut planes = Planes { channels: &mut channels, live: &mut live, tag: &tag };
+                let mut planes = Planes { upload: &mut upload, channels: &mut channels, live: &mut live, tag: &tag };
                 let (reply, stop) = dispatch(&core, &mut planes, &mut stream, &buf).await;
                 timeout(wire::DEADLINE, wire::control(&mut stream, reply)).await??;
                 if stop {
@@ -153,6 +158,7 @@ pub async fn serve(mut stream: UnixStream, core: Arc<Core>) -> Result<()> {
 }
 
 struct Planes<'a> {
+    upload: &'a mut images::Upload,
     channels: &'a mut attach::Channels,
     live: &'a mut crate::attach::Stream,
     tag: &'a str,
@@ -180,6 +186,7 @@ async fn dispatch(
         "layout.read" | "layout.write" => {
             crate::layout::rpc(core.paths.clone(), method, params).await
         }
+        "terminals.image" => planes.upload.receive(&core.paths, params).await,
         "core.status" => Ok(json!(*core.status.borrow())),
         "core.stop" => Ok(json!({})),
         "terminals.attach" if crate::attach::claims(&params) => {

@@ -22,14 +22,14 @@ export const ShortcutsSheet = () => {
   const isOpen = useSyncExternalStore(subscribe, () => open);
   const bindings = useBindings();
   return (
-    <Dialog open={isOpen} onOpenChange={setShortcutsOpen} title="Keyboard shortcuts">
-      <div className="grid grid-cols-2 gap-x-8 gap-y-4">
+    <Dialog width="lg" open={isOpen} onOpenChange={setShortcutsOpen} title="Keyboard shortcuts">
+      <div className="grid grid-cols-2 gap-x-8 gap-y-4 text-body">
         {shortcutGroups(bindings, macDesktop).map((group) => (
           <section key={group.id} className="flex flex-col">
             <h3 className="mb-1 text-small text-muted-foreground">{group.title}</h3>
             {group.shortcuts.map((shortcut) => (
-              <div key={shortcut.id} className="flex h-row items-center justify-between gap-4">
-                <span>{shortcut.label}</span>
+              <div key={shortcut.id} className="flex min-h-row items-center justify-between gap-4 py-1">
+                <span className="min-w-0 text-pretty">{shortcut.label}</span>
                 <Kbd>{shortcut.keys.join("")}</Kbd>
               </div>
             ))}

@@ -7,7 +7,7 @@ import { modifierOf } from "../keyboard/keymap";
 import { useWorld } from "../world";
 import { newTerminal, terminalAppId } from "./actions";
 import { AgentNotifications } from "./agent-notifications";
-import { CloseTerminalDialog } from "./end-terminal";
+import { CloseTerminalStrip } from "./end-terminal";
 import { noteTerminalsKeepRunning } from "./quit";
 import { runPaneShortcut } from "./shortcuts";
 
@@ -43,7 +43,7 @@ export const TerminalKeys = () => {
 
   return (
     <>
-      <CloseTerminalDialog />
+      <CloseTerminalStrip />
       <AgentNotifications />
     </>
   );
