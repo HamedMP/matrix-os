@@ -4,7 +4,6 @@ import { useEffect } from "react";
 
 import { appById } from "../apps/registry";
 import { closeTopWindow, openApp } from "../desktop/windows";
-import { markKeyboardInput } from "../input-modality";
 import { setFinderOpen } from "../library/finder";
 import { setMode, useMode } from "../mode";
 import { syncSidebarWithWindow, toggleSidebar } from "../shell/sidebar-state";
@@ -86,7 +85,6 @@ export const useKeyboard = () => {
     if (onDesktop) desktop?.setSidebarCollapsed(false);
     else syncSidebarWithWindow();
     const stopMenu = desktop?.onCommand((command) => {
-      markKeyboardInput();
       run(command);
     });
 
@@ -153,13 +151,23 @@ export const useKeyboard = () => {
           const index = digit - 1;
           if (quick === "computer") {
             const computer = world.computers[index];
-            if (computer) void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
+            if (computer)
+              void router.navigate({
+                to: "/computers/$computerId",
+                params: { computerId: computer.id },
+                search: { view: "overview" },
+              });
           } else if (quick === "project") {
             const project = world.projects[index];
             if (project) void router.navigate({ to: "/projects/$projectId", params: { projectId: project.id } });
           } else {
             const space = world.spaces[index];
-            if (space) void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: space.id } });
+            if (space)
+              void router.navigate({
+                to: "/spaces/$spaceId",
+                params: { spaceId: space.id },
+                search: { view: "overview" },
+              });
           }
           return;
         }
@@ -193,7 +201,16 @@ export const useKeyboard = () => {
         const computer = world.computers[digit - 1];
         if (!computer) return;
         event.preventDefault();
-        void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
+        void router.navigate({
+          to: "/computers/$computerId",
+          params: { computerId: computer.id },
+          search: { view: "overview" },
+        });
+        return;
+      }
+      if (digit === 0 && modifier === "⌥" && !typingText(event.target)) {
+        event.preventDefault();
+        void router.navigate({ to: "/computers", search: { view: "overview" } });
         return;
       }
       if (digit === 0 && modifier === "⌘") {
@@ -201,7 +218,8 @@ export const useKeyboard = () => {
         const active = activePlace(router);
         const home = world.computers.find((computer) => computer.isThisComputer);
         const computerId = active?.kind === "computer" ? active.computerId : home?.id;
-        if (computerId) void router.navigate({ to: "/computers/$computerId", params: { computerId } });
+        if (computerId)
+          void router.navigate({ to: "/computers/$computerId", params: { computerId }, search: { view: "overview" } });
       }
     };
 

@@ -60,7 +60,7 @@
     grid-area: 3 / 1 / 4 / 4;
   }
 
-  :root[data-input="pointer"] .window-shell {
+  .window-shell {
     transition: grid-template-columns var(--duration-sidebar-open) var(--ease-sidebar-open);
   }
 
@@ -75,44 +75,37 @@
     display: none;
   }
 
-  :root[data-input="pointer"] .window-shell[data-resizing] {
+  .window-shell[data-resizing] {
     transition: none;
   }
 
-  :root[data-input="pointer"] .window-shell[data-collapsed] {
+  .window-shell[data-collapsed] {
     transition-timing-function: var(--ease-sidebar-close);
   }
 
-  :root[data-input="pointer"] .window-shell > .shell-sidebar {
+  .window-shell > .shell-sidebar {
     transition:
       transform var(--duration-settle) var(--ease-settle),
       opacity 200ms ease,
       visibility 0s;
   }
 
-  :root[data-input="pointer"] .window-shell[data-collapsed] > .shell-sidebar {
+  .window-shell[data-collapsed] > .shell-sidebar {
     transition:
       transform var(--duration-settle) ease,
       opacity 205ms ease,
       visibility 0s var(--duration-sidebar-close);
   }
 
-  :root[data-input="key"] *,
-  :root[data-input="key"] *::before,
-  :root[data-input="key"] *::after {
-    transition: none !important;
-    animation: none !important;
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    :root[data-input="pointer"]:not([data-motion="full"]) .window-shell,
-    :root[data-input="pointer"]:not([data-motion="full"]) .window-shell > .shell-sidebar {
+    :root:not([data-motion="full"]) .window-shell,
+    :root:not([data-motion="full"]) .window-shell > .shell-sidebar {
       transition: opacity 90ms ease !important;
     }
   }
 
-  :root[data-input="pointer"][data-motion="reduce"] .window-shell,
-  :root[data-input="pointer"][data-motion="reduce"] .window-shell > .shell-sidebar {
+  :root[data-motion="reduce"] .window-shell,
+  :root[data-motion="reduce"] .window-shell > .shell-sidebar {
     transition: opacity 90ms ease !important;
   }
 }

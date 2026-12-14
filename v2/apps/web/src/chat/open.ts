@@ -3,6 +3,7 @@ import type { SessionId } from "@mos/contracts";
 import type { useRouter } from "@tanstack/react-router";
 
 import { placeOfMatch } from "../keyboard/navigation";
+import { currentScope, resolveScope } from "../library/scope";
 import { chatTab, newChatTab, reopenChatTab, tabOfSession } from "./tabs";
 
 type Router = ReturnType<typeof useRouter>;
@@ -26,9 +27,17 @@ export const openNewChat = (router: Router, world: WorldSnapshot) => {
   const computer = thisComputer(world);
   if (!computer) return;
   const place = placeOfMatch(router.state.matches.at(-1));
-  const space = place?.kind === "space" ? world.spaces.find((candidate) => candidate.id === place.spaceId) : undefined;
+  const scope = resolveScope(world, currentScope());
+  const spaceId = place?.kind === "space" ? place.spaceId : scope.kind === "space" ? scope.spaceId : undefined;
+  const space = world.spaces.find((candidate) => candidate.id === spaceId);
   const projectId =
-    place?.kind === "project" ? place.projectId : space?.projectIds.length === 1 ? (space.projectIds[0] ?? null) : null;
+    place?.kind === "project"
+      ? place.projectId
+      : scope.kind === "project"
+        ? scope.projectId
+        : space?.projectIds.length === 1
+          ? (space.projectIds[0] ?? null)
+          : null;
   const current = router.state.matches.at(-1)?.params;
   const viewing =
     current && "tabId" in current && typeof current.tabId === "string" ? chatTab(current.tabId) : undefined;

@@ -1,5 +1,5 @@
 import type { WorldSnapshot } from "@mos/client";
-import type { ComputerId } from "@mos/contracts";
+import type { ComputerId, SpaceId } from "@mos/contracts";
 import type { useRouter } from "@tanstack/react-router";
 
 import { showChat } from "../chat/open";
@@ -13,10 +13,25 @@ import { panesOf } from "./tree";
 type Router = ReturnType<typeof useRouter>;
 
 export type SessionTab =
-  | { readonly kind: "terminal"; readonly key: string; readonly tabId: string; readonly computerId: ComputerId }
+  | {
+      readonly kind: "terminal";
+      readonly key: string;
+      readonly tabId: string;
+      readonly computerId: ComputerId;
+      /** Set when the tab belongs to a live Space from another computer. */
+      readonly spaceId?: SpaceId | undefined;
+    }
   | { readonly kind: "chat"; readonly id: string };
 
+let visible: readonly SessionTab[] | undefined;
+
+/** The sidebar publishes the tabs it shows, so ⌥1–9 and closing pick the same order and scope. */
+export const publishVisibleTabs = (tabs: readonly SessionTab[]) => {
+  visible = tabs;
+};
+
 export const sessionTabs = (world: WorldSnapshot): readonly SessionTab[] => {
+  if (visible) return visible;
   const computer = thisComputer(world);
   const terminals: SessionTab[] = computer
     ? workspaceOf(workspaceKeyOf(computer.id)).tabs.map((tab) => ({
@@ -41,17 +56,19 @@ const viewedChat = (router: Router) => {
 export const activeSessionTab = (router: Router, world: WorldSnapshot): SessionTab | undefined => {
   const chat = viewedChat(router);
   if (chat) return { kind: "chat", id: chat };
-  const place = placeOfMatch(router.state.matches.at(-1));
-  const computer = thisComputer(world);
-  if (place?.kind !== "computer" || !computer || place.computerId !== computer.id) return undefined;
-  const key = workspaceKeyOf(computer.id);
+  const match = router.state.matches.at(-1);
+  const place = placeOfMatch(match);
+  if (place?.kind !== "computer" || Reflect.get(match?.search ?? {}, "view") !== undefined) return undefined;
+  if (!world.computers.some((computer) => computer.id === place.computerId)) return undefined;
+  const key = workspaceKeyOf(place.computerId);
   const selected = workspaceOf(key).selected;
-  return selected ? { kind: "terminal", key, tabId: selected, computerId: computer.id } : undefined;
+  return selected ? { kind: "terminal", key, tabId: selected, computerId: place.computerId } : undefined;
 };
 
 export const openSessionTab = (router: Router, tab: SessionTab) => {
   if (tab.kind === "chat") return void showChat(router, tab.id);
   selectTab(tab.key, tab.tabId);
+  if (tab.spaceId) return void router.navigate({ to: "/spaces/$spaceId", params: { spaceId: tab.spaceId } });
   void router.navigate({ to: "/computers/$computerId", params: { computerId: tab.computerId } });
 };
 

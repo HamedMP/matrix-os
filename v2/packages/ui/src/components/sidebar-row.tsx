@@ -10,10 +10,12 @@ type SidebarRowProps = useRender.ComponentProps<"button"> & {
   readonly icon: ReactNode;
   readonly label: string;
   readonly meta?: ReactNode;
+  /** Sits right after the label, e.g. a computer's status dot. */
+  readonly after?: ReactNode;
   readonly selected?: boolean;
 };
 
-const SidebarRow = ({ icon, label, meta, selected = false, render, className, ...props }: SidebarRowProps) =>
+const SidebarRow = ({ icon, label, meta, after, selected = false, render, className, ...props }: SidebarRowProps) =>
   useRender({
     defaultTagName: "button",
     render,
@@ -27,7 +29,14 @@ const SidebarRow = ({ icon, label, meta, selected = false, render, className, ..
         children: (
           <>
             {icon}
-            <span className="min-w-0 flex-1 truncate">{label}</span>
+            {after === undefined ? (
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+            ) : (
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="truncate">{label}</span>
+                {after}
+              </span>
+            )}
             {meta === undefined ? null : (
               <span className="flex shrink-0 items-center gap-1.5 text-caption text-faint-foreground tabular-nums">
                 {meta}

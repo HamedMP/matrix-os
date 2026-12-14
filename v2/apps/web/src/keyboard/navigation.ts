@@ -29,6 +29,8 @@ export const placeOfMatch = (match: Match | undefined): Place | undefined => {
       const path = FilePath.safeParse(field(match.search, "path"));
       return path.success ? { kind: "file", path: path.data } : undefined;
     }
+    case "/computers":
+      return { kind: "all-computers" };
     case "/computers/$computerId": {
       const computerId = ComputerId.safeParse(field(match.params, "computerId"));
       return computerId.success ? { kind: "computer", computerId: computerId.data } : undefined;
@@ -76,6 +78,8 @@ export const goToPlace = (router: Router, place: Place) => {
       return router.navigate({ to: "/file", search: { path: place.path } });
     case "computer":
       return router.navigate({ to: "/computers/$computerId", params: { computerId: place.computerId } });
+    case "all-computers":
+      return router.navigate({ to: "/computers" });
     case "project":
       return router.navigate({ to: "/projects/$projectId", params: { projectId: place.projectId } });
     case "space":

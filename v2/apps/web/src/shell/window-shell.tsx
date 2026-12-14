@@ -126,7 +126,7 @@ export const WindowShell = () => {
       </div>
 
       <div className="shell-sidebar flex" inert={collapsed}>
-        <Sidebar activeComputerId={current?.kind === "computer" ? current.computerId : undefined} />
+        <Sidebar />
       </div>
 
       <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">

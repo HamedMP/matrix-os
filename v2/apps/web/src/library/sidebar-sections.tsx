@@ -1,4 +1,4 @@
-import { sessionsIn } from "@mos/client";
+import { isLiveSpaceId } from "@mos/client";
 import { ContextMenu } from "@mos/ui/components/context-menu";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { SectionHeader, SidebarRow } from "@mos/ui/components/sidebar-row";
@@ -6,11 +6,11 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { ArrowUpRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 
-import { useCurrentPlace } from "../keyboard/navigation";
 import { useWorld } from "../world";
 import type { EditTarget } from "./edit-sheet";
 import { libraryIcon } from "./icons";
 import { useLibraryActions } from "./library-actions";
+import { itemInScope, useAllItems, useEffectiveScope } from "./live";
 import type { DeleteTarget } from "./removal";
 
 type SectionProps = { readonly expanded: boolean; readonly onToggle: () => void };
@@ -69,17 +69,23 @@ const Editable = ({ edit, remove, actions, children }: EditableProps) => (
   </ContextMenu>
 );
 
+/** Projects with a folder on the selected computer, or every project when no computer is selected. */
 export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
   const world = useWorld();
   const router = useRouter();
-  const current = useCurrentPlace();
+  const scope = useEffectiveScope();
+  const items = useAllItems();
   const actions = useLibraryActions();
+  const projects =
+    scope.kind === "computer"
+      ? world.projects.filter((project) => project.locations.some((at) => at.computerId === scope.computerId))
+      : world.projects;
   return (
     <>
       <SectionHeader
         label="Projects"
         hint="⌥P"
-        count={world.projects.length}
+        count={projects.length}
         expanded={expanded}
         onToggle={onToggle}
         actions={
@@ -90,12 +96,12 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
           />
         }
       />
-      {expanded && world.projects.length === 0 ? (
+      {expanded && projects.length === 0 ? (
         <SidebarRow icon={<Plus />} label="New project" render={<Link to="/projects/new" />} />
       ) : null}
       {expanded
-        ? world.projects.map((project) => {
-            const count = sessionsIn(world, project).length;
+        ? projects.map((project) => {
+            const count = items.filter((item) => item.projectId === project.id).length;
             return (
               <Editable
                 key={project.id}
@@ -106,7 +112,7 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
                 <SidebarRow
                   icon={libraryIcon(project)}
                   label={project.name}
-                  selected={current?.kind === "project" && current.projectId === project.id}
+                  selected={scope.kind === "project" && scope.projectId === project.id}
                   render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
                   {...(count > 0 ? { meta: count } : {})}
                 />
@@ -119,10 +125,23 @@ export const ProjectsSection = ({ expanded, onToggle }: SectionProps) => {
   );
 };
 
+/** Spaces that touch the selected computer, or every Space when no computer is selected. */
 export const SpacesSection = ({ expanded, onToggle }: SectionProps) => {
   const world = useWorld();
-  const current = useCurrentPlace();
+  const scope = useEffectiveScope();
+  const items = useAllItems();
   const actions = useLibraryActions();
+  const spaces =
+    scope.kind === "computer"
+      ? world.spaces.filter(
+          (space) =>
+            space.startIn?.computerId === scope.computerId ||
+            items.some(
+              (item) =>
+                item.computerId === scope.computerId && itemInScope(world, { kind: "space", spaceId: space.id }, item),
+            ),
+        )
+      : world.spaces;
   const createSpace = (anchor: Element) =>
     actions.edit({ kind: "new-space" }, anchor, { side: "right", align: "start" });
   return (
@@ -130,31 +149,39 @@ export const SpacesSection = ({ expanded, onToggle }: SectionProps) => {
       <SectionHeader
         label="Spaces"
         hint="⌥S"
-        count={world.spaces.length}
+        count={spaces.length}
         expanded={expanded}
         onToggle={onToggle}
         actions={<SectionActions noun="Space" all="/spaces" onCreate={createSpace} />}
       />
-      {expanded && world.spaces.length === 0 ? (
+      {expanded && spaces.length === 0 ? (
         <SidebarRow icon={<Plus />} label="New Space" onClick={(event) => createSpace(event.currentTarget)} />
       ) : null}
       {expanded
-        ? world.spaces.map((space) => (
-            <Editable
-              key={space.id}
-              edit={{ kind: "space", id: space.id }}
-              remove={{ kind: "space", id: space.id }}
-              actions={actions}
-            >
+        ? spaces.map((space) => {
+            const count = items.filter((item) => itemInScope(world, { kind: "space", spaceId: space.id }, item)).length;
+            const row = (
               <SidebarRow
+                key={space.id}
                 icon={libraryIcon(space)}
                 label={space.name}
-                selected={current?.kind === "space" && current.spaceId === space.id}
-                render={<Link to="/spaces/$spaceId" params={{ spaceId: space.id }} />}
-                {...(space.sessionIds.length > 0 ? { meta: space.sessionIds.length } : {})}
+                selected={scope.kind === "space" && scope.spaceId === space.id}
+                render={<Link to="/spaces/$spaceId" params={{ spaceId: space.id }} search={{ view: "overview" }} />}
+                {...(count > 0 ? { meta: count } : {})}
               />
-            </Editable>
-          ))
+            );
+            if (isLiveSpaceId(space.id)) return row;
+            return (
+              <Editable
+                key={space.id}
+                edit={{ kind: "space", id: space.id }}
+                remove={{ kind: "space", id: space.id }}
+                actions={actions}
+              >
+                {row}
+              </Editable>
+            );
+          })
         : null}
       {actions.ui}
     </>

@@ -13,8 +13,6 @@ const milliseconds = (value: string) => {
   return value.endsWith("ms") ? amount : amount * 1000;
 };
 
-const keyboardDriven = () => document.documentElement.dataset.input === "key";
-
 const frames = (shown: boolean): Keyframe[] => {
   const hidden = reducedMotion() ? { opacity: 0 } : { opacity: 0, scale: "0.975" };
   const visible = reducedMotion() ? { opacity: 1 } : { opacity: 1, scale: "1" };
@@ -23,7 +21,6 @@ const frames = (shown: boolean): Keyframe[] => {
 
 const run = async (element: HTMLElement, shown: boolean, origin: string) => {
   for (const animation of element.getAnimations()) animation.cancel();
-  if (keyboardDriven()) return;
   const name = shown ? "menu-in" : "menu-out";
   element.style.transformOrigin = origin;
   const animation = element.animate(frames(shown), {
@@ -44,7 +41,7 @@ export const animateWindowOut = (element: HTMLElement, origin = "50% 50%") => ru
 
 export const animateZoom = async (element: HTMLElement, from: DOMRect) => {
   for (const animation of element.getAnimations()) animation.cancel();
-  if (keyboardDriven() || reducedMotion()) return;
+  if (reducedMotion()) return;
   const to = element.getBoundingClientRect();
   if (to.width === 0 || to.height === 0) return;
   const start = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`;

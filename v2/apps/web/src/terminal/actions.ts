@@ -2,6 +2,7 @@ import type { WorldSnapshot } from "@mos/client";
 import type { useRouter } from "@tanstack/react-router";
 
 import { focusedRemote } from "../computers/focused";
+import { currentScope, startTarget } from "../library/scope";
 import { currentMode } from "../mode";
 import { lookPreference } from "./looks";
 import { openTab, workspaceOf } from "./store";
@@ -37,13 +38,13 @@ export const answerLookQuestion = (key: string) => {
 
 export const newTerminal = (router: Router, world: WorldSnapshot, openTerminalApp: () => void) => {
   const remote = currentMode() === "desktop" ? undefined : focusedRemote(router.state.location.pathname, world);
-  const computer = remote ?? thisComputer(world);
-  if (!computer) return;
-  const key = workspaceKeyOf(computer.id);
+  const target = remote ? { computerId: remote.id, cwd: null } : startTarget(world, currentScope());
+  if (!target) return;
+  const key = workspaceKeyOf(target.computerId);
   if (currentMode() === "desktop") openTerminalApp();
   else {
-    void router.navigate({ to: "/computers/$computerId", params: { computerId: computer.id } });
+    void router.navigate({ to: "/computers/$computerId", params: { computerId: target.computerId } });
   }
   if (!lookPreference().chosen && workspaceOf(key).tabs.length === 0) askLookQuestion();
-  else openTab(key);
+  else openTab(key, { id: `pane-${crypto.randomUUID()}`, sessionId: null, title: "", cwd: target.cwd });
 };

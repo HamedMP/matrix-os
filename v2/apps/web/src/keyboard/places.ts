@@ -4,6 +4,7 @@ import { z } from "zod";
 
 const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("computer"), computerId: ComputerId }),
+  z.object({ kind: z.literal("all-computers") }),
   z.object({ kind: z.literal("settings") }),
   z.object({ kind: z.literal("project"), projectId: ProjectId }),
   z.object({ kind: z.literal("space"), spaceId: SpaceId }),

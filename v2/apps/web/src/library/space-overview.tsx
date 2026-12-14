@@ -1,13 +1,17 @@
-import { computersIn, projectsIn, type WorldSnapshot } from "@mos/client";
+import { projectsIn, type WorldSnapshot } from "@mos/client";
 import type { ComputerId, Space } from "@mos/contracts";
 import { ActionMenu } from "@mos/ui/components/action-menu";
 import { Button } from "@mos/ui/components/button";
-import { Card, Stat } from "@mos/ui/components/card";
+import { Card } from "@mos/ui/components/card";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { ListRow } from "@mos/ui/components/list-row";
 import { Select } from "@mos/ui/components/select";
-import { Link, useParams } from "@tanstack/react-router";
-import { Folder, FolderPlus, House, Trash2, X } from "lucide-react";
+import { Link, useNavigate, useParams, useRouter, useSearch } from "@tanstack/react-router";
+import { Folder, FolderPlus, House, MessageSquare, Pencil, SquareTerminal, Trash2, X } from "lucide-react";
+import { useRef } from "react";
+
+import { openNewChat } from "../chat/open";
+import { runNewTerminal } from "../terminal/keys";
 
 import { computerIcon } from "../labels";
 import { useDispatch, useWorld } from "../world";
@@ -15,8 +19,8 @@ import { projectSummary, spaceSummary } from "./describe";
 import { EmptyState } from "./empty-state";
 import { libraryIcon } from "./icons";
 import { useLibraryActions } from "./library-actions";
-import { LibraryHeader } from "./library-header";
-import { Gone } from "./project-overview";
+import { PlaceOverview } from "./place-overview";
+import { Gone } from "./gone";
 
 const homeFolder = "~";
 
@@ -78,11 +82,13 @@ const StartIn = ({ world, space }: { readonly world: WorldSnapshot; readonly spa
 
 const SpacePage = ({ space }: { readonly space: Space }) => {
   const world = useWorld();
+  const router = useRouter();
   const dispatch = useDispatch();
   const actions = useLibraryActions();
+  const { view } = useSearch({ from: "/spaces/$spaceId" });
+  const navigate = useNavigate({ from: "/spaces/$spaceId" });
+  const pencil = useRef<HTMLSpanElement>(null);
   const projects = projectsIn(world, space);
-  const computers = computersIn(world, space);
-  const agents = world.sessions.filter((session) => space.sessionIds.includes(session.id) && session.kind === "agent");
   const addProject = (
     <ActionMenu
       label="Add project"
@@ -101,82 +107,85 @@ const SpacePage = ({ space }: { readonly space: Space }) => {
   );
 
   return (
-    <div className="flex flex-col gap-5 px-6 pt-3 pb-8">
-      <LibraryHeader
-        item={space}
-        noun="Space"
-        caption={spaceSummary(world, space)}
-        onEdit={(anchor) => actions.edit({ kind: "space", id: space.id }, anchor)}
-        actions={
-          <>
-            {addProject}
-            <Button variant="ghost" size="md" onClick={() => actions.remove({ kind: "space", id: space.id })}>
-              <Trash2 />
-              Delete
-            </Button>
-          </>
-        }
-      />
-      <StartIn world={world} space={space} />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Saved tabs" value={space.sessionIds.length} />
-        <Stat label="Agents" value={agents.length} />
-        <Stat label="Projects" value={projects.length} />
-        <Stat label="Computers" value={computers.length} />
-      </div>
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <Card title="Projects">
-            {projects.length === 0 ? (
-              <EmptyState
-                size="card"
-                icon={<FolderPlus />}
-                title="No projects in this Space"
-                body="Add the projects this work touches. Their computers and checkouts show up here."
-                action={addProject}
+    <>
+      <PlaceOverview
+        scope={{ kind: "space", spaceId: space.id }}
+        view={view}
+        onView={(next) => void navigate({ search: { view: next } })}
+        header={{
+          icon: libraryIcon(space, "lg"),
+          title: (
+            <>
+              <h1 className="truncate text-title">{space.name}</h1>
+              <span ref={pencil} className="flex">
+                <IconButton
+                  size="sm"
+                  label="Edit Space"
+                  icon={<Pencil />}
+                  onClick={() => {
+                    if (pencil.current) actions.edit({ kind: "space", id: space.id }, pencil.current);
+                  }}
+                />
+              </span>
+            </>
+          ),
+          caption: spaceSummary(world, space),
+          actions: (
+            <>
+              <IconButton
+                label="Delete Space…"
+                icon={<Trash2 />}
+                onClick={() => actions.remove({ kind: "space", id: space.id })}
               />
-            ) : (
-              projects.map((project) => (
-                <ListRow
-                  key={project.id}
-                  icon={libraryIcon(project)}
-                  label={project.name}
-                  description={projectSummary(world, project)}
-                  render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
-                  actions={
-                    <IconButton
-                      size="sm"
-                      label={`Remove ${project.name} from this Space`}
-                      icon={<X />}
-                      onClick={() => dispatch({ type: "unlinkProject", spaceId: space.id, projectId: project.id })}
-                    />
-                  }
+              {addProject}
+              <Button title="New chat · ⌘N" onClick={() => openNewChat(router, world)}>
+                <MessageSquare />
+                New chat
+              </Button>
+              <Button variant="primary" title="New terminal · ⌘T" onClick={() => runNewTerminal(router, world)}>
+                <SquareTerminal />
+                New terminal
+              </Button>
+            </>
+          ),
+        }}
+        lead={<StartIn world={world} space={space} />}
+        pages={{
+          projects: (
+            <Card title="Projects">
+              {projects.length === 0 ? (
+                <EmptyState
+                  size="card"
+                  icon={<FolderPlus />}
+                  title="No projects in this Space"
+                  body="Add the projects this work touches. Their computers and checkouts show up here."
+                  action={addProject}
                 />
-              ))
-            )}
-          </Card>
-        </div>
-        <aside className="flex flex-col gap-3 lg:w-side-column lg:shrink-0">
-          <Card title="Computers">
-            {computers.length === 0 ? (
-              <p className="py-1 text-small text-muted-foreground">
-                Computers show up here once a project is in this Space.
-              </p>
-            ) : (
-              computers.map((computer) => (
-                <ListRow
-                  key={computer.id}
-                  icon={computerIcon(computer)}
-                  label={computer.name}
-                  render={<Link to="/computers/$computerId" params={{ computerId: computer.id }} />}
-                />
-              ))
-            )}
-          </Card>
-        </aside>
-      </div>
+              ) : (
+                projects.map((project) => (
+                  <ListRow
+                    key={project.id}
+                    icon={libraryIcon(project)}
+                    label={project.name}
+                    description={projectSummary(world, project)}
+                    render={<Link to="/projects/$projectId" params={{ projectId: project.id }} />}
+                    actions={
+                      <IconButton
+                        size="sm"
+                        label={`Remove ${project.name} from this Space`}
+                        icon={<X />}
+                        onClick={() => dispatch({ type: "unlinkProject", spaceId: space.id, projectId: project.id })}
+                      />
+                    }
+                  />
+                ))
+              )}
+            </Card>
+          ),
+        }}
+      />
       {actions.ui}
-    </div>
+    </>
   );
 };
 

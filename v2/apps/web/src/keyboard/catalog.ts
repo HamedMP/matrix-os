@@ -82,6 +82,7 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
     modifierGroup: null,
     shortcuts: [
       { id: "overview", label: "Current overview", keys: ["⌘", "0"] },
+      { id: "all-computers", label: "All computers", keys: ["⌥", "0"] },
       { id: "next-place", label: "Next place tab", keys: ["⌃", "Tab"] },
       { id: "previous-place", label: "Previous place tab", keys: ["⌃", "⇧", "Tab"] },
       { id: "back-forward", label: "Back / Forward", keys: ["⌘", "[ ]"] },

@@ -1,7 +1,7 @@
 import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
 import { StateMark } from "@mos/ui/components/state-mark";
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { List, PanelLeft, Plus } from "lucide-react";
 
 import { useBindings } from "../keyboard/keymap";
@@ -25,7 +25,10 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
   const facts = useTerminalFacts();
   const currentKey = current ? placeKey(current) : undefined;
 
+  const showingPage = useRouterState({ select: (state) => Reflect.get(state.location.search, "view") !== undefined });
+
   const terminalView = (computerId: string): PlaceView | undefined => {
+    if (showingPage && current?.kind === "computer" && current.computerId === computerId) return undefined;
     const workspace = workspaces[workspaceKeyOf(computerId)];
     const tab = workspace ? selectedTab(workspace) : undefined;
     const pane = tab ? workspace?.panes[tab.focused] : undefined;

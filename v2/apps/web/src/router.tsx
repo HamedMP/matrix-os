@@ -9,6 +9,7 @@ import { lastFilesPath, parsePath } from "./files/paths";
 import { currentPlaces, hasHistory, type Place } from "./keyboard/places";
 import { NewProject } from "./library/new-project";
 import { NewSpace } from "./library/new-space";
+import { viewSearch } from "./library/place-pages";
 import { ProjectOverview } from "./library/project-overview";
 import { ProjectsDirectory } from "./library/projects-directory";
 import { SpacesDirectory } from "./library/spaces-directory";
@@ -18,6 +19,7 @@ import { SettingsScreen } from "./screens/settings";
 import { WindowShell } from "./shell/window-shell";
 import { ComputerPlace } from "./terminal/computer-place";
 import { AddComputer } from "./computers/add-computer";
+import { AllComputersPlace } from "./computers/computer-page";
 import { SpaceRoute } from "./computers/space-route";
 
 const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />);
@@ -42,6 +44,8 @@ const redirectTo = (place: Place) => {
       return redirect({ to: "/file", search: { path: place.path } });
     case "computer":
       return redirect({ to: "/computers/$computerId", params: { computerId: place.computerId } });
+    case "all-computers":
+      return redirect({ to: "/computers" });
     case "project":
       return redirect({ to: "/projects/$projectId", params: { projectId: place.projectId } });
     case "space":
@@ -69,7 +73,15 @@ const computerRoute = createRoute({
     parse: ({ computerId }) => ({ computerId: ComputerId.parse(computerId) }),
     stringify: ({ computerId }) => ({ computerId }),
   },
+  validateSearch: viewSearch,
   component: ComputerPlace,
+});
+
+const allComputersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/computers",
+  validateSearch: viewSearch,
+  component: AllComputersPlace,
 });
 
 const addComputerRoute = createRoute({
@@ -95,6 +107,7 @@ const projectRoute = createRoute({
     parse: ({ projectId }) => ({ projectId: ProjectId.parse(projectId) }),
     stringify: ({ projectId }) => ({ projectId }),
   },
+  validateSearch: viewSearch,
   component: ProjectOverview,
 });
 
@@ -137,6 +150,7 @@ const spaceRoute = createRoute({
     parse: ({ spaceId }) => ({ spaceId: SpaceId.parse(spaceId) }),
     stringify: ({ spaceId }) => ({ spaceId }),
   },
+  validateSearch: viewSearch,
   component: SpaceRoute,
 });
 
@@ -144,6 +158,7 @@ export const router = createRouter({
   routeTree: rootRoute.addChildren([
     indexRoute,
     computerRoute,
+    allComputersRoute,
     addComputerRoute,
     settingsRoute,
     projectsRoute,

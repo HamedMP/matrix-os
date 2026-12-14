@@ -1,5 +1,5 @@
 import type { WorldSnapshot } from "@mos/client";
-import { FolderOpen, FolderPlus, Folders, LayoutGrid, Settings, SquarePlus } from "lucide-react";
+import { FolderOpen, FolderPlus, Folders, Layers, LayoutGrid, Settings, SquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { fileIcon, fileLabel } from "../files/format";
@@ -27,6 +27,8 @@ export const placeView = (place: Place, world: WorldSnapshot, terminalLabel?: Te
       return { icon: <FolderOpen />, label: "Files" };
     case "file":
       return { icon: fileIcon(place.path), label: fileLabel(place.path) };
+    case "all-computers":
+      return { icon: <Layers />, label: "All computers" };
     case "computer": {
       const computer = world.computers.find((candidate) => candidate.id === place.computerId);
       if (!computer) return undefined;

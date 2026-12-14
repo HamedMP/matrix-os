@@ -9,7 +9,6 @@ import { createRoot } from "react-dom/client";
 
 import { ChatKeys } from "./chat/keys";
 import { withChats } from "./chat/world";
-import { trackInputModality } from "./input-modality";
 import { Notifications } from "./notifications/notifications";
 import { router } from "./router";
 import { QuitHint } from "./shell/quit-hint";
@@ -17,7 +16,6 @@ import { followTheme } from "./theme";
 import { ClientProvider } from "./world";
 
 followTheme();
-trackInputModality();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root");

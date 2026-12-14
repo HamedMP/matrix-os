@@ -60,3 +60,9 @@ export const computerStatus = (computer: Computer): Status => {
 export const connectionLabel = (computer: Computer) => connectionLabels[computer.connection];
 
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+const thisDeviceName = () => (navigator.userAgent.includes("Mac") ? "Mac" : "This PC");
+
+/** A short computer name for tags where sessions from several computers mix. */
+export const computerShortName = (computer: Computer) =>
+  computer.isThisComputer ? thisDeviceName() : computer.name.split(/[\s.]/)[0] || computer.name;

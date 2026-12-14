@@ -16,7 +16,11 @@ import type { Notice } from "./theme-actions";
 
 const modifierOptions = modifiers.map((modifier) => ({ value: modifier, label: describeModifier(modifier) }));
 
-const groupTitles: Record<BindingGroup, string> = { place: "Place tabs", session: "Session tabs", computer: "Computers" };
+const groupTitles: Record<BindingGroup, string> = {
+  place: "Place tabs",
+  session: "Session tabs",
+  computer: "Computers",
+};
 
 const Keys = ({ keys }: { readonly keys: readonly string[] }) => (
   <span className="flex items-center gap-1">
@@ -122,8 +126,8 @@ export const KeyboardPage = () => {
         </div>
       )}
       <p className="text-small text-muted-foreground">
-        If a new modifier is already used by another group, Matrix swaps the two and tells you. Typing in text fields
-        is never taken.
+        If a new modifier is already used by another group, Matrix swaps the two and tells you. Typing in text fields is
+        never taken.
       </p>
     </PageLayout>
   );
