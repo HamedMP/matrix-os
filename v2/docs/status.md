@@ -40,8 +40,18 @@ side-panel feature of the agent GUI we used before, for all 24 agents in `docs/a
 
 ## In progress
 
-Nothing is mid-merge. Last session (2026-12-14 night) shipped the place scope, the place pages, one motion for
-keyboard and pointer, ⌘R reload, fixed-height sidebar rows, and Claude icons on Herdr terminals opened in Matrix.
+2026-12-15 session (parallel workers on branches `mos2/<task>`, merged through `mos2/integrate`):
+
+- Merged: New project page + column folder browser; live mirror of the reference multiplexer (nested children,
+  inline End, versioned edits); Apps place and Matrix Store screens; chat sidebar grouped by project, queue, turn
+  diffs; chats on other computers (agent host per computer over SSH, SQLite, resume cursor); place pages (inline
+  rename, All sessions table, Checkouts); terminals (image paste/drop to the terminal's computer, prompt-aware resize,
+  Claude fresh screen, pane dock/swap/equalize, copy mode, 200k history, WebGL stall fix); two-region sidebar with
+  prototype metrics; Desktop mode context menus, wallpapers, icon grid.
+- In flight: one child-session model + agent icons/spinner/tree/+ menu (`mos2/herdrmirror`, merging
+  `mos2/agentmarks`); remote Files over matrix-core (`mos2/newproject`); Apps wired into rail/router (`mos2/apps`);
+  terminal parity round 2 (latency, OSC 52, links, keyboard protocols); chat parity round 2 (drivers, checkpoints,
+  git, worktrees). Parity checklists: `docs/parity/{terminals,chat,live-mirror}.md`.
 
 ## Next, in order
 
