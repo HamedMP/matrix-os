@@ -36,3 +36,9 @@ Status: decided by Hamed on 2026-12-14.
 - Existing Herdr work is attached live, not copied: Matrix connects to the same running terminals, so both apps see
   the same sessions. Closing from Matrix asks first.
 - A Herdr space becomes a Matrix Space; its tabs become that Space's tabs; subagent terminals nest under their parent.
+
+## Closing tabs (Hamed, 2026-12-14; replaces "close keeps it running")
+- Closing a terminal tab or pane (× or ⌘W) ends it. There is no hidden background list and no "Open a session…".
+  If something other than the idle shell is running, closing asks first. Quitting the app (⌘Q) still keeps every
+  terminal running, and they come back on the next launch.
+- Closing a chat archives it. Archived chats stay searchable in ⌘K and can be restored; deleting one asks first.
