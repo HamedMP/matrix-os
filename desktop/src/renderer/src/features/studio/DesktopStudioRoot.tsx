@@ -101,7 +101,7 @@ import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
 import { useDesktopHostShortcuts } from "../../lib/desktop-host-shortcuts";
 import { localTerminalChooserSource, useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
-import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
+import { COMPUTE_NODES_FLAG, computeNodesToTree, useComputeNodes } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -231,7 +231,7 @@ function renameCurrentComputerTerminal(sessionName: string, name: string): void 
 
 const LIBRARY_PROVIDER_FALLBACK = createLegacyGlobalProviderCatalog({ hasProject: false });
 
-function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectIdFor, onStarted, onTerminal, spaces }: {
+function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectIdFor, onStarted, onTerminal, spaces, onNodeLinked }: {
   state: LibraryDraftState;
   api: ApiClient;
   computerId: string;
@@ -240,12 +240,37 @@ function DesktopLibraryDraft({ state, api, computerId, tracker, scope, projectId
   projectIdFor: (id: string) => string | undefined;
   onStarted: (chatId: string, title: string, projectId: string | null) => void;
   onTerminal: () => void;
+  onNodeLinked?: () => void;
   spaces: { controller: StudioSpacesController; computers: SidebarOwnerSpaces["computers"] };
 }) {
   const provider = useChatProviderCatalog(LIBRARY_PROVIDER_FALLBACK, { api });
   const client = useMemo(() => createCanonicalChatClient(api), [api]);
+  const needsLocalNode = onNodeLinked && state.draft.placement.computerId === STUDIO_LOCAL_COMPUTER_ID && computerId !== STUDIO_LOCAL_COMPUTER_ID;
+  const setupLocalNode = async (target: string) => {
+    if (target !== STUDIO_LOCAL_COMPUTER_ID) return;
+    const generation = captureRuntimeGeneration();
+    const id = toast.loading("Setting up Matrix Node…", { id: "studio-matrix-node-setup" });
+    try {
+      const result = await invoke("matrix-node:setup-local", {});
+      if (!isCurrentRuntimeGeneration(generation)) { toast.dismiss(id); return; }
+      if (result.status === "linked") {
+        onNodeLinked?.();
+        toast.success("Matrix Node is connected. Waiting for the Chat runtime.", { id });
+        return;
+      }
+      const message = result.status === "sign-in-required" ? "Sign in to link this computer."
+        : result.status === "different-pairing" ? "This computer already has a pairing. Review it in Computers."
+        : "Could not set up Matrix Node. Try again.";
+      toast.error(message, { id });
+    } catch (error) {
+      console.warn("[studio] Matrix Node setup failed", error instanceof Error ? error.name : "UnknownError");
+      if (isCurrentRuntimeGeneration(generation)) toast.error("Could not set up Matrix Node. Try again.", { id });
+      else toast.dismiss(id);
+    }
+  };
   return <LibraryChat draft={state.draft} places={state.places} activeSpace={state.activeSpace}
     onChange={state.onChange} title="New chat" onOpenTerminal={onTerminal}
+    runtime={needsLocalNode ? { kind: "matrix-node-required", onSetup: target => { void setupLocalNode(target); } } : undefined}
     catalog={provider.hasTrustedCatalog && state.draft.placement.computerId === computerId ? provider.catalog : null}
     navigate={{ computer: state.openComputer, project: state.openProject, space: state.openSpace }}
     onSend={async submitted => {
@@ -423,7 +448,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const localFactsById = useMemo(() => new Map(localFacts.map((fact) => [fact.id, fact])), [localFacts]);
   const localComputers = useMemo(() => localStudioComputers(typeof navigator === "undefined" ? "" : navigator.platform, localFacts, sshMachines), [localFacts, sshMachines]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
-  const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
+  const computeNodesEnabled = isFlagOn(COMPUTE_NODES_FLAG);
+  const localNodeSetupAvailable = computeNodesEnabled && typeof navigator !== "undefined" && /^(Mac|Linux)/i.test(navigator.platform);
+  const { nodes: linkedNodes, at: nodesAt, retry: refreshLinkedNodes } = useComputeNodes({ enabled: computeNodesEnabled });
+  const nodeComputers = useMemo(() => computeNodesToTree(linkedNodes, nodesAt), [linkedNodes, nodesAt]);
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
@@ -1120,7 +1148,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           placement: { computerId, projectId: activeTabEntry.projectSlug ?? null,
             spaceId: sidebarScope.kind === "space" ? sidebarScope.id : null },
           render: state => <DesktopLibraryDraft key={state.draft.id} state={state} api={api} computerId={computerId}
-            tracker={libraryAdmissions} scope={growthScope}
+            tracker={libraryAdmissions} scope={growthScope} onNodeLinked={localNodeSetupAvailable ? refreshLinkedNodes : undefined}
             spaces={{ controller: spacesController, computers: ownerSpaces.computers }}
             projectIdFor={id => projectForChat(id)?.id}
             onStarted={(chatId, title, id) => {
