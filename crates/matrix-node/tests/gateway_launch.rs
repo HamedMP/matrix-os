@@ -4,6 +4,9 @@
 //! (`tests/fixtures/fake-gateway.py`; needs `python3`).
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "fixtures/gateway_program.rs"]
+mod gateway_program;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -32,12 +35,10 @@ fn uid() -> u32 {
 
 fn plan(home: &Path, mode: &str) -> Launch {
     std::fs::write(home.join("mode"), mode).expect("mode");
+    let (program, args) = gateway_program::gateway_program();
     Launch {
-        program: "/usr/bin/env".into(),
-        args: vec![
-            "python3".into(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-gateway.py").into(),
-        ],
+        program,
+        args,
         home: home.to_path_buf(),
         account_home: "/home/someone".into(),
         identity: json!({"ownerId": OWNER, "runtimeSlot": "local"}),
