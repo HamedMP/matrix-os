@@ -93,6 +93,7 @@ export const AttachTerminal = z.strictObject({
   sessionId: SessionId,
   cols: Cols,
   rows: Rows,
+  fullHistory: z.boolean().optional(),
   history: z.int().min(0).max(10_000),
   display: DisplayFacts,
 });

@@ -34,7 +34,7 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-// The link replays at most 10k rows. Retain the longer live history across pane switches.
+// Older links and mirrored sessions use the bounded numeric history field.
 const replayLines = 10_000;
 const reconnectMs = 1000;
 
@@ -51,8 +51,8 @@ const cwdOf = (data: string) => {
 export class XtermHost {
   private readonly term: Terminal;
   private readonly fit: TerminalFit;
-  private readonly graphics:ReturnType<typeof terminalGraphics>;
-  private readonly resetKeyboard: ()=>boolean;
+  private readonly graphics: ReturnType<typeof terminalGraphics>;
+  private readonly resetKeyboard: () => boolean;
   private connection: TerminalConnection | null = null;
   private sessionId: SessionId | null = null;
   private disposed = false;
@@ -89,7 +89,7 @@ export class XtermHost {
     this.cleanups.push(() => links.dispose());
     this.resetKeyboard = terminalKeyboard(this.term, events.isAppShortcut);
     this.term.open(element);
-    this.graphics=terminalGraphics(this.term,data=>this.connection?.write(data));
+    this.graphics = terminalGraphics(this.term, (data) => this.connection?.write(data));
     this.cleanups.push(this.graphics.dispose);
     this.cleanups.push(
       terminalClipboard(
@@ -177,10 +177,17 @@ export class XtermHost {
     this.term.reset();
     this.resetKeyboard();
     const startup = freshScreen();
-    const graphics=this.graphics.connect();
+    const graphics = this.graphics.connect();
     const write = terminalWriter(this.term);
     const connection = this.terminals.attach(
-      { sessionId, cols: this.term.cols, rows: this.term.rows, history: replayLines, display: this.facts() },
+      {
+        sessionId,
+        cols: this.term.cols,
+        rows: this.term.rows,
+        history: replayLines,
+        ...(sessionId.startsWith("ses_live-") ? {} : { fullHistory: true }),
+        display: this.facts(),
+      },
       {
         onAttached: () => {
           this.fit.attached(connection);

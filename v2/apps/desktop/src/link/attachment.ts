@@ -77,7 +77,9 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
   const attach = async (request: Extract<AttachRequest, { kind: "attach" }>) => {
     state = "attaching";
     try {
-      AttachedTerminal.parse(await link.request("terminals.attach", request.params, bindEarly));
+      const { fullHistory, ...base } = request.params;
+      const params = fullHistory && link.fullHistory ? request.params : base;
+      AttachedTerminal.parse(await link.request("terminals.attach", params, bindEarly));
       if (attached()) post({ kind: "attached" });
     } catch (error) {
       if (!(error instanceof Error)) throw error;

@@ -40,6 +40,7 @@ export class CoreLink {
   private readonly channels = new Map<number, ChannelSink>();
   status: LinkStatus = { state: "connecting", computerId: null, core: null };
   facts: readonly TerminalFacts[] = [];
+  fullHistory = false;
 
   constructor(
     private readonly onStatus: (status: LinkStatus) => void,
@@ -136,6 +137,7 @@ export class CoreLink {
       this.socket?.destroy();
       return;
     }
+    this.fullHistory = parsed.data.features.includes("terminals.full-history");
     this.publish({ state: "ready", computerId: parsed.data.computerId, core: null });
   }
 

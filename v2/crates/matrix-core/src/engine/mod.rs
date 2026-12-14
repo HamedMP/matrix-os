@@ -53,6 +53,12 @@ async fn start(paths: &Paths, exe: &Path) -> Result<()> {
     for dir in [&state, &config] {
         files::private_dir(dir)?;
     }
+    let folder = config.join(pin::load()?.name);
+    files::private_dir(&folder)?;
+    let settings = folder.join("config.toml");
+    if !settings.try_exists()? {
+        files::atomic(&settings, b"history_mb = 256\n", 0o600, true)?;
+    }
     let mut cmd = Command::new(exe);
     for (name, _) in env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"HC_") {

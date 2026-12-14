@@ -52,7 +52,7 @@ async fn hello(s: &mut UnixStream, computer: &str) -> Result<Wants> {
         s,
         json!({"jsonrpc":"2.0","id":id,"result":{
             "generation":wire::GENERATION,"computerId":computer,"framed":true,
-            "methods":METHODS,"features":["core.status","terminals.facts"],"version":env!("CARGO_PKG_VERSION")
+            "methods":METHODS,"features":["core.status","terminals.facts","terminals.full-history"],"version":env!("CARGO_PKG_VERSION")
         }}),
     )
     .await?;
