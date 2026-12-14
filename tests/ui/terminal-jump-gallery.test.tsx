@@ -11,7 +11,8 @@ it("opens a terminal on the selected computer beside the original and keeps its 
   fireEvent.click(screen.getByRole("button", { name: "Find terminal" }));
   const picker = screen.getByRole("dialog", { name: "Find terminal" });
   const input = within(picker).getByRole("combobox");
-  expect(await within(picker).findAllByRole("group")).toHaveLength(4);
+  const results = await within(picker).findByRole("listbox", { name: "Terminals" });
+  expect(within(results).getAllByRole("group")).toHaveLength(4);
   const first = within(picker).getAllByRole("option")[0]!;
   expect(first.querySelector("mark")?.textContent).toBe("deploy");
   expect(first.textContent).toContain("claude");

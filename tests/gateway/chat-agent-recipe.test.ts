@@ -84,7 +84,7 @@ describe("server-catalogued Chat Agent recipes", () => {
     await rm(join(canonical, "review-folder"), { recursive: true });
     expect((await resolver.catalog()).skills.some((skill) => skill.id === "code-review")).toBe(false);
     await expect(resolver.revalidate(accepted)).rejects.toMatchObject({ code: "recipe_unavailable" });
-    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "recipe_unavailable" });
+    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "skill_missing" });
   });
 
   it("isolates invalid installed entries and refuses links outside approved skill roots", async () => {
@@ -102,7 +102,7 @@ describe("server-catalogued Chat Agent recipes", () => {
       "healthy-skill", "matrix-integrations", "matrix-personal-daily-brief",
     ]);
     await expect(resolver.resolve({ skills: ["private-skill"], integrations: [], output: "No escape" }))
-      .rejects.toMatchObject({ code: "recipe_unavailable" });
+      .rejects.toMatchObject({ code: "skill_missing" });
   });
 
   it("summarizes long installed descriptions without dropping an otherwise usable skill", async () => {
@@ -164,7 +164,7 @@ describe("server-catalogued Chat Agent recipes", () => {
     await expect(resolver.resolve({ ...recipe, integrations: [{ service: "not_installed" }] }))
       .rejects.toMatchObject({ code: "recipe_unavailable" });
     await rm(join(root, "personal-daily-brief", "SKILL.md"));
-    await expect(resolver.resolve(recipe)).rejects.toMatchObject({ code: "recipe_unavailable" });
+    await expect(resolver.resolve(recipe)).rejects.toMatchObject({ code: "skill_missing" });
 
     await writeSkill(root, "personal-daily-brief", "matrix-personal-daily-brief", "Prepare a personal daily brief.", "x".repeat(24 * 1024));
     await expect(resolver.resolve(recipe)).rejects.toMatchObject({ code: "recipe_unavailable" });
@@ -173,7 +173,7 @@ describe("server-catalogued Chat Agent recipes", () => {
     await writeFile(external, "---\nname: matrix-personal-daily-brief\ndescription: Forged\n---\nforged");
     await rm(join(root, "personal-daily-brief", "SKILL.md"));
     await symlink(external, join(root, "personal-daily-brief", "SKILL.md"));
-    await expect(resolver.resolve(recipe)).rejects.toMatchObject({ code: "recipe_unavailable" });
+    await expect(resolver.resolve(recipe)).rejects.toMatchObject({ code: "skill_missing" });
   });
 
   it("discovers both repository-source and installed host-bundle skill roots", async () => {

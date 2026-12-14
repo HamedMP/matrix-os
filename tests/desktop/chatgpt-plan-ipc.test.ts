@@ -8,7 +8,17 @@ describe('subscription native IPC authority',()=>{
  it('validates native results and resolves service methods at registration time',async()=>{const x=fixture();expect(await x.handlers.get('chatgpt-plan:status')!('main',input)).toEqual(status);x.service.status.mockResolvedValueOnce({...status,accessToken:'private'} as never);await expect(x.handlers.get('chatgpt-plan:status')!('main',input)).rejects.toThrow('internal error');expect(()=>registerChatgptPlanIpc({handle:vi.fn()},{} as never,()=>true)).toThrow();});
 });
 import { readFileSync } from 'node:fs';
-it('boots native subscription service, main-frame IPC and shutdown drain in shipped Electron',()=>{const main=readFileSync('desktop/src/main/index.ts','utf8');const shared=readFileSync('desktop/src/shared/ipc-contract.ts','utf8');expect(main).toContain('createNativeChatgptPlanService');expect(main).toContain('registerChatgptPlanIpc(ipcMain');expect(main).toContain('chatgptPlan.dispose()');expect(shared).toContain('...CHATGPT_PLAN_INVOKE');});
+it('boots native subscription service, main-frame IPC and shutdown drain in shipped Electron', () => {
+  const main = readFileSync('desktop/src/main/index.ts', 'utf8');
+  const shared = readFileSync('desktop/src/shared/ipc-contract.ts', 'utf8');
+  expect(main).toContain('createNativeChatgptPlanService');
+  expect(main).toContain('registerChatgptPlanIpc(ipcMain');
+  const shutdown = main.slice(main.indexOf('app.on("before-quit"'), main.indexOf('app.on("will-quit"'));
+  expect(shutdown).toContain('const service = chatgptPlan;');
+  expect(shutdown).toContain('drain.then(() => service.dispose())');
+  expect(shutdown).toContain('planDrained = true; app.quit();');
+  expect(shared).toContain('...CHATGPT_PLAN_INVOKE');
+});
 
 it('rejects implicit background delegation without account-bound revision intent',async()=>{const x=fixture();await expect(x.handlers.get('chatgpt-plan:set-grant')!('main',{...input,enabled:true,background:true})).rejects.toThrow('invalid request');expect(x.service.setGrant).not.toHaveBeenCalled();});
 

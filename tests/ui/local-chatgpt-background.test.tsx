@@ -34,7 +34,7 @@ it("shows existing general background access truthfully and only offers revocati
   const native = client();
   vi.mocked(native.status).mockResolvedValue({ ...connected, grant: { enabled: true, background: true, revision: 2 } });
   render(<LocalChatgptSubscription client={native} disabled={false} readOnly={false} onChanged={vi.fn()}/>);
-  expect(await screen.findByText("General background access is currently enabled on this Computer.")).toBeVisible();
+  expect(await screen.findByText("General background access is currently enabled on this computer.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Revoke background access" })).toBeEnabled();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(native.setGrant).not.toHaveBeenCalled();
@@ -101,7 +101,7 @@ it("ignores an old Computer's late permission receipt after the client changes",
   await screen.findByText("Other Computer account");
   await act(async () => settle({ ...connected, grant: { enabled: true, background: true, revision: 2 } }));
   expect(screen.queryByRole("checkbox")).toBeNull();
-  expect(screen.queryByText("General background access is currently enabled on this Computer.")).toBeNull();
+  expect(screen.queryByText("General background access is currently enabled on this computer.")).toBeNull();
   expect(changed).not.toHaveBeenCalled();
 });
 

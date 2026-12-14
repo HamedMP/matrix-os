@@ -93,7 +93,7 @@ describe("saved recipe lazy resource locations", () => {
         skills: [{ ...recipe.skills[0], sourceFile: invalid }] }).success).toBe(false);
     }
     await skill(sourceFile, "x".repeat(24 * 1024 + 1));
-    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "recipe_unavailable" });
+    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "skill_missing" });
   });
 
 
@@ -102,7 +102,7 @@ describe("saved recipe lazy resource locations", () => {
     await skill(join(bundled, "forged\nlocation", "SKILL.md"), "Instructions.");
     const resolver = createChatAgentRecipeResolver({ skillsRoot: bundled, services: [] });
     expect((await resolver.catalog()).skills).toEqual([]);
-    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "recipe_unavailable" });
+    await expect(resolver.resolve(selected)).rejects.toMatchObject({ code: "skill_missing" });
   });
 
   it("keeps legacy persisted snapshots usable without inventing a resource path", () => {

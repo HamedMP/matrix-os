@@ -712,6 +712,7 @@ describe("shared coding execution (S09)", () => {
       await repository.enqueueSharedQueuedTurn(owner, aiRequest(86, collaborationActors.editor));
       await repository.enqueueSharedQueuedTurn(owner, {
         ...aiRequest(87, collaborationActors.editor), chatId: secondChat, scopeId: secondScope,
+        acceptedAt: new Date(Date.parse(now) + 1).toISOString(),
       });
       const first = await claim("partition_write_fail");
       const second = await repository.claimNextQueuedTurn(owner, {
