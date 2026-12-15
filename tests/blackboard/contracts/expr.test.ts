@@ -113,10 +113,19 @@ describe("expression evaluation", () => {
   it("returns null when evaluation passes the time budget", () => {
     let tick = 0;
     const clock = () => {
-      tick += 1;
+      tick += 20;
       return tick;
     };
     expect(run("spend | sort:-amount | limit:2 | count", { clock })).toBeNull();
+  });
+
+  it("keeps a block's data through short pauses such as garbage collection", () => {
+    let tick = 0;
+    const clock = () => {
+      tick += 10;
+      return tick;
+    };
+    expect(run("spend | sort:-amount | limit:2 | count", { clock })).toBe(2);
   });
 
   it("refuses to read more rows than the transform cap", () => {

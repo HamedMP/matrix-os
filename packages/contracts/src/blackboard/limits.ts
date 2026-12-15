@@ -15,7 +15,13 @@ export const BLACKBOARD_LIMITS = Object.freeze({
   maxApps: 20,
   maxViewsPerSpace: 200,
   exprMaxSteps: 64,
-  exprMaxMillis: 2,
+  /**
+   * Wall-clock backstop only. Steps and the row cap bound the work
+   * deterministically; a 2 ms cutoff emptied blocks under ordinary load (GC
+   * pauses, a busy gateway), so 2 ms is the target the evals measure, not the
+   * cutoff.
+   */
+  exprMaxMillis: 50,
   exprMaxLength: 1024,
   maxTemplateLength: 512,
   maxTemplateSlots: 8,
