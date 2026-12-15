@@ -50,7 +50,8 @@ test("losing the desktop while waiting for approval preserves the worker and rep
     first.send("startChat", { ...start, computerId: "cmp_wrong" });
     expect((await first.next()).error.message).toBe("Wrong computer.");
     first.send("startChat", start);
-    const sessionId = SessionId.parse((await first.next()).result.sessionId);
+    const started = (await first.next()).result;
+    const sessionId = SessionId.parse(started.sessionId);
     first.send("subscribe", { sessionId });
     let cursor = 0;
     let requestId;
@@ -67,25 +68,55 @@ test("losing the desktop while waiting for approval preserves the worker and rep
             : null;
       if (approval?.type === "approval") requestId = approval.requestId;
     }
+    first.send("followUp", { action: "steer", sessionId, turnId: started.turnId, text: "direction" });
+    const confirm = async () => {
+      for (;;) {
+        const reply = await first.next();
+        if (reply.id === "followUp") {
+          expect(reply.result?.ok).toBe(true);
+          return;
+        }
+      }
+    };
+    await confirm();
+    const add = {
+      action: "add",
+      sessionId,
+      selection,
+      attachments: [],
+      clientRequestId: crypto.randomUUID(),
+      text: "second",
+    };
+    first.send("followUp", add);
+    await confirm();
+    first.send("followUp", add);
+    await confirm();
     await first.close();
     const second = await open();
     second.send("answerRequest", { sessionId, requestId, decision: "approve" });
     expect((await second.next()).result.ok).toBe(true);
-    second.send("subscribe", { sessionId, afterSeq: cursor });
+    await second.close();
+    const third = await open();
+    third.send("subscribe", { sessionId, afterSeq: cursor });
+    const prompts: string[] = [];
+    let completed = 0;
     let answer = "";
     for (;;) {
-      const message = await second.next();
+      const message = await third.next();
       if (message.method !== "stream") continue;
       const frame = StreamItem.parse(message.params.item);
       if (frame.kind === "synced") continue;
       expect(frame.seq).toBe(++cursor);
+      if (frame.kind === "event" && frame.event.type === "item.updated" && frame.event.item.type === "user_message")
+        prompts.push(frame.event.item.text);
       if ("chunk" in frame) answer += frame.chunk;
       if (frame.kind === "event" && frame.event.type === "turn.updated" && frame.event.turn.endedAt) {
         expect(frame.event.turn.status).toBe("completed");
-        break;
+        if (++completed === 2) break;
       }
     }
-    expect(answer).toBe("😀approved");
+    expect(prompts).toEqual(["direction", "second"]);
+    expect(answer).toBe("😀approvedsecond");
   } finally {
     for (const child of clients) child.kill();
     daemon.kill();

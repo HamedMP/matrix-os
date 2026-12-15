@@ -32,12 +32,17 @@ export const NewChat = ({ tab }: { tab: ChatTab }) => {
   const computer = world.computers.find((candidate) => candidate.id === tab.computerId);
   const folder = folderForPlace(world, tab);
   usePanelKeys(tab.id);
-  const list = useHarnesses();
+  const list = useHarnesses(tab.computerId);
   const [starting, setStarting] = useState(false);
   const online = computer?.reachability === "online";
   const showComposer =
     online && (list.kind === "loading" || (list.kind === "ready" && ready(list.harnesses).length > 0));
-  const canSend = online && list.kind === "ready" && ready(list.harnesses).some((h) => h.computerId === tab.computerId);
+  const missing =
+    !!tab.projectId &&
+    !tab.checkout &&
+    !project?.locations.some((l) => l.computerId === tab.computerId && !!folder.path);
+  const canSend =
+    !missing && online && list.kind === "ready" && ready(list.harnesses).some((h) => h.computerId === tab.computerId);
 
   const start = async ({ text, selection, attachments }: SendInput) => {
     if (!computer || !canSend || starting) return false;
@@ -72,7 +77,9 @@ export const NewChat = ({ tab }: { tab: ChatTab }) => {
         main={
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-24">
             <div className="flex w-full max-w-180 flex-col items-center gap-3">
-              {showComposer ? (
+              {missing ? (
+                <p role="alert">Choose a linked project folder on this computer.</p>
+              ) : showComposer ? (
                 <>
                   <h2 className="pb-4 text-center text-hero text-balance">
                     {project ? `What should we build in ${project.name}?` : "What should we build?"}

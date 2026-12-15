@@ -1,3 +1,4 @@
+import { TurnCheckpoint } from "./checkpoint";
 import type { Failure, HarnessKind } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { MessageMeta, ThinkingLine, UserMessage } from "@mos/ui/components/chat-message";
@@ -63,6 +64,9 @@ export const TurnBlock = ({ view, harness, model, onRetry }: TurnBlockProps) => 
         </UserMessage>
       ) : null}
       <TurnWork view={view} />
+      {view.directions?.map(({ text, id }) => (
+        <UserMessage key={id}>{text}</UserMessage>
+      ))}
       {plan.length ? (
         <details open={view.running} className="rounded-lg border border-border px-3 py-2 text-small">
           <summary className="cursor-pointer font-medium">
@@ -105,6 +109,7 @@ export const TurnBlock = ({ view, harness, model, onRetry }: TurnBlockProps) => 
       {idle && !runningTool ? <ThinkingLine label={view.work.length > 0 ? "Working…" : "Thinking…"} /> : null}
       {stoppedQuietly ? <p className="text-small text-muted-foreground">You stopped this response.</p> : null}
       {view.failure ? <FailureLine failure={view.failure} onRetry={onRetry} /> : null}
+      {view.turn.checkpoint ? <TurnCheckpoint turn={view.turn} /> : null}
     </article>
   );
 };

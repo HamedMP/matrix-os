@@ -1,6 +1,6 @@
 import { ChipSelect } from "@mos/ui/components/chip-select";
 import { ComputerTag } from "@mos/ui/components/computer-tag";
-import { HarnessIcon, harnessNames } from "@mos/ui/components/harness-icon";
+import { HarnessIcon, harnessNames } from "./driver";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { Kbd } from "@mos/ui/components/kbd";
 import { SearchInput } from "@mos/ui/components/search-field";
@@ -101,7 +101,7 @@ export const ChatSidebar = () => {
       tab.title,
       project?.name,
       computer?.name,
-      tab.harness && harnessNames[tab.harness],
+      tab.driver ? harnessNames[tab.driver] : tab.harness && harnessNames[tab.harness],
       tab.status,
       tab.unread && "unread",
       !tab.open && "archived",
@@ -167,7 +167,7 @@ export const ChatSidebar = () => {
       <RowActions key={tab.id} tab={tab} rows={rows} selected={active}>
         <SessionTabRow
           pinned={!!tab.pinned}
-          icon={tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />}
+          icon={tab.driver || tab.harness ? <HarnessIcon harness={tab.driver ?? tab.harness} /> : <MessageSquare />}
           label={tab.title}
           selected={active}
           meta={

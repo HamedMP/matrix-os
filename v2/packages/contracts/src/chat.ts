@@ -16,7 +16,19 @@ export type TurnId = z.infer<typeof TurnId>;
 export type ItemId = z.infer<typeof ItemId>;
 export type RequestId = z.infer<typeof RequestId>;
 
-export const HarnessKind = z.enum(["claude-code", "codex", "opencode", "pi", "antigravity", "hermes"]);
+export const HarnessKind = z.enum([
+  "claude-code",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+  "hermes",
+  "cursor",
+  "kiro",
+  "muse",
+  "acp",
+  "fx",
+]);
 export type HarnessKind = z.infer<typeof HarnessKind>;
 export const Effort = z.enum(["low", "medium", "high", "max"]);
 export type Effort = z.infer<typeof Effort>;
@@ -52,15 +64,51 @@ export const HarnessStatus = z.object({
   harness: HarnessKind,
   computerId: ComputerId,
   state: z.enum(["missing", "signed-out", "ready", "broken"]),
+  remedy: z.string().max(200).optional(),
   binary: z.string().nullable(),
   version: z.string().max(120).nullable(),
   capabilities: HarnessCapabilities,
   models: Model.array(),
 });
 export type HarnessStatus = z.infer<typeof HarnessStatus>;
+const queued = {
+  clientRequestId: z.uuid(),
+  text: z.string().max(128000),
+  selection: Selection,
+  attachments: AttachmentId.array().max(attachmentLimits.imagesPerMessage),
+};
+export const HostQueue = z.object({
+  revision: z.int().nonnegative(),
+  paused: z.string().max(100).nullable(),
+  items: z
+    .object({ ...queued, images: ImageAttachment.array().max(attachmentLimits.imagesPerMessage) })
+    .array()
+    .max(12),
+});
+export type HostQueue = z.infer<typeof HostQueue>;
+const change = { sessionId: SessionId, revision: z.int().nonnegative() };
+export const FollowUpRequest = z.discriminatedUnion("action", [
+  z
+    .strictObject({ action: z.literal("add"), sessionId: SessionId, ...queued })
+    .refine((v) => v.text.trim() || v.attachments.length),
+  z.strictObject({ action: z.literal("pause"), ...change }),
+  z.strictObject({ action: z.literal("resume"), ...change }),
+  z.strictObject({ action: z.literal("edit"), ...change, id: z.uuid(), text: z.string().max(128000) }),
+  z.strictObject({ action: z.literal("remove"), ...change, id: z.uuid(), confirmed: z.literal(true) }),
+  z.strictObject({ action: z.literal("up"), ...change, id: z.uuid() }),
+  z.strictObject({
+    action: z.literal("steer"),
+    sessionId: SessionId,
+    turnId: TurnId,
+    text: z.string().trim().min(1).max(128000),
+  }),
+]);
+export type FollowUpRequest = z.infer<typeof FollowUpRequest>;
+export const FollowUpReply = z.object({ ok: z.literal(true) });
 export const ChatSession = z.object({
   id: SessionId,
   kind: z.literal("chat"),
+  queue: HostQueue.optional(),
   computerId: ComputerId,
   projectId: ProjectId.nullable(),
   title: z.string().min(1).max(120),
@@ -97,7 +145,17 @@ export const TurnTokenUsage = z.object({
   otherUsage: z.object({ inputTokens: count, outputTokens: count }).optional(),
 });
 export type TurnTokenUsage = z.infer<typeof TurnTokenUsage>;
+const hash = z.string().regex(/^[a-f0-9]{40,64}$/);
+export const Checkpoint = z.object({
+  before: hash,
+  after: hash,
+  guard: hash,
+  paths: z.string().max(4096).array().min(1).max(200),
+  restored: z.boolean(),
+});
+export type Checkpoint = z.infer<typeof Checkpoint>;
 export const Turn = z.object({
+  checkpoint: Checkpoint.optional(),
   id: TurnId,
   sessionId: SessionId,
   selection: Selection,
@@ -210,3 +268,4 @@ export const ChatCommand = z.discriminatedUnion("method", [
   z.object({ method: z.literal("answerRequest"), params: AnswerRequest }),
 ]);
 export type ChatCommand = z.infer<typeof ChatCommand>;
+export * from "./chat-workspace.ts";

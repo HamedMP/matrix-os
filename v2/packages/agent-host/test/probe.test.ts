@@ -49,3 +49,30 @@ test("a hung version probe cannot hold settings open", async () => {
     rmSync(home, { recursive: true, force: true });
   }
 }, 6000);
+
+test("only a pinned operator profile with a successful login check exposes a local agent", async () => {
+  const home = mkdtempSync(join(import.meta.dirname, ".probe-"));
+  try {
+    writeFileSync(
+      join(home, "pi"),
+      '#!/bin/sh\ncase "$*" in --version) echo 1.2.3;; status) exit 0;; *) exit 1;; esac',
+      { mode: 0o700 },
+    );
+    const env = { PATH: home, HOME: home };
+    expect((await probe("pi", computer, env)).models).toEqual([]);
+    const profile = { version: "1.2.3", models: [{ id: "sample", name: "Sample" }] };
+    const check = (arg: string) =>
+      probe("pi", computer, {
+        ...env,
+        MATRIX_CHAT_PROFILES: JSON.stringify({ pi: { ...profile, statusArgs: [arg] } }),
+      });
+    expect(await check("status")).toMatchObject({
+      state: "ready",
+      models: [{ id: "sample" }],
+      capabilities: { approvals: { commands: false } },
+    });
+    expect(await check("unknown")).toMatchObject({ state: "signed-out", models: [] });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

@@ -7,22 +7,44 @@ import { openTab, useWorkspace } from "../../terminal/store";
 import { TerminalWorkspace } from "../../terminal/workspace";
 import type { ChatFolder } from "../folder";
 
-export const chatWorkspaceKey = (chatId: string) => `chat-${chatId}`;
+import { workspace as requestWorkspace } from "../workspace";
+import { toast } from "@mos/ui/lib/toast";
 
-const startIn = (folder: ChatFolder) => (folder.path?.startsWith("/") ? folder.path : null);
+// The terminal store rejects the entire saved layout if one key exceeds 80 characters.
+// Preserve existing local workspaces and keep a draft's remote terminals separate.
+export const chatWorkspaceKey = (chatId: string, folder: ChatFolder) => {
+  if (folder.computerId === "cmp_this") return `chat-${chatId}`;
+  let hash = 2166136261;
+  for (const char of folder.computerId) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return `chat-${chatId}-${(hash >>> 0).toString(36)}`;
+};
 
-export const openChatTerminal = (chatId: string, folder: ChatFolder) =>
-  openTab(chatWorkspaceKey(chatId), {
-    id: `pane-${crypto.randomUUID()}`,
-    sessionId: null,
-    title: "",
-    cwd: startIn(folder),
-  });
+export const openChatTerminal = async (chatId: string, folder: ChatFolder) => {
+  try {
+    const cwd =
+      folder.path?.startsWith("~") && window.matrixDesktop
+        ? (await requestWorkspace(folder.computerId, { action: "resolve", cwd: folder.path })).cwd
+        : folder.path;
+    openTab(chatWorkspaceKey(chatId, folder), {
+      id: `pane-${crypto.randomUUID()}`,
+      sessionId: null,
+      title: "",
+      cwd,
+    });
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    toast({
+      title: "Could not open the terminal",
+      body: "Check the chat folder on the selected computer.",
+      tone: "failed",
+    });
+  }
+};
 
 type TerminalPaneProps = { readonly chatId: string; readonly computer: Computer; readonly folder: ChatFolder };
 
 export const TerminalPane = ({ chatId, computer, folder }: TerminalPaneProps) => {
-  const key = chatWorkspaceKey(chatId);
+  const key = chatWorkspaceKey(chatId, folder);
   const workspace = useWorkspace(key);
   if (workspace.tabs.length > 0) return <TerminalWorkspace workspaceKey={key} computer={computer} />;
   return (

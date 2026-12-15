@@ -1,4 +1,4 @@
-import type { WorldSnapshot } from "@mos/client";
+import { findLiveSpace, hostComputers, type WorldSnapshot } from "@mos/client";
 import type { ProjectId, SessionId } from "@mos/contracts";
 import { toast } from "@mos/ui/lib/toast";
 import type { useRouter } from "@tanstack/react-router";
@@ -25,28 +25,38 @@ export const openChatSession = (router: Router, sessionId: SessionId) => {
 };
 
 export const openNewChat = (router: Router, world: WorldSnapshot, project?: ProjectId | null) => {
-  const computer = thisComputer(world);
-  if (!computer) return;
-  const place = placeOfMatch(router.state.matches.at(-1));
+  const match = router.state.matches.at(-1);
   const scope = resolveScope(world, currentScope());
-  const spaceId = place?.kind === "space" ? place.spaceId : scope.kind === "space" ? scope.spaceId : undefined;
-  const space = world.spaces.find((candidate) => candidate.id === spaceId);
+  const place = scope.kind === "all" ? placeOfMatch(match) : scope;
+  const viewing = match?.routeId === "/chats/$tabId" ? chatTab(match.params.tabId) : undefined;
+  const spaceId =
+    place?.kind === "space" ? place.spaceId : !project && scope.kind === "all" ? (viewing?.spaceId ?? null) : null;
+  const space = world.spaces.find((s) => s.id === spaceId);
+  const spaceTarget =
+    space?.startIn?.computerId ??
+    (spaceId ? findLiveSpace(hostComputers().snapshot(), spaceId)?.computer.id : undefined);
+  const preferred = place?.kind === "computer" ? place.computerId : (spaceTarget ?? viewing?.computerId);
   const projectId =
-    place?.kind === "project"
-      ? place.projectId
-      : scope.kind === "project"
-        ? scope.projectId
-        : space?.projectIds.length === 1
-          ? (space.projectIds[0] ?? null)
-          : null;
-  const current = router.state.matches.at(-1)?.params;
-  const viewing =
-    current && "tabId" in current && typeof current.tabId === "string" ? chatTab(current.tabId) : undefined;
-  const tab = newChatTab({
-    computerId: computer.id,
-    projectId: project !== undefined ? project : (projectId ?? (space ? null : viewing?.projectId) ?? null),
-    spaceId: space?.id ?? (project === undefined && !projectId ? (viewing?.spaceId ?? null) : null),
-  });
+    project !== undefined
+      ? project
+      : place?.kind === "project"
+        ? place.projectId
+        : spaceTarget
+          ? null
+          : space?.projectIds.length === 1
+            ? (space.projectIds[0] ?? null)
+            : scope.kind === "all"
+              ? (viewing?.projectId ?? null)
+              : null;
+  const locations = world.projects.find((p) => p.id === projectId)?.locations ?? [];
+  const linked =
+    locations.find((l) => l.computerId === preferred) ??
+    locations.find((l) => world.computers.some((c) => c.id === l.computerId && c.reachability === "online")) ??
+    locations[0];
+  const computerId =
+    place?.kind === "computer" ? place.computerId : (linked?.computerId ?? preferred ?? thisComputer(world)?.id);
+  if (!computerId) return;
+  const tab = newChatTab({ computerId, spaceId, projectId });
   if (!tab) {
     toast({ title: "Too many open chats", body: "Archive a chat before starting another.", tone: "info" });
     return;

@@ -7,7 +7,12 @@ import { z } from "zod";
 import type { ComputerId, HarnessStatus } from "../chat.ts";
 import { HarnessKind, type Effort, type Model } from "../chat.ts";
 
+import { localProfiles } from "./profiles.ts";
 const binaryNames = {
+  cursor: "cursor-agent",
+  kiro: "kiro-cli",
+  muse: "muse",
+  fx: "fx",
   "claude-code": "claude",
   codex: "codex",
   opencode: "opencode",
@@ -31,10 +36,12 @@ const catalog: Partial<Record<HarnessKind, Model[]>> = {
 };
 
 export async function binaryPath(harness: HarnessKind, env = process.env) {
+  const name = harness === "acp" ? localProfiles(env).acp?.binary : binaryNames[harness];
+  if (!name) return null;
   const directories = (env.PATH?.split(delimiter) ?? []).filter(isAbsolute);
   const candidates = await Promise.all(
     directories.map(async (directory) => {
-      const candidate = join(directory, binaryNames[harness] + (process.platform === "win32" ? ".exe" : ""));
+      const candidate = join(directory, name + (process.platform === "win32" ? ".exe" : ""));
       try {
         await access(candidate, constants.X_OK);
         if ((await stat(candidate)).isFile()) return candidate;
@@ -68,14 +75,16 @@ function run(binary: string, args: string[], env: NodeJS.ProcessEnv) {
 
 async function credentialPresent(harness: HarnessKind, env: NodeJS.ProcessEnv) {
   const home = env.HOME ?? homedir();
-  const file = {
+  const files: Partial<Record<HarnessKind, string>> = {
     "claude-code": join(env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), ".credentials.json"),
     codex: join(env.CODEX_HOME ?? join(home, ".codex"), "auth.json"),
     opencode: join(env.XDG_DATA_HOME ?? join(home, ".local/share"), "opencode/auth.json"),
     pi: join(env.PI_CODING_AGENT_DIR ?? join(home, ".pi/agent"), "auth.json"),
     antigravity: join(env.GEMINI_HOME ?? join(home, ".gemini"), "antigravity-acp/acp_token.json"),
     hermes: join(env.HERMES_HOME ?? join(home, ".hermes"), "auth.json"),
-  }[harness];
+  };
+  const file = files[harness];
+  if (!file) return false;
   try {
     return (await stat(file)).isFile();
   } catch (error) {
@@ -114,26 +123,50 @@ export async function probe(harness: HarnessKind, computerId: ComputerId, env = 
   const binary = await binaryPath(harness, env);
   const versionResult = binary ? await run(binary, ["--version"], env) : null;
   const version = versionResult?.ok ? (versionResult.output.match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0] ?? null) : null;
-  const state = !binary ? "missing" : !version ? "broken" : await loginState(harness, binary, env);
-  const enabled = state === "ready" && !!catalog[harness];
+  const native = harness === "claude-code" || harness === "codex";
+  const acp = harness === "antigravity";
+  let state: HarnessStatus["state"] = !binary ? "missing" : "broken";
+  let models = catalog[harness] ?? [];
+  let remedy: string | undefined;
+  if (binary && version) {
+    if (native || harness === "hermes") state = await loginState(harness, binary, env);
+    else if (acp) {
+      const help = await run(binary, ["acp", "--help"], env);
+      if (help.ok && help.output.includes("--app-data-dir")) {
+        state = await loginState(harness, binary, env);
+        if (state === "signed-out") remedy = "agy acp --app-data-dir antigravity-acp --login";
+        models = [{ id: "default", name: "Antigravity default", efforts: [] }];
+      }
+    } else {
+      const profile = localProfiles(env)[harness];
+      if (profile && version === profile.version) {
+        const login = await run(binary, profile.statusArgs, env);
+        state = login.timedOut ? "broken" : login.ok ? "ready" : "signed-out";
+        models = profile.models.map(({ id, name }) => ({ id, name, efforts: [] }));
+      } else remedy = "Validate this CLI version in the host’s chat profiles.";
+    }
+  }
+  const enabled = state === "ready" && models.length > 0;
+  const approvals = enabled && harness !== "pi" && harness !== "muse";
   return {
     harness,
     computerId,
     state,
     binary,
     version,
-    models: enabled ? (catalog[harness] ?? []) : [],
+    models: enabled ? models : [],
+    ...(remedy ? { remedy } : {}),
     capabilities: {
       streamsText: enabled,
-      streamsReasoning: enabled,
+      streamsReasoning: enabled && harness !== "muse",
       interrupt: enabled,
       resume: enabled,
-      queue: false,
-      steer: false,
-      approvals: { commands: enabled, fileChanges: enabled },
+      queue: enabled,
+      steer: enabled && harness === "codex",
+      approvals: { commands: approvals, fileChanges: approvals },
       rollbackConversation: false,
-      modelSwitchInSession: enabled,
-      efforts: enabled ? efforts : [],
+      modelSwitchInSession: enabled && models.length > 1,
+      efforts: enabled && native ? efforts : [],
     },
   };
 }

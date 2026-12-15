@@ -26,8 +26,16 @@ export class EventSink {
       CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, turn TEXT NOT NULL, body TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS items_by_turn ON items(turn);
       CREATE TABLE IF NOT EXISTS events(session TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(session,seq));
+      CREATE TABLE IF NOT EXISTS worktrees(path TEXT PRIMARY KEY,identity TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, digest TEXT NOT NULL, body TEXT NOT NULL);
     `);
+  }
+  managed(path: string, identity: string) {
+    return !!this.db.prepare("SELECT 1 FROM worktrees WHERE path=? AND identity=?").get(path, identity);
+  }
+  track(path: string, identity: string | null) {
+    if (identity === null) this.db.prepare("DELETE FROM worktrees WHERE path=?").run(path);
+    else this.db.prepare("INSERT OR REPLACE INTO worktrees VALUES(?,?)").run(path, identity);
   }
   close() {
     this.listeners.clear();
@@ -48,10 +56,18 @@ export class EventSink {
   hasSession(id: SessionId) {
     return this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(id) !== undefined;
   }
+  queuedSessions() {
+    return this.db
+      .prepare(
+        "SELECT body FROM sessions WHERE json_array_length(body,'$.queue.items')>0 AND json_extract(body,'$.queue.paused') IS NULL",
+      )
+      .all()
+      .map((row) => decode(ChatSession, row).id);
+  }
   sessions(computerId: string, limit = 500) {
     return this.db
       .prepare(
-        "SELECT body FROM sessions WHERE json_extract(body,'$.computerId')=? ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT ?",
+        "SELECT json_remove(body,'$.queue') AS body FROM sessions WHERE json_extract(body,'$.computerId')=? ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT ?",
       )
       .all(computerId, limit)
       .map((row) => decode(ChatSession, row));
@@ -60,6 +76,9 @@ export class EventSink {
     return z
       .object({ native: z.string().nullable() })
       .parse(this.db.prepare("SELECT native FROM sessions WHERE id=?").get(id)).native;
+  }
+  turn(session: SessionId, turn: TurnId) {
+    return decode(Turn, this.db.prepare("SELECT body FROM turns WHERE session=? AND id=?").get(session, turn));
   }
   latest(id: SessionId) {
     return decode(Turn, this.db.prepare("SELECT body FROM turns WHERE session=? ORDER BY rowid DESC LIMIT 1").get(id));

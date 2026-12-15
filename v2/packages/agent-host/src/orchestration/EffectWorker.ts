@@ -1,3 +1,5 @@
+import { HostError } from "../tools/errors.ts";
+import { snapshot, checkpoint, type Checkouts } from "../tools/checkpoint.ts";
 import { randomUUID } from "node:crypto";
 import { ItemId, RequestId, type Approval, type ChatSession, type Turn, type ToolCall, type Item } from "../chat.ts";
 import type { ProviderImage, ProviderSession, ProviderAdapter, Terminal } from "../provider/ProviderAdapter.ts";
@@ -40,7 +42,12 @@ export function terminalChanges(sink: EventSink, turn: Turn, result: Terminal) {
     usage: result.usage ?? null,
     endedAt: new Date().toISOString(),
   };
-  return [...changes, ...statusUpdates(settled, sink.session(turn.sessionId))];
+  const session = sink.session(turn.sessionId);
+  if (result.status !== "completed" && session.queue?.items.length) {
+    session.queue.paused = "Previous turn stopped";
+    session.queue.revision++;
+  }
+  return [...changes, ...statusUpdates(settled, session)];
 }
 
 export class EffectWorker {
@@ -51,6 +58,14 @@ export class EffectWorker {
   private blocks = new Map<string, Extract<Item, { type: "assistant_message" | "reasoning" }>>();
   private tools = new Map<string, ToolCall>();
   private settled = false;
+  private sendSteer?: (text: string) => Promise<void>;
+  async steer(text: string) {
+    if (this.settled || !this.sendSteer) throw new HostError("This turn is not accepting directions.");
+    await this.sendSteer(text);
+    this.sink.commit(this.turn.sessionId, [
+      itemUpdate({ ...itemBase(this.turn), type: "user_message", text, attachments: [] }),
+    ]);
+  }
   constructor(sink: EventSink, turn: Turn) {
     this.sink = sink;
     this.turn = turn;
@@ -150,8 +165,9 @@ export class EffectWorker {
       }),
     ]);
   };
-  async run(adapter: ProviderAdapter, input: TurnInput) {
+  async run(adapter: ProviderAdapter, input: TurnInput, checkouts: Checkouts) {
     if (this.settled) return;
+    let checkout: Awaited<ReturnType<Checkouts["enter"]>> = null;
     try {
       const selection = this.turn.selection;
       const binary = await binaryPath(selection.harness);
@@ -161,6 +177,9 @@ export class EffectWorker {
       const own = this.sink.native(sessionId);
       const parentId = this.sink.session(sessionId).parentId;
       const fork = own === null && parentId !== null;
+      checkout = await checkouts.enter(input.cwd);
+      const before = checkout && !checkout.lease.overlap ? await snapshot(input.cwd, checkout.root) : null;
+      if (this.settled) return;
       const result = await adapter({
         binary,
         text: input.text,
@@ -171,6 +190,9 @@ export class EffectWorker {
         selection,
         nativeThreadId: own ?? (fork && parentId ? this.sink.native(parentId) : null),
         signal: this.controller.signal,
+        bindSteer: (send) => {
+          this.sendSteer = send;
+        },
         started: (native) => {
           if (!this.settled) this.sink.commit(sessionId, this.status("running"), { native });
         },
@@ -178,6 +200,10 @@ export class EffectWorker {
         tool: this.tool,
         approve: this.approve,
       });
+      if (checkout && before && !this.settled) {
+        const point = await checkpoint(input.cwd, checkout.root, before);
+        if (point && !checkout.lease.overlap) this.turn.checkpoint = point;
+      }
       this.finish(result);
     } catch (error) {
       this.finish({
@@ -187,6 +213,8 @@ export class EffectWorker {
             ? providerFailure(error)
             : { class: "unknown", message: "The turn failed.", retryable: true, resetAt: null },
       });
+    } finally {
+      checkout?.release();
     }
   }
 }

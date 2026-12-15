@@ -1,4 +1,4 @@
-import { HarnessIcon } from "@mos/ui/components/harness-icon";
+import { HarnessIcon } from "./driver";
 import { Kbd } from "@mos/ui/components/kbd";
 import { SidebarRow } from "@mos/ui/components/sidebar-row";
 import { useRouter, useRouterState } from "@tanstack/react-router";
@@ -17,7 +17,8 @@ export const useViewedChatTab = () =>
     },
   });
 
-const harnessIcon = (tab: ChatTab) => (tab.harness ? <HarnessIcon harness={tab.harness} /> : <MessageSquare />);
+const harnessIcon = (tab: ChatTab) =>
+  tab.driver || tab.harness ? <HarnessIcon harness={tab.driver ?? tab.harness} /> : <MessageSquare />;
 
 export const ClosedChatList = () => {
   const router = useRouter();

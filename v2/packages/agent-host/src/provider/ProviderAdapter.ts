@@ -15,6 +15,7 @@ export interface ProviderSession {
   fork: boolean;
   notice: (title: string, message: string, server: string | null) => void;
   signal: AbortSignal;
+  bindSteer?: (send: (text: string) => Promise<void>) => void;
   started: (nativeThreadId: string) => void;
   delta: (key: string, kind: "assistant_message" | "reasoning", text: string, final?: boolean) => void;
   tool: (

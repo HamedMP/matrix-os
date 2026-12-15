@@ -1,4 +1,4 @@
-import { ChatError } from "@mos/client/chat";
+import { ChatError, hostChats } from "@mos/client/chat";
 import type { DiffResult } from "@mos/contracts";
 import { DiffView, type DiffViewFile } from "@mos/ui/components/diff-view";
 import { IconButton } from "@mos/ui/components/icon-button";
@@ -8,7 +8,7 @@ import { FileDiff, GitBranch, LoaderCircle, RotateCw, TriangleAlert } from "luci
 import { useEffect, useState } from "react";
 
 import type { ChatFolder } from "../folder";
-import { chats } from "../live";
+
 import { GitCommands } from "./git-commands";
 
 type Loaded =
@@ -36,28 +36,31 @@ export const toViewFiles = (diff: Extract<DiffResult, { kind: "repo" }>): DiffVi
   return diff.files.map((file) => ({ ...file, lines: lines.get(file.path) ?? [] }));
 };
 
-const read = (cwd: string, done: (loaded: Loaded) => void) =>
-  chats.readDiff(cwd).then(
-    (diff) => done({ state: "ready", diff }),
-    (error: unknown) => {
-      if (!(error instanceof ChatError)) throw error;
-      done({ state: "failed", message: error.message });
-    },
-  );
+const read = (computerId: ChatFolder["computerId"], cwd: string, done: (loaded: Loaded) => void) =>
+  hostChats(computerId)
+    .readDiff(cwd)
+    .then(
+      (diff) => done({ state: "ready", diff }),
+      (error: unknown) => {
+        if (!(error instanceof ChatError)) throw error;
+        done({ state: "failed", message: error.message });
+      },
+    );
 
 export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const { computerId } = folder;
   const cwd = folder.path ?? "~";
   useEffect(() => {
     if (loaded.state !== "loading") return;
     let live = true;
-    read(cwd, (next) => {
+    read(computerId, cwd, (next) => {
       if (live) setLoaded(next);
     });
     return () => {
       live = false;
     };
-  }, [cwd, loaded.state]);
+  }, [computerId, cwd, loaded.state]);
   const refresh = () => {
     setLoaded({ state: "loading" });
   };
@@ -95,7 +98,7 @@ export const DiffPane = ({ folder }: { folder: ChatFolder }) => {
         <span className="flex-1" />
         <IconButton size="sm" label="Refresh diff" icon={<RotateCw />} onClick={refresh} />
       </div>
-      <GitCommands cwd={cwd} />
+      <GitCommands folder={folder} refresh={refresh} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {diff.files.length === 0 ? (
           <StateMessage icon={<FileDiff />} title="No changes" body="The working tree matches the last commit." />

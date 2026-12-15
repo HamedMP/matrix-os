@@ -1,19 +1,8 @@
-import { hostComputers, withComputers, findLiveSpace, type MatrixClient, type WorldSnapshot } from "@mos/client";
+import { hostComputers, type MatrixClient, type WorldSnapshot } from "@mos/client";
 import { AccountId, type Session } from "@mos/contracts";
 
-import { currentScope } from "../library/scope";
-import { placeOfMatch } from "../keyboard/navigation";
-import { router } from "../router";
 import { chats } from "./live";
-import {
-  adoptSessions,
-  chatTab,
-  chatTabs,
-  setDraftPlace,
-  subscribeChatTabs,
-  unlinkSavedChat,
-  type ChatTab,
-} from "./tabs";
+import { adoptSessions, chatTabs, subscribeChatTabs, unlinkSavedChat, type ChatTab } from "./tabs";
 
 const localAccount = AccountId.parse("acc_local");
 
@@ -23,7 +12,7 @@ const asSession = (tab: ChatTab & { readonly sessionId: NonNullable<ChatTab["ses
   projectId: tab.projectId,
   kind: "chat",
   title: tab.title,
-  harness: tab.harness,
+  harness: tab.driver ?? tab.harness,
   accountId: localAccount,
   branch: null,
   status: tab.status,
@@ -46,55 +35,8 @@ const merge = (world: WorldSnapshot, tabs: readonly ChatTab[]): WorldSnapshot =>
   return { ...world, sessions: [...world.sessions, ...sessions], spaces };
 };
 
-const initialPlace = (world: WorldSnapshot, tab: ChatTab) => {
-  const scope = currentScope();
-  const match = router.state.matches.at(-1);
-  const place = placeOfMatch(match);
-  const viewing = match?.routeId === "/chats/$tabId" ? chatTab(match.params.tabId) : undefined;
-  const space = world.spaces.find((s) => s.id === tab.spaceId);
-  const project = world.projects.find((p) => p.id === tab.projectId);
-  const location =
-    project?.locations.find((l) => l.computerId === tab.computerId) ??
-    project?.locations.find((l) => world.computers.some((c) => c.id === l.computerId && c.reachability === "online")) ??
-    project?.locations[0];
-  const spaceComputer =
-    space?.startIn?.computerId ??
-    (tab.spaceId ? findLiveSpace(hostComputers().snapshot(), tab.spaceId)?.computer.id : undefined);
-  const scoped =
-    scope.kind === "computer"
-      ? scope.computerId
-      : scope.kind === "space"
-        ? spaceComputer
-        : scope.kind === "project"
-          ? location?.computerId
-          : undefined;
-  const computerId =
-    scoped ??
-    (place?.kind === "computer" ? place.computerId : undefined) ??
-    spaceComputer ??
-    location?.computerId ??
-    viewing?.computerId ??
-    tab.computerId;
-  const projectId =
-    project?.locations.some((l) => l.computerId === computerId) && !(space?.startIn && scope.kind === "space")
-      ? project.id
-      : null;
-  return { computerId, projectId };
-};
-
 const observePlaces = (client: MatrixClient) => {
   const computers = hostComputers();
-  const places = withComputers(client, computers);
-  let known = new Set(chatTabs().map((tab) => tab.id));
-  const stopTabs = subscribeChatTabs(() => {
-    const next = chatTabs();
-    const added = next.filter((tab) => !tab.sessionId && !known.has(tab.id));
-    known = new Set(next.map((tab) => tab.id));
-    for (const tab of added) {
-      const target = initialPlace(places.snapshot(), tab);
-      if (target.computerId !== tab.computerId || target.projectId !== tab.projectId) setDraftPlace(tab.id, target);
-    }
-  });
   let online = "";
   let revision = 0;
   const stopComputers = computers.subscribe(() => {
@@ -114,7 +56,6 @@ const observePlaces = (client: MatrixClient) => {
     });
   });
   return () => {
-    stopTabs();
     stopComputers();
   };
 };

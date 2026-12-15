@@ -22,6 +22,8 @@ const methods = new Set([
   "commands",
   "searchFiles",
   "readDiff",
+  "workspace",
+  "followUp",
 ]);
 
 const maxPorts = 16;

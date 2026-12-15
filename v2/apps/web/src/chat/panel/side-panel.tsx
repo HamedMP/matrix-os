@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 
+import { chatTab } from "../tabs";
 import type { ChatFolder } from "../folder";
 import { DiffPane } from "./diff-pane";
 import { FilesPane } from "./files-pane";
@@ -43,19 +44,27 @@ export type PanelChat = {
   readonly folder: ChatFolder;
 };
 
-const addItems = (chat: PanelChat): PanelAddItem[] => [
-  { id: "terminal", icon: <SquareTerminal />, label: "Terminal", shortcut: "T" },
-  { id: "files", icon: <Files />, label: "Files", shortcut: "F" },
-  { id: "diff", icon: <FileDiff />, label: "Diff", shortcut: "D" },
-  {
-    id: "side-chat",
-    icon: <MessagesSquare />,
-    label: "Side chat",
-    shortcut: "S",
-    description: "Ask a side question while this chat keeps working",
-    ...(chat.sessionId ? {} : { disabled: "Side chats start after the first message." }),
-  },
-];
+const addItems = (chat: PanelChat): PanelAddItem[] => {
+  const tab = chatTab(chat.chatId);
+  const driver = tab?.driver ?? tab?.harness;
+  return [
+    { id: "terminal", icon: <SquareTerminal />, label: "Terminal", shortcut: "T" },
+    { id: "files", icon: <Files />, label: "Files", shortcut: "F" },
+    { id: "diff", icon: <FileDiff />, label: "Diff", shortcut: "D" },
+    {
+      id: "side-chat",
+      icon: <MessagesSquare />,
+      label: "Side chat",
+      shortcut: "S",
+      description: "Ask a side question while this chat keeps working",
+      ...(!chat.sessionId
+        ? { disabled: "Side chats start after the first message." }
+        : driver === "claude-code" || driver === "codex"
+          ? {}
+          : { disabled: "This agent cannot fork chats." }),
+    },
+  ];
+};
 
 const icons = {
   terminal: <SquareTerminal />,
@@ -71,7 +80,7 @@ const PanelBody = ({ chat, tab }: { chat: PanelChat; tab: PanelTab }) => {
     case "terminal":
       return <TerminalPane chatId={chat.chatId} computer={chat.computer} folder={chat.folder} />;
     case "files":
-      return <FilesPane chatId={chat.chatId} tab={tab} folder={chat.folder} />;
+      return <FilesPane computer={chat.computer} folder={chat.folder} />;
     case "diff":
       return <DiffPane key={chat.folder.path} folder={chat.folder} />;
     case "side-chat":
@@ -87,7 +96,7 @@ export const SidePanel = ({ chat }: { chat: PanelChat }) => {
   const add = (id: string) => {
     const kind = PanelKind.safeParse(id);
     if (!kind.success) return;
-    if (kind.data === "terminal" && workspaceOf(chatWorkspaceKey(chat.chatId)).tabs.length === 0)
+    if (kind.data === "terminal" && workspaceOf(chatWorkspaceKey(chat.chatId, chat.folder)).tabs.length === 0)
       openChatTerminal(chat.chatId, chat.folder);
     addPanelTab(chat.chatId, kind.data);
   };
@@ -130,7 +139,7 @@ export const SidePanel = ({ chat }: { chat: PanelChat }) => {
       />
       <div className="min-h-0 flex-1">
         {active ? (
-          <PanelBody key={active.id} chat={chat} tab={active} />
+          <PanelBody key={JSON.stringify([active.id, chat.computer.id, chat.folder.path])} chat={chat} tab={active} />
         ) : (
           <div className="grid size-full place-items-center">
             <StateMessage

@@ -1,9 +1,12 @@
+import { updateQueue } from "./FollowUps.ts";
+import { Checkouts, repoRoot, restore } from "../tools/checkpoint.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import {
   SessionId,
   TurnId,
   type ChatCommand,
+  type FollowUpRequest,
   type ChatSession,
   type ImageAttachment,
   type Selection,
@@ -25,8 +28,10 @@ const titleOf = (text: string, attachments: readonly ImageAttachment[]) =>
     .join("") || (attachments.length > 0 ? "Image" : "Chat");
 
 export class Orchestrator {
+  readonly checkouts = new Checkouts();
   readonly sink: EventSink;
   readonly attachments: Attachments;
+  private stopped = false;
   private active = new Map<SessionId, EffectWorker>();
   private closing = new Map<SessionId, Promise<void>>();
   private adapters: Partial<Record<HarnessKind, ProviderAdapter>>;
@@ -37,14 +42,63 @@ export class Orchestrator {
     for (const turn of this.sink.unfinished()) {
       this.sink.commit(turn.sessionId, terminalChanges(this.sink, turn, { status: "interrupted" }));
     }
+    for (const id of this.sink.queuedSessions()) this.drain(id);
+  }
+  async followUp(input: FollowUpRequest) {
+    if (input.action === "steer") {
+      const active = this.active.get(input.sessionId);
+      if (!active || active.turn.id !== input.turnId) throw new HostError("That turn has ended.");
+      await active.steer(input.text);
+    } else {
+      await updateQueue(this, input);
+      this.drain(input.sessionId);
+    }
+    return { ok: true };
+  }
+  private drain(sessionId: SessionId) {
+    if (this.stopped || this.active.has(sessionId) || this.closing.has(sessionId)) return;
+    const session = this.sink.session(sessionId);
+    const queue = session.queue;
+    const next = queue?.items[0];
+    if (!queue || queue.paused || !next) return;
+    const { text, selection, attachments, images, clientRequestId } = next;
+    try {
+      this.dispatch(
+        { method: "sendMessage", params: { sessionId, text, selection, attachments, intent: "turn" } },
+        { cwd: null, attachments: images },
+        clientRequestId,
+      );
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      this.sink.commit(sessionId, [
+        sessionUpdate({
+          ...session,
+          queue: { ...queue, revision: queue.revision + 1, paused: "Could not start the next message" },
+        }),
+      ]);
+    }
   }
   close() {
+    this.stopped = true;
     for (const worker of this.active.values()) worker.finish({ status: "interrupted" });
     this.active.clear();
     this.sink.close();
   }
   get busy() {
-    return this.active.size > 0 || this.closing.size > 0;
+    return this.checkouts.busy || this.active.size > 0 || this.closing.size > 0;
+  }
+
+  async restore(sessionId: SessionId, turnId: TurnId) {
+    const cwd = this.sink.session(sessionId).cwd;
+    const root = cwd && (await repoRoot(cwd));
+    if (!cwd || !root) throw new HostError("This checkout is missing.");
+    await this.checkouts.exclusive(root, async () => {
+      const turn = this.sink.turn(sessionId, turnId);
+      const point = turn.checkpoint;
+      if (!point || this.active.has(sessionId)) throw new HostError("This turn cannot be restored now.");
+      await restore(cwd, root, point);
+      this.sink.commit(sessionId, [turnUpdate({ ...turn, checkpoint: { ...point, restored: true } })]);
+    });
   }
 
   async prepare(command: ChatCommand): Promise<Prepared> {
@@ -55,6 +109,8 @@ export class Orchestrator {
     if (forkFrom) {
       if (!this.sink.hasSession(forkFrom)) throw new HostError("That chat no longer exists.");
       const parent = this.sink.session(forkFrom);
+      if (parent.harness !== "claude-code" && parent.harness !== "codex")
+        throw new HostError("This agent cannot fork chats.");
       if (parent.harness !== command.params.selection.harness)
         throw new HostError("A side chat runs on the same harness as its chat.");
       if (!this.sink.native(forkFrom)) throw new HostError("Side chats start after the first message.");
@@ -64,7 +120,7 @@ export class Orchestrator {
     return { cwd, attachments };
   }
 
-  dispatch(command: ChatCommand, prepared: Prepared = { cwd: null, attachments: [] }): unknown {
+  dispatch(command: ChatCommand, prepared: Prepared = { cwd: null, attachments: [] }, queuedId?: string): unknown {
     const id = command.params.clientRequestId;
     const digest = createHash("sha256").update(JSON.stringify(command)).digest("hex");
     const previous = id ? this.sink.receipt(id, digest) : undefined;
@@ -112,6 +168,13 @@ export class Orchestrator {
       const latest = this.sink.latest(command.params.sessionId);
       session = { ...this.sink.session(latest.sessionId), status: "working", updatedAt: now };
       if (this.active.has(session.id)) throw new Error("Busy");
+      const queue = session.queue;
+      if (queue?.items.length && command.method === "sendMessage") {
+        if (queue.paused || queue.items[0]?.clientRequestId !== queuedId)
+          throw new HostError("A follow-up is waiting. Check the queue.");
+        queue.items.shift();
+        queue.revision++;
+      }
       selection = command.params.selection ?? latest.selection;
       if (selection.harness !== session.harness || selection.accountId !== session.accountId)
         throw new Error("Different provider instance");
@@ -157,10 +220,11 @@ export class Orchestrator {
     this.active.set(session.id, worker);
     const previousRun = this.closing.get(session.id) ?? Promise.resolve();
     const completion = previousRun
-      .then(() => worker.run(adapter, input))
+      .then(() => worker.run(adapter, input, this.checkouts))
       .finally(() => {
         if (this.active.get(session.id) === worker) this.active.delete(session.id);
         if (this.closing.get(session.id) === completion) this.closing.delete(session.id);
+        this.drain(session.id);
       });
     this.closing.set(session.id, completion);
     return response;

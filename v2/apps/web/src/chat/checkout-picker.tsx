@@ -1,4 +1,5 @@
-import { ChatError } from "@mos/client/chat";
+import { Worktrees } from "./worktrees";
+import { ChatError, hostChats } from "@mos/client/chat";
 import { FolderPath } from "@mos/contracts";
 import { Button } from "@mos/ui/components/button";
 import { ContextChip } from "@mos/ui/components/chip-select";
@@ -7,10 +8,11 @@ import { Folder } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 
 import type { ChatFolder } from "./folder";
-import { chats } from "./live";
+
 import { chatTab, setCheckout, useChatTab, type ChatTab } from "./tabs";
 
-const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => {
+const ChooseCheckout = ({ tab, folder, close }: { tab: ChatTab; folder: ChatFolder; close: () => void }) => {
+  const [trees, setTrees] = useState(false);
   const [path, setPath] = useState(tab.checkout?.path ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,7 +33,7 @@ const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => 
     setBusy(true);
     setError("");
     try {
-      const diff = await chats.readDiff(parsed.data);
+      const diff = await hostChats(tab.computerId).readDiff(parsed.data);
       if (!active.current) return;
       if (diff.kind !== "repo") {
         setError("Choose a folder tracked by Git.");
@@ -55,45 +57,64 @@ const ChooseCheckout = ({ tab, close }: { tab: ChatTab; close: () => void }) => 
   };
   return (
     <div className="flex flex-col gap-1">
-      <TextField
-        autoFocus
-        label="Existing Git checkout"
-        placeholder="~/projects/my-worktree"
-        value={path}
-        maxLength={4096}
-        onValueChange={(value) => {
-          if (!busy) setPath(value);
-        }}
-        onKeyDown={(event) => {
-          if (!busy && event.key === "Escape") close();
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) void choose();
-        }}
-      />
-      {error ? (
-        <span role="alert" className="text-small text-destructive">
-          {error}
-        </span>
+      {window.matrixDesktop && folder.path ? (
+        <Button disabled={busy} variant="ghost" onClick={() => setTrees(!trees)}>
+          {trees ? "Hide worktrees ↵" : "Choose or create worktree ↵"}
+        </Button>
       ) : null}
-      <div className="flex flex-wrap gap-1">
-        <Button disabled={busy} onClick={() => void choose()}>
-          {busy ? "Checking…" : "Use folder ↵"}
-        </Button>
-        <Button disabled={busy} variant="ghost" onClick={close}>
-          Cancel Esc
-        </Button>
-      </div>
+      {trees ? (
+        <Worktrees folder={folder} tab={tab} close={close} />
+      ) : (
+        <>
+          <TextField
+            autoFocus
+            label="Existing Git checkout"
+            placeholder="~/projects/my-worktree"
+            value={path}
+            maxLength={4096}
+            onValueChange={(value) => {
+              if (!busy) setPath(value);
+            }}
+            onKeyDown={(event) => {
+              if (!busy && event.key === "Escape") close();
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) void choose();
+            }}
+          />
+          {error ? (
+            <span role="alert" className="text-small text-destructive">
+              {error}
+            </span>
+          ) : null}
+          <div className="flex flex-wrap gap-1">
+            <Button disabled={busy} onClick={() => void choose()}>
+              {busy ? "Checking…" : "Use folder ↵"}
+            </Button>
+            <Button disabled={busy} variant="ghost" onClick={close}>
+              Cancel Esc
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 };
 
-export const CheckoutPicker = ({ draftKey, folder }: { draftKey: string; folder: ChatFolder }) => {
+type PickerProps = {
+  draftKey: string;
+  folder: ChatFolder;
+  editing: boolean;
+  setEditing: (value: boolean) => void;
+  sending: boolean;
+};
+export const CheckoutPicker = ({ draftKey, folder, editing, setEditing, sending }: PickerProps) => {
   const tab = useChatTab(draftKey);
-  const [editing, setEditing] = useState(false);
-  if (!tab || tab.sessionId) return <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />;
+  if (!tab || tab.sessionId || sending)
+    return <ContextChip icon={<Folder />} label={folder.label} title={folder.title} />;
   if (editing)
     return (
       <ChooseCheckout
         key={[tab.projectId, tab.spaceId, tab.computerId].join(":")}
+        folder={folder}
         tab={tab}
         close={() => setEditing(false)}
       />

@@ -45,6 +45,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     notify("item/completed", { item: { type: "agentMessage", id: "reply", text: "😀" + word } });
     done("completed");
   }
+  if (method === "turn/steer") {
+    if (params.expectedTurnId !== turnId || params.threadId !== threadId || params.input[0].text !== "direction")
+      process.exit(3);
+    send({ id, result: { turnId } });
+  }
   if (method === "turn/interrupt") {
     send({ id, result: {} });
     done("interrupted");
