@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   MessageSquare,
   Monitor,
+  Sparkles,
   Notebook,
   PlusIcon,
   SearchIcon,
@@ -57,6 +58,7 @@ const BUILT_IN_ICON_COMPONENTS: Readonly<Record<OsViewFixedAppIcon, LucideIcon>>
   brush: BrushIcon,
   "layout-grid": LayoutGrid,
   monitor: Monitor,
+  sparkles: Sparkles,
 };
 
 /**

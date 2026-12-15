@@ -6,7 +6,7 @@
  * composer resting at the bottom, where talking changes that view. Behind the
  * `blackboard-shell` flag. Selection, versions, voice and safe mode come later.
  */
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { BlackboardView, Space } from "@matrix-os/contracts/blackboard";
 import { useFeatureFlag, type FeatureFlagSource } from "@matrix-os/ui/feature-flags";
 import { BlockThemeProvider } from "@matrix-os/blocks";
@@ -76,7 +76,8 @@ function safeError(body: unknown): string {
   return typeof message === "string" && KNOWN_ERRORS.has(message) ? message : GENERIC_ERROR;
 }
 
-export function Blackboard({ gatewayUrl, featureFlags }: { gatewayUrl: string; featureFlags?: FeatureFlagSource }) {
+/** `chrome` renders inside the themed board, so host controls read the owner's theme tokens. */
+export function Blackboard({ gatewayUrl, featureFlags, chrome }: { gatewayUrl: string; featureFlags?: FeatureFlagSource; chrome?: ReactNode }) {
   const enabled = useFeatureFlag(featureFlags, BLACKBOARD_FLAG);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [text, setText] = useState("");
@@ -133,7 +134,8 @@ export function Blackboard({ gatewayUrl, featureFlags }: { gatewayUrl: string; f
   const empty = loaded !== null && loaded.view === null;
   return (
     <BlockThemeProvider theme={loaded?.space.theme ?? { preset: "night" }}>
-      <main style={{ minHeight: "100vh", display: "grid", gridTemplateRows: empty ? "1fr" : "1fr auto", padding: 24, boxSizing: "border-box" }}>
+      <main style={{ minHeight: "100vh", display: "grid", gridTemplateRows: empty ? "1fr" : "1fr auto", padding: 24, paddingTop: chrome ? 64 : 24, boxSizing: "border-box" }}>
+        {chrome}
         {loaded?.view ? (
           <section aria-label={loaded.view.name} style={{ width: "100%", maxWidth: 1120, margin: "0 auto", paddingBottom: 120 }}>
             <ViewRenderer view={loaded.view} results={loaded.results} width={width} />

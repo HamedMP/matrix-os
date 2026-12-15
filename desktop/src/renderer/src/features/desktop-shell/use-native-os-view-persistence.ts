@@ -49,6 +49,7 @@ export function useNativeOsViewPersistence(input: {
   const canonicalGeometryRef = useRef<Record<OsViewMode, Record<string, DesktopSurfaceBounds>>>({
     desktop: {},
     canvas: {},
+    blackboard: {},
   });
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeApiRef = useRef(input.api);
@@ -124,7 +125,7 @@ export function useNativeOsViewPersistence(input: {
     setDurableState(null);
     loadedRef.current = false;
     appliedRef.current = {};
-    canonicalGeometryRef.current = { desktop: {}, canvas: {} };
+    canonicalGeometryRef.current = { desktop: {}, canvas: {}, blackboard: {} };
     if (!input.api) return;
     let cancelled = false;
     const iconHydrationRevision = captureDesktopIconsHydrationRevision();
@@ -136,6 +137,7 @@ export function useNativeOsViewPersistence(input: {
       canonicalGeometryRef.current = {
         desktop: Object.fromEntries(state.document.desktop.windows.map(({ path, ...bounds }) => [path, bounds])),
         canvas: Object.fromEntries(state.document.canvas.windows.map(({ path, ...bounds }) => [path, bounds])),
+        blackboard: {},
       };
       useNativeDesktopMode.getState().setCanvasTransform(state.document.canvas.transform);
       useDesktopIcons.getState().hydrate(state.document.desktop.icons, input.defaultIconLayout, iconHydrationRevision);

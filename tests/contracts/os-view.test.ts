@@ -131,10 +131,11 @@ describe("shared OS-view contract", () => {
   });
 
   it("defines the same launcher destinations for Web and Electron clients", () => {
-    expect(OS_VIEW_LABELS).toEqual({ desktop: "Desktop", canvas: "Canvas" });
+    expect(OS_VIEW_LABELS).toEqual({ desktop: "Desktop", canvas: "Canvas", blackboard: "Blackboard" });
     expect(OS_VIEW_DESTINATION_PATHS).toEqual({
       desktop: "__os-view-desktop__",
       canvas: "__os-view-canvas__",
+      blackboard: "__os-view-blackboard__",
     });
     expect(isOsViewDestinationPath(OS_VIEW_DESTINATION_PATHS.desktop)).toBe(true);
     expect(isOsViewDestinationPath(OS_VIEW_DESTINATION_PATHS.canvas)).toBe(true);
@@ -146,6 +147,7 @@ describe("shared OS-view contract", () => {
     expect(normalizeOsViewMode("removed-mode")).toBe("desktop");
     expect(otherOsViewMode("desktop")).toBe("canvas");
     expect(otherOsViewMode("canvas")).toBe("desktop");
+    expect(otherOsViewMode("blackboard")).toBe("desktop");
   });
 
   it("shares fixed launcher appearance across Web and Electron paths", () => {

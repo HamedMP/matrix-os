@@ -1,16 +1,19 @@
 import { z } from "zod/v4";
 
-export const OS_VIEW_MODES = ["desktop", "canvas"] as const;
+/** Web offers all three; Electron Desktop and Native Mobile persist only Desktop and Canvas (spec 2797 rollout). */
+export const OS_VIEW_MODES = ["desktop", "canvas", "blackboard"] as const;
 export type OsViewMode = (typeof OS_VIEW_MODES)[number];
 
-export const OS_VIEW_LABELS: Readonly<Record<OsViewMode, "Desktop" | "Canvas">> = {
+export const OS_VIEW_LABELS: Readonly<Record<OsViewMode, "Desktop" | "Canvas" | "Blackboard">> = {
   desktop: "Desktop",
   canvas: "Canvas",
+  blackboard: "Blackboard",
 };
 
 export const OS_VIEW_DESTINATION_PATHS: Readonly<Record<OsViewMode, string>> = {
   desktop: "__os-view-desktop__",
   canvas: "__os-view-canvas__",
+  blackboard: "__os-view-blackboard__",
 };
 
 export const OS_VIEW_FIXED_APP_APPEARANCES = {
@@ -25,6 +28,12 @@ export const OS_VIEW_FIXED_APP_APPEARANCES = {
     iconSource: "fixed",
     background: "#0E3422",
     foreground: "#BED77B",
+  },
+  blackboard: {
+    icon: "sparkles",
+    iconSource: "fixed",
+    background: "#0B0B0A",
+    foreground: "#E8805C",
   },
   chat: {
     icon: "message-square",
@@ -80,6 +89,7 @@ export type OsViewFixedAppIcon = (typeof OS_VIEW_FIXED_APP_APPEARANCES)[OsViewFi
 const OS_VIEW_FIXED_APP_ID_BY_PATH: Readonly<Record<string, OsViewFixedAppId>> = {
   "__os-view-canvas__": "canvas",
   "__os-view-desktop__": "desktop",
+  "__os-view-blackboard__": "blackboard",
   __chat__: "chat",
   __terminal__: "terminal",
   "__file-browser__": "files",
@@ -423,16 +433,16 @@ export function fitOsViewDesktopIconsToViewport(
 }
 
 export function normalizeOsViewMode(value: unknown): OsViewMode {
-  return value === "canvas" ? "canvas" : "desktop";
+  return (OS_VIEW_MODES as readonly unknown[]).includes(value) ? (value as OsViewMode) : "desktop";
 }
 
+/** The Desktop/Canvas toggle. From the blackboard it leads to Desktop. */
 export function otherOsViewMode(mode: OsViewMode): OsViewMode {
-  return mode === "canvas" ? "desktop" : "canvas";
+  return mode === "desktop" ? "canvas" : "desktop";
 }
 
 export function isOsViewDestinationPath(path: string): boolean {
-  return path === OS_VIEW_DESTINATION_PATHS.desktop
-    || path === OS_VIEW_DESTINATION_PATHS.canvas;
+  return Object.values(OS_VIEW_DESTINATION_PATHS).includes(path);
 }
 
 const OsViewPathSchema = z.string().min(1).max(2048);
