@@ -10,7 +10,8 @@ import {
   getSelectedGatewayConnection,
   isHostedGatewayUrl,
 } from "@/lib/storage";
-import { JourneyGate } from "@/components/JourneyGate";
+import { JourneyWithPlans } from "@/components/purchase/JourneyWithPlans";
+import type { AppStoreSession } from "@/lib/app-store/storekit";
 import { StartupLoading } from "@/components/StartupScreen";
 import { SignInScreen } from "@/components/auth/SignInScreen";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart, type JourneyFetchResult } from "@/lib/journey";
@@ -42,6 +43,8 @@ function SignedInJourneyGate() {
   // answer, asking the platform several times a second.
   const getTokenRef = useRef(getToken);
   useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
+  // One session for the whole gate: billing status and purchases read the token through the ref.
+  const [appStoreSession] = useState<AppStoreSession>(() => ({ getToken: () => getTokenRef.current() }));
   // A build start's outcome waits here for the journey's next answer, so the
   // screen and its busy button stay put until both change together.
   const pendingStartRef = useRef<{ setupError: string | null } | null>(null);
@@ -168,7 +171,8 @@ function SignedInJourneyGate() {
   // account (App Store Guideline 5.1.1(v)): the gate's ··· menu offers it once
   // the account is known. The account API needs no computer.
   return (
-    <JourneyGate
+    <JourneyWithPlans
+      session={appStoreSession}
       result={result}
       working={working}
       setupError={setupError}

@@ -74,6 +74,15 @@ export const PENDING_PURCHASE_COPY = {
  * 6.8: true for a plan Stripe bills and for a web checkout still open with no
  * plan yet. No link and no call to pay on the web (guideline 3.1.1).
  */
+/**
+ * 6.6b. The subscription may be linked to an account that was deleted, which
+ * no one can sign in to, so support is the other way out.
+ */
+export const LINKED_ELSEWHERE_COPY = {
+  title: "This App Store subscription belongs to another Matrix account",
+  body: "Sign in with that account to use it, or contact support.",
+} as const;
+
 export const BILLED_ON_WEB_COPY = {
   title: "This account is billed on the web",
   body: "Plans for this account can’t be bought or changed in this app.",

@@ -55,3 +55,7 @@ export { default as TicketIcon } from "@hugeicons/core-free-icons/Ticket01Icon";
 export { default as GlobeIcon } from "@hugeicons/core-free-icons/GlobeIcon";
 export { default as PauseIcon } from "@hugeicons/core-free-icons/PauseCircleIcon";
 export { default as WifiOffIcon } from "@hugeicons/core-free-icons/WifiOff01Icon";
+
+// Plans and purchases (Figma section 6).
+export { default as HourglassIcon } from "@hugeicons/core-free-icons/HourglassIcon";
+export { default as RestorePurchasesIcon } from "@hugeicons/core-free-icons/RotateLeft01Icon";
