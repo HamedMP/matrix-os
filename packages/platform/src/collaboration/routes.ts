@@ -169,6 +169,7 @@ export function createPlatformCollaborationRoutes(options: {
       const organizationIds = await listCurrentOrganizationIds(actorId, options);
       const page = await options.repository.listCurrentMembershipAppsForActorPage(actorId, organizationIds, {
         limit: pageRequest.data.limit,
+        includeNeedsRecheck: query.includeNeedsRecheck,
         ...(after ? { after } : {}),
       });
       const items = await Promise.all(page.items.map(async (entry) => {
@@ -186,6 +187,7 @@ export function createPlatformCollaborationRoutes(options: {
           buildId: entry.buildId,
           shareRevision: String(entry.shareRevision),
           owner,
+          ...(entry.availability ? { availability: entry.availability } : {}),
           ...(query.display ? sharedAppPresentation(entry.scopeId, entry) : {}),
         };
       }));
@@ -204,16 +206,21 @@ export function createPlatformCollaborationRoutes(options: {
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!appDiscoveryLimit.allow(actorId)) return safeJson(c, "Too many collaboration requests", 429);
     const scopeId = z.uuid().safeParse(c.req.param("scopeId"));
-    const fields = c.req.queries("fields");
-    if (!scopeId.success || (fields && (fields.length !== 1 || fields[0] !== DISPLAY_FIELDS))) {
+    const query = appDirectoryQuery(c, []);
+    if (!scopeId.success || !query) {
       return safeJson(c, "Invalid request", 422);
     }
     try {
       const route = await options.repository.getDirectoryRoute(scopeId.data);
       const currentOrganizations = await listCurrentOrganizationIds(actorId, options);
-      if (!route || route.kind !== "app" || route.audience !== "current_membership"
+      const needsRecheck = query.includeNeedsRecheck && route?.app?.state === "needs_recheck"
+        && route.organizationGrantId === null && route.parentScopeId === null
+        && (route.audience === "current_membership" || route.audience === null);
+      if (!route || route.kind !== "app"
         || !route.organizationId || !currentOrganizations.includes(route.organizationId)
-        || !route.app || route.app.state !== "active") return safeJson(c, "Collaboration resource not found", 404);
+        || !route.app || (!needsRecheck && !(route.audience === "current_membership" && route.app.state === "active"))) {
+        return safeJson(c, "Collaboration resource not found", 404);
+      }
       const owner = await options.resolveParticipant(route.ownerId);
       if (!owner) return safeJson(c, "Collaboration unavailable", 503);
       c.header("Cache-Control", "private, no-store");
@@ -229,7 +236,11 @@ export function createPlatformCollaborationRoutes(options: {
         buildId: route.app.buildId,
         shareRevision: String(route.app.shareRevision),
         owner,
-        ...(fields ? sharedAppPresentation(route.scopeId, route.app) : {}),
+        ...(query.display ? sharedAppPresentation(route.scopeId, {
+          name: route.app.name,
+          iconSha256: route.audience === "current_membership" ? route.app.iconSha256 : undefined,
+        }) : {}),
+        ...(needsRecheck ? { availability: "needs_recheck" } : {}),
       }));
     } catch (error: unknown) {
       console.warn("[platform-collaboration] app lookup failed", error instanceof Error ? error.name : "UnknownError");
@@ -383,26 +394,29 @@ export function createPlatformCollaborationRoutes(options: {
  * for clients that opt in with `fields=display` (ENG-490 rollout safety).
  */
 const DISPLAY_FIELDS = "display";
+const DISPLAY_STATUS_FIELDS = "display-status";
 
-function appDirectoryQuery(c: RouteContext, pageKeys: readonly string[]): { page: Record<string, string>; display: boolean } | null {
+function appDirectoryQuery(c: RouteContext, pageKeys: readonly string[]) {
   const parameters = new URL(c.req.url).searchParams;
   const page: Record<string, string> = {};
   const seen = new Set<string>();
   let display = false;
+  let includeNeedsRecheck = false;
   for (const key of parameters.keys()) {
     if (seen.has(key)) return null;
     seen.add(key);
     const value = parameters.get(key)!;
     if (key === "fields") {
-      if (value !== DISPLAY_FIELDS) return null;
+      if (value !== DISPLAY_FIELDS && value !== DISPLAY_STATUS_FIELDS) return null;
       display = true;
+      includeNeedsRecheck = value === DISPLAY_STATUS_FIELDS;
     } else if (pageKeys.includes(key)) {
       page[key] = value;
     } else {
       return null;
     }
   }
-  return { page, display };
+  return { page, display, includeNeedsRecheck };
 }
 
 /** Owner presentation captured at share time; the icon URL is the scope's own platform route. */

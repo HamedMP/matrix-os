@@ -6,6 +6,7 @@ import { sharedAppTargetName, useSharedAppDirectory } from "../../packages/ui/sr
 import { notifyCollaborationDiscoveryChanged } from "../../packages/ui/src/collaboration/discovery-events.js";
 import { SharedAppDirectoryNotice } from "../../packages/ui/src/collaboration/SharedAppDirectoryNotice.js";
 import { MobileLauncher } from "../../shell/src/components/mobile/MobileLauncher.js";
+import { CollaborationHttpError } from "../../packages/ui/src/collaboration/client.js";
 
 const target = {
   scopeId: "10000000-0000-4000-8000-000000000001", runtimeId: "runtime_owner",
@@ -22,10 +23,17 @@ it("loads every metadata page and removes a stopped share on discovery refresh",
     : path.includes("cursor=") ? { items: [target] } : { items: [], nextCursor: "next" }) };
   const { result } = renderHook(() => useSharedAppDirectory(api, "user_member"));
   await waitFor(() => expect(result.current.items).toEqual([target]));
-  expect(api.get).toHaveBeenCalledWith("/api/collaboration/shared-apps?limit=100&fields=display&cursor=next");
+  expect(api.get).toHaveBeenCalledWith("/api/collaboration/shared-apps?limit=100&cursor=next&fields=display-status");
   shared = false;
   act(() => notifyCollaborationDiscoveryChanged());
   await waitFor(() => expect(result.current.items).toEqual([]));
+});
+
+it("uses the original display fields on a platform that does not support availability", async () => {
+  const api = { get: vi.fn().mockRejectedValueOnce(new CollaborationHttpError(422)).mockResolvedValueOnce({ items: [target] }) };
+  const { result } = renderHook(() => useSharedAppDirectory(api, "user_member"));
+  await waitFor(() => expect(result.current.items).toEqual([target]));
+  expect(api.get).toHaveBeenLastCalledWith("/api/collaboration/shared-apps?limit=100&fields=display");
 });
 
 it("discards late discovery responses after switching accounts", async () => {

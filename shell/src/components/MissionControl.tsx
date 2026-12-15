@@ -121,7 +121,10 @@ export function MissionControl({
     : [CREATE_APP, ...allApps];
   const openLauncherApp = (name: string, path: string) => {
     const sharedApp = shared.apps.find((app) => app.path === path);
-    if (sharedApp && openSharedLauncherApp(sharedApp)) { shareContext.markOpened(sharedApp); return; }
+    if (sharedApp && openSharedLauncherApp(sharedApp)) {
+      if (sharedApp.sharedAppTarget?.availability !== "needs_recheck") shareContext.markOpened(sharedApp);
+      return;
+    }
     if (path === CREATE_APP.path) onCreateApp();
     else onOpenApp(name, path);
   };
@@ -301,6 +304,7 @@ function LauncherGrid({
         <AppTile
           name={app.name}
           shared={!!app.sharedAppTarget}
+          needsOwnerCheck={app.sharedAppTarget?.availability === "needs_recheck"}
           sharedOrganization={shareContext.organizationFor(app)}
           isNew={!!app.sharedAppTarget && shareContext.isNewShared(app.sharedAppTarget.scopeId)}
           createApp={app.path === CREATE_APP.path}
