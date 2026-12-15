@@ -31,6 +31,18 @@ export function appStorePlansForSale(runtimeCatalog: RuntimeCatalog): MatrixAppS
   });
 }
 
+/**
+ * The server type an App Store plan is built with in one region, or null when
+ * the plan is not sold there. Intents, the region the app chooses later, and
+ * the entitlement all read it, so a computer is only ever built where sold.
+ */
+export function appStorePlanServerType(runtimeCatalog: RuntimeCatalog, planSlug: string, regionSlug: string | null): string | null {
+  const plan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((candidate) => candidate.slug === planSlug);
+  const region = MATRIX_HOSTED_BILLING_REGIONS.find((candidate) => candidate.slug === regionSlug);
+  if (!plan || !region || !matrixAppStorePlanProductId(plan.slug)) return null;
+  return sellableProfile(runtimeCatalog, plan.defaultCatalogSku, region.slug)?.serverType ?? null;
+}
+
 export function appStoreCreditPacksForSale(): MatrixAppStoreOffer['creditPacks'] {
   return MATRIX_APP_STORE_CREDIT_PRODUCTS.map(({ pack, productId }) => ({ pack, productId }));
 }
