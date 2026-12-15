@@ -5,7 +5,8 @@ import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { Status } from "../primitives/Status.js";
 import { MachineChip } from "../primitives/MachineChip.js";
-import type { MachineConnection } from "../primitives/primitive-model.js";
+import { AgentMark } from "../primitives/AgentMark.js";
+import { AGENT_MARK_NAMES, type AgentMarkKind, type MachineConnection } from "../primitives/primitive-model.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 
 export type TabBadge = "none" | "dirty" | "working" | "needs-you" | "done";
@@ -15,6 +16,9 @@ export interface TabView {
   title: string;
   kind: StudioTabKind;
   badge?: TabBadge;
+  foregroundAgent?: AgentMarkKind;
+  /** Keep an owner-provided tab title and its accessible metadata out of replay. */
+  blockTitleReplay?: boolean;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** One accent pulse (first working terminal of first run). */
   pulse?: boolean;
@@ -39,7 +43,7 @@ export interface TabProps extends TabView {
 }
 
 /** Figma Tab `3031:481`: 28 px pill, kind icon, label, machine chip, badge, close. */
-export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", foregroundAgent, computer, pulse, blockTitleReplay, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const Icon = KIND_ICON[kind];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
@@ -47,7 +51,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
   };
   return (
     <div
-      className="st-tab"
+      className={blockTitleReplay ? "st-tab ph-no-capture" : "st-tab"}
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       draggable
@@ -63,12 +67,14 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         id={`st-tab-${id}`}
         role="tab"
         aria-selected={active}
+        aria-label={foregroundAgent ? `${AGENT_MARK_NAMES[foregroundAgent]} ${title}` : undefined}
+        aria-description={foregroundAgent ? `${computer.name}, ${computer.connection}` : undefined}
         tabIndex={active ? 0 : -1}
         className="st-tab-main"
         onClick={onActivate}
         onKeyDown={onKeyDown}
       >
-        {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
+        {foregroundAgent ? <AgentMark agent={foregroundAgent} /> : badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
         {badge === "dirty" || badge === "needs-you" || badge === "done" ? <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} /> : null}
         <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact />

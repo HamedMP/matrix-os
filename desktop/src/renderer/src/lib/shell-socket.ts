@@ -3,7 +3,7 @@
 // the WebSocket factory and timers are injectable so tests never need a
 // network or real clocks.
 
-import { normalizeTerminalSnapshot, TerminalScrollStateSchema, TerminalTabServerFrameSchema, type TerminalRef, type TerminalScrollState } from "@matrix-os/contracts";
+import { normalizeTerminalSnapshot, TerminalScrollStateSchema, TerminalTabSchema, TerminalTabServerFrameSchema, type TerminalRef, type TerminalScrollState } from "@matrix-os/contracts";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import { parseTerminalRefKey } from "./terminal-workspaces";
 
@@ -53,6 +53,8 @@ export interface ShellSocketOptions {
   chatId?: string;
   cwd?: string;
   runtimeSlot: string;
+  expectedIncarnation?: string;
+  isCurrent?: () => boolean;
   events: ShellSocketEvents;
   createWebSocket?: (url: string) => WebSocketLike;
   setTimeoutFn?: typeof setTimeout;
@@ -157,6 +159,10 @@ export class ShellSocket {
   constructor(options: ShellSocketOptions) {
     const terminalRef = options.sessionName ? parseTerminalRefKey(options.sessionName) : null;
     if (!terminalRef || options.cwd) throw new Error("ShellSocket requires a terminal workspace/tab reference");
+    if (options.expectedIncarnation !== undefined
+      && (isHerdrTerminalRef(terminalRef) || !TerminalTabSchema.shape.incarnation.safeParse(options.expectedIncarnation).success)) {
+      throw new Error("ShellSocket requires a canonical terminal incarnation");
+    }
     this.opts = options;
     this.terminalRef = terminalRef;
     this.createWs = options.createWebSocket ?? defaultCreateWebSocket;
@@ -265,7 +271,7 @@ export class ShellSocket {
   }
 
   private openSocket(isReconnect: boolean): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.checkAuthority()) return;
     this.binaryInputSupported = false;
     this.hasWriteOwnership = false;
     // Per-connection resize bookkeeping: a fresh attach starts a new startup
@@ -328,6 +334,7 @@ export class ShellSocket {
         ? `&runtime=${encodeURIComponent(this.opts.runtimeSlot)}`
         : "";
     const chatSuffix = this.opts.chatId ? `&chat=${encodeURIComponent(this.opts.chatId)}` : "";
+    const incarnationSuffix = this.opts.expectedIncarnation ? `&expectedIncarnation=${encodeURIComponent(this.opts.expectedIncarnation)}` : "";
     const fromSeq = isReconnect && this.receivedOutput
       ? Math.min(this.lastSeqValue + 1, LIVE_TAIL_FROM_SEQ)
       : LIVE_TAIL_FROM_SEQ;
@@ -336,7 +343,7 @@ export class ShellSocket {
     const leaseSuffix = `&lease=${this.requestedOwnership}`;
     // Herdr terminals (spec 2701) attach through their own socket with the same frames.
     const path = isHerdrTerminalRef(this.terminalRef) ? "/ws/terminal/herdr" : "/ws/terminal/tab";
-    return `${base}${path}?workspaceId=${encodeURIComponent(this.terminalRef.workspaceId)}&tabId=${encodeURIComponent(this.terminalRef.tabId)}&client=electron&fromSeq=${fromSeq}${chatSuffix}${runtimeSuffix}${sizingSuffix}${leaseSuffix}&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`;
+    return `${base}${path}?workspaceId=${encodeURIComponent(this.terminalRef.workspaceId)}&tabId=${encodeURIComponent(this.terminalRef.tabId)}&client=electron&fromSeq=${fromSeq}${chatSuffix}${runtimeSuffix}${sizingSuffix}${leaseSuffix}${incarnationSuffix}&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`;
   }
 
   private scheduleReconnect(): void {
@@ -371,8 +378,17 @@ export class ShellSocket {
     return this.disposed || this.currentState === "ended" || this.currentState === "fatal";
   }
 
+  private checkAuthority(): boolean {
+    if (this.opts.isCurrent?.() !== false) return true;
+    this.pendingInput = [];
+    this.teardownSocket();
+    this.clearAllTimers();
+    this.setState("fatal", { code: "session_not_found" });
+    return false;
+  }
+
   private handleMessage(data: unknown): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.checkAuthority()) return;
     if (typeof data !== "string") {
       console.warn("[shell-socket] ignoring non-string websocket frame");
       return;
@@ -395,6 +411,15 @@ export class ShellSocket {
     }
     const frame = validated.data as unknown as Record<string, unknown>;
     const frameRef = frame.terminalRef as TerminalRef | undefined;
+    if (this.opts.expectedIncarnation) {
+      if (frame.type === "attached" && (frame.incarnation !== this.opts.expectedIncarnation
+        || frameRef?.workspaceId !== this.terminalRef.workspaceId || frameRef.tabId !== this.terminalRef.tabId)) {
+        this.pendingInput = [];
+        this.handleErrorFrame({ code: "attach_failed" });
+        return;
+      }
+      if (this.currentState !== "attached" && frame.type !== "attached" && frame.type !== "error") return;
+    }
     if (frameRef && (
       frameRef.workspaceId !== this.terminalRef.workspaceId ||
       frameRef.tabId !== this.terminalRef.tabId
@@ -630,7 +655,7 @@ export class ShellSocket {
   }
 
   private sendFrame(frame: Record<string, unknown>): void {
-    if (this.socket === null) return;
+    if (this.socket === null || !this.checkAuthority()) return;
     try {
       this.socket.send(JSON.stringify(frame));
     } catch (err: unknown) {

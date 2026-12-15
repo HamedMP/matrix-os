@@ -4,3 +4,6 @@ export * from "#studio/flags";
 export * from "#studio/computer-id";
 export * from "#studio/tab-ref";
 export * from "#studio/prefs";
+
+export * from "#studio/spaces";
+export * from "#studio/attention";

@@ -63,6 +63,11 @@
 /* Sidebar */
 .st-sidebar { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 0 8px 0 8px; gap: 4px; background: var(--studio-surface-chrome); }
 .st-sidebar-top { flex: none; overflow: auto; }
+.st-owner-space-list { list-style: none; margin: 0; padding: 0; }
+.st-owner-space-row { display: flex; align-items: center; }
+.st-owner-space-row > .st-row { flex: 1; min-width: 0; text-align: start; }
+.st-owner-space-row > .st-row[aria-pressed="true"] { background: var(--studio-sidebar-selected); }
+.st-owner-space-page { padding: 24px; }
 .st-sidebar-bottom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Section header `3031:101` */
@@ -223,3 +228,13 @@
 .st-tab-panels { flex: 1; min-height: 0; position: relative; }
 .st-tab-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
 .st-tab-panel[hidden] { display: none; }
+.st-inline-create { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding-right: 8px; }
+.st-inline-create-modes { display: flex; gap: 2px; }
+.st-inline-create-mode { height: 20px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--studio-text-muted); font: var(--studio-text-caption); cursor: pointer; }
+.st-inline-create-mode[aria-checked="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); box-shadow: inset 0 0 0 1px var(--studio-border-default); }
+.st-inline-create-field { display: flex; align-items: center; height: 24px; padding: 0 6px; border-radius: 4px; background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-border-strong); font: var(--studio-text-small); }
+.st-inline-create-field[data-invalid="true"] { box-shadow: inset 0 0 0 1px var(--studio-status-failed); }
+.st-inline-create-prefix { flex: none; color: var(--studio-text-faint); white-space: nowrap; }
+.st-inline-create-input { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--studio-text-primary); font: inherit; outline: none; }
+.st-inline-create-hint, .st-inline-create-error { font: var(--studio-text-caption); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-inline-create-error { color: var(--studio-status-failed); white-space: normal; }

@@ -1,3 +1,5 @@
+import type { StudioSpacesDatabase } from './studio-spaces/repository.js';
+import type { StudioAttentionDatabase } from './studio-attention/repository.js';
 import { randomUUID } from 'node:crypto';
 import {
   Kysely,
@@ -883,7 +885,7 @@ export interface AccountDeletionJobsTable {
 
 import type { GooglePurchaseTable, GoogleCheckoutAttributionTable } from './billing/google-tracking-migration.js';
 
-export interface PlatformDatabase {
+export interface PlatformDatabase extends StudioSpacesDatabase, StudioAttentionDatabase {
   preview_pairs: import('./preview-pair/types.js').PreviewPairsTable;
   preview_pair_fixtures: import('./preview-pair/types.js').PreviewPairFixturesTable;
   preview_pair_generations: import('./preview-pair/types.js').PreviewPairGenerationsTable;

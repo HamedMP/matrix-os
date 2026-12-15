@@ -1,3 +1,6 @@
+import { isHostedAdoptedHerdrWorkspaceId, type HostedHerdrSidebar } from "@matrix-os/contracts/herdr-terminals";
+import type { HostedHerdrRow } from "@matrix-os/terminal-runtime";
+import { adoptedHerdrTabFacts } from "../herdr/hosted-adoption.js";
 import type { TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import type { TerminalAgentStatusSource } from "./status-source.js";
 import { terminalRefKey } from "./status-source.js";
@@ -35,6 +38,7 @@ export interface TerminalTabFacts {
   agentStatus?: TerminalAgentStatus;
   statusMessage?: string;
   statusAt?: string;
+  sidebar?: HostedHerdrSidebar;
 }
 
 export type TerminalEvent =
@@ -69,12 +73,14 @@ export interface TerminalEventSubscriber {
   backlog?(): number;
   /** Whether this subscriber may see a tab; tabs it may not see never reach it. Default: every tab. */
   visible?(ref: TerminalRef): boolean;
+  includeAdoptedHerdr?: boolean;
 }
 
 interface SubscriberState extends TerminalEventSubscriber {
   lastTouched: number;
   needsSnapshot: boolean;
   missed: boolean;
+  adoptedSnapshotAt: number | null;
 }
 
 export interface TerminalEventSubscription {
@@ -163,7 +169,7 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
   const events: TerminalEvent[] = [];
   for (const [key, tab] of next) {
     const before = previous.get(key);
-    if (!before) {
+    if (!before || (tab.sidebar && JSON.stringify(before.sidebar) !== JSON.stringify(tab.sidebar))) {
       events.push({ kind: "created", ref: tab.ref, tab });
       continue;
     }
@@ -194,6 +200,7 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
 export function createTerminalEventHub(options: {
   runtime: { listWorkspaces(): Promise<TerminalWorkspace[]> };
   status: TerminalAgentStatusSource;
+  listAdopted?(): Promise<HostedHerdrRow[]>;
   now?: () => number;
   pollMs?: number;
   heartbeatMs?: number;
@@ -213,6 +220,30 @@ export function createTerminalEventHub(options: {
   let heartbeatTimer: NodeJS.Timeout | null = null;
   let ticking: Promise<void> | null = null;
   let stopped = false;
+  let adoptedGeneration = 0;
+  let adoptedReadStarted = 0;
+  let adoptedReadCompleted = 0;
+  let adoptedRows: HostedHerdrRow[] = [];
+  let readingAdopted = false;
+
+  function refreshAdopted() {
+    if (!options.listAdopted || readingAdopted || ![...subscribers].some((subscriber) => subscriber.includeAdoptedHerdr)) return;
+    readingAdopted = true;
+    const generation = adoptedGeneration;
+    const read = ++adoptedReadStarted;
+    void options.listAdopted().then((rows) => rows, (error: unknown) => {
+      console.warn("[gateway] adopted terminal event read failed", error instanceof Error ? error.name : "unknown_error");
+      return [];
+    }).then(async (rows) => {
+      if (stopped || generation !== adoptedGeneration) return;
+      adoptedRows = rows;
+      adoptedReadCompleted = read;
+      await ticking;
+      if (!stopped && generation === adoptedGeneration) await tick(false);
+    }).catch((error: unknown) => {
+      console.warn("[gateway] adopted terminal event publication failed", error instanceof Error ? error.name : "unknown_error");
+    }).finally(() => { readingAdopted = false; });
+  }
 
   function deliver(subscriber: SubscriberState, frame: TerminalEventFrame): boolean {
     try {
@@ -222,6 +253,17 @@ export function createTerminalEventHub(options: {
       console.warn("[gateway] terminal event send failed", error instanceof Error ? error.name : "unknown_error");
       return false;
     }
+  }
+
+  function invalidate(subscriber: SubscriberState): boolean {
+    if (subscriber.includeAdoptedHerdr && options.listAdopted) {
+      // Each invalidation fences every already-started read, even while the
+      // subscriber is still recovering from a previous gap.
+      subscriber.adoptedSnapshotAt = adoptedReadStarted + 1;
+    }
+    if (subscriber.missed) return true;
+    subscriber.missed = true;
+    return deliver(subscriber, { type: "missed", seq: ++seq });
   }
 
   function evict(subscriber: SubscriberState) {
@@ -239,6 +281,8 @@ export function createTerminalEventHub(options: {
     facts = null;
     done = new Map();
     attention = null;
+    adoptedGeneration++;
+    adoptedRows = [];
   }
 
   /** Recomputes attention; true when it changed. */
@@ -275,14 +319,19 @@ export function createTerminalEventHub(options: {
     heartbeatTimer.unref();
   }
 
-  async function tickNow() {
+  async function tickNow(includeRefresh: boolean) {
     for (const subscriber of [...subscribers]) {
       if (now() - subscriber.lastTouched > staleMs) evict(subscriber);
     }
     if (subscribers.size === 0) return;
+    if (includeRefresh) refreshAdopted();
     const [workspaces, statuses] = await Promise.all([options.runtime.listWorkspaces(), options.status.list()]);
     const listed = factsFrom(workspaces, statuses);
     const next = listed.facts;
+    for (const row of adoptedRows) {
+      const key = terminalRefKey(row.ref);
+      if (!next.has(key)) next.set(key, adoptedHerdrTabFacts(row));
+    }
     const events = facts ? diff(facts, next) : [];
     facts = next;
     done = listed.done;
@@ -291,24 +340,28 @@ export function createTerminalEventHub(options: {
     if (options.seen && refreshAttention()) frames.push(attentionFrame());
     const dead: SubscriberState[] = [];
     for (const subscriber of subscribers) {
+      const scopedSnapshotReady = subscriber.adoptedSnapshotAt !== null && adoptedReadCompleted >= subscriber.adoptedSnapshotAt;
+      const waitingForScope = subscriber.adoptedSnapshotAt !== null && !scopedSnapshotReady;
+      const visible = (ref: TerminalRef) => (subscriber.visible?.(ref) ?? true)
+        && (!waitingForScope || !isHostedAdoptedHerdrWorkspaceId(ref.workspaceId));
+      const visibleFrames = frames.filter((frame) => frame.type !== "event" || visible(frame.event.ref));
       const backedUp = (subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES;
       if (backedUp) {
-        if (!subscriber.missed && frames.length > 0) {
-          subscriber.missed = true;
-          if (!deliver(subscriber, { type: "missed", seq: ++seq })) dead.push(subscriber);
-        }
+        if ((visibleFrames.length > 0 || scopedSnapshotReady) && !invalidate(subscriber)) dead.push(subscriber);
         continue;
       }
-      if (subscriber.needsSnapshot || subscriber.missed) {
+      if (subscriber.missed && waitingForScope) continue;
+      if (subscriber.needsSnapshot || subscriber.missed || scopedSnapshotReady) {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
-        const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true);
+        if (scopedSnapshotReady) subscriber.adoptedSnapshotAt = null;
+        const visibleFacts = new Map([...next].filter(([, tab]) => visible(tab.ref)));
+        const tabs = snapshotTabs(visibleFacts);
         if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs })
           || (options.seen && !deliver(subscriber, visibleTo(subscriber, attentionFrame())))) dead.push(subscriber);
         continue;
       }
-      for (const frame of frames) {
-        if (frame.type === "event" && subscriber.visible && !subscriber.visible(frame.event.ref)) continue;
+      for (const frame of visibleFrames) {
         if (!deliver(subscriber, visibleTo(subscriber, frame))) {
           dead.push(subscriber);
           break;
@@ -318,9 +371,12 @@ export function createTerminalEventHub(options: {
     dead.forEach(evict);
   }
 
-  function tick(): Promise<void> {
-    ticking ??= tickNow().catch((error: unknown) => {
+  function tick(includeRefresh = true): Promise<void> {
+    ticking ??= tickNow(includeRefresh).catch((error: unknown) => {
       console.warn("[gateway] terminal event poll failed", error instanceof Error ? error.name : "unknown_error");
+      for (const subscriber of subscribers) {
+        if (subscriber.includeAdoptedHerdr && !invalidate(subscriber)) evict(subscriber);
+      }
     }).finally(() => { ticking = null; });
     return ticking;
   }
@@ -329,8 +385,14 @@ export function createTerminalEventHub(options: {
     subscribe(subscriber) {
       if (stopped) throw new Error("Terminal events are shutting down");
       if (subscribers.size >= MAX_SUBSCRIBERS) throw new Error("Terminal event capacity reached");
-      const state: SubscriberState = { ...subscriber, lastTouched: now(), needsSnapshot: true, missed: false };
+      const state: SubscriberState = {
+        ...subscriber, lastTouched: now(), needsSnapshot: true, missed: false,
+        adoptedSnapshotAt: subscriber.includeAdoptedHerdr && options.listAdopted ? adoptedReadStarted + 1 : null,
+        visible: (ref) => (!isHostedAdoptedHerdrWorkspaceId(ref.workspaceId) || subscriber.includeAdoptedHerdr === true)
+          && (subscriber.visible?.(ref) ?? true),
+      };
       subscribers.add(state);
+      refreshAdopted();
       startTimers();
       void tick();
       return {
@@ -346,8 +408,9 @@ export function createTerminalEventHub(options: {
             for (const subscriber of subscribers) {
               if (subscriber.needsSnapshot || subscriber.missed) continue;
               // A backed-up subscriber gets a fresh snapshot (and attention) once it drains.
-              if ((subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES) subscriber.missed = true;
-              else if (!deliver(subscriber, visibleTo(subscriber, frame))) dead.push(subscriber);
+              if ((subscriber.backlog?.() ?? 0) > MAX_BACKLOG_BYTES) {
+                if (!invalidate(subscriber)) dead.push(subscriber);
+              } else if (!deliver(subscriber, visibleTo(subscriber, frame))) dead.push(subscriber);
             }
             dead.forEach(evict);
           }

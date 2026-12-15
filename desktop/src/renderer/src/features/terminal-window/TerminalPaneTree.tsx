@@ -17,12 +17,14 @@ export interface PaneInfo {
   detail?: string;
   icon?: ReactNode;
   working?: boolean;
+  canSplit?: boolean;
 }
 
 export type PaneButton = "split-right" | "split-down" | "zoom" | "close";
 
 export interface TerminalPaneTreeProps {
   tab: PaneTab;
+  embedded?: boolean;
   /** The terminal in a pane; `focused` is the one that takes input. */
   renderPane(leaf: PaneLeaf, focused: boolean): ReactNode;
   paneInfo(leaf: PaneLeaf): PaneInfo;
@@ -134,10 +136,11 @@ function ButtonIcon({ id, zoomed }: { id: PaneButton; zoomed: boolean }) {
   return <X size={12} aria-hidden="true" />;
 }
 
-function PaneButtons({ title, zoomed, onButton }: { title: string; zoomed: boolean; onButton(button: PaneButton): void }) {
+function PaneButtons({ title, zoomed, canSplit, onButton }: { title: string; zoomed: boolean; canSplit: boolean; onButton(button: PaneButton): void }) {
   return (
     <span className="flex shrink-0 items-center">
       {PANE_BUTTONS.map((button) => {
+        if (!canSplit && (button.id === "split-right" || button.id === "split-down")) return null;
         const label = button.id === "zoom" && zoomed ? "Restore" : button.label;
         return (
           <Button key={button.id} variant="ghost" title={`${label} (${button.keys})`} aria-label={`${label} pane ${title}`}
@@ -158,7 +161,8 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
     <div className="flex h-7 shrink-0 items-center gap-1 border-b px-1 text-[11px]"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
       {/* The title is the drag handle; Escape or a drop outside any pane ends a drag with no change. */}
-      <button type="button" draggable aria-label={`Move ${info.title}`} title="Drag onto another pane to split there"
+      <button type="button" draggable={info.canSplit !== false} aria-label={`Move ${info.title}`}
+        title={info.canSplit === false ? undefined : "Drag onto another pane to split there"}
         onDragStart={(event) => {
           event.dataTransfer?.setData("text/plain", leaf.id);
           setDrag({ source: leaf.id, target: null });
@@ -171,7 +175,7 @@ function PaneHeader({ leaf, info, zoomed, props, setDrag }: {
         {info.working ? <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse rounded-full" style={{ background: FOCUS_OUTLINE }} /> : null}
         {info.detail ? <span className="min-w-0 truncate" style={secondaryText}>{info.detail}</span> : null}
       </button>
-      <PaneButtons title={info.title} zoomed={zoomed} onButton={(button) => props.onPaneButton(leaf.id, button)} />
+      <PaneButtons title={info.title} zoomed={zoomed} canSplit={info.canSplit !== false} onButton={(button) => props.onPaneButton(leaf.id, button)} />
     </div>
   );
 }
@@ -238,11 +242,12 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
   const [drag, setDrag] = useState<DragState>({ source: null, target: null });
   const area = useRef<HTMLDivElement>(null);
   const rects = paneRects(props.tab.root);
+  const Surface = props.embedded ? "div" : "main";
   // Every pane is a keyed child of one area, placed from the tree: a split,
   // close or move changes only its place, so its terminal is never remounted
   // (a remount would drop its screen). Zoom lays the zoomed pane over the others.
   return (
-    <main aria-label="Terminal" className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1.5" style={{ background: "var(--bg-app, var(--bg-sunken))" }}>
+    <Surface aria-label="Terminal" data-terminal-pane-layout className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1.5" style={{ background: "var(--bg-app, var(--bg-sunken))" }}>
       <div ref={area} className="relative min-h-0 min-w-0 flex-1">
         {leaves(props.tab.root).map((leaf) => (
           // Keyed by terminal, which a tab holds at most once: leaf ids change when a lone terminal first splits.
@@ -252,6 +257,6 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
           <Divider key={frame.id} frame={frame} area={area} covered={props.tab.zoom !== null} onResize={(ratio) => props.onResize(frame.id, ratio)} />
         ))}
       </div>
-    </main>
+    </Surface>
   );
 }

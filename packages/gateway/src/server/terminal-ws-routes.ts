@@ -1,9 +1,11 @@
+import { isHostedAdoptedHerdrWorkspaceId } from "@matrix-os/contracts/herdr-terminals";
+import { isHostedHerdrOwner, type HostedHerdrGateway } from "../herdr/hosted-adoption.js";
 import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod/v4";
 import { TerminalRuntimeSocketClient, TerminalFrameQueue } from "@matrix-os/terminal-runtime";
-import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema, TerminalTabSchema } from "@matrix-os/contracts";
 import { readPreviewTerminalOwner } from "../auth.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { hasActiveWorkspaceSessionForTerminalRef } from "../agent-session-manager.js";
@@ -12,6 +14,7 @@ import { parseTerminalInputCapabilityRequest, terminalFrameForInputCapabilities 
 import { createTerminalSizeLease } from "../terminal-size-lease.js";
 import { createTerminalLiveOwnership } from "../terminal-live-ownership.js";
 import { createTerminalWorkspaceProjectAdmission, terminalResourceOwnerId, terminalRuntimeRefAccess, shellWsMessageDataToString } from "../shell/index.js";
+import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalInputActivity } from "../terminal-agent/input-activity.js";
 
@@ -24,6 +27,7 @@ interface TerminalWebSocketRouteOptions {
   workspaceSessionRuntimeBridge: ReturnType<typeof createSessionRuntimeBridge>;
   terminalRuntimeOwnerIds: readonly string[];
   chatRepository: ChatRepository | null;
+  hostedHerdr?: HostedHerdrGateway;
   terminalWorkspaceProjectAdmission: ReturnType<typeof createTerminalWorkspaceProjectAdmission>;
   /** Records human keystrokes so automated sends wait for an unfinished draft. */
   terminalInputActivity?: TerminalInputActivity;
@@ -62,6 +66,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       const leaseResult = c.req.query("lease") === undefined
         ? { success: true as const, data: undefined }
         : z.enum(["exclusive", "observe"]).safeParse(c.req.query("lease"));
+      const incarnationResult = TerminalTabSchema.shape.incarnation.safeParse(c.req.query("expectedIncarnation"));
       const fromSeqRaw = c.req.query("fromSeq") ?? "0";
       const colsRaw = c.req.query("cols") ?? "120";
       const rowsRaw = c.req.query("rows") ?? "36";
@@ -81,6 +86,15 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       let principal: RequestPrincipal | null = null;
       let closed = false;
       let inputQueue: TerminalFrameQueue | null = null;
+      const retireStream = () => {
+        closed = true;
+        inputQueue?.close();
+        inputQueue = null;
+        if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
+        ownershipKey = null;
+        stream?.close();
+        stream = null;
+      };
 
       return {
         onOpen(_event, ws) {
@@ -108,20 +122,30 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             },
           });
           if (!refResult.success || !clientResult.success || !chatResult.success || !scrollCapabilityResult.success
-            || !attachmentTokenResult.success || !leaseResult.success || !validNumbers) {
+            || !attachmentTokenResult.success || !leaseResult.success || !incarnationResult.success || !validNumbers) {
             ws.send(JSON.stringify({ type: "error", code: "invalid_request", message: "Invalid request" }));
             ws.close();
             return;
           }
+          const expectedIncarnation = incarnationResult.data;
           void (async () => {
             principal = getPrincipal(c);
-            const resourceOwnerId = terminalResourceOwnerId(principal, readPreviewTerminalOwner(c));
-            const refAccess = await terminalRuntimeRefAccess(
+            const previewOwner = readPreviewTerminalOwner(c);
+            if (expectedIncarnation && (previewOwner || terminalRuntimeOwnerAccess(principal, terminalRuntimeOwnerIds) !== "allowed")) {
+              throw new Error("Exact terminal attachment requires the runtime owner");
+            }
+            const resourceOwnerId = terminalResourceOwnerId(principal, previewOwner);
+            const adopted = isHostedAdoptedHerdrWorkspaceId(refResult.data.workspaceId) ? options.hostedHerdr : undefined;
+            if (adopted && (!expectedIncarnation || previewOwner || chatResult.data || attachmentTokenResult.data
+              || !isHostedHerdrOwner(c, principal, adopted))) throw new Error("Hosted Herdr attachment denied");
+            const withWorkspace = <T>(run: () => Promise<T>) => adopted ? run() :
+              terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, refResult.data.workspaceId, "run", run);
+            const refAccess = adopted ? "allowed" : await terminalRuntimeRefAccess(
               principal,
               terminalRuntimeOwnerIds,
               terminalWorkspaceRuntime,
               refResult.data,
-              readPreviewTerminalOwner(c),
+              previewOwner,
             );
             if (refAccess === "not_found" || refAccess === "unavailable") {
               throw new Error("Terminal runtime reference denied");
@@ -157,86 +181,46 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
               requiresAttachmentToken: (ref) => hasActiveWorkspaceSessionForTerminalRef(homePath, ref),
             });
             const sizeLease = createTerminalSizeLease(refResult.data, (frame) => { stream?.send(frame); });
-            ownershipKey = `${principal.userId}:${refKey}`;
-            terminalLiveOwnership.attach({
-              key: ownershipKey,
-              viewerId: ownershipViewerId,
-              exclusive: leaseResult.data === "exclusive",
-              observe: leaseResult.data === "observe",
-              onRevoked: (epoch) => {
-                if (closed) return;
-                try {
-                  sizeLease.revoke();
-                  ws.send(JSON.stringify({
-                    type: "lease-revoked",
-                    terminalRef: refResult.data,
-                    epoch,
-                  }));
-                } catch (error: unknown) {
-                  logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
-                }
-              },
-            });
-            if (closed) {
-              terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
-              ownershipKey = null;
-              return;
-            }
-            const mode = clientResult.data === "cli"
-              && attachmentMode === "owner"
-              && terminalLiveOwnership.role(ownershipKey, ownershipViewerId) === "writer"
-              ? "hard" as const
-              : "soft" as const;
-            captureTerminalEvent("attach-request", { client: clientResult.data, mode });
-            stream = await terminalWorkspaceProjectAdmission.withWorkspace(
-              resourceOwnerId,
-              refResult.data.workspaceId,
-              "run",
-              async () => terminalWorkspaceRuntime.attach({
-                ref: refResult.data,
-                viewerId: `${clientResult.data}:${randomUUID()}`,
-                fromSeq,
-                mode,
-                size: { cols, rows },
-                onFrame: (frame) => {
+            const key = `${principal.userId}:${refKey}`;
+            const claimOwnership = () => {
+              terminalLiveOwnership.attach({
+                key,
+                viewerId: ownershipViewerId,
+                exclusive: leaseResult.data === "exclusive",
+                observe: leaseResult.data === "observe",
+                onRevoked: (epoch) => {
                   if (closed) return;
                   try {
-                    const capableFrame = terminalFrameForInputCapabilities(frame, binaryInputRequested, nativeScrollRequested);
-                    if (capableFrame.type === "attached" && ownershipKey) {
-                      const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
-                      const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
-                      ws.send(JSON.stringify({
-                        ...capableFrame,
-                        ownership: role,
-                        ...(leaseEpoch === null ? {} : { leaseEpoch }),
-                      }));
-                    } else {
-                      ws.send(JSON.stringify(capableFrame));
+                    sizeLease.revoke();
+                    ws.send(JSON.stringify({ type: "lease-revoked", terminalRef: refResult.data, epoch }));
+                  } catch (error: unknown) {
+                    logUnexpectedWsSendFailure("Terminal ownership revocation send failed", error);
+                  } finally {
+                    if (adopted) {
+                      retireStream();
+                      ws.close(1012, "Terminal lease retired");
                     }
                   }
-                  catch (error) { logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error); }
                 },
-                onClose: () => { if (!closed) ws.close(); },
-                onError: (error) => {
-                  captureTerminalEvent("runtime-error", { client: clientResult.data });
-                  logBestEffortFailure("Terminal tab runtime stream failed", error);
-                  if (!closed) {
-                    try { ws.send(JSON.stringify({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" })); }
-                    catch (sendError) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError); }
-                    ws.close();
-                  }
-                },
-              }),
-            );
-            if (closed) { stream.close(); stream = null; return; }
-            sizeLease.attached();
-            inputQueue?.resume(async (frame) => {
-              if (closed || !stream || !principal) return;
-              await terminalWorkspaceProjectAdmission.withWorkspace(
-                resourceOwnerId,
-                refResult.data.workspaceId,
-                "run",
-                async () => {
+              });
+              ownershipKey = key;
+            };
+            if (closed) return;
+            // Legacy clients claim on dispatch. A stale exclusive request on the
+            // exact path must not displace a writer before runtime admission.
+            if (!expectedIncarnation) claimOwnership();
+            const mode = !expectedIncarnation && clientResult.data === "cli"
+              && attachmentMode === "owner"
+              && terminalLiveOwnership.role(key, ownershipViewerId) === "writer"
+              ? "hard" as const
+              : "soft" as const;
+            let birthAcknowledged = false;
+            const resumeInput = () => {
+              if (!stream) return;
+              sizeLease.attached();
+              inputQueue?.resume(async (frame) => {
+                if (closed || !stream || !principal) return;
+                await withWorkspace(async () => {
                   if (closed || !stream || !attachmentMode || !ownershipKey) return;
                   terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
                   if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
@@ -250,9 +234,71 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
                   } else {
                     ws.send(JSON.stringify({ type: "error", code: "read_only", message: "Terminal is read-only" }));
                   }
-                },
-              );
-            });
+                });
+              });
+            };
+            captureTerminalEvent("attach-request", { client: clientResult.data, mode });
+            stream = await withWorkspace(async () => terminalWorkspaceRuntime.attach({
+              ref: refResult.data,
+              ...(expectedIncarnation ? { expectedIncarnation } : {}),
+              ...(adopted ? { adoptedHerdr: { authority: adopted.authority,
+                observe: leaseResult.data !== "exclusive" || attachmentMode !== "owner" } } : {}),
+              viewerId: `${clientResult.data}:${randomUUID()}`,
+              fromSeq,
+              mode,
+              size: { cols, rows },
+              onFrame: (frame) => {
+                if (closed) return;
+                try {
+                  if (expectedIncarnation && !birthAcknowledged) {
+                    if (frame.type === "canonical-size") return;
+                    if (frame.type !== "attached" || frame.incarnation !== expectedIncarnation
+                      || frame.terminalRef.workspaceId !== refResult.data.workspaceId
+                      || frame.terminalRef.tabId !== refResult.data.tabId) {
+                      closed = true;
+                      inputQueue?.close();
+                      try { ws.send(JSON.stringify({ type: "error", code: "attach_failed", message: "Shell attach failed" })); }
+                      finally { ws.close(); stream?.close(); }
+                      return;
+                    }
+                    claimOwnership();
+                    birthAcknowledged = true;
+                    resumeInput();
+                  }
+                  const capableFrame = terminalFrameForInputCapabilities(frame, binaryInputRequested, nativeScrollRequested);
+                  if (capableFrame.type === "attached" && ownershipKey) {
+                    const role = terminalLiveOwnership.role(ownershipKey, ownershipViewerId);
+                    const leaseEpoch = terminalLiveOwnership.leaseEpoch(ownershipKey, ownershipViewerId);
+                    ws.send(JSON.stringify({
+                      ...capableFrame,
+                      ownership: role,
+                      ...(leaseEpoch === null ? {} : { leaseEpoch }),
+                    }));
+                  } else {
+                    ws.send(JSON.stringify(capableFrame));
+                  }
+                }
+                catch (error) { logUnexpectedWsSendFailure("Terminal tab WebSocket send failed", error); }
+              },
+              onClose: () => {
+                if (closed) return;
+                retireStream();
+                if (adopted) ws.close(1012, "Terminal connection retired");
+                else ws.close();
+              },
+              onError: (error) => {
+                captureTerminalEvent("runtime-error", { client: clientResult.data });
+                logBestEffortFailure("Terminal tab runtime stream failed", error);
+                if (!closed) {
+                  try { ws.send(JSON.stringify({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" })); }
+                  catch (sendError) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError); }
+                  retireStream();
+                  ws.close();
+                }
+              },
+            }));
+            if (closed) { stream?.close(); stream = null; return; }
+            if (!expectedIncarnation || birthAcknowledged) resumeInput();
           })().catch((error: unknown) => {
             logBestEffortFailure("Terminal tab authorization failed", error);
             if (!closed) {
@@ -282,13 +328,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
         },
         onClose() {
           if (stream) captureTerminalEvent("close", { client: clientResult.success ? clientResult.data : undefined });
-          closed = true;
-          inputQueue?.close();
-          inputQueue = null;
-          if (ownershipKey) terminalLiveOwnership.detach(ownershipKey, ownershipViewerId);
-          ownershipKey = null;
-          stream?.close();
-          stream = null;
+          retireStream();
         },
       };
     }),

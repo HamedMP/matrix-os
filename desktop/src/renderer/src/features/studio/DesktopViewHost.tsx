@@ -4,6 +4,7 @@ import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { enterDesktopStudio, studioViewOwner, useStudioShell } from "../../stores/studio/studio-shell";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
+import { useLegacyTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { DesktopComputerBindingProvider } from "../settings/DesktopComputerBindingProvider";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
 import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
@@ -54,8 +55,10 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [shellAvailable, owner, active]);
 
+  const studio = Boolean(shellAvailable && owner && hydrated && active);
+  useLegacyTerminalAgentEvents(!studio);
   const brainAvailable = shellAvailable && isFlagOn(BRAIN_STUDIO_FLAG);
-  if (shellAvailable && owner && hydrated && active) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
+  if (studio) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
   return <DesktopComputerBindingProvider enabled={hasBrain && brainAvailable}>
     <NativeDesktopShell overlayOpen={overlayOpen} />
   </DesktopComputerBindingProvider>;

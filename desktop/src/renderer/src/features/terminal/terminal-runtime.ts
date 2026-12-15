@@ -2,7 +2,7 @@
 // Single live attachment app-wide (lesson L4); buffers cached LRU for instant
 // task switching (FR-022, SC-006).
 import { AttachManager, type SocketControl } from "./attach-manager";
-import { ShellSocket, type ShellSocketEvents } from "../../lib/shell-socket";
+import { ShellSocket, type ShellSocketEvents, type ShellSocketOptions } from "../../lib/shell-socket";
 import { useConnection } from "../../stores/connection";
 
 let manager: AttachManager | null = null;
@@ -16,8 +16,24 @@ let alternateSockets: {
   repaintsOnAttach?: boolean;
 } | null = null;
 
+// How many mounted consumers registered the current factory (Studio's terminals and
+// the Terminal window can both be mounted): it stays until the last one unregisters.
+let alternateSocketUsers = 0;
+
+/** Registers the local-terminal socket factory (`null` unregisters once). */
 export function setAlternateTerminalSockets(factory: typeof alternateSockets): void {
-  alternateSockets = factory;
+  if (factory) {
+    alternateSocketUsers = alternateSockets === factory ? alternateSocketUsers + 1 : 1;
+    alternateSockets = factory;
+    return;
+  }
+  alternateSocketUsers = Math.max(0, alternateSocketUsers - 1);
+  if (alternateSocketUsers === 0) alternateSockets = null;
+}
+
+/** herdr-core repaints the whole terminal on attach: no saved screen is drawn under its paint. */
+function repaintsOnAttach(sessionName: string): boolean {
+  return alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix);
 }
 
 function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: string): SocketControl {
@@ -33,10 +49,7 @@ function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: s
 }
 
 export function getAttachManager(): AttachManager {
-  manager ??= new AttachManager({
-    createSocket,
-    repaintsOnAttach: (sessionName) => alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix),
-  });
+  manager ??= new AttachManager({ createSocket, repaintsOnAttach });
   return manager;
 }
 
@@ -51,8 +64,19 @@ const paneScreens = new Map<string, string>();
  * every visible pane streams live. The window bounds how many exist (one per
  * pane, at most 16 per tab) and disposes each with its pane.
  */
-export function createPaneAttachManager(): AttachManager {
-  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP });
+export type ExactPaneAttachment = Pick<ShellSocketOptions, "baseUrl" | "runtimeSlot"> & {
+  expectedIncarnation: string;
+  current(): boolean;
+};
+
+export function createPaneAttachManager(exact?: ExactPaneAttachment): AttachManager {
+  return new AttachManager({
+    createSocket: exact ? (sessionName, events) => new ShellSocket({
+      baseUrl: exact.baseUrl, runtimeSlot: exact.runtimeSlot, expectedIncarnation: exact.expectedIncarnation,
+      isCurrent: exact.current, sessionName, events,
+    }) : createSocket,
+    sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach,
+  });
 }
 
 

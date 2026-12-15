@@ -1,3 +1,5 @@
+import { exportStudioSpacesOwner } from '../studio-spaces/account-data.js';
+import { exportStudioAttentionOwner } from '../studio-attention/account-data.js';
 import { z } from 'zod/v4';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
@@ -101,7 +103,9 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
       || credit.length>1000 || aiRequests.length>10000) {
       throw new Error('Platform export capacity exceeded');
     }
-    return { version:3,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+    const studioSpaces = await exportStudioSpacesOwner(trx.executor, owner);
+    const studioAttention = await exportStudioAttentionOwner(trx.executor, owner);
+    return { version:3,studioSpaces,studioAttention,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
       publicSites:{sites,versions,aliases,accessLinks,emailInvitations,viewerGrants,viewerSessions,deliveryOutbox,auditEvents},
       aiGatewayCredit:{ balances:credit, requests:aiRequests } };
   });

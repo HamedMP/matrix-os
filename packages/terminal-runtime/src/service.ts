@@ -25,6 +25,9 @@ import {
   createTerminalRuntimeEnvironment,
 } from "./runtime-environment.js";
 
+import { createHostedHerdrAdoption } from "./hosted-herdr-adoption.js";
+import { hostedHerdrAuthorityFromEnv } from "./hosted-herdr-registry.js";
+
 const ProjectConfigSchema = z.object({
   id: z.string().min(1).max(160),
   localPath: z.string().min(1).max(4096),
@@ -112,9 +115,19 @@ async function main(): Promise<void> {
     ...resolveTerminalRuntimeLimits(process.env),
   });
   await runtime.restoreAll();
+  const hostedAuthority = hostedHerdrAuthorityFromEnv(process.env);
+  const hostedRuntimeDir = process.env.XDG_RUNTIME_DIR ?? runtimeEnvironment.XDG_RUNTIME_DIR;
+  const hostedHerdr = hostedAuthority && hostedRuntimeDir ? {
+    authority: hostedAuthority,
+    adoption: createHostedHerdrAdoption({
+      homePath, uid, runtimeDir: hostedRuntimeDir,
+      sessions: (process.env.MATRIX_HERDR_IMPORT_SESSIONS ?? "").slice(0, 1_024).split(",").map((session) => session.trim()),
+    }),
+  } : undefined;
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
+    hostedHerdr,
     agentStatus: createTerminalAgentStatusIndex({ homePath, store }),
   });
   await server.start();

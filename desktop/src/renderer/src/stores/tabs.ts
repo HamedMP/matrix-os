@@ -29,6 +29,12 @@ export type TabKind =
 
 export type WorkRoute = "chat" | "projects" | "project";
 
+export interface StudioTerminalBirth {
+  source?: "hosted-herdr";
+  authority: string;
+  incarnation: string;
+}
+
 export interface Tab {
   id: string;
   kind: TabKind;
@@ -42,6 +48,8 @@ export interface Tab {
   chatView?: "index" | "draft" | "conversation";
   workRoute?: WorkRoute;
   sessionName?: string;
+  /** Studio pins this viewer to the exact owner runtime and catalog birth. */
+  studioTerminalBirth?: StudioTerminalBirth;
   slug?: string;
   appIdentity?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
@@ -71,9 +79,13 @@ export const FILES_WORKSPACE_TAB_SPEC = {
 const MAX_TABS = 24;
 
 function identityKey(
-  spec: Pick<Tab, "kind" | "projectSlug" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef">,
+  spec: Pick<Tab, "kind" | "projectSlug" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef" | "studioTerminalBirth">,
 ): string {
   if (spec.kind === "work") return "work";
+  if (spec.kind === "terminal" && spec.studioTerminalBirth) {
+    const { authority, incarnation } = spec.studioTerminalBirth;
+    return JSON.stringify([spec.kind, spec.sessionName, authority, incarnation]);
+  }
   if (spec.kind === "studio") return `studio|${spec.studioRef ? studioTabKey(spec.studioRef) : ""}`;
   return [
     spec.kind,
@@ -142,6 +154,7 @@ interface TabsState {
   terminalSessionRequestSequence: number;
   openTab(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   openTabInstance(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
+  openTerminalInBackground(title: string, sessionName: string, studioRef?: StudioTabRef): string;
   normalizeLegacyTabs(): void;
   updateChatRoute(
     id: string,
@@ -253,6 +266,15 @@ export const useTabs = create<TabsState>()((set, get) => ({
     return id;
   },
 
+  openTerminalInBackground: (title, sessionName, studioRef) => {
+    const spec = { kind: "terminal" as const, title, sessionName, studioRef };
+    const existing = get().tabs.find((tab) => identityKey(tab) === identityKey(spec));
+    if (existing) return existing.id;
+    const id = `tab-${++counter}`;
+    set((state) => ({ ...appendNewTab(state, { ...spec, id, closable: true }), activeTabId: state.activeTabId }));
+    return id;
+  },
+
   normalizeLegacyTabs: () => set((state) => {
     const normalized = normalizeRestoredTabs(state.tabs, state.activeTabId);
     if (!normalized) return state;
@@ -354,7 +376,7 @@ export const useTabs = create<TabsState>()((set, get) => ({
     const liveNames = new Set(liveSessionNames);
     const removedIds: Record<string, true> = {};
     for (const tab of state.tabs) {
-      if (tab.kind === "terminal" && !tab.sharedScopeId
+      if (tab.kind === "terminal" && !tab.sharedScopeId && !tab.studioTerminalBirth
         && (!tab.sessionName || !liveNames.has(tab.sessionName))) {
         removedIds[tab.id] = true;
       }

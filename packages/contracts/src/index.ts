@@ -292,6 +292,20 @@ export const TerminalWorkspaceSchema = z.discriminatedUnion("scope", [
 });
 
 export type TerminalWorkspace = z.infer<typeof TerminalWorkspaceSchema>;
+
+/** The explicit owner opt-in uses this shape beside the legacy workspace union. */
+const HostedHerdrGroupSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  name: SafeDisplayStringSchema.nullable(),
+});
+export const HostedHerdrWorkspaceSchema = TerminalWorkspaceBaseSchema.extend({
+  scope: z.literal("herdr"),
+  herdrSession: z.string().regex(/^(?!matrix(?:-|$))[a-z0-9][a-z0-9_-]{0,31}$/),
+  herdrSpace: HostedHerdrGroupSchema,
+  tabs: z.array(TerminalTabSchema.extend({ herdrTab: HostedHerdrGroupSchema, incarnation: TerminalTabSchema.shape.incarnation.unwrap() })).max(256),
+}).strict().refine((workspace) => workspace.tabs.every((tab) => tab.workspaceId === workspace.id));
+export type HostedHerdrWorkspace = z.infer<typeof HostedHerdrWorkspaceSchema>;
+
 export const SafeAssistantPreviewSourceTextSchema = boundedText(16_000, 64 * 1024)
   .refine((value) => !UNSAFE_ASSISTANT_PREVIEW_TEXT.test(value), { message: "Text is not safe for assistant preview display" });
 export const SafeAssistantPreviewTextSchema = boundedText(243, 1024)
@@ -777,6 +791,8 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
   TerminalServerEventBaseSchema.extend({ type: z.literal("scroll-state"), state: TerminalScrollStateSchema.nullable() }).strict(),
   TerminalServerEventBaseSchema.extend({
     type: z.literal("attached"),
+    /** Present when the runtime admitted an explicit expected tab birth. */
+    incarnation: TerminalTabSchema.shape.incarnation,
     canonicalSize: TerminalGridSizeSchema,
     nextSeq: z.number().int().min(0),
     capabilities: z.array(TerminalInputCapabilitySchema).max(8).optional(),

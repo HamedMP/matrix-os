@@ -34,6 +34,9 @@ import {
   type TerminalRuntimeResponse,
 } from "./socket-protocol.js";
 import type { TerminalScreenCapture } from "./screen-capture.js";
+import type { HostedHerdrAdoption } from "./hosted-herdr-adoption.js";
+import type { HostedHerdrAuthority } from "./hosted-herdr-registry.js";
+import { attachHostedHerdr } from "./hosted-herdr-stream.js";
 
 export interface TerminalRuntimeControlApi {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
@@ -42,7 +45,7 @@ export interface TerminalRuntimeControlApi {
   getCommandState?(ref: TerminalRef, expectedIncarnation?: string): Promise<TerminalCommandState>;
   captureScreen?(input: { workspaceId: string; tabId: string; lines: number }): Promise<TerminalScreenCapture | null>;
   getCommandResult?(ref: TerminalRef, expectedIncarnation: string): Promise<TerminalCommandResult>;
-  scrollState?(ref: TerminalRef, line?: number): Promise<TerminalScrollState | null>;
+  scrollState?(ref: TerminalRef, line?: number, expectedIncarnation?: string): Promise<TerminalScrollState | null>;
   listWorkspaces(): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
@@ -93,6 +96,7 @@ export interface TerminalRuntimeSocketServerOptions {
     list(): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
+  hostedHerdr?: { authority: HostedHerdrAuthority; adoption: HostedHerdrAdoption };
   maxConnections?: number;
   idleTimeoutMs?: number;
 }
@@ -138,6 +142,7 @@ export class TerminalRuntimeSocketServer {
     const server = this.server;
     if (!server) return;
     this.server = null;
+    this.options.hostedHerdr?.adoption.close();
     for (const socket of this.connections) {
       socket.end(encodeSocketResponseFrame({
         version: 1,
@@ -215,6 +220,13 @@ export class TerminalRuntimeSocketServer {
     socket.once("error", () => { inputQueue.close(); this.connections.delete(socket); });
   }
 
+  private ownedHerdr(authority: HostedHerdrAuthority) {
+    const configured = this.options.hostedHerdr;
+    if (!configured || configured.authority.ownerId !== authority.ownerId
+      || configured.authority.runtimeId !== authority.runtimeId) throw new TerminalRuntimeError("not_found");
+    return configured;
+  }
+
   private async handle(socket: Socket, raw: unknown): Promise<((raw: unknown) => Promise<void>) | null> {
     const parsed = TerminalRuntimeRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -225,7 +237,14 @@ export class TerminalRuntimeSocketServer {
       } satisfies TerminalRuntimeResponse));
       return null;
     }
-    if (parsed.data.operation === "Attach") return this.handleAttach(socket, parsed.data);
+    if (parsed.data.operation === "Attach") {
+      const { adoptedHerdr } = parsed.data.input;
+      if (adoptedHerdr) {
+        const { adoption, authority } = this.ownedHerdr(adoptedHerdr.authority);
+        return attachHostedHerdr(adoption, authority, socket, parsed.data.input);
+      }
+      return this.handleAttach(socket, parsed.data);
+    }
     try {
       const result = await this.dispatch(parsed.data);
       socket.end(encodeSocketResponseFrame({
@@ -254,14 +273,14 @@ export class TerminalRuntimeSocketServer {
   ): Promise<(raw: unknown) => Promise<void>> {
     socket.setTimeout(0);
     const ref = { workspaceId: request.input.workspaceId, tabId: request.input.tabId };
-    const resized = request.input.expectedIncarnation
-      ? await this.options.runtime.resize(ref, { ...request.input, mode: "soft" }, undefined,
-        request.input.expectedIncarnation)
+    const expectedIncarnation = request.input.expectedIncarnation;
+    const resized = expectedIncarnation
+      ? await this.options.runtime.resize(ref, { ...request.input, mode: "soft" }, undefined, expectedIncarnation)
       : await this.options.runtime.resize(ref, { ...request.input, mode: "soft" });
     const tab = resized.tabs.find((candidate) => candidate.id === ref.tabId);
-    if (!tab) throw new Error("Terminal tab not found");
-    const readSnapshot = () => request.input.expectedIncarnation
-      ? this.options.runtime.getSnapshot(ref, request.input.expectedIncarnation)
+    if (!tab || (expectedIncarnation && tab.incarnation !== expectedIncarnation)) throw new TerminalRuntimeError("not_found");
+    const readSnapshot = () => expectedIncarnation
+      ? this.options.runtime.getSnapshot(ref, expectedIncarnation)
       : this.options.runtime.getSnapshot(ref);
     const cursorFor = (snapshot: Awaited<ReturnType<typeof readSnapshot>>) => {
       const effectiveFromSeq = request.input.fromSeq === LIVE_TAIL_FROM_SEQ
@@ -276,20 +295,24 @@ export class TerminalRuntimeSocketServer {
     const send = (frame: TerminalServerFrame) => {
       if (!socket.destroyed) socket.write(encodeSocketResponseFrame(frame));
     };
-    // Open the handshake before native admission so startup input queues at the
-    // socket boundary and a slow native attachment cannot stall the client. The
-    // cursor here is provisional; replay-end carries the admitted cursor.
-    const provisional = cursorFor(await readSnapshot());
-    let nextSeq = provisional.nextSeq;
-    let revision = provisional.revision;
-    send({
+    let nextSeq = request.input.fromSeq;
+    let revision = tab.revision;
+    const sendAttached = () => send({
       type: "attached",
       terminalRef: ref,
       canonicalSize: resized.canonicalSize,
       revision,
       nextSeq,
+      ...(expectedIncarnation ? { incarnation: tab.incarnation } : {}),
       capabilities: this.options.runtime.scrollState ? ["binary-input-v1", "native-scroll-v1"] : ["binary-input-v1"],
     });
+    if (!expectedIncarnation) {
+      // Legacy clients queue startup input on the provisional handshake.
+      const provisional = cursorFor(await readSnapshot());
+      nextSeq = provisional.nextSeq;
+      revision = provisional.revision;
+      sendAttached();
+    }
     const decoder = new TextDecoder();
     const output = createTerminalOutputHandoff((data) => {
       const text = decoder.decode(data, { stream: true });
@@ -298,7 +321,7 @@ export class TerminalRuntimeSocketServer {
     socket.once("close", () => output.dispose());
     const viewer = await this.options.runtime.attach(ref, {
       viewerId: request.input.viewerId,
-      ...(request.input.expectedIncarnation ? { expectedIncarnation: request.input.expectedIncarnation } : {}),
+      ...(expectedIncarnation ? { expectedIncarnation } : {}),
       send: (data) => {
         try { output.write(data); }
         catch (error: unknown) {
@@ -336,6 +359,8 @@ export class TerminalRuntimeSocketServer {
       const effectiveFromSeq = admitted.effectiveFromSeq;
       nextSeq = admitted.nextSeq;
       revision = admitted.revision;
+      // An exact acknowledgement follows the viewer admission and fenced read.
+      if (expectedIncarnation) sendAttached();
       send({ type: "replay-start", terminalRef: ref, revision, fromSeq: effectiveFromSeq });
       if (snapshot) {
         if (effectiveFromSeq < snapshot.seq) {
@@ -359,9 +384,13 @@ export class TerminalRuntimeSocketServer {
       await detach();
       throw error;
     }
-    if (!socket.destroyed && request.input.mode === "hard") {
-      await this.options.runtime.resize(ref, request.input, request.input.viewerId);
-    }
+    const resizeViewer = (size: Parameters<TerminalRuntimeControlApi["resize"]>[1]) => expectedIncarnation
+      ? this.options.runtime.resize(ref, size, request.input.viewerId, expectedIncarnation)
+      : this.options.runtime.resize(ref, size, request.input.viewerId);
+    if (!socket.destroyed && request.input.mode === "hard") await resizeViewer(request.input);
+    const scrollState = (line?: number) => expectedIncarnation
+      ? this.options.runtime.scrollState?.(ref, line, expectedIncarnation)
+      : line === undefined ? this.options.runtime.scrollState?.(ref) : this.options.runtime.scrollState?.(ref, line);
     let scrollQueryPending = false;
     return async (raw) => {
       const frame = TerminalTabClientFrameSchema.parse(raw);
@@ -374,7 +403,7 @@ export class TerminalRuntimeSocketServer {
         // Read-only plugin startup must never hold typing or heartbeat frames.
         void (async () => {
           try {
-            const state = await this.options.runtime.scrollState?.(ref) ?? null;
+            const state = await scrollState() ?? null;
             if (!detached) send({ type: "scroll-state", terminalRef: ref, revision, state });
           } catch (error: unknown) {
             console.warn("[terminal-runtime] native scroll query failed", error instanceof Error ? error.name : "unknown_error");
@@ -384,13 +413,13 @@ export class TerminalRuntimeSocketServer {
         return;
       }
       if (frame.type === "scroll-to") {
-        const state = await this.options.runtime.scrollState?.(ref, frame.line) ?? null;
+        const state = await scrollState(frame.line) ?? null;
         send({ type: "scroll-state", terminalRef: ref, revision, state });
       }
       if (frame.type === "input") await viewer.write(frame.data);
       if (frame.type === "binary") await viewer.write(Buffer.from(frame.dataBase64, "base64"));
       if (frame.type === "resize") {
-        const workspace = await this.options.runtime.resize(ref, frame, request.input.viewerId);
+        const workspace = await resizeViewer(frame);
         revision = workspace.revision;
         send({ type: "canonical-size", terminalRef: ref, revision, canonicalSize: workspace.canonicalSize });
       }
@@ -416,6 +445,23 @@ export class TerminalRuntimeSocketServer {
         return this.options.runtime.completeNativeTab(request.input, request.input);
       }
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
+      case "DiscoverAdoptableHerdr": {
+        const { authority, adoption } = this.ownedHerdr(request.input);
+        return adoption.discover(authority);
+      }
+      case "ListAdoptedHerdr": {
+        const { authority, adoption } = this.ownedHerdr(request.input);
+        return adoption.list(authority);
+      }
+      case "AdoptHerdrPane": {
+        const { authority, adoption } = this.ownedHerdr(request.input.authority);
+        return adoption.adopt(authority, request.input.pane);
+      }
+      case "ReleaseHerdrPane": {
+        const { authority, adoption } = this.ownedHerdr(request.input.authority);
+        await adoption.release(authority, request.input.ref, request.input.incarnation);
+        return null;
+      }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
