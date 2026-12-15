@@ -3,3 +3,4 @@ export * from "./stream.js";
 export * from "./approvals.js";
 export * from "./spawn.js";
 export * from "./wait-graph.js";
+export * from "./race.js";

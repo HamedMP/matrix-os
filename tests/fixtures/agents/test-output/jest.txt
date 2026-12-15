@@ -1,0 +1,6 @@
+PASS src/sidebar.test.ts
+FAIL src/row.test.ts
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       2 failed, 18 passed, 20 total
+Snapshots:   0 total
+Time:        1.912 s
