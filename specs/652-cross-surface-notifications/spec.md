@@ -367,7 +367,7 @@ A11 implementation notes (ENG-453):
 - **C3 (#4288):**
   - Rate windows: minute windows use the scopes `push:<handle>:minute` and `dismiss:<handle>:minute`. Every 429 carries `Retry-After`.
   - Expired events: the relay answers `202 {accepted:0, unmatched:[]}` and sends nothing.
-  - Expo failures: rows for messages Expo never got are deleted, and the relay answers 503 so the gateway retries. A ticket error or an unreadable 2xx is final and never resent.
+  - Expo failures: rows for messages Expo never got are deleted, and the relay answers 503 so the gateway retries. A `MessageRateExceeded` ticket error is not final either: its row is deleted, and the relay answers 429 with `Retry-After: 30`, so the gateway waits, sends nothing directly and retries the event. Phones Expo accepted keep their rows and are not sent again. Dismissals answer the same 429. Any other ticket error, or an unreadable 2xx, is final and never resent.
   - Dismiss: messages carry at most 20 ids each, which is the phone schema's limit.
   - Guard: requests come in with the handle-wide bearer or an owned machine's epoch bearer, and the handle must have a running machine record.
   - Disabling devices: `DeviceNotRegistered` disables a device only if it has not registered again since the send.
@@ -822,6 +822,7 @@ Shutdown:
 | Two Settings windows save at once | The second `PUT` gets a 409 on the stale `revision`, and the client reloads. |
 | Approval expires unseen | The event becomes `expired`, and `resolve`/`dismiss` go out. The chat shows its existing expired state. |
 | `DeviceNotRegistered` | Before C4, the gateway deletes the token on the push ticket error. From C4, the platform disables the device from tickets or receipts. |
+| Expo rate-limits one phone (`MessageRateExceeded`, C3+) | The relay drops that phone's send and answers 429 with `Retry-After: 30`. The gateway retries the event after the wait without a direct send, and only that phone is sent again. Phones Expo accepted are not sent twice. |
 | Burst of finished replies | `collapseId` per chat replaces earlier copies. Past 3 pushes per owner in 60 s, the router sends one summary ("3 replies finished") and suppresses the rest of that minute. |
 | Phone signed in to another computer | From A2 the payload carries `handle`, and the tap switches computers first (A1). A push without it opens the target on the active computer, or the chat list if it isn't there. |
 | Notifications blocked on a device | Mobile: no token, so no push. Computers (B2+): `hello` reports `denied`, the router skips the device, and Settings explains how to allow it. |

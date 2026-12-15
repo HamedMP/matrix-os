@@ -19,7 +19,8 @@ import {
 // relay call reaches only its own owner's phones that it listed (AC-11, AC-19),
 // a phone another account holds is never offered back for a direct send (AC-21),
 // each event reaches each phone once, the per-computer limits hold, dead phones
-// are disabled, and an Expo outage never loses the push for the gateway's retry.
+// are disabled, and an Expo outage or a per-phone Expo rate limit never loses
+// the push for the gateway's retry.
 
 const T0 = new Date('2026-12-10T10:00:30.000Z');
 const MINUTE = 60_000;
@@ -307,6 +308,36 @@ describe('platform push relay (spec 652 C3)', () => {
 
     expect((await relayCall(app, 'alice', 'dismiss', { eventIds: [randomUUID()], badge: 0, phones: [a2.hash] })).status).toBe(202);
     expect(await disabledAt(db, a2.id)).toEqual(T0);
+  });
+
+  it('retries later only the phone Expo rate-limited, and never sends again to the phone it accepted', async () => {
+    expo.ticket = message => (message.to === a2.token
+      ? { status: 'error', message: 'too many messages', details: { error: 'MessageRateExceeded' } }
+      : { status: 'ok', id: 'ticket-a1' });
+
+    const limited = await relayCall(app, 'alice', 'push', pushBody([a1.hash, a2.hash]));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('30');
+    expect(await limited.json()).toEqual({ error: 'rate_limited' });
+    // The accepted phone keeps its send; the rate-limited phone has none, so the retry sends to it.
+    expect((await sends(db)).map(row => [row.device_id, row.status])).toEqual([[a1.id, 'accepted']]);
+    expect(await disabledAt(db, a2.id)).toBeNull();
+
+    expo.ticket = () => ({ status: 'ok', id: 'ticket-a2' });
+    const retried = await relayCall(app, 'alice', 'push', pushBody([a1.hash, a2.hash]));
+    expect(await retried.json()).toEqual({ accepted: 2, unmatched: [] });
+    expect(expo.messages.map(message => message.to).toSorted()).toEqual([a1.token, a2.token, a2.token].toSorted());
+    expect((await sends(db)).map(row => [row.device_id, row.status, row.ticket_id]).toSorted())
+      .toEqual([[a1.id, 'accepted', 'ticket-a1'], [a2.id, 'accepted', 'ticket-a2']].toSorted());
+  });
+
+  it('answers 429 when Expo rate-limits a dismissal, so the computer dismisses again later', async () => {
+    expo.ticket = () => ({ status: 'error', message: 'too many messages', details: { error: 'MessageRateExceeded' } });
+
+    const limited = await relayCall(app, 'alice', 'dismiss', { eventIds: [randomUUID()], badge: 0, phones: [a2.hash] });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('30');
+    expect(await disabledAt(db, a2.id)).toBeNull();
   });
 
   it('answers 503 when Expo is unavailable and keeps the event sendable for the retry', async () => {

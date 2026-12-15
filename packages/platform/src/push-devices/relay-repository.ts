@@ -14,6 +14,8 @@ import type { PushDevicesDatabase } from './schema.js';
 type PushDb = Kysely<PushDevicesDatabase>;
 
 const DEVICE_NOT_REGISTERED = 'DeviceNotRegistered';
+/** Expo's "too many messages to this device for now": not final, so the event is sent again later. */
+const MESSAGE_RATE_EXCEEDED = 'MessageRateExceeded';
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 /** Expo usually has a receipt ready within 15 minutes. */
@@ -125,7 +127,8 @@ export async function settleRelaySends(db: PushDb, input: {
   if (!input.sends.length) return;
   await db.transaction().execute(async (trx) => {
     for (const { sendId, outcome } of input.sends) {
-      if (outcome.status === 'unsent') {
+      // Dropped rather than recorded, so a retry of the event sends to this device again.
+      if (outcome.status === 'unsent' || isRetryableExpoError(outcome)) {
         await trx.deleteFrom('push_sends').where('id', '=', sendId).where('status', '=', 'queued').execute();
         continue;
       }
@@ -142,6 +145,11 @@ export async function settleRelaySends(db: PushDb, input: {
 
 export function isDeviceNotRegistered(outcome: ExpoSendOutcome | ExpoReceipt): boolean {
   return outcome.status === 'error' && outcome.error === DEVICE_NOT_REGISTERED;
+}
+
+/** Expo refused the message for now, not for good: the computer should retry the event after a wait. */
+export function isRetryableExpoError(outcome: ExpoSendOutcome): boolean {
+  return outcome.status === 'error' && outcome.error === MESSAGE_RATE_EXCEEDED;
 }
 
 export interface PushReceiptPassResult {
