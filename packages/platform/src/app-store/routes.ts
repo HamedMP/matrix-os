@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { registerAppStoreIntentRoute } from './intents-route.js';
+import { registerAppStoreRegionRoute } from './region-route.js';
 import { registerAppStoreRestoreRoute } from './restore-route.js';
 import type { AppStorePurchaseOptions, AppStoreRouteContext } from './route-helpers.js';
 import type { AppStoreStatusOptions } from './status.js';
@@ -17,5 +18,6 @@ export function createAppStoreRoutes(ctx: AppStoreRouteContext): Hono {
   registerAppStoreIntentRoute(app, ctx);
   registerAppStoreTransactionRoute(app, ctx);
   registerAppStoreRestoreRoute(app, ctx);
+  registerAppStoreRegionRoute(app, ctx);
   return app;
 }

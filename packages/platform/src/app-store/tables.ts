@@ -129,6 +129,15 @@ export interface AppStoreStripeConflictsTable {
   completed_at: NullableTimestamp;
 }
 
+/** The computer an App Store subscription built, and the environment it was bought in (spec 2796). */
+export interface AppStoreMachinesTable {
+  machine_id: string;
+  clerk_user_id: string;
+  original_transaction_id: string;
+  environment: AppStoreEnvironment;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 /** The App Store tables of `PlatformDatabase`. */
 export interface AppStoreTables {
   app_store_accounts: AppStoreAccountsTable;
@@ -139,4 +148,5 @@ export interface AppStoreTables {
   app_store_request_windows: AppStoreRequestWindowsTable;
   app_store_job_runs: AppStoreJobRunsTable;
   app_store_stripe_conflicts: AppStoreStripeConflictsTable;
+  app_store_machines: AppStoreMachinesTable;
 }

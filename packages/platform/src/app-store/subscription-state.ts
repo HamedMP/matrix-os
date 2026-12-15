@@ -3,7 +3,6 @@ import {
   DEFAULT_BILLING_PLAN_DEFINITIONS,
   getRuntimeAccessDecision,
   parseBillingEntitlementRecord,
-  resolveServerType,
   type BillingEntitlement,
   type RuntimeCatalog,
 } from '../billing.js';
@@ -12,6 +11,7 @@ import { ownerOnFreePlan } from '../free-tier/free-checkout-guard.js';
 import { logEvent } from '../structured-log.js';
 import type { AppleSubscriptionState } from './apple-state.js';
 import { LIVE_PAID_STATUSES } from './entitlement-source.js';
+import { appStorePlanServerType } from './plans-for-sale.js';
 import { syncAppStoreComputer } from './runtime-actions.js';
 import type { SupportPages } from './support-pages.js';
 import { takeOverStripeComputer } from './takeover.js';
@@ -32,6 +32,8 @@ export interface StoredAppStoreSubscription {
   expires_at: Date | null;
   grace_expires_at: Date | null;
   environment: AppStoreEnvironment;
+  /** Where the computer is built; null until the owner chose (builds.ts). */
+  region_slug: string | null;
 }
 
 /** The owner an Apple purchase is linked to: undefined when none, null for a deleted account's tombstone. */
@@ -156,7 +158,7 @@ export async function storeAppStoreSubscription(trx: PlatformDB, input: {
         OR (${storedPeriod} = ${newPeriod} AND app_store_subscriptions.last_signed_at <= excluded.last_signed_at))`,
   ]))).returning('original_transaction_id').executeTakeFirst();
   const stored = await trx.executor.selectFrom('app_store_subscriptions')
-    .select(['original_transaction_id', 'clerk_user_id', 'plan_slug', 'status', 'expires_at', 'grace_expires_at', 'environment'])
+    .select(['original_transaction_id', 'clerk_user_id', 'plan_slug', 'status', 'expires_at', 'grace_expires_at', 'environment', 'region_slug'])
     .where('original_transaction_id', '=', transaction.originalTransactionId).executeTakeFirstOrThrow();
   return { ...stored, applied: Boolean(applied) };
 }
@@ -199,6 +201,22 @@ export async function recordAppStoreSubscriptionTransaction(trx: PlatformDB, inp
   return { firstSeen: row?.inserted === true };
 }
 
+/**
+ * Sets where the subscription's computer is built, once: a region already
+ * chosen stands. Returns the region the subscription now has.
+ */
+export async function chooseAppStoreRegion(
+  trx: PlatformDB,
+  subscription: Pick<StoredAppStoreSubscription, 'original_transaction_id'>,
+  regionSlug: string,
+): Promise<{ region_slug: string | null }> {
+  const row = await trx.executor.updateTable('app_store_subscriptions')
+    .set({ region_slug: sql<string>`coalesce(region_slug, ${regionSlug})` })
+    .where('original_transaction_id', '=', subscription.original_transaction_id)
+    .returning('region_slug').executeTakeFirst();
+  return { region_slug: row?.region_slug ?? null };
+}
+
 export function deriveAppStoreEntitlement(
   clerkUserId: string,
   subscription: StoredAppStoreSubscription,
@@ -222,7 +240,8 @@ export function deriveAppStoreEntitlement(
     maxRuntimeSlots: 1,
     includedRuntimeSlots: plan.includedRuntimeSlots,
     addonRuntimeSlots: 0,
-    defaultServerType: resolveServerType(runtimeCatalog, plan.defaultCatalogSku, 'region_fsn1') ?? '',
+    // The size sold in the region the computer is built in; none until the owner chose one.
+    defaultServerType: appStorePlanServerType(runtimeCatalog, plan.slug, subscription.region_slug) ?? '',
     allowedServerTypes,
     stripeSubscriptionId: null,
     stripePriceId: null,
@@ -316,7 +335,7 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
 }): Promise<'applied' | 'stale' | 'refused'> {
   const { clerkUserId, state, now } = input;
   const freeOwner = await ownerOnFreePlan(trx, clerkUserId);
-  const subscription = await storeAppStoreSubscription(trx, {
+  let subscription = await storeAppStoreSubscription(trx, {
     clerkUserId, state, from: 'apple', regionSlug: null, claimedBy: 'purchase', now,
   });
   if (subscription.clerk_user_id !== clerkUserId) return 'refused';
@@ -328,10 +347,7 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
     const regionSlug = firstSeen ? await fulfillAppStoreIntent(trx, {
       clerkUserId, productId: state.transaction.product.productId, transactionId: state.transaction.transactionId, now,
     }) : null;
-    if (regionSlug) {
-      await trx.executor.updateTable('app_store_subscriptions').set({ region_slug: regionSlug })
-        .where('original_transaction_id', '=', subscription.original_transaction_id).where('region_slug', 'is', null).execute();
-    }
+    if (regionSlug) subscription = { ...subscription, ...await chooseAppStoreRegion(trx, subscription, regionSlug) };
   }
   const result = await applyAppStoreEntitlement(trx, {
     clerkUserId, subscription, runtimeCatalog: input.runtimeCatalog, freeOwner, pages: input.pages, now,
