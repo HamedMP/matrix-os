@@ -5,10 +5,11 @@ import type { NotificationEventsTable } from "./events-schema.js";
 import type { AttentionRequest } from "./request-source.js";
 import type { CanonicalRunNotification } from "./run-source.js";
 import type { ThreadNotification } from "./thread-source.js";
+import type { AgentNotification } from "./agent-source.js";
 import { unresolvedNotificationPredicate, watchedNotificationUpdate } from "./event-status.js";
 
 export type NotificationEvent = Selectable<NotificationEventsTable>;
-export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification;
+export type NotificationWork = AttentionRequest | CanonicalRunNotification | ThreadNotification | AgentNotification;
 export function createNotificationRepository(db: Kysely<NotificationDatabase>, ownerId: string) {
   return {
     async insert(request: NotificationWork, dueAt = request.createdAt.getTime() + 15_000, state: "open" | "suppressed" = "open") {
@@ -17,6 +18,7 @@ export function createNotificationRepository(db: Kysely<NotificationDatabase>, o
         source_ref: request.ref, chat_id: request.chatId, run_id: request.runId, title: "Matrix OS", preview: null,
         message_seq: "messageSeq" in request ? request.messageSeq : null,
         thread_id: request.source === "coding_agent" ? request.threadId : null,
+        agent_item_id: request.source === "agents" ? request.agentItemId : null,
         urgency: request.kind === "approval" || request.kind === "question" ? "high" : "normal",
         state, phone_send_after: new Date(dueAt),
         evaluated_at: null, claimed_at: null, claim_token: null, push_attempts: 0,

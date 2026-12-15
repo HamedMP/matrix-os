@@ -205,7 +205,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         channelId: attention.kind === "reply_finished" || attention.kind === "run_failed" ? "replies" : "attention",
         interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
         collapseId: attention.kind === "reply_finished"
-          ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.threadId) : attention.id,
+          ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.type === "thread" ? attention.target.threadId : attention.target.itemId) : attention.id,
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
       ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
     }));

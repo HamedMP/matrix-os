@@ -3,7 +3,7 @@
  * adds the tables it first needs as a new version: A2 adds push tokens.
  */
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
-import { addCanonicalRunNotifications, addCodingAgentNotifications, addComputerNotificationDelivery, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
+import { addAgentNotifications, addCanonicalRunNotifications, addCodingAgentNotifications, addComputerNotificationDelivery, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
 import { createPushConsentSchema, reconcileLegacyPushTokens } from "./push-consent-schema.js";
 import { addNotificationDismissalColumns } from "./dismissal-worker.js";
 import { createNotificationDevicesTable, type NotificationDevicesTable } from "./device-store.js";
@@ -102,6 +102,8 @@ const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
     // Keep both the existing deadline (including null) and banner receipts.
     await trx.updateTable("notification_events").set({ state: "open" }).where("state", "=", "delivered").execute();
   } },
+  // Reserved: 11 WS-4 (agents), 12 WS-17, 13 WS-13 (program D24).
+  { version: 11, name: "agent_notifications", up: addAgentNotifications },
 ];
 
 /**
