@@ -9,7 +9,7 @@ import { useState } from "react";
 import { AppDetail } from "./app-detail";
 import { AppArtwork } from "./app-presentation";
 import { MyApps } from "./my-apps";
-import { appsView, useAppsComputer, useOnline, type AppsLocation, type AppsPlaceProps } from "./place";
+import { appsView, useAppsComputer, useOnline, type AppsPlaceProps } from "./place";
 import { StoreItem } from "./store-item";
 import { StoreResults } from "./store-results";
 
@@ -181,9 +181,3 @@ export const AppsPlace = (props: AppsPlaceProps) => {
     </section>
   );
 };
-
-export const appsSearchLocation = (location: AppsLocation): AppsLocation => ({
-  view: "store",
-  computerId: location.computerId,
-  query: "",
-});

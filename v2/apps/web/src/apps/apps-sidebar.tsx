@@ -6,7 +6,14 @@ import type { ReactNode } from "react";
 
 import { AppArtwork, lastOpenedLabel, sharingLabel } from "./app-presentation";
 import matrixStoreIcon from "./assets/matrix-store.png";
-import { appsNewShortcut, appsSearchShortcut, appsView, useAppsComputer, type AppsPlaceProps } from "./place";
+import {
+  appsNewShortcut,
+  appsSearchShortcut,
+  appsView,
+  focusAppsSearch,
+  useAppsComputer,
+  type AppsPlaceProps,
+} from "./place";
 
 const Group = ({ label, children }: { readonly label: string; readonly children: ReactNode }) => (
   <section aria-label={label} className="pt-2">
@@ -20,10 +27,7 @@ export const AppsSidebar = (props: AppsPlaceProps & { readonly activeApp?: Insta
   const { computer, installed } = useAppsComputer(location);
   const store = { computerId: computer?.id, view: "store" } as const;
   const selected = (app: InstalledApp) => activeApp?.id === app.id && activeApp.computerId === app.computerId;
-  const search = () => {
-    if (searchRef?.current) searchRef.current.focus();
-    else onNavigate({ ...store, query: "" });
-  };
+  const search = () => focusAppsSearch(searchRef?.current, store, onNavigate);
   const recent = installed
     .filter((app) => app.lastOpenedAt)
     .toSorted((a, b) => (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? ""))

@@ -9,6 +9,7 @@ import { StatusDot } from "@mos/ui/components/status";
 import { Link, useMatchRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { ArrowUpRight, Layers, LayoutList, Plus } from "lucide-react";
 
+import { AppsShellSidebar } from "../apps/shell";
 import { computerIcon, computerMeta, computerStatus } from "../labels";
 import { Finder, setFinderOpen } from "../library/finder";
 import { useAllItems, useEffectiveScope } from "../library/live";
@@ -27,6 +28,8 @@ export const Sidebar = () => {
   const matchRoute = useMatchRoute();
   if (matchRoute({ to: "/settings" }) !== false) return <SettingsSidebar />;
   if (matchRoute({ to: "/files" }) !== false || matchRoute({ to: "/file" }) !== false) return <FilesSidebar />;
+  if (matchRoute({ to: "/apps" }) !== false || matchRoute({ to: "/app/$computerId/$appId" }) !== false)
+    return <AppsShellSidebar />;
   if (matchRoute({ to: "/chats/$tabId" }) !== false) return <ChatSidebar />;
   return <LibrarySidebar />;
 };

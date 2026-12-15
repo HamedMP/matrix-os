@@ -8,6 +8,7 @@ export type ShortcutScope =
   | "confirm"
   | "files"
   | "chat"
+  | "apps"
   | "folder-picker"
   | "new-project"
   | "new-session-menu"
@@ -274,6 +275,16 @@ export const shortcutGroups = (bindings: Bindings, macDesktop = false): readonly
       },
       { id: "files-order", label: "Ascending / descending", keys: ["⌃", "⌥", "⌘", "↑ ↓"], scope: "files" },
       { id: "files-group", label: "Group by none / kind / date", keys: ["⌃", "⌥", "⌘", "0 5 6"], scope: "files" },
+    ],
+  },
+  {
+    id: "apps",
+    title: "Apps",
+    description: "In Apps or an installed app tab.",
+    modifierGroup: null,
+    shortcuts: [
+      { id: "apps-search", label: "Search apps", keys: ["⌘", "K"], scope: "apps", shadows: "go-to" },
+      { id: "apps-new", label: "New app", keys: ["⌘", "N"], scope: "apps", shadows: "chat-new" },
     ],
   },
   {

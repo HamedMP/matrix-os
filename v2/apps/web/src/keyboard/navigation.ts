@@ -1,7 +1,9 @@
+import { AppRequest } from "@mos/client";
 import { ComputerId, FilePath, ProjectId, SpaceId } from "@mos/contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 
+import { SavedAppsLocation } from "../apps/place";
 import { lastFilesPath } from "../files/paths";
 import { closePlace, currentPlaces, isPlaceOpen, onCloseBlocked, placeKey, type Place } from "./places";
 
@@ -25,6 +27,14 @@ export const placeOfMatch = (match: Match | undefined): Place | undefined => {
       return { kind: "new-space" };
     case "/files":
       return { kind: "files" };
+    case "/apps": {
+      const search = SavedAppsLocation.safeParse(match.search);
+      return { kind: "apps", search: search.success ? search.data : {} };
+    }
+    case "/app/$computerId/$appId": {
+      const app = AppRequest.safeParse(match.params);
+      return app.success ? { kind: "installed-app", ...app.data } : undefined;
+    }
     case "/file": {
       const path = FilePath.safeParse(field(match.search, "path"));
       return path.success ? { kind: "file", path: path.data } : undefined;
@@ -50,14 +60,15 @@ export const placeOfMatch = (match: Match | undefined): Place | undefined => {
 
 export const useCurrentPlace = () => {
   const router = useRouter();
-  const key = useRouterState({
+  const identity = useRouterState({
     select: (state) => {
       const place = placeOfMatch(state.matches.at(-1));
+      if (place?.kind === "apps") return JSON.stringify(place);
       return place ? placeKey(place) : undefined;
     },
   });
   useEffect(() => onCloseBlocked((place) => void goToPlace(router, place)), [router]);
-  return useMemo(() => (key ? placeOfMatch(router.state.matches.at(-1)) : undefined), [key, router]);
+  return useMemo(() => (identity ? placeOfMatch(router.state.matches.at(-1)) : undefined), [identity, router]);
 };
 
 export const goToPlace = (router: Router, place: Place) => {
@@ -74,6 +85,10 @@ export const goToPlace = (router: Router, place: Place) => {
       return router.navigate({ to: "/spaces/new" });
     case "files":
       return router.navigate({ to: "/files", search: { path: lastFilesPath() } });
+    case "apps":
+      return router.navigate({ to: "/apps", search: place.search });
+    case "installed-app":
+      return router.navigate({ to: "/app/$computerId/$appId", params: place });
     case "file":
       return router.navigate({ to: "/file", search: { path: place.path } });
     case "computer":

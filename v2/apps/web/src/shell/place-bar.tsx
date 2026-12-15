@@ -8,17 +8,20 @@ import { startTarget } from "../library/scope";
 import { computersPort, useComputers } from "../computers/use-computers";
 import { runNewTerminal } from "../terminal/keys";
 import { activeLook, displayFacts } from "../terminal/looks";
-import { useCallback, type ReactElement } from "react";
+import { use, useCallback, type ReactElement } from "react";
 import { IconButton } from "@mos/ui/components/icon-button";
 import { PlaceTab } from "@mos/ui/components/place-tab";
 import { AgentIcon, agentNames } from "@mos/ui/components/agent-icon";
 import { AgentStatus } from "@mos/ui/components/agent-status";
 import { Button } from "@mos/ui/components/button";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { List, PanelLeft, Pencil, Plus, X } from "lucide-react";
+import { List, PanelLeft, Pencil, Plus, Search, X } from "lucide-react";
+
+import { appsSearchShortcut, focusAppsSearch } from "../apps/place";
+import { AppsSearchContext, navigateApps } from "../apps/shell";
 
 import { useBindings } from "../keyboard/keymap";
-import { goToPlace } from "../keyboard/navigation";
+import { closeActivePlace, goToPlace } from "../keyboard/navigation";
 import { closePlace, placeKey, usePlaces, type Place } from "../keyboard/places";
 import { setFinderOpen } from "../library/finder";
 import { placeView, type PlaceView } from "../library/place-view";
@@ -39,6 +42,13 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
   const factsOf = useFactsByComputer();
   const remote = useComputers();
   const actions = useLibraryActions();
+  const searchRef = use(AppsSearchContext);
+  const appsLocation =
+    current?.kind === "apps"
+      ? current.search
+      : current?.kind === "installed-app"
+        ? { computerId: current.computerId }
+        : undefined;
   const currentKey = current ? placeKey(current) : undefined;
 
   const showingView = useRouterState({ select: (state) => Reflect.get(state.location.search, "view") });
@@ -79,8 +89,8 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
           if (!view) return null;
           const active = key === currentKey;
           const close = () => {
-            const next = closePlace(key);
-            if (active && next) void goToPlace(router, next);
+            if (active) closeActivePlace(router);
+            else closePlace(key);
           };
           const tab = (
             <PlaceTab
@@ -131,7 +141,17 @@ export const PlaceBar = ({ current, collapsed }: { current: Place | undefined; c
       </span>
       <span className="flex-1" />
       <span className="app-no-drag" data-finder-anchor="">
-        <IconButton label="Find any session ⌘K" icon={<List />} onClick={() => setFinderOpen(true)} />
+        {appsLocation ? (
+          <IconButton
+            label={`Search apps · ${appsSearchShortcut}`}
+            icon={<Search />}
+            onClick={() =>
+              focusAppsSearch(searchRef?.current, appsLocation, (search) => void navigateApps(router, search))
+            }
+          />
+        ) : (
+          <IconButton label="Find any session ⌘K" icon={<List />} onClick={() => setFinderOpen(true)} />
+        )}
       </span>
       {actions.ui}
     </div>

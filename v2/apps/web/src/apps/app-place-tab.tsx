@@ -91,7 +91,7 @@ const AppRuntimeView = ({
   if (!Component) return failure(appErrorCopy("unavailable"));
   return (
     <section aria-label={name} className="size-full min-h-0 overflow-auto">
-      <Component windowId={`apps-${computerId}-${appId}`} />
+      <Component windowId={`apps-${computerId}-${appId}`} inPlace />
     </section>
   );
 };

@@ -1,14 +1,16 @@
 import { AppIcon } from "@mos/ui/components/app-icon";
-import { useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 
+import { FilesBrowser } from "../files/browser";
 import { FilesApp } from "../files/files-app";
+import { homePath } from "../files/paths";
 import { ComputersApp } from "./computers";
 import { NotesApp } from "./notes";
 import { claimShelvedNote, shelveNote } from "./notes-store";
 import { SettingsApp } from "./settings";
 import { TerminalApp } from "../terminal/terminal-app";
 
-export type AppProps = { readonly windowId: string };
+export type AppProps = { readonly windowId: string; readonly inPlace?: boolean };
 
 export type MatrixApp = {
   readonly id: string;
@@ -19,6 +21,11 @@ export type MatrixApp = {
   readonly instances: "single" | "many";
   readonly onOpen?: (windowId: string, siblings: readonly string[]) => void;
   readonly onClose?: (windowId: string) => void;
+};
+
+const FilesInPlace = () => {
+  const [path, setPath] = useState(homePath);
+  return <FilesBrowser path={path} onNavigate={setPath} showPlaces={false} />;
 };
 
 const builtIn: readonly MatrixApp[] = [
@@ -34,7 +41,7 @@ const builtIn: readonly MatrixApp[] = [
     id: "files",
     name: "Files",
     icon: <AppIcon name="files" />,
-    component: FilesApp,
+    component: ({ inPlace }) => (inPlace ? <FilesInPlace /> : <FilesApp />),
     size: { width: 1040, height: 640 },
     instances: "many",
   },

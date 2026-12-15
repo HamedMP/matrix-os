@@ -21,3 +21,5 @@ export const useWorld = (): WorldSnapshot => {
 export const useDispatch = () => useClient().dispatch;
 
 export const useTerminals = () => useClient().terminals;
+
+export const useApps = () => useClient().apps;

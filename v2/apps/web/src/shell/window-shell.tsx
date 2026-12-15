@@ -6,15 +6,17 @@ import { ResizeHandle } from "@mos/ui/components/resize-handle";
 import { WindowCloseDot } from "@mos/ui/components/window-close-dot";
 import { cn } from "@mos/ui/lib/utils";
 import { Outlet, useRouter } from "@tanstack/react-router";
-import { ChevronLeft, ChevronRight, FolderOpen, Layers, PanelLeft, Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderOpen, Layers, LayoutGrid, PanelLeft, Settings } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { AppsSearchContext } from "../apps/shell";
 import { ModeSwitcher } from "../desktop/mode-switcher";
-import { useCurrentPlace } from "../keyboard/navigation";
-import { openPlace } from "../keyboard/places";
+import { goToPlace, useCurrentPlace } from "../keyboard/navigation";
+import { currentPlaces, openPlace } from "../keyboard/places";
 import { ShortcutsSheet } from "../keyboard/shortcuts-sheet";
 import { lastFilesPath } from "../files/paths";
 import { useKeyboard } from "../keyboard/use-keyboard";
+import { Finder } from "../library/finder";
 import { placeView } from "../library/place-view";
 import { TerminalKeys } from "../terminal/keys";
 import { useWorld } from "../world";
@@ -53,11 +55,13 @@ export const WindowShell = () => {
   const collapsed = useSidebarCollapsed();
   const sidebarWidth = useSidebarWidth();
   const shellRef = useRef<HTMLDivElement>(null);
+  const appsSearch = useRef<HTMLInputElement>(null);
   const [resizing, setResizing] = useState(false);
-  useKeyboard();
+  useKeyboard(appsSearch);
   const current = useCurrentPlace();
   const onSettings = current?.kind === "settings";
   const onFiles = current?.kind === "files" || current?.kind === "file";
+  const onApps = current?.kind === "apps" || current?.kind === "installed-app";
   const currentExists = current !== undefined && placeView(current, world) !== undefined;
 
   useEffect(() => {
@@ -91,9 +95,9 @@ export const WindowShell = () => {
         <IconButton
           label="Library"
           icon={<Layers />}
-          active={!onSettings && !onFiles}
+          active={!onSettings && !onFiles && !onApps}
           tooltipSide="right"
-          onClick={() => void router.navigate({ to: "/" })}
+          onClick={() => void router.navigate({ to: onApps ? "/computers" : "/" })}
         />
         <IconButton
           label="Files"
@@ -101,6 +105,23 @@ export const WindowShell = () => {
           active={onFiles}
           tooltipSide="right"
           onClick={() => void router.navigate({ to: "/files", search: { path: lastFilesPath() } })}
+        />
+        <IconButton
+          label="Apps"
+          icon={<LayoutGrid />}
+          active={onApps}
+          tooltipSide="right"
+          onClick={() => {
+            if (current?.kind === "apps") return;
+            const tab = currentPlaces().find((place) => place.kind === "apps");
+            void goToPlace(
+              router,
+              tab ?? {
+                kind: "apps",
+                search: current?.kind === "installed-app" ? { computerId: current.computerId } : {},
+              },
+            );
+          }}
         />
         <span className="flex-1" />
         <IconButton
@@ -125,16 +146,20 @@ export const WindowShell = () => {
         />
       </div>
 
-      <div className="shell-sidebar flex" inert={collapsed}>
-        <Sidebar />
-      </div>
-
-      <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
-        <PlaceBar current={current} collapsed={collapsed} />
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
+      <AppsSearchContext value={appsSearch}>
+        <div className="shell-sidebar flex" inert={collapsed}>
+          <Sidebar />
         </div>
-      </main>
+
+        <main className="shell-workspace flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background">
+          <PlaceBar current={current} collapsed={collapsed} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <Outlet />
+          </div>
+        </main>
+      </AppsSearchContext>
+
+      {onApps ? <Finder /> : null}
 
       <div className="shell-status">
         <StatusBar />

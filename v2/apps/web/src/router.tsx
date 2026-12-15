@@ -1,6 +1,11 @@
+import { AppRequest } from "@mos/client";
 import { ComputerId, ProjectId, SpaceId } from "@mos/contracts";
 import { createHashHistory, createRootRoute, createRoute, createRouter, redirect } from "@tanstack/react-router";
 
+import { InstalledAppPlace } from "./apps/app-place-tab";
+import { AppsPlace } from "./apps/apps-place";
+import { parseAppsLocation } from "./apps/place";
+import { useAppsShell } from "./apps/shell";
 import { ChatScreen } from "./chat/chat-screen";
 import { DesktopShell } from "./desktop/desktop-shell";
 import { FileTab } from "./files/file-tab";
@@ -21,6 +26,7 @@ import { ComputerPlace } from "./terminal/computer-place";
 import { AddComputer } from "./computers/add-computer";
 import { AllComputersPlace } from "./computers/computer-page";
 import { SpaceRoute } from "./computers/space-route";
+import { useApps } from "./world";
 
 const Root = () => (useMode() === "desktop" ? <DesktopShell /> : <WindowShell />);
 
@@ -40,6 +46,10 @@ const redirectTo = (place: Place) => {
       return redirect({ to: "/spaces/new" });
     case "files":
       return redirect({ to: "/files", search: { path: lastFilesPath() } });
+    case "apps":
+      return redirect({ to: "/apps", search: place.search });
+    case "installed-app":
+      return redirect({ to: "/app/$computerId/$appId", params: place });
     case "file":
       return redirect({ to: "/file", search: { path: place.path } });
     case "computer":
@@ -129,6 +139,28 @@ const fileRoute = createRoute({
   component: FileTab,
 });
 
+const appsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/apps",
+  validateSearch: parseAppsLocation,
+  component: function AppsRoute() {
+    const props = useAppsShell(appsRoute.useSearch());
+    return <AppsPlace {...props} />;
+  },
+});
+
+const installedAppRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/app/$computerId/$appId",
+  params: {
+    parse: (params) => AppRequest.parse(params),
+    stringify: ({ computerId, appId }) => ({ computerId, appId }),
+  },
+  component: function InstalledAppRoute() {
+    return <InstalledAppPlace {...installedAppRoute.useParams()} apps={useApps()} />;
+  },
+});
+
 const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/chats/$tabId",
@@ -169,6 +201,8 @@ export const router = createRouter({
     spaceRoute,
     filesRoute,
     fileRoute,
+    appsRoute,
+    installedAppRoute,
     chatRoute,
   ]),
   history: createHashHistory(),

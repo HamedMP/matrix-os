@@ -1,6 +1,9 @@
+import { AppRequest } from "@mos/client";
 import { ComputerId, FilePath, ProjectId, SpaceId } from "@mos/contracts";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
+
+import { SavedAppsLocation } from "../apps/place";
 
 const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("computer"), computerId: ComputerId }),
@@ -14,6 +17,8 @@ const Place = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("new-space") }),
   z.object({ kind: z.literal("files") }),
   z.object({ kind: z.literal("file"), path: FilePath }),
+  z.object({ kind: z.literal("apps"), search: SavedAppsLocation }),
+  AppRequest.extend({ kind: z.literal("installed-app") }),
 ]);
 export type Place = z.infer<typeof Place>;
 
@@ -40,6 +45,7 @@ export const placeKey = (place: Place) => {
   if (place.kind === "project") return `project:${place.projectId}`;
   if (place.kind === "space") return `space:${place.spaceId}`;
   if (place.kind === "file") return `file:${place.path}`;
+  if (place.kind === "installed-app") return `installed-app:${place.computerId}:${place.appId}`;
   return place.kind;
 };
 
@@ -54,7 +60,18 @@ const guards = new Map<Place["kind"], CloseGuard>();
 const placeLimit = 20;
 
 export const openPlace = (place: Place) => {
-  if (places.some((open) => placeKey(open) === placeKey(place))) return;
+  const key = placeKey(place);
+  const existing = places.find((open) => placeKey(open) === key);
+  if (existing) {
+    if (
+      place.kind === "apps" &&
+      existing.kind === "apps" &&
+      JSON.stringify(existing.search) !== JSON.stringify(place.search)
+    ) {
+      publish(places.map((open) => (open === existing ? place : open)));
+    }
+    return;
+  }
   const next = [...places, place];
   while (next.length > placeLimit) {
     const index = next.slice(0, -1).findIndex((open) => guards.get(open.kind)?.(open, false) !== false);
