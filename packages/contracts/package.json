@@ -46,7 +46,8 @@
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
-    "./onboarding-guardian": "./src/onboarding-guardian.ts"
+    "./onboarding-guardian": "./src/onboarding-guardian.ts",
+    "./growth": "./src/growth/index.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
@@ -60,6 +61,7 @@
     "#chatgpt-plan-wire": "./src/chatgpt-plan-wire.ts",
     "#canonical-chat-import-parts": "./src/canonical-chat-import-parts.ts",
     "#local-chat-import/*": "./src/local-chat-import/*.ts",
+    "#growth/*": "./src/growth/*.ts",
     "#chat-subagent": "./src/chat-subagent.ts",
     "#private-preview": "./src/private-preview.ts",
     "#bots": "./src/bots/index.ts",

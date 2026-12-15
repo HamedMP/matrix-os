@@ -30,7 +30,7 @@ export function createAccountDeletionRoutes(options: {
   webhookSecret?: string;
   publishableKey?: string;
   exportData?(owner: string, cursor?: string): Promise<AccountDeletionExport>;
-  exportPlatformData?(owner:string): Promise<unknown>;
+  exportPlatformData?(owner:string, waitlistCursor?: string): Promise<unknown>;
   registerAppleAuthorization?(owner:string,code:string):Promise<void>;
   recordRecipientLifecycle?(event:{userId:string;state:'active'|'inactive'|'deleted';eventId:string;eventAt:Date}):Promise<void>;
   recordSessionTermination?(sessionId:string):Promise<void>;
@@ -65,7 +65,13 @@ export function createAccountDeletionRoutes(options: {
           if(!query.success)return c.json({error:'Invalid request'},422);
           const status=await options.service.get(owner);
           if (status.status==='processing'||status.status==='completed'||(status.status==='scheduled'&&status.erasesAfter&&Date.parse(status.erasesAfter)<=Date.now())) return c.json({error:'Data is no longer available for download.'},409);
-          if(path.endsWith('/platform')){if(!options.exportPlatformData)return c.json(unavailable(),503);c.header('Content-Disposition','attachment; filename="matrix-account.json"');return c.json(await options.exportPlatformData(owner));}
+          if (path.endsWith('/platform')) {
+            const cursor = z.uuid().optional().safeParse(query.data.cursor);
+            if (!cursor.success) return c.json({error:'Invalid request'},422);
+            if (!options.exportPlatformData) return c.json(unavailable(),503);
+            c.header('Content-Disposition','attachment; filename="matrix-account.json"');
+            return c.json(await options.exportPlatformData(owner, cursor.data));
+          }
           if (!options.exportData) return c.json(unavailable(),503);
           return c.json(await options.exportData(owner,query.data.cursor));
         }
