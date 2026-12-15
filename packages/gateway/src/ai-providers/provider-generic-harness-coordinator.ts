@@ -792,6 +792,7 @@ export function createProviderGenericHarnessCoordinator(options: {
     supportedHarnessKinds: [
       "claude" as const,
       "codex" as const,
+      "antigravity" as const,
       "hermes" as const,
       "openclaw" as const,
       ...CodingHarnessSchema.options.filter((harness) => enabledCodingHarnesses.has(harness)),

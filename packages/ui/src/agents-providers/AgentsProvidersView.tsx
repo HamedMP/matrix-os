@@ -6,7 +6,7 @@ import { ProviderWorkflowClientError } from "./provider-workflow-client.js";
 import { hasConfiguredConnection, hasStaleHermesConnection, resolveHarnessConnection, isNativeAccountSource } from "./harness-connection.js";
 import { updateWorkflowRowStatus } from "./workflow-row-status.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
+import { type ProviderHarnessKind, type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
 import { RetainedHarnessAction } from "./RetainedHarnessAction.js";
 import { AccountsPanel } from "./AccountsPanel.js";
 import { AccountLifecycleActions } from "./AccountLifecycleActions.js";
@@ -114,7 +114,7 @@ export function AgentsProvidersView({
   const [addOpen, setAddOpen] = useState(false);
   const [connectRequests, setConnectRequests] = useState<Record<string, number>>({});
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [expandedRowKind, setExpandedRowKind] = useState<ProviderWorkflowUICapability["harness"] | null>(null);
+  const [expandedRowKind, setExpandedRowKind] = useState<ProviderHarnessKind | null>(null);
   if (stateClient !== workflowClient) {
     setStateClient(workflowClient); setWorkflowCapabilities([]); setOperationIds({}); setWorkflowStatus({}); setHistoryLoader(undefined); setConnectRequests({}); setExpandedRowId(null); setExpandedRowKind(null); setWorkflowPermission("unknown"); setSubscriptionTarget(null);
   }
@@ -321,7 +321,7 @@ export function AgentsProvidersView({
                     : undefined}
 
                 /> : null}
-                {!guided && harness.installState === "missing" && harness.harness !== "codex" && harness.harness !== "claude" ? <CatalogSetupPanel
+                {!guided && harness.installState === "missing" && harness.harness !== "codex" && harness.harness !== "claude" && harness.harness !== "antigravity" ? <CatalogSetupPanel
                   entry={catalog ?? { harness: harness.harness as "pi" | "opencode" | "hermes" | "openclaw", displayName: harness.displayName, installState: "missing", available: false, runnable: false, setupAction: "none", safeReason: "runtime_unavailable" }}
                   disabled={mutationsDisabled} onSetupHarness={onSetupHarness} onRefresh={refreshSettings} /> : null}
                 {!guided ? <>{connected || legacyNative ? connectionCard() : <ConnectionFallback harness={harness} source={source} workflowPermission={workflowPermission} disabled={mutationsDisabled} onRefresh={refreshSettings} onSetupHarness={onSetupHarness} />}</> : null}

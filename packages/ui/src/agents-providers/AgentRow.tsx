@@ -11,7 +11,9 @@ export function HarnessIcon({ harness }: { harness: ProviderHarnessKind }) {
     <span
       className="matrix-ap-agent-logo"
       // White upstream marks retain the canonical artwork background in both appearances.
-      style={harness === "opencode" || harness === "pi" ? { background: CODING_AGENT_ARTWORK[harness].background } : undefined}
+      // Antigravity's tile is white, so it keeps a hairline edge on light surfaces.
+      style={harness === "opencode" || harness === "pi" ? { background: CODING_AGENT_ARTWORK[harness].background }
+        : harness === "antigravity" ? { background: CODING_AGENT_ARTWORK.antigravity.background, boxShadow: "inset 0 0 0 1px rgb(0 0 0 / 0.12)" } : undefined}
       aria-hidden="true"
     >
       <img

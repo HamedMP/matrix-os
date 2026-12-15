@@ -208,6 +208,7 @@ import {
   createLazyOpenClawRpc,
 } from "./agent-config/runtime-services.js";
 import { createGenericHarnessModelCatalogReader } from "./ai-providers/generic-harness-model-catalog.js";
+import { createAntigravityCliProbe } from "./coding-agents/antigravity-cli.js";
 import { createDefaultProviderCliAccountLifecycleCoordinator } from "./ai-providers/provider-cli-account-lifecycle.js";
 import { createProviderDriverInventoryReader } from "./ai-providers/provider-driver-inventory.js";
 import {
@@ -1384,6 +1385,8 @@ export async function createGateway(config: GatewayConfig) {
     openClawRpc,
   });
   await agentRuntimeServices.controller.reconcile();
+  // One bounded `agy models` probe feeds Antigravity's driver, catalog and readiness.
+  const antigravityProbe = createAntigravityCliProbe({ homePath });
   const genericHarnessModelCatalog = createGenericHarnessModelCatalogReader({
     homePath,
     enabledHarnesses: codingAgentWorkspaceAgents.filter(
@@ -1402,7 +1405,7 @@ export async function createGateway(config: GatewayConfig) {
     matrixAnthropicConnection: async () => terminalRuntimeOwnerId ? matrixAnthropicRuntime?.service?.observe(terminalRuntimeOwnerId) : undefined,
     exposeClaudeProfileAccount: true,
     codexNativeKeyReadiness: createCodexNativeKeyReadinessReader({ homePath }),
-    nativeHarnessCatalogReader: genericHarnessModelCatalog,
+    nativeHarnessCatalogReader: genericHarnessModelCatalog, antigravityProbe,
     hermesRuntimeSource: agentRuntimeServices.systemRuntimeSources.hermes,
     openclawRuntimeSource: agentRuntimeServices.source,
     homePath,
@@ -1416,7 +1419,7 @@ export async function createGateway(config: GatewayConfig) {
       : undefined,
     driverInventory: createProviderDriverInventoryReader({
       detectAgentInstallations: agentCredentialLauncher.detectAgentInstallations,
-      runtimeSource: agentRuntimeServices.source,
+      runtimeSource: agentRuntimeServices.source, antigravityProbe,
     }),
     ...(codexExecutable ? { codexLocalObservation: () => agentCredentialLauncher.observeCodexLocalCredential({
       executable: codexExecutable,

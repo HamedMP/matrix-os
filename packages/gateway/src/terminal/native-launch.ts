@@ -25,22 +25,29 @@ export function terminalNativeOrdinaryCommand(raw: TerminalManagedLaunch): strin
   return ["sh", "-lc", [selected.command, ...selected.args].join(" ")];
 }
 type Runner = (command: string, args: string[], options: { cwd: string; timeout: number; env: Record<string, string> }) => Promise<{ stdout: string; stderr: string }>;
-/** Interactive native CLI commands, not Chat wrappers. Inherits each native permission
- * configuration and installs no tool/hook/extension, Bash permission or grant. */
-export function createTerminalNativeLauncher(options: { homePath: string; nodePrefix?: string; searchDirectories?: string[]; runCommand?: Runner }) {
+/** The fixed directories Terminal searches for native agent CLIs. */
+export function terminalNativeSearchDirectories(options: { homePath: string; nodePrefix?: string; searchDirectories?: string[] }): { home: string; prefix: string; directories: string[] } {
   const home = resolve(options.homePath), prefix = resolve(options.nodePrefix ?? process.env.MATRIX_NODE_PREFIX ?? "/opt/matrix/runtime/node");
   const directories = options.searchDirectories ?? [join(home, ".local", "bin"), join(prefix, "bin"), "/opt/matrix/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   if (directories.length > 32 || directories.some(path => !isAbsolute(path) || /[\0\r\n:]/.test(path))) throw new Error("Terminal launch unavailable");
+  return { home, prefix, directories };
+}
+/** Resolve one harness's executable exactly as the Terminal launcher does. */
+export async function resolveTerminalNativeExecutable(harness: TerminalHarness, directories: readonly string[]): Promise<string | undefined> {
+  for (const directory of directories) {
+    const candidate = join(directory, commands[harness].command);
+    try { await access(candidate, constants.X_OK); const path = await realpath(candidate); if ((await stat(path)).isFile()) return path; }
+    catch (error) { if (!(error instanceof Error && "code" in error && ["ENOENT", "EACCES", "ENOTDIR"].includes(String(error.code)))) throw error; }
+  }
+  return undefined;
+}
+/** Interactive native CLI commands, not Chat wrappers. Inherits each native permission
+ * configuration and installs no tool/hook/extension, Bash permission or grant. */
+export function createTerminalNativeLauncher(options: { homePath: string; nodePrefix?: string; searchDirectories?: string[]; runCommand?: Runner }) {
+  const { home, prefix, directories } = terminalNativeSearchDirectories(options);
   const env = { HOME: home, MATRIX_HOME: home, MATRIX_NODE_PREFIX: prefix, PATH: directories.join(":"), TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8" };
   const exec = promisify(execFile), run: Runner = options.runCommand ?? ((command, args, input) => exec(command, args, { ...input, encoding: "utf8", maxBuffer: 128 * 1024 }));
-  async function executable(harness: TerminalHarness) {
-    for (const directory of directories) {
-      const candidate = join(directory, commands[harness].command);
-      try { await access(candidate, constants.X_OK); const path = await realpath(candidate); if ((await stat(path)).isFile()) return path; }
-      catch (error) { if (!(error instanceof Error && "code" in error && ["ENOENT", "EACCES", "ENOTDIR"].includes(String(error.code)))) throw error; }
-    }
-    return undefined;
-  }
+  const executable = (harness: TerminalHarness) => resolveTerminalNativeExecutable(harness, directories);
   async function ready(harness: TerminalHarness) {
     const path = await executable(harness);
     if (!path) return { installState: "missing" as const };
