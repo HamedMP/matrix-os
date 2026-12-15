@@ -19,6 +19,7 @@ import FolderDownloadIcon from "@hugeicons/core-free-icons/FolderDownloadIcon";
 import IdentityCardIcon from "@hugeicons/core-free-icons/IdentityCardIcon";
 import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 
+import { AppleSubscriptionNotice } from "@/components/purchase/AppleSubscriptionNotice";
 import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
 import { Icon, Spacer, type IconData } from "@/components/ui";
 import {
@@ -31,6 +32,8 @@ import {
   type AccountDeletionAction,
 } from "@/lib/account-deletion";
 import { saveAccountRecords } from "@/lib/account-records-file";
+import { appStoreBillingView, billingDate, deletionBillingSentence, type AppleBilling } from "@/lib/app-store/billing";
+import { useAppStoreBilling } from "@/lib/queries/use-app-store-billing";
 import { useAccountDeletion, useAccountExport } from "@/lib/queries/use-account-deletion";
 import type { AccountDeletionStatus } from "@/lib/requests";
 
@@ -49,7 +52,6 @@ function openLink(url: string) {
 
 export default function DeleteAccountScreen() {
   const deletion = useAccountDeletion();
-  const { theme } = useUnistyles();
 
   if (!deletion.enabled) {
     return (
@@ -59,16 +61,9 @@ export default function DeleteAccountScreen() {
     );
   }
   if (deletion.status) {
-    return <DeletionDetails status={deletion.status} deletion={deletion} />;
+    return <DeletionWithBilling status={deletion.status} deletion={deletion} />;
   }
-  if (deletion.isPending) {
-    return (
-      <SettingsPage>
-        <Spacer size="3xl" />
-        <ActivityIndicator testID="account-deletion-loading" color={theme.v2.appColors.ink} />
-      </SettingsPage>
-    );
-  }
+  if (deletion.isPending) return <Loading testID="account-deletion-loading" />;
   // Without a known state there is no safe action to offer but a retry.
   return (
     <SettingsPage>
@@ -81,7 +76,42 @@ export default function DeleteAccountScreen() {
   );
 }
 
-function DeletionDetails({ status, deletion }: { status: AccountDeletionStatus; deletion: AccountDeletion }) {
+function Loading({ testID }: { testID: string }) {
+  const { theme } = useUnistyles();
+  return (
+    <SettingsPage>
+      <Spacer size="3xl" />
+      <ActivityIndicator testID={testID} color={theme.v2.appColors.ink} />
+    </SettingsPage>
+  );
+}
+
+/**
+ * Who bills the owner (7.7, on iOS and Android): Apple's plan, `unknown` when
+ * status v2 failed, null when Apple bills nothing. `pending` until v2
+ * answers: what deletion does to billing is not said before then.
+ */
+function useAppleBilling(): AppleBilling | null | "pending" {
+  const billing = useAppStoreBilling({ prices: false, android: true });
+  if (!billing.enabled) return null;
+  if (!billing.status) return billing.isPending ? "pending" : { kind: "unknown" };
+  const view = appStoreBillingView(billing.status);
+  if (view?.kind !== "app_store" || view.state === "ended") return null;
+  const appStore = view.entitlement.appStore;
+  return { kind: "apple", planLabel: view.planLabel, endsOn: appStore?.autoRenew === false ? billingDate(appStore.expiresAt) : null };
+}
+
+function DeletionWithBilling({ status, deletion }: { status: AccountDeletionStatus; deletion: AccountDeletion }) {
+  const appleBilling = useAppleBilling();
+  if (appleBilling === "pending") return <Loading testID="account-billing-loading" />;
+  return <DeletionDetails status={status} deletion={deletion} appleBilling={appleBilling} />;
+}
+
+function DeletionDetails({ status, deletion, appleBilling }: {
+  status: AccountDeletionStatus;
+  deletion: AccountDeletion;
+  appleBilling: AppleBilling | null;
+}) {
   const [actionError, setActionError] = useState<string | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scheduled = isDeletionScheduled(status);
@@ -104,7 +134,7 @@ function DeletionDetails({ status, deletion }: { status: AccountDeletionStatus; 
     if (busy) return;
     Alert.alert(
       "Delete your account?",
-      "Your account, computers and personal data will be permanently removed after five days. Billing stops now and does not restart if you cancel.",
+      `Your account, computers and personal data will be permanently removed after five days. ${deletionBillingSentence(appleBilling)}`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -123,8 +153,14 @@ function DeletionDetails({ status, deletion }: { status: AccountDeletionStatus; 
 
   return (
     <SettingsPage scrollRef={scrollRef}>
-      <StatusNotice status={status} />
-      {scheduled || closed ? null : <Consequences />}
+      <StatusNotice status={status} stripeBilling={appleBilling === null} />
+      {appleBilling && !closed ? (
+        <>
+          <AppleSubscriptionNotice billing={appleBilling} />
+          <Spacer size="lg" />
+        </>
+      ) : null}
+      {scheduled || closed ? null : <Consequences stripeBilling={appleBilling === null} />}
       {closed ? null : (
         <>
           <Spacer size="xl" />
@@ -164,39 +200,20 @@ function DeletionDetails({ status, deletion }: { status: AccountDeletionStatus; 
   );
 }
 
-function StatusNotice({ status }: { status: AccountDeletionStatus }) {
+/**
+ * `stripeBilling` false when Apple bills the owner, or who bills is unknown:
+ * then nothing is said about billing stopping or restarting, which only
+ * Stripe billing does (7.7).
+ */
+function StatusNotice({ status, stripeBilling }: { status: AccountDeletionStatus; stripeBilling: boolean }) {
   if (status.status === "none") return null;
-
-  if (status.status === "scheduled") {
-    const deadline = formatDeletionDeadline(status);
-    return (
-      <Notice title="Deletion scheduled" tone="warning">
-        <NativeText style={styles.noticeBody}>
-          {deadline
-            ? `Your account, computers and personal data will be permanently removed after ${deadline}.`
-            : "Your account, computers and personal data will be permanently removed when the five-day grace period ends."}
-        </NativeText>
-        <Spacer size="sm" />
-        <NativeText style={styles.noticeBody}>
-          {status.billingStopped
-            ? "Future billing has stopped."
-            : "Billing cancellation is pending. We’ll retry it automatically."}
-        </NativeText>
-        <Spacer size="sm" />
-        <NativeText style={styles.noticeBody}>
-          {status.billingStopped
-            ? "You can cancel until deletion starts. Cancelling does not restart your subscription."
-            : "You can cancel once billing has stopped. Cancelling does not restart your subscription."}
-        </NativeText>
-      </Notice>
-    );
-  }
+  if (status.status === "scheduled") return <ScheduledNotice status={status} stripeBilling={stripeBilling} />;
   if (status.status === "cancelled") {
     return (
       <>
         <Notice title="Deletion cancelled">
           <NativeText style={styles.noticeBody}>
-            {status.billingStopped
+            {status.billingStopped && stripeBilling
               ? "Your account is no longer scheduled for deletion. Your subscription was not restarted."
               : "Your account is no longer scheduled for deletion."}
           </NativeText>
@@ -205,15 +222,44 @@ function StatusNotice({ status }: { status: AccountDeletionStatus }) {
       </>
     );
   }
+  const completed = status.status === "completed";
   return (
-    <Notice title={status.status === "completed" ? "Account deleted" : "Deletion in progress"}>
+    <Notice title={completed ? "Account deleted" : "Deletion in progress"}>
       <NativeText style={styles.noticeBody}>
-        {status.status === "completed"
-          ? "Your account has been deleted."
-          : "Your account is being deleted. Data download and cancellation are closed."}
+        {completed ? "Your account has been deleted." : "Your account is being deleted. Data download and cancellation are closed."}
       </NativeText>
     </Notice>
   );
+}
+
+function ScheduledNotice({ status, stripeBilling }: { status: AccountDeletionStatus; stripeBilling: boolean }) {
+  const deadline = formatDeletionDeadline(status);
+  return (
+    <Notice title="Deletion scheduled" tone="warning">
+      <NativeText style={styles.noticeBody}>
+        {deadline
+          ? `Your account, computers and personal data will be permanently removed after ${deadline}.`
+          : "Your account, computers and personal data will be permanently removed when the five-day grace period ends."}
+      </NativeText>
+      {stripeBilling ? (
+        <>
+          <Spacer size="sm" />
+          <NativeText style={styles.noticeBody}>
+            {status.billingStopped ? "Future billing has stopped." : "Billing cancellation is pending. We’ll retry it automatically."}
+          </NativeText>
+        </>
+      ) : null}
+      <Spacer size="sm" />
+      <NativeText style={styles.noticeBody}>{cancelNote(status, stripeBilling)}</NativeText>
+    </Notice>
+  );
+}
+
+function cancelNote(status: AccountDeletionStatus, stripeBilling: boolean): string {
+  if (!stripeBilling) return "You can cancel until deletion starts.";
+  return status.billingStopped
+    ? "You can cancel until deletion starts. Cancelling does not restart your subscription."
+    : "You can cancel once billing has stopped. Cancelling does not restart your subscription.";
 }
 
 function Notice({ title, tone = "neutral", children }: {
@@ -230,7 +276,8 @@ function Notice({ title, tone = "neutral", children }: {
   );
 }
 
-function Consequences() {
+/** An App Store subscription is Apple's to stop: Matrix cannot end its billing (7.7). */
+function Consequences({ stripeBilling }: { stripeBilling: boolean }) {
   return (
     <View style={styles.card}>
       <Consequence
@@ -238,15 +285,19 @@ function Consequences() {
         title="Deletion starts after five days"
         body="Your account, computers and personal data are then permanently removed. Final backup cleanup can take one more day."
       />
-      <Consequence
-        icon={CreditCardIcon}
-        title="Billing stops right away"
-        body="Future subscription billing stops when you request deletion. There is no automatic refund."
-      />
+      {stripeBilling ? (
+        <Consequence
+          icon={CreditCardIcon}
+          title="Billing stops right away"
+          body="Future subscription billing stops when you request deletion. There is no automatic refund."
+        />
+      ) : null}
       <Consequence
         icon={ArrowTurnBackwardIcon}
         title="You can cancel within five days"
-        body="Cancelling keeps your account, but it does not restart your subscription."
+        body={stripeBilling
+          ? "Cancelling keeps your account, but it does not restart your subscription."
+          : "Cancelling keeps your account."}
       />
       <Consequence
         icon={UserGroupIcon}

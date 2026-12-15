@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
-import type { MatrixBillingStatusV2 } from "@matrix-os/contracts";
+import type { MatrixBillingStatusV2, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
@@ -26,6 +26,8 @@ const PLAN_SCREENS: ReadonlySet<JourneyScreen["kind"]> = new Set(["set-up", "cap
 
 export interface JourneyWithPlansProps extends Omit<JourneyGateProps, "onOpenPlans" | "paidPlan"> {
   session: AppStoreSession;
+  /** Opens 6.1 once the screen offers plans, as Billing's See plans asks (7.3b). */
+  openPlansOnArrival?: boolean;
 }
 
 /**
@@ -60,6 +62,8 @@ export function JourneyWithPlans(props: JourneyWithPlansProps) {
   // The free plan is one of 6.1's choices only from 3.1, where it can still be set up.
   const freeAvailable = kind === "set-up";
   const openPlans = () => void paywall.open({ freeAvailable });
+  // Asked once: Back from 6.1 leaves the owner on the gate.
+  const [plansOnArrival, setPlansOnArrival] = useState(props.openPlansOnArrival === true);
   const menu = (
     <AccountMenu
       onContactSupport={onContactSupport}
@@ -87,6 +91,8 @@ export function JourneyWithPlans(props: JourneyWithPlansProps) {
       gate={props}
       status={status}
       openPlans={openPlans}
+      onOffersPlans={plansOnArrival ? () => { setPlansOnArrival(false); openPlans(); } : undefined}
+      regionSlug={paywall.regionSlug}
       timeZone={paywall.timeZone}
       menu={menu}
       onContactSupport={onContactSupport}
@@ -99,25 +105,33 @@ export function JourneyWithPlans(props: JourneyWithPlansProps) {
  * App Store plan, its region step, and the paid-plan buttons while this
  * build sells in the app.
  */
-function GateWithStatus({ gate, status, openPlans, timeZone, menu, onContactSupport }: {
+function GateWithStatus({ gate, status, openPlans, onOffersPlans, regionSlug, timeZone, menu, onContactSupport }: {
   gate: JourneyWithPlansProps;
   status: BillingStatusState;
   openPlans: () => void;
+  onOffersPlans: (() => void) | undefined;
+  /** The region picked on 6.1, kept for a restored plan that has none. */
+  regionSlug: MatrixHostedBillingRegionSlug | null;
   timeZone: string | undefined;
   menu: ReactNode;
   onContactSupport: () => void;
 }) {
   const { session, setupError = null, onRetry, ...rest } = gate;
+  const billing = status.kind === "loaded" ? status.value : null;
+  const choice = gateChoice(gate.result, setupError, billing);
+  const offersPlans = status.kind !== "loading" && choice.kind === "journey" && choice.offersPlans;
+  useEffect(() => {
+    if (offersPlans) onOffersPlans?.();
+  }, [offersPlans, onOffersPlans]);
   // Hold the loading screen until status says which screen this is, so a
   // paid owner never sees the free set-up and buttons never pop in.
   if (status.kind === "loading") return <JourneyGate {...rest} onRetry={onRetry} result={null} />;
-  const billing = status.kind === "loaded" ? status.value : null;
-  const choice = gateChoice(gate.result, setupError, billing);
   if (choice.kind === "region") {
     return (
       <ChooseRegion
         entitlement={choice.entitlement}
         session={session}
+        preferred={regionSlug}
         timeZone={timeZone}
         onChosen={onRetry}
         onContactSupport={onContactSupport}
