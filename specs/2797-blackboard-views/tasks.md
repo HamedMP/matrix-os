@@ -154,8 +154,8 @@ Derived from spec.md → Purpose, Done means, and Decisions.
 
 ### C2 · host layer and composer
 
-- [ ] T071 [P] [US1] Write failing tests in `tests/blackboard/shell/host-layer.test.tsx`: no view or app frame renders above the host layer at any z-index a spec can express; the composer cannot be hidden, only collapsed to the orb; a block cannot render a trust-prompt lookalike
-- [ ] T072 [US1] Implement the host layer and composer in `shell/src/blackboard/host/{HostLayer,Composer,Suggestions,AskCard,TrustPrompt}.tsx` using `SHELL_Z_INDEX` and `ShellNotificationStack`, matching every composer state in `design/system/`
+- [ ] T071 [P] [US1] Write failing tests in `tests/blackboard/shell/host-layer.test.tsx`: no view or app frame renders above the host layer at any z-index a spec can express; the composer cannot be hidden, only collapsed to the orb; the system button is always present and opens Settings and the view switch; a block cannot render a trust-prompt or system-button lookalike
+- [ ] T072 [US1] Implement the host layer and composer in `shell/src/blackboard/host/{HostLayer,Composer,SystemButton,Suggestions,AskCard,TrustPrompt}.tsx` using `SHELL_Z_INDEX` and `ShellNotificationStack`, matching every composer state in `design/system/`
 - [ ] T073 [US1] Implement the empty board with three quiet suggestions (starter spaces among them) in `shell/src/blackboard/host/EmptyBoard.tsx`
 
 ### C3 · renderer and selection
