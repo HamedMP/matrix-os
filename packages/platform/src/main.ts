@@ -45,6 +45,7 @@ import { createStoreApi } from './store-api.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
+import { createFreeTierIdleSleepMinutesResolver } from './free-tier/config.js';
 import { createAuthRoutes } from './auth-routes.js';
 import { issueSyncJwt, verifySyncJwt } from './sync-jwt.js';
 import {
@@ -67,6 +68,7 @@ import { createAccountDeletionBillingWebhookGuard } from './account-deletion/bil
 import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
 import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
+import { createBillingOffersRoutes } from './lifecycle/offers-route.js';
 import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
@@ -318,6 +320,8 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  /** Server-side PostHog flags (Studio v2 lifecycle switch, spec 2792). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
@@ -603,10 +607,12 @@ export function createApp(deps: {
     catch(error:unknown){logPlatformRouteError('account-deletion billing admission',error);return c.json({error:'Billing unavailable'},503);}
     await next();
   });
+  app.route('/billing', createBillingOffersRoutes({ env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState }));
   app.route('/billing', createBillingRoutes({
     db,
     stripe:billingStripe,
     env: appEnv,
+    flags: deps.flags,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
     ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
@@ -760,6 +766,9 @@ export function createApp(deps: {
     legacyContainerRoutingEnabled,
     freePlanAvailable: Boolean(deps.freeTier?.provisioner),
     freeSignupOffer: Boolean(deps.freeTier?.provisioner) && deps.freeTier?.config.inviteRequired === false,
+    resolveFreeSleepMinutes: deps.freeTier?.provisioner
+      ? createFreeTierIdleSleepMinutesResolver({ env: appEnv, flags: deps.flags })
+      : undefined,
     proxyTimeoutMs: PROXY_TIMEOUT_MS,
     authShellProxyTimeoutMs: AUTH_SHELL_PROXY_TIMEOUT_MS,
     codeServerPort: CODE_SERVER_PORT,

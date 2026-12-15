@@ -128,7 +128,7 @@ export function createConfiguredMetalRuntime(input: {
   substrates?: SubstrateRegistry;
   /** Signs the platform runtime credential the sleeper reads the gateway lifecycle with. */
   platformSecret?: string;
-  /** Server-side PostHog flags (ENG-608) for the `free-tier-sleep` switch; absent keeps env behavior. */
+  /** Server-side PostHog flags for sleep and its lifecycle threshold. */
   flags?: ServerFeatureFlags;
   /** Build start/failure hooks for free runtime telemetry (ENG-520). */
   lifecycle?: MetalBuildLifecycle;
@@ -178,7 +178,7 @@ export function createConfiguredMetalRuntime(input: {
     })
     : undefined;
   const sleeper = input.backgroundWorkersEnabled && isFreeTierSleepEnabled(input.env)
-    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, log, input.flags, input.onSlept)
+    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, input.env, log, input.flags, input.onSlept)
     : undefined;
   let closing: Promise<void> | undefined;
   return {
@@ -202,6 +202,7 @@ function startConfiguredSleeper(
   db: PlatformDB,
   substrates: SubstrateRegistry | undefined,
   platformSecret: string | undefined,
+  env: NodeJS.ProcessEnv,
   log: Log,
   flags: ServerFeatureFlags | undefined,
   onSlept: MetalSleeperDeps['onSlept'],
@@ -218,6 +219,8 @@ function startConfiguredSleeper(
   }
   const sleeper = createMetalSleeper({
     db,
+    env,
+    flags,
     substrate: metal as OnDemandRuntimeSubstrate,
     readLifecycle: createLifecycleReader({ substrates, platformSecret }),
     sleepAllowed: createFreeTierSleepSwitch(flags),

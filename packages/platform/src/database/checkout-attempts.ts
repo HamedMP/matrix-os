@@ -448,8 +448,8 @@ export async function getSettlingCheckoutAttempt(
   return row ? mapCheckoutAttempt(row) : undefined;
 }
 
-/** Resolves an open checkout attempt by Stripe session id. Only transitions
- * `open` rows so a later/duplicate webhook cannot rewrite a terminal state. */
+/** Resolves a checkout attempt by Stripe session id. Confirmed completion
+ * can supersede expiry. Once paid, expiry and duplicate completions are no-ops. */
 
 export async function resolveCheckoutAttempt(
   db: PlatformDB,
@@ -464,7 +464,7 @@ export async function resolveCheckoutAttempt(
       .updateTable('billing_checkout_attempts')
       .set({ status, resolved_at: resolvedAt })
       .where('stripe_session_id', '=', stripeSessionId)
-      .where('status', '=', 'open')
+      .where('status', 'in', status === 'paid' ? ['open', 'expired'] : ['open'])
       .returning('id')
       .executeTakeFirst();
     if (status === 'expired' && updated) {

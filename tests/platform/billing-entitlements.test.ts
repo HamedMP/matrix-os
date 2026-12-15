@@ -142,9 +142,30 @@ describe('platform billing entitlements', () => {
       addonRuntimeSlots: 0,
       maxRuntimeSlots: 1,
       defaultServerType: 'cpx42',
+      // The runtime catalog's Hetzner shapes; Studio v2 Builder runs on bare metal, so it adds no Hetzner type (spec 2792 LC-3).
       allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31'],
       stripeSubscriptionId: 'sub_123',
       stripePriceId: 'price_builder_monthly',
+    });
+  });
+
+  it('keeps the existing Builder subscription on Hetzner shapes when Studio v2 sells metal', () => {
+    const entitlement = deriveStripeEntitlement({
+      clerkUserId: 'user_existing_builder',
+      stripeCustomerId: 'cus_builder',
+      stripeSubscriptionId: 'sub_builder',
+      status: 'active',
+      items: [{ priceId: 'price_builder_monthly', quantity: 1 }],
+    }, {
+      priceCatalog: loadStripePriceCatalog(baseEnv),
+      runtimeCatalog: loadRuntimeCatalog({ MATRIX_RUNTIME_CATALOG: 'studio-v2' }),
+      now: new Date('2026-05-30T00:00:00.000Z'),
+    });
+
+    expect(entitlement).toMatchObject({
+      planSlug: 'matrix_builder',
+      defaultServerType: 'cpx42',
+      allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31'],
     });
   });
 
