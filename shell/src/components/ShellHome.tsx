@@ -3,7 +3,7 @@
 import { CanonicalChatIdSchema } from "@matrix-os/contracts";
 import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, resolveRecipeHandoff, type ChatCollaborationView } from "@matrix-os/ui";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { useAuth, useUser } from "@clerk/nextjs";
+import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { useTheme } from "@/hooks/useTheme";
 import { useDesktopConfig } from "@/hooks/useDesktopConfig";
 import { useSourceChatBrowserEntry } from "@/hooks/useSourceChatBrowserEntry";
@@ -18,6 +18,7 @@ import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
 import { WebViewHost } from "@/components/studio/WebViewHost";
+import { NewRabbitOwnerSessionContext } from "@/components/studio/new-rabbit";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
@@ -105,9 +106,14 @@ function ManagedShellHome(props: ShellHomeProps) {
 
 function ClerkShellHome(props: ShellHomeProps) {
   const { userId, sessionId } = useAuth();
+  const clerk = useClerk();
   const { user } = useUser();
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
-  return <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />;
+  const isCurrentOwnerSession = useCallback(() => Boolean(userId && sessionId
+    && clerk.user?.id === userId && clerk.session?.id === sessionId), [clerk, userId, sessionId]);
+  return <NewRabbitOwnerSessionContext.Provider value={isCurrentOwnerSession}>
+    <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+  </NewRabbitOwnerSessionContext.Provider>;
 }
 
 function ShellHomeContent({

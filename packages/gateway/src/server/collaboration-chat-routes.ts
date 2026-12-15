@@ -152,6 +152,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   app.route("/", createCanonicalChatRoutes({
     service: options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService,
     getPrincipal: (c) => requireRequestPrincipal(c),
+    runtimeOwnerId: options.runtimeOwnerId,
   }));
   registerRoutineOriginHttp({ app, bots: botServices, repository: chatRepository, orchestrator: canonicalChatOrchestrator });
   app.route("/", createRoutineActionOwnerRoutes({ actions: botServices?.routineCli ?? null, getPrincipal: requireRequestPrincipal }));
@@ -160,6 +161,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   } } }));
   app.route("/", createRoutineCliDestinationRoutes({ targets: botServices?.routineDestination ?? null, getPrincipal: requireRequestPrincipal }));
   app.route("/", createBotRoutes({
+    runtimeOwnerId: options.runtimeOwnerId,
     ...(botServices ? {
       recipes: botServices.recipes,
       routines: botServices.routines,

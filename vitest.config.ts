@@ -50,6 +50,10 @@ export default defineConfig({
       "@matrix-os/terminal-runtime/native-host-lifecycle": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-lifecycle.ts"),
       "@matrix-os/terminal-runtime/generation-lock": path.resolve(__dirname, "packages/terminal-runtime/src/generation-lock.ts"),
       "@matrix-os/contracts/studio": path.resolve(__dirname, "packages/contracts/src/studio/index.ts"),
+      "@matrix-os/contracts/brain": path.resolve(__dirname, "packages/contracts/src/brain/index.ts"),
+      "@matrix-os/ui/brain": path.resolve(__dirname, "packages/ui/src/brain/index.ts"),
+      "@matrix-os/ui/brain-studio": path.resolve(__dirname, "packages/ui/src/brain/studio-registration.ts"),
+      "@matrix-os/ui/computers": path.resolve(__dirname, "packages/ui/src/computers/computer-binding.ts"),
       "@matrix-os/brand/studio": path.resolve(__dirname, "packages/brand/src/studio/index.ts"),
       "@matrix-os/ui/studio/model": path.resolve(__dirname, "packages/ui/src/studio/model/index.ts"),
       "@matrix-os/ui/studio": path.resolve(__dirname, "packages/ui/src/studio/index.ts"),
@@ -116,6 +120,7 @@ export default defineConfig({
       "@matrix-os/contracts/office-open-with": path.resolve(__dirname, "packages/contracts/src/office-open-with.ts"),
       "@matrix-os/contracts/office-documents": path.resolve(__dirname, "packages/contracts/src/office-documents.ts"),
       "@matrix-os/contracts/project-tasks": path.resolve(__dirname, "packages/contracts/src/project-tasks.ts"),
+      "@matrix-os/contracts/schedules": path.resolve(__dirname, "packages/contracts/src/schedules.ts"),
       "@matrix-os/contracts": path.resolve(__dirname, "packages/contracts/src/index.ts"),
       "@matrix-os/observability/postgres": path.resolve(__dirname, "packages/observability/src/postgres.ts"),
       "@matrix-os/observability/client": path.resolve(

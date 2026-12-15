@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { studioCommands, useRegistry, visibleEntries } from "@matrix-os/ui/studio";
+import { useMobileViewport } from "@/hooks/useMobileViewport";
+import { useWebStudioView } from "@/stores/studio/studio-shell";
+import { useShellFlagLookup, useShellStudioFlags } from "@/components/studio/use-shell-studio-flags";
 import { useCommandStore, type Command } from "@/stores/commands";
 import {
   CommandDialog,
@@ -159,6 +163,7 @@ export function CommandPalette({
             ))}
           </CommandGroup>
         )}
+        {(category === "all" || category === "actions") ? <StudioPaletteCommands onSelect={() => onOpenChange(false)} /> : null}
         {(category === "all" || category === "settings") && settings.length > 0 && (
           <CommandGroup heading="Settings">
             {settings.map((cmd) => (
@@ -179,5 +184,28 @@ export function CommandPalette({
         )}
       </CommandList>
     </CommandDialog>
+  );
+}
+
+function StudioPaletteCommands({ onSelect }: { onSelect: () => void }) {
+  const isMobile = useMobileViewport();
+  const studio = useWebStudioView((s) => s.active);
+  const flags = useShellStudioFlags();
+  const isFlagOn = useShellFlagLookup();
+  const registeredCommands = useRegistry(studioCommands);
+  if (isMobile || !studio || !flags.shell) return null;
+  const commands = visibleEntries(registeredCommands, isFlagOn);
+  if (!commands.length) return null;
+  return (
+    <CommandGroup heading="Studio">
+      {commands.map((cmd) => (
+        <CommandItem key={cmd.id} value={[cmd.title, ...(cmd.keywords ?? [])].join(" ")}
+          onSelect={() => { cmd.run(); onSelect(); }}>
+          {cmd.icon ? <cmd.icon aria-hidden className="size-4" /> : null}
+          <span>{cmd.title}</span>
+          {cmd.shortcut ? <CommandShortcut>{formatShortcut(cmd.shortcut)}</CommandShortcut> : null}
+        </CommandItem>
+      ))}
+    </CommandGroup>
   );
 }

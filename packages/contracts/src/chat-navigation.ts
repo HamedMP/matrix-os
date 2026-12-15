@@ -7,6 +7,10 @@ import { CanonicalChatLatestSuccessfulCompletionSchema, CanonicalChatReadStateSc
 
 export const CHAT_NAVIGATION_MAX_ITEMS = 1000;
 export const CHAT_NAVIGATION_MAX_BYTES = 2 * 1024 * 1024;
+export const CanonicalChatArchiveCountResponseSchema = z.object({
+  archivedCount: z.number().int().nonnegative(),
+}).strict();
+
 /** This is a display projection, never a full Chat or an authorization token. */
 export const CanonicalChatNavigationItemSchema = z.object({
   chat: CanonicalChatSchema.pick({ id: true, title: true, titleVersion: true, activityAt: true,

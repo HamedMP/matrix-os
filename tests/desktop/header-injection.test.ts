@@ -516,3 +516,13 @@ describe("installSupportMessageAnalytics", () => {
     expect(emit).not.toHaveBeenCalled();
   });
 });
+
+it("exposes the Schedules control capability only on gateway routine lists", () => {
+  const { session, fire } = corsSession();
+  installGatewayCors(session, () => GATEWAY, "null");
+  const responseHeaders = { "access-control-expose-headers": ["x-existing"] };
+  const expose = (url: string) => fire({ url, method: "GET", responseHeaders }).responseHeaders?.["access-control-expose-headers"];
+  expect(expose(`${GATEWAY}/api/bot-routines?originVersion=1`)).toEqual(["x-existing", "x-matrix-schedule-control"]);
+  expect(expose(`${GATEWAY}/api/cron/for-computer`)).toEqual(["x-existing"]);
+  expect(expose("https://elsewhere.test/api/bot-routines")).toBeUndefined();
+});

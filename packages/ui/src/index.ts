@@ -255,7 +255,7 @@ export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";
 export { ChatAgentsEntry, ChatAgentsRailSection } from "./chat-agents/ChatAgentsEntry.js";
 export { ChatSidebarAddAction } from "./chat-agents/ChatSidebarAddAction.js";
-export { ChatAgentsContent } from "./chat-agents/ChatAgentsContent.js";
+export { ChatAgentsContent, type OwnerAgentCreationRequest } from "./chat-agents/ChatAgentsContent.js";
 export type { AgentSetupResource } from "./chat-agents/AgentSetupResources.js";
 export { BotRunMessageBody, BotUnassignedMessageBody } from "./chat-agents/bots/BotMessageBody.js";
 export {RoutineMessageMeta, RoutineOccurrenceMessage, RoutineMessageReadNotice, useRoutineMessageState} from "./chat-agents/bots/RoutineMessage.js";
@@ -360,6 +360,7 @@ export { botSubmissionParts } from "./chat-agents/bots/bot-submission.js";
 export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
 export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
+export { readCanonicalChatArchiveCount } from "./chat/read-canonical-chat-archive-count.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";

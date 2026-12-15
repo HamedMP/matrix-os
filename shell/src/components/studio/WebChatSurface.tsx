@@ -6,16 +6,22 @@ import { ChatApp } from "@/components/ChatApp";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
+import { WebBoundChatConversation } from "./WebBoundChatConversation";
 
 // swarm-stub: ChatTabSurface from WS-5 replaces this host-side mapping (same props as DesktopWindow's chat).
 /** The chat surface in a Web Studio tab: today's ChatApp, without window chrome. */
-export function WebChatSurface({ chat, active, visible }: { chat: ChatState; active: boolean; visible: boolean }) {
+export function WebChatSurface({ chat, active, visible, windowId }: { chat: ChatState; active: boolean; visible: boolean; windowId: string }) {
   const onSharedAppOpen = useCallback((target: CollaborativeAppDirectoryItem) => {
     useWindowManager.getState().openWindow(sharedAppWindowTitle(target), sharedAppWindowPath(target), 0, { sharedAppTarget: target });
   }, []);
+  if (chat.boundConversation && chat.refreshBoundConversation && chat.closeBoundConversation) {
+    return <WebBoundChatConversation conversation={chat.boundConversation} refresh={chat.refreshBoundConversation}
+      close={chat.closeBoundConversation} active={active && visible} />;
+  }
   return (
     <div className="h-full overflow-hidden">
       <ChatApp
+        agentCreationWindowId={windowId}
         collaborationView={chat.collaborationView}
         onOpenSharedChat={chat.openSharedChat}
         onOpenSharedProject={chat.openSharedProject}

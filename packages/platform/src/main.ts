@@ -11,6 +11,8 @@ import { recordSiteRecipientLifecycle } from './sites/account-lifecycle.js';
 import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
 import { createGmailOwnerSessionVerifier, registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
+import { registerBrainOwnerFlags } from './brain-owner-flags.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -295,6 +297,7 @@ export function createApp(deps: {
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
+  featureFlags?: ServerFeatureFlags;
   internalFundedAiRelayRoutes?: Hono<any>;
   internalFundedAiOperatorRoutes?: Hono<any>;
   internalSpeechRuntimeRoutes?: Hono<any>;
@@ -708,6 +711,7 @@ export function createApp(deps: {
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
+  registerBrainOwnerFlags(app, { db, platformSecret, featureFlags: deps.featureFlags });
   const browserApprovals = registerBrowserChatApprovalRoutes(app, { platformSecret, env: appEnv, lookup: deps.browserApprovalMachineLookup });
   app.shutdownBrowserApprovals = browserApprovals.close;
 
