@@ -50,6 +50,8 @@ const NOW = new Date('2026-12-14T12:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 const MODEL = 'anthropic/claude-sonnet-5';
 const iso = (offsetMs = 0) => new Date(NOW.getTime() + offsetMs).toISOString();
+/** Stripe ids are letters and digits after the prefix. */
+const stripeSubscriptionOf = (owner: string) => `sub_${owner.replace(/_/g, '')}`;
 
 const unusedStripe = new Proxy({ apiTimeoutMs: 10_000 }, {
   get(target, key) {
@@ -151,13 +153,13 @@ describe('App Store purchase routes', () => {
   const subscription = async () => (await rows()).subscriptions[0];
   const stripeEntitlement = (owner: string): BillingEntitlement => ({
     ...buildFreeEntitlement(owner, NOW), source: 'stripe', planSlug: 'matrix_starter', status: 'active',
-    defaultServerType: 'cpx22', allowedServerTypes: ['cpx22'], stripeSubscriptionId: `sub_${owner}`,
+    defaultServerType: 'cpx22', allowedServerTypes: ['cpx22'], stripeSubscriptionId: stripeSubscriptionOf(owner),
     stripePriceId: 'price_starter', billingInterval: 'monthly', gracePeriodEndsAt: iso(30 * DAY),
   });
   async function subscribeWithStripe(owner: string) {
     await upsertBillingCustomer(db, { clerkUserId: owner, stripeCustomerId: `cus_${owner}`, createdAt: iso(), updatedAt: iso() });
     await upsertBillingSubscription(db, {
-      clerkUserId: owner, stripeCustomerId: `cus_${owner}`, stripeSubscriptionId: `sub_${owner}`, runtimeSlot: 'primary',
+      clerkUserId: owner, stripeCustomerId: `cus_${owner}`, stripeSubscriptionId: stripeSubscriptionOf(owner), runtimeSlot: 'primary',
       planSlug: 'matrix_starter', stripePriceId: 'price_starter', billingInterval: 'monthly', status: 'active',
       currentPeriodEnd: iso(30 * DAY), gracePeriodEndsAt: null, latestEventCreatedAt: iso(), latestEventId: `evt_${owner}`, updatedAt: iso(),
     });
@@ -423,7 +425,7 @@ describe('App Store purchase routes', () => {
       expect(await access()).toBe(true);
     });
 
-    it('never switches a free computer or replaces a live Stripe plan', async () => {
+    it('never switches a free computer, and takes a Stripe computer over without calling Stripe', async () => {
       await upsertBillingEntitlement(db, buildFreeEntitlement('user_free_owner', NOW));
       const freePurchase = await signAppStoreJws(transactionPayload({ appAccountToken: await tokenOf('user_free_owner') }));
       expect((await post('/app-store/transactions', { signedTransaction: freePurchase }, 'user_free_owner')).body.status).toBe('pending');
@@ -433,13 +435,15 @@ describe('App Store purchase routes', () => {
       const stripeOwnerPurchase = await signAppStoreJws(transactionPayload({
         appAccountToken: await tokenOf(OWNER), transactionId: '2000000900000777', originalTransactionId: '2000000900000777',
       }));
+      // Apple has charged and cannot be refused: the App Store takes the computer over and the
+      // conflict sweep (app-store-stripe-conflicts.test.ts) undoes Stripe after this commits.
       expect(await post('/app-store/transactions', { signedTransaction: stripeOwnerPurchase }))
-        .toMatchObject({ status: 409, body: { code: 'billed_elsewhere' } });
-      expect((await getBillingEntitlement(db, OWNER))?.source).toBe('stripe');
-      // Apple took the money either way: both purchases stay on record as refused, for support.
+        .toMatchObject({ status: 200, body: { status: 'active' } });
+      expect((await getBillingEntitlement(db, OWNER))?.source).toBe('app_store');
+      // The free owner's purchase stays on record as refused, for support.
       expect((await rows()).transactions.map((row) => [row.clerk_user_id, row.outcome]).sort())
-        .toEqual([[OWNER, 'refused'], ['user_free_owner', 'refused']]);
-      expect((await rows()).subscriptions.map((row) => row.clerk_user_id)).toEqual(['user_free_owner']);
+        .toEqual([[OWNER, 'fulfilled'], ['user_free_owner', 'refused']]);
+      expect((await rows()).subscriptions.map((row) => row.clerk_user_id).sort()).toEqual([OWNER, 'user_free_owner']);
     });
 
     it('records a second Apple ID\'s plan as refused and keeps the first one running', async () => {

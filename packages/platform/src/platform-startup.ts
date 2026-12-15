@@ -1424,7 +1424,7 @@ async function startPlatformServerWithCleanup(
     log: logPlatformRouteError,
   });
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
-  const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled, ...(fundedAiRepository ? { credit: fundedAiRepository } : {}) });
+  const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled, ...(fundedAiRepository ? { credit: fundedAiRepository } : {}), ...(customerVpsService ? { customerVps: customerVpsService } : {}) });
   registerCustomMcpStartupCleanup(appStore.shutdown);
   const app = createPlatformApp({
     accountDeletion,

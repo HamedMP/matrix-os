@@ -64,6 +64,10 @@ import {
   freeEntitlementToRestoreAfterCompensation,
 } from '../free-tier/free-owner-compensation.js';
 import { errorCodeOf, errorNameOf, logEvent } from '../structured-log.js';
+import {
+  appStoreBillsSlot, appStoreConflictSubscriptionEnded, applyAppStoreConflictRefundEvent, holdStripeSubscription,
+  rearmAppStoreConflict, refuseStripeCheckoutForAppStore,
+} from '../app-store/stripe-conflicts.js';
 const BILLING_CHECKOUT_COMPLETED_EVENT =
   MATRIX_TELEMETRY_EVENTS.BILLING_CHECKOUT_COMPLETED ?? 'matrix_billing_checkout_completed';
 const BILLING_CHECKOUT_EXPIRED_EVENT =
@@ -84,6 +88,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
   const persistStoredEntitlement = options.upsertEntitlement ?? upsertBillingEntitlement;
+  const sandboxAllowlist = options.appStore?.purchases?.config.sandboxAllowlist;
 
   /**
    * ENG-520 launch guard, layer 3, strictly attempt-scoped: a completed
@@ -116,6 +121,11 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     const machine = await getActiveUserMachineByClerkId(trx, action.clerkUserId, action.runtimeSlot);
     if (machine && await isFreeMetalRuntime(trx.executor, machine.machineId)) {
       logEvent('INFO', 'billing.free_runtime_action_skipped', { clerkUserId: action.clerkUserId, runtimeSlot: action.runtimeSlot });
+      return;
+    }
+    // Spec 2796: the App Store took this computer over; Stripe's late events never suspend or resume it.
+    if (await appStoreBillsSlot(trx, action.clerkUserId, action.runtimeSlot)) {
+      logEvent('INFO', 'billing.app_store_runtime_action_skipped', { clerkUserId: action.clerkUserId, runtimeSlot: action.runtimeSlot });
       return;
     }
     await enqueueBillingRuntimeAction(trx, action);
@@ -182,8 +192,9 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         }
 
         if ((event.type === 'refund.updated' || event.type === 'refund.failed' || event.type === 'charge.refund.updated')
-          && await applyCompensationRefundEvent(trx, event.data.object, webhookProcessedAt.toISOString(),
-            (name, captured) => emitTelemetry(name, captured))) {
+          && (await applyCompensationRefundEvent(trx, event.data.object, webhookProcessedAt.toISOString(),
+            (name, captured) => emitTelemetry(name, captured))
+            || await applyAppStoreConflictRefundEvent(trx, event.data.object, webhookProcessedAt))) {
           return { received: true, processed: true };
         }
 
@@ -226,6 +237,16 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
             }
             return { received: true, processed: true };
           }
+          // Spec 2796: a checkout completing for an App Store subscriber provisions nothing; it is refunded.
+          const appStoreOwner = sessionId && event.type === 'checkout.session.completed'
+            ? await refuseStripeCheckoutForAppStore(trx, {
+              sessionId, sessionOwner, session: event.data.object, sandboxAllowlist, at: webhookProcessedAt,
+            })
+            : null;
+          if (sessionId && appStoreOwner) {
+            await options.prebilling?.expireCheckout(trx, { stripeSessionId: sessionId, clerkUserId: appStoreOwner, now: webhookProcessedAt.toISOString() });
+            return { received: true, processed: true };
+          }
           if (sessionId) {
             await resolveCheckoutAttempt(
               trx,
@@ -264,7 +285,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
           // A payment on a subscription being compensated re-arms it so the sweep refunds it.
           const compensatedSubscription = readInvoiceSubscriptionId(event.data.object);
           if (compensatedSubscription
-            && await rearmCompensationsForSubscription(trx, compensatedSubscription, webhookProcessedAt.toISOString())) {
+            && (await rearmCompensationsForSubscription(trx, compensatedSubscription, webhookProcessedAt.toISOString())
+              || await rearmAppStoreConflict(trx, compensatedSubscription, webhookProcessedAt))) {
             return { received: true, processed: true };
           }
         }
@@ -371,6 +393,11 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         const projection = await projectSubscription(trx, event.data.object, webhookProcessedAt);
         if (!projection) return { received: true, ignored: true };
         storedOwner = projection.clerkUserId;
+        // Spec 2796: never recorded for an App Store subscriber or a sandbox test account; it is refunded.
+        if (await holdStripeSubscription(trx, {
+          clerkUserId: projection.clerkUserId, stripeSubscriptionId: projection.stripeSubscriptionId, status: projection.status,
+          runtimeSlot: projection.runtimeSlot, sandboxAllowlist, at: webhookProcessedAt,
+        })) return { received: true, processed: true };
         // A subscription from a blocked free checkout is never projected (no paid
         // entitlement on the free VM); its checkout's compensation cancels it.
         if (await blockedCheckoutHoldsSubscription(trx, {
@@ -398,8 +425,10 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         const recurringItem = projection.items.find(
           (item) => item.priceId === entitlement.stripePriceId,
         );
-        // ENG-520: a canceled compensated subscription was refunded, so its period end grants no grace period.
-        const refundedPeriod = await compensatedSubscriptionEnded(trx, projection.stripeSubscriptionId, entitlement.status);
+        // ENG-520 and spec 2796: a canceled compensated or App Store conflict subscription was refunded,
+        // so its period end grants no grace period.
+        const refundedPeriod = await compensatedSubscriptionEnded(trx, projection.stripeSubscriptionId, entitlement.status)
+          || await appStoreConflictSubscriptionEnded(trx, projection.stripeSubscriptionId, entitlement.status);
         const projectionApplied = await upsertBillingSubscription(trx, {
           stripeSubscriptionId: projection.stripeSubscriptionId,
           stripeCustomerId: projection.stripeCustomerId,

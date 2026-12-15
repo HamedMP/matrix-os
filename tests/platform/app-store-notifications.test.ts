@@ -410,6 +410,22 @@ describe('App Store notifications', () => {
     expect(await subscriptionRow()).toMatchObject({ clerk_user_id: OTHER, last_signed_at: new Date(at(-DAY)) });
   });
 
+  it('records a second Apple ID\'s plan as refused, pages support, and keeps the first one running', async () => {
+    await notify('SUBSCRIBED', appleHolds(1));
+    const second = appleHolds(1, { transactionId: '2000000900000900', originalTransactionId: '2000000900000900' });
+    expect(await notify('SUBSCRIBED', second)).toBe(200);
+    expect(await outcomes()).toEqual(['SUBSCRIBED:applied', 'SUBSCRIBED:refused']);
+    // Apple charged for it: it stays on record as refused, for support, also when Apple renews it.
+    const transactions = async () => (await db.executor.selectFrom('app_store_transactions')
+      .select(['transaction_id', 'outcome']).orderBy('transaction_id').execute()).map((row) => [row.transaction_id, row.outcome]);
+    expect(await transactions()).toEqual([[OTID, 'fulfilled'], ['2000000900000900', 'refused']]);
+    expect(logs).toContainEqual(expect.objectContaining({ event: 'app_store.paid_source_conflict', alert: 'support' }));
+    expect(await notify('SUBSCRIBED', second)).toBe(200);
+    expect(await transactions()).toEqual([[OTID, 'fulfilled'], ['2000000900000900', 'refused']]);
+    expect(await getBillingEntitlement(db, OWNER)).toMatchObject({ appStoreOriginalTransactionId: OTID });
+    expect(await access()).toBe(true);
+  });
+
   it('keeps sandbox notifications on test accounts and real ones off them', async () => {
     appleHolds(1, { environment: 'Sandbox' });
     expect(await notify('SUBSCRIBED', transactionPayload({ appAccountToken: token, environment: 'Sandbox' }))).toBe(200);

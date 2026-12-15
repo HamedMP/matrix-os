@@ -295,7 +295,7 @@ export function createBillingRoutes(options: {
     // exists. Checked again under the owner lock when the attempt is claimed.
     try {
       if (await ownerOnFreePlan(options.db, clerkUserId)) return refuseFreeOwner();
-      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, now(), options.appStore?.purchases?.config.sandboxAllowlist);
+      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, options.appStore?.purchases?.config.sandboxAllowlist);
       if (appStoreBlock) return c.json(appStoreBlock, 409);
     } catch (err: unknown) {
       logEvent('ERROR', 'billing.checkout_free_plan_check_failed', { clerkUserId, errorName: errorNameOf(err) });
@@ -712,7 +712,7 @@ export function createBillingRoutes(options: {
       if (options.stripe.apiTimeoutMs > MAX_STRIPE_API_TIMEOUT_MS) {
         throw new Error('stripe_timeout_exceeds_budget');
       }
-      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, now(), options.appStore?.purchases?.config.sandboxAllowlist);
+      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, options.appStore?.purchases?.config.sandboxAllowlist);
       if (appStoreBlock) return c.json(appStoreBlock, 409);
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       if (!customer) return c.json({ error: 'Billing unavailable' }, 404);
