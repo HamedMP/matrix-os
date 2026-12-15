@@ -53,6 +53,7 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
   };
 
   const sink = {
+    resize: (cols: number, rows: number) => post({ kind: "resize", cols, rows }),
     data: (payload: Buffer) => {
       outstanding += payload.byteLength;
       post({ kind: "data", data: new Uint8Array(payload) });
@@ -77,7 +78,9 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
   const attach = async (request: Extract<AttachRequest, { kind: "attach" }>) => {
     state = "attaching";
     try {
-      AttachedTerminal.parse(await link.request("terminals.attach", request.params, bindEarly));
+      const { fullHistory, ...base } = request.params;
+      const params = fullHistory && link.fullHistory ? request.params : base;
+      AttachedTerminal.parse(await link.request("terminals.attach", params, bindEarly));
       if (attached()) post({ kind: "attached" });
     } catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -101,6 +104,12 @@ export const serveAttachment = (port: MessagePortMain, link: CoreLink, onDone: (
       return;
     }
     if (request.kind === "detach") return finish();
+    if (request.kind === "clipboard" || request.kind === "browse") {
+      const upstream = process.parentPort;
+      // eslint-disable-next-line unicorn/require-post-message-target-origin -- Electron ParentPort only takes the message
+      if (attached()) upstream.postMessage(request);
+      return;
+    }
     if (request.kind === "input") return frame(frameKind.data, request.data);
     if (request.kind === "credit") {
       if (request.bytes > outstanding || request.bytes > creditWindow) return finish();

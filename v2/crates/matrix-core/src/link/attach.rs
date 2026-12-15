@@ -51,11 +51,16 @@ impl Channels {
         if self.engine.is_none() {
             self.engine = Some(control);
         }
+        let history = if a.full_history {
+            200_000
+        } else {
+            u32::from(a.history)
+        };
         let req = wire::request(
             2,
             "terminal.attach",
             json!({
-                "terminal":addr,"cols":a.cols,"rows":a.rows,"history":a.history,"display":a.display
+                "terminal":addr,"cols":a.cols,"rows":a.rows,"history":history,"resize_notifications":true,"display":a.display
             }),
         );
         let response = timeout(wire::DEADLINE, async {

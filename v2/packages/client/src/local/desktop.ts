@@ -4,6 +4,8 @@ import {
   imageChunkBytes,
   ImageSaved,
   maxImageBytes,
+  maxHistoryBytes,
+  type SessionId,
   ControlMessage,
   LiveEdited,
   maxInputBytes,
@@ -118,6 +120,25 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
     });
   };
 
+  const save = async (sessionId: SessionId, image: Blob, history: boolean) => {
+    if (saving || image.size > (history ? maxHistoryBytes : maxImageBytes) || image.size === 0)
+      throw new TerminalsError("rejected");
+    saving = true;
+    const transfer = (history ? "txt_" : "img_") + randomId();
+    try {
+      for (let offset = 0; offset < image.size; offset += imageChunkBytes) {
+        const data = new Uint8Array(await image.slice(offset, offset + imageChunkBytes).arrayBuffer());
+        const done = offset + data.length === image.size;
+        const { path } = ImageSaved.parse(
+          await call(history ? "terminals.history" : "terminals.image", { sessionId, transfer, offset, data, done }),
+        );
+        if (done && path) return path;
+      }
+      throw new TerminalsError("rejected");
+    } finally {
+      saving = false;
+    }
+  };
   return {
     availability: "desktop",
     status: () => status,
@@ -139,22 +160,8 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
       return reply.sessionId;
     },
     ...(remote ? { editLive: async (edit) => LiveEdited.parse(await call("live.edit", edit)) } : {}),
-    saveImage: async (sessionId, image) => {
-      if (saving || image.size > maxImageBytes || image.size === 0) throw new TerminalsError("rejected");
-      saving = true;
-      const transfer = "img_" + randomId();
-      try {
-        for (let offset = 0; offset < image.size; offset += imageChunkBytes) {
-          const data = new Uint8Array(await image.slice(offset, offset + imageChunkBytes).arrayBuffer());
-          const done = offset + data.length === image.size;
-          const { path } = ImageSaved.parse(await call("terminals.image", { sessionId, transfer, offset, data, done }));
-          if (done && path) return path;
-        }
-        throw new TerminalsError("rejected");
-      } finally {
-        saving = false;
-      }
-    },
+    saveImage: (id, image) => save(id, image, false),
+    saveHistory: (id, text) => save(id, text, true),
     rename: async (sessionId, title) => {
       await call("terminals.rename", { sessionId, title });
     },
@@ -177,6 +184,7 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
           const message = AttachMessage.safeParse(event.data);
           if (!message.success || closed) return;
           const value = message.data;
+          if (value.kind === "resize") return handlers.onResize?.(value.cols, value.rows);
           if (value.kind === "attached") return handlers.onAttached();
           if (value.kind === "data") {
             const bytes = value.data.byteLength;
@@ -191,6 +199,8 @@ export const desktopTerminals = (bridge: DesktopTerminalBridge, remote = false):
         for (const request of queue.splice(0)) opened.postMessage(request, []);
       });
       return {
+        browse: (url) => send({ kind: "browse", url }),
+        copy: (text) => send({ kind: "clipboard", text }),
         write: (data) => {
           const bytes = typeof data === "string" ? encoder.encode(data) : data;
           for (let at = 0; at < bytes.byteLength; at += maxInputBytes) {

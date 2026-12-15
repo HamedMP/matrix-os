@@ -1,6 +1,7 @@
 import { binding, modifierOf } from "../keyboard/keymap";
 
 import { toward, balance, moveToTab } from "./dock";
+import { togglePopup, zoomPopup } from "./popup";
 import { requestClose } from "./end-terminal";
 import { moveFocus, nudgeSplit, selectedTab, splitFocused, toggleZoom, workspaceOf } from "./store";
 
@@ -52,7 +53,11 @@ export const focusedInTerminal = () =>
 export const runPaneShortcut = (event: KeyboardEvent) => {
   if (!activeWorkspace || event.isComposing) return false;
   const combo = `${modifierOf(event)}${event.code}`;
-  const action = paneActions[combo] ?? (focusedInTerminal() ? focusActions[combo] : undefined);
+  const popup = workspaceOf(activeWorkspace).popup;
+  const popupAction = combo === "⌘⇧KeyP" ? togglePopup : popup?.shown && combo === "⌘⇧Enter" ? zoomPopup : undefined;
+  const action =
+    popupAction ??
+    (popup?.shown ? undefined : (paneActions[combo] ?? (focusedInTerminal() ? focusActions[combo] : undefined)));
   if (!action) return false;
   event.preventDefault();
   event.stopPropagation();
@@ -64,12 +69,14 @@ export const closeFocusedPane = () => {
   if (!activeWorkspace || !focusedInTerminal()) return false;
   const tab = selectedTab(workspaceOf(activeWorkspace));
   if (!tab) return false;
-  requestClose(activeWorkspace, [tab.focused]);
+  const popup = workspaceOf(activeWorkspace).popup;
+  requestClose(activeWorkspace, [popup?.shown ? popup.id : tab.focused]);
   return true;
 };
 
 export const focusedPane = () => {
   if (!activeWorkspace) return null;
   const tab = selectedTab(workspaceOf(activeWorkspace));
-  return tab ? { key: activeWorkspace, paneId: tab.focused } : null;
+  const popup = workspaceOf(activeWorkspace).popup;
+  return tab ? { key: activeWorkspace, paneId: popup?.shown ? popup.id : tab.focused } : null;
 };

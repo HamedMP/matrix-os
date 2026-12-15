@@ -6,7 +6,7 @@ import { resumeFor } from "./agents";
 import { setPaneState } from "./runtime";
 import { startSession } from "./sessions";
 import { isPaneShortcut } from "./shortcuts";
-import { subscribeWorkspaces, updatePane, workspaceOf, type Pane } from "./store";
+import { closePane, openTab, subscribeWorkspaces, updatePane, workspaceOf, type Pane } from "./store";
 import { XtermHost } from "./xterm-host";
 
 type Mounted = {
@@ -56,6 +56,32 @@ export const mountTerminal = (
     target.append(root);
     let nextBell = 0;
     const host = new XtermHost(root, terminals, look, {
+      onFile: (editor) => {
+        const current = workspaceOf(key).panes[id];
+        if (!current?.sessionId || workspaceOf(key).tabs.length >= 32) {
+          toast({ title: "Can’t open another terminal", tone: "failed" });
+          return;
+        }
+        const cwd = current.cwd ?? terminals.facts().find((item) => item.sessionId === current.sessionId)?.cwd ?? null;
+        const term = host.terminal();
+        void terminals
+          .start({ cwd, editor, cols: term.cols, rows: term.rows, display: host.facts() })
+          .then(async (sessionId) => {
+            if (workspaceOf(key).tabs.length >= 32) {
+              await terminals.end(sessionId);
+              throw new Error("Too many tabs");
+            }
+            openTab(key, { id: "pane-" + crypto.randomUUID(), sessionId, cwd, title: editor.path.slice(-120) });
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof Error)) throw error;
+            toast({
+              title: "Couldn’t open file in the terminal editor",
+              body: "Check the path and $EDITOR on this computer.",
+              tone: "failed",
+            });
+          });
+      },
       onBell: () => {
         if (performance.now() < nextBell) return;
         nextBell = performance.now() + 2000;
@@ -67,7 +93,11 @@ export const mountTerminal = (
           durationMs: 2000,
         });
       },
-      onState: (next) => setPaneState(id, next),
+      onState: (next) => {
+        if (next.kind === "ended" && next.end.reason === "exited" && workspaceOf(key).popup?.id === id)
+          closePane(key, id, false);
+        else setPaneState(id, next);
+      },
       onTitle: (title) => updatePane(key, id, { title }),
       onCwd: (cwd) => updatePane(key, id, { cwd }),
       isAppShortcut: isPaneShortcut,

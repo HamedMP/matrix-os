@@ -24,6 +24,7 @@ const Tab = z.strictObject({
 export type Tab = z.infer<typeof Tab>;
 
 const Workspace = z.strictObject({
+  popup: z.strictObject({ id: z.string().max(64), shown: z.boolean(), zoomed: z.boolean() }).optional(),
   tabs: z.array(Tab).max(32),
   panes: z.record(z.string(), Pane),
   selected: z.string().max(64).nullable(),
@@ -64,12 +65,13 @@ const save = () => {
       const focused = panesOf(tree).includes(tab.focused) ? tab.focused : (panesOf(tree)[0] ?? tab.focused);
       return [{ ...tab, tree, focused }];
     });
-    durable[key] = { ...workspace, tabs, panes };
+    const popup = workspace.popup && panes[workspace.popup.id] ? workspace.popup : undefined;
+    durable[key] = { ...workspace, tabs, panes, popup };
   }
   window.localStorage.setItem(storageKey, JSON.stringify(durable));
 };
 
-const update = (key: string, change: (workspace: Workspace) => Workspace) => {
+export const updateWorkspace = (key: string, change: (workspace: Workspace) => Workspace) => {
   const before = state[key] ?? empty;
   const after = change(before);
   if (after === before) return;
@@ -77,6 +79,8 @@ const update = (key: string, change: (workspace: Workspace) => Workspace) => {
   save();
   for (const listener of listeners) listener();
 };
+
+const update = updateWorkspace;
 
 export const subscribeWorkspaces = (listener: () => void) => {
   listeners.add(listener);
@@ -162,6 +166,8 @@ const detach = (workspace: Workspace, ids: readonly string[], keepRunning: boole
 export const closePane = (key: string, paneId: string, keepRunning: boolean) =>
   update(key, (workspace) => {
     const tab = workspace.tabs.find((entry) => panesOf(entry.tree).includes(paneId));
+    if (paneId === workspace.popup?.id)
+      return { ...workspace, ...detach(workspace, [paneId], keepRunning), popup: undefined };
     if (!tab) return workspace;
     const tree = remove(tab.tree, paneId);
     const kept = detach(workspace, [paneId], keepRunning);
@@ -181,6 +187,11 @@ const closeTabIn = (workspace: Workspace, tabId: string, keepRunning: boolean): 
   const tab = workspace.tabs[index];
   if (!tab) return workspace;
   const tabs = workspace.tabs.filter((entry) => entry.id !== tabId);
+  if (!tabs.length && workspace.popup && workspace.panes[workspace.popup.id]) {
+    const id = workspace.popup.id;
+    tabs.push({ id: newId("tab"), tree: leaf(id), focused: id, zoomed: false });
+    workspace = { ...workspace, popup: undefined };
+  }
   const selected =
     workspace.selected === tabId ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null) : workspace.selected;
   return { ...workspace, ...detach(workspace, panesOf(tab.tree), keepRunning), tabs, selected };

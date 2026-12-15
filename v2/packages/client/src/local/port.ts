@@ -2,6 +2,7 @@ import type {
   AgentLaunch,
   AgentInstallation,
   ComputerId,
+  StartTerminal,
   AttachFailure,
   AttachTerminal,
   DisplayFacts,
@@ -16,6 +17,7 @@ import type {
 export type TerminalsAvailability = "desktop" | "needs-desktop";
 
 export type NewTerminal = {
+  readonly editor?: NonNullable<StartTerminal["editor"]>;
   readonly agent?: AgentLaunch;
   readonly cwd: string | null;
   readonly cols: number;
@@ -24,6 +26,7 @@ export type NewTerminal = {
 };
 
 export type AttachHandlers = {
+  readonly onResize?: (cols: number, rows: number) => void;
   readonly onAttached: () => void;
   readonly onData: (bytes: Uint8Array, done: () => void) => void;
   readonly onEnd: (end: TerminalEnd) => void;
@@ -31,6 +34,8 @@ export type AttachHandlers = {
 };
 
 export type TerminalConnection = {
+  readonly browse?: (url: string) => void;
+  readonly copy?: (text: string) => void;
   readonly write: (data: string | Uint8Array) => void;
   readonly resize: (cols: number, rows: number) => void;
   readonly focus: (focused: boolean) => void;
@@ -52,6 +57,7 @@ export type TerminalsPort = {
   readonly listAgents?: (computerId: ComputerId) => Promise<readonly AgentInstallation[]>;
   readonly start: (input: NewTerminal) => Promise<SessionId>;
   readonly editLive?: (edit: LiveEdit) => Promise<LiveEdited>;
+  readonly saveHistory?: (sessionId: SessionId, history: Blob) => Promise<string>;
   readonly saveImage: (sessionId: SessionId, image: Blob) => Promise<string>;
   readonly rename: (sessionId: SessionId, title: string) => Promise<void>;
   readonly end: (sessionId: SessionId) => Promise<void>;

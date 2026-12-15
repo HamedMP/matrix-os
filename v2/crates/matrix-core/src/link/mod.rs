@@ -1,6 +1,8 @@
 pub(crate) mod agents;
 mod attach;
 pub mod contracts;
+pub(crate) mod discovery;
+mod editor;
 mod images;
 mod inventory;
 mod shell;
@@ -31,6 +33,7 @@ const METHODS: &[&str] = &[
     "terminals.attach",
     "terminals.start",
     "terminals.image",
+    "terminals.history",
     "terminals.rename",
     "terminals.end",
     "agents.list",
@@ -65,7 +68,7 @@ async fn hello(s: &mut UnixStream, computer: &str) -> Result<Wants> {
         s,
         json!({"jsonrpc":"2.0","id":id,"result":{
             "generation":wire::GENERATION,"computerId":computer,"framed":true,
-            "methods":METHODS,"features":["core.status","terminals.facts"],"version":env!("CARGO_PKG_VERSION")
+            "methods":METHODS,"features":["core.status","terminals.facts","terminals.full-history"],"version":env!("CARGO_PKG_VERSION")
         }}),
     )
     .await?;
@@ -201,12 +204,17 @@ async fn dispatch(
         "layout.read" | "layout.write" => {
             crate::layout::rpc(core.paths.clone(), method, params).await
         }
-        "terminals.image" => planes.upload.receive(&core.paths, params).await,
         "agents.list" if params["computerId"] == core.computer => inventory::list()
             .await
             .map(|items| json!(items))
             .map_err(|_| Error::Invalid("agent inventory unavailable")),
         "agents.list" => Err(Error::Params),
+        "terminals.image" | "terminals.history" => {
+            planes
+                .upload
+                .receive(&core.paths, params, method == "terminals.history")
+                .await
+        }
         "core.status" => Ok(json!(*core.status.borrow())),
         "core.stop" => Ok(json!({})),
         "terminals.attach" if crate::attach::claims(&params) => {

@@ -58,6 +58,18 @@ export class TerminalFit {
     this.schedule();
   }
 
+  follow(cols: number, rows: number) {
+    if (!this.connection || (this.sent?.cols === cols && this.sent.rows === rows)) return;
+    window.clearTimeout(this.timer);
+    this.sent = { cols, rows };
+    this.marker?.dispose();
+    if (this.term.cols !== cols || this.term.rows !== rows) this.term.resize(cols, rows);
+  }
+
+  reclaim() {
+    if (this.connection) this.apply();
+  }
+
   schedule() {
     window.clearTimeout(this.timer);
     if (this.disposed) return;

@@ -65,3 +65,14 @@ it("only suggests resume for explicit session references", () => {
   expect(restore("omp", "--resume=/home/test/example file")?.reference).toBe("/home/test/example file");
   expect(restore("letta", "--conversation", "default", "--agent", "a")?.reference).toBe("default:a");
 });
+
+it("uses the owning agent's conversation and ignores a different program's reference", () => {
+  const facts: TerminalFacts = {
+    ...shell,
+    agent: { harness: "claude-code", state: "working", detail: null },
+    process: { name: "claude", argv: ["claude", "--session-id", "first"] },
+    resume: { id: "claude", reference: "second" },
+  };
+  expect(resumeFor(facts)?.reference).toBe("second");
+  expect(resumeFor({ ...facts, resume: { id: "codex", reference: "unrelated" } })?.reference).toBe("first");
+});

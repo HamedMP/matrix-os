@@ -47,9 +47,14 @@ pub async fn run(core: &Core, method: &str, params: Value) -> Result<Value> {
                 .ok()
                 .filter(|s| s.starts_with('/'))
                 .unwrap_or_else(|| "/bin/sh".into());
-            let argv = match start.agent {
-                Some(agent) => agent.argv()?,
-                None => super::shell::command(&core.paths, shell).await?,
+            let argv = match (start.agent, start.editor) {
+                (Some(agent), None) => agent.argv()?,
+                (None, Some(editor)) => {
+                    let cwd = start.cwd.clone();
+                    tokio::task::spawn_blocking(move || editor.argv(cwd.as_deref())).await??
+                }
+                (Some(_), Some(_)) => return Err(Error::Params),
+                (None, None) => super::shell::command(&core.paths, shell).await?,
             };
             let params = json!({
                 "argv": argv,

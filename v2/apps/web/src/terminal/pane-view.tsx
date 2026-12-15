@@ -11,6 +11,7 @@ import { useActiveLook, type TerminalLook } from "./looks";
 import { PaneStateMark, SessionMark } from "./marks";
 import { PaneNotice } from "./pane-notice";
 import { Scrollback } from "./scrollback";
+import { zoomPopup } from "./popup";
 import { renamePane } from "./rename";
 import { usePaneState } from "./runtime";
 import { startSession } from "./sessions";
@@ -25,9 +26,10 @@ type PaneViewProps = {
   readonly focused: boolean;
   readonly zoomed: boolean;
   readonly paneCount: number;
+  readonly popup?: boolean;
 };
 
-export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCount }: PaneViewProps) => {
+export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCount, popup }: PaneViewProps) => {
   const terminals = useTerminalsFor(computer);
   const look = useActiveLook();
   const font = useTerminalFont();
@@ -81,7 +83,7 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
       leading={<SessionMark facts={facts} />}
       focused={focused && paneCount > 1}
       zoomed={zoomed}
-      canSplit={paneCount < maxPanesPerTab}
+      canSplit={!popup && paneCount < maxPanesPerTab}
       onPointerDown={() => focusPane(workspaceKey, pane.id)}
       onSplitRight={() => {
         focusPane(workspaceKey, pane.id);
@@ -92,6 +94,7 @@ export const PaneView = ({ workspaceKey, pane, computer, focused, zoomed, paneCo
         splitFocused(workspaceKey, "down");
       }}
       onZoom={() => {
+        if (popup) return zoomPopup(workspaceKey);
         focusPane(workspaceKey, pane.id);
         toggleZoom(workspaceKey);
       }}

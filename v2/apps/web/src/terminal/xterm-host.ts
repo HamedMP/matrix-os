@@ -6,11 +6,15 @@ import type { SessionId, TerminalEnd } from "@mos/contracts";
 import { TerminalFit } from "./fit";
 import { freshScreen } from "./startup";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { WebLinksAddon } from "@xterm/addon-web-links";
+import { terminalLinks, activateLink } from "./links";
 import { Terminal } from "@xterm/xterm";
 
+import { editScrollback } from "./edit-scrollback";
+import { terminalGraphics } from "./graphics";
+import { terminalKeyboard } from "./keyboard";
+import { terminalClipboard } from "./clipboard";
 import { receiveImages, quotePath } from "./paste";
-import { enableAcceleration, followTitle } from "./render";
+import { enableAcceleration, followTitle, echoFrames, initialHistory, terminalWriter } from "./render";
 import { fontStacks, terminalFont, type TerminalFont } from "./font";
 import { displayFacts, xtermTheme, type TerminalLook } from "./looks";
 
@@ -23,6 +27,7 @@ export type PaneState =
   | { readonly kind: "needs-desktop" };
 
 type HostEvents = {
+  readonly onFile: (editor: NonNullable<NewTerminal["editor"]>) => void;
   readonly onState: (state: PaneState) => void;
   readonly onBell: () => void;
   readonly onTitle: (title: string) => void;
@@ -30,9 +35,8 @@ type HostEvents = {
   readonly isAppShortcut: (event: KeyboardEvent) => boolean;
 };
 
-// The link replays at most 10k rows. Retain the longer live history across pane switches.
+// Older links and mirrored sessions use the bounded numeric history field.
 const replayLines = 10_000;
-const historyLines = 200_000;
 const reconnectMs = 1000;
 
 const cwdOf = (data: string) => {
@@ -48,6 +52,8 @@ const cwdOf = (data: string) => {
 export class XtermHost {
   private readonly term: Terminal;
   private readonly fit: TerminalFit;
+  private readonly graphics: ReturnType<typeof terminalGraphics>;
+  private readonly resetKeyboard: () => boolean;
   private connection: TerminalConnection | null = null;
   private sessionId: SessionId | null = null;
   private disposed = false;
@@ -62,23 +68,37 @@ export class XtermHost {
     private look: TerminalLook,
     private readonly events: HostEvents,
   ) {
+    const open = (target: URL | NonNullable<NewTerminal["editor"]>) => {
+      if (target instanceof URL) this.connection?.browse?.(target.href);
+      else events.onFile(target);
+    };
     this.term = new Terminal({
+      linkHandler: { activate: activateLink(open), allowNonHttpProtocols: true },
       allowProposedApi: true,
       cursorBlink: false,
       fontFamily: fontStacks[terminalFont().family],
       fontSize: terminalFont().size,
       lineHeight: 1.25,
-      scrollback: historyLines,
+      scrollback: initialHistory,
       macOptionIsMeta: true,
       theme: xtermTheme(look),
     });
 
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = "11";
-    this.term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
-    this.term.attachCustomKeyEventHandler((event) => !events.isAppShortcut(event));
+    const links = terminalLinks(this.term, open);
+    this.cleanups.push(() => links.dispose());
+    this.resetKeyboard = terminalKeyboard(this.term, events.isAppShortcut);
     this.term.open(element);
+    this.graphics = terminalGraphics(this.term, (data) => this.connection?.write(data));
+    this.cleanups.push(this.graphics.dispose);
     this.cleanups.push(
+      editScrollback(this.term, terminals, () => this.sessionId, events.onFile),
+      terminalClipboard(
+        this.term,
+        () => terminals.status().computerId,
+        (text) => this.connection?.copy?.(text),
+      ),
       receiveImages(element, async (file) => {
         const { connection, sessionId } = this;
         if (!connection || !sessionId) throw new Error("Terminal disconnected");
@@ -94,6 +114,7 @@ export class XtermHost {
       this.term.onData((data) => this.connection?.write(data)),
       this.term.onBinary((data) => this.connection?.write(Uint8Array.from(data, (byte) => byte.charCodeAt(0)))),
       this.term.onBell(events.onBell),
+      echoFrames(this.term),
       followTitle(this.term, events.onTitle),
       this.term.parser.registerOscHandler(7, (data) => {
         const cwd = cwdOf(data);
@@ -104,7 +125,10 @@ export class XtermHost {
     this.cleanups.push(() => {
       for (const disposable of disposables) disposable.dispose();
     });
-    const onFocus = () => this.connection?.focus(true);
+    const onFocus = () => {
+      this.fit.reclaim();
+      this.connection?.focus(true);
+    };
     const onBlur = () => this.connection?.focus(false);
     element.addEventListener("focusin", onFocus);
     element.addEventListener("focusout", onBlur);
@@ -112,7 +136,13 @@ export class XtermHost {
       element.removeEventListener("focusin", onFocus);
       element.removeEventListener("focusout", onBlur);
     });
-    this.cleanups.push(terminals.subscribe(() => this.onLinkChange()));
+    this.cleanups.push(
+      terminals.subscribe(() => {
+        const size = terminals.facts().find((item) => item.sessionId === this.sessionId)?.size;
+        if (size) this.fit.follow(size.cols, size.rows);
+        this.onLinkChange();
+      }),
+    );
   }
 
   async start(cwd: string | null, begin: (input: NewTerminal) => Promise<SessionId>) {
@@ -156,15 +186,26 @@ export class XtermHost {
   private connect(sessionId: SessionId) {
     this.fit.attaching();
     this.term.reset();
+    this.resetKeyboard();
     const startup = freshScreen();
+    const graphics = this.graphics.connect();
+    const write = terminalWriter(this.term);
     const connection = this.terminals.attach(
-      { sessionId, cols: this.term.cols, rows: this.term.rows, history: replayLines, display: this.facts() },
       {
+        sessionId,
+        cols: this.term.cols,
+        rows: this.term.rows,
+        history: replayLines,
+        ...(sessionId.startsWith("ses_live-") ? {} : { fullHistory: true }),
+        display: this.facts(),
+      },
+      {
+        onResize: (cols, rows) => this.fit.follow(cols, rows),
         onAttached: () => {
           this.fit.attached(connection);
           this.events.onState({ kind: "live" });
         },
-        onData: (bytes, done) => this.term.write(startup(bytes, this.term.rows), done),
+        onData: (bytes, done) => write(graphics(startup(bytes, this.term.rows)), done),
         onEnd: (end) => {
           this.connection = null;
           this.fit.disconnected();
@@ -222,7 +263,7 @@ export class XtermHost {
     this.term.dispose();
   }
 
-  private facts() {
+  facts() {
     const width = this.element.clientWidth / Math.max(1, this.term.cols);
     const height = this.element.clientHeight / Math.max(1, this.term.rows);
     return displayFacts(this.look, [width, height]);

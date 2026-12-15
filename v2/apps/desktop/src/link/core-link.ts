@@ -21,7 +21,11 @@ type Pending = {
   onReply: ((result: unknown) => void) | undefined;
 };
 
-export type ChannelSink = { readonly data: (payload: Buffer) => void; readonly closed: (payload: Buffer) => void };
+export type ChannelSink = {
+  readonly resize?: (cols: number, rows: number) => void;
+  readonly data: (payload: Buffer) => void;
+  readonly closed: (payload: Buffer) => void;
+};
 
 const maxPending = 256;
 const rpcTimeoutMs = 10_000;
@@ -40,11 +44,19 @@ export class CoreLink {
   private readonly channels = new Map<number, ChannelSink>();
   status: LinkStatus = { state: "connecting", computerId: null, core: null };
   facts: readonly TerminalFacts[] = [];
+  fullHistory = false;
+  private readonly subscribers = new Set<() => void>();
+  followFacts(receive: () => void) {
+    this.subscribers.add(receive);
+    return () => this.subscribers.delete(receive);
+  }
+  private publishFacts() {
+    for (const receive of this.subscribers) receive();
+  }
 
   constructor(
     private readonly onStatus: (status: LinkStatus) => void,
     private readonly onLost: () => void,
-    private readonly onFacts: () => void = () => undefined,
   ) {}
 
   connect(socketPath: string) {
@@ -136,6 +148,7 @@ export class CoreLink {
       this.socket?.destroy();
       return;
     }
+    this.fullHistory = parsed.data.features.includes("terminals.full-history");
     this.publish({ state: "ready", computerId: parsed.data.computerId, core: null });
   }
 
@@ -144,6 +157,8 @@ export class CoreLink {
       if (frame.channel !== 0) {
         const sink = this.channels.get(frame.channel);
         if (frame.kind === 0) sink?.data(frame.payload);
+        else if (frame.kind === 3 && frame.payload.length === 4)
+          sink?.resize?.(frame.payload.readUInt16LE(0), frame.payload.readUInt16LE(2));
         else if (frame.kind === 2) {
           this.channels.delete(frame.channel);
           sink?.closed(frame.payload);
@@ -161,7 +176,7 @@ export class CoreLink {
         const facts = TerminalFactsList.safeParse(Reflect.get(message, "params"));
         if (facts.success) {
           this.facts = facts.data.terminals;
-          this.onFacts();
+          this.publishFacts();
         }
         continue;
       }
@@ -193,7 +208,7 @@ export class CoreLink {
     for (const sink of sinks) sink.closed(Buffer.alloc(0));
     if (this.facts.length > 0) {
       this.facts = [];
-      this.onFacts();
+      this.publishFacts();
     }
     if (this.status.state === "ready") this.publish({ state: "connecting", computerId: null, core: null });
   }

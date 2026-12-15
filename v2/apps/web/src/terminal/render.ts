@@ -45,3 +45,54 @@ export const followTitle = (terminal: Terminal, notify: (title: string) => void)
     },
   };
 };
+
+// xterm 6 queues dirty rows on rAF even for the first echo. Flush just that
+// pending frame when available. Other versions keep their normal scheduler.
+const field = (value: unknown, key: string): unknown =>
+  value && typeof value === "object" ? Reflect.get(value, key) : undefined;
+
+export const echoFrames = (term: Terminal) => {
+  let until = 0;
+  const key = term.onKey(() => {
+    until = performance.now() + 40;
+  });
+  const parsed = term.onWriteParsed(() => {
+    if (!until) return;
+    const echo = performance.now() <= until;
+    until = 0;
+    if (!echo || term.modes.synchronizedOutputMode || !term.element?.isConnected) return;
+    const service = field(field(term, "_core"), "_renderService");
+    const queue = field(service, "_renderDebouncer");
+    const frame = field(queue, "_animationFrame");
+    const flush = field(queue, "_innerRefresh");
+    if (typeof frame !== "number" || typeof flush !== "function") return;
+    cancelAnimationFrame(frame);
+    Reflect.apply(flush, queue, []);
+  });
+  return {
+    dispose() {
+      key.dispose();
+      parsed.dispose();
+    },
+  };
+};
+
+export const initialHistory = 4096;
+export const historyLimit = 200_000;
+
+// Each terminal allocates its whole row index up front, even while empty.
+export const terminalWriter = (term: Terminal) => {
+  let queued = 0;
+  return (data: Uint8Array, done: () => void) => {
+    queued += data.length;
+    const capacity = term.options.scrollback ?? 0;
+    if (capacity < historyLimit) {
+      const need = term.buffer.normal.length + queued;
+      if (need > capacity) term.options.scrollback = Math.min(historyLimit, Math.max(need, capacity * 2));
+    }
+    term.write(data, () => {
+      queued -= data.length;
+      done();
+    });
+  };
+};

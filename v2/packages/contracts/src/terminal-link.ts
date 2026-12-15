@@ -47,6 +47,7 @@ export const ControlMethod = z.enum([
   "live.edit",
   "terminals.start",
   "terminals.image",
+  "terminals.history",
   "terminals.rename",
   "terminals.end",
   "layout.read",
@@ -74,7 +75,29 @@ export const ControlMessage = z.discriminatedUnion("kind", [
 ]);
 export type ControlMessage = z.infer<typeof ControlMessage>;
 
+export const TerminalCopy = z.strictObject({
+  kind: z.literal("clipboard"),
+  text: z
+    .string()
+    .min(1)
+    .max(256 * 1024)
+    .refine((text) => !text.includes("\0")),
+});
+
+export const TerminalBrowse = z.strictObject({
+  kind: z.literal("browse"),
+  url: z
+    .string()
+    .max(4096)
+    .refine((value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+    }),
+});
 export const AttachRequest = z.discriminatedUnion("kind", [
+  TerminalBrowse,
+  TerminalCopy,
   z.strictObject({ kind: z.literal("attach"), params: AttachTerminal }),
   z.strictObject({
     kind: z.literal("input"),
@@ -93,6 +116,7 @@ export type AttachFailure = z.infer<typeof AttachFailure>;
 
 export const AttachMessage = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("attached") }),
+  z.strictObject({ kind: z.literal("resize"), cols: Cols, rows: Rows }),
   z.strictObject({ kind: z.literal("data"), data: z.instanceof(Uint8Array) }),
   z.strictObject({ kind: z.literal("end"), end: TerminalEnd }),
   z.strictObject({ kind: z.literal("failed"), reason: AttachFailure }),

@@ -1,8 +1,17 @@
 import path from "node:path";
 
 import { terminalChannels } from "@mos/client/host";
-import { PortRequest } from "@mos/contracts";
-import { MessageChannelMain, utilityProcess, type IpcMain, type IpcMainEvent, type UtilityProcess } from "electron";
+import { PortRequest, TerminalCopy, TerminalBrowse } from "@mos/contracts";
+import {
+  BrowserWindow,
+  clipboard,
+  shell,
+  MessageChannelMain,
+  utilityProcess,
+  type IpcMain,
+  type IpcMainEvent,
+  type UtilityProcess,
+} from "electron";
 import { z } from "zod";
 
 type HostDeps = {
@@ -28,6 +37,21 @@ export const startTerminalHost = (deps: HostDeps) => {
     const spawned = utilityProcess.fork(path.join(deps.appDir, "link.cjs"), [], {
       serviceName: "Matrix terminal link",
       stdio: "inherit",
+    });
+    let lastCopy = 0;
+    spawned.on("message", (raw: unknown) => {
+      const link = TerminalBrowse.safeParse(raw);
+      if (link.success && BrowserWindow.getFocusedWindow()) {
+        void shell.openExternal(link.data.url).catch((error: unknown) => {
+          if (!(error instanceof Error)) throw error;
+          console.warn("Could not open terminal link");
+        });
+        return;
+      }
+      const request = TerminalCopy.safeParse(raw);
+      if (!request.success || !BrowserWindow.getFocusedWindow() || Date.now() - lastCopy < 100) return;
+      lastCopy = Date.now();
+      clipboard.writeText(request.data.text);
     });
     spawned.on("exit", () => {
       if (child === spawned) child = null;
