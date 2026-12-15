@@ -9,11 +9,11 @@ function parseList(value: string | undefined): string[] {
   return (value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
 }
 
-export function createInternalGrowthClassifier(env: NodeJS.ProcessEnv) {
+export function createInternalGrowthClassifier(env: NodeJS.ProcessEnv, timeoutMs?: number) {
   const clerkIds = parseList(env.MATRIX_INTERNAL_CLERK_IDS);
   const domains = parseList(env.MATRIX_INTERNAL_EMAIL_DOMAINS?.toLowerCase());
   const secretKey = env.CLERK_SECRET_KEY?.trim();
-  const emails = domains.length && secretKey ? createClerkVerifiedEmailReader({ secretKey }) : undefined;
+  const emails = domains.length && secretKey ? createClerkVerifiedEmailReader({ secretKey, timeoutMs }) : undefined;
   return async (event: MatrixTelemetryEvent, distinctId?: string): Promise<boolean | undefined> => {
     if (!growthEvents.includes(event) || !distinctId || !AccountOwnerIdSchema.safeParse(distinctId).success) return;
     if (clerkIds.includes(distinctId)) return true;

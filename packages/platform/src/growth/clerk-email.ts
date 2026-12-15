@@ -26,7 +26,7 @@ const ClerkUserSchema = z.object({
   })).max(100),
 });
 
-export function createClerkVerifiedEmailReader(input: { secretKey: string; fetchImpl?: typeof fetch }): VerifiedEmailReader {
+export function createClerkVerifiedEmailReader(input: { secretKey: string; fetchImpl?: typeof fetch; timeoutMs?: number }): VerifiedEmailReader {
   const doFetch = input.fetchImpl ?? fetch;
   return {
     async read(clerkUserId) {
@@ -34,7 +34,7 @@ export function createClerkVerifiedEmailReader(input: { secretKey: string; fetch
       try {
         response = await doFetch(`https://api.clerk.com/v1/users/${encodeURIComponent(clerkUserId)}`, {
           headers: { authorization: `Bearer ${input.secretKey}`, accept: 'application/json' },
-          signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
+          signal: AbortSignal.timeout(input.timeoutMs ?? CLERK_TIMEOUT_MS),
         });
       } catch (error: unknown) {
         console.warn('[growth] Clerk user read failed', error instanceof Error ? error.name : 'unknown');

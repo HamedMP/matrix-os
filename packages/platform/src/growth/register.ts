@@ -11,6 +11,9 @@ import { createWaitlistRoutes, type GrowthTelemetry } from './waitlist-routes.js
 import { createClaimRoutes } from './claim-routes.js';
 import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
+import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
+import { pruneMilestoneReceipts } from './milestone-repository.js';
+import { createMilestoneAnalyticsSender, dispatchMilestoneAnalytics } from './milestone-analytics.js';
 import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
@@ -62,6 +65,9 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
   if (deps.env.PLATFORM_SECRET) {
+    app.route('/', createMilestoneRuntimeRoutes({
+      db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
+    }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
   // Only expose the owner rollout after the campaign, its history and the policy commit.
@@ -109,8 +115,13 @@ export function registerGrowthWorkers(input: {
     } },
     { name: 'waitlist-retention', intervalMs: 60 * 60_000, run: pruneWaitlistHistory },
   ];
+  const send = createMilestoneAnalyticsSender(input.env);
+  workers.push({ name: 'milestone-analytics', intervalMs: 5_000, singleFlight: false,
+    run: (db, _at, signal) => dispatchMilestoneAnalytics(db, { send, signal, env: input.env }),
+  });
   if (!gates.umbrellaOn || !loaded.ok) return startGrowthWorkers({ db: input.db, workers });
   workers.push(
+    { name: 'milestone-receipts-prune', intervalMs: 60 * 60_000, run: async (db, at) => { await pruneMilestoneReceipts(db, at); } },
     // Not single-flight: each invitation takes the owner's deletion lock, then the capacity lock, in its
     // own transaction. A pass-wide transaction would hold the capacity lock while taking the next
     // owner's lock and could deadlock with a free admission. Concurrent passes stay exact because room
