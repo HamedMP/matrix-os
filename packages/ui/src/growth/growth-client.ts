@@ -1,10 +1,15 @@
 import {
   FreeCapacitySchema,
   GrowthErrorCodeSchema,
+  HoldClaimResponseSchema,
+  HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
   type FreeCapacity,
   type GrowthErrorCode,
+  type HoldClaimRequest,
+  type HoldClaimResponse,
+  type HoldView,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -29,6 +34,8 @@ export interface GrowthClient {
   joinWaitlist(input: WaitlistJoinRequest): Promise<WaitlistEntry>;
   getMyWaitlist(): Promise<MyWaitlist>;
   leaveWaitlist(input: { region: string }): Promise<void>;
+  getHold(input: { token: string }): Promise<HoldView>;
+  claimHold(input: HoldClaimRequest): Promise<HoldClaimResponse>;
 }
 
 export interface GrowthClientOptions {
@@ -100,6 +107,12 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     },
     async getMyWaitlist() {
       return parsed(await request("/api/growth/waitlist/me"), MyWaitlistSchema);
+    },
+    async getHold(input) {
+      return parsed(await request(`/api/growth/waitlist/claim/${encodeURIComponent(input.token)}`), HoldViewSchema);
+    },
+    async claimHold(input) {
+      return parsed(await request("/api/growth/waitlist/claim", { method: "POST", body: input }), HoldClaimResponseSchema);
     },
     async leaveWaitlist(input) {
       await request(`/api/growth/waitlist/me?region=${encodeURIComponent(input.region)}`, { method: "DELETE" });

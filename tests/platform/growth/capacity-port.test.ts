@@ -3,8 +3,11 @@ import { sql } from 'kysely';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { migrateGrowth } from '../../../packages/platform/src/database/migrations/growth.js';
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
+import { redeemFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { inviteNext } from '../../../packages/platform/src/growth/holds-repository.js';
 import { ensureFreeRegion, updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl } from '../free-tier-postgres-helper.js';
+import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
 /**
@@ -14,6 +17,29 @@ import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './grow
  * and a stale cap edit overwriting a newer one.
  */
 const T0 = new Date('2026-12-08T09:00:00.000Z');
+
+it.runIf(freeTierPostgresUrl)('counts an occupied place once while a held owner becomes admitted', async () => {
+  const scoped = await createScopedPlatformDbs('ws16_hold_snapshot', 2);
+  const [reader, writer] = scoped.pools as [PlatformDB, PlatformDB];
+  try {
+    await ensureFreeRegion(writer, { ...REGION, cap: 1 });
+    await joinWaitlist(writer, { regionId: REGION.id, clerkUserId: 'user_free0', emailHmac: 'a'.repeat(64), useCase: 'coding', now: T0 });
+    await inviteNext(writer, { regionId: REGION.id, count: 1, invitedBy: 'ops', at: T0 });
+    let updated = false;
+    const executor = reader.executor.withPlugin({
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        if (!updated) {
+          updated = true;
+          await admitFreeOwners(writer, 1, T0);
+        }
+        return result;
+      },
+    });
+    expect(await readRegionOccupancy({ ...reader, executor }, { regionId: REGION.id, at: T0 }))
+      .toMatchObject({ admitted: 0, holds: 1, state: 'full' });
+  } finally { await scoped.close(); }
+});
 
 it.runIf(freeTierPostgresUrl)('sees a consistent offer while capacity expands and an owner is admitted', async () => {
   const scoped = await createScopedPlatformDbs('ws16_snapshot', 2);
@@ -69,6 +95,22 @@ describe('free capacity port', () => {
     await updateFreeRegion(db, { id: REGION.id, baseRevision: region!.region.revision, patch: { open: false }, updatedBy: 'ops' });
     const port = createFreeCapacityPort({ regionId: REGION.id });
     expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('busy');
+  });
+
+  it('counts an admitted owner once when their waitlist hold is still unclaimed', async () => {
+    const clerkUserId = 'user_free0';
+    const now = new Date();
+    await joinWaitlist(db, { regionId: REGION.id, clerkUserId, emailHmac: 'a'.repeat(64), useCase: 'coding', now });
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: now, invitedBy: 'ops' });
+    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: now })).toMatchObject({ admitted: 0, holds: 1 });
+    await db.transaction(async (trx) => {
+      expect(await redeemFreeTierInvite(trx, clerkUserId)).toBe('redeemed');
+      await admitFreeOwners(trx, 1, now);
+    });
+
+    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: now })).toMatchObject({ admitted: 1, holds: 0, state: 'open' });
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: now }))).toBe('ok');
   });
 
   it('never refuses when the region row is missing (growth not configured)', async () => {

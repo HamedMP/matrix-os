@@ -79,4 +79,16 @@ describe('platform startup worker lifetime', () => {
     expect(wiring).toContain('goldenSnapshotPromise ?? Promise.resolve()');
     expect(source).toContain('if (goldenSnapshotStopped || goldenSnapshotPromise');
   });
+
+  it('stops growth at signal time and drains it before flags and the primary pool close', () => {
+    const source = readFileSync(new URL('../../packages/platform/src/platform-startup.ts', import.meta.url), 'utf8');
+    const shutdown = source.slice(source.indexOf('const shutdown = (signal: NodeJS.Signals)'));
+    const stop = shutdown.indexOf('const growthWorkersDrained = growthWorkers?.stop()');
+    const drain = shutdown.indexOf('await growthWorkersDrained');
+    expect(stop).toBeGreaterThan(0);
+    expect(stop).toBeLessThan(shutdown.indexOf('(server as Server).close'));
+    expect(drain).toBeGreaterThan(stop);
+    expect(drain).toBeLessThan(shutdown.indexOf('serverFlags.shutdown()'));
+    expect(drain).toBeLessThan(shutdown.indexOf('closePrimaryDb()'));
+  });
 });

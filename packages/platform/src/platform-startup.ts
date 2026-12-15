@@ -1,3 +1,4 @@
+import { registerGrowthWorkers } from './growth/register.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -1446,6 +1447,10 @@ async function startPlatformServerWithCleanup(
     growthFlags: serverFlags,
     env: appEnv,
   });
+  const growthWorkers = registerGrowthWorkers({
+    db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, capture: app.capturePlatformEvent,
+  });
+  if (growthWorkers) registerCustomMcpStartupCleanup(() => growthWorkers.stop());
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',
   });
@@ -1477,6 +1482,7 @@ async function startPlatformServerWithCleanup(
     previewPairRuntime?.stop();
     // Stop and drain owned-machine tunnel work before the database closes.
     const ownedMachinesDrained = ownedMachines?.shutdown();
+    const growthWorkersDrained = growthWorkers?.stop();
     managedFeatureReconciliationWorker?.stop();
     activateResumedRuntime?.stop();
     metalRuntime?.stop();
@@ -1510,6 +1516,7 @@ async function startPlatformServerWithCleanup(
         await managedFeatureReconciliationWorker?.drain();
         await activateResumedRuntime?.drain();
         await ownedMachinesDrained;
+        await growthWorkersDrained;
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;

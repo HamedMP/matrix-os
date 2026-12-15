@@ -26,7 +26,7 @@ describe('waitlist repository', () => {
 
   it('gives one owner exactly one active entry under 50 concurrent joins', async () => {
     const results = await Promise.all(Array.from({ length: 50 }, () => join(db, 'user_ava')));
-    const ids = new Set(results.map((result) => (result.kind === 'waitlist_full' ? 'full' : result.entry.id)));
+    const ids = new Set(results.map((result) => ('entry' in result ? result.entry.id : result.kind)));
     expect(ids.size).toBe(1);
     expect(results.filter((result) => result.kind === 'joined')).toHaveLength(1);
     expect(await listActiveEntries(db, 'user_ava')).toHaveLength(1);
@@ -65,7 +65,7 @@ describe('waitlist repository', () => {
     expect(await regionEta(db, REGION.id, T0)).toEqual({ kind: 'email' });
     for (let index = 0; index < 20; index += 1) {
       const result = await join(db, `user_claimed${index}`, new Date(T0.getTime() - 3 * 86_400_000));
-      if (result.kind === 'waitlist_full') throw new Error('unexpected');
+      if (!('entry' in result)) throw new Error('unexpected');
       await db.executor.updateTable('growth_waitlist_entries')
         .set({ status: 'claimed', claimed_at: new Date(T0.getTime() - 86_400_000).toISOString() })
         .where('id', '=', result.entry.id).execute();
@@ -77,7 +77,7 @@ describe('waitlist repository', () => {
   it('ignores claims older than 7 days for the ETA', async () => {
     for (let index = 0; index < 20; index += 1) {
       const result = await join(db, `user_old${index}`, new Date(T0.getTime() - 20 * 86_400_000));
-      if (result.kind === 'waitlist_full') throw new Error('unexpected');
+      if (!('entry' in result)) throw new Error('unexpected');
       await db.executor.updateTable('growth_waitlist_entries')
         .set({ status: 'claimed', claimed_at: new Date(T0.getTime() - 8 * 86_400_000).toISOString() })
         .where('id', '=', result.entry.id).execute();
@@ -97,7 +97,7 @@ describe.skipIf(!freeTierPostgresUrl)('waitlist joins against real Postgres', ()
   it('gives one owner one entry across independent pools', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const results = await Promise.all(Array.from({ length: 50 }, (_, index) => join(index % 2 ? a : b, 'user_race')));
-    expect(new Set(results.map((result) => (result.kind === 'waitlist_full' ? 'full' : result.entry.id))).size).toBe(1);
+    expect(new Set(results.map((result) => ('entry' in result ? result.entry.id : result.kind))).size).toBe(1);
     expect(results.filter((result) => result.kind === 'joined')).toHaveLength(1);
   });
 });
