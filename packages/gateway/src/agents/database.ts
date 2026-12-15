@@ -141,6 +141,20 @@ export interface AgentNoteScopesTable {
   evicted: number;
 }
 
+export interface AgentWaitEdgesTable {
+  id: string;
+  owner_id: string;
+  waiter_kind: string;
+  waiter_id: string;
+  waiter_name: string;
+  target_kind: string;
+  target_id: string;
+  target_name: string;
+  reason: string;
+  lease_expires_at: Timestamp;
+  created_at: Timestamp;
+}
+
 interface AgentsSchemaMigrationsTable {
   version: number;
   name: string;
@@ -157,6 +171,7 @@ export interface AgentsDatabase {
   agent_remote_children: AgentRemoteChildrenTable;
   agent_space_notes: AgentSpaceNotesTable;
   agent_note_scopes: AgentNoteScopesTable;
+  agent_wait_edges: AgentWaitEdgesTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -321,12 +336,31 @@ async function createNotes(trx: Transaction<AgentsDatabase>): Promise<void> {
     ADD COLUMN status_message text CHECK (char_length(status_message) <= 180)`.execute(trx);
 }
 
+async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_wait_edges (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    waiter_kind text NOT NULL CHECK (waiter_kind IN ('node','rabbit','approval','decision','worktree')),
+    waiter_id text NOT NULL CHECK (char_length(waiter_id) <= 400),
+    waiter_name text NOT NULL CHECK (char_length(waiter_name) <= 64),
+    target_kind text NOT NULL CHECK (target_kind IN ('node','rabbit','approval','decision','worktree')),
+    target_id text NOT NULL CHECK (char_length(target_id) <= 400),
+    target_name text NOT NULL CHECK (char_length(target_name) <= 64),
+    reason text NOT NULL CHECK (reason IN ('wait','wait_children','approval','decision','lease')),
+    lease_expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    UNIQUE (owner_id, waiter_kind, waiter_id, target_kind, target_id, reason)
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
   { version: 2, name: "approvals", up: createApprovals },
   { version: 3, name: "nodes_and_spaces", up: createNodes },
   { version: 4, name: "notes_and_node_status", up: createNotes },
+  { version: 5, name: "wait_edges", up: createWaitEdges },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

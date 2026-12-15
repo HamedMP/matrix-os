@@ -1,0 +1,6 @@
+\* Red half of the red/green proof: run by hand with UseLock = FALSE; TLC must report NoCycle violated.
+SPECIFICATION Spec
+CONSTANTS
+  Agents = {a, b}
+  UseLock = FALSE
+INVARIANT Safety
