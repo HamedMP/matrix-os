@@ -36,3 +36,13 @@ it("preserves main's watcher defaults with local parity disabled", async () => {
     finally { await rm(root, { recursive: true, force: true }); }
   }
 });
+
+it("never mirrors Antigravity's Google OAuth token, conversations or self-updated binaries", () => {
+  for (const path of [
+    ".gemini/antigravity-cli/antigravity-oauth-token",
+    ".gemini/antigravity-cli/conversations/abc.pb",
+    ".gemini/antigravity-cli/bin/agy",
+    ".config/antigravity/credential-user-scope",
+  ]) expect(isHardExcluded(path), path).toBe(true);
+  expect(isHardExcluded(".gemini/config/mcp_config.json")).toBe(false);
+});

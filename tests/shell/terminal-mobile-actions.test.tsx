@@ -118,7 +118,7 @@ describe("TerminalApp mobile actions", () => {
         return Promise.resolve({
           ok: true,
           json: async () => ({
-            agents: (["claude", "codex", "hermes", "opencode", "pi"] as const).map((id) => ({
+            agents: (["claude", "codex", "hermes", "opencode", "pi", "antigravity"] as const).map((id) => ({
               id,
               installState: "unknown",
               installed: null,
@@ -244,7 +244,7 @@ describe("TerminalApp mobile actions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New session" }));
 
     const menu = await screen.findByRole("menu", { name: "New session menu" });
-    expect(within(menu).getAllByText("Checking…")).toHaveLength(5);
+    expect(within(menu).getAllByText("Checking…")).toHaveLength(6);
     for (const label of ["Claude Code", "Codex", "Hermes", "OpenCode", "Pi"]) {
       expect(within(menu).getByRole("menuitem", { name: new RegExp(`${label}.*Checking`) })).toBeTruthy();
     }
@@ -300,6 +300,8 @@ describe("TerminalApp mobile actions", () => {
     expect(within(menu).getByRole("menuitem", { name: /^OpenCode$/ })).toBeTruthy();
     expect(within(menu).queryByRole("menuitem", { name: /Codex.*Install/ })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: /Pi.*Install/ })).toBeNull();
+    // A gateway that predates an agent reports only its own; that agent alone is unknown.
+    expect(within(menu).getByRole("menuitem", { name: /Antigravity.*Status unavailable/ })).toBeTruthy();
   });
 
   it("keeps mobile command input keyboard-safe and uses green primary actions", async () => {

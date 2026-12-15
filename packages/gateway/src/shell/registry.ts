@@ -59,6 +59,8 @@ function activeAgentTitle(
     "codex",
     "opencode",
     "pi",
+    "antigravity",
+    "agy",
     "terminal",
   ]);
   return genericTitles.has(title.toLowerCase()) ? undefined : title;
@@ -1222,7 +1224,7 @@ export function inferAgentFromCommand(command: string | undefined): AgentKind | 
     }
   }
   const executable = tokens[index]?.split("/").pop();
-  const parsed = AgentKindSchema.safeParse(executable);
+  const parsed = AgentKindSchema.safeParse(executable === "agy" ? "antigravity" : executable);
   if (parsed.success) return parsed.data;
 
   const wrappedScript = tokens[index + 1];

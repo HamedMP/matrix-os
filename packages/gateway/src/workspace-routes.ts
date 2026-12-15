@@ -223,7 +223,7 @@ export function createWorkspaceRoutes(options: {
   gitLog?: GitLog;
   worktreeManager?: WorktreeManager;
   agentLauncher?: AgentLauncher;
-  terminalHermesStatus?: () => Promise<Awaited<ReturnType<ReturnType<typeof import("./terminal/native-launch.js").createTerminalNativeLauncher>["status"]>>>;
+  terminalNativeStatuses?: () => Promise<Array<Awaited<ReturnType<ReturnType<typeof import("./terminal/native-launch.js").createTerminalNativeLauncher>["status"]>>>>;
   agentSessionManager?: AgentSessionManager;
   agentSandbox?: AgentSandbox;
   terminalRuntime?: TerminalRuntimeSocketClient;
@@ -843,8 +843,8 @@ export function createWorkspaceRoutes(options: {
 
   app.get("/api/agents", async (c) => {
     const detected = await agentLauncher.detectAgentInstallations();
-    const hermes = options.terminalHermesStatus ? await options.terminalHermesStatus() : undefined;
-    return c.json({ agents: [...detected.agents, ...(hermes ? [hermes] : [])] });
+    const native = options.terminalNativeStatuses ? await options.terminalNativeStatuses() : [];
+    return c.json({ agents: [...detected.agents, ...native] });
   });
 
   app.get("/api/agents/sandbox-status", async (c) => c.json(await agentSandbox.status()));

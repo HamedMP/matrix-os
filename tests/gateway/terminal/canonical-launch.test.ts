@@ -184,3 +184,12 @@ it("a sharing fence applies to the exact held tab incarnation", async () => {
   expect(await f.coordinator.available(ref)).toBe(false);
   expect(await f.store.getTab(ref)).toMatchObject({ status: "running" });
 });
+
+it("launches Antigravity on the native host without routine authority", async () => {
+  const f = await fixture();
+  const tab = await f.coordinator.launch(principal, f.workspace.id, { name: "Antigravity", cwd: "", managedLaunch: { harness: "antigravity" } });
+  expect(f.host.start).toHaveBeenCalledOnce();
+  expect(tab).toMatchObject({ agent: { providerId: "antigravity" } });
+  expect(f.port()).toBeUndefined();
+  expect(f.register).not.toHaveBeenCalled();
+});

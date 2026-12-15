@@ -8,6 +8,7 @@ import { TerminalRuntimeError, TerminalWorkspaceStore } from "@matrix-os/termina
 import { boundedOperation } from "../bounded-operation.js";
 import { SAFE_PRINCIPAL_USER_ID, type RequestPrincipal } from "../request-principal.js";
 import type { RoutineCliRuntime } from "../bots/routine-cli-runtime.js";
+import { RoutineCliSourceContextSchema } from "../bots/routine-cli-source-context.js";
 import type { RoutineSourcePolicy, RoutineSourceProducer } from "../bots/routine-action-source-registry.js";
 import type { TerminalWorkspaceRouteRuntime } from "../shell/workspace-routes.js";
 import { createTerminalRoutineSource } from "./routine-source.js";
@@ -59,6 +60,8 @@ export function createCanonicalTerminalLaunch(options: {
     if (!options.host) return options.runtime.createTab(workspaceId, { tabId: ref.tabId, name: input.name, cwd: input.cwd,
       accessScope: "owner", agent: { providerId: input.managedLaunch.harness }, command: agentLaunchTerminalCommand(launch) });
     if (!hasNativeTabLifecycle) throw new TerminalRuntimeError("unavailable");
+    // Routine authority exists only for harnesses the routine CLI recognizes; others (Antigravity) stay ordinary native tabs.
+    const routineHarness = RoutineCliSourceContextSchema.shape.harness.safeParse(input.managedLaunch.harness);
     const controller = new AbortController(); let retained: RetainedTerminalStartup | undefined;
     let source: ReturnType<typeof createTerminalRoutineSource> | undefined, canonical: TerminalTab | undefined;
     let expiry: NodeJS.Timeout | undefined;
@@ -113,7 +116,7 @@ export function createCanonicalTerminalLaunch(options: {
         },
         onDispatchSettled: () => { dispatchSettled = true; },
         async onBound(startup) {
-        if (closed || entries.size >= 32 || !options.computerId || !options.routines || !["jwt", "platform-verified"].includes(principal.source)
+        if (closed || !routineHarness.success || entries.size >= 32 || !options.computerId || !options.routines || !["jwt", "platform-verified"].includes(principal.source)
           || !options.ownerIds.includes(principal.userId) || !admittedIncarnation || startup.identity.generation !== options.generation || !startup.current() || startup.signal.aborted) return undefined;
         retained = startup;
         startup.signal.addEventListener("abort", end, { once: true });
@@ -126,12 +129,12 @@ export function createCanonicalTerminalLaunch(options: {
       canonical = TerminalTabSchema.parse(await settle(dispatchSettled ? "settled" : "uncertain", true));
       if (canonical.id !== ref.tabId || canonical.workspaceId !== workspaceId || canonical.incarnation !== admittedIncarnation
         || canonical.nativeHost?.path !== result.reference.path || canonical.nativeHost.generation !== expectedHost.generation
-        || !privateCurrent() || !await retained!.verifyCurrent() || !await currentRecord()) { await close(); return canonical; }
+        || !routineHarness.success || !privateCurrent() || !await retained!.verifyCurrent() || !await currentRecord()) { await close(); return canonical; }
       // Full Access is assigned only after the retained host and private owner record agree.
       const policy: RoutineSourcePolicy = prepared?.policy ?? { live: true, scope: "personal", interactionMode: "default",
         permissionMode: "full_access", originCeiling: "full", revision: "terminal-native-full-v1" };
       source = createTerminalRoutineSource({ ...options.routines!, computerId: options.computerId, homePath: options.homePath,
-        admission: { principal, harness: input.managedLaunch.harness, sessionId: key, incarnationId: canonical.incarnation!, launchId: randomUUID(),
+        admission: { principal, harness: routineHarness.data, sessionId: key, incarnationId: canonical.incarnation!, launchId: randomUUID(),
           generation: createHash("sha256").update(retained!.heldGeneration).digest("hex"), supervisor: retained!.identity.supervisor, host: retained!.identity.host, root: retained!.identity.root, policy },
         signal: AbortSignal.any([controller.signal, retained!.signal]), current: privateCurrent, validateCurrent: currentRecord, preflightCurrent: () => retained!.verifyCurrent(), readProcess: options.readProcess });
       return canonical;

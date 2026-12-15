@@ -25,9 +25,9 @@ export const HERDR_SEEN_LABEL = "herdr.seen";
 /** A finished terminal the person opened after it ended. */
 export const FINISHED_SEEN_LABEL = "matrix.seen.finished";
 const AGENT_LABEL = "matrix.agent";
-const AGENTS = new Set(["claude", "codex", "opencode", "pi"]);
+const AGENTS = new Set(["claude", "codex", "opencode", "pi", "antigravity"]);
 // What each agent calls itself in its OSC 7501 reports.
-const AGENT_APPS: Record<string, LocalTerminalFact["agent"]> = { "claude-code": "claude", claude: "claude", codex: "codex", opencode: "opencode", pi: "pi" };
+const AGENT_APPS: Record<string, LocalTerminalFact["agent"]> = { "claude-code": "claude", claude: "claude", codex: "codex", opencode: "opencode", pi: "pi", agy: "antigravity", antigravity: "antigravity" };
 
 const HelloSchema = z.object({ id: z.literal(1), result: z.object({ version: z.string().max(32), generation: z.number().int() }) });
 const SubscribedSchema = z.object({ id: z.literal(2), result: z.object({ terminals: z.array(z.unknown()).max(LOCAL_TERMINAL_FACTS_MAX * 4) }) });

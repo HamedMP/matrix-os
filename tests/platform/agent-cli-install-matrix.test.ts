@@ -1,17 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_INSTALLS, PACKAGE_MANAGER_INSTALLS, terminalNpmInstallCommand } from "./agent-install-matrix";
+import { AGENT_INSTALLS, PACKAGE_MANAGER_INSTALLS, terminalNativeInstallCommand, terminalNpmInstallCommand } from "./agent-install-matrix";
 import { CODEX_VERIFIED_NPM_PACKAGE } from "../../packages/contracts/src/index.js";
-import { TERMINAL_AGENT_OPTIONS, terminalAgentCreateOptions, terminalAgentInstallCommand, terminalAgentVisibleInstallCommand, terminalTabLaunchFields }
+import { TERMINAL_AGENT_OPTIONS, terminalAgentCanInstall, terminalAgentCreateOptions, terminalAgentInstallCommand, terminalAgentVisibleInstallCommand, terminalTabLaunchFields }
   from "../../packages/ui/src/terminal/agent-launch.js";
 
 const root = process.cwd();
 
 describe("agent CLI install matrix", () => {
-  it("covers the four terminal agent menu agents", () => {
-    expect(AGENT_INSTALLS.map((agent) => agent.id)).toEqual(["claude", "codex", "opencode", "pi"]);
-    expect(AGENT_INSTALLS.map((agent) => agent.binary)).toEqual(["claude", "codex", "opencode", "pi"]);
+  it("covers every installable terminal agent menu agent", () => {
+    expect(AGENT_INSTALLS.map((agent) => agent.id)).toEqual(["claude", "codex", "opencode", "pi", "antigravity"]);
+    expect(AGENT_INSTALLS.map((agent) => agent.binary)).toEqual(["claude", "codex", "opencode", "pi", "agy"]);
+    const installable = TERMINAL_AGENT_OPTIONS.filter((option) => terminalAgentCanInstall(option)).map((option) => option.id);
+    expect([...installable].sort()).toEqual(AGENT_INSTALLS.map((agent) => agent.id).sort());
+  });
+
+  it("installs Antigravity only through Google's documented installer, never an invented npm package", () => {
+    const agent = AGENT_INSTALLS.find((candidate) => candidate.id === "antigravity");
+    expect(agent?.npmPackage).toBeNull();
+    const option = TERMINAL_AGENT_OPTIONS.find((candidate) => candidate.id === "antigravity");
+    if (!agent || !option) throw new Error("Missing Antigravity install definition");
+    const command = terminalAgentInstallCommand(option);
+    for (const segment of terminalNativeInstallCommand(agent).split("; ")) expect(command).toContain(segment);
+    expect(terminalAgentCreateOptions(option, "install")).toEqual({ cmd: terminalAgentVisibleInstallCommand(option) });
+    for (const manager of PACKAGE_MANAGER_INSTALLS) expect(() => manager.commandFor(agent)).toThrow();
+
   });
 
   it("keeps Terminal install rows on direct npm commands with the Matrix node prefix fallback", () => {
@@ -21,7 +35,7 @@ describe("agent CLI install matrix", () => {
     expect(terminalSidebar).toContain("terminalAgentCreateOptions(option, action)");
     expect(mobileTerminalControls).toContain("terminalAgentCreateOptions(option, action)");
 
-    for (const agent of AGENT_INSTALLS) {
+    for (const agent of AGENT_INSTALLS.filter((candidate) => candidate.npmPackage !== null)) {
       const option = TERMINAL_AGENT_OPTIONS.find((candidate) => candidate.id === agent.id);
       if (!option) throw new Error(`Missing Terminal install option for ${agent.id}`);
       expect(option.installPackage).toBe(agent.npmPackage);
@@ -42,10 +56,10 @@ describe("agent CLI install matrix", () => {
   it("defines npm-compatible install commands for popular package managers", () => {
     expect(PACKAGE_MANAGER_INSTALLS.map((manager) => manager.id)).toEqual(["npm", "pnpm", "bun", "yarn"]);
 
-    for (const agent of AGENT_INSTALLS) {
+    for (const agent of AGENT_INSTALLS.filter((candidate) => candidate.npmPackage !== null)) {
       for (const manager of PACKAGE_MANAGER_INSTALLS) {
         const command = manager.commandFor(agent);
-        expect(command).toContain(agent.npmPackage);
+        expect(command).toContain(agent.npmPackage!);
         expect(command).toContain(manager.executable);
 
         if (agent.ignoreScripts) {
@@ -76,11 +90,12 @@ describe("agent CLI install matrix", () => {
   it("tracks official curl installers only where upstream documents them", () => {
     const curlAgents = AGENT_INSTALLS.filter((agent) => agent.curlInstall);
 
-    expect(curlAgents.map((agent) => agent.id)).toEqual(["claude", "codex", "opencode"]);
+    expect(curlAgents.map((agent) => agent.id)).toEqual(["claude", "codex", "opencode", "antigravity"]);
     expect(curlAgents.map((agent) => agent.curlInstall?.docsCommand)).toEqual([
       "curl -fsSL https://claude.ai/install.sh | bash",
       "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
       "curl -fsSL https://opencode.ai/install | bash",
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     ]);
 
     for (const agent of curlAgents) {

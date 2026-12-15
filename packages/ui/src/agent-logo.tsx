@@ -14,6 +14,7 @@ const LOGO: Record<AgentLogoKind, { src: string; tile: string; inset: number; bo
   openclaw: { src: CODING_AGENT_ARTWORK.openclaw.src, tile: CODING_AGENT_ARTWORK.openclaw.background, inset: 0.16 },
   opencode: { src: CODING_AGENT_ARTWORK.opencode.src, tile: CODING_AGENT_ARTWORK.opencode.background, inset: 0.2 },
   pi: { src: CODING_AGENT_ARTWORK.pi.src, tile: CODING_AGENT_ARTWORK.pi.background, inset: 0.16 },
+  antigravity: { src: CODING_AGENT_ARTWORK.antigravity.src, tile: CODING_AGENT_ARTWORK.antigravity.background, inset: 0.14, border: true },
 };
 
 /** One agent mark used by every agent list, so the inbox and project rows always match. */
