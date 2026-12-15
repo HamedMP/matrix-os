@@ -51,7 +51,7 @@ export const RelayDismissBodySchema = z.strictObject({
 });
 export type RelayDismissBody = z.infer<typeof RelayDismissBodySchema>;
 
-/** The only success body: how many listed phones the platform reached, and the listed hashes it has no device for. */
+/** The only success body: how many listed phones the platform reached, and the listed hashes no account holds. */
 export interface RelayResult {
   accepted: number;
   unmatched: string[];

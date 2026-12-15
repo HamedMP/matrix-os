@@ -57,9 +57,10 @@ export interface PushDevicesDatabase {
 
 /**
  * Bump the generation (and fingerprint) whenever `migratePushDevices` changes.
- * Generation 1 (C1) created the registry; generation 2 (C3) adds `push_sends`.
+ * Generation 1 (C1) created the registry; generation 2 (C3) adds `push_sends`;
+ * generation 3 (C4) indexes identity hashes for the relay's ownership check.
  */
-export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 2, fingerprint: 'push-devices-relay-v2' } as const;
+export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 3, fingerprint: 'push-devices-relay-v3' } as const;
 
 export async function migratePushDevices(db: PlatformMigrationExecutor): Promise<void> {
   await sql`
@@ -81,6 +82,8 @@ export async function migratePushDevices(db: PlatformMigrationExecutor): Promise
   // Retention sweep lookups (spec 652 Resource management).
   await sql`CREATE INDEX IF NOT EXISTS push_devices_unseen ON push_devices (last_seen_at) WHERE disabled_at IS NULL`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS push_devices_disabled ON push_devices (disabled_at) WHERE disabled_at IS NOT NULL`.execute(db);
+  // C4: the relay looks up which listed phones another account holds (spec 652 AC-21).
+  await sql`CREATE INDEX IF NOT EXISTS push_devices_identity ON push_devices (identity_hash) WHERE kind = 'expo'`.execute(db);
 
   await sql`
     CREATE TABLE IF NOT EXISTS push_rate_windows (

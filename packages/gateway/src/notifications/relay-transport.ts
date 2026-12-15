@@ -3,9 +3,10 @@
  *
  * Each call lists the phones whose switch is on for this computer and that were seen in the
  * last 30 days, as SHA-256 hashes of their push identity. Until C5 the direct Expo path stays
- * as the fallback: after a 2xx only `unmatched` phones get a direct send; after a 401 or 403 (at
- * once) or a 5xx, timeout or network failure (after retries) every listed phone does. A 429 sends
- * nothing directly and is deferred; any other 4xx is permanent.
+ * as the fallback: after a 2xx only `unmatched` phones, which no account holds on the platform, get
+ * a direct send, so a phone signed in to another account gets nothing; after a 401 or 403 (at once)
+ * or a 5xx, timeout or network failure (after retries) every listed phone does. A 429 sends nothing
+ * directly and is deferred; any other 4xx is permanent.
  */
 import type { Kysely } from "kysely";
 import type { PushAdapter, PushPhone } from "../channels/push.js";

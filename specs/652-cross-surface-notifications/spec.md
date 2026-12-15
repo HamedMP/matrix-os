@@ -344,8 +344,8 @@ A11 implementation notes (ENG-453):
 **C1–C5 · Platform relay migration**
 - C1 adds `push_devices` and `/api/push/devices`. Each Expo device also stores the SHA-256 of the phone's private push identity, the same identity the app has sent to each computer since A5.
 - C2 makes the app register with the gateway and the platform, sending that identity to both. It ships as an EAS Update, so phones on app builds older than A3 never get it. Registering with the platform never turns on pushes from a computer.
-- C3 adds the relay, receipts and rate windows. Each relay call names the phones whose switch is on for that computer and that it has seen in the last 30 days (`phones`, as identity hashes). The platform sends only to the owner's active devices in that list, and answers with the listed hashes it has no device for (`unmatched`). A phone switched off for a computer, or never switched on there, gets nothing from it.
-- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`. Until C5, the gateway sends directly to `unmatched` phones, and to every listed phone when the relay still fails after retries (5xx, timeout or network error), so a phone that has not registered with the platform yet keeps its pushes. A 401 or 403 (bad bearer, or no running machine record yet, such as during a start or update) skips the retries and sends directly to every listed phone. A 429 sends nothing directly: the push waits for `Retry-After` and stays retryable. Any other 4xx means the gateway built a bad request and fails the push.
+- C3 adds the relay, receipts and rate windows. Each relay call names the phones whose switch is on for that computer and that it has seen in the last 30 days (`phones`, as identity hashes). The platform sends only to the owner's active devices in that list, and answers with the listed hashes that no account holds (`unmatched`). A listed phone that another account holds, enabled or not, is neither reached nor `unmatched`: it may be signed in to that account now. A phone switched off for a computer, or never switched on there, gets nothing from it.
+- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`. Until C5, the gateway sends directly to `unmatched` phones, and to every listed phone when the relay still fails after retries (5xx, timeout or network error), so a phone that has not registered with the platform yet keeps its pushes. A phone that another account holds is not `unmatched`, so it gets no direct send after a 2xx (AC-21). A 401 or 403 (bad bearer, or no running machine record yet, such as during a start or update) skips the retries and sends directly to every listed phone. A 429 sends nothing directly: the push waits for `Retry-After` and stays retryable. Any other 4xx means the gateway built a bad request and fails the push.
 - C5 enables Expo enhanced push security and removes the direct transport and the gateway's delivery tokens (`notification_push_tokens`). Each computer keeps its per-phone switches (`notification_push_consents`), and `/api/push/register` then carries only the switch, never a delivery token. C5 starts only when both hold:
   - Every machine that isn't deleted runs C4 or later, by the installed version it reports, and stopped or suspended machines are listed. A machine still below C4 cannot reach phones once Expo requires the token, so C5 also needs a way to update such a machine when it starts again.
   - At least 30 days have passed since C4 reached every machine, and the fleet-wide `unmatched` count has been reviewed. Because the gateway lists only phones seen in the last 30 days, every listed phone that ran the C2 update has registered by then. Phones still unmatched run app builds that cannot get C2 over the air, and they lose pushes at C5 until the app is updated from the store.
@@ -721,7 +721,7 @@ There are no inbound webhooks. Expo receipts are polled.
 - **Relay push body (strict):** `{ eventId: uuid, kind, title ≤ 80, body? ≤ 180, target, collapseKey ≤ 64, urgency, sound: boolean, badge 0–9999, expiresAt, runtimeSlot?, phones: sha256[1..16] }`. `urgency: "high"` means "deliver as Time Sensitive": the gateway sets it only after applying the owner's Time Sensitive switch, so it is not the event's `urgency` column. `runtimeSlot` uses the gateway's slot pattern.
 - **Relay dismiss body (strict):** `{ eventIds: uuid[1..50], badge 0–9999, runtimeSlot?, phones: sha256[1..16] }`.
 - **Collapse key:** APNs caps the collapse id at 64 bytes. A key longer than 64 characters is sent as its lowercase SHA-256 hex on both the relay and the direct path. The app never reads the collapse id as a chat id, so hashing changes nothing it shows.
-- **Relay auth:** the bearer is checked with the existing `timingSafeEqual` comparison in `platform-token.ts`. The platform maps the handle to its owner through the machine record and ignores any device, token or identity header in the request, including `x-platform-user-id`. A VPS reaches only its own owner's devices, and only the active Expo devices whose identity hash is in `phones`. `unmatched` echoes only hashes from the request, so a forged hash reveals nothing about another owner.
+- **Relay auth:** the bearer is checked with the existing `timingSafeEqual` comparison in `platform-token.ts`. The platform maps the handle to its owner through the machine record and ignores any device, token or identity header in the request, including `x-platform-user-id`. A VPS reaches only its own owner's devices, and only the active Expo devices whose identity hash is in `phones`. `unmatched` echoes only hashes from the request. Leaving out a hash another account holds tells the computer only that some account has that phone, never which one, and the computer can hash only identities of phones that registered with it.
 - **Before C5:** sends to Expo carry no access token. Anyone holding a device's Expo token could push to it. Tokens are stored only on the owner's VPS and are never returned by an API. Track C closes this gap.
 
 ### Input validation
@@ -828,6 +828,7 @@ Shutdown:
 | Unsigned Electron dev build after an upgrade to Electron 42 | macOS emits `failed`. The client acks `unavailable`, and the alert falls through to the phone. Documented in the desktop dev notes. |
 | Platform down (C4+) | Retries, then a direct send until C5. After C5 the phone step fails after retries. Computers are unaffected. |
 | Phone not registered with the platform yet (C4) | The relay returns it in `unmatched`, and the gateway sends to it directly. After C5 it gets pushes again once the app runs the C2 update and registers. |
+| Phone switched to another account, still enabled on the old computer (C4) | A failed sign-out can leave the old computer listing the phone. The platform finds it held by the other account and leaves it out of `unmatched`, so it gets nothing from the old computer while the platform answers. When the relay fails or refuses the computer, ownership is unknown and every listed phone gets a direct send, as before C4. Once no account holds the phone, it is `unmatched` again. |
 | Machine below C4 after C5 | Expo rejects its sends without the access token. The gateway logs the error, and the owner's phones miss that machine's pushes until it updates. The C5 entry check limits this to machines that were off. |
 | Kill switch flipped mid-wait | Pending rows stay. The scheduler skips them while the router is off and resumes when it comes back on. Expired rows are swept. |
 
@@ -873,6 +874,7 @@ No temp files are created. Every timer is cleared on every exit path and on shut
 | AC-18 | With `timeSensitive` off (the default), iOS approvals and questions arrive as `active` | A6 |
 | AC-19 | Through the relay, a phone switched off for one computer, or never switched on there, gets no push from it, and still gets pushes from a computer where it is on | C3, C4 |
 | AC-20 | Under C4, an enabled phone that has not registered with the platform still gets exactly one push | C4 |
+| AC-21 | Under C4, a phone that another account holds on the platform gets no push from a computer of a different account, relayed or direct, while the platform answers | C3, C4 |
 
 ### Tests per release
 
@@ -895,8 +897,8 @@ No temp files are created. Every timer is cleared on every exit path and on shut
   - A repeated `eventId` is a no-op.
   - Two relay instances on one database cannot exceed the per-handle limit together.
   - Forged identity headers reach no other owner.
-  - A registered phone missing from `phones` gets nothing. A hash of another owner's device sends nothing and comes back in `unmatched`.
-  - An `unmatched` phone gets one direct send from the gateway, and a matched phone gets none.
+  - A registered phone missing from `phones` gets nothing. A hash of another owner's device, enabled or disabled, sends nothing and stays out of `unmatched`; a hash no account holds comes back in `unmatched`.
+  - An `unmatched` phone gets one direct send from the gateway, and a matched phone or one another account holds gets none.
 - **Manual checks:** run on a preview VPS (`docs/dev/preview-environments.md`) and on real devices, not Docker.
 
 ## Reconciliation with existing specs and docs

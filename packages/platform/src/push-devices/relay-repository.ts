@@ -42,6 +42,20 @@ function inList(values: readonly string[]) {
   return sql.join(values.map((value) => sql`${value}`));
 }
 
+/**
+ * The hashes among `hashes` that another account holds, enabled or not. A
+ * computer never sends directly to these: the phone may be signed in to that
+ * account now (spec 652 AC-21).
+ */
+export async function phonesHeldByOtherAccounts(db: PushDb, clerkUserId: string, hashes: readonly string[]): Promise<Set<string>> {
+  if (!hashes.length) return new Set();
+  const result = await sql<{ identity_hash: string }>`
+    SELECT DISTINCT identity_hash FROM push_devices
+    WHERE kind = 'expo' AND clerk_user_id <> ${clerkUserId} AND identity_hash IN (${inList(hashes)})
+  `.execute(db);
+  return new Set(result.rows.map((row) => row.identity_hash));
+}
+
 /** The owner's active Expo devices for these hashes, one per hash: the most recently seen. */
 export async function matchRelayDevices(db: PushDb, clerkUserId: string, hashes: readonly string[]): Promise<RelayDevice[]> {
   if (!hashes.length) return [];

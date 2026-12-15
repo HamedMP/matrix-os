@@ -17,6 +17,7 @@ import {
   disableUnregisteredDevices,
   isDeviceNotRegistered,
   matchRelayDevices,
+  phonesHeldByOtherAccounts,
   queueRelaySends,
   settleRelaySends,
 } from './relay-repository.js';
@@ -121,8 +122,13 @@ function unique<T>(values: readonly T[]): T[] {
   return [...new Set(values)];
 }
 
-function relayResult(phones: readonly string[], matched: ReadonlySet<string>, accepted: number): RelayResult {
-  return { accepted, unmatched: phones.filter((hash) => !matched.has(hash)) };
+/**
+ * `unmatched` lists the hashes no account holds, so the computer sends to them
+ * directly. A phone another account holds is neither reached nor unmatched.
+ */
+function relayResult(phones: readonly string[], matched: ReadonlySet<string>, heldElsewhere: ReadonlySet<string>,
+  accepted: number): RelayResult {
+  return { accepted, unmatched: phones.filter((hash) => !matched.has(hash) && !heldElsewhere.has(hash)) };
 }
 
 /**
@@ -172,6 +178,8 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       // An expired event reaches nobody, relayed or direct.
       if (Date.parse(body.expiresAt) <= at.getTime()) return c.json({ accepted: 0, unmatched: [] } satisfies RelayResult, 202);
 
+      // Read before anything is sent, so a failure here leaves no relayed push behind the 503.
+      const heldElsewhere = await phonesHeldByOtherAccounts(db, clerkUserId, phones);
       // Committed before Expo is called: a concurrent or repeated call for this event finds these rows.
       const queued = await queueRelaySends(db, { clerkUserId, handle, eventId: body.eventId, hashes: phones, now: at });
       const fresh = queued.flatMap((send) => (send.sendId ? [{ ...send, sendId: send.sendId }] : []));
@@ -192,7 +200,7 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       }
       // Nothing reached Expo for some phone: the computer retries, then sends directly.
       if (unsent) return unavailable(c);
-      return c.json(relayResult(phones, new Set(queued.map((send) => send.identityHash)), queued.length), 202);
+      return c.json(relayResult(phones, new Set(queued.map((send) => send.identityHash)), heldElsewhere, queued.length), 202);
     } catch (error: unknown) {
       return failure(c, 'push', error);
     }
@@ -210,6 +218,7 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       if (limited) return rateLimited(c, limited);
       const phones = unique(parsed.data.phones);
       const body = { ...parsed.data, eventIds: unique(parsed.data.eventIds) };
+      const heldElsewhere = await phonesHeldByOtherAccounts(db, clerkUserId, phones);
       const devices = await matchRelayDevices(db, clerkUserId, phones);
       const jobs = devices.flatMap((device) =>
         buildRelayDismissMessages(body, { handle, token: device.token }).map((message) => ({ device, message })));
@@ -224,7 +233,7 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
         logEvent('ERROR', 'push_relay.disable_failed', { errorName: errorNameOf(error) });
       }
       if (outcomes.some((outcome) => outcome.status === 'unsent')) return unavailable(c);
-      return c.json(relayResult(phones, new Set(devices.map((device) => device.identityHash)), devices.length), 202);
+      return c.json(relayResult(phones, new Set(devices.map((device) => device.identityHash)), heldElsewhere, devices.length), 202);
     } catch (error: unknown) {
       return failure(c, 'dismiss', error);
     }

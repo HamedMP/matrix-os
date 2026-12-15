@@ -17,6 +17,7 @@ import {
 
 // Spec 652 C3: the platform push relay. Outcomes protected here: a computer's
 // relay call reaches only its own owner's phones that it listed (AC-11, AC-19),
+// a phone another account holds is never offered back for a direct send (AC-21),
 // each event reaches each phone once, the per-computer limits hold, dead phones
 // are disabled, and an Expo outage never loses the push for the gateway's retry.
 
@@ -114,13 +115,33 @@ describe('platform push relay (spec 652 C3)', () => {
     expect(expo.messages.map(message => message.to)).toEqual([rotated.token]);
   });
 
+  it('keeps a phone that moved to another account out of unmatched, enabled or not, until no account holds it (AC-20, AC-21)', async () => {
+    // The phone signed in to bob: its token moves to him, while alice's computer still lists it.
+    const moved = await registerRelayPhone(db, { clerkUserId: 'user_bob', seed: 'a1', at: T0 });
+    const unknown = phoneHash('never-registered');
+    const push = (eventId: string) => relayCall(app, 'alice', 'push', pushBody([a1.hash, unknown], { eventId }));
+
+    expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [unknown] });
+    // Still bob's after the platform disabled it.
+    await sql`UPDATE push_devices SET disabled_at = ${T0} WHERE id = ${moved.id}`.execute(db.kysely);
+    expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [unknown] });
+    const dismissed = await relayCall(app, 'alice', 'dismiss', { eventIds: [randomUUID()], badge: 0, phones: [a1.hash] });
+    expect(await dismissed.json()).toEqual({ accepted: 0, unmatched: [] });
+    expect(expo.messages).toEqual([]);
+
+    // Bob signed out and the row is gone: no account holds the phone, so alice's computer may send directly.
+    await sql`DELETE FROM push_devices WHERE id = ${moved.id}`.execute(db.kysely);
+    expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [a1.hash, unknown] });
+    expect(expo.messages).toEqual([]);
+  });
+
   it('sends nothing to a registered phone the computer did not list', async () => {
     await relayCall(app, 'alice', 'push', pushBody([a2.hash]));
 
     expect(expo.messages.map(message => message.to)).toEqual([a2.token]);
   });
 
-  it('never reaches another owner: forged headers are ignored and foreign hashes come back unmatched (AC-11)', async () => {
+  it('never reaches another owner: forged headers are ignored and only hashes no account holds come back unmatched (AC-11, AC-21)', async () => {
     const unknown = phoneHash('never-registered');
     const response = await relayCall(app, 'alice', 'push', pushBody([b1.hash, a1.hash, unknown, b1.hash]), {
       authorization: `Bearer ${relayBearer('alice')}`,
@@ -130,7 +151,7 @@ describe('platform push relay (spec 652 C3)', () => {
 
     expect(response.status).toBe(202);
     const text = await response.text();
-    expect(JSON.parse(text)).toEqual({ accepted: 1, unmatched: [b1.hash, unknown] });
+    expect(JSON.parse(text)).toEqual({ accepted: 1, unmatched: [unknown] });
     expect(text).not.toContain(b1.token);
     expect(expo.messages.map(message => message.to)).toEqual([a1.token]);
     expect((await sends(db)).map(row => row.device_id)).toEqual([a1.id]);
@@ -178,7 +199,7 @@ describe('platform push relay (spec 652 C3)', () => {
       'push-relay-platform-secret-0123456789', 1);
 
     const response = await relayCall(app, 'carol', 'push', pushBody([c1.hash, a1.hash]), { authorization: `Bearer ${owned}` });
-    expect(await response.json()).toEqual({ accepted: 1, unmatched: [a1.hash] });
+    expect(await response.json()).toEqual({ accepted: 1, unmatched: [] });
     expect(expo.messages.map(message => message.to)).toEqual([c1.token]);
 
     // The handle-wide token belongs to hosted computers; carol has none running.
@@ -256,7 +277,7 @@ describe('platform push relay (spec 652 C3)', () => {
     const response = await relayCall(app, 'alice', 'dismiss', { eventIds, badge: 2, runtimeSlot: 'primary', phones: [a2.hash, b1.hash] });
 
     expect(response.status).toBe(202);
-    expect(await response.json()).toEqual({ accepted: 1, unmatched: [b1.hash] });
+    expect(await response.json()).toEqual({ accepted: 1, unmatched: [] });
     const dismiss = (notificationIds: string[]) => ({ to: a2.token, contentAvailable: true, _contentAvailable: true,
       priority: 'normal', ttl: 120, data: { v: 1, type: 'dismiss', handle: 'alice', runtimeSlot: 'primary', notificationIds, badge: 2 } });
     expect(expo.messages).toStrictEqual([dismiss(eventIds.slice(0, 20)), dismiss(eventIds.slice(20))]);

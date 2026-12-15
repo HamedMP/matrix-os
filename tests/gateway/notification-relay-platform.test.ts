@@ -24,9 +24,10 @@ import { interceptExpo } from "./notification-relay-support.js";
 // Spec 652 C3 + C4: the gateway's relay transport against the real platform app
 // over HTTP. Outcomes protected: each enabled phone gets exactly one push for an
 // event (relayed or direct, never both), phones the computer did not list and
-// another owner's devices get nothing (AC-19), phones the platform does not know
-// fall back to one direct push (AC-20), a 429 sends nothing directly, a 401 or
-// 403 and an exhausted 5xx send everything directly, and a phone sees the same
+// another owner's devices get nothing (AC-19), a phone another account holds gets
+// nothing relayed or direct while the platform answers (AC-21), phones no account
+// holds fall back to one direct push (AC-20), a 429 sends nothing directly, a 401
+// or 403 and an exhausted 5xx send everything directly, and a phone sees the same
 // message whichever path carried it.
 
 const T0 = new Date("2026-12-10T10:00:30.000Z");
@@ -38,13 +39,13 @@ const tokenHash = (token: string) => createHash("sha256").update(token).digest("
 const phone = (seed: string) => ({ seed, token: expoToken(seed), identity: `identity-${seed}`, hash: phoneHash(`identity-${seed}`) });
 /** Enabled here and registered with the platform for this computer's owner: relayed. */
 const BOTH = phone("both");
-/** Enabled here, unknown to the platform: unmatched, so one direct push. */
+/** Enabled here, held by no account on the platform: unmatched, so one direct push. */
 const GATEWAY_ONLY = phone("gateway");
 /** Registered with the platform but never switched on for this computer: never listed. */
 const PLATFORM_ONLY = phone("platform");
 /** Registered on both sides, then switched off here: never listed. */
 const SWITCHED_OFF = phone("off");
-/** Enabled here, but on the platform it belongs to another owner: unmatched, so one direct push. */
+/** Enabled here, but on the platform it belongs to another owner (signed in there now): nothing while the platform answers. */
 const OTHER_OWNER = phone("bob");
 
 describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
@@ -130,17 +131,17 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     await destroyTestPlatformDb(platformDb);
   });
 
-  it("reaches each enabled phone exactly once and nobody else (AC-19, AC-20)", async () => {
+  it("reaches each enabled phone exactly once and nobody else (AC-19, AC-20, AC-21)", async () => {
     const notification = await event();
     await transport.send(notification, allow);
 
     // The platform reached only the listed phone it holds for this computer's owner.
     expect(relayedTo()).toEqual([BOTH.token]);
     expect(await platformSends()).toEqual([{ event_id: notification.id, handle: HANDLE, status: "accepted", token: BOTH.token }]);
-    // The unmatched phones, including the one another owner holds on the platform, got one direct push each.
-    expect(directTo()).toEqual([GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+    // Only the phone no account holds got a direct push; the one another owner holds got nothing.
+    expect(directTo()).toEqual([GATEWAY_ONLY.token]);
     expect(direct.batches).toHaveLength(1);
-    for (const silent of [PLATFORM_ONLY.token, SWITCHED_OFF.token]) {
+    for (const silent of [PLATFORM_ONLY.token, SWITCHED_OFF.token, OTHER_OWNER.token]) {
       expect([...relayedTo(), ...directTo()]).not.toContain(silent);
     }
 
@@ -150,7 +151,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     expect(directMessage).toMatchObject({ interruptionLevel: "time-sensitive", channelId: "attention", sound: "default", badge: 4,
       collapseId: notification.id, data: { v: 1, notificationId: notification.id, handle: HANDLE, runtimeSlot: "primary" } });
 
-    // Every reached phone is journaled, so a retry of the event lists nobody and calls nobody.
+    // Every listed phone is settled in the journal, the other owner's too, so a retry lists nobody and calls nobody.
     expect((await createPushDeliveryReceipts(db).delivered(notification.id, OWNER)).toSorted())
       .toEqual([BOTH, GATEWAY_ONLY, OTHER_OWNER].map(({ token }) => tokenHash(token)).toSorted());
     await transport.send(notification, allow);
@@ -195,7 +196,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
 
     expect(fakeExpo.sendRequests).toBe(2);
     expect(relayedTo()).toEqual([BOTH.token]);
-    expect(directTo()).toEqual([GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+    expect(directTo()).toEqual([GATEWAY_ONLY.token]);
   });
 
   it("sends directly to every listed phone once the platform's 5xx outlasts the retries", async () => {
@@ -208,6 +209,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     expect(relayedTo()).toEqual([]);
     // The platform dropped its unsent rows, so nothing is left for it to send later.
     expect(await platformSends()).toEqual([]);
+    // Without the platform's answer, ownership is unknown: every listed phone gets a direct push, as before C4.
     expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
   });
 
@@ -249,7 +251,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
       data: { target: { type: "chat", chatId } } });
   });
 
-  it("relays a dismissal to the platform's phone and dismisses the unmatched phones directly", async () => {
+  it("relays a dismissal to the platform's phone and dismisses directly only the phones no account holds", async () => {
     const notification = await event();
     await transport.send(notification, allow);
     const deliveries = [BOTH, GATEWAY_ONLY, OTHER_OWNER]
@@ -260,7 +262,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     const relayedDismissals = fakeExpo.messages.slice(1);
     expect(relayedDismissals.map(message => message.to)).toEqual([BOTH.token]);
     const directDismissals = direct.batches.slice(1).flat();
-    expect(directDismissals.map(message => message.to).toSorted()).toEqual([GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+    expect(directDismissals.map(message => message.to)).toEqual([GATEWAY_ONLY.token]);
     expect(withoutRecipient(relayedDismissals[0] as ExpoPushMessage & { to: string })).toEqual(withoutRecipient(directDismissals[0]!));
     expect(directDismissals[0]).toMatchObject({ contentAvailable: true,
       data: { v: 1, type: "dismiss", handle: HANDLE, runtimeSlot: "primary", notificationIds: [notification.id], badge: 4 } });
