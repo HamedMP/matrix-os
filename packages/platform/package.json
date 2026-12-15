@@ -18,6 +18,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@apple/app-store-server-library": "3.1.0",
     "@finnaai/matrix": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@aws-sdk/client-s3": "^3.1001.0",

@@ -297,7 +297,8 @@ export function createCustomerVpsProvisioner(
       if (provisioningClass === 'preview') {
         const retainedMachines = await listNonDeletedUserMachinesByClerkId(trx, request.clerkUserId);
         assertPreviewProvisioningCapacity(retainedMachines, deps.config.previewProvisioningLimit);
-      } else if (transactionBillingContext?.entitlement.source === 'override') {
+      } else if (transactionBillingContext?.entitlement.source === 'override'
+        || transactionBillingContext?.entitlement.source === 'app_store') {
         const activeMachines = await listActiveUserMachinesByClerkId(trx, request.clerkUserId);
         const customerMachines = activeMachines.filter((machine) => !isPreviewMachine(machine));
         if (customerMachines.length >= transactionBillingContext.entitlement.maxRuntimeSlots) {
