@@ -147,6 +147,27 @@ describe("desktop link consent", () => {
     expect(opened[1]! - opened[0]!).toBeGreaterThanOrEqual(55);
   });
 
+  it("keeps the next approval hidden when its timer wakes a millisecond early", async () => {
+    vi.useFakeTimers();
+    try {
+      let clock = 10_000;
+      const ask = vi.fn(async () => true);
+      const c = createDesktopLinkConsent({ ask, fullAccess: async () => false, now: () => clock });
+      expect(await c.screenshot()).toBe(true);
+      const next = c.screenshot();
+      await vi.advanceTimersByTimeAsync(0);
+      clock += 999;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(ask).toHaveBeenCalledTimes(1);
+      clock += 1;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await next).toBe(true);
+      expect(ask).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops showing dialogs for a while after three refusals in a row, and an Allow resets the count", async () => {
     let clock = 1_000;
     const answers = [false, true, false, false, false];

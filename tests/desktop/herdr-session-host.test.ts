@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectHc, type HcSocket } from "@matrix-os/herdr-core-client/client";
 import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
-import { createAttachmentSlots } from "@matrix-os/herdr-core-client/sessions";
+import { createAttachmentSlots, createHcSessions } from "@matrix-os/herdr-core-client/sessions";
 import {
   acceptsRemoteCore, createHerdrSessionHost, HERDR_SESSION_METHODS, HerdrTransportError, restrictHcConnection,
 } from "@matrix-os/herdr-core-client/session-host";
@@ -48,6 +48,101 @@ describe("what may be sent to a remote core", () => {
     }
     expect(core.sent.calls.map((call) => call.method)).toEqual(["terminal.list"]);
     expect([...HERDR_SESSION_METHODS].sort()).toEqual(["terminal.attach", "terminal.kill", "terminal.list", "terminal.run"]);
+  });
+});
+
+describe("Desktop Link start timing in the Herdr client", () => {
+  const clockToken = "1".repeat(32);
+
+  it("takes a fresh desktop timing sample and charges transit to the caller's budget", async () => {
+    const core = fakeCore({ hello: { result: { ...REMOTE_HELLO, matrix_start_deadline: true, matrix_start_clock: true } } });
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(100);
+    const wall = vi.spyOn(Date, "now").mockReturnValue(900_000);
+    try {
+      core.onCall((request) => {
+        if (request.method === "matrix.start_clock") {
+          elapsed.mockReturnValue(600);
+          // A backward wall-clock adjustment on the Gateway cannot add time.
+          wall.mockReturnValue(750_000);
+          core.reply(request.id, { result: { token: clockToken } });
+        } else core.reply(request.id, { result: { address: "t7" } });
+      });
+      const connection = await connectHc({ open: () => core.socket, accepts: () => true });
+      await expect(connection.call("terminal.run", { argv: ["pwd"] }, 2_000)).resolves.toEqual({ address: "t7" });
+      expect(core.sent.calls.map(({ method }) => method)).toEqual(["matrix.start_clock", "terminal.run"]);
+      expect(core.sent.calls[1]?.params).toEqual({ argv: ["pwd"], start_clock_token: clockToken, start_budget_ms: expect.any(Number) });
+      expect(core.sent.calls[1]?.params.start_budget_ms).toBeGreaterThan(1_475);
+      expect(core.sent.calls[1]?.params.start_budget_ms).toBeLessThan(1_500);
+      connection.close();
+    } finally {
+      elapsed.mockRestore();
+      wall.mockRestore();
+    }
+  });
+
+  it("does not send a start when the timing reply uses up the caller's budget", async () => {
+    const core = fakeCore({ hello: { result: { ...REMOTE_HELLO, matrix_start_clock: true } } });
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      core.onCall((request) => {
+        elapsed.mockReturnValue(2_100);
+        core.reply(request.id, { result: { token: clockToken } });
+      });
+      const connection = await connectHc({ open: () => core.socket, accepts: () => true });
+      await expect(connection.call("terminal.run", { argv: ["pwd"] }, 2_000)).rejects.toThrow(/terminal start expired/);
+      expect(core.sent.calls.map(({ method }) => method)).toEqual(["matrix.start_clock"]);
+      connection.close();
+    } finally {
+      elapsed.mockRestore();
+    }
+  });
+
+  it.each([
+    { scenario: "caller suspension", resumedMonotonic: 100, resumedWall: 902_001 },
+    { scenario: "a caller wall-clock rollback", resumedMonotonic: 2_101, resumedWall: 800_000 },
+  ])("expires a queued start across $scenario", async ({ resumedMonotonic, resumedWall }) => {
+    const core = fakeCore({ hello: { result: REMOTE_HELLO } });
+    const connection = await connectHc({ open: () => core.socket, accepts: () => true });
+    const sessions = createHcSessions({ ensure: async () => connection, now: () => Date.now() }, { output: vi.fn(), closed: vi.fn() });
+    let releaseFirst: (id: number) => void = () => {};
+    const firstReceived = new Promise<number>((resolve) => { releaseFirst = resolve; });
+    core.onCall(({ id }) => {
+      if (core.sent.calls.length === 1) releaseFirst(id);
+      else core.reply(id, { result: { address: "t8" } });
+    });
+
+    const monotonic = vi.spyOn(performance, "now").mockReturnValue(100);
+    const wall = vi.spyOn(Date, "now").mockReturnValue(900_000);
+    try {
+      const first = sessions.run({ line: "pwd" });
+      const queued = sessions.run({ line: "date" }, { deadlineMs: 2_000 });
+      const expires = expect(queued).rejects.toThrow(/terminal start expired/);
+      const firstId = await firstReceived;
+      monotonic.mockReturnValue(resumedMonotonic);
+      wall.mockReturnValue(resumedWall);
+      core.reply(firstId, { result: { address: "t7" } });
+      await expect(first).resolves.toBe("t7");
+      await expires;
+      expect(core.sent.calls).toHaveLength(1);
+    } finally {
+      monotonic.mockRestore();
+      wall.mockRestore();
+      connection.close();
+    }
+  });
+
+  it("keeps the legacy deadline when the paired client cannot sample its clock", async () => {
+    const core = fakeCore({ hello: { result: { ...REMOTE_HELLO, matrix_start_deadline: true } } });
+    const wall = vi.spyOn(Date, "now").mockReturnValue(900_000);
+    try {
+      core.onCall(({ id }) => core.reply(id, { result: { address: "t7" } }));
+      const connection = await connectHc({ open: () => core.socket, accepts: () => true });
+      await expect(connection.call("terminal.run", {}, 2_000)).resolves.toEqual({ address: "t7" });
+      expect(core.sent.calls).toMatchObject([{ method: "terminal.run", params: { start_deadline_ms: 901_999 } }]);
+      connection.close();
+    } finally {
+      wall.mockRestore();
+    }
   });
 });
 
