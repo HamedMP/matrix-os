@@ -15,26 +15,35 @@ describe("versioned platform migration transaction", () => {
   it.each([
     { generation: 14, fingerprint: "d5f4cba6cafb18bf74fa30cc097032f8c9ae7ac83bcead2aaf70b7252d207ef4" },
     { generation: 15, fingerprint: "c8ae79e3d365a70548fba1de45bf84b58d259e43bd0a255c2d2476bc564e4950" },
+    { generation: 41, fingerprint: "d78ae487e1259760b15add0fc719d6b62ad93cc6052ad1ea8493de7a1eaa9214" },
+    { generation: 42, fingerprint: "94c4e46fad11a05bfeb248abc4d67f9e4642634e4e0d35a4c7ed0c1b29ab428c" },
   ])("upgrades deployed core generation $generation without resetting its marker or owner data", async (previous) => {
     const instance = await KyselyPGlite.create();
     const db = new Kysely<PlatformDatabase>({ dialect: instance.dialect });
     try {
       await runPlatformMigration(db, async (trx) => {
-        // Model a predecessor that has no Preview Drive grants yet, including
-        // unrelated additive data that a newer startup must leave intact.
+        // Model the missing migration steps and retain an unrelated additive
+        // column to check that startup preserves existing owner data.
         for (const step of PLATFORM_MIGRATION_STEPS) {
-          if (step.name !== "preview-drive") await step.run(trx);
+          if ((step.name === "metal-updates" && previous.generation < 42) || (step.name === "preview-drive" && previous.generation < 19)) continue;
+          await step.run(trx);
         }
         await sql`ALTER TABLE user_machines ADD COLUMN retained_extension TEXT NOT NULL DEFAULT 'retained'`.execute(trx);
         await sql`INSERT INTO user_machines (machine_id, clerk_user_id, handle, provisioned_at)
           VALUES ('retained-machine', 'retained-owner', 'retained-owner', '2026-10-01')`.execute(trx);
+        if (previous.generation === 42) {
+          await sql`ALTER TABLE user_machines DROP COLUMN IF EXISTS metal_update_apply_deadline_at,
+            DROP COLUMN IF EXISTS metal_update_rollback_attempt_id, DROP COLUMN IF EXISTS metal_update_failure`.execute(trx);
+          await sql`UPDATE user_machines SET metal_update_apply_generation = generation,
+            metal_update_apply_check_at = '2026-10-01T10:00:00Z' WHERE machine_id = 'retained-machine'`.execute(trx);
+        }
       }, { revision: previous });
 
       // A same-generation fingerprint collision still fails closed, without
       // executing DDL or changing the stored predecessor.
       await expect(runPlatformMigration(db, async (trx) => {
         await sql`CREATE TABLE forbidden_revision_probe (id TEXT PRIMARY KEY)`.execute(trx);
-      }, { revision: { generation: previous.generation, fingerprint: PLATFORM_SCHEMA_REVISION.fingerprint } }))
+      }, { revision: { generation: previous.generation, fingerprint: "conflicting-core-fingerprint" } }))
         .rejects.toThrow("Conflicting platform schema fingerprints");
       expect((await sql<{ generation: number; fingerprint: string }>`
         SELECT generation, fingerprint FROM platform_schema_revisions WHERE scope = 'core'
@@ -53,6 +62,14 @@ describe("versioned platform migration transaction", () => {
       expect((await sql<{ name: string | null }>`
         SELECT to_regclass('preview_drive_grants')::text AS name
       `.execute(db)).rows[0]?.name).toBe("preview_drive_grants");
+      expect((await sql`SELECT metal_update_request_id, metal_update_allow_rollback
+        FROM user_machines WHERE machine_id = 'retained-machine'`.execute(db)).rows)
+        .toEqual([{ metal_update_request_id: null, metal_update_allow_rollback: false }]);
+      if (previous.generation === 42) {
+        expect((await sql`SELECT metal_update_apply_deadline_at, metal_update_rollback_attempt_id
+          FROM user_machines WHERE machine_id = 'retained-machine'`.execute(db)).rows)
+          .toEqual([{ metal_update_apply_deadline_at: new Date('2026-10-01T12:00:00Z'), metal_update_rollback_attempt_id: null }]);
+      }
 
       // Older overlapping instances cannot regress the marker; the next new
       // startup also succeeds with the completed generation.
@@ -177,7 +194,9 @@ it.each([false, ...(process.env.MATRIX_TEST_POSTGRES_URL ? [true] : [])])("upgra
   const predecessor = { generation: 18, fingerprint: "b8ba2189f225ff198db182d66a2e413617e0d62771ce482253c1243099160c41" };
   try {
     await runPlatformMigration(db, async trx => {
-      for (const step of PLATFORM_MIGRATION_STEPS) if (step.name !== "preview-drive") await step.run(trx);
+      for (const step of PLATFORM_MIGRATION_STEPS) {
+        if (step.name !== "preview-drive" && step.name !== "metal-updates") await step.run(trx);
+      }
       await sql`ALTER TABLE user_machines ADD COLUMN retained_union_fixture TEXT DEFAULT 'retained'`.execute(trx);
       await sql`INSERT INTO user_machines (machine_id, clerk_user_id, handle, provisioned_at)
         VALUES ('union-fixture', 'union-owner', 'union-owner', '2026-10-09')`.execute(trx);

@@ -2,6 +2,7 @@
 import { bodyLimit } from "hono/body-limit";
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
+import { PinnedHostUpdateDispatchSchema } from "@matrix-os/contracts/pinned-host-update";
 import { createUsageTracker } from "@matrix-os/kernel";
 import { installPostHogHonoErrorTracking } from "@matrix-os/observability";
 import { describePushStorageError, PushTokenStorageUnavailableError, type PushAdapter } from "../channels/push.js";
@@ -15,12 +16,13 @@ import {
   requireRequestPrincipal,
 } from "../request-principal.js";
 import { timingSafeStringEquals } from "../security/timing-safe.js";
-import { getSystemInfo, readReleaseInfo } from "../system-info.js";
+import { getSystemInfo, readPackagedBuildCommit, readReleaseInfo } from "../system-info.js";
 import {
   checkForSystemUpdate, listSystemReleases, readSystemUpdateFailure,
   resolveInternalUpgradeInstallTarget, resolveInternalUpgradeStartTarget,
   resolveSystemUpdateChannel, startSystemUpdate, startSystemUpdateRepair,
 } from "../system-update.js";
+import { enqueuePinnedHostUpdate, readManagedHostUpdateState, verifyPinnedHostRollback } from "../pinned-host-update.js";
 import type { GatewayConfig } from "./types.js";
 
 const PushRegisterBodySchema = z.object({
@@ -70,14 +72,18 @@ export function registerSystemOperatorRoutes(options: SystemOperatorRouteOptions
   const installedAtStartup = readReleaseInfo();
   const runningRelease = installedAtStartup?.version === runningVersion ? installedAtStartup : undefined;
   const runningBuild = Object.freeze({
-    sha: process.env.MATRIX_BUILD_SHA ?? runningRelease?.gitCommit ?? "unknown",
+    sha: process.env.MATRIX_BUILD_SHA ?? readPackagedBuildCommit() ?? runningRelease?.gitCommit ?? "unknown",
     ref: process.env.MATRIX_BUILD_REF ?? runningRelease?.gitRef ?? "unknown",
     date: process.env.MATRIX_BUILD_DATE ?? runningRelease?.buildTime ?? "unknown",
   });
-  app.get("/api/system/info", (c) => {
+  app.get("/api/system/info", async (c) => {
     const info = getSystemInfo(homePath, { model: model, runningVersion, runningBuild });
     const today = new Date().toISOString().slice(0, 10);
-    return c.json({ ...info, todayCost: interactionLogger.totalCost(today) });
+    const managedUpdate = await readManagedHostUpdateState().catch((error: unknown) => {
+      logBestEffortFailure("Failed to read managed update state", error);
+      return undefined;
+    });
+    return c.json({ ...info, managedUpdate, todayCost: interactionLogger.totalCost(today) });
   });
 
   app.get("/api/system/update", async (c) => {
@@ -178,6 +184,34 @@ export function registerSystemOperatorRoutes(options: SystemOperatorRouteOptions
   }
 
   app.post("/api/system/update", upgradeBodyLimit, startUpdateFromRequest);
+
+  app.post("/api/system/update/pinned", upgradeBodyLimit, async (c) => {
+    if (!hasVerifiedRuntimeBearer(c)) return c.json({ error: "Unauthorized" }, 401);
+    const body = await c.req.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) logBestEffortFailure("Failed to parse pinned update", error);
+      return null;
+    });
+    const request = PinnedHostUpdateDispatchSchema.safeParse(body);
+    if (!request.success) return c.json({ error: "Invalid request" }, 400);
+    const pin = request.data;
+    if (pin.allowRollback !== (pin.rollbackProof !== undefined)
+      || pin.allowRollback !== (pin.rollbackAttemptId !== undefined)) return c.json({ error: "Forbidden" }, 403);
+    try {
+      if (pin.allowRollback) {
+        const operatorTransport = !c.req.header("x-platform-user-id")
+          && timingSafeStringEquals(c.req.header("authorization"), `Bearer ${process.env.UPGRADE_TOKEN}`);
+        if (!operatorTransport || !await verifyPinnedHostRollback(pin)) {
+          return c.json({ error: "Forbidden" }, 403);
+        }
+      }
+      const queued = await enqueuePinnedHostUpdate(request.data);
+      if (queued === "busy") return c.json({ error: "Update in progress" }, 409);
+      if (queued === "accepted") return c.json({ ok: true, status: "started" }, 202);
+    } catch (error: unknown) {
+      logBestEffortFailure("Failed to queue pinned update", error);
+    }
+    return c.json({ error: "Update is unavailable" }, 503);
+  });
 
   app.post("/api/system/update/repair", upgradeBodyLimit, async (c) => {
     const result = await startSystemUpdateRepair();

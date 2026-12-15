@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import type { CustomerVpsServiceDeps } from '../customer-vps-types.js';
 import { CustomerVpsError } from '../customer-vps-errors.js';
 import type { UserMachineRecord } from '../db.js';
@@ -26,6 +27,7 @@ export async function changeMetalBillingState(
     .where('machine_id', '=', machineId).where('generation', '=', generation)
     .where('substrate', '=', 'metal').where('metal_vm_id', '=', metalVmId)
     .where('status', 'in', statuses).where('deleted_at', 'is', null)
+    .where(sql<boolean>`metal_update_apply_generation IS DISTINCT FROM generation OR status <> 'running'`)
     .returning('machine_id').executeTakeFirst();
 
   if (shouldContinue && !(await shouldContinue())) return;

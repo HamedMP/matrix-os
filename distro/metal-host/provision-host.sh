@@ -460,6 +460,20 @@ units_changed=""
 for unit in matrix-vm@.service matrix-vm-restore@.service matrix-hostd.service matrix-hostd-nft.service matrix-hostd-tenant-nft.service; do
   units_changed+="$(install_file "$SCRIPT_DIR/systemd/$unit" "/etc/systemd/system/$unit" 0644)"
 done
+# Install a self-contained copy so release builds do not depend on a mutable checkout.
+golden_tools="$OPT_DIR/golden-tools/distro"
+for script in build-golden-disk.sh roll-golden-disk.sh smoke-host.sh render-user-data.py golden-callback-receiver.py; do
+  install_file "$SCRIPT_DIR/$script" "$golden_tools/metal-host/$script" 0755 >/dev/null
+done
+for input in metal-guest-setup.sh matrix-guest-agent.service matrix-guest-agent-vsock.service phc2sys-kvm.service; do
+  install_file "$SCRIPT_DIR/guest/$input" "$golden_tools/metal-host/guest/$input" 0644 >/dev/null
+done
+for template in cloud-init.yaml golden-snapshot-builder-cloud-init.yaml; do
+  install_file "$REPO_ROOT/distro/customer-vps/$template" "$golden_tools/customer-vps/$template" 0644 >/dev/null
+done
+for unit in matrix-golden-roll.service matrix-golden-roll.timer; do
+  install_file "$SCRIPT_DIR/systemd/$unit" "/etc/systemd/system/$unit" 0644 >/dev/null
+done
 systemctl daemon-reload
 # Install mandatory isolation before touching the revertible public firewall.
 systemctl enable --quiet matrix-hostd-tenant-nft.service

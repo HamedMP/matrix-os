@@ -1448,7 +1448,7 @@ test -d "$MATRIX_HOME/.config"
 
     expect(syncAgent).toContain('readonly STAGING_ARTIFACT_TTL_SECONDS="${MATRIX_STAGING_ARTIFACT_TTL_SECONDS:-86400}"');
     expect(syncAgent).toContain('readonly STAGING_CLEANUP_INTERVAL_SECONDS="${MATRIX_STAGING_CLEANUP_INTERVAL_SECONDS:-3600}"');
-    expect(syncAgent).toContain("find \"$STAGING_DIR\" -mindepth 1 -maxdepth 1 \\( -name 'failed-*' -o -name 'bundle-*' \\) -print0");
+    expect(syncAgent).toContain("find \"$STAGING_DIR\" -mindepth 1 -maxdepth 1 \\( -name 'failed-*' -o -name 'bundle-*' -o -name 'pinned-update-*.tmp' -o -name 'pinned-update-metadata.*' \\) -print0");
     expect(syncAgent).toContain('maybe_clean_staging');
     expect(syncAgent).toContain('clean_staging || true');
     expect(syncAgent).toContain('last_staging_cleanup="$(date +%s)"');
@@ -1788,7 +1788,7 @@ json_field() { python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.a
     expect(syncAgent).toContain('No update available on ${target} — nothing to apply');
     expect(syncAgent).toContain('Requested release metadata fetch failed — skipping apply');
     expect(syncAgent).toContain('readonly RELEASE_FILE="/opt/matrix/release.json"');
-    expect(syncAgent).toContain('stage_release_metadata "$extract_dir/release.json" "$version"');
+    expect(syncAgent).toContain('stage_release_metadata "$extract_dir/release.json" "$version" "$sha256"');
     expect(syncAgent).toContain('commit_release_metadata');
     expect(syncAgent).toContain('rm -f "$UPDATE_MARKER"');
     expect(syncAgent).toContain('Update failed — will retry on next trigger');
@@ -1807,11 +1807,13 @@ json_field() { python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.a
       'utf8',
     );
 
-    const stageFunction = syncAgent.indexOf('stage_release_metadata()');
-    const stagedInstall = syncAgent.indexOf(
-      'sudo install -o root -g matrix -m 0644 "$source" "$incoming"',
+    const manifestLibrary = readFileSync(join(root, 'distro/customer-vps/host-bin/matrix-update-manifest'), 'utf8');
+    const stageFunction = manifestLibrary.indexOf('stage_release_metadata()');
+    const stagedInstall = manifestLibrary.indexOf(
+      'sudo install -o root -g matrix -m 0644 "$temp" "$incoming"',
       stageFunction,
     );
+    const stageCall = syncAgent.indexOf('stage_release_metadata "$extract_dir/release.json" "$version" "$sha256" "$trigger_source"');
     const appReplacement = syncAgent.indexOf('sudo mv "$extract_dir/app" "$APP_DIR"');
     const healthPassed = syncAgent.indexOf('if [ "$healthy" = true ]; then');
     const releaseCommit = syncAgent.indexOf('commit_release_metadata', healthPassed);
@@ -1819,7 +1821,8 @@ json_field() { python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.a
 
     expect(stageFunction).toBeGreaterThan(-1);
     expect(stagedInstall).toBeGreaterThan(stageFunction);
-    expect(stagedInstall).toBeLessThan(appReplacement);
+    expect(stageCall).toBeGreaterThan(-1);
+    expect(stageCall).toBeLessThan(appReplacement);
     expect(releaseCommit).toBeGreaterThan(healthPassed);
     expect(installedLog).toBeGreaterThan(releaseCommit);
     expect(syncAgent.slice(appReplacement, healthPassed)).not.toContain(
@@ -1827,7 +1830,8 @@ json_field() { python3 -c "import json,sys; print(json.load(sys.stdin).get(sys.a
     );
     expect(syncAgent).toContain('write_update_error "post_install_release_metadata_failed"');
     expect(recoveryLibrary).toContain('rollback_release_metadata_is_ready "$APP_DIR.rollback"');
-    expect(syncAgent).toContain('restore_rollback_release_metadata');
+    expect(manifestLibrary).toContain('restore_rollback_release_metadata()');
+    expect(recoveryLibrary).toContain('restore_rollback_release_metadata');
   });
 
   it('sync agent atomically replaces host-bin scripts without truncating itself', () => {

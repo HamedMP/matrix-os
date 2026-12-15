@@ -33,6 +33,7 @@ function releaseMetadata() {
     gitCommit,
     gitRef,
     buildTime,
+    managedUpdateSettlement: true,
     // ENG-695: clean base images this tree supports. The platform refuses to
     // pair a base image with a bundle that does not declare it.
     supportedImages: SUPPORTED_IMAGES,
@@ -81,6 +82,8 @@ async function writeJson(path, value) {
 async function writeRelease() {
   const release = { ...releaseMetadata(), ...await nginxVersions() };
   await writeJson(join(stageDir, "release.json"), release);
+  await mkdir(join(stageDir, "app"), { recursive: true });
+  await writeFile(join(stageDir, "app", "BUNDLE_GIT_COMMIT"), `${release.gitCommit}\n`);
   await writeJson(join(distDir, "release.json"), release);
 }
 

@@ -156,6 +156,8 @@ until root_bytes="$(guest_ssh df -B1 --output=size / 2>/dev/null | tail -n 1 | t
 done
 [ "$root_bytes" -ge "$((38 * 1024 * 1024 * 1024))" ] || die "guest root is $root_bytes bytes; it did not grow into the 40 GiB disk"
 pass "guest root filesystem is $((root_bytes / 1048576)) MiB on the 40 GiB disk"
+[ "$(guest_ssh cat /opt/matrix/app/BUNDLE_VERSION)" = "$golden" ] || die "guest did not install $golden"
+pass "matrix-support login and guest bundle version verified"
 vmm_pid="$(systemctl show -p MainPID --value "matrix-vm@$vm_id.service")"
 [ "$(ps -o user= -p "$vmm_pid" | tr -d ' ')" = matrix-vm ] || die "VMM does not run as matrix-vm"
 unit_env="$STATE_DIR/vms/$vm_id/unit.env"

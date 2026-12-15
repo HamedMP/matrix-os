@@ -13,10 +13,10 @@ fetch_manifest() {
 }
 
 load_trusted_apply_manifest() {
-  local version manifest
+  local version="${1:-}" expected_sha256="${2:-}" manifest
   # The marker is owner-writable. Its only authority is the requested version;
   # even that is read without following a symlink and bounded before URL use.
-  if ! version="$(python3 - "$UPDATE_MARKER" <<'PY'
+  if [ -z "$version" ] && ! version="$(python3 - "$UPDATE_MARKER" <<'PY'
 import json
 import os
 import re
@@ -42,6 +42,7 @@ PY
     log "ERROR: prepared update marker is invalid"
     return 2
   fi
+  [[ "$version" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 2
   if manifest="$(fetch_manifest "$(release_url_for_version "$version")")"; then :;
   else return "$?"; fi
   if ! printf '%s' "$manifest" | python3 -c '
@@ -50,7 +51,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-expected_version = sys.argv[1]
+expected_version, expected_sha256 = sys.argv[1:3]
 payload = json.load(sys.stdin)
 if not isinstance(payload, dict) or payload.get("version") != expected_version:
     raise ValueError("immutable release version mismatch")
@@ -59,6 +60,8 @@ size = payload.get("size")
 url = payload.get("url")
 if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
     raise ValueError("immutable release digest missing")
+if expected_sha256 and sha256 != expected_sha256:
+    raise ValueError("immutable release digest does not match the platform pin")
 if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= 20 * 1024**3:
     raise ValueError("invalid release size")
 if not isinstance(url, str) or len(url) > 8192:
@@ -67,10 +70,176 @@ parts = urlsplit(url)
 if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.fragment:
     raise ValueError("invalid release URL")
 print(json.dumps(payload, separators=(",", ":")))
-' "$version"; then
+' "$version" "$expected_sha256"; then
     log "ERROR: immutable release metadata is invalid"
     return 2
   fi
+}
+
+consume_pinned_host_rollback() {
+  local version="$1" digest="$2" expires="$3" proof="$4" attempt="$5" status
+  local machine_id="${MATRIX_MACHINE_ID:-}" handle="${MATRIX_HANDLE:-}"
+  [[ "$machine_id" =~ ^[a-zA-Z0-9_-]{1,128}$ && "$handle" =~ ^[a-z0-9][a-z0-9-]{0,62}$ \
+    && -n "${UPGRADE_TOKEN:-}" && -n "${PLATFORM_INTERNAL_URL:-}" ]] || return 1
+  status="$(printf '{"version":"%s","expectedSha256":"%s","allowRollback":true,"expiresAt":%s,"rollbackProof":"%s","rollbackAttemptId":"%s","machineId":"%s","handle":"%s"}' \
+    "$version" "$digest" "$expires" "$proof" "$attempt" "$machine_id" "$handle" |
+    curl --disable --silent --show-error --proto '=https' --max-time 5 --output /dev/null --write-out '%{http_code}' \
+      --header "Authorization: Bearer $UPGRADE_TOKEN" --header 'Content-Type: application/json' --data-binary @- \
+      "${PLATFORM_INTERNAL_URL%/}/vps/managed-update/rollback/consume")" || return 1
+  [ "$status" = 204 ]
+}
+
+# Customer fleet updates use a separate request so legacy agent versions
+# cannot interpret a pinned request as an unguarded manual update.
+process_pinned_host_update() {
+  if [ ! -e "$PINNED_UPDATE_REQUEST" ] && [ ! -L "$PINNED_UPDATE_REQUEST" ]; then return 0; fi
+  local target version sha256 allow_rollback expires proof attempt applied=false
+  if target="$(python3 - "$PINNED_UPDATE_REQUEST" <<'PY'
+import json
+import os
+import re
+import stat
+import sys
+import time
+
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+try:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        sys.exit(1)
+    raw = os.read(fd, 1025)
+finally:
+    os.close(fd)
+if len(raw) > 1024:
+    sys.exit(1)
+payload = json.loads(raw)
+version, digest, rollback, expires = (payload[k] for k in ("version", "expectedSha256", "allowRollback", "expiresAt"))
+proof = payload.get("rollbackProof")
+attempt = payload.get("rollbackAttemptId")
+valid_authority = (
+    type(proof) is str and re.fullmatch(r"[a-f0-9]{64}", proof)
+    and type(attempt) is str and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", attempt)
+) if rollback else proof is None and attempt is None
+if not (type(version) is str and re.fullmatch(r"(?:v[0-9]|main-[A-Za-z0-9])[A-Za-z0-9._-]{0,126}", version)
+        and type(digest) is str and re.fullmatch(r"[a-f0-9]{64}", digest) and digest != "0"*64
+        and type(rollback) is bool and type(expires) is int and 0 < expires - int(time.time()*1000) <= 60000
+        and valid_authority):
+    sys.exit(1)
+print(version, digest, str(rollback).lower(), expires, proof or "", attempt or "")
+PY
+  )"; then
+    read -r version sha256 allow_rollback expires proof attempt <<< "$target"
+    # Staging is writable by the runtime user. Consume authority on the platform
+    # before doing any apply work so removing this file cannot reset it.
+    if [ "$allow_rollback" = true ] && ! consume_pinned_host_rollback "$version" "$sha256" "$expires" "$proof" "$attempt"; then
+      log "Pinned rollback authorization was refused"
+    elif run_apply_update pinned "$version" "$sha256" "$allow_rollback"; then
+      applied=true
+    fi
+  else
+    log "Pinned update request expired or was invalid"
+  fi
+  rm -f -- "$PINNED_UPDATE_REQUEST" || { log "ERROR: failed to retire pinned update request"; return 0; }
+  if [ "$applied" = true ]; then restart_sync_agent_after_update; fi
+}
+
+pinned_update_can_apply() {
+  local version="$1" installed="$2" allow_rollback="$3" running current order
+  if [ "$allow_rollback" = true ]; then return 0; fi
+  running="$(running_gateway_version)" || return 1
+  for current in "$installed" "$running"; do
+    if [ "$version" = "$current" ]; then continue; fi
+    order="$(compare_host_bundle_versions "$version" "$current")" || return 1
+    case "$order" in newer|equal) ;; *) return 1 ;; esac
+  done
+}
+
+staged_release_metadata=""
+
+cleanup_staged_release_metadata() {
+  if [ -n "$staged_release_metadata" ]; then
+    sudo rm -f -- "$staged_release_metadata" || true
+    staged_release_metadata=""
+  fi
+}
+
+stage_release_metadata() {
+  local source="$1" expected_version="$2" digest="$3" trigger_source="${4:-}" temp incoming
+  staged_release_metadata=""
+  [ -f "$source" ] && [ ! -L "$source" ] || {
+    log "ERROR: bundle release metadata is missing or invalid"
+    return 1
+  }
+  temp="$(mktemp "$STAGING_DIR/pinned-update-metadata.XXXXXX")" || return 1
+  if ! python3 - "$source" "$expected_version" "$digest" "$trigger_source" > "$temp" <<'PY'
+import json
+import os
+import re
+import stat
+import sys
+
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    metadata = os.fstat(fd)
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size < 2 or metadata.st_size > 65536:
+        raise ValueError("invalid release metadata")
+    payload = os.read(fd, 65537)
+    if len(payload) > 65536:
+        raise ValueError("oversized release metadata")
+    release = json.loads(payload)
+    if release.get("version") != sys.argv[2]:
+        raise ValueError("bundle release metadata does not match the requested version")
+    if sys.argv[4] == "pinned" and release.get("managedUpdateSettlement") is not True:
+        raise ValueError("bundle cannot report managed update settlement")
+    digest = sys.argv[3]
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("invalid verified release digest")
+    if any(release.get(key, digest) != digest for key in ("sha256", "bundleSha256")):
+        raise ValueError("conflicting release digest")
+    release["bundleSha256"] = digest
+    print(json.dumps(release, separators=(",", ":")))
+finally:
+    os.close(fd)
+PY
+  then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if [ -L "$RELEASE_FILE" ] || { [ -e "$RELEASE_FILE" ] && [ ! -f "$RELEASE_FILE" ]; }; then
+    rm -f -- "$temp"
+    log "ERROR: installed release metadata has an invalid file type"
+    return 1
+  fi
+  incoming="$RELEASE_FILE.incoming.$$"
+  if ! sudo rm -f -- "$incoming" || ! sudo install -o root -g matrix -m 0644 "$temp" "$incoming"; then
+    rm -f -- "$temp"
+    sudo rm -f -- "$incoming"
+    return 1
+  fi
+  rm -f -- "$temp"
+  staged_release_metadata="$incoming"
+}
+
+commit_release_metadata() {
+  local rollback_incoming
+  [ -n "$staged_release_metadata" ] && [ -f "$staged_release_metadata" ] && [ ! -L "$staged_release_metadata" ] || return 1
+  rollback_incoming="$RELEASE_ROLLBACK_FILE.incoming.$$"
+  sudo rm -f -- "$rollback_incoming" || return 1
+  if [ -f "$RELEASE_FILE" ] && [ ! -L "$RELEASE_FILE" ]; then
+    if ! sudo install -o root -g matrix -m 0644 "$RELEASE_FILE" "$rollback_incoming" \
+      || ! sudo mv -Tf "$rollback_incoming" "$RELEASE_ROLLBACK_FILE"; then
+      sudo rm -f -- "$rollback_incoming"
+      return 1
+    fi
+  else
+    sudo rm -f -- "$RELEASE_ROLLBACK_FILE" || return 1
+  fi
+  sudo mv -Tf "$staged_release_metadata" "$RELEASE_FILE" || return 1
+  staged_release_metadata=""
+}
+
+restore_rollback_release_metadata() {
+  [ -f "$RELEASE_ROLLBACK_FILE" ] && [ ! -L "$RELEASE_ROLLBACK_FILE" ] || return 1
+  sudo mv -Tf "$RELEASE_ROLLBACK_FILE" "$RELEASE_FILE" || return 1
 }
 
 # Paired Preview hosts have no channel feed. Explicit version requests still use

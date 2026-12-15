@@ -1,3 +1,4 @@
+import type { ReadyGolden } from './ready-golden.js';
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -27,6 +28,7 @@ export const MAX_RESUME_BUDGET_MS = 15_000;
 const CAPACITY_TIMEOUT_MS = 2_000;
 
 export interface HostApiDeps {
+  readyGolden?(): Promise<ReadyGolden | undefined>;
   lifecycle: VmLifecycle;
   store: Pick<VmStore, "get" | "list">;
   pool: { freeBytes(): Promise<number> };
@@ -264,18 +266,20 @@ export function createHostApi(deps: HostApiDeps): Hono {
 
   app.get("/v1/capacity", async (c) => {
     const probeMs = deps.capacityTimeoutMs ?? CAPACITY_TIMEOUT_MS;
-    const [memoryAvailableMiB, poolFreeBytes, records, thinPool] = await Promise.all([
+    const [memoryAvailableMiB, poolFreeBytes, records, thinPool, golden] = await Promise.all([
       deps.hostAvailableMiB(AbortSignal.timeout(probeMs)),
       deps.pool.freeBytes(),
       store.list(),
       // Unknown or slow pool use is reported as null (placement treats it as no
       // room), so an LVM lock never makes the host look unreachable.
       thinPoolWithin(probeMs),
+      deps.readyGolden?.(),
     ]);
     return c.json({
       memoryAvailableMiB,
       poolFreeBytes,
       thinPool,
+      ...(golden ? { golden } : {}),
       runningVms: records.filter((r) => r.state === "running").length,
       suspendedVms: records.filter((r) => r.state === "suspended").length,
     });

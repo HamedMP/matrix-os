@@ -853,6 +853,7 @@ export function createApp(deps: {
 
     app.route('/vps', createCustomerVpsTlsRoutes({ db, platformSecret }));
     app.route('/vps', createCustomerVpsRoutes({
+      db,
       service: deps.customerVpsService,
       activateManagedFeatures: deps.activateManagedFeatures,
       activatePreviewRuntimeAccess: deps.activatePreviewRuntimeAccess,

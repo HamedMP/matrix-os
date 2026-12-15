@@ -21,10 +21,8 @@ import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-d
 /**
  * Exact-version deploys to metal previews (spec 2712, ENG-629). A metal VM has
  * no public IPv4, so `/vps/deploy` must reach it through the host ingress, and
- * only when an operator targets a preview by handle. Faults detected: a
- * targeted preview deploy that fails with "no IP", a fleet-wide deploy that
- * updates free users' metal VMs (they keep the bundle they were created
- * with), and a deploy that wakes a sleeping VM.
+ * previews still require an explicit handle. Customer rollouts are queued
+ * durably and use the generation-fenced ingress when the customer VM runs.
  */
 
 const PREVIEW = 'pr-4400';
@@ -70,21 +68,6 @@ describe('customer VPS deploy to metal previews', () => {
     expect(updates[0]!.headers.authorization).toBe(`Bearer ${buildPlatformVerificationToken(PREVIEW, SECRET)}`);
     expect(updates[0]!.headers['x-matrix-host-auth']).toBe(INGRESS_TOKEN);
     expect(updates[0]!.headers['x-matrix-vm-target']).toBe(`${VM_ID}:${GENERATION}`);
-  });
-
-  it('never sends fleet-wide or channel deploys to metal VMs, so free VMs keep their bundle', async () => {
-    await insertUserMachine(db, {
-      machineId: 'metal-free-owner', clerkUserId: 'user_freeowner', handle: 'freeowner', status: 'running',
-      imageVersion: 'matrix-os-host-dev', provisionedAt: '2026-11-01T00:00:00.000Z', substrate: 'metal',
-      generation: 1, metalHostId: 'metal-1', metalVmId: 'vm_1111111111111111111111aa', publicIPv4: null,
-    });
-
-    const fleet = await service().deploy({ version: VERSION });
-    const channel = await service().deploy({ channel: 'stable' });
-    const freeByHandle = await service().deploy({ handle: 'freeowner', version: VERSION });
-
-    for (const result of [fleet, channel, freeByHandle]) expect(result).toEqual({ triggered: 0, failed: 0, results: [] });
-    expect(rig.ingress.requests).toHaveLength(0);
   });
 
   it('reports a sleeping metal preview as a failed deploy without waking it', async () => {

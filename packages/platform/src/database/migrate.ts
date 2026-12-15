@@ -1,3 +1,4 @@
+import { migrateMetalUpdates } from './migrations/metal-updates.js';
 import { migrateAccountDeletion } from './migrations/account-deletion.js';
 import type { PlatformMigrationExecutor } from './migration-types.js';
 import { migrateIdentity } from './migrations/identity.js';
@@ -54,6 +55,7 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'free-owner-compensations', run: migrateFreeOwnerCompensations },
   { name: 'free-tier-admission-refusals', run: migrateFreeTierAdmissionRefusals },
   { name: 'onboarding-guardian', run: migrateOnboardingGuardian },
+  { name: 'metal-updates', run: migrateMetalUpdates },
 ];
 
 export async function migratePlatformSchema(db: PlatformMigrationExecutor): Promise<void> {

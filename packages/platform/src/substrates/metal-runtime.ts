@@ -4,7 +4,8 @@ import { appOrigin } from '../origins.js';
 import { createHostdClient, createHostdDispatcher } from './hostd-client.js';
 import { loadMetalSubstrateConfig } from './metal-config.js';
 import { createMetalHostsRepository } from './metal-hosts-repository.js';
-import { createMetalProvisioner, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
+import { createMetalProvisioner, METAL_CAPACITY_TIMEOUT_MS, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
+import { reconcileMetalCustomerUpdates } from './metal-customer-updates.js';
 import { createMetalVmDeletionDrainer } from './metal-vm-deletions.js';
 import { createLifecycleReader } from './metal-lifecycle-reader.js';
 import { createMetalSleeper, startMetalSleeperWorker, type MetalSleeperDeps, type MetalSleeperWorker } from './metal-sleeper.js';
@@ -57,6 +58,7 @@ export interface MetalMaintenanceWorker {
 export function startMetalMaintenanceWorker(input: {
   reconcileStale: () => Promise<unknown>;
   drainOnce: () => Promise<unknown>;
+  reconcileUpdates?: () => Promise<unknown>;
   intervalMs?: number;
   /**
    * Runs a pass only while holding a cluster-wide lock, so two worker
@@ -83,6 +85,7 @@ export function startMetalMaintenanceWorker(input: {
     const run = async () => {
       await step('reconcile_stale', input.reconcileStale);
       if (!stopped) await step('drain_deletions', input.drainOnce);
+      if (!stopped && input.reconcileUpdates) await step('reconcile_updates', input.reconcileUpdates);
     };
     const pass = (async () => {
       if (!input.singleton) return run();
@@ -169,10 +172,22 @@ export function createConfiguredMetalRuntime(input: {
     cloudInitTemplate,
     ...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),
   });
+  const { substrates, platformSecret } = input;
   const worker = input.backgroundWorkersEnabled
     ? startMetalMaintenanceWorker({
       reconcileStale: () => provisioner.reconcileStale(),
       drainOnce: () => drainer.drainOnce(),
+      ...(substrates && platformSecret ? {
+        reconcileUpdates: () => reconcileMetalCustomerUpdates({
+          db: input.db, substrates, platformSecret,
+          poolMaxDataPercent: metal.poolMaxDataPercent,
+          poolMaxMetadataPercent: metal.poolMaxMetadataPercent,
+          async readCapacity(hostId) {
+            const host = await hosts.get(hostId);
+            return host?.status === 'active' ? clientFor(host).capacity(AbortSignal.timeout(METAL_CAPACITY_TIMEOUT_MS)) : null;
+          },
+        }),
+      } : {}),
       singleton: (run) => runAsSingleton(input.db, METAL_MAINTENANCE_LOCK_KEY, run),
       log,
     })

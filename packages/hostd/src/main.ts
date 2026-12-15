@@ -1,3 +1,4 @@
+import { readReadyGolden } from './ready-golden.js';
 import { readFile, statfs } from "node:fs/promises";
 import { createServer as createHttpsServer, type Server } from "node:https";
 import { isIPv4 } from "node:net";
@@ -181,7 +182,19 @@ export async function startHostd(config: HostdConfig, overrides: HostdOverrides 
     log,
   });
 
-  const app = createHostApi({ lifecycle, store, pool, hostAvailableMiB, apiToken: config.apiToken, log });
+  const app = createHostApi({
+    lifecycle, store, pool, hostAvailableMiB, apiToken: config.apiToken, log,
+    readyGolden: async () => {
+      try {
+        return await readReadyGolden(join(config.stateDir, "active-golden.json"));
+      } catch (error: unknown) {
+        if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
+          log("golden_status_unavailable", { code: error instanceof Error ? error.name : "unknown" });
+        }
+        return undefined;
+      }
+    },
+  });
   const api = serve({
     fetch: app.fetch,
     createServer: createHttpsServer,

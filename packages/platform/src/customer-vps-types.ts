@@ -105,10 +105,13 @@ export interface StatusResponse {
 export interface DeployResult {
   triggered: number;
   failed: number;
-  results: Array<{ machineId: string; handle: string; status: 'triggered' | 'failed'; error?: string }>;
+  /** Customer metal guests accepted for asynchronous rollout, including sleepers. */
+  queued?: number;
+  results: Array<{ machineId: string; handle: string; status: 'triggered' | 'queued' | 'failed'; error?: string }>;
 }
 
 export interface DeployTarget {
+  allowRollback?: boolean;
   version?: string;
   channel?: 'stable' | 'canary' | 'beta' | 'dev';
   handle?: string;

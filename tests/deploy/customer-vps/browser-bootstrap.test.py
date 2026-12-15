@@ -88,6 +88,7 @@ restart_sync_agent_after_update
         start = self.agent.index('\nrecover_interrupted_update\n')
         end = self.agent.index('\nreconcile_postgres_root_service || log', start)
         startup = self.agent[start:end]
+        pinned_request = re.search(r'^readonly PINNED_UPDATE_REQUEST=.*$', self.agent, re.MULTILINE).group(0)
         adapter = """import os,sys
 from pathlib import Path
 namespace = {'__name__': 'fixture'}
@@ -96,14 +97,16 @@ namespace['subprocess'].run = lambda command, **kwargs: print('NATIVE ' + ' '.jo
 namespace['reconcile'](Path(os.environ['HOST']), os.getuid())
 """
         shell = """set -eu
-UPDATE_PHASE_MARKER="$HOST/opt/matrix/staging/update-phase"
+STAGING_DIR="$HOST/opt/matrix/staging"
+mkdir -p "$STAGING_DIR"
+UPDATE_PHASE_MARKER="$STAGING_DIR/update-phase"
 APP_DIR="$HOST/opt/matrix/app"
 current_version() { cat "$APP_DIR/BUNDLE_VERSION"; }
 running_gateway_version() { [ "$HEALTHY" = true ] && current_version; }
 recover_interrupted_update() { echo recovered; }
 funded_host_bootstrap() { :; }
 log() { printf '%s\\n' "$*"; }
-sudo() { python3 -I -c """ + shlex.quote(adapter) + "; }\n" + function + startup
+sudo() { python3 -I -c """ + shlex.quote(adapter) + "; }\n" + pinned_request + '\n' + function + startup
         return subprocess.run(['bash', '-c', shell], text=True, capture_output=True,
                               env={**os.environ, 'HOST': str(self.host), 'HEALTHY': str(healthy).lower()})
 
@@ -127,6 +130,7 @@ sudo() { python3 -I -c """ + shlex.quote(adapter) + "; }\n" + function + startup
         dev = self.environment.replace('MATRIX_RUNTIME_SLOT=primary', 'MATRIX_RUNTIME_SLOT=dev')
         environment.write_text(dev)
         skipped = self.startup()
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
         self.assertNotIn('NATIVE ', skipped.stdout)
         self.assertFalse((self.host / 'usr/local/libexec/matrix-browser-runtime.py').exists())
         environment.write_text(dev + 'MATRIX_BROWSER_DEV_SETUP=true\n')

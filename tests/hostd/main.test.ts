@@ -210,6 +210,19 @@ describe("hostd main", () => {
     expect(JSON.parse(capacity.body).thinPool).toEqual({ dataPercent: 10, metadataPercent: 5 });
   });
 
+  it("advertises a host-local golden identity over its authenticated capacity API", async () => {
+    hostd = await startHostd(config, overrides());
+    const golden = { version: "v2026.12.07-3935", sha256: "a".repeat(64) };
+    const marker = join(config.stateDir, "active-golden.json");
+    expect(JSON.parse((await apiCall("GET", "/v1/capacity")).body)).not.toHaveProperty("golden");
+
+    await writeFile(marker, JSON.stringify(golden));
+    expect(JSON.parse((await apiCall("GET", "/v1/capacity")).body)).toMatchObject({ golden });
+
+    await writeFile(marker, JSON.stringify({ ...golden, sha256: "invalid" }));
+    expect(JSON.parse((await apiCall("GET", "/v1/capacity")).body)).not.toHaveProperty("golden");
+  });
+
   it("refuses a create when host-wide memory will not fit", async () => {
     hostd = await startHostd(config, overrides({ memoryBudgetMiB: () => 2_048 }));
     expect(await apiCall("POST", "/v1/vms", createBody)).toMatchObject({
