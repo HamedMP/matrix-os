@@ -15,7 +15,9 @@ import {
   type MatrixAppStoreTransactionRequest,
   type MatrixAppStoreTransactionStatus,
   type MatrixBillingStatusV2,
+  type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
+import { z } from "zod/v4";
 
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 import { fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
@@ -31,6 +33,7 @@ const ERROR_MESSAGE = "Purchase unavailable. Try again.";
 const REFUSAL_STATUSES = [400, 409, 429, 503] as const;
 const KNOWN_CODES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_ERROR_CODES);
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_TRANSACTION_STATUSES);
+const RegionAnswerSchema = z.looseObject({ regionSlug: z.string().min(1).max(64) });
 
 /** Status v2: the `app_store` source, `canPurchaseInApp` and what the app may sell. */
 export function fetchAppStoreBillingStatus(token: RequestToken): Promise<MatrixBillingStatusV2> {
@@ -74,6 +77,16 @@ export async function restoreAppStoreTransactions(
 }
 
 /**
+ * 6.1's region step, for an App Store plan that reached the server without one
+ * (bought on another device, or after its intent expired). The first region
+ * chosen stands, so a second call is harmless.
+ */
+export async function chooseAppStoreRegion(token: RequestToken, regionSlug: MatrixHostedBillingRegionSlug): Promise<AppStoreAnswer<null>> {
+  const answer = await postAppStore(token, "region", { regionSlug }, RegionAnswerSchema);
+  return answer.ok ? { ok: true, value: null } : answer;
+}
+
+/**
  * Posts to an App Store route. A refusal (an answer naming its code) answers
  * that code, or `unknown` for a code this build does not know. Anything else
  * answers `unavailable`, so the caller tries again: no answer (offline, timed
@@ -83,7 +96,7 @@ export async function restoreAppStoreTransactions(
  */
 async function postAppStore<T>(
   token: RequestToken,
-  route: "intents" | "transactions" | "restore",
+  route: "intents" | "transactions" | "restore" | "region",
   body: unknown,
   schema: { parse(value: unknown): T },
 ): Promise<AppStoreAnswer<T>> {

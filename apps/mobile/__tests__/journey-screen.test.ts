@@ -65,6 +65,34 @@ describe("journeyScreen", () => {
     });
   });
 
+  describe("an App Store plan with no computer yet (spec 2796)", () => {
+    const paid = { setupError: null, planLinks: false, paidPlan: true };
+    const chooseRegion = ok({ phase: "install_choices_required", nextAction: { kind: "choose_region" } });
+
+    it("asks where the computer runs when the plan reached the server without a region (6.1's region step)", () => {
+      expect(journeyScreen(chooseRegion, paid)).toEqual({ kind: "choose-region" });
+      expect(journeyScreen(chooseRegion, store)).toEqual({ kind: "choose-region" });
+    });
+
+    it("sets up the paid computer, never the free one, when the start is the plan's", () => {
+      expect(journeyScreen(freeStart, paid)).toEqual({ kind: "set-up", paid: true });
+      expect(journeyScreen(freeStart, store)).toEqual({ kind: "set-up" });
+    });
+
+    it("says nothing about free computers being full to someone who paid", () => {
+      expect(journeyScreen(freeStart, { ...paid, setupError: PROVISION_START_MESSAGES.capacityFull })).toEqual({
+        kind: "set-up",
+        paid: true,
+        error: PROVISION_START_MESSAGES.unavailable,
+      });
+      expect(journeyScreen(freeStart, { ...paid, setupError: PROVISION_START_MESSAGES.throttled })).toEqual({
+        kind: "set-up",
+        paid: true,
+        error: PROVISION_START_MESSAGES.throttled,
+      });
+    });
+  });
+
   it("offers deletion only once the account is known", () => {
     expect(canDeleteAccountFrom(freeStart)).toBe(true);
     expect(canDeleteAccountFrom({ status: "unreachable" })).toBe(false);

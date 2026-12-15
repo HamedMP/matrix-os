@@ -25,7 +25,7 @@ export type TransactionAnswer =
   | { answer: Record<string, unknown> }
   | "network_down";
 
-const OWNER_TOKEN = "6f1c2b7e-3d4a-4b5c-8d9e-0a1b2c3d4e5f";
+export const OWNER_TOKEN = "6f1c2b7e-3d4a-4b5c-8d9e-0a1b2c3d4e5f";
 const ENVELOPE = "OPENIAP_ERROR_JSON:";
 
 /**
