@@ -14,6 +14,7 @@ import type { BlackboardService } from "./service.js";
 import type { BlackboardGate } from "./flag.js";
 import { composeView, ComposeFailedError } from "./compose.js";
 import { chooseComposeRoute } from "./compose-route.js";
+import { COMPOSE_TURN_ID, ComposeTurns } from "./compose-turns.js";
 import { AppAiRoutesSchema } from "@matrix-os/contracts";
 import { resolveViewSources, sampleSources } from "./sources.js";
 
@@ -187,43 +188,64 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
   }));
 
   const limiter = new ComposeLimiter();
+  const turns = new ComposeTurns();
   app.post("/compose", limit(16 * 1024), handle(async (c, userId) => {
     const input = await body(c, Schemas.compose);
     if (!deps.internalFetch) throw new Error("Blackboard compose is not configured");
     if (!limiter.acquire(userId)) return c.json({ error: "Matrix is already working on this. Try again in a moment." }, 429);
+    let started = false;
     try {
       const fetchInternal = (path: string) => deps.internalFetch!(c, path);
       const routesResponse = await fetchInternal("/api/bridge/ai/routes?app=blackboard");
       const routes = routesResponse.ok ? AppAiRoutesSchema.safeParse(await routesResponse.json()) : null;
       const route = routes?.success ? chooseComposeRoute(routes.data) : null;
       if (!route) return c.json({ error: "No AI model is ready. Connect one in Settings → Agents & providers.", issues: [] }, 422);
-      const result = await composeView({
-        repository: deps.service.repository,
-        catalog: deps.service.catalog,
-        ownerId: userId,
-        text: input.text,
-        ...(input.viewId ? { viewId: input.viewId } : {}),
-        samples: () => sampleSources(fetchInternal),
-        generate: async (prompt) => {
-          const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt, route }) });
-          if (!response.ok) throw new Error(`AI route answered ${response.status}`);
-          const answer = z.object({ text: z.string() }).parse(await response.json());
-          return answer.text;
-        },
+      // The model can take longer than the platform proxy's 30 s, so the turn runs on and the shell polls it.
+      const turnId = turns.start(userId, async () => {
+        try {
+          const result = await composeView({
+            repository: deps.service.repository,
+            catalog: deps.service.catalog,
+            ownerId: userId,
+            text: input.text,
+            ...(input.viewId ? { viewId: input.viewId } : {}),
+            samples: () => sampleSources(fetchInternal),
+            generate: async (prompt) => {
+              const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt, route }) });
+              if (!response.ok) throw new Error(`AI route answered ${response.status}`);
+              const answer = z.object({ text: z.string() }).parse(await response.json());
+              return answer.text;
+            },
+          });
+          deps.service.notifyComposed(userId, result);
+          return { status: "done" as const, viewId: result.viewId, revision: result.revision, summary: result.summary };
+        } catch (error) {
+          if (error instanceof ComposeFailedError) {
+            return {
+              status: "failed" as const,
+              error: error.reason === "model"
+                ? "Matrix could not reach your AI model. Check AI providers in Settings."
+                : "Matrix could not build that view. Try saying it another way.",
+            };
+          }
+          console.warn("[blackboard/compose] turn failed:", error instanceof Error ? error.name : "UnknownError");
+          return { status: "failed" as const, error: "Something went wrong. Try again." };
+        } finally {
+          limiter.release(userId);
+        }
       });
-      deps.service.notifyComposed(userId, result);
-      return c.json(result, 201);
-    } catch (error) {
-      if (error instanceof ComposeFailedError) {
-        const message = error.reason === "model"
-          ? "Matrix could not reach your AI model. Check AI providers in Settings."
-          : "Matrix could not build that view. Try saying it another way.";
-        return c.json({ error: message, issues: error.issues.slice(0, 20).map(({ rule, nodeId }) => ({ rule, ...(nodeId ? { nodeId } : {}) })) }, 422);
-      }
-      throw error;
+      started = true;
+      return c.json({ turnId }, 202);
     } finally {
-      limiter.release(userId);
+      if (!started) limiter.release(userId);
     }
+  }));
+
+  app.get("/compose/:turnId", handle(async (c, userId) => {
+    const turnId = c.req.param("turnId") ?? "";
+    if (!COMPOSE_TURN_ID.test(turnId)) return c.json({ error: "Invalid request" }, 400);
+    const state = turns.get(userId, turnId);
+    return state ? c.json(state) : c.json({ error: "Not found" }, 404);
   }));
   return app;
 }

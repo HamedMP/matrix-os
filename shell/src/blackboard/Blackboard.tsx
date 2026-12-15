@@ -16,7 +16,7 @@ import { Composer } from "./Composer";
 import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./styles";
 
 const TIMEOUT_MS = 10_000;
-const COMPOSE_TIMEOUT_MS = 95_000;
+const COMPOSE_TIMEOUT_MS = 180_000;
 const SUGGESTIONS = ["show my apps and what I use most", "watch my coding agents", "plan my week"] as const;
 /** Widest a view is drawn (design: Home, 1240 on a 1440 board). */
 const VIEW_MAX_WIDTH = 1240;
@@ -57,19 +57,43 @@ async function loadBoard(gatewayUrl: string, onView: (loaded: Loaded) => void): 
 type ComposeOutcome = { ok: true; summary: string | null } | { ok: false; error: string };
 
 /** One compose turn. Never throws: every failure becomes a message the owner may see. */
-async function requestCompose(gatewayUrl: string, text: string, viewId: string | undefined): Promise<ComposeOutcome> {
+const COMPOSE_POLL_MS = 1_500;
+const REQUEST_TIMEOUT_MS = 10_000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Starts a compose turn, then polls it: the platform proxy ends requests after
+ * 30 s and a model turn can take longer. Gives up after COMPOSE_TIMEOUT_MS.
+ */
+async function requestCompose(gatewayUrl: string, text: string, viewId: string | undefined, pollMs: number): Promise<ComposeOutcome> {
   try {
     const response = await fetch(`${gatewayUrl}/api/blackboard/compose`, {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text, ...(viewId ? { viewId } : {}) }),
-      signal: AbortSignal.timeout(COMPOSE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const body: unknown = await response.json();
-    if (!response.ok) return { ok: false, error: safeError(body) };
-    const summary = (body as { summary?: unknown }).summary;
-    return { ok: true, summary: typeof summary === "string" ? summary.slice(0, 120) : null };
+    const started: unknown = await response.json();
+    if (!response.ok) return { ok: false, error: safeError(started) };
+    const turnId = (started as { turnId?: unknown }).turnId;
+    if (typeof turnId !== "string" || !/^ct_[a-f0-9]{24}$/.test(turnId)) return { ok: false, error: GENERIC_ERROR };
+    const deadline = Date.now() + COMPOSE_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await delay(pollMs);
+      const polled = await fetch(`${gatewayUrl}/api/blackboard/compose/${turnId}`, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      const state: unknown = await polled.json();
+      if (!polled.ok) return { ok: false, error: safeError(state) };
+      const status = (state as { status?: unknown }).status;
+      if (status === "running") continue;
+      if (status === "failed") return { ok: false, error: safeError(state) };
+      const summary = (state as { summary?: unknown }).summary;
+      return { ok: true, summary: typeof summary === "string" ? summary.slice(0, 120) : null };
+    }
+    return { ok: false, error: GENERIC_ERROR };
   } catch (error) {
     console.warn("[blackboard] compose failed:", error instanceof Error ? error.name : "unknown");
     return { ok: false, error: GENERIC_ERROR };
@@ -82,7 +106,8 @@ function safeError(body: unknown): string {
 }
 
 /** `chrome` renders inside the themed board, so host controls read the owner's theme tokens. */
-export function Blackboard({ gatewayUrl, featureFlags, chrome }: { gatewayUrl: string; featureFlags?: FeatureFlagSource; chrome?: ReactNode }) {
+/** `pollMs` is for tests; the shell uses the default. */
+export function Blackboard({ gatewayUrl, featureFlags, chrome, pollMs = COMPOSE_POLL_MS }: { gatewayUrl: string; featureFlags?: FeatureFlagSource; chrome?: ReactNode; pollMs?: number }) {
   const enabled = useFeatureFlag(featureFlags, BLACKBOARD_FLAG);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [text, setText] = useState("");
@@ -116,7 +141,7 @@ export function Blackboard({ gatewayUrl, featureFlags, chrome }: { gatewayUrl: s
     setBusy(true);
     setError(null);
     setNote(null);
-    await requestCompose(gatewayUrl, words, loaded?.view?.id)
+    await requestCompose(gatewayUrl, words, loaded?.view?.id, pollMs)
       .then(async (outcome) => {
         if (!outcome.ok) {
           setError(outcome.error);

@@ -45,12 +45,22 @@ describe("blackboard data and compose routes", () => {
   });
 
   const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  /** Starts a turn and polls it to its end, as the shell does behind the 30 s platform proxy. */
+  const compose = async (text: string) => {
+    const started = await post("/compose", { text });
+    if (started.status !== 202) return { status: started.status, body: (await started.json()) as Record<string, unknown> };
+    const { turnId } = (await started.json()) as { turnId: string };
+    for (;;) {
+      const polled = (await (await app.request(`/compose/${turnId}`)).json()) as Record<string, unknown>;
+      if (polled.status !== "running") return { status: 200, body: polled };
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
 
   it("composes a view from the owner's words through the owner's AI route", async () => {
-    const response = await post("/compose", { text: "show my apps" });
-    expect(response.status).toBe(201);
-    const { viewId, summary } = (await response.json()) as { viewId: string; summary: string };
-    expect(summary).toBe("Your apps");
+    const { body: turn } = await compose("show my apps");
+    expect(turn).toMatchObject({ status: "done", summary: "Your apps" });
+    const viewId = turn.viewId as string;
     const aiCall = internalFetch.mock.calls.find(([, path]) => path === "/api/bridge/ai")!;
     expect(JSON.parse(aiCall[2].body)).toEqual({ app: "blackboard", prompt: expect.any(String), route: MANAGED });
     const data = await post(`/views/${viewId}/data`, {});
@@ -59,18 +69,16 @@ describe("blackboard data and compose routes", () => {
 
   it("answers a failed compose with a fixed message and the rules, not the model's words", async () => {
     internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ text: "I refuse. Internal route db://secret" }) : path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([])));
-    const response = await post("/compose", { text: "show my apps" });
-    expect(response.status).toBe(422);
-    const text = await response.text();
-    expect(text).not.toMatch(/refuse|secret/);
+    const { body: turn } = await compose("show my apps");
+    expect(turn.status).toBe("failed");
+    expect(JSON.stringify(turn)).not.toMatch(/refuse|secret/);
   });
 
   it("tells the owner when their AI route is not reachable", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ error: "App AI access denied" }, 403) : path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([])));
-    const response = await post("/compose", { text: "show my apps" });
-    expect(response.status).toBe(422);
-    expect(((await response.json()) as { error: string }).error).toMatch(/AI providers in Settings/);
+    const { body: turn } = await compose("show my apps");
+    expect(turn).toMatchObject({ status: "failed", error: expect.stringMatching(/AI providers in Settings/) });
     warn.mockRestore();
   });
 
@@ -83,12 +91,39 @@ describe("blackboard data and compose routes", () => {
       }
       return path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([]);
     });
-    const first = post("/compose", { text: "show my apps" });
+    const first = compose("show my apps");
     await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     const second = await post("/compose", { text: "again" });
     expect(second.status).toBe(429);
     release();
-    expect((await first).status).toBe(201);
+    expect((await first).body.status).toBe("done");
+  });
+
+  it("answers the start at once, before the model has replied", async () => {
+    let release!: () => void;
+    internalFetch.mockImplementation(async (_c: Context, path: string) => {
+      if (path === "/api/bridge/ai") {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return json({ text: reply });
+      }
+      return path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([]);
+    });
+    const started = await post("/compose", { text: "show my apps" });
+    expect(started.status).toBe(202);
+    const { turnId } = (await started.json()) as { turnId: string };
+    expect(await (await app.request(`/compose/${turnId}`)).json()).toEqual({ status: "running" });
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    release();
+    await vi.waitFor(async () => expect(((await (await app.request(`/compose/${turnId}`)).json()) as { status: string }).status).toBe("done"));
+  });
+
+  it("keeps a turn private to its owner and refuses malformed turn ids", async () => {
+    const started = await post("/compose", { text: "show my apps" });
+    const { turnId } = (await started.json()) as { turnId: string };
+    const other = createBlackboardRoutes({ service: new BlackboardService({ repository, catalog, hub: new BlackboardSubscriptionHub(), log: { warn: vi.fn() } }), gate: { isEnabled: async () => true }, getUserId: () => "user_b", internalFetch });
+    expect((await other.request(`/compose/${turnId}`)).status).toBe(404);
+    expect((await app.request("/compose/../../etc")).status).toBe(404);
+    expect((await app.request("/compose/not-a-turn")).status).toBe(400);
   });
 });
 

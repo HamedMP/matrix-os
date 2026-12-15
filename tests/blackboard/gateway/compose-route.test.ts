@@ -34,3 +34,21 @@ describe("chooseComposeRoute", () => {
     expect(chooseComposeRoute({ routes: [route("x", { availability: "unavailable", reason: "not_ready" })], defaultRoute: null })).toBeNull();
   });
 });
+
+describe("ComposeTurns", () => {
+  it("caps how many turns it keeps, dropping finished ones first", async () => {
+    const { ComposeTurns } = await import("../../../packages/gateway/src/blackboard/compose-turns.js");
+    const turns = new ComposeTurns();
+    const never = () => new Promise<never>(() => undefined);
+    const running = turns.start("owner", never);
+    // Each owner has at most one running turn (the limiter), so the rest finish before the next starts.
+    const ids: string[] = [];
+    for (let i = 0; i < 300; i += 1) {
+      ids.push(turns.start("owner", async () => ({ status: "failed" as const, error: "x" })));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(turns.get("owner", running)).toEqual({ status: "running" });
+    expect(turns.get("owner", ids[0]!)).toBeNull();
+    expect(turns.get("owner", ids[299]!)).not.toBeNull();
+  });
+});
