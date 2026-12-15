@@ -30,6 +30,8 @@ export interface OverviewSources {
   sops?(programmeId: string): Promise<{ byTeam: Record<string, number> }>;
   opportunities?(programmeId: string): Promise<{ total: number; quickWins: number; top: TopOpportunity[] }>;
   needsCredit?(): Promise<boolean>;
+  /** Live sidebar counts contributed by later layers. */
+  counts?(): Promise<Partial<DiscoveryCounts>>;
 }
 
 export function coverageStatus(counts: TeamCounts): { ratio: number | null; status: CoverageStatus } {
@@ -129,6 +131,7 @@ export class OverviewService {
 
   /** Live sidebar counts across the host's programmes (R41). Layers not shipped report 0. */
   async counts(): Promise<DiscoveryCounts> {
-    return { programmes: await this.programmes.count(), interviews: 0, questionnaires: 0, captures: 0, processes: 0, sops: 0, opportunities: 0, adoption: 0 };
+    const [programmes, extra] = await Promise.all([this.programmes.count(), this.sources.counts?.() ?? {}]);
+    return { programmes, interviews: 0, questionnaires: 0, captures: 0, processes: 0, sops: 0, opportunities: 0, adoption: 0, ...extra };
   }
 }
