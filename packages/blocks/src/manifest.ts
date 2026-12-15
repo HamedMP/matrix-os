@@ -53,6 +53,11 @@ export interface BlockDefinition<P = unknown> {
   Component: ComponentType<BlockRenderProps<P>>;
 }
 
+/** Infers the props type of a manifest from its schema. */
+export function blockManifest<P>(manifest: BlockManifest<P>): BlockManifest<P> {
+  return manifest;
+}
+
 export function defineBlock<P>(definition: BlockDefinition<P>): BlockDefinition<P> {
   return definition;
 }

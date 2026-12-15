@@ -1,8 +1,8 @@
 /** Series charts: chart.line, chart.area, chart.bar and chart.spark. SVG, tokens only. */
 import type { ReactNode } from "react";
-import { z } from "zod/v4";
-import { defineBlock, type BlockManifest } from "../manifest.js";
-import { FieldSchema, FormatSchema, formatValue, rowsOf } from "../format.js";
+import { chartLineManifest, chartAreaManifest, chartBarManifest, chartSparkManifest, type ChartProps } from "../manifests/chart.js";
+import { defineBlock } from "../manifest.js";
+import { formatValue, rowsOf } from "../format.js";
 import { label, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
 
@@ -11,16 +11,6 @@ const MAX_POINTS = 400;
 const W = 320;
 const H = 120;
 
-const TimeRows = { kind: "rows", of: { kind: "record", fields: { date: { kind: "date" }, value: { kind: "number" } } } } as const;
-
-const ChartProps = z.object({
-  label: z.string().max(40).default(""),
-  x: FieldSchema.default("date"),
-  y: FieldSchema.default("value"),
-  series: FieldSchema.optional(),
-  format: FormatSchema.optional(),
-});
-type ChartProps = z.infer<typeof ChartProps>;
 
 interface Point {
   x: string;
@@ -69,24 +59,6 @@ function linePath(list: Point[], y: (value: number) => number): string {
   return list.map((point, index) => `${index === 0 ? "M" : "L"}${((index / Math.max(list.length - 1, 1)) * W).toFixed(1)} ${y(point.y).toFixed(1)}`).join(" ");
 }
 
-function manifestFor(type: string, summaryText: string, use: string[], avoid: string[], minSpan: number): BlockManifest<ChartProps> {
-  return {
-    type,
-    version: 1,
-    category: "chart",
-    summary: summaryText,
-    props: ChartProps,
-    binds: { rows: type === "chart.bar" ? { kind: "rows", of: { kind: "any" } } : TimeRows },
-    events: {},
-    size: { minSpan, idealSpan: Math.max(minSpan, 6), minHeight: 3 },
-    use,
-    avoid,
-    examples: [{ prompt: "How my spending moved", node: { id: "n_trend", type, props: { label: "Spend", format: "currency:EUR" }, bind: { rows: "spend | bucket:day,date | sum:amount" } } }],
-    empty: "No data to chart yet",
-    a11y: { role: "img", label: "Chart" },
-  };
-}
-
 function Lines({ props, data, area }: { props: ChartProps; data: Record<string, unknown>; area: boolean }) {
   const theme = useBlockTheme();
   const groups = [...points(rowsOf(data.rows, MAX_POINTS), props).values()];
@@ -109,17 +81,17 @@ function Lines({ props, data, area }: { props: ChartProps; data: Record<string, 
 }
 
 export const chartLine = defineBlock({
-  manifest: manifestFor("chart.line", "Lines for one quantity over 8 or more periods, one line per series.", ["several series over 8 or more periods"], ["fewer than 8 periods: use chart.bar", "one series that is a total: use chart.area"], 4),
+  manifest: chartLineManifest,
   Component: ({ props, data }) => <Lines props={props} data={data} area={false} />,
 });
 
 export const chartArea = defineBlock({
-  manifest: manifestFor("chart.area", "A filled line for one total over 8 or more periods.", ["one total over 8 or more periods"], ["several series: use chart.line", "fewer than 8 periods: use chart.bar"], 4),
+  manifest: chartAreaManifest,
   Component: ({ props, data }) => <Lines props={props} data={data} area />,
 });
 
 export const chartBar = defineBlock({
-  manifest: manifestFor("chart.bar", "Bars for a few periods, or one value per category.", ["fewer than 8 periods", "one value per category"], ["8 or more periods: use chart.line or chart.area", "parts of a whole: use chart.donut"], 3),
+  manifest: chartBarManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     const list = [...points(rowsOf(data.rows, 60), props).values()][0] ?? [];
@@ -136,10 +108,7 @@ export const chartBar = defineBlock({
 });
 
 export const chartSpark = defineBlock({
-  manifest: {
-    ...manifestFor("chart.spark", "A tiny line beside a figure, with no axes.", ["a trend next to a number"], ["a chart the owner reads on its own: use chart.line"], 2),
-    size: { minSpan: 2, idealSpan: 3, minHeight: 1 },
-  },
+  manifest: chartSparkManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     const list = [...points(rowsOf(data.rows, MAX_POINTS), props).values()][0] ?? [];
