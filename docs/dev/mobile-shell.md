@@ -604,7 +604,8 @@ store builds; installs on the old version stop receiving updates until they take
 the new build.
 
 CI enforces this. `scripts/ci/mobile-ota-native-guard.mjs` runs on mobile and
-lockfile pull requests and again before every publish. It finds the commit that
+lockfile pull requests (`Mobile Tests` in CI, which the required `CI Results`
+check waits for) and again before every publish. It finds the commit that
 introduced the current app version and compares the app's native inputs (Expo's
 fingerprint source list: autolinked native modules, config plugins, app config)
 against it. If they differ and the version did not change, the check fails,
