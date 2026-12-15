@@ -80,6 +80,23 @@ function isTrustedFirstParty(resolved: ResolvedApp): boolean {
 }
 
 /**
+ * True when anything installed could answer to this identity: an app folder
+ * of that name or any manifest naming it, valid or not. Fails closed so a
+ * reserved OS-core name cannot be claimed by an installed app.
+ */
+export async function isInstalledApp(homePath: string, app: string): Promise<boolean> {
+  const manifests = await listUniqueAppManifests(join(homePath, "apps"));
+  if (manifests.some(candidate => candidate.relativePath === app || candidate.slug === app)) return true;
+  try {
+    await lstat(join(homePath, "apps", app));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/**
  * True only for a visible, owner-local, first-party personal app that was not
  * imported or forked. Imported/community apps with the same name fail closed.
  */
