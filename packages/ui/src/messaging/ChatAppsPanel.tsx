@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import {
+  MESSAGING_BRIDGE_NETWORKS,
   type MessagingBridgeChangedEvent,
   type MessagingBridgeNetwork,
   type MessagingBridgeStatus,
@@ -20,6 +21,7 @@ import {
 } from "./bridge-client.js";
 import { deriveChatAppsSection, type ChatAppAccountRow, type ChatAppNetworkRow, type ChatAppsSectionState } from "./bridge-view.js";
 import { chatAppsStyles as s } from "./chat-apps-styles.js";
+import { ChatInbox } from "./ChatInbox.js";
 import { LinkAccountDialog } from "./LinkAccountDialog.js";
 import { useMessagingBridgeChanges, type MessagingBridgeSubscribe } from "./use-bridge-changes.js";
 
@@ -84,6 +86,7 @@ function ChatAppsContent({
   const [client] = useState<MessagingBridgeClient>(() => createMessagingBridgeClient((path, init) => fetchRef.current(path, init)));
   const [status, setStatus] = useState<MessagingBridgeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [linking, setLinking] = useState<{ network: MessagingBridgeNetwork; attempt: number } | null>(null);
   const [removing, setRemoving] = useState<RemoveTarget | null>(null);
   const statusRequest = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null });
@@ -93,13 +96,17 @@ function ChatAppsContent({
   }, [fetch]);
   useEffect(() => () => statusRequest.current.controller?.abort(), []);
 
-  /** `foreground` reads clear the error and report failure; background refreshes keep the last state. */
+  /**
+   * `foreground` reads report failure; background refreshes keep the last state. A read
+   * keeps the current view (and so the mounted inbox) until it settles: clearing an error
+   * up front would show the loading state and unmount the inbox with its open thread.
+   */
   const loadStatus = async (foreground: boolean) => {
     statusRequest.current.controller?.abort();
     const controller = new AbortController();
     const generation = statusRequest.current.generation + 1;
     statusRequest.current = { generation, controller };
-    if (foreground) setError(null);
+    setRetrying(foreground);
     try {
       const next = await client.status(controller.signal);
       if (statusRequest.current.generation !== generation) return;
@@ -109,6 +116,8 @@ function ChatAppsContent({
       if (isBridgeAbort(caught) || statusRequest.current.generation !== generation) return;
       console.warn("[messaging] Chat apps status unavailable", caught instanceof MessagingBridgeClientError ? caught.code : "UnknownError");
       if (foreground) setError(bridgeErrorText(caught));
+    } finally {
+      if (statusRequest.current.generation === generation) setRetrying(false);
     }
   };
 
@@ -149,7 +158,7 @@ function ChatAppsContent({
 
   return (
     <>
-      <StatusNotice view={view} onRetry={() => { void loadStatus(true); }} />
+      <StatusNotice view={view} retrying={retrying} onRetry={() => { void loadStatus(true); }} />
       {view.kind === "ready" ? (
         <ul aria-label="Chat apps" style={{ ...s.card, listStyle: "none", margin: 0, padding: 0 }}>
           {view.rows.map((row, index) => (
@@ -162,6 +171,12 @@ function ChatAppsContent({
             />
           ))}
         </ul>
+      ) : null}
+      {/* One inbox across ready, outage and error states keeps the open thread, drafts and failed sends. */}
+      {view.kind === "ready" || view.kind === "unavailable" || view.kind === "error" ? (
+        <ChatInbox client={client} subscribe={subscribe} connected={connected} connectionEpoch={connectionEpoch}
+          networks={view.kind === "ready" ? view.rows.map((row) => row.network) : [...MESSAGING_BRIDGE_NETWORKS]}
+          hasAccounts={view.kind === "ready" ? view.hasAccounts : true} />
       ) : null}
       {linking ? (
         <LinkAccountDialog
@@ -236,7 +251,7 @@ function NetworkRow({
 }
 
 /** The loading, error, early-access and outage notices above the account rows. */
-function StatusNotice({ view, onRetry }: { view: ChatAppsSectionState; onRetry: () => void }) {
+function StatusNotice({ view, retrying, onRetry }: { view: ChatAppsSectionState; retrying: boolean; onRetry: () => void }) {
   if (view.kind === "loading") {
     return <div aria-busy="true" style={{ ...s.card, padding: 16, minHeight: 120 }}><p role="status" style={s.muted}>Checking your chat apps…</p></div>;
   }
@@ -253,7 +268,7 @@ function StatusNotice({ view, onRetry }: { view: ChatAppsSectionState; onRetry: 
   return (
     <div role="alert" style={s.alert}>
       <span>{view.kind === "error" ? view.message : "Chat apps are unavailable right now. Your saved messages are safe."}</span>
-      <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>
+      <Button variant="secondary" size="sm" disabled={retrying} onClick={onRetry}>{retrying ? "Trying again…" : "Try again"}</Button>
     </div>
   );
 }
