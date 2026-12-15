@@ -115,10 +115,10 @@ The composer block holds how the owner wants the composer to behave and look (`r
   "root": {
     "id": "n_root", "type": "layout.grid", "props": { "columns": 12, "gap": "md" },
     "children": [
-      { "id": "n_total", "type": "stat.trend", "layout": { "span": 4 },
+      { "id": "n_total", "type": "stat.trend", "layout": { "span": 6 },
         "props": { "label": "Spent in December", "format": "currency:EUR" },
         "bind": { "value": "spend | sum:amount", "series": "spend | bucket:day,date | sum:amount" } },
-      { "id": "n_cats", "type": "chart.donut", "layout": { "span": 4 },
+      { "id": "n_cats", "type": "chart.donut", "layout": { "span": 6 },
         "props": { "label": "category", "value": "amount", "format": "currency:EUR" },
         "bind": { "rows": "byCategory" } },
       { "id": "n_rows", "type": "table", "layout": { "span": 12 },
@@ -155,7 +155,7 @@ Expressions are a path followed by pipes. There is no JavaScript and no function
 - Paths: `spend`, `row.title`, `state.month`, `params.id`, `item.agent.status`.
 - Pipes: `count`, `sum:f`, `avg:f`, `min:f`, `max:f`, `first`, `last`, `pick:f`, `filter:f=value`, `sort:-f`, `limit:n`, `bucket:day|week|month,f`, `date:format`, `currency:CODE`, `number:digits`, `percent`, `ago`, `plural:one,many`, `default:value`.
 - Templates: `"{{ row.merchant }} · {{ row.amount | currency:EUR }}"`.
-- Evaluation is bounded: 64 steps per expression, 2 ms budget, and a bad path returns `null`, which the component draws as its empty state.
+- Evaluation is bounded: 64 steps per expression and the 10,000-row cap, with a 50 ms wall-clock backstop (2 ms is the target the evals measure; a 2 ms cutoff emptied blocks under ordinary load). A bad path returns `null`, which the component draws as its empty state.
 
 ## Component registry
 
@@ -531,6 +531,8 @@ The blackboard suggests apps as quiet chips, not a store. The first five make Ma
 - **Brand.** Blocks read theme tokens only. The default Night theme and the Studio theme must be expressed in `packages/brand` tokens, not ad-hoc hex values.
 
 ## Integration wiring
+
+**Capability.** `MATRIX_BLACKBOARD=1` is the installed-capability gate: without it the blackboard is off and the platform is never asked. The effective state is the capability AND the flag; without a platform (self-hosted, local) the capability decides.
 
 **Flag.** Nothing in the gateway reads PostHog today (`docs/dev/feature-flags.md` lists the missing "gateway-side flag client"). This spec adds the first one: `packages/gateway/src/blackboard/flag.ts` asks the platform `GET /internal/flags/:flag` (authenticated like the existing `/api/integrations*` proxy, with the VPS's `UPGRADE_TOKEN` and `MATRIX_HANDLE`, never a PostHog key on the VPS). The platform answers with `resolveRuntimeSwitch(...)` for the owner. The gateway caches the answer for 5 minutes, uses `AbortSignal.timeout(5_000)`, and treats a timeout, error or unknown flag as off. The shell reads the same flag with `useFeatureFlag` only to show or hide entry points; the gateway's answer is the one enforced. `OS_VIEW_MODES` accepts `blackboard` in the schema, and the `os-view-state` write path rejects it when the gateway's flag answer is off.
 
