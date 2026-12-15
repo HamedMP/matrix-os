@@ -257,6 +257,7 @@ import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
+import { mountLiveControl } from "./live-control/mount.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
 import { registerConversationHistoryRoutes } from "./server/conversation-history-routes.js";
 import { registerDeferredRuntimeRoutes } from "./server/deferred-runtime-routes.js";
@@ -1303,6 +1304,9 @@ export async function createGateway(config: GatewayConfig) {
     captureGatewayProductEvent, nativeProviderProfileGuard,
   });
 
+  const liveControlRuntime = mountLiveControl({ app, upgradeWebSocket, env: process.env, homePath, ownerId: terminalRuntimeOwnerId,
+    broker: sharedBrowserRuntime?.broker, geminiLiveConnection, getPrincipal: (c) => requireRequestPrincipal(c) });
+
   registerGatewayProjectFileRoutes(app, {
     homePath, filePreviewService, executionRoots: canonicalChatExecutionRoots,
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
@@ -1909,6 +1913,7 @@ export async function createGateway(config: GatewayConfig) {
       await terminalLaunchRuntime.close();
       await botServices?.close();
       botServices = undefined;
+      await liveControlRuntime.close(); // holds a browser run, so it ends first
       await sharedBrowserRuntime?.close();
       await supervisedBrowserRuntime?.close();
       companyBotSetup?.close();
