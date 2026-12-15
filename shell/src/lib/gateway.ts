@@ -1,3 +1,5 @@
+import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+
 /**
  * Resolve the gateway URL for API calls.
  * Browser: use the current origin, plus the explicit `/vm/<handle>` prefix when
@@ -13,6 +15,24 @@ export function getGatewayUrl(): string {
     return window.location.origin + getExplicitVmPrefix();
   }
   return process.env.GATEWAY_URL ?? "http://localhost:4000";
+}
+
+/**
+ * Gateway URL for one request path on the computer this tab shows. `/vm/<handle>`
+ * routes carry the runtime in the path; at the root the platform routes only by
+ * the `runtime` query, so the tab's `?runtime=<slot>` selection rides on the request.
+ */
+export function gatewayRequestUrl(path: string): string {
+  const url = `${getGatewayUrl()}${path}`;
+  const runtimeSlot = rootRuntimeSelection();
+  return runtimeSlot ? `${url}${path.includes("?") ? "&" : "?"}runtime=${runtimeSlot}` : url;
+}
+
+/** The root `?runtime=<slot>` selection, which the owner socket does not follow; null on `/vm/` paths. */
+export function rootRuntimeSelection(): string | null {
+  if (typeof window === "undefined" || getExplicitVmPrefix()) return null;
+  const runtimeSlot = new URLSearchParams(window.location.search ?? "").get("runtime");
+  return runtimeSlot && MatrixComputerRuntimeSlotSchema.safeParse(runtimeSlot).success ? runtimeSlot : null;
 }
 
 /**
