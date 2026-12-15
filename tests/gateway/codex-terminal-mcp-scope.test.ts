@@ -1,4 +1,4 @@
-import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
+import { DESKTOP_LINK_CLIENT_TIMEOUT_MS, desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { herdrControlParts } from "./fixtures/herdr-chat-control-parts.js";
 import { describe, it, expect } from "vitest";
 import { createMatrixMcpCapabilityRegistry } from "../../packages/gateway/src/chat/matrix-mcp-launch.js";
@@ -36,6 +36,7 @@ describe("native Codex Terminal MCP capability", () => {
       worktreeId: undefined, executionRoot: undefined, interactionMode, permissionMode: "supervised",
     });
     expect(opened?.lease.discoveryOnly).toBe(true);
+    expect(opened?.lease).not.toHaveProperty("desktopLink");
     expect(registry.resolveRunContext(opened!.lease.token, "POST", "/api/chat/herdr-terminal")?.herdr).toBeUndefined();
     opened?.close();
     registry.close();
@@ -53,6 +54,11 @@ describe("native Codex Terminal MCP capability", () => {
     const target = registry.resolveRunContext(opened!.lease.token, "POST", "/api/chat/herdr-terminal")?.herdr;
     expect(target?.ref).toEqual(ref);
     expect(target?.revision).toBe("a".repeat(64));
+    const lease = opened!.lease;
+    const config = codexTerminalMcpThreadConfig(lease)["mcp_servers.matrix-terminal"]!;
+    expect(config.env_vars).toContain("MATRIX_HERDR_DESKTOP_LINK");
+    expect(config.tool_timeout_sec).toBeGreaterThan(DESKTOP_LINK_CLIENT_TIMEOUT_MS / 1000);
+    expect(codexTerminalMcpChildEnvironment({}, lease)).toHaveProperty("MATRIX_HERDR_DESKTOP_LINK", "1");
     opened?.close();
     registry.close();
   });
@@ -167,7 +173,7 @@ describe("native Codex Terminal MCP capability", () => {
       env_vars: ["MATRIX_HERDR_RUN_TOKEN", "GATEWAY_URL"],
     });
     expect(config).not.toHaveProperty("mcp_servers.matrix-integrations");
-    const env = { MATRIX_AGENT_INTEGRATIONS_TOKEN: "core", MATRIX_HERDR_RUN_TOKEN: "old" };
+    const env = { MATRIX_AGENT_INTEGRATIONS_TOKEN: "core", MATRIX_HERDR_RUN_TOKEN: "old", MATRIX_HERDR_DESKTOP_LINK: "1" };
     expect(codexTerminalMcpChildEnvironment(env, undefined)).toEqual({ MATRIX_AGENT_INTEGRATIONS_TOKEN: "core" });
     expect(codexTerminalMcpChildEnvironment(env, lease)).toEqual({
       MATRIX_AGENT_INTEGRATIONS_TOKEN: "core",

@@ -67,6 +67,7 @@ export interface ChatState {
   chatProjectId?: string;
   /** Verified active/latest-run scope; unavailable must never fall back to main. */
   chatFileScope?: import("@matrix-os/contracts").CanonicalChatFileScope;
+  terminalControlWorktreeId?: string;
   projectSkillRootAvailable?: boolean | "pending";
   /** Picks the project for a new Chat or moves the open Chat; resolves false when it was not saved. */
   setChatProject?: (projectId: string | null) => Promise<boolean>;
@@ -136,6 +137,8 @@ export interface ChatSubmitOptions {
   promptText?: string;
   /** The selected Skill belongs to this project’s primary checkout. */
   projectSkillProjectId?: string;
+  /** Ephemeral owner selection made in the current Web Chat's terminal picker. */
+  managedTerminalControl?: import("./managed-terminal-chat-turn").ManagedTerminalChatSelection;
   instanceId?: string;
   model?: string;
   interactionMode?: string;

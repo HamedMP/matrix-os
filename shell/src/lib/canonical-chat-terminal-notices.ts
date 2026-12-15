@@ -1,14 +1,18 @@
 import { canonicalChatFollowUp, canonicalChatToolActivities, canonicalChatInputs, canonicalChatApprovals, canonicalChatTerminalNotices, canonicalAssistantOutputMessages, type CanonicalChatDetailResponse, type CanonicalChatSafeError, type CanonicalProviderDriverKind, CanonicalChatSafeErrorSchema, CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
 import { projectSetupDetailPresentation, routineReceiptMessage, slackReviewFailureNotice, slackRuleReceiptMessage } from "@matrix-os/ui";
 import type { ChatMessage } from "./chat";
+import { terminalDiscoveryChoices } from "@matrix-os/ui/herdr-sessions";
 import { projectCanonicalMessages } from "./canonical-chat-client";
 import { isNativeScheduledInput, isPrivateAutomationInput, isSlackReviewInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 
 /** Keep terminal outcomes attached to their turn, using only safe fixed copy. */
 export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse): ChatMessage[] {
+  const terminalDiscovery = terminalDiscoveryChoices(detail, "web");
   detail = projectSetupDetailPresentation({ ...detail, messages: canonicalAssistantOutputMessages(detail.messages) }, null);
   const messages = projectCanonicalMessages(detail.messages);
   const followUp = canonicalChatFollowUp(detail);
+  const latestMessage = messages.findLast(message => message.role !== "system");
+  if (terminalDiscovery && latestMessage?.role === "assistant") latestMessage.terminalDiscovery = terminalDiscovery;
   const contextsByTurn = Object.fromEntries(detail.runs.filter((run) => run.context).map((run) => [run.turnId, run.context]));
   const sourceById = Object.fromEntries(detail.messages.map((message) => [message.id, message]));
   const automationContext = { chatId: detail.record?.chat.id, turns: detail.turns };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
@@ -240,6 +240,158 @@ it("refreshes the current computer sessions after returning from a paired deskto
   expect(screen.queryByRole("button", { name: "Old process (t1)" })).toBeNull();
   await screen.findByRole("button", { name: "New process (t1)" });
   expect(inventoryReads).toBe(2);
+});
+
+const managedWorkspace = "tws_6d6774" + "0".repeat(26);
+const managedTabId = "tt_" + "7".repeat(32);
+const managedRows = Array.from({ length: 6 }, (_, index) => ({
+  machineId: "machine_" + index,
+  workspaceId: index === 5 ? managedWorkspace : "tws_6d6774" + String(index + 1).repeat(26),
+  runtimeSlot: "pr-" + (100 + index),
+  name: index >= 4 ? "Build Studio" : "Preview " + index,
+}));
+const managedList = { available: true, status: "ready", sessions: [
+  { id: "t1", title: "Build", tabId: managedTabId, revision, status: "idle" },
+  { id: "t2", title: "Elsewhere", tabId, revision, status: "idle", machine: "not-the-target" },
+] };
+
+function managedRequests(url: string) {
+  if (url === "/api/desktop-link/machines") return Response.json({ machines: [] });
+  if (url === "/api/terminal/herdr/managed") return Response.json({ computers: managedRows, partial: false });
+  if (url === "/api/terminal/herdr/managed?machine=machine_5") return Response.json(managedList);
+  return Response.json({ available: true, status: "ready", sessions: [
+    { id: "t1", title: "Build", tabId, revision, status: "idle" },
+  ] });
+}
+
+it("filters named managed Computers and attaches only the explicitly chosen machine-qualified terminal", async () => {
+  const pick = vi.fn();
+  const request = vi.fn(async (url: string) => managedRequests(url));
+  render(<HerdrControlPicker managedOnly request={request} computerName="Main Computer" onSelect={pick} onCancel={vi.fn()} />);
+  const filter = await screen.findByRole("textbox", { name: "Find computer" });
+  fireEvent.change(filter, { target: { value: "build studio" } });
+  await screen.findByRole("button", { name: "Build Studio · pr-104" });
+  fireEvent.click(await screen.findByRole("button", { name: "Build Studio · pr-105" }));
+  const row = await screen.findByRole("button", { name: "Build (t1)" });
+  expect(screen.queryByRole("button", { name: "Elsewhere (t2)" })).toBeNull();
+  expect(pick).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledWith("/api/terminal/herdr/managed?machine=machine_5",
+    expect.objectContaining({ method: "GET" }));
+  fireEvent.click(row);
+  expect(pick).toHaveBeenCalledWith({ id: managedWorkspace + ":" + managedTabId,
+    kind: "terminal_session", label: "Build", revision }, "matrix:machine_5/t1");
+});
+
+it("requires a fresh owner choice when a discovered managed address is pasted", async () => {
+  const pick = vi.fn();
+  const request = vi.fn(async (url: string) => managedRequests(url));
+  render(<HerdrControlPicker managedOnly request={request} requestedTarget="matrix:machine_5/t1"
+    onSelect={pick} onCancel={vi.fn()} />);
+  const row = await screen.findByRole("button", { name: "Use Build (Build Studio · pr-105/t1)" });
+  expect(pick).not.toHaveBeenCalled();
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    "/api/terminal/herdr/managed", "/api/terminal/herdr/managed?machine=machine_5",
+  ]);
+  fireEvent.click(row);
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ id: managedWorkspace + ":" + managedTabId }),
+    "matrix:machine_5/t1");
+});
+
+it("does not reinterpret a missing managed Computer address as a local terminal", async () => {
+  const request = vi.fn(async (url: string) => managedRequests(url));
+  const pick = vi.fn();
+  render(<HerdrControlPicker managedOnly request={request} requestedTarget="matrix:removed/t1" onSelect={pick} onCancel={vi.fn()} />);
+  await screen.findByText("Computer unavailable.");
+  expect(screen.queryByRole("button", { name: /Use Build/ })).toBeNull();
+  expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/terminal/herdr/managed"]);
+  expect(pick).not.toHaveBeenCalled();
+});
+
+it.each([
+  { failure: "timeout", error: new DOMException("The request timed out", "TimeoutError") },
+  { failure: "network error", error: new TypeError("Failed to fetch") },
+])("recovers from a Computer inventory $failure without guessing the terminal", async ({ error }) => {
+  const pick = vi.fn();
+  const request = vi.fn(async (url: string) => managedRequests(url))
+    .mockRejectedValueOnce(error);
+  render(<HerdrControlPicker managedOnly request={request} onSelect={pick} onCancel={vi.fn()} />);
+
+  const filter = await screen.findByRole("textbox", { name: "Find computer" });
+  fireEvent.change(filter, { target: { value: "build studio" } });
+  expect(screen.queryByText("No other Matrix Computers are available.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Build Studio · pr-105" }));
+  const terminal = await screen.findByRole("button", { name: "Build (t1)" });
+  expect(pick).not.toHaveBeenCalled();
+  fireEvent.click(terminal);
+  expect(pick).toHaveBeenCalledTimes(1);
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ id: managedWorkspace + ":" + managedTabId }),
+    "matrix:machine_5/t1");
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    "/api/terminal/herdr/managed",
+    "/api/terminal/herdr/managed",
+    "/api/terminal/herdr/managed?machine=machine_5",
+  ]);
+});
+
+it.each(["Computers", "terminals"])("offers Retry after two transient requests for %s", async inventory => {
+  const catalog = inventory === "Computers";
+  const failedPath = catalog ? "/api/terminal/herdr/managed" : "/api/terminal/herdr/managed?machine=machine_5";
+  let attempts = 0;
+  const pick = vi.fn();
+  const request = async (url: string) => url === failedPath && ++attempts <= 2
+    ? new Response(null, { status: 503 })
+    : managedRequests(url);
+  render(<HerdrControlPicker managedOnly request={request} requestedTarget={catalog ? undefined : "matrix:machine_5/t1"}
+    onSelect={pick} onCancel={vi.fn()} />);
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.getByRole("status").textContent).toBe(catalog ? "Could not load Matrix Computers." : "Could not load terminals.");
+  expect(attempts).toBe(2);
+  expect(screen.queryByText("No other Matrix Computers are available.")).toBeNull();
+  fireEvent.click(retry);
+  await (catalog ? screen.findByRole("textbox", { name: "Find computer" })
+    : screen.findByRole("button", { name: "Use Build (Build Studio · pr-105/t1)" }));
+  expect(attempts).toBe(3);
+  expect(pick).not.toHaveBeenCalled();
+});
+
+it.each([401, 403, 404])("leaves HTTP %s Computer inventory failures unselectable without retrying", async status => {
+  const request = vi.fn(async () => new Response(null, { status }));
+  const pick = vi.fn();
+  render(<HerdrControlPicker managedOnly request={request} onSelect={pick} onCancel={vi.fn()} />);
+
+  expect((await screen.findByText("Could not load Matrix Computers.")).getAttribute("role")).toBe("status");
+  expect(screen.queryByText("No other Matrix Computers are available.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(pick).not.toHaveBeenCalled();
+});
+
+it("says no other Computers are available after a successful empty response", async () => {
+  const request = vi.fn(async () => Response.json({ computers: [], partial: false }));
+  render(<HerdrControlPicker managedOnly request={request} onSelect={vi.fn()} onCancel={vi.fn()} />);
+
+  await screen.findByText("No other Matrix Computers are available.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("aborts an in-flight Computer list and ignores its late response after authority changes", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const first = vi.fn((_url: string, init: { signal: AbortSignal }) => {
+    expect(init.signal.aborted).toBe(false);
+    return pending.promise;
+  });
+  const second = vi.fn(async () => Response.json({ computers: [], partial: false }));
+  const pick = vi.fn();
+  const { rerender } = render(<HerdrControlPicker managedOnly request={first} onSelect={pick} onCancel={vi.fn()} />);
+  rerender(<HerdrControlPicker managedOnly request={second} onSelect={pick} onCancel={vi.fn()} />);
+
+  await screen.findByText("No other Matrix Computers are available.");
+  expect(first.mock.calls[0]?.[1].signal.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json({ computers: managedRows, partial: false })));
+  expect(screen.queryByRole("textbox", { name: "Find computer" })).toBeNull();
+  expect(pick).not.toHaveBeenCalled();
 });
 
 it.each(["browse", "address"] as const)("retries a failed paired computer inventory in %s mode", async mode => {
