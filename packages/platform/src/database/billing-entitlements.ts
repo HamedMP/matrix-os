@@ -13,6 +13,7 @@ import type {
   PlatformDB,
 } from '../db.js';
 import { getRuntimeAccessDecision } from '../billing.js';
+import { paidSourceReplacementGuard } from '../app-store/entitlement-source.js';
 import { restorePaidModelDefaults } from '../customer-ordinary-model-policy.js';
 import { FREE_RUNTIME_SLOT, grantsNoPaidRights } from '../free-tier/free-entitlement.js';
 import {
@@ -68,12 +69,16 @@ export async function upsertBillingEntitlement(db: PlatformDB, record: NewBillin
         effective_from: row.effective_from,
         effective_until: row.effective_until,
         updated_at: row.updated_at,
+        app_store_original_transaction_id: row.app_store_original_transaction_id,
       }).where((eb) => eb.and([
         eb('billing_entitlements.updated_at', '<=', row.updated_at),
         ...(keepsFree ? [eb('billing_entitlements.source', '!=', 'free')] : []),
+        // Spec 2796: one paid source at a time; the App Store takeover is a separate named write.
+        ...paidSourceReplacementGuard(eb, record, updatedAt),
       ])))
       .returning('clerk_user_id').executeTakeFirst();
-    if (applied && record.source === 'stripe' && getRuntimeAccessDecision(record, updatedAt).runtimeProxyAllowed) {
+    if (applied && (record.source === 'stripe' || record.source === 'app_store')
+      && getRuntimeAccessDecision(record, updatedAt).runtimeProxyAllowed) {
       await restorePaidModelDefaults(trx, record.clerkUserId, record.updatedAt);
     }
   });

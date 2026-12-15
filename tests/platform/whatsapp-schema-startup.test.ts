@@ -14,6 +14,7 @@ import { FUNDED_PRICING_REVIEW_REVISION } from '../../packages/platform/src/data
 import { WHATSAPP_SCHEMA_REVISION } from '../../packages/platform/src/database/whatsapp-migration-revision.js';
 import { GOOGLE_TRACKING_REVISION } from '../../packages/platform/src/billing/google-tracking-revision.js';
 import { OWNED_MACHINES_SCHEMA_REVISION } from '../../packages/platform/src/owned-machines/migration.js';
+import { APP_STORE_SCHEMA_REVISION } from '../../packages/platform/src/app-store/migration-revision.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
@@ -85,6 +86,7 @@ describe('WhatsApp schema startup', () => {
         SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope
       `.execute(db);
       expect(revisions.rows).toEqual([
+        { scope: 'app-store', ...APP_STORE_SCHEMA_REVISION },
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
