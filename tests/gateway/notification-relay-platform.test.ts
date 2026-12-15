@@ -27,7 +27,8 @@ import { interceptExpo } from "./notification-relay-support.js";
 // another owner's devices get nothing (AC-19), a phone another account holds gets
 // nothing relayed or direct while the platform answers (AC-21), phones no account
 // holds fall back to one direct push (AC-20), a 429 sends nothing directly, a 401
-// or 403 and an exhausted 5xx send everything directly, and a phone sees the same
+// or 403 and an exhausted 5xx send everything directly, an Expo rate limit on a
+// phone waits and retries without a direct send, and a phone sees the same
 // message whichever path carried it.
 
 const T0 = new Date("2026-12-10T10:00:30.000Z");
@@ -186,6 +187,25 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     expect(fakeExpo.sendRequests).toBe(0);
     expect(direct.batches).toHaveLength(0);
     expect(await platformSends()).toEqual([]);
+  });
+
+  it("waits out a phone Expo rate-limited, then reaches each phone once (no direct send meanwhile)", async () => {
+    fakeExpo.ticket = () => ({ status: "error", message: "too many messages", details: { error: "MessageRateExceeded" } });
+    const notification = await event();
+
+    const deferred = await transport.send(notification, allow).catch((error: unknown) => error);
+    expect(deferred).toBeInstanceOf(NotificationDeferredError);
+    expect((deferred as NotificationDeferredError).retryAt).toBe(T0.getTime() + 30_000);
+    expect(direct.batches).toHaveLength(0);
+    expect(await platformSends()).toEqual([]);
+    expect(await createPushDeliveryReceipts(db).delivered(notification.id, OWNER)).toEqual([]);
+
+    fakeExpo.ticket = () => ({ status: "ok", id: "ticket-retry" });
+    await transport.send(notification, allow);
+
+    expect(relayedTo()).toEqual([BOTH.token, BOTH.token]);
+    expect(await platformSends()).toEqual([{ event_id: notification.id, handle: HANDLE, status: "accepted", token: BOTH.token }]);
+    expect(directTo()).toEqual([GATEWAY_ONLY.token]);
   });
 
   it("retries a brief platform outage before sending anything directly", async () => {
