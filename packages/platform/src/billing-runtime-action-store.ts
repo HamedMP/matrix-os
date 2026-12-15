@@ -13,7 +13,7 @@ export interface BillingRuntimeActionRecord {
   stripeSubscriptionId: string | null;
   appStoreOriginalTransactionId: string | null;
   action: BillingRuntimeAction;
-  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered';
+  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered' | 'app_store_lapsed';
   status: BillingRuntimeActionStatus;
   executeAfter: string;
   attempts: number;
