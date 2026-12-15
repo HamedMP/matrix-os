@@ -21,6 +21,8 @@ const MAX_TITLE_CHARS = 256;
 // Each entry is read on its own: a terminal the core describes in a way this
 // build does not expect is skipped instead of hiding every other terminal.
 const ListedSchema = z.object({ terminals: z.array(z.unknown()).max(LOCAL_TERMINAL_LIST_MAX) });
+const LinkedTabIdSchema = z.string().regex(/^tt_[a-f0-9]{32}$/);
+const SelectionRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const ListedTerminalSchema = z.object({
   address: z.string().regex(LOCAL_TERMINAL_ID_PATTERN),
   state: z.string().max(32),
@@ -30,6 +32,8 @@ const ListedTerminalSchema = z.object({
   name: z.string().nullable().optional().catch(null),
   status: z.object({ state: z.string().max(32), msg: z.string().optional().catch(undefined) }).nullable().optional().catch(null),
   labels: z.record(z.string(), z.string()).nullable().optional().catch(null),
+  tab_id: LinkedTabIdSchema.optional().catch(undefined),
+  selection_revision: SelectionRevisionSchema.optional().catch(undefined),
   argv: z.array(z.string()).max(4_096).nullable().optional().catch(null),
 });
 /** The label `hc run --label where=…` sets; Herdr shows it as the terminal's place. */
@@ -38,7 +42,10 @@ const WHERE_LABEL = "where";
 export const TERMINAL_TITLE_LABEL = "matrix.title";
 const PutResultSchema = z.object({ path: z.string().min(1).max(4096) });
 // A terminal started on an added machine has that machine's address (`vps/t7`).
-const RanSchema = z.object({ address: z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN) });
+const RanSchema = z.object({
+  address: z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN),
+  tab_id: LinkedTabIdSchema.optional().catch(undefined),
+});
 // Control characters and bidirectional overrides can disguise a title.
 const UNSAFE_TITLE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
@@ -139,13 +146,44 @@ export function createHcSessions(options: {
     return attachment != null;
   }
 
-  async function start(params: Record<string, unknown>): Promise<string | null> {
+  async function start(params: Record<string, unknown>, requireLinkedRef: boolean): Promise<z.infer<typeof RanSchema> | null> {
     const core = await options.ensure();
+    if (requireLinkedRef && !core.linkedTerminalRefs) throw new Error("linked terminal refs unavailable");
     const time = now();
     creates = creates.filter((started) => time - started < CREATE_WINDOW_MS);
     if (creates.length >= MAX_CREATES_PER_WINDOW) return null;
     creates.push(time);
-    return RanSchema.parse(await core.call("terminal.run", params)).address;
+    return RanSchema.parse(await core.call("terminal.run", params));
+  }
+
+  function runWithIdentity(params: Record<string, unknown>, requireLinkedRef = false) {
+    const next = creation.then(() => start(params, requireLinkedRef));
+    // The chain itself never rejects; each caller sees and handles its own outcome.
+    creation = next.then(() => undefined, (error: unknown) => { void error; });
+    return next;
+  }
+
+  async function listProcesses() {
+    const core = await options.ensure();
+    const listed = ListedSchema.parse(await core.call("terminal.list", {}));
+    const terminals: Array<{ terminal: LocalTerminal; linkedTabId?: string; selectionRevision?: string }> = [];
+    for (const entry of listed.terminals) {
+      const terminal = ListedTerminalSchema.safeParse(entry);
+      if (!terminal.success || terminal.data.state !== "live") continue;
+      const state = LocalTerminalStatusSchema.safeParse(terminal.data.status?.state);
+      terminals.push({ terminal: {
+        id: terminal.data.address,
+        // Terminals started from Herdr often carry no title of their own; its
+        // where label, then the program's name, tell them apart.
+        title: safeTerminalTitle(
+          terminal.data.labels?.[TERMINAL_TITLE_LABEL], terminal.data.title, terminal.data.name,
+          terminal.data.labels?.[WHERE_LABEL], programName(terminal.data.argv?.[0]),
+        ),
+        status: state.success ? state.data : null,
+        ...(state.success && terminal.data.status?.msg ? { statusMessage: safeStatusMessage(terminal.data.status.msg) } : {}),
+      }, linkedTabId: terminal.data.tab_id, selectionRevision: terminal.data.selection_revision });
+    }
+    return terminals;
   }
 
   return {
@@ -154,36 +192,19 @@ export function createHcSessions(options: {
 
     /** Every live terminal the core reports. */
     async list(): Promise<LocalTerminal[]> {
-      const core = await options.ensure();
-      const listed = ListedSchema.parse(await core.call("terminal.list", {}));
-      const terminals: LocalTerminal[] = [];
-      for (const entry of listed.terminals) {
-        const terminal = ListedTerminalSchema.safeParse(entry);
-        if (!terminal.success || terminal.data.state !== "live") continue;
-        const state = LocalTerminalStatusSchema.safeParse(terminal.data.status?.state);
-        terminals.push({
-          id: terminal.data.address,
-          // Terminals started from Herdr often carry no title of their own; its
-          // where label, then the program's name, tell them apart.
-          title: safeTerminalTitle(
-            terminal.data.labels?.[TERMINAL_TITLE_LABEL], terminal.data.title, terminal.data.name,
-            terminal.data.labels?.[WHERE_LABEL], programName(terminal.data.argv?.[0]),
-          ),
-          status: state.success ? state.data : null,
-          ...(state.success && terminal.data.status?.msg ? { statusMessage: safeStatusMessage(terminal.data.status.msg) } : {}),
-        });
-      }
-      return terminals;
+      return (await listProcesses()).map(({ terminal }) => terminal);
+    },
+
+    async listLinked() {
+      return (await listProcesses()).flatMap(({ terminal, linkedTabId, selectionRevision }) =>
+        linkedTabId && selectionRevision ? [{ terminal, linkedTabId, selectionRevision }] : []);
     },
 
     /** Starts a terminal with these `terminal.run` params. Returns null when too many were started just now. */
     run(params: Record<string, unknown>): Promise<string | null> {
-      const next = creation.then(() => start(params));
-      // The chain itself never rejects; each caller still sees and handles its own
-      // outcome through `next`, so the chain only keeps the order.
-      creation = next.then(() => undefined, (error: unknown) => { void error; });
-      return next;
+      return runWithIdentity(params).then((started) => started?.address ?? null);
     },
+    runWithIdentity,
 
     /** Names a terminal for every client of this core: a label, so the program's own title stays. */
     async rename(id: string, name: string): Promise<void> {
@@ -197,16 +218,16 @@ export function createHcSessions(options: {
       return PutResultSchema.parse(await core.call("terminal.put", { terminal: id, name, data: dataBase64 })).path;
     },
 
-    async kill(id: string): Promise<void> {
+    async kill(id: string, selectionRevision?: string): Promise<void> {
       const core = await options.ensure();
-      await core.call("terminal.kill", { terminal: id });
+      await core.call("terminal.kill", { terminal: id, ...(selectionRevision ? { selection_revision: selectionRevision } : {}) });
     },
 
     /**
      * `stream.history`: scrollback lines the core replays first (2,000 when omitted).
      * `stream.observe`: watch only; the core never takes this viewer's typing or size.
      */
-    async attach(id: string, size: { cols: number; rows: number }, stream: { history?: number; observe?: boolean } = {}): Promise<number> {
+    async attach(id: string, size: { cols: number; rows: number }, stream: { history?: number; observe?: boolean; selectionRevision?: string } = {}): Promise<number> {
       const startedIn = releaseEpoch;
       const core = await options.ensure();
       if (releaseEpoch !== startedIn) throw new Error("terminal attachment ended");
@@ -220,6 +241,7 @@ export function createHcSessions(options: {
       try {
         attachment.stream = await core.attach({
           terminal: id, ...size,
+          ...(stream.selectionRevision ? { selection_revision: stream.selectionRevision } : {}),
           ...(stream.history === undefined ? {} : { history: stream.history }),
           // Sent only when set, so a typing attach looks exactly as before.
           ...(stream.observe ? { observe: true } : {}),
