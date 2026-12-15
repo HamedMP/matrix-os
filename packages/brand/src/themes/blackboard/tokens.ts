@@ -8,6 +8,7 @@ export const BLACKBOARD_COLOR_TOKENS = [
   "ac", "act", "acs", "ac2", "onac",
   "ok", "in", "li", "er",
   "glass", "float",
+  "orbhi", "orb", "orblo",
   "c1", "c2", "c3", "c4", "c5", "c6",
 ] as const;
 export type BlackboardColorToken = (typeof BLACKBOARD_COLOR_TOKENS)[number];

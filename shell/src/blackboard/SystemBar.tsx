@@ -16,21 +16,20 @@ const VIEWS = [
   { mode: "canvas", label: "Canvas view", Icon: LayoutGridIcon },
 ] as const;
 
-const BUTTON_STYLE = { width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, border: 0, background: "transparent", color: "var(--mu)", cursor: "pointer" } as const;
-
 export function SystemBar() {
   const setMode = useDesktopMode((state) => state.setMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
   return (
     <>
-      <nav aria-label="System" style={{ position: "fixed", top: 12, left: 12, zIndex: 20, display: "flex", gap: 4, padding: 4, borderRadius: 14, background: "var(--glass)", border: "1px solid var(--ln)" }}>
-        <button type="button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)} style={BUTTON_STYLE}>
-          <SettingsIcon size={16} aria-hidden />
+      {/* Styled by `.bb-system` in ./styles, which the board loads, so the bar reads the owner's theme tokens. */}
+      <nav aria-label="System" className="bb-system">
+        <button type="button" className="bb-system-button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}>
+          <SettingsIcon size={18} aria-hidden />
         </button>
-        <span aria-hidden style={{ width: 1, margin: "8px 2px", background: "var(--ln)" }} />
+        <span aria-hidden className="bb-system-divider" />
         {VIEWS.map(({ mode, label, Icon }) => (
-          <button key={mode} type="button" aria-label={label} title={label} onClick={() => setMode(mode)} style={BUTTON_STYLE}>
-            <Icon size={16} aria-hidden />
+          <button key={mode} type="button" className="bb-system-button" aria-label={label} title={label} onClick={() => setMode(mode)}>
+            <Icon size={18} aria-hidden />
           </button>
         ))}
       </nav>

@@ -103,6 +103,31 @@ describe("blackboard screen", () => {
     expect(screen.queryByText(/building your view/i)).toBeNull();
   });
 
+  it("keeps Send disabled until the owner has typed something", async () => {
+    render(<Blackboard gatewayUrl="" />);
+    const input = await screen.findByRole("textbox", { name: /tell matrix/i });
+    const send = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send().disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(send().disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "plan my week" } });
+    expect(send().disabled).toBe(false);
+  });
+
+  it("hands the keyboard back to the composer when a turn ends", async () => {
+    render(<Blackboard gatewayUrl="" />);
+    const input = await screen.findByRole("textbox", { name: /tell matrix/i });
+    fireEvent.change(input, { target: { value: "slow" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    await act(async () => {
+      releaseSlow?.();
+    });
+    await screen.findByText("Your apps");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /tell matrix/i }));
+  });
+
   it("shows the no-model message as written, since the owner can act on it", async () => {
     render(<Blackboard gatewayUrl="" />);
     const input = await screen.findByRole("textbox", { name: /tell matrix/i });

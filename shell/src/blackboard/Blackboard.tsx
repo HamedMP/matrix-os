@@ -12,10 +12,14 @@ import { useFeatureFlag, type FeatureFlagSource } from "@matrix-os/ui/feature-fl
 import { BlockThemeProvider } from "@matrix-os/blocks";
 import { BLACKBOARD_FLAG } from "./flag";
 import { ViewRenderer, type SourceResults } from "./ViewRenderer";
+import { Composer } from "./Composer";
+import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./styles";
 
 const TIMEOUT_MS = 10_000;
 const COMPOSE_TIMEOUT_MS = 95_000;
-const SUGGESTIONS = ["Show my apps and what I use most", "Watch my coding agents", "Plan my week"];
+const SUGGESTIONS = ["show my apps and what I use most", "watch my coding agents", "plan my week"] as const;
+/** Widest a view is drawn (design: Home, 1240 on a 1440 board). */
+const VIEW_MAX_WIDTH = 1240;
 /** Server messages the owner may see verbatim; anything else becomes the generic one. */
 const KNOWN_ERRORS = new Set([
   "Matrix could not build that view. Try saying it another way.",
@@ -23,9 +27,6 @@ const KNOWN_ERRORS = new Set([
   "Matrix is already working on this. Try again in a moment.",
   "No AI model is ready. Connect one in Settings → Agents & providers.",
 ]);
-const WORKING_NOTE = "Matrix is building your view…";
-// A pulse for the working state; reduced motion keeps it still.
-const PULSE_CSS = "@keyframes bb-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}@media (prefers-reduced-motion:reduce){[data-bb-pulse]{animation:none!important}}";
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
 interface Loaded {
@@ -103,7 +104,8 @@ export function Blackboard({ gatewayUrl, featureFlags, chrome }: { gatewayUrl: s
   }, [enabled, load]);
 
   useEffect(() => {
-    const measure = () => setWidth(Math.min(window.innerWidth - 48, 1120));
+    // Matches the board's side padding: 16px a side on phones, 24px above 640px.
+    const measure = () => setWidth(Math.min(window.innerWidth - (window.innerWidth <= 640 ? 32 : 48), VIEW_MAX_WIDTH));
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
@@ -138,94 +140,28 @@ export function Blackboard({ gatewayUrl, featureFlags, chrome }: { gatewayUrl: s
   const empty = loaded !== null && loaded.view === null;
   return (
     <BlockThemeProvider theme={loaded?.space.theme ?? { preset: "night" }}>
-      <main style={{ minHeight: "100vh", display: "grid", gridTemplateRows: empty ? "1fr" : "1fr auto", padding: 24, paddingTop: chrome ? 64 : 24, boxSizing: "border-box" }}>
+      <style href={BLACKBOARD_STYLE_ID} precedence="medium">{BLACKBOARD_CSS}</style>
+      <main className="bb-board" data-empty={empty || undefined}>
         {chrome}
         {loaded?.view ? (
-          <section aria-label={loaded.view.name} style={{ width: "100%", maxWidth: 1120, margin: "0 auto", paddingBottom: 120 }}>
+          <section aria-label={loaded.view.name} className="bb-view">
             <ViewRenderer view={loaded.view} results={loaded.results} width={width} />
           </section>
         ) : null}
-        <Composer empty={empty} text={text} onText={setText} busy={busy} note={note} error={error} onSubmit={submit} onSuggestion={(words) => void compose(words)} />
+        <div className="bb-scrim" aria-hidden />
+        <Composer
+          empty={empty}
+          suggestions={SUGGESTIONS}
+          text={text}
+          onText={setText}
+          busy={busy}
+          note={note}
+          error={error}
+          onSubmit={submit}
+          onSuggestion={(words) => void compose(words)}
+        />
       </main>
     </BlockThemeProvider>
   );
 }
 
-interface ComposerProps {
-  empty: boolean;
-  text: string;
-  onText(text: string): void;
-  busy: boolean;
-  note: string | null;
-  error: string | null;
-  onSubmit(event: FormEvent<HTMLFormElement>): void;
-  onSuggestion(words: string): void;
-}
-
-/** The composer: protected core (spec 2797), always on screen, never themed away. */
-function Composer({ empty, text, onText, busy, note, error, onSubmit, onSuggestion }: ComposerProps) {
-  return (
-    <form
-      onSubmit={onSubmit}
-      style={{
-        position: empty ? "static" : "fixed",
-        alignSelf: "center",
-        justifySelf: "center",
-        bottom: 24,
-        left: "50%",
-        transform: empty ? undefined : "translateX(-50%)",
-        width: "min(640px, calc(100vw - 48px))",
-        display: "grid",
-        gap: 12,
-      }}
-    >
-      <style>{PULSE_CSS}</style>
-      {busy ? (
-        <p role="status" style={{ margin: "0 auto", display: "flex", alignItems: "center", gap: 8, padding: "6px 14px", borderRadius: 16, background: "var(--s2)", border: "1px solid var(--ln)", fontSize: 14, color: "var(--mu)" }}>
-          <span data-bb-pulse aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: "var(--ac)", animation: "bb-pulse 1.2s ease-in-out infinite" }} />
-          {WORKING_NOTE}
-        </p>
-      ) : null}
-      {note && !busy ? <p role="status" style={{ margin: "0 auto", padding: "6px 14px", borderRadius: 16, background: "var(--s2)", border: "1px solid var(--ln)", fontSize: 14, textAlign: "center", color: "var(--mu)" }}>{note}</p> : null}
-      {error ? <p role="alert" style={{ margin: "0 auto", padding: "6px 14px", borderRadius: 16, background: "var(--s2)", border: "1px solid var(--ln)", fontSize: 14, textAlign: "center", color: "var(--er)" }}>{error}</p> : null}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 56, padding: "0 8px 0 20px", borderRadius: 32, background: "var(--glass)", border: "1px solid var(--ln2)", boxShadow: "var(--float)" }}>
-        <input
-          aria-label="Tell Matrix what you want"
-          value={text}
-          onChange={(event) => onText(event.target.value)}
-          placeholder="Tell Matrix what you want"
-          readOnly={busy}
-          maxLength={8000}
-          style={{ flex: 1, minHeight: 44, background: "transparent", border: 0, outline: "none", color: "var(--tx)", font: "inherit", fontSize: 17 }}
-        />
-        <button
-          type="submit"
-          aria-label={busy ? "Matrix is working" : "Send"}
-          disabled={busy || !text.trim()}
-          style={{ width: 44, height: 44, display: "grid", placeItems: "center", border: 0, borderRadius: 22, background: "transparent", cursor: busy || !text.trim() ? "default" : "pointer", padding: 0 }}
-        >
-          <span
-            aria-hidden
-            data-bb-pulse
-            style={{ width: 28, height: 28, borderRadius: 14, background: "var(--ac)", opacity: busy || text.trim() ? 1 : 0.45, animation: busy ? "bb-pulse 1.2s ease-in-out infinite" : undefined }}
-          />
-        </button>
-      </div>
-      {empty ? (
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
-          {SUGGESTIONS.map((suggestion) => (
-            <button
-              key={suggestion}
-              type="button"
-              disabled={busy}
-              onClick={() => onSuggestion(suggestion)}
-              style={{ minHeight: 44, padding: "0 16px", borderRadius: 22, border: "1px solid var(--ln)", background: "transparent", color: "var(--mu)", font: "inherit", fontSize: 14, cursor: "pointer" }}
-            >
-              {suggestion}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </form>
-  );
-}
