@@ -93,6 +93,91 @@ export const MATRIX_APP_STORE_ERROR_CODES = [
 ] as const;
 export type MatrixAppStoreErrorCode = typeof MATRIX_APP_STORE_ERROR_CODES[number];
 
+/** A signed transaction is an Apple JWS; restore sends at most this many at once. */
+export const MATRIX_APP_STORE_MAX_SIGNED_TRANSACTION_LENGTH = 16 * 1024;
+export const MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS = 20;
+
+const SignedTransactionSchema = z.string().min(1).max(MATRIX_APP_STORE_MAX_SIGNED_TRANSACTION_LENGTH);
+const PurchaseCountSchema = z.number().int().nonnegative().max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS);
+
+/**
+ * `POST /billing/app-store/intents`. A plan change sends the subscription
+ * StoreKit holds on this device, which Apple changes in place; a first
+ * purchase sends none.
+ */
+export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("plan"),
+    planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
+    regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
+    originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
+  }),
+  z.strictObject({ kind: z.literal("credit"), pack: MatrixAppStoreCreditPackSchema }),
+]);
+
+/** The product to buy and the owner's token, which every in-app purchase carries back. */
+export const MatrixAppStoreIntentSchema = z.strictObject({
+  intentId: z.uuid(),
+  productId: MatrixAppStoreProductIdSchema,
+  appAccountToken: z.uuid(),
+});
+
+/** `POST /billing/app-store/transactions`: a purchase the app made, or one StoreKit redelivered. */
+export const MatrixAppStoreTransactionRequestSchema = z.strictObject({
+  signedTransaction: SignedTransactionSchema,
+  intentId: z.uuid().optional(),
+});
+
+/**
+ * The app finishes a transaction only after `active`, `credited` or
+ * `already_processed`. `unclaimed` waits for Restore; `pending` waits for
+ * support.
+ */
+export const MATRIX_APP_STORE_TRANSACTION_STATUSES = [
+  "active",
+  "pending",
+  "credited",
+  "already_processed",
+  "unclaimed",
+] as const;
+export const MatrixAppStoreTransactionResultSchema = z.strictObject({
+  status: z.enum(MATRIX_APP_STORE_TRANSACTION_STATUSES),
+});
+
+/** `POST /billing/app-store/restore`: current entitlements plus unfinished transactions. */
+export const MatrixAppStoreRestoreRequestSchema = z.strictObject({
+  signedTransactions: z.array(SignedTransactionSchema).max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS),
+});
+
+/** Counts only, never which account holds a purchase. `pending` items finish later. */
+export const MatrixAppStoreRestoreResultSchema = z.strictObject({
+  restored: PurchaseCountSchema,
+  linkedElsewhere: PurchaseCountSchema,
+  nothingFound: PurchaseCountSchema,
+  pending: PurchaseCountSchema,
+});
+
+/** The body of a refusal: a generic message and one of the codes above. */
+export const MatrixAppStoreRefusalSchema = z.looseObject({ code: z.string().max(64) });
+
+/**
+ * What the app reads from the answers above. Loose on purpose: a field or a
+ * transaction status a newer server adds must not break a shipped build,
+ * which keeps a transaction with a status it does not know unfinished. The
+ * server answers the strict shapes above (`satisfies` their types).
+ */
+export const MatrixAppStoreIntentAnswerSchema = MatrixAppStoreIntentSchema.loose();
+export const MatrixAppStoreTransactionAnswerSchema = z.looseObject({ status: z.string().min(1).max(64) });
+export const MatrixAppStoreRestoreAnswerSchema = MatrixAppStoreRestoreResultSchema.loose();
+
+export type MatrixAppStoreIntentRequest = z.infer<typeof MatrixAppStoreIntentRequestSchema>;
+export type MatrixAppStoreIntent = z.infer<typeof MatrixAppStoreIntentSchema>;
+export type MatrixAppStoreTransactionRequest = z.infer<typeof MatrixAppStoreTransactionRequestSchema>;
+export type MatrixAppStoreTransactionStatus = typeof MATRIX_APP_STORE_TRANSACTION_STATUSES[number];
+export type MatrixAppStoreTransactionResult = z.infer<typeof MatrixAppStoreTransactionResultSchema>;
+export type MatrixAppStoreRestoreRequest = z.infer<typeof MatrixAppStoreRestoreRequestSchema>;
+export type MatrixAppStoreRestoreResult = z.infer<typeof MatrixAppStoreRestoreResultSchema>;
+
 /** The App Store subscription behind an `app_store` entitlement (status v2 only). */
 export const MatrixAppStoreEntitlementSchema = z.strictObject({
   productId: MatrixAppStorePlanProductIdSchema,

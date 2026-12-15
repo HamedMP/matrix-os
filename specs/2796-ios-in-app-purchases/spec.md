@@ -242,7 +242,9 @@ Each verified notification is a trigger. Before opening the database transaction
 - **`expo-iap`** (StoreKit 2 on iOS; MIT; Expo config plugin; supports Expo SDK 58 and React Native 0.88) for products, purchase, the transaction listener, restore (`getAvailablePurchases`), and Apple's manage-subscription sheet. The version must pass the 7-day `minimumReleaseAge`.
 - Server-side verification uses `@apple/app-store-server-library`.
 - **Not RevenueCat**: it would be a second source of truth beside Stripe and our Postgres entitlements, it charges 1% of tracked revenue above $2.5K a month, its current iOS SDK installs only through Swift Package Manager (an Expo preview feature), and provisioning has to run on our server anyway. `expo-in-app-purchases` is deprecated.
-- Restore sends the current entitlements plus any unfinished transactions, so an unfinished tokenless credit pack can be claimed too. An `unclaimed` answer from the transactions route leaves the transaction unfinished until Restore claims it.
+- Restore sends the current entitlements plus any unfinished transactions, so an unfinished tokenless credit pack can be claimed too. An `unclaimed` answer from the transactions route leaves the transaction unfinished until Restore claims it. Afterwards the app asks the transactions route once about each unfinished transaction it sent, three at a time and with no retries, so items Restore counted as pending do not spend the hourly limit.
+- One purchase runs at a time: a second tap while Apple's sheet is open gets that purchase's outcome and asks neither the server nor Apple. A downgrade returns the current plan's transaction, and the app shows the change as scheduled for the next renewal.
+- The app reads the App Store answers loosely, so a field or a transaction status a newer server adds does not break a shipped build. A status the build does not know leaves the transaction unfinished. The server answers the strict shapes.
 - `lib/store-policy.ts` `allowsExternalPurchaseLinks()` is replaced by a purchase mode: `app_store` on iOS when `canPurchaseInApp` is true, `external` on Web Mobile, `none` on Android or when purchases are unavailable.
 
 ## Failure modes
@@ -250,6 +252,7 @@ Each verified notification is a trigger. Before opening the database transaction
 | Failure | Handling |
 | --- | --- |
 | App closes after Apple charges, before the server confirms | The transaction stays unfinished. StoreKit redelivers it at launch and the notification arrives too. Both paths are idempotent |
+| The server fails after Apple charges (a 5xx, a 502 from a proxy, an answer without a code) | Never shown as a failure: the app retries after 1, 2, 4 and 8 s and shows 6.4, then leaves the transaction unfinished for the next launch. Only a refusal that names its code is final |
 | Webhook delivery fails or is lost | We return 5xx and Apple retries. An hourly reconciler checks subscriptions in grace, in billing retry, or past `expires_at` with `getAllSubscriptionStatuses`. Each attempt is stamped (`reconciled_at`), so rows Apple keeps failing on go to the back, and a plan Apple no longer knows counts as a failure. A daily job backfills Apple's failed deliveries from `getNotificationHistory` (`onlyFailures`) and pages support when there are more than it reads |
 | Apple API slow or down | 10 s timeout. Notifications return 5xx and are retried. Purchases show 6.4 "Confirming purchase" and retry with backoff. Existing access never changes because Apple is unreachable |
 | No open intent when a first purchase arrives (intent expired, or bought on another device) | Activate the entitlement; the app asks for a region (6.1's region step) before provisioning starts |
