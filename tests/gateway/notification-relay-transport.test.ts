@@ -117,19 +117,21 @@ describe("platform relay transport (spec 652 C4)", () => {
   it.each([
     ["HTTP 503", () => relay.otherwise({ status: 503 })],
     ["a timeout", () => { relay.otherwise({ status: 202, hang: true }); transport = relayTransport(50); }],
-  ])("sends directly to every listed phone after %s outlasts the retries", async (_label, arrange) => {
+  ])("waits a minute with no direct send after %s outlasts the retries (AC-21)", async (_label, arrange) => {
     arrange();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const notification = await event();
-    await transport.send(notification, allow);
+    const failure = transport.send(notification, allow);
+    await expect(failure).rejects.toBeInstanceOf(NotificationDeferredError);
+    await expect(failure).rejects.toMatchObject({ retryAt: now + 60_000 });
     expect(relay.requests).toHaveLength(3);
-    expect(expo.batches).toHaveLength(1);
-    expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+    // No answer means no phone is verified: a phone may since be signed in to another account.
+    expect(expo.batches).toHaveLength(0);
     const logged = JSON.stringify(warn.mock.calls);
     for (const secret of [PHONE_A.identity, PHONE_A.token, RELAY_BEARER]) expect(logged).not.toContain(secret);
   });
 
-  it("sends directly to every listed phone when the platform cannot be reached", async () => {
+  it("waits a minute with no direct send when the platform cannot be reached", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     // Start the replacement first so the closed port cannot be handed back to it.
     const dead = relay, closed = relay.url;
@@ -139,8 +141,8 @@ describe("platform relay transport (spec 652 C4)", () => {
       now: () => now, sleep: async () => undefined, timeoutMs: 1_000 });
     transport = createRelayNotificationTransport({ ownerId: OWNER, push, receipts: createPushDeliveryReceipts(db), relay: client,
       badge: async () => 0, now: () => now });
-    await transport.send(await event(), allow);
-    expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+    await expect(transport.send(await event(), allow)).rejects.toMatchObject({ name: "NotificationDeferredError", retryAt: now + 60_000 });
+    expect(expo.batches).toHaveLength(0);
   });
 
   it("defers a rate-limited relay push with no direct send and no retry inside the attempt", async () => {
@@ -152,14 +154,13 @@ describe("platform relay transport (spec 652 C4)", () => {
     expect(expo.batches).toHaveLength(0);
   });
 
-  it.each([401, 403])("sends directly to every listed phone at once when the platform refuses this computer (HTTP %i)", async status => {
+  it.each([401, 403])("waits a minute with no direct send when the platform refuses this computer (HTTP %i)", async status => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     relay.reply({ status, body: { error: "machine_not_running_detail" } });
-    await transport.send(await event(), allow);
-    // No retry: the platform holds no running record for this computer (or rejects its bearer) until it is back.
+    await expect(transport.send(await event(), allow)).rejects.toMatchObject({ name: "NotificationDeferredError", retryAt: now + 60_000 });
+    // No retry inside the attempt: the platform holds no running record for this computer (or rejects its bearer) until it is back.
     expect(relay.requests).toHaveLength(1);
-    expect(expo.batches).toHaveLength(1);
-    expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+    expect(expo.batches).toHaveLength(0);
     const logged = JSON.stringify(warn.mock.calls);
     expect(logged).toContain(`HTTP ${status}`);
     for (const secret of ["machine_not_running_detail", RELAY_BEARER, PHONE_A.token]) expect(logged).not.toContain(secret);
@@ -257,22 +258,22 @@ describe("platform relay transport (spec 652 C4)", () => {
         data: { v: 1, type: "dismiss", handle: RELAY_HANDLE, runtimeSlot: "primary", notificationIds: [id], badge: 3 } })]);
     });
 
-    it("dismisses every listed phone directly after relay failures", async () => {
+    it("waits a minute to dismiss, with no direct send, after relay failures", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const { deliveries } = await delivered();
       relay.otherwise({ status: 502 });
-      await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
+      await expect(transport.dismiss!(deliveries)).rejects.toMatchObject({ name: "NotificationDeferredError", retryAt: now + 60_000 });
       expect(relay.requests).toHaveLength(3);
-      expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+      expect(expo.batches).toHaveLength(0);
     });
 
-    it.each([401, 403])("dismisses every listed phone directly at once when the platform refuses this computer (HTTP %i)", async status => {
+    it.each([401, 403])("waits a minute to dismiss, with no direct send, when the platform refuses this computer (HTTP %i)", async status => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const { deliveries } = await delivered();
       relay.reply({ status });
-      await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
+      await expect(transport.dismiss!(deliveries)).rejects.toMatchObject({ name: "NotificationDeferredError", retryAt: now + 60_000 });
       expect(relay.requests).toHaveLength(1);
-      expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+      expect(expo.batches).toHaveLength(0);
     });
 
     it("defers a rate-limited dismissal and never sends it directly", async () => {

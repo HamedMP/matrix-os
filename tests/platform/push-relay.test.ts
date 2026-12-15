@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { buildOwnedMachineVerificationToken } from '../../packages/platform/src/platform-token.js';
+import { deleteExpoPushDevice, pushDevicesView, sweepPushDevices } from '../../packages/platform/src/push-devices/index.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 import {
   createFakeExpo,
@@ -17,13 +18,15 @@ import {
 
 // Spec 652 C3: the platform push relay. Outcomes protected here: a computer's
 // relay call reaches only its own owner's phones that it listed (AC-11, AC-19),
-// a phone another account holds is never offered back for a direct send (AC-21),
+// a phone another account holds, or that the platform removed in the last 31
+// days, is never offered back for a direct send (AC-21),
 // each event reaches each phone once, the per-computer limits hold, dead phones
 // are disabled, and an Expo outage or a per-phone Expo rate limit never loses
 // the push for the gateway's retry.
 
 const T0 = new Date('2026-12-10T10:00:30.000Z');
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 type App = ReturnType<typeof createRelayTestApp>;
 type Phone = Awaited<ReturnType<typeof registerRelayPhone>>;
@@ -116,7 +119,7 @@ describe('platform push relay (spec 652 C3)', () => {
     expect(expo.messages.map(message => message.to)).toEqual([rotated.token]);
   });
 
-  it('keeps a phone that moved to another account out of unmatched, enabled or not, until no account holds it (AC-20, AC-21)', async () => {
+  it('keeps a phone that moved to another account out of unmatched, enabled, disabled or removed, until its removal mark expires (AC-20, AC-21)', async () => {
     // The phone signed in to bob: its token moves to him, while alice's computer still lists it.
     const moved = await registerRelayPhone(db, { clerkUserId: 'user_bob', seed: 'a1', at: T0 });
     const unknown = phoneHash('never-registered');
@@ -130,8 +133,15 @@ describe('platform push relay (spec 652 C3)', () => {
     expect(await dismissed.json()).toEqual({ accepted: 0, unmatched: [] });
     expect(expo.messages).toEqual([]);
 
-    // Bob signed out and the row is gone: no account holds the phone, so alice's computer may send directly.
-    await sql`DELETE FROM push_devices WHERE id = ${moved.id}`.execute(db.kysely);
+    // Bob turned push off on his last computer while staying signed in (signing out is the same call):
+    // the registry removed his row, and its mark still keeps alice's computer from sending directly.
+    await deleteExpoPushDevice(pushDevicesView(db), 'user_bob', moved.token, T0);
+    expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [unknown] });
+    await sweepPushDevices(pushDevicesView(db), new Date(T0.getTime() + 30 * DAY));
+    expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [unknown] });
+
+    // 31 days on, a computer no longer lists a phone it has not seen for 30, and the mark is swept.
+    await sweepPushDevices(pushDevicesView(db), new Date(T0.getTime() + 31 * DAY));
     expect(await (await push(randomUUID())).json()).toEqual({ accepted: 0, unmatched: [a1.hash, unknown] });
     expect(expo.messages).toEqual([]);
   });

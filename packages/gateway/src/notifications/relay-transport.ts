@@ -3,10 +3,11 @@
  *
  * Each call lists the phones whose switch is on for this computer and that were seen in the
  * last 30 days, as SHA-256 hashes of their push identity. Until C5 the direct Expo path stays
- * as the fallback: after a 2xx only `unmatched` phones, which no account holds on the platform, get
- * a direct send, so a phone signed in to another account gets nothing; after a 401 or 403 (at once)
- * or a 5xx, timeout or network failure (after retries) every listed phone does. A 429 sends nothing
- * directly and is deferred; any other 4xx is permanent.
+ * for phones the platform verified: after a 2xx only `unmatched` phones, which no account holds or
+ * removed in the last 31 days, get a direct send, so a phone signed in to another account, or one that
+ * left this account, gets nothing. Without an answer no phone is verified (spec 652 AC-21): a 401 or 403
+ * (at once) and a 5xx, timeout or network failure (after retries) send nothing directly and wait a
+ * minute, as a 429 waits for its Retry-After, until the event expires. Any other 4xx is permanent.
  */
 import type { Kysely } from "kysely";
 import type { PushAdapter, PushPhone } from "../channels/push.js";
@@ -22,6 +23,9 @@ import {
 import type { NotificationDatabase } from "./schema.js";
 
 type Refusal = Extract<RelayOutcome, { type: "rate_limited" | "rejected" | "unreadable" }>;
+
+/** How long a push or dismissal the platform did not answer waits before asking again, sending nothing meanwhile. */
+export const RELAY_UNANSWERED_RETRY_MS = 60_000;
 
 function refused(outcome: Refusal): never {
   // A rate limit waits without spending a router attempt, like the direct path's local window.
@@ -63,7 +67,10 @@ export function createRelayNotificationTransport(options: {
       });
       const direct = async (phones: readonly PushPhone[]) => phones.length
         ? push.sendAttentionToPhones(notification, badge, canSend, new Set(phones.map(phone => phone.phone))) : undefined;
-      if (outcome.type === "unavailable" || outcome.type === "computer_refused") return direct(listed);
+      // Waiting spends no router attempt: the event's expiry bounds it.
+      if (outcome.type === "unavailable" || outcome.type === "computer_refused") {
+        throw new NotificationDeferredError(now() + RELAY_UNANSWERED_RETRY_MS);
+      }
       if (outcome.type !== "accepted") return refused(outcome);
       const unmatched = new Set(outcome.unmatched);
       // Relayed phones get receipts first, so a retry of this event never lists or sends to them again.
@@ -85,7 +92,10 @@ export function createRelayNotificationTransport(options: {
         const subset = deliveries.filter(delivery => keep.has(delivery.tokenHash));
         return subset.length ? push.sendDismiss(ownerId, subset, badge) : [];
       };
-      if (outcome.type === "unavailable" || outcome.type === "computer_refused") return direct(phones);
+      // Bounded by the dismissal worker's 24-hour window.
+      if (outcome.type === "unavailable" || outcome.type === "computer_refused") {
+        throw new NotificationDeferredError(now() + RELAY_UNANSWERED_RETRY_MS);
+      }
       if (outcome.type !== "accepted") return refused(outcome);
       const unmatched = new Set(outcome.unmatched);
       return direct(phones.filter(phone => unmatched.has(phone.phone)));

@@ -4,8 +4,10 @@
  * `push_devices` and `push_sends` match the spec's Platform Postgres block.
  * `push_rate_windows` holds the per-scope fixed-window counters: C1 uses
  * `register:<clerkUserId>`, and the C3 relay uses `push:<handle>` and
- * `dismiss:<handle>`. All live under their own migration scope, so a new push
- * table never moves the core platform schema generation.
+ * `dismiss:<handle>`. `push_device_removals` keeps, for 31 days, the hash of
+ * each phone whose row was removed, with no account (spec 652 AC-21). All live
+ * under their own migration scope, so a new push table never moves the core
+ * platform schema generation.
  */
 import { sql, type ColumnType, type Kysely } from 'kysely';
 import type { PlatformDatabase } from '../db.js';
@@ -30,6 +32,12 @@ export interface PushDevicesTable {
   disabled_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
+/** A phone whose registry row was removed: only its identity hash and when (spec 652 AC-21). */
+export interface PushDeviceRemovalsTable {
+  identity_hash: string;
+  removed_at: Timestamp;
+}
+
 export interface PushRateWindowsTable {
   scope: string;
   window_start: Timestamp;
@@ -50,6 +58,7 @@ export interface PushSendsTable {
 }
 
 export interface PushDevicesDatabase {
+  push_device_removals: PushDeviceRemovalsTable;
   push_devices: PushDevicesTable;
   push_rate_windows: PushRateWindowsTable;
   push_sends: PushSendsTable;
@@ -58,9 +67,10 @@ export interface PushDevicesDatabase {
 /**
  * Bump the generation (and fingerprint) whenever `migratePushDevices` changes.
  * Generation 1 (C1) created the registry; generation 2 (C3) adds `push_sends`;
- * generation 3 (C4) indexes identity hashes for the relay's ownership check.
+ * generation 3 (C4) indexes identity hashes for the relay's ownership check;
+ * generation 4 (C4) adds `push_device_removals`.
  */
-export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 3, fingerprint: 'push-devices-relay-v3' } as const;
+export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 4, fingerprint: 'push-devices-relay-v4' } as const;
 
 export async function migratePushDevices(db: PlatformMigrationExecutor): Promise<void> {
   await sql`
@@ -85,6 +95,14 @@ export async function migratePushDevices(db: PlatformMigrationExecutor): Promise
   // C4: the relay looks up which listed phones another account holds (spec 652 AC-21).
   await sql`CREATE INDEX IF NOT EXISTS push_devices_identity ON push_devices (identity_hash) WHERE kind = 'expo'`.execute(db);
 
+  // C4: every removed phone, by hash only, so no computer sends to it directly for 31 days (spec 652 AC-21).
+  await sql`
+    CREATE TABLE IF NOT EXISTS push_device_removals (
+      identity_hash text PRIMARY KEY CHECK (identity_hash ~ '^[0-9a-f]{64}$'),
+      removed_at    timestamptz NOT NULL
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS push_device_removals_removed_at ON push_device_removals (removed_at)`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS push_rate_windows (
       scope        text NOT NULL,

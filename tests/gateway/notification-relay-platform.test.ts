@@ -4,7 +4,8 @@ import { serve, type ServerType } from "@hono/node-server";
 import { Kysely, sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
-import { consumePushRateWindow, pushDevicesView, type ExpoPushMessage } from "../../packages/platform/src/push-devices/index.js";
+import { consumePushRateWindow, deleteExpoPushDevice, pushDevicesView, type ExpoPushMessage }
+  from "../../packages/platform/src/push-devices/index.js";
 import { RELAY_SENDS_PER_MINUTE } from "../../packages/platform/src/push-devices/relay-routes.js";
 import { createPushAdapter, type PushAdapter } from "../../packages/gateway/src/channels/push.js";
 import { NotificationDeferredError, type AttentionPush, type NotificationTransport }
@@ -24,12 +25,11 @@ import { interceptExpo } from "./notification-relay-support.js";
 // Spec 652 C3 + C4: the gateway's relay transport against the real platform app
 // over HTTP. Outcomes protected: each enabled phone gets exactly one push for an
 // event (relayed or direct, never both), phones the computer did not list and
-// another owner's devices get nothing (AC-19), a phone another account holds gets
-// nothing relayed or direct while the platform answers (AC-21), phones no account
-// holds fall back to one direct push (AC-20), a 429 sends nothing directly, a 401
-// or 403 and an exhausted 5xx send everything directly, an Expo rate limit on a
-// phone waits and retries without a direct send, and a phone sees the same
-// message whichever path carried it.
+// another owner's devices get nothing (AC-19), a phone another account holds or
+// removed gets nothing relayed or direct (AC-21), phones no account holds fall back
+// to one direct push (AC-20), a 429, a 401 or 403, an exhausted 5xx and an Expo
+// rate limit on a phone all wait and retry without a direct send, and a phone sees
+// the same message whichever path carried it.
 
 const T0 = new Date("2026-12-10T10:00:30.000Z");
 const HANDLE = "alice";
@@ -46,7 +46,7 @@ const GATEWAY_ONLY = phone("gateway");
 const PLATFORM_ONLY = phone("platform");
 /** Registered on both sides, then switched off here: never listed. */
 const SWITCHED_OFF = phone("off");
-/** Enabled here, but on the platform it belongs to another owner (signed in there now): nothing while the platform answers. */
+/** Enabled here, but on the platform it belongs to another owner (signed in there now): never a push from this computer. */
 const OTHER_OWNER = phone("bob");
 
 describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
@@ -219,42 +219,66 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     expect(directTo()).toEqual([GATEWAY_ONLY.token]);
   });
 
-  it("sends directly to every listed phone once the platform's 5xx outlasts the retries", async () => {
+  /** Without the platform's answer no phone is verified: the event waits a minute and nothing goes direct. */
+  async function expectWaitWithoutDirectSend(notification: AttentionPush) {
+    const deferred = await transport.send(notification, allow).catch((error: unknown) => error);
+    expect(deferred).toBeInstanceOf(NotificationDeferredError);
+    expect((deferred as NotificationDeferredError).retryAt).toBe(T0.getTime() + 60_000);
+    expect(direct.batches).toHaveLength(0);
+    expect(await platformSends()).toEqual([]);
+    expect(await createPushDeliveryReceipts(db).delivered(notification.id, OWNER)).toEqual([]);
+  }
+
+  /** Once the platform answers again, each phone gets its one push and the other account's phone none. */
+  async function expectRecoveredDelivery(notification: AttentionPush) {
+    await transport.send(notification, allow);
+    expect(await platformSends()).toEqual([{ event_id: notification.id, handle: HANDLE, status: "accepted", token: BOTH.token }]);
+    expect(directTo()).toEqual([GATEWAY_ONLY.token]);
+  }
+
+  it("waits for the platform once its 5xx outlasts the retries, then reaches each phone once (AC-21)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fakeExpo.failSends(3);
     const notification = await event();
-    await transport.send(notification, allow);
-
+    await expectWaitWithoutDirectSend(notification);
     expect(fakeExpo.sendRequests).toBe(3);
-    expect(relayedTo()).toEqual([]);
-    // The platform dropped its unsent rows, so nothing is left for it to send later.
-    expect(await platformSends()).toEqual([]);
-    // Without the platform's answer, ownership is unknown: every listed phone gets a direct push, as before C4.
-    expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+
+    await expectRecoveredDelivery(notification);
   });
 
-  it("sends directly to every listed phone at once when the platform rejects the computer's bearer (401)", async () => {
+  it("waits for the platform while it rejects the computer's bearer (401), then reaches each phone once (AC-21)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     transport = relayTransport({ token: relayBearer(HANDLE, "another-platform-secret-0123456789") });
-    await transport.send(await event(), allow);
-
+    const notification = await event();
+    await expectWaitWithoutDirectSend(notification);
     expect(platformCalls).toBe(1);
     expect(fakeExpo.sendRequests).toBe(0);
-    expect(await platformSends()).toEqual([]);
-    expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
-    expect(direct.batches).toHaveLength(1);
     expect(JSON.stringify(warn.mock.calls)).toContain("HTTP 401");
+
+    transport = relayTransport();
+    await expectRecoveredDelivery(notification);
   });
 
-  it("sends directly to every listed phone at once while the platform has no running record for the computer (403)", async () => {
+  it("waits for the platform while it has no running record for the computer (403), then reaches each phone once (AC-21)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await sql`UPDATE user_machines SET status = 'updating' WHERE handle = ${HANDLE}`.execute(platformDb.kysely);
-    await transport.send(await event(), allow);
-
+    const notification = await event();
+    await expectWaitWithoutDirectSend(notification);
     expect(platformCalls).toBe(1);
     expect(fakeExpo.sendRequests).toBe(0);
-    expect(await platformSends()).toEqual([]);
-    expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+
+    await sql`UPDATE user_machines SET status = 'running' WHERE handle = ${HANDLE}`.execute(platformDb.kysely);
+    await expectRecoveredDelivery(notification);
+  });
+
+  it("sends nothing to a phone whose new account turned push off while staying signed in (AC-21)", async () => {
+    // Bob turned push off on his last computer: the platform removed his row, but this computer still lists the phone.
+    await deleteExpoPushDevice(pushDevicesView(platformDb), "user_bob", OTHER_OWNER.token, T0);
+    const notification = await event();
+    await transport.send(notification, allow);
+
+    expect(relayedTo()).toEqual([BOTH.token]);
+    expect(directTo()).toEqual([GATEWAY_ONLY.token]);
   });
 
   it("sends the same collapse id and capped badge on both paths for a chat id over 64 characters", async () => {
