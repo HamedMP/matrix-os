@@ -4,6 +4,8 @@ import { cn } from "./cn.js";
 export interface InputProps extends ComponentPropsWithRef<"input"> {
   label?: ReactNode;
   error?: string;
+  /** "studio": the Figma 03 Input `3030:163` (default, focus, error, disabled). */
+  tone?: "studio";
 }
 
 const inputStyle: React.CSSProperties = {
@@ -33,8 +35,9 @@ const errorStyle: React.CSSProperties = {
   color: "var(--matrix-destructive)",
 };
 
-export function Input({ label, error, className, style, id, ...rest }: InputProps) {
+export function Input({ label, error, className, style, id, tone, ...rest }: InputProps) {
   const inputId = id || (typeof label === "string" ? label.toLowerCase().replace(/\s+/g, "-") : undefined);
+  if (tone === "studio") return <StudioInput inputId={inputId} label={label} error={error} className={className} style={style} {...rest} />;
 
   return (
     <div className={cn("matrix-input-wrapper", className)}>
@@ -64,6 +67,17 @@ export function Input({ label, error, className, style, id, ...rest }: InputProp
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+function StudioInput({ inputId, label, error, className, ...rest }: Omit<InputProps, "tone" | "id"> & { inputId: string | undefined }) {
+  const errorId = error && inputId ? `${inputId}-error` : undefined;
+  return (
+    <div className={className}>
+      {label ? <label htmlFor={inputId} className="st-field-label">{label}</label> : null}
+      <input id={inputId} className="st-input" aria-invalid={error ? true : undefined} aria-describedby={errorId} {...rest} />
+      {error ? <p id={errorId} className="st-field-error" role="alert">{error}</p> : null}
     </div>
   );
 }
