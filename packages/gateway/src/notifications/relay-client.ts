@@ -16,10 +16,20 @@ const MAX_RELAY_RESPONSE_BYTES = 4 * 1024;
 const DEFAULT_RETRY_AFTER_MS = 60_000;
 const MAX_RETRY_AFTER_MS = 3_600_000;
 
+const RelayCountSchema = z.number().int().min(0).max(1_000);
+const RelayPhoneHashesSchema = z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(MAX_RELAY_PHONES);
+/**
+ * Relay contract 2 (spec 652 AC-21): `unmatched` holds only listed phones no account holds and none
+ * the platform removed in the last 31 days, so they may get a direct send.
+ */
 const RelayResultSchema = z.object({
-  accepted: z.number().int().min(0).max(1_000),
-  unmatched: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(MAX_RELAY_PHONES),
+  contract: z.literal(2), accepted: RelayCountSchema, unmatched: RelayPhoneHashesSchema,
 }).strict();
+/**
+ * The C3 platform's answer has no contract, and its `unmatched` also lists phones other accounts hold.
+ * The platform did reach the other listed phones; none of `unmatched` may get a direct send.
+ */
+const UncontractedRelayResultSchema = z.object({ accepted: RelayCountSchema, unmatched: RelayPhoneHashesSchema }).strict();
 /** The VPS bearer the internal guard accepts (`UPGRADE_TOKEN`): printable header characters only. Never logged. */
 const RelayBearerSchema = z.string().min(1).max(512).regex(/^[\x21-\x7e]+$/);
 
@@ -86,12 +96,16 @@ export interface RelayPushBody {
 export interface RelayDismissBody { eventIds: string[]; phones: string[]; badge: number; runtimeSlot?: string }
 
 export type RelayOutcome =
-  | { type: "accepted"; accepted: number; unmatched: string[] }
+  /**
+   * A 2xx: the platform reached the listed phones outside `unmatched`. `unmatchedVerified` is true only on
+   * a contract-2 answer, the only one whose `unmatched` phones may get a direct send.
+   */
+  | { type: "accepted"; accepted: number; unmatched: string[]; unmatchedVerified: boolean }
   | { type: "rate_limited"; retryAt: number }
   | { type: "rejected"; status: number }
   /**
    * 401 or 403: the platform does not accept this computer right now (a bearer it rejects, or no running
-   * machine record while the computer starts or updates). Until C5 every listed phone is sent directly at once.
+   * machine record while the computer starts or updates). No phone gets a direct send; the event waits.
    */
   | { type: "computer_refused"; status: 401 | 403 }
   /** A 2xx whose result cannot be read: the platform may have sent, so no direct send. */
@@ -172,15 +186,23 @@ export function createPlatformRelayClient(options: {
       return "retry";
     }
     if (response.ok) {
-      const result = RelayResultSchema.safeParse(await readResult(response));
-      if (result.success) return { type: "accepted", ...result.data };
+      const body = await readResult(response);
+      const result = RelayResultSchema.safeParse(body);
+      if (result.success) {
+        return { type: "accepted", accepted: result.data.accepted, unmatched: result.data.unmatched, unmatchedVerified: true };
+      }
+      const uncontracted = UncontractedRelayResultSchema.safeParse(body);
+      if (uncontracted.success) {
+        warn("Platform relay answered without the ownership contract; no direct send");
+        return { type: "accepted", ...uncontracted.data, unmatchedVerified: false };
+      }
       warn("Platform relay returned an unreadable result");
       return { type: "unreadable" };
     }
     await discard(response);
     if (response.status === 429) return { type: "rate_limited", retryAt: now() + retryAfterMs(response.headers.get("retry-after")) };
     if (response.status === 401 || response.status === 403) {
-      warn(`Platform relay refused this computer: HTTP ${response.status}; sending directly`);
+      warn(`Platform relay refused this computer: HTTP ${response.status}; waiting`);
       return { type: "computer_refused", status: response.status === 401 ? 401 : 403 };
     }
     if (response.status >= 400 && response.status < 500) {

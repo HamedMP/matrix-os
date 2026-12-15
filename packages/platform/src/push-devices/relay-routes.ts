@@ -11,6 +11,7 @@ import {
   RelayPushBodySchema,
   buildRelayDismissMessages,
   buildRelayPushMessage,
+  RELAY_CONTRACT,
   type RelayResult,
 } from './relay-messages.js';
 import {
@@ -128,11 +129,12 @@ function unique<T>(values: readonly T[]): T[] {
 /**
  * `unmatched` lists the hashes no account holds or removed in the last 31 days,
  * so the computer sends to them directly. A barred phone (spec 652 AC-21) is
- * neither reached nor unmatched.
+ * neither reached nor unmatched. `contract` tells the computer this list is
+ * safe for direct sends.
  */
 function relayResult(phones: readonly string[], matched: ReadonlySet<string>, barred: ReadonlySet<string>,
   accepted: number): RelayResult {
-  return { accepted, unmatched: phones.filter((hash) => !matched.has(hash) && !barred.has(hash)) };
+  return { contract: RELAY_CONTRACT, accepted, unmatched: phones.filter((hash) => !matched.has(hash) && !barred.has(hash)) };
 }
 
 /**
@@ -180,7 +182,9 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       if (limited) return rateLimited(c, limited);
       const phones = unique(body.phones);
       // An expired event reaches nobody, relayed or direct.
-      if (Date.parse(body.expiresAt) <= at.getTime()) return c.json({ accepted: 0, unmatched: [] } satisfies RelayResult, 202);
+      if (Date.parse(body.expiresAt) <= at.getTime()) {
+        return c.json({ contract: RELAY_CONTRACT, accepted: 0, unmatched: [] } satisfies RelayResult, 202);
+      }
 
       // Read before anything is sent, so a failure here leaves no relayed push behind the 503.
       const barred = await phonesBarredFromDirectSend(db, clerkUserId, phones);

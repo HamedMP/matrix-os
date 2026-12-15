@@ -98,7 +98,7 @@ describe("notification router through the platform relay (spec 652 C4)", () => {
   it("pushes once through the relay and directly only to the phone the platform does not know (AC-20)", async () => {
     start();
     const ids = await requestApproval();
-    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+    relay.reply({ status: 202, body: { contract: 2, accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
     await router!.tick();
 
     expect(relay.requests).toHaveLength(1);
@@ -120,7 +120,7 @@ describe("notification router through the platform relay (spec 652 C4)", () => {
   it("keeps a rate-limited relay push open without a direct send or a spent attempt", async () => {
     start();
     await requestApproval();
-    relay.reply({ status: 429, headers: { "retry-after": "30" } }, { status: 202, body: { accepted: 2, unmatched: [] } });
+    relay.reply({ status: 429, headers: { "retry-after": "30" } }, { status: 202, body: { contract: 2, accepted: 2, unmatched: [] } });
     await router!.tick();
     expect(await eventRow()).toMatchObject({ state: "open", push_attempts: 0, phone_send_after: new Date(now + 30_000) });
     expect(expo.batches).toHaveLength(0);

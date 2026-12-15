@@ -77,7 +77,7 @@ describe("platform relay transport (spec 652 C4)", () => {
 
   it("relays to the listed phones and sends directly only to the unmatched one (AC-20)", async () => {
     const notification = await event();
-    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+    relay.reply({ status: 202, body: { contract: 2, accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
     await transport.send(notification, allow);
 
     expect(relay.requests).toHaveLength(1);
@@ -106,9 +106,23 @@ describe("platform relay transport (spec 652 C4)", () => {
       .toEqual([tokenHash(PHONE_A.token), tokenHash(PHONE_B.token)].toSorted());
   });
 
+  it("sends nothing directly on an answer without the ownership contract, like the C3 platform's (AC-21)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const notification = await event();
+    // That platform listed every phone outside the owner's own devices as unmatched, another account's included.
+    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+    await expect(transport.send(notification, allow)).resolves.toBeUndefined();
+
+    expect(relay.requests).toHaveLength(1);
+    expect(expo.batches).toHaveLength(0);
+    // Only the phone the platform reached holds a receipt.
+    expect(await createPushDeliveryReceipts(db).delivered(notification.id, OWNER)).toEqual([tokenHash(PHONE_A.token)]);
+    expect(JSON.stringify(warn.mock.calls)).toContain("ownership");
+  });
+
   it("carries the owner's sound and Time Sensitive choices that the direct message uses", async () => {
     const notification = { ...await event("question"), sound: false, timeSensitive: true, body: "Your agent has a question" };
-    relay.reply({ status: 202, body: { accepted: 2, unmatched: [] } });
+    relay.reply({ status: 202, body: { contract: 2, accepted: 2, unmatched: [] } });
     await transport.send(notification, allow);
     expect(relay.requests[0]!.body).toMatchObject({ kind: "question", sound: false, urgency: "high", collapseKey: notification.id });
     expect(expo.batches).toHaveLength(0);
@@ -171,7 +185,7 @@ describe("platform relay transport (spec 652 C4)", () => {
       relay: createPlatformRelayClient({ platformUrl: new URL(relay.url), handle: RELAY_HANDLE, token: RELAY_BEARER,
         now: () => now, sleep: async () => undefined }),
       badge: async () => 12_345, now: () => now });
-    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+    relay.reply({ status: 202, body: { contract: 2, accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
     const notification = await event();
     await transport.send(notification, allow);
     expect(relay.requests[0]!.body.badge).toBe(9_999);
@@ -204,7 +218,7 @@ describe("platform relay transport (spec 652 C4)", () => {
   it("never lists a phone switched off or never switched on for this computer (AC-19)", async () => {
     await push.removeToken(PHONE_B.identity, OWNER, PHONE_B.token);
     expect(await push.refreshToken("ExponentPushToken[phone_c_never_enabled]", "ios", OWNER, "phone-c-identity")).toBe(false);
-    relay.otherwise({ status: 202, body: { accepted: 1, unmatched: [] } });
+    relay.otherwise({ status: 202, body: { contract: 2, accepted: 1, unmatched: [] } });
     const notification = await event();
     await transport.send(notification, allow);
     expect(relay.requests[0]!.body.phones).toEqual([phoneHash(PHONE_A.identity)]);
@@ -226,7 +240,7 @@ describe("platform relay transport (spec 652 C4)", () => {
   it("collapses a long chat id to the same 64-character key on the relay and direct paths", async () => {
     const chatId = `chat_${"f".repeat(64)}`;
     const notification = { ...await event("reply_finished", chatId), body: "Your agent finished a reply" };
-    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_A.identity)] } });
+    relay.reply({ status: 202, body: { contract: 2, accepted: 1, unmatched: [phoneHash(PHONE_A.identity)] } });
     await transport.send(notification, allow);
     const collapseKey = createHash("sha256").update(chatId).digest("hex");
     expect(relay.requests[0]!.body.collapseKey).toBe(collapseKey);
@@ -246,7 +260,7 @@ describe("platform relay transport (spec 652 C4)", () => {
 
     it("relays a dismissal and dismisses directly only the unmatched phone", async () => {
       const { id, deliveries } = await delivered();
-      relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+      relay.reply({ status: 202, body: { contract: 2, accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
       await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
       expect(relay.requests).toHaveLength(1);
       expect(relay.requests[0]!.path).toBe(`/internal/containers/${RELAY_HANDLE}/notifications/dismiss`);
@@ -256,6 +270,15 @@ describe("platform relay transport (spec 652 C4)", () => {
       });
       expect(expo.messages()).toEqual([expect.objectContaining({ to: PHONE_B.token, contentAvailable: true,
         data: { v: 1, type: "dismiss", handle: RELAY_HANDLE, runtimeSlot: "primary", notificationIds: [id], badge: 3 } })]);
+    });
+
+    it("dismisses nothing directly on an answer without the ownership contract (AC-21)", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { deliveries } = await delivered();
+      relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+      await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
+      expect(relay.requests).toHaveLength(1);
+      expect(expo.batches).toHaveLength(0);
     });
 
     it("waits a minute to dismiss, with no direct send, after relay failures", async () => {

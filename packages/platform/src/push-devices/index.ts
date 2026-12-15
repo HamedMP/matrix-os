@@ -48,6 +48,7 @@ export {
   MAX_RELAY_BADGE,
   MAX_RELAY_DISMISS_EVENTS,
   MAX_RELAY_PHONES,
+  RELAY_CONTRACT,
   RelayDismissBodySchema,
   RelayPushBodySchema,
   buildRelayDismissMessages,

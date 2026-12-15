@@ -51,8 +51,17 @@ export const RelayDismissBodySchema = z.strictObject({
 });
 export type RelayDismissBody = z.infer<typeof RelayDismissBodySchema>;
 
+/**
+ * The relay contract this platform answers with (spec 652 AC-21). Version 2 (C4): `unmatched` holds only listed
+ * phones no account holds and none removed in the last 31 days, so the computer may send to them directly. The
+ * C3 answer had no `contract`, and its `unmatched` also held phones of other accounts: a computer must not send
+ * directly on it.
+ */
+export const RELAY_CONTRACT = 2;
+
 /** The only success body: how many listed phones the platform reached, and the listed hashes no account holds or recently removed. */
 export interface RelayResult {
+  contract: typeof RELAY_CONTRACT;
   accepted: number;
   unmatched: string[];
 }

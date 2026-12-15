@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { sql, type Kysely, type RawBuilder } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { PushDevicesDatabase } from './schema.js';
 
 /** Active devices one Clerk user may hold; registering one more disables the least recently seen. */
@@ -137,29 +137,16 @@ export async function listActivePushDevices(db: PushDb, clerkUserId: string): Pr
   }));
 }
 
-/** Deletes the caller's own Expo row for `token`, if any. Idempotent. */
 /**
- * Marks removed phones (spec 652 AC-21). `removed` is a data-modifying CTE that returns the deleted
- * rows' `identity_hash`: the delete and its marks run as one statement. A later time never shortens a mark.
+ * Sign-out or turning push off on the last computer: deletes the caller's own Expo row for `token`,
+ * if any. Idempotent. The delete trigger marks the phone removed (spec 652 AC-21).
  */
-function deleteMarkingRemoved(removed: RawBuilder<unknown>, now: Date) {
-  return sql`
-    WITH removed AS (${removed}),
-    marked AS (
-      INSERT INTO push_device_removals (identity_hash, removed_at)
-      SELECT DISTINCT identity_hash, ${now}::timestamptz FROM removed WHERE identity_hash IS NOT NULL
-      ON CONFLICT (identity_hash) DO UPDATE SET removed_at = GREATEST(push_device_removals.removed_at, EXCLUDED.removed_at)
-    )
-    SELECT id FROM removed
-  `;
-}
-
-/** Sign-out or turning push off on the last computer: removes the row and marks the phone removed. */
-export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, token: string, now: Date): Promise<void> {
-  await deleteMarkingRemoved(sql`
-    DELETE FROM push_devices WHERE clerk_user_id = ${clerkUserId} AND kind = 'expo' AND token = ${token}
-    RETURNING id, identity_hash
-  `, now).execute(db);
+export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, token: string): Promise<void> {
+  await db.deleteFrom('push_devices')
+    .where('clerk_user_id', '=', clerkUserId)
+    .where('kind', '=', 'expo')
+    .where('token', '=', token)
+    .execute();
 }
 
 /**
@@ -168,11 +155,9 @@ export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, toke
  * moved to whoever signed in on that phone next. The erased phones keep only
  * their removal marks, which name no account.
  */
-export async function erasePushDeviceOwnerData(db: PushDb, clerkUserId: string, now: Date): Promise<void> {
+export async function erasePushDeviceOwnerData(db: PushDb, clerkUserId: string): Promise<void> {
   await db.deleteFrom('push_sends').where('clerk_user_id', '=', clerkUserId).execute();
-  await deleteMarkingRemoved(sql`
-    DELETE FROM push_devices WHERE clerk_user_id = ${clerkUserId} RETURNING id, identity_hash
-  `, now).execute(db);
+  await db.deleteFrom('push_devices').where('clerk_user_id', '=', clerkUserId).execute();
   await db.deleteFrom('push_rate_windows').where('scope', '=', pushRegisterRateScope(clerkUserId)).execute();
 }
 
@@ -216,12 +201,12 @@ export async function sweepPushDevices(db: PushDb, now: Date, shouldStop: () => 
       ORDER BY last_seen_at LIMIT ${SWEEP_BATCH})
     RETURNING id
   `.execute(db)), shouldStop);
-  const deleted = await inBatches(async () => affectedRows(await deleteMarkingRemoved(sql`
+  const deleted = await inBatches(async () => affectedRows(await sql`
     DELETE FROM push_devices WHERE id IN (
       SELECT id FROM push_devices WHERE disabled_at IS NOT NULL AND disabled_at <= ${disabledBefore}
       ORDER BY disabled_at LIMIT ${SWEEP_BATCH})
-    RETURNING id, identity_hash
-  `, now).execute(db)), shouldStop);
+    RETURNING id
+  `.execute(db)), shouldStop);
   const rateWindows = await inBatches(async () => affectedRows(await sql`
     DELETE FROM push_rate_windows WHERE (scope, window_start) IN (
       SELECT scope, window_start FROM push_rate_windows WHERE window_start < ${windowsBefore}

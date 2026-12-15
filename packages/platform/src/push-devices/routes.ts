@@ -133,7 +133,7 @@ export function registerPushDeviceRoutes(app: Hono<any>, options: PushDeviceRout
     const parsed = PushDeviceRemovalSchema.safeParse(body.value);
     if (!parsed.success) return invalid(c);
     try {
-      await deleteExpoPushDevice(options.db, c.get('pushDeviceUserId'), parsed.data.token, now());
+      await deleteExpoPushDevice(options.db, c.get('pushDeviceUserId'), parsed.data.token);
       return c.body(null, 204);
     } catch (error: unknown) {
       return failure(c, 'delete', error);

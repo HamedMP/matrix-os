@@ -171,7 +171,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     // Spec 652 C1/C3/C4: phone push registrations, relay sends and the registration counter; the
     // erased phones keep only removal marks with no account. Their own migration scope creates these tables together.
     if (await hasTable(trx, 'push_devices')) {
-      await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner, new Date());
+      await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner);
     }
     await trx.executor.deleteFrom('ai_funded_upstream_preference_audit')
       .where('owner_id', '=', owner).execute();

@@ -5,9 +5,10 @@
  * `push_rate_windows` holds the per-scope fixed-window counters: C1 uses
  * `register:<clerkUserId>`, and the C3 relay uses `push:<handle>` and
  * `dismiss:<handle>`. `push_device_removals` keeps, for 31 days, the hash of
- * each phone whose row was removed, with no account (spec 652 AC-21). All live
- * under their own migration scope, so a new push table never moves the core
- * platform schema generation.
+ * each phone whose row was removed, with no account (spec 652 AC-21). A delete
+ * trigger on `push_devices` writes it, so every delete leaves one, whichever
+ * platform build runs it. All live under their own migration scope, so a new
+ * push table never moves the core platform schema generation.
  */
 import { sql, type ColumnType, type Kysely } from 'kysely';
 import type { PlatformDatabase } from '../db.js';
@@ -68,9 +69,24 @@ export interface PushDevicesDatabase {
  * Bump the generation (and fingerprint) whenever `migratePushDevices` changes.
  * Generation 1 (C1) created the registry; generation 2 (C3) adds `push_sends`;
  * generation 3 (C4) indexes identity hashes for the relay's ownership check;
- * generation 4 (C4) adds `push_device_removals`.
+ * generation 4 (C4) adds `push_device_removals`; generation 5 (C4) writes its marks
+ * from a delete trigger.
  */
-export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 4, fingerprint: 'push-devices-relay-v4' } as const;
+export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 5, fingerprint: 'push-devices-relay-v5' } as const;
+
+const PUSH_DEVICE_REMOVAL_TRIGGER = 'push_devices_mark_removed';
+const PUSH_DEVICE_REMOVAL_FUNCTION = 'mark_push_device_removed';
+/** Stamped with the database's clock. A later removal never shortens a mark. */
+const PUSH_DEVICE_REMOVAL_BODY = `
+BEGIN
+  IF OLD.identity_hash IS NOT NULL THEN
+    INSERT INTO push_device_removals (identity_hash, removed_at) VALUES (OLD.identity_hash, now())
+    ON CONFLICT (identity_hash) DO UPDATE
+      SET removed_at = GREATEST(push_device_removals.removed_at, EXCLUDED.removed_at);
+  END IF;
+  RETURN NULL;
+END;
+`;
 
 export async function migratePushDevices(db: PlatformMigrationExecutor): Promise<void> {
   await sql`
@@ -103,6 +119,13 @@ export async function migratePushDevices(db: PlatformMigrationExecutor): Promise
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS push_device_removals_removed_at ON push_device_removals (removed_at)`.execute(db);
+  // The database marks every deleted row itself, so a platform build from before the marks, still
+  // serving during a rollout or after a rollback, leaves one too.
+  await sql`CREATE OR REPLACE FUNCTION ${sql.id(PUSH_DEVICE_REMOVAL_FUNCTION)}()
+    RETURNS trigger LANGUAGE plpgsql AS $mark$${sql.raw(PUSH_DEVICE_REMOVAL_BODY)}$mark$`.execute(db);
+  await sql`DROP TRIGGER IF EXISTS ${sql.id(PUSH_DEVICE_REMOVAL_TRIGGER)} ON push_devices`.execute(db);
+  await sql`CREATE TRIGGER ${sql.id(PUSH_DEVICE_REMOVAL_TRIGGER)} AFTER DELETE ON push_devices FOR EACH ROW
+    EXECUTE FUNCTION ${sql.id(PUSH_DEVICE_REMOVAL_FUNCTION)}()`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS push_rate_windows (
       scope        text NOT NULL,

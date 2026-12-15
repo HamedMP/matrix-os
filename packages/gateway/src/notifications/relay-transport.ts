@@ -3,9 +3,10 @@
  *
  * Each call lists the phones whose switch is on for this computer and that were seen in the
  * last 30 days, as SHA-256 hashes of their push identity. Until C5 the direct Expo path stays
- * for phones the platform verified: after a 2xx only `unmatched` phones, which no account holds or
- * removed in the last 31 days, get a direct send, so a phone signed in to another account, or one that
- * left this account, gets nothing. Without an answer no phone is verified (spec 652 AC-21): a 401 or 403
+ * for phones the platform verified: after a 2xx carrying relay contract 2, only `unmatched` phones, which
+ * no account holds or removed in the last 31 days, get a direct send, so a phone signed in to another
+ * account, or one that left this account, gets nothing. A 2xx without the contract (the C3 platform's)
+ * verifies no phone. Without an answer no phone is verified either (spec 652 AC-21): a 401 or 403
  * (at once) and a 5xx, timeout or network failure (after retries) send nothing directly and wait a
  * minute, as a 429 waits for its Retry-After, until the event expires. Any other 4xx is permanent.
  */
@@ -76,7 +77,8 @@ export function createRelayNotificationTransport(options: {
       // Relayed phones get receipts first, so a retry of this event never lists or sends to them again.
       await receipts.remember(notification.id, ownerId,
         listed.filter(phone => !unmatched.has(phone.phone)).map(phone => phone.delivery));
-      return direct(listed.filter(phone => unmatched.has(phone.phone)));
+      // Only a contract-2 answer says no other account holds or recently removed the unmatched phones.
+      return outcome.unmatchedVerified ? direct(listed.filter(phone => unmatched.has(phone.phone))) : undefined;
     },
 
     async dismiss(deliveries) {
@@ -97,6 +99,7 @@ export function createRelayNotificationTransport(options: {
         throw new NotificationDeferredError(now() + RELAY_UNANSWERED_RETRY_MS);
       }
       if (outcome.type !== "accepted") return refused(outcome);
+      if (!outcome.unmatchedVerified) return [];
       const unmatched = new Set(outcome.unmatched);
       return direct(phones.filter(phone => unmatched.has(phone.phone)));
     },

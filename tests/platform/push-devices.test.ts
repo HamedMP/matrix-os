@@ -256,8 +256,8 @@ describe('platform push device registry (spec 652 C1)', () => {
       expect(await response.text()).toBe('');
     }
     expect(await rows(db)).toEqual([]);
-    // Turning push off or signing out leaves only the mark: the hash and when, no account.
-    expect(await removals(db)).toEqual([{ identity_hash: identityHash('identity-mine'), removed_at: T0 }]);
+    // Turning push off or signing out leaves only the mark: the hash and when (the database's clock), no account.
+    expect(await removals(db)).toEqual([{ identity_hash: identityHash('identity-mine'), removed_at: expect.any(Date) }]);
   });
 
   it.each([
@@ -369,8 +369,29 @@ describe('platform push device retention (spec 652 C1)', () => {
       .toEqual([{ scope: 'register:user_other' }]);
     expect(await removals(db)).toEqual([
       { identity_hash: identityHash('removed-30d'), removed_at: new Date(now.getTime() - 30 * DAY) },
-      { identity_hash: identityHash(expoToken('disabled-30d')), removed_at: now },
+      { identity_hash: identityHash(expoToken('disabled-30d')), removed_at: expect.any(Date) },
     ]);
+  });
+
+  it('marks every deleted phone in the database itself, whatever code deletes it, and never shortens a mark (AC-21)', async () => {
+    const before = new Date();
+    const later = new Date(before.getTime() + 20 * DAY);
+    await seedDevice(expoToken('unmarked'), 'user_owner', T0);
+    await seedDevice(expoToken('marked-20d-ago'), 'user_owner', T0);
+    await seedDevice(expoToken('marked-later'), 'user_owner', T0);
+    await seedDevice(expoToken('kept'), 'user_other', T0);
+    await seedRemoval(identityHash(expoToken('marked-20d-ago')), new Date(before.getTime() - 20 * DAY));
+    await seedRemoval(identityHash(expoToken('marked-later')), later);
+
+    // As platform code from before the marks deletes: one plain statement, no mark of its own.
+    await sql`DELETE FROM push_devices WHERE clerk_user_id = 'user_owner'`.execute(db.kysely);
+
+    const marks = new Map((await removals(db)).map(mark => [mark.identity_hash, mark.removed_at]));
+    expect([...marks.keys()].toSorted()).toEqual(
+      ['unmarked', 'marked-20d-ago', 'marked-later'].map(seed => identityHash(expoToken(seed))).toSorted());
+    expect(marks.get(identityHash(expoToken('unmarked')))!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(marks.get(identityHash(expoToken('marked-20d-ago')))!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(marks.get(identityHash(expoToken('marked-later')))).toEqual(later);
   });
 
   it('runs the sweep on its timer and stops for good once stopped', async () => {

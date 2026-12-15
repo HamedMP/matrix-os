@@ -27,7 +27,8 @@ import { interceptExpo } from "./notification-relay-support.js";
 // event (relayed or direct, never both), phones the computer did not list and
 // another owner's devices get nothing (AC-19), a phone another account holds or
 // removed gets nothing relayed or direct (AC-21), phones no account holds fall back
-// to one direct push (AC-20), a 429, a 401 or 403, an exhausted 5xx and an Expo
+// to one direct push (AC-20), an answer without the relay's ownership contract
+// (the C3 platform's) sends nothing directly (AC-21), a 429, a 401 or 403, an exhausted 5xx and an Expo
 // rate limit on a phone all wait and retry without a direct send, and a phone sees
 // the same message whichever path carried it.
 
@@ -55,6 +56,8 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
   let server: ServerType;
   let platformUrl: URL;
   let platformCalls: number;
+  /** Rewrites the platform's answer, to stand in for an older platform build. */
+  let platformReply: ((response: Response) => Promise<Response>) | undefined;
   let db: Kysely<NotificationDatabase>;
   let direct: ReturnType<typeof interceptExpo>;
   let push: PushAdapter;
@@ -94,6 +97,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     vi.setSystemTime(T0);
 
     platformCalls = 0;
+    platformReply = undefined;
     ({ db: platformDb } = await createTestPlatformDb());
     fakeExpo = createFakeExpo();
     const app = createRelayTestApp(platformDb, fakeExpo);
@@ -104,7 +108,11 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     }
     await registerRelayPhone(platformDb, { clerkUserId: "user_bob", seed: OTHER_OWNER.seed, at: T0 });
     server = await new Promise<ServerType>((resolve) => {
-      const started = serve({ fetch: (request) => { platformCalls += 1; return app.fetch(request); },
+      const started = serve({ fetch: async (request) => {
+        platformCalls += 1;
+        const response = await app.fetch(request);
+        return platformReply ? platformReply(response) : response;
+      },
         hostname: "127.0.0.1", port: 0 }, () => resolve(started));
     });
     platformUrl = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
@@ -273,12 +281,28 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
 
   it("sends nothing to a phone whose new account turned push off while staying signed in (AC-21)", async () => {
     // Bob turned push off on his last computer: the platform removed his row, but this computer still lists the phone.
-    await deleteExpoPushDevice(pushDevicesView(platformDb), "user_bob", OTHER_OWNER.token, T0);
+    await deleteExpoPushDevice(pushDevicesView(platformDb), "user_bob", OTHER_OWNER.token);
     const notification = await event();
     await transport.send(notification, allow);
 
     expect(relayedTo()).toEqual([BOTH.token]);
     expect(directTo()).toEqual([GATEWAY_ONLY.token]);
+  });
+
+  it("sends nothing directly on the C3 platform's answer, which has no ownership contract (AC-21)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // That platform counted every listed phone outside the owner's own devices as unmatched,
+    // the phone another account holds included.
+    platformReply = async response => {
+      const { accepted } = await response.json() as { accepted: number };
+      return Response.json({ accepted, unmatched: [GATEWAY_ONLY.hash, OTHER_OWNER.hash] }, { status: response.status });
+    };
+    const notification = await event();
+    await transport.send(notification, allow);
+
+    expect(relayedTo()).toEqual([BOTH.token]);
+    expect(directTo()).toEqual([]);
+    expect(await createPushDeliveryReceipts(db).delivered(notification.id, OWNER)).toEqual([tokenHash(BOTH.token)]);
   });
 
   it("sends the same collapse id and capped badge on both paths for a chat id over 64 characters", async () => {
