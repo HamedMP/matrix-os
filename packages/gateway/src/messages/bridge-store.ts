@@ -531,6 +531,33 @@ export class MessagingBridgeStore {
     return toBridgeMessage(row);
   }
 
+  /**
+   * Fails sends left `sending` since before `cutoff` (a gateway exit mid-delivery), so the owner can
+   * retry them under the same transaction id or cancel them. Never resends anything itself.
+   */
+  async failInterruptedSends(ownerId: string, cutoff: string): Promise<{ roomIds: string[] }> {
+    return this.database.transaction().execute(async (trx) => {
+      const now = new Date().toISOString();
+      const messages = await trx
+        .updateTable("messaging_messages")
+        .set({ delivery: "failed", updated_at: now })
+        .where("owner_id", "=", ownerId)
+        .where("delivery", "=", "sending")
+        .where("updated_at", "<", cutoff)
+        .returning("room_id")
+        .execute();
+      const replies = await trx
+        .updateTable("messaging_outgoing_replies")
+        .set({ status: "failed", failure_code: "interrupted", updated_at: now })
+        .where("owner_id", "=", ownerId)
+        .where("status", "=", "sending")
+        .where("updated_at", "<", cutoff)
+        .returning("room_id")
+        .execute();
+      return { roomIds: [...new Set([...messages, ...replies].map((row) => row.room_id))] };
+    });
+  }
+
   async listBridgeAccounts(ownerId: string): Promise<BridgeAccountRow[]> {
     const rows = await this.database
       .selectFrom("messaging_accounts")

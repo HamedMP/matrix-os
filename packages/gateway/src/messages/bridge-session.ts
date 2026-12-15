@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod/v4";
 import { MessagingBridgeSessionSchema, type MessagingBridgeSession } from "@matrix-os/contracts/messaging-bridge";
@@ -28,6 +28,8 @@ const SessionDocumentSchema = z.object({
 export interface BridgeSessionStore {
   read(ownerId: string): Promise<MessagingBridgeSession | null>;
   write(ownerId: string, session: MessagingBridgeSession): Promise<void>;
+  /** Deletes the stored session; idempotent. */
+  clear(ownerId: string): Promise<void>;
 }
 
 export class BridgeSessionUnavailableError extends Error {
@@ -78,6 +80,10 @@ export function createFileBridgeSessionStore(options: { homePath: string; privat
     async write(ownerId, session) {
       await writeProviderJsonAtomic(path, SessionDocumentSchema.parse({ version: 1, ownerId, session }), { uniqueTemporary: true });
     },
+    async clear() {
+      // The file holds only this runtime owner's session.
+      await rm(path, { force: true });
+    },
   };
 }
 
@@ -90,6 +96,8 @@ export interface BridgeSessionProvider {
   withSession<T>(fn: (session: MessagingBridgeSession) => Promise<T>): Promise<T>;
   /** True after a freshly minted token was also rejected, until a call succeeds. */
   tokenRejected(): boolean;
+  /** Drops the session from memory and the store (the owner is no longer enabled). */
+  forget(): Promise<void>;
 }
 
 export function createBridgeSessionProvider(options: {
@@ -100,18 +108,30 @@ export function createBridgeSessionProvider(options: {
   let cached: MessagingBridgeSession | null = null;
   let refreshing: Promise<MessagingBridgeSession> | null = null;
   let rejected = false;
+  // forget() bumps this; a refresh or retry begun under an older value must not persist or use its token.
+  let generation = 0;
+
+  function fence(started: number): void {
+    if (started !== generation) throw new BridgeSessionUnavailableError();
+  }
 
   async function stored(): Promise<MessagingBridgeSession | null> {
     if (cached) return cached;
-    cached = await options.store.read(options.ownerId);
+    const started = generation;
+    const session = await options.store.read(options.ownerId);
+    fence(started);
+    cached = session;
     return cached;
   }
 
   function refresh(): Promise<MessagingBridgeSession> {
+    const started = generation;
     refreshing ??= (async () => {
       try {
         const session = await options.platform.createSession();
+        fence(started);
         await options.store.write(options.ownerId, session);
+        fence(started);
         cached = session;
         return session;
       } finally {
@@ -129,7 +149,16 @@ export function createBridgeSessionProvider(options: {
     current,
     stored,
     tokenRejected: () => rejected,
+    async forget() {
+      generation += 1;
+      cached = null;
+      rejected = false;
+      // Clear only after an in-flight refresh settles, so its write cannot land after the clear.
+      await refreshing?.catch((err: unknown) => console.warn("[messages/bridge-session] refresh ended by revocation", errorName(err)));
+      await options.store.clear(options.ownerId);
+    },
     async withSession(fn) {
+      const started = generation;
       const first = await current();
       try {
         const result = await fn(first);
@@ -139,7 +168,9 @@ export function createBridgeSessionProvider(options: {
         if (!(err instanceof MatrixUnauthorizedError)) throw err;
       }
       // Another caller may already have replaced the rejected token.
+      fence(started);
       const second = cached && cached.accessToken !== first.accessToken ? cached : await refresh();
+      fence(started);
       try {
         const result = await fn(second);
         rejected = false;

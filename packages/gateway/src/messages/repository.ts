@@ -2,18 +2,14 @@ import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql, type ColumnType, type Dialect, type Selectable, type Transaction } from "kysely";
 import pg from "pg";
-import { getMessagingBridgeAccountProvider, MESSAGING_NETWORKS } from "./bridge-accounts.js";
-import { isSetupExpired } from "./setup-sessions.js";
+import { MESSAGING_NETWORKS } from "./bridge-accounts.js";
 import type {
-  AccountSetupRequest,
   AutomationAction,
   AutomationRule,
   AutomationRuleCreateRequest,
   AutomationTrigger,
-  CompleteSetupRequest,
   ConversationMapping,
   BridgeEventEffect,
-  DisconnectAccountRequest,
   HermesPermission,
   HermesWorkItem,
   HermesWorkItemKind,
@@ -25,10 +21,10 @@ import type {
   OutgoingReply,
   OutgoingReplySource,
   OutgoingReplyStatus,
-  SetupSession,
 } from "./schemas.js";
 import { MessagingError } from "./errors.js";
 import { sanitizeAuditSummary, type MessagingAuditInput } from "./audit.js";
+import { claimReplyDispatchRow } from "./reply-dispatch.js";
 
 export interface MessagingOwnerScope {
   ownerId: string;
@@ -42,20 +38,6 @@ export interface MessagingListOptions {
 export interface MessagingListResult<T> {
   items: T[];
   nextCursor?: string;
-}
-
-export interface CreateSetupSessionInput extends AccountSetupRequest {
-  ownerId: string;
-}
-
-export interface CompleteSetupSessionInput extends CompleteSetupRequest {
-  ownerId: string;
-  setupId: string;
-}
-
-export interface DisconnectAccountInput extends DisconnectAccountRequest {
-  ownerId: string;
-  accountId: string;
 }
 
 export interface UpsertConversationInput {
@@ -126,7 +108,7 @@ export interface CreateReplyAfterPermissionCheckInput {
 export interface ApproveReplyInput {
   ownerId: string;
   replyId: string;
-  baseStatus: "approval_required";
+  baseStatus: "approval_required" | "failed";
 }
 
 export interface CancelReplyInput {
@@ -159,9 +141,6 @@ export interface MessagingRepository {
   listNetworks(): Promise<MessagingNetwork[]>;
   listAccounts(scope: MessagingOwnerScope): Promise<MessagingAccount[]>;
   getAccount(scope: MessagingOwnerScope, accountId: string): Promise<MessagingAccount | null>;
-  createSetupSession(input: CreateSetupSessionInput): Promise<SetupSession>;
-  completeSetupSession(input: CompleteSetupSessionInput): Promise<MessagingAccount>;
-  disconnectAccount(input: DisconnectAccountInput): Promise<MessagingAccount>;
   listConversations(
     scope: MessagingOwnerScope,
     options?: MessagingListOptions,
@@ -186,6 +165,8 @@ export interface MessagingRepository {
   listDrafts(scope: MessagingOwnerScope, options?: MessagingListOptions & { roomId?: string }): Promise<MessagingListResult<OutgoingReply>>;
   getReply(input: { ownerId: string; replyId: string }): Promise<OutgoingReply | null>;
   approveReply(input: ApproveReplyInput): Promise<ReplySendResult>;
+  /** Claims an approved reply for delivery; `claimed: false` returns its current state. See reply-dispatch.ts. */
+  claimReplyDispatch(input: { ownerId: string; replyId: string }): Promise<{ claimed: boolean; reply: OutgoingReply }>;
   cancelReply(input: CancelReplyInput): Promise<ReplySendResult>;
   enqueueHermesWork(input: EnqueueHermesWorkInput): Promise<HermesWorkItem>;
   listWorkItems(scope: MessagingOwnerScope & { roomId?: string }): Promise<HermesWorkItem[]>;
@@ -193,18 +174,6 @@ export interface MessagingRepository {
   listAutomationRules(scope: MessagingOwnerScope, options?: MessagingListOptions & { roomId?: string }): Promise<MessagingListResult<AutomationRule>>;
   pauseAutomationRule(input: { ownerId: string; ruleId: string }): Promise<AutomationRule>;
   deleteAutomationRule(input: { ownerId: string; ruleId: string }): Promise<{ ruleId: string; status: "disabled" }>;
-}
-
-export interface BridgeAccountSetupState {
-  setupUrl?: string;
-  qrCode?: string;
-  pairingCode?: string;
-  expiresAt: string;
-}
-
-export interface MessagingBridgeAccountProvider {
-  beginSetup(input: { ownerId: string; networkSlug: MessagingNetworkSlug; setupId: string; signal?: AbortSignal }): Promise<BridgeAccountSetupState>;
-  disconnect(input: { ownerId: string; networkSlug: MessagingNetworkSlug; accountId: string; signal?: AbortSignal }): Promise<void>;
 }
 
 export interface MessagingAccountsTable {
@@ -215,20 +184,6 @@ export interface MessagingAccountsTable {
   display_name: string | null;
   status: MessagingAccount["status"];
   status_reason: string | null;
-  created_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
-  updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
-}
-
-export interface MessagingSetupSessionsTable {
-  id: string;
-  owner_id: string;
-  network_slug: MessagingNetworkSlug;
-  account_id: string | null;
-  status: SetupSession["status"];
-  setup_url: string | null;
-  qr_code: string | null;
-  pairing_code: string | null;
-  expires_at: ColumnType<Date | string, Date | string, Date | string>;
   created_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
   updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
 }
@@ -307,6 +262,8 @@ export interface MessagingOutgoingRepliesTable {
   matrix_event_id: string | null;
   failure_code: OutgoingReply["failureCode"] | null;
   cancel_reason: OutgoingReply["cancelReason"] | null;
+  /** Set when delivery of an approved reply begins; a revocation no longer cancels it. */
+  dispatch_started_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>;
   created_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
   updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
 }
@@ -340,7 +297,6 @@ export interface MessagingAutomationRulesTable {
 
 export interface MessagingDatabase {
   messaging_accounts: MessagingAccountsTable;
-  messaging_setup_sessions: MessagingSetupSessionsTable;
   messaging_conversations: MessagingConversationsTable;
   messaging_conversation_mappings: MessagingConversationMappingsTable;
   messaging_permissions: MessagingPermissionsTable;
@@ -351,7 +307,7 @@ export interface MessagingDatabase {
   messaging_automation_rules: MessagingAutomationRulesTable;
 }
 
-function prefixedId(prefix: "acct" | "setup" | "conv" | "map" | "reply" | "work" | "audit" | "abort" | "auto"): string {
+function prefixedId(prefix: "acct" | "conv" | "map" | "reply" | "work" | "audit" | "abort" | "auto"): string {
   return `${prefix}_${randomUUID().replaceAll("-", "")}`;
 }
 
@@ -373,22 +329,6 @@ function toAccount(row: Selectable<MessagingAccountsTable>): MessagingAccount {
     displayName: row.display_name ?? undefined,
     status: row.status,
     statusReason: row.status_reason ?? undefined,
-    createdAt: requireIso(row.created_at),
-    updatedAt: requireIso(row.updated_at),
-  };
-}
-
-function toSetupSession(row: Selectable<MessagingSetupSessionsTable>): SetupSession {
-  return {
-    id: row.id,
-    ownerId: row.owner_id,
-    networkSlug: row.network_slug,
-    accountId: row.account_id ?? undefined,
-    status: row.status,
-    setupUrl: row.setup_url ?? undefined,
-    qrCode: row.qr_code ?? undefined,
-    pairingCode: row.pairing_code ?? undefined,
-    expiresAt: requireIso(row.expires_at),
     createdAt: requireIso(row.created_at),
     updatedAt: requireIso(row.updated_at),
   };
@@ -499,12 +439,8 @@ function toAutomationRule(row: Selectable<MessagingAutomationRulesTable>): Autom
 export class MessagingKyselyRepository implements MessagingRepository {
   readonly kysely: Kysely<MessagingDatabase>;
   private readonly ownsConnection: boolean;
-  private readonly providers: Partial<Record<MessagingNetworkSlug, MessagingBridgeAccountProvider>>;
 
-  constructor(
-    dialectOrKysely: Dialect | Kysely<MessagingDatabase>,
-    providers: Partial<Record<MessagingNetworkSlug, MessagingBridgeAccountProvider>> = {},
-  ) {
+  constructor(dialectOrKysely: Dialect | Kysely<MessagingDatabase>) {
     if (dialectOrKysely instanceof Kysely) {
       this.kysely = dialectOrKysely;
       this.ownsConnection = false;
@@ -512,7 +448,6 @@ export class MessagingKyselyRepository implements MessagingRepository {
       this.kysely = new Kysely<MessagingDatabase>({ dialect: dialectOrKysely });
       this.ownsConnection = true;
     }
-    this.providers = providers;
   }
 
   static fromConnectionString(connectionString: string): MessagingKyselyRepository {
@@ -528,7 +463,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       CREATE TABLE IF NOT EXISTS messaging_accounts (
         id TEXT PRIMARY KEY,
         owner_id TEXT NOT NULL,
-        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp')),
+        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp', 'linkedin')),
         external_account_id TEXT,
         display_name TEXT,
         status TEXT NOT NULL CHECK (status IN ('setup_required', 'connecting', 'connected', 'disconnected', 'error')),
@@ -565,28 +500,11 @@ export class MessagingKyselyRepository implements MessagingRepository {
     await sql`CREATE INDEX IF NOT EXISTS idx_messaging_accounts_owner ON messaging_accounts(owner_id, updated_at DESC)`.execute(this.kysely);
 
     await sql`
-      CREATE TABLE IF NOT EXISTS messaging_setup_sessions (
-        id TEXT PRIMARY KEY,
-        owner_id TEXT NOT NULL,
-        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp')),
-        account_id TEXT,
-        status TEXT NOT NULL CHECK (status IN ('pending', 'complete', 'expired', 'cancelled')),
-        setup_url TEXT,
-        qr_code TEXT,
-        pairing_code TEXT,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )
-    `.execute(this.kysely);
-    await sql`CREATE INDEX IF NOT EXISTS idx_messaging_setup_owner ON messaging_setup_sessions(owner_id, status, expires_at)`.execute(this.kysely);
-
-    await sql`
       CREATE TABLE IF NOT EXISTS messaging_conversations (
         id TEXT PRIMARY KEY,
         owner_id TEXT NOT NULL,
         room_id TEXT NOT NULL,
-        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp')),
+        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp', 'linkedin')),
         account_id TEXT NOT NULL,
         display_name TEXT NOT NULL,
         avatar_url TEXT,
@@ -602,7 +520,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       CREATE TABLE IF NOT EXISTS messaging_conversation_mappings (
         id TEXT PRIMARY KEY,
         owner_id TEXT NOT NULL,
-        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp')),
+        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp', 'linkedin')),
         account_id TEXT NOT NULL,
         room_id TEXT NOT NULL,
         external_thread_id TEXT NOT NULL,
@@ -652,7 +570,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
     await sql`
       CREATE TABLE IF NOT EXISTS messaging_event_cursors (
         owner_id TEXT NOT NULL,
-        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp')),
+        network_slug TEXT NOT NULL CHECK (network_slug IN ('telegram', 'whatsapp', 'linkedin')),
         room_id TEXT,
         event_id TEXT NOT NULL,
         external_event_id TEXT,
@@ -682,6 +600,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
         UNIQUE(owner_id, client_txn_id)
       )
     `.execute(this.kysely);
+    await sql`ALTER TABLE messaging_outgoing_replies ADD COLUMN IF NOT EXISTS dispatch_started_at TIMESTAMPTZ`.execute(this.kysely);
     await sql`CREATE INDEX IF NOT EXISTS idx_messaging_replies_drafts ON messaging_outgoing_replies(owner_id, status, created_at DESC)`.execute(this.kysely);
 
     await sql`
@@ -747,199 +666,6 @@ export class MessagingKyselyRepository implements MessagingRepository {
       .where("id", "=", accountId)
       .executeTakeFirst();
     return row ? toAccount(row) : null;
-  }
-
-  private async upsertConnectedAccountForSetup(
-    trx: Transaction<MessagingDatabase>,
-    input: {
-      ownerId: string;
-      networkSlug: MessagingNetworkSlug;
-      externalAccountId?: string;
-      displayName?: string;
-    },
-  ): Promise<Selectable<MessagingAccountsTable>> {
-    const now = new Date().toISOString();
-    if (!input.externalAccountId) {
-      const inserted = await trx
-        .insertInto("messaging_accounts")
-        .values({
-          id: prefixedId("acct"),
-          owner_id: input.ownerId,
-          network_slug: input.networkSlug,
-          external_account_id: null,
-          display_name: input.displayName ?? null,
-          status: "connected",
-          status_reason: null,
-        })
-        .onConflict((oc) => oc.doNothing())
-        .returningAll()
-        .executeTakeFirst();
-      if (inserted) return inserted;
-
-      return trx
-        .updateTable("messaging_accounts")
-        .set({
-          display_name: input.displayName ?? null,
-          status: "connected",
-          status_reason: null,
-          updated_at: now,
-        })
-        .where("owner_id", "=", input.ownerId)
-        .where("network_slug", "=", input.networkSlug)
-        .where("external_account_id", "is", null)
-        .returningAll()
-        .executeTakeFirstOrThrow();
-    }
-
-    return trx
-      .insertInto("messaging_accounts")
-      .values({
-        id: prefixedId("acct"),
-        owner_id: input.ownerId,
-        network_slug: input.networkSlug,
-        external_account_id: input.externalAccountId,
-        display_name: input.displayName ?? null,
-        status: "connected",
-        status_reason: null,
-      })
-      .onConflict((oc) => oc
-        .columns(["owner_id", "network_slug", "external_account_id"])
-        .doUpdateSet({
-          display_name: input.displayName ?? null,
-          status: "connected",
-          status_reason: null,
-          updated_at: now,
-        }))
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
-
-  async createSetupSession(input: CreateSetupSessionInput): Promise<SetupSession> {
-    const network = MESSAGING_NETWORKS.find((candidate) => candidate.slug === input.networkSlug && candidate.enabled);
-    if (!network) throw new MessagingError("bad_request", "unsupported network", 400);
-    await this.expireStaleSetupSessions(input.ownerId);
-
-    const setupId = prefixedId("setup");
-    const provider = getMessagingBridgeAccountProvider(this.providers, input.networkSlug);
-    let setupState: BridgeAccountSetupState;
-    try {
-      setupState = await provider.beginSetup({
-        ownerId: input.ownerId,
-        networkSlug: input.networkSlug,
-        setupId,
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err: unknown) {
-      console.error("[messages/repository] Bridge setup failed", err instanceof Error ? err.name : typeof err);
-      throw new MessagingError("provider_unavailable", "bridge setup failed", 503);
-    }
-
-    const expiresAt = setupState.expiresAt;
-    const row = await this.kysely
-      .insertInto("messaging_setup_sessions")
-      .values({
-        id: setupId,
-        owner_id: input.ownerId,
-        network_slug: input.networkSlug,
-        account_id: null,
-        status: "pending",
-        setup_url: setupState.setupUrl ?? null,
-        qr_code: setupState.qrCode ?? null,
-        pairing_code: setupState.pairingCode ?? null,
-        expires_at: expiresAt,
-      })
-      .returningAll()
-      .executeTakeFirstOrThrow();
-    return toSetupSession(row);
-  }
-
-  async completeSetupSession(input: CompleteSetupSessionInput): Promise<MessagingAccount> {
-    return this.kysely.transaction().execute(async (trx) => {
-      const setup = await trx
-        .selectFrom("messaging_setup_sessions")
-        .selectAll()
-        .where("owner_id", "=", input.ownerId)
-        .where("id", "=", input.setupId)
-        .forUpdate()
-        .executeTakeFirst();
-      if (!setup) throw new MessagingError("not_found", "setup not found", 404);
-      if (setup.status !== "pending") throw new MessagingError("conflict", "setup already completed", 409);
-      if (isSetupExpired(setup.expires_at)) {
-        await trx
-          .updateTable("messaging_setup_sessions")
-          .set({ status: "expired", updated_at: new Date().toISOString() })
-          .where("id", "=", setup.id)
-          .execute();
-        throw new MessagingError("expired", "setup expired", 410);
-      }
-
-      const accountRow = await this.upsertConnectedAccountForSetup(trx, {
-        ownerId: input.ownerId,
-        networkSlug: setup.network_slug,
-        externalAccountId: input.externalAccountId,
-        displayName: input.displayName,
-      });
-
-      const completedSetup = await trx
-        .updateTable("messaging_setup_sessions")
-        .set({ status: "complete", account_id: accountRow.id, updated_at: new Date().toISOString() })
-        .where("id", "=", setup.id)
-        .where("owner_id", "=", input.ownerId)
-        .where("status", "=", "pending")
-        .returningAll()
-        .executeTakeFirst();
-      if (!completedSetup) throw new MessagingError("conflict", "setup already completed", 409);
-
-      return toAccount(accountRow);
-    });
-  }
-
-  async disconnectAccount(input: DisconnectAccountInput): Promise<MessagingAccount> {
-    const account = await this.getAccount({ ownerId: input.ownerId }, input.accountId);
-    if (!account) throw new MessagingError("not_found", "account not found", 404);
-
-    const updated = await this.kysely.transaction().execute(async (trx) => {
-      if (input.retention === "delete_local_mapping") {
-        await trx
-          .deleteFrom("messaging_conversation_mappings")
-          .where("owner_id", "=", input.ownerId)
-          .where("account_id", "=", input.accountId)
-          .execute();
-      }
-
-      return toAccount(await trx
-        .updateTable("messaging_accounts")
-        .set({ status: "disconnected", status_reason: null, updated_at: new Date().toISOString() })
-        .where("owner_id", "=", input.ownerId)
-        .where("id", "=", input.accountId)
-        .returningAll()
-        .executeTakeFirstOrThrow());
-    });
-
-    if (account.status === "disconnected") {
-      return updated;
-    }
-
-    const provider = getMessagingBridgeAccountProvider(this.providers, account.networkSlug);
-    try {
-      await provider.disconnect({
-        ownerId: input.ownerId,
-        networkSlug: account.networkSlug,
-        accountId: input.accountId,
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err: unknown) {
-      console.error("[messages/repository] Bridge disconnect failed", err instanceof Error ? err.name : typeof err);
-      await this.kysely
-        .updateTable("messaging_accounts")
-        .set({ status: "error", status_reason: "bridge disconnect failed", updated_at: new Date().toISOString() })
-        .where("owner_id", "=", input.ownerId)
-        .where("id", "=", input.accountId)
-        .execute();
-      throw new MessagingError("provider_unavailable", "bridge disconnect failed", 503);
-    }
-
-    return updated;
   }
 
   async listConversations(
@@ -1132,12 +858,16 @@ export class MessagingKyselyRepository implements MessagingRepository {
           .execute();
       }
       if (replyRevoked || readRevoked) {
+        // A reply whose delivery already began records its real outcome (reply-dispatch.ts).
         await trx
           .updateTable("messaging_outgoing_replies")
           .set({ status: "cancelled", cancel_reason: "permission_revoked", updated_at: now })
           .where("owner_id", "=", input.ownerId)
           .where("room_id", "=", input.roomId)
-          .where("status", "in", ["draft", "approval_required", "sending"])
+          .where((eb) => eb.or([
+            eb("status", "in", ["draft", "approval_required"]),
+            eb.and([eb("status", "=", "sending"), eb("dispatch_started_at", "is", null)]),
+          ]))
           .execute();
       }
 
@@ -1247,12 +977,31 @@ export class MessagingKyselyRepository implements MessagingRepository {
     return this.updateReplyStatus(input.ownerId, input.replyId, { status: "sending" });
   }
 
+  /**
+   * A `sending` reply, or one recovery failed as `interrupted` while its delivery was still running,
+   * becomes sent; a reply cancelled meanwhile stays cancelled and is returned as is.
+   */
   async markReplySent(input: { ownerId: string; replyId: string; matrixEventId: string }): Promise<OutgoingReply> {
-    return this.updateReplyStatus(input.ownerId, input.replyId, { status: "sent", matrix_event_id: input.matrixEventId });
+    const row = await this.kysely
+      .updateTable("messaging_outgoing_replies")
+      .set({ status: "sent", matrix_event_id: input.matrixEventId, failure_code: null, updated_at: new Date().toISOString() })
+      .where("owner_id", "=", input.ownerId)
+      .where("id", "=", input.replyId)
+      .where((eb) => eb.or([
+        eb("status", "=", "sending"),
+        eb.and([eb("status", "=", "failed"), eb("failure_code", "=", "interrupted")]),
+      ]))
+      .returningAll()
+      .executeTakeFirst();
+    if (row) return toReply(row);
+    const current = await this.getReply({ ownerId: input.ownerId, replyId: input.replyId });
+    if (!current) throw new MessagingError("not_found", "reply not found", 404);
+    return current;
   }
 
+  /** Only a `sending` reply becomes failed; a reply cancelled meanwhile stays cancelled and is returned as is. */
   async markReplyFailed(input: { ownerId: string; replyId: string; failureCode: NonNullable<OutgoingReply["failureCode"]> }): Promise<OutgoingReply> {
-    return this.updateReplyStatus(input.ownerId, input.replyId, { status: "failed", failure_code: input.failureCode });
+    return this.updateReplyStatus(input.ownerId, input.replyId, { status: "failed", failure_code: input.failureCode }, "sending");
   }
 
   async listDrafts(
@@ -1266,7 +1015,8 @@ export class MessagingKyselyRepository implements MessagingRepository {
       .selectFrom("messaging_outgoing_replies")
       .selectAll()
       .where("owner_id", "=", scope.ownerId)
-      .where("status", "in", ["draft", "approval_required"]);
+      // Failed replies stay listed so the owner can retry (approve again) or cancel them.
+      .where("status", "in", ["draft", "approval_required", "failed"]);
     if (options.roomId) {
       query = query.where("room_id", "=", options.roomId);
     }
@@ -1306,7 +1056,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       if (!permission?.reply_enabled) throw new MessagingError("conflict", "reply permission missing", 409);
       return toReply(await trx
         .updateTable("messaging_outgoing_replies")
-        .set({ status: "sending", updated_at: new Date().toISOString() })
+        .set({ status: "sending", failure_code: null, dispatch_started_at: null, updated_at: new Date().toISOString() })
         .where("owner_id", "=", input.ownerId)
         .where("id", "=", input.replyId)
         .where("status", "=", input.baseStatus)
@@ -1316,10 +1066,16 @@ export class MessagingKyselyRepository implements MessagingRepository {
     return { replyId: reply.id, status: reply.status, matrixEventId: reply.matrixEventId };
   }
 
+  async claimReplyDispatch(input: { ownerId: string; replyId: string }): Promise<{ claimed: boolean; reply: OutgoingReply }> {
+    const { claimed, row } = await claimReplyDispatchRow(this.kysely, input);
+    if (!row) throw new MessagingError("not_found", "reply not found", 404);
+    return { claimed, reply: toReply(row) };
+  }
+
   async cancelReply(input: CancelReplyInput): Promise<ReplySendResult> {
     const existing = await this.getReply({ ownerId: input.ownerId, replyId: input.replyId });
     if (!existing) throw new MessagingError("not_found", "reply not found", 404);
-    if (!["draft", "approval_required"].includes(existing.status)) {
+    if (!["draft", "approval_required", "failed"].includes(existing.status)) {
       throw new MessagingError("conflict", "reply cannot be cancelled", 409);
     }
     const row = await this.kysely
@@ -1327,7 +1083,7 @@ export class MessagingKyselyRepository implements MessagingRepository {
       .set({ status: "cancelled", cancel_reason: input.reason, updated_at: new Date().toISOString() })
       .where("owner_id", "=", input.ownerId)
       .where("id", "=", input.replyId)
-      .where("status", "in", ["draft", "approval_required"])
+      .where("status", "in", ["draft", "approval_required", "failed"])
       .returningAll()
       .executeTakeFirst();
     if (!row) throw new MessagingError("conflict", "reply cannot be cancelled", 409);
@@ -1445,30 +1201,23 @@ export class MessagingKyselyRepository implements MessagingRepository {
     return { ruleId: row.id, status: "disabled" };
   }
 
-  private async expireStaleSetupSessions(ownerId: string): Promise<void> {
-    await this.kysely
-      .updateTable("messaging_setup_sessions")
-      .set({ status: "expired", updated_at: new Date().toISOString() })
-      .where("owner_id", "=", ownerId)
-      .where("status", "=", "pending")
-      .where("expires_at", "<=", new Date().toISOString())
-      .execute();
-  }
-
   private async updateReplyStatus(
     ownerId: string,
     replyId: string,
     patch: Partial<Pick<MessagingOutgoingRepliesTable, "status" | "matrix_event_id" | "failure_code" | "cancel_reason">>,
+    fromStatus?: OutgoingReply["status"],
   ): Promise<OutgoingReply> {
-    const row = await this.kysely
+    let update = this.kysely
       .updateTable("messaging_outgoing_replies")
       .set({ ...patch, updated_at: new Date().toISOString() })
       .where("owner_id", "=", ownerId)
-      .where("id", "=", replyId)
-      .returningAll()
-      .executeTakeFirst();
-    if (!row) throw new MessagingError("not_found", "reply not found", 404);
-    return toReply(row);
+      .where("id", "=", replyId);
+    if (fromStatus) update = update.where("status", "=", fromStatus);
+    const row = await update.returningAll().executeTakeFirst();
+    if (row) return toReply(row);
+    const current = fromStatus ? await this.getReply({ ownerId, replyId }) : null;
+    if (!current) throw new MessagingError("not_found", "reply not found", 404);
+    return current;
   }
 
   private async insertAuditEvent(
