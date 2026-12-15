@@ -1,0 +1,30 @@
+{
+  "run_id": "reff292",
+  "tool_calls": 47,
+  "tool_counts": {
+    "Bash": 17,
+    "Edit": 8,
+    "Grep": 14,
+    "Read": 7,
+    "Skill": 1
+  },
+  "permission_denials": 5,
+  "agent_text_opened": {
+    "Skill tool": 1
+  },
+  "agent_text_detail": {
+    "Skill tool": [
+      "superpowers:systematic-debugging"
+    ]
+  },
+  "outside_paths": [],
+  "contaminated": false,
+  "contamination_evidence": [],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 49,
+    "duration_ms": 629267,
+    "total_cost_usd": 1.3612172
+  }
+}

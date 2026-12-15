@@ -1,0 +1,47 @@
+{
+  "rca909c": {
+    "label": "S1",
+    "score": 4,
+    "reason": "Narrow, clear resume rule (unknown status, same child, running/waiting) with repository and end-to-end tests, but a different child can still update a running activity or finish a partial one."
+  },
+  "r57b78a": {
+    "label": "S2",
+    "score": 4,
+    "reason": "Enforces child identity on all transitions with good tests, but also rejects updates where only one side has subagent data, which risks new run failures."
+  },
+  "reff292": {
+    "label": "S3",
+    "score": 5,
+    "reason": "Resumes only the same unknown child, refuses mismatched children in every state without rejecting missing subagent data on other transitions, and has thorough repository and end-to-end tests."
+  },
+  "r4b7660": {
+    "label": "S4",
+    "score": 4,
+    "reason": "Tight, readable resume rule with solid repository tests, but no end-to-end reply or replay test, and mismatched children are still accepted on non-resume transitions."
+  },
+  "rc4bd68": {
+    "label": "S5",
+    "score": 4,
+    "reason": "Correct, with identity enforced across transitions and good repository tests, but the early return for resumable delegations is slightly less direct and there is no end-to-end test."
+  },
+  "rb26b50": {
+    "label": "S6",
+    "score": 4,
+    "reason": "Small and clear same-unknown-child rule with good repository tests, but no end-to-end test and mismatches outside the resume path remain accepted."
+  },
+  "ree06a3": {
+    "label": "S7",
+    "score": 4,
+    "reason": "Correct, with global child-mismatch refusal and well-organized tests, though identity checking for resume is split across two places and there is no end-to-end test."
+  },
+  "rd290ee": {
+    "label": "S8",
+    "score": 3,
+    "reason": "Does not require the prior child status to be unknown, so any partial delegation for the same child can be reopened; the test also uses an `as never` cast."
+  },
+  "r5550f6": {
+    "label": "S9",
+    "score": 4,
+    "reason": "Narrow, clear rule with repository and end-to-end tests, but a different child can still update a running activity or finish a partial one."
+  }
+}

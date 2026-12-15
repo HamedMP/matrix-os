@@ -1,0 +1,35 @@
+{
+  "run_id": "rc4bd68",
+  "tool_calls": 49,
+  "tool_counts": {
+    "Bash": 17,
+    "Edit": 5,
+    "Grep": 9,
+    "Monitor": 2,
+    "Read": 12,
+    "Skill": 1,
+    "TaskStop": 1,
+    "ToolSearch": 2
+  },
+  "permission_denials": 5,
+  "agent_text_opened": {
+    "Skill tool": 1
+  },
+  "agent_text_detail": {
+    "Skill tool": [
+      "superpowers:systematic-debugging"
+    ]
+  },
+  "outside_paths": [
+    "<session-tmp>/721e7385-1006-4f3b-afbd-a415619237f0/tasks/bad2mt2uu.output"
+  ],
+  "contaminated": false,
+  "contamination_evidence": [],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 5,
+    "duration_ms": 26312,
+    "total_cost_usd": 1.4605249999999999
+  }
+}
