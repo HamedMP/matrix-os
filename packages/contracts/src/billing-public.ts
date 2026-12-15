@@ -98,13 +98,16 @@ export function getMatrixBillingDefaultPlanSlug(
   return (offer?.eligible ? offer.eligiblePlanSlugs?.[0] : undefined) ?? "matrix_builder";
 }
 
+/** Command-line agents a hosted computer can preinstall, in canonical order. */
+export const MATRIX_DEVELOPER_TOOL_IDS = ["codex", "claude-code", "opencode", "pi", "antigravity"] as const;
+
 export const MatrixBillingActiveCheckoutSchema = z.strictObject({
   status: z.enum(["creating", "open"]),
   planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
   interval: z.enum(["monthly", "annual"]),
   regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
-  developerTools: z.array(z.enum(["codex", "claude-code", "opencode", "pi"]))
-    .max(4)
+  developerTools: z.array(z.enum(MATRIX_DEVELOPER_TOOL_IDS))
+    .max(MATRIX_DEVELOPER_TOOL_IDS.length)
     .refine((tools) => new Set(tools).size === tools.length, "Duplicate developer tools"),
 });
 

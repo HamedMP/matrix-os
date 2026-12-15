@@ -483,7 +483,7 @@ runcmd:
         chmod 0750 "/opt/matrix/bin/${optional_bin}"
       fi
     done
-    for cli in node npm npx claude codex opencode pi code-server uv uvx; do
+    for cli in node npm npx claude codex opencode pi agy code-server uv uvx; do
       if [ -x "/opt/matrix/runtime/node/bin/${cli}" ]; then
         ln -sf "/opt/matrix/runtime/node/bin/${cli}" "/usr/local/bin/${cli}"
       fi
