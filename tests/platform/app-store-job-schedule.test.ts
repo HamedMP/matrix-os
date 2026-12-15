@@ -10,7 +10,8 @@ import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-d
  * day, so the schedule lives in Postgres. Faults detected: a daily job that
  * never runs because every restart resets a process timer, a job that runs on
  * every check or on two workers at once, a failed run retried on every check,
- * and timers left running after shutdown.
+ * timers left running after shutdown, and Stripe conflicts (spec 2796
+ * double-billing guards) that are never swept after startup.
  */
 
 const NOW = new Date('2026-12-14T12:00:00.000Z');
@@ -90,6 +91,9 @@ describe('App Store job schedule', () => {
       APP_STORE_ISSUER_ID: '57246542-96fe-1a63-e053-0824d011072a',
     });
     const start = () => createAppStoreRuntime({ db, env: env(), featureFlags: undefined, backgroundWorkersEnabled: true });
+    /** A sweep is over once it has written its row. */
+    const sweptTimes = async (id: string) => (await db.executor.selectFrom('app_store_stripe_conflicts').select('attempts')
+      .where('stripe_subscription_id', '=', id).executeTakeFirstOrThrow()).attempts;
 
     it('checks the jobs soon after it starts, without waiting a full period', async () => {
       // Apple is unreachable here; the jobs log that and still count as run.
@@ -104,6 +108,66 @@ describe('App Store job schedule', () => {
           .toEqual(['daily', 'reconcile', 'sweep']));
         expect(apple.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/inApps/v1/notifications/history']);
       } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    /**
+     * The five-minute checks with only the interval and the clock faked: the Postgres pool keeps its own
+     * real timers, which a five-minute jump of fake setTimeout would fire mid-connect.
+     */
+    const conflictRuntime = async (subscriptionId: string, settleAppStoreConflict: () => Promise<never>) => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      await db.executor.insertInto('app_store_stripe_conflicts').values({
+        stripe_subscription_id: subscriptionId, clerk_user_id: 'user_conflict', direction: 'test_account', original_transaction_id: null,
+        status: 'pending', refund_id: null, refund_status: null, machine_id: null, resize_server_type: null, resize_status: null,
+        lease_until: null, created_at: NOW, updated_at: NOW, completed_at: null,
+      }).execute();
+      vi.useFakeTimers({ now: NOW, toFake: ['setInterval', 'clearInterval', 'Date'] });
+      return createAppStoreRuntime({
+        db, env: env(), featureFlags: undefined, backgroundWorkersEnabled: true, stripe: { settleAppStoreConflict },
+      });
+    };
+
+    it('sweeps Stripe conflicts on every five-minute check', async () => {
+      // Stripe cannot be reached yet, so the conflict comes due again a few minutes later each time.
+      const settleAppStoreConflict = vi.fn(async (): Promise<never> => { throw new Error('Stripe unreachable'); });
+      const runtime = await conflictRuntime('sub_wiring', settleAppStoreConflict);
+      // Only once a sweep is over is the next check certain to sweep again.
+      const swept = async (times: number) => {
+        await vi.waitFor(async () => expect(await sweptTimes('sub_wiring')).toBe(times));
+        expect(settleAppStoreConflict).toHaveBeenCalledTimes(times);
+      };
+      try {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await swept(1);
+        expect(settleAppStoreConflict).toHaveBeenCalledWith(expect.objectContaining({ subscriptionId: 'sub_wiring', refundRound: 0 }));
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await swept(2);
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await swept(3);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    it('runs Apple\'s jobs while a slow conflict sweep is still going', async () => {
+      let finish = () => {};
+      const settleAppStoreConflict = vi.fn(() => new Promise<never>((_, reject) => { finish = () => reject(new Error('Stripe slow')); }));
+      const runtime = await conflictRuntime('sub_slow', settleAppStoreConflict);
+      try {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await vi.waitFor(() => expect(settleAppStoreConflict).toHaveBeenCalledTimes(1));
+        await vi.waitFor(async () => expect((await lastRun()).filter((row) => row.completed_at).map((row) => row.job).sort())
+          .toEqual(['daily', 'reconcile', 'sweep']));
+        // Checks after the row's lease ran out skip the sweep still going rather than starting a second one.
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(settleAppStoreConflict).toHaveBeenCalledTimes(1);
+      } finally {
+        // The sweep writes its row before the database goes away.
+        finish();
+        await vi.waitFor(async () => expect(await sweptTimes('sub_slow')).toBe(1));
         await runtime.shutdown();
       }
     });

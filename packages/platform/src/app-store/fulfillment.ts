@@ -77,7 +77,7 @@ async function applySubscription(
   const result = await applyAppStoreEntitlement(trx, {
     clerkUserId, subscription: stored, runtimeCatalog: input.runtimeCatalog, freeOwner, pages, now,
   });
-  // Paid twice. Taking over a Stripe computer is the notification layer's named write.
+  // Another App Store subscription keeps the owner (a live Stripe plan was taken over instead).
   if (result === 'billed_elsewhere') throw new Refusal('billed_elsewhere');
   return result;
 }

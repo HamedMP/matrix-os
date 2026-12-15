@@ -325,7 +325,7 @@ export async function freeEntitlementToRestoreAfterCompensation(db: PlatformDB, 
 }): Promise<BillingEntitlement | null> {
   if (!await compensationHoldsSubscription(db, input.stripeSubscriptionId)) return null;
   // The App Store bills this owner now (spec 2796): the free plan never replaces it.
-  if (await appStoreBillsOwner(db, input.clerkUserId, input.at)) return null;
+  if (await appStoreBillsOwner(db, input.clerkUserId)) return null;
   const since = await freeOwnerSince(db, input.clerkUserId);
   if (!since) return null;
   const subscriptions = await db.executor.selectFrom('billing_subscriptions')

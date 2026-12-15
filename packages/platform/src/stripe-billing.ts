@@ -1,6 +1,7 @@
 import Stripe from 'stripe';
 import { createHash } from 'node:crypto';
 import { compensateFreeOwnerCheckoutWithStripe } from './billing/free-owner-stripe-compensation.js';
+import { settleAppStoreConflictWithStripe } from './billing/app-store-conflict-stripe.js';
 import type {
   StripeBillingClient,
   StripeAiCreditCheckoutSessionInput,
@@ -173,6 +174,10 @@ export function createStripeBillingClient(options: {
       return compensateFreeOwnerCheckoutWithStripe(stripe, input);
     },
 
+    async settleAppStoreConflict(input) {
+      return settleAppStoreConflictWithStripe(stripe, input);
+    },
+
     async expireCheckoutSession(id) {
       let session: Stripe.Checkout.Session;
       try {
@@ -276,6 +281,7 @@ export function createUnavailableStripeBillingClient(): StripeBillingClient {
     createAiCreditCheckoutSession: unavailable,
     expireCheckoutSession: unavailable,
     compensateFreeOwnerCheckout: unavailable,
+    settleAppStoreConflict: unavailable,
     retrieveCheckoutSession: unavailable,
     retrieveRecurringPrice: unavailable,
     createPortalSession: unavailable,
