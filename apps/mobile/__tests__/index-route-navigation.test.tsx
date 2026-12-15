@@ -2,8 +2,9 @@
 // navigators, over a stand-in of the shell's route tree. The chat screen also
 // answers at `/`, so only real routing shows where the gate's redirects land.
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { act, screen } from "@testing-library/react-native";
-import { router, Slot, Stack } from "expo-router";
+import { Text } from "react-native";
+import { act, fireEvent, screen } from "@testing-library/react-native";
+import { router, Slot, Stack, useNavigationContainerRef } from "expo-router";
 import { Tabs } from "expo-router/tabs";
 import { renderRouter, type RenderRouterResult } from "expo-router/testing-library";
 
@@ -28,19 +29,31 @@ jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null })
 // gate's screens cannot load. Which phase the gate is handed is what matters
 // here; how it draws each phase is covered in index-route.test.tsx.
 jest.mock("@/components/purchase/JourneyWithPlans", () => {
-  const { Text } = jest.requireActual("react-native");
+  const { Text, View } = jest.requireActual("react-native");
   return {
-    JourneyWithPlans: ({ result }: { result: { status: string; journey?: { phase: string } } | null }) => (
-      <Text testID="journey-gate">{result === null ? "loading" : result.journey?.phase ?? result.status}</Text>
+    JourneyWithPlans: ({ result, openPlansOnArrival }: {
+      result: { status: string; journey?: { phase: string } } | null;
+      openPlansOnArrival?: boolean;
+    }) => (
+      <View>
+        <Text testID="journey-gate">{result === null ? "loading" : result.journey?.phase ?? result.status}</Text>
+        {openPlansOnArrival ? <Text testID="plans-on-arrival">plans</Text> : null}
+      </View>
     ),
   };
 });
 
 import Index from "../app/index";
+import { showPlansFromBilling } from "../lib/app-store/see-plans";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
 import { HOSTED_GATEWAY, HOSTED_GATEWAY_URL } from "../lib/storage";
 
 const Empty = () => null;
+// Billing's See plans (7.3b) as the screen calls it; the screen itself is covered in app-store-billing.test.tsx.
+function Billing() {
+  const navigation = useNavigationContainerRef();
+  return <Text onPress={() => void showPlansFromBilling(navigation, "user_a")}>See plans</Text>;
+}
 const ROUTES = {
   _layout: () => <Stack />,
   index: Index,
@@ -55,7 +68,7 @@ const ROUTES = {
   // The chat screen: like the gate, its URL is `/`.
   "(drawer)/(tabs)/(chats)/index": Empty,
   "(drawer)/(tabs)/settings": Empty,
-  "settings-detail/billing": Empty,
+  "settings-detail/billing": Billing,
 };
 
 const CHAT_SCREEN = ["(drawer)", "(tabs)", "(chats)"];
@@ -184,6 +197,24 @@ it.each([
   expect(app.getSegments()).toEqual(CHAT_SCREEN);
   expect(rootStackRoutes()).toEqual(["(drawer)"]);
   expect(await wasJourneyConnectable("user_a")).toBe(true);
+});
+
+it("opens the gate on plans from Billing's See plans, with nothing of the shell under it (7.3b)", async () => {
+  const settle = await launchFromMemory();
+  await settle({ status: "ok", journey: { phase: "ready", detail: "detail", nextAction: { kind: "open" } } });
+  await flush();
+  await act(async () => { router.push("/settings-detail/billing" as never); });
+  // The plan has ended: the gate asks again and gets that answer.
+  mockFetchMobileJourney.mockResolvedValue(PLAN_ENDED);
+
+  await act(async () => { fireEvent.press(screen.getByText("See plans")); });
+  await flush();
+
+  expect(rootStackRoutes()).toEqual(["index"]);
+  expect(app.getSegments()).toEqual([]);
+  expect(screen.getByTestId("journey-gate").props.children).toBe("plan_required");
+  expect(screen.getByTestId("plans-on-arrival")).toBeTruthy();
+  expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
 it("stays on the computer when the live journey confirms the remembered answer", async () => {

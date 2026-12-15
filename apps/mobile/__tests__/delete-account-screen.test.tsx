@@ -15,6 +15,11 @@ jest.mock("@/lib/account-records-file", () => ({
   saveAccountRecords: (json: string) => mockSaveAccountRecords(json),
 }));
 
+// App Store owners (7.7) are covered by app-store-billing.test.tsx.
+jest.mock("@/lib/queries/use-app-store-billing", () => ({
+  useAppStoreBilling: () => ({ status: null }),
+}));
+
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert, Linking } from "react-native";

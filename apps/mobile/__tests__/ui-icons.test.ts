@@ -24,6 +24,10 @@ import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import GoogleIcon from "@hugeicons/core-free-icons/GoogleIcon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import CreditCardIcon from "@hugeicons/core-free-icons/CreditCardIcon";
+import ArrowDataTransferHorizontalIcon from "@hugeicons/core-free-icons/ArrowDataTransferHorizontalIcon";
+import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
+import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import HourglassIcon from "@hugeicons/core-free-icons/HourglassIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
@@ -102,11 +106,16 @@ describe("role icons", () => {
       WifiOffIcon: WifiOff01Icon,
       HourglassIcon,
       RestorePurchasesIcon: RotateLeft01Icon,
+      CreditCardIcon,
+      ChangePlanIcon: ArrowDataTransferHorizontalIcon,
+      CreditIcon: SparklesIcon,
+      SuccessIcon: CheckmarkCircle02Icon,
+      ExternalLinkIcon: ArrowUpRight01Icon,
     });
   });
 
-  it("exports nothing but the 50 roles", () => {
-    expect(Object.keys(icons)).toHaveLength(50);
+  it("exports nothing but the 55 roles", () => {
+    expect(Object.keys(icons)).toHaveLength(55);
     for (const icon of Object.values(icons)) {
       expect(Array.isArray(icon)).toBe(true);
     }

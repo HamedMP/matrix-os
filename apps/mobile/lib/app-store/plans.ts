@@ -22,7 +22,11 @@ export function paywallPlans(products: AppStoreProducts): PaywallPlan[] {
 
 /** "2 vCPU · 4 GB RAM · 80 GB disk": the plan's machine in that region. */
 export function machineLine(plan: PaywallPlan, regionSlug: MatrixHostedBillingRegionSlug): string {
-  const machine = plan.machines.find((candidate) => candidate.regionSlug === regionSlug) ?? plan.machines[0]!;
+  return machineSpec(plan.machines.find((candidate) => candidate.regionSlug === regionSlug) ?? plan.machines[0]!);
+}
+
+/** "2 vCPU · 4 GB RAM · 80 GB disk" */
+export function machineSpec(machine: { vcpus: number; memoryGb: number; diskGb: number }): string {
   return `${machine.vcpus} vCPU · ${machine.memoryGb} GB RAM · ${machine.diskGb} GB disk`;
 }
 

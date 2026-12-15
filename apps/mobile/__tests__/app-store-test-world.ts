@@ -56,6 +56,10 @@ export class FakeStoreKit {
   /** Answers requestPurchase in place of `next`: what StoreKit returns, after any events the test sends. */
   respond: ((sku: string, appAccountToken: string | null) => unknown) | null = null;
   syncs = 0;
+  /** Times Apple's manage-subscriptions sheet opened. */
+  manageSheets = 0;
+  /** Apple's manage-subscriptions sheet fails to open. */
+  manageSheetError: Error | null = null;
 
   /** The native module expo-iap reads; installed under globalThis.expo.modules. */
   readonly module = {
@@ -114,6 +118,11 @@ export class FakeStoreKit {
     },
     getAvailableItems: async () => [...this.entitlements.values()],
     getPendingTransactionsIOS: async () => [...this.unfinished.values()],
+    showManageSubscriptionsIOS: async () => {
+      if (this.manageSheetError) throw this.manageSheetError;
+      this.manageSheets += 1;
+      return [];
+    },
     syncIOS: async () => {
       this.syncs += 1;
       return true;
