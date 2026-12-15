@@ -1,0 +1,90 @@
+// Slice routes: POST /views/:id/data and POST /compose. Faults caught: a data
+// call reaching routes other than the registered ones, a failed compose
+// returning provider details, and compose turns piling up for one owner.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { KyselyPGlite } from "kysely-pglite";
+import type { Context } from "hono";
+import { BlackboardRepository } from "../../../packages/gateway/src/blackboard/repository.js";
+import { BlackboardService } from "../../../packages/gateway/src/blackboard/service.js";
+import { BlackboardSubscriptionHub } from "../../../packages/gateway/src/blackboard/subscriptions.js";
+import { createBlackboardRoutes } from "../../../packages/gateway/src/blackboard/routes.js";
+import { createBlockCatalog, viewValidator } from "../../../packages/gateway/src/blackboard/validate.js";
+
+const catalog = createBlockCatalog();
+const reply = JSON.stringify({
+  name: "Apps",
+  kind: "app",
+  summary: "Your apps",
+  sources: { apps: { op: "apps.list" } },
+  root: { id: "n_root", type: "layout.stack", children: [{ id: "n_count", type: "stat", props: { label: "Apps installed" }, bind: { value: "apps | count" } }] },
+});
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("blackboard data and compose routes", () => {
+  let repository: BlackboardRepository;
+  let internalFetch: ReturnType<typeof vi.fn>;
+  let app: ReturnType<typeof createBlackboardRoutes>;
+
+  beforeEach(async () => {
+    repository = new BlackboardRepository((await KyselyPGlite.create()).dialect, { validate: viewValidator(catalog) });
+    await repository.bootstrap();
+    internalFetch = vi.fn(async (_c: Context, path: string) => {
+      if (path === "/api/bridge/ai") return json({ text: reply });
+      if (path === "/api/apps") return json([{ slug: "notes", name: "Notes" }, { slug: "tasks", name: "Tasks" }]);
+      return json({ chats: [], agents: [] });
+    });
+    const service = new BlackboardService({ repository, catalog, hub: new BlackboardSubscriptionHub(), log: { warn: vi.fn() } });
+    app = createBlackboardRoutes({ service, gate: { isEnabled: async () => true }, getUserId: () => "user_a", internalFetch });
+  });
+
+  afterEach(async () => {
+    await repository.destroy();
+  });
+
+  const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("composes a view from the owner's words through the owner's AI route", async () => {
+    const response = await post("/compose", { text: "show my apps" });
+    expect(response.status).toBe(201);
+    const { viewId, summary } = (await response.json()) as { viewId: string; summary: string };
+    expect(summary).toBe("Your apps");
+    const aiCall = internalFetch.mock.calls.find(([, path]) => path === "/api/bridge/ai")!;
+    expect(JSON.parse(aiCall[2].body)).toMatchObject({ app: "blackboard" });
+    const data = await post(`/views/${viewId}/data`, {});
+    expect(await data.json()).toEqual({ results: { apps: { rows: [{ slug: "notes", name: "Notes" }, { slug: "tasks", name: "Tasks" }] } } });
+  });
+
+  it("answers a failed compose with a fixed message and the rules, not the model's words", async () => {
+    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ text: "I refuse. Internal route db://secret" }) : json([])));
+    const response = await post("/compose", { text: "show my apps" });
+    expect(response.status).toBe(422);
+    const text = await response.text();
+    expect(text).not.toMatch(/refuse|secret/);
+  });
+
+  it("tells the owner when their AI route is not reachable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ error: "App AI access denied" }, 403) : json([])));
+    const response = await post("/compose", { text: "show my apps" });
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toMatch(/AI providers in Settings/);
+    warn.mockRestore();
+  });
+
+  it("refuses a second turn while one is running", async () => {
+    let release!: () => void;
+    internalFetch.mockImplementation(async (_c: Context, path: string) => {
+      if (path === "/api/bridge/ai") {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return json({ text: reply });
+      }
+      return json([]);
+    });
+    const first = post("/compose", { text: "show my apps" });
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const second = await post("/compose", { text: "again" });
+    expect(second.status).toBe(429);
+    release();
+    expect((await first).status).toBe(201);
+  });
+});

@@ -28,6 +28,13 @@ describe("blackboard validator", () => {
       expect(rules(withChildren([{ id: "n_x", type: "chart.nope" }]))).toContain("unknown-type");
     });
 
+    it("refuses a source operation the blackboard does not offer", () => {
+      const view = { ...moneyView(), sources: { ...moneyView().sources, shell: { op: "terminal.tab.attach" } } };
+      expect(rules(view)).toContain("unknown-source");
+      const ok = { ...moneyView(), sources: { ...moneyView().sources, apps: { op: "apps.list" } } };
+      expect(rules(ok)).not.toContain("unknown-source");
+    });
+
     it("refuses children outside a block's limits", () => {
       expect(rules(withChildren([{ id: "n_split", type: "layout.split", children: [text("n_a")] }]))).toContain("children");
       expect(rules(withChildren([{ id: "n_stat", type: "stat", children: [text("n_a")] }]))).toContain("children");

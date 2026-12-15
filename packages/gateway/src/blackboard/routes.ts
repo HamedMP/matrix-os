@@ -12,6 +12,8 @@ import { isRequestPrincipalError, mapRequestPrincipalError } from "../request-pr
 import { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationError } from "./repository.js";
 import type { BlackboardService } from "./service.js";
 import type { BlackboardGate } from "./flag.js";
+import { composeView, ComposeFailedError } from "./compose.js";
+import { resolveViewSources, sampleSources } from "./sources.js";
 
 const LIMITS = { spec: 256 * 1024, patch: 64 * 1024, small: 4 * 1024, delete: 1024 } as const;
 const MutationId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -25,12 +27,41 @@ const Schemas = {
   patchSpace: z.strictObject({ baseRevision: z.int().min(1), mutationId: MutationId, patch: SpacePatchSchema }),
   restore: z.strictObject({ revision: z.int().min(1), mutationId: MutationId }),
   fork: z.strictObject({ name: z.string().trim().min(1).max(60) }),
+  compose: z.strictObject({ text: z.string().trim().min(1).max(8_000), viewId: ViewIdSchema.optional() }),
+  data: z.strictObject({}),
 };
+
+const COMPOSE_PER_MINUTE = 30;
+const MAX_TRACKED_OWNERS = 64;
+
+/** One compose turn at a time per owner, and at most 30 a minute. Both registries are capped. */
+class ComposeLimiter {
+  private readonly running = new Set<string>();
+  private readonly started = new Map<string, number[]>();
+
+  acquire(ownerId: string, now = Date.now()): boolean {
+    const recent = (this.started.get(ownerId) ?? []).filter((at) => now - at < 60_000);
+    if (this.running.has(ownerId) || recent.length >= COMPOSE_PER_MINUTE) return false;
+    if (!this.started.has(ownerId) && this.started.size >= MAX_TRACKED_OWNERS) {
+      const oldest = this.started.keys().next().value;
+      if (oldest !== undefined) this.started.delete(oldest);
+    }
+    this.started.set(ownerId, [...recent, now]);
+    this.running.add(ownerId);
+    return true;
+  }
+
+  release(ownerId: string): void {
+    this.running.delete(ownerId);
+  }
+}
 
 export interface BlackboardRouteDeps {
   service: BlackboardService;
   gate: Pick<BlackboardGate, "isEnabled">;
   getUserId: (c: Context) => string;
+  /** Calls another gateway route in-process as the same caller (sources, the owner's AI route). */
+  internalFetch?: (c: Context, path: string, init?: { method?: string; body?: string }) => Promise<Response>;
 }
 
 class UnauthorizedError extends Error {}
@@ -144,5 +175,49 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
   }));
 
   app.get("/blocks", handle(async (c) => c.json(deps.service.blocks())));
+
+  app.post("/views/:id/data", limit(LIMITS.small), handle(async (c, userId) => {
+    const id = param(c);
+    await body(c, Schemas.data);
+    if (!deps.internalFetch) throw new Error("Blackboard data is not configured");
+    const { view } = await deps.service.getView(userId, id);
+    return c.json({ results: await resolveViewSources(view, (path) => deps.internalFetch!(c, path)) });
+  }));
+
+  const limiter = new ComposeLimiter();
+  app.post("/compose", limit(16 * 1024), handle(async (c, userId) => {
+    const input = await body(c, Schemas.compose);
+    if (!deps.internalFetch) throw new Error("Blackboard compose is not configured");
+    if (!limiter.acquire(userId)) return c.json({ error: "Matrix is already working on this. Try again in a moment." }, 429);
+    try {
+      const fetchInternal = (path: string) => deps.internalFetch!(c, path);
+      const result = await composeView({
+        repository: deps.service.repository,
+        catalog: deps.service.catalog,
+        ownerId: userId,
+        text: input.text,
+        ...(input.viewId ? { viewId: input.viewId } : {}),
+        samples: () => sampleSources(fetchInternal),
+        generate: async (prompt) => {
+          const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt }) });
+          if (!response.ok) throw new Error(`AI route answered ${response.status}`);
+          const answer = z.object({ text: z.string() }).parse(await response.json());
+          return answer.text;
+        },
+      });
+      deps.service.notifyComposed(userId, result);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof ComposeFailedError) {
+        const message = error.reason === "model"
+          ? "Matrix could not reach your AI model. Check AI providers in Settings."
+          : "Matrix could not build that view. Try saying it another way.";
+        return c.json({ error: message, issues: error.issues.slice(0, 20).map(({ rule, nodeId }) => ({ rule, ...(nodeId ? { nodeId } : {}) })) }, 422);
+      }
+      throw error;
+    } finally {
+      limiter.release(userId);
+    }
+  }));
   return app;
 }

@@ -30,7 +30,7 @@ export interface BlockSummary {
 
 export class BlackboardService {
   readonly repository: BlackboardRepository;
-  private readonly catalog: BlockCatalog;
+  readonly catalog: BlockCatalog;
   private readonly hub: BlackboardSubscriptionHub;
   private readonly mirror: BlackboardMirror | null;
   private readonly mirrorOwnerId: string | null;
@@ -95,6 +95,11 @@ export class BlackboardService {
     const result = await this.repository.forkView(ownerId, id, input);
     this.after(ownerId, () => this.hub.broadcastOwner(ownerId, { type: "view.created", viewId: result.id, revision: result.revision }));
     return result;
+  }
+
+  /** A compose turn committed through the repository directly; tell subscribers and the mirror. */
+  notifyComposed(ownerId: string, result: { viewId: string; revision: number }): void {
+    this.after(ownerId, () => this.hub.broadcastOwner(ownerId, { type: "view.patched", viewId: result.viewId, revision: result.revision, author: "kernel" }));
   }
 
   /** Manifests as the kernel and shell read them: no schemas, no examples, no code. */
