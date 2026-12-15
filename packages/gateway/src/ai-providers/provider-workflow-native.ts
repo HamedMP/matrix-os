@@ -1,5 +1,7 @@
 import { PI_VERIFIED_VERSION } from "./pi-settings-auth.js";
 import { createHermesTerminalWorkflow } from "./hermes-terminal-workflow.js";
+import { antigravityInstallCommand, createAntigravityTerminalWorkflow } from "./antigravity-terminal-workflow.js";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 import type { createHermesTerminalLoginRuntime } from "./hermes-terminal-login.js";
 import type { createGenericNativeWriter, GenericNativeWriterProfile } from "./generic-native-writer.js";
 import type { createHermesSettingsConnection } from "./hermes-settings-auth.js";
@@ -56,6 +58,8 @@ export async function createNativeProviderWorkflowAdapters(options: {
   profileGuard?: NativeProviderProfileGuard;
   genericWriter?: ReturnType<typeof createGenericNativeWriter>;
   inventory?: () => Promise<AiProviderSnapshotV3['drivers']>;
+  /** Shared bounded `agy models` probe: Antigravity sign-in completion and install confirmation. */
+  antigravityProbe?: AntigravityCliProbe;
   hostControl?: {
     available: boolean;
     run(action: 'cancel-install', harness: 'hermes' | 'openclaw'): Promise<void>;
@@ -102,13 +106,11 @@ export async function createNativeProviderWorkflowAdapters(options: {
   if (snapshot.access.mode !== 'writable')
     return [];
   const inventory = options.inventory ? await options.inventory() : [];
-  type WorkflowHarnessRow = Pick<typeof snapshot.harnesses[number], 'id' | 'displayName' | 'installState' | 'loginMethods' | 'selectedAccountId'>
-    & { harness: Exclude<typeof snapshot.harnesses[number]['harness'], 'antigravity'> };
-  // Antigravity has no workflow adapter yet; it must not fall through to OpenCode's.
-  const rows: WorkflowHarnessRow[] = snapshot.harnesses.flatMap(row => row.harness === 'antigravity' ? [] : [{ ...row, harness: row.harness, loginMethods: [...row.loginMethods] }]);
+  const rows: Array<Pick<typeof snapshot.harnesses[number], 'id' | 'harness' | 'displayName' | 'installState' | 'loginMethods' | 'selectedAccountId'>> = snapshot.harnesses.map(row => ({ ...row, loginMethods: [...row.loginMethods] }));
+  // A signed-out agy has no Settings row until its first sign-in; its driver row makes Sign in with Google reachable.
   for (const driver of inventory) {
     const kind = driver.id === 'claude_code' ? 'claude' : driver.id;
-    if (!['claude', 'codex', 'pi', 'opencode', 'hermes', 'openclaw'].includes(kind) || rows.some(row => row.harness === kind))
+    if (!['claude', 'codex', 'pi', 'opencode', 'hermes', 'openclaw', 'antigravity'].includes(kind) || rows.some(row => row.harness === kind))
       continue;
     rows.push({ id: `harness_${driver.id}`, harness: kind as typeof rows[number]['harness'], displayName: driver.displayName, installState: driver.installState, loginMethods: [], selectedAccountId: null });
   }
@@ -126,8 +128,12 @@ export async function createNativeProviderWorkflowAdapters(options: {
       opencodeCapability = await options.openclawConnection.capabilities();
     }
     if (harness.harness === "hermes" && harness.installState === "installed" && options.hermesConnection) opencodeCapability = await options.hermesConnection.capabilities();
-    const settingsConnection = harness.harness === "hermes" ? options.hermesConnection : harness.harness === "openclaw" ? options.openclawConnection : harness.harness === "pi" ? options.piConnection : options.opencodeConnection;
+    const settingsConnection = harness.harness === "hermes" ? options.hermesConnection : harness.harness === "openclaw" ? options.openclawConnection : harness.harness === "pi" ? options.piConnection : harness.harness === "opencode" ? options.opencodeConnection : undefined;
     const packageName = harness.harness in packages ? packages[harness.harness as keyof typeof packages] : null;
+    const antigravity = harness.harness === 'antigravity';
+    // Antigravity owns its Google sign-in; the Settings login coordinator has no Antigravity path.
+    const canAntigravityLogin = antigravity && harness.installState === 'installed' && !!options.antigravityProbe;
+    const antigravityInstall = antigravity && !!options.antigravityProbe;
     const canHermesLogin = harness.harness === 'hermes' && harness.installState === 'installed' && !!options.genericWriter && typeof options.terminal.getCommandResult === 'function' && await options.hermesTerminalLogin?.available() === true;
     const canLogin = harness.installState === 'installed' && harness.loginMethods.includes('terminal') && (harness.harness === 'claude' || harness.harness === 'codex' && snapshot.access.mode === 'writable');
     const canBrowserLogin = canLogin && harness.harness === 'claude' && !!options.claudeBrowserLogin;
@@ -136,12 +142,12 @@ export async function createNativeProviderWorkflowAdapters(options: {
       discoverExistingCodexLogin(options.store, snapshot, harness.id),
     ]) : [];
     const system = harness.harness === 'hermes' || harness.harness === 'openclaw';
-    const keyAdapter = harness.installState === 'installed' ? options.verifyKeys?.[harness.harness] : undefined;
+    const keyAdapter = harness.installState === 'installed' && !antigravity ? options.verifyKeys?.[harness.harness as keyof NonNullable<typeof options.verifyKeys>] : undefined;
     const loginMethods: NonNullable<ProviderWorkflowStart['method']>[] = [
       ...(canBrowserLogin ? ['browser' as const] : []),
       ...(captureExistingCodexLogin ? ['existing_codex' as const] : []),
       ...(canDeviceLogin ? ['device_code' as const] : []),
-      ...(canLogin || canHermesLogin ? ['terminal' as const] : []),
+      ...(canLogin || canHermesLogin || canAntigravityLogin ? ['terminal' as const] : []),
     ];
     const apiKeyProviders = opencodeCapability.apiKey && settingsConnection && "apiKeyProviders" in settingsConnection
       ? [...await settingsConnection.apiKeyProviders()] : opencodeCapability.apiKey ? ['openai' as const] : keyAdapter && ['claude', 'codex'].includes(harness.harness) ? [harness.harness === 'claude' ? 'anthropic' as const : 'openai' as const] : [];
@@ -167,7 +173,7 @@ export async function createNativeProviderWorkflowAdapters(options: {
       harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName, installState: harness.installState,
       loginMethods, apiKeyProviders,
       connectionOptions: nativeWorkflowConnectionOptions({ harness: harness.harness, methods: loginMethods, keyProviders: apiKeyProviders }),
-      install: (!!packageName || system && hostControl.available) && harness.installState !== 'installed', uninstall: !!packageName && managed || system && hostControl.available,
+      install: (!!packageName || system && hostControl.available || antigravityInstall) && harness.installState !== 'installed', uninstall: !!packageName && managed || system && hostControl.available,
       ...(opencodeCapability.apiKey && settingsConnection ? { verifyKey: settingsConnection.verifyKey } : keyAdapter ? { async verifyKey(key) {
         if (keyAdapter.connect) return keyAdapter.connect(key, () => enableConnectedKey(harness.id, `key-connect-${randomUUID()}`, key.providerId));
         await keyAdapter(key);
@@ -178,6 +184,12 @@ export async function createNativeProviderWorkflowAdapters(options: {
           if (!canHermesLogin || !options.hermesTerminalLogin || !options.genericWriter) throw new ProviderWorkflowNotStartedError();
           return createHermesTerminalWorkflow({ harnessInstanceId: harness.id, runtime: options.hermesTerminalLogin, terminal: options.terminal, store: options.store, writer: options.genericWriter })({request,connectionOption,publish,registerCleanup});
         }
+        if (antigravity && request.kind === 'login') {
+          if (!canAntigravityLogin || !options.antigravityProbe) throw new ProviderWorkflowNotStartedError();
+          return createAntigravityTerminalWorkflow({ harnessInstanceId: harness.id, probe: options.antigravityProbe, terminal: options.terminal, store: options.store })({ request, connectionOption, publish, registerCleanup });
+        }
+        // Antigravity is never uninstalled from Settings and installs only through Google's installer.
+        if (antigravity && (request.kind !== 'install' || !antigravityInstall)) throw new ProviderWorkflowNotStartedError();
         const codexTerminalLogin = harness.harness === 'codex' && request.kind === 'login' && request.method === 'terminal';
         const codexExistingLogin = harness.harness === 'codex' && request.kind === 'login' && request.method === 'existing_codex';
         if (request.kind === 'login' && harness.harness !== 'claude' && !(harness.harness === 'codex'
@@ -316,11 +328,11 @@ export async function createNativeProviderWorkflowAdapters(options: {
           const tabName = `provider-workflow-native-${harness.harness}-${request.kind}-${randomUUID().slice(0, 8)}`;
           uncertainName = tabName;
           try {
-            if (!(packageName || system && hostControl.available) || request.kind === 'uninstall' && !(managed || system && hostControl.available))
+            if (!(packageName || system && hostControl.available || antigravityInstall) || request.kind === 'uninstall' && !(managed || system && hostControl.available))
               throw new ProviderWorkflowError('unavailable');
             const workspace = await options.terminal.ensureWorkspace();
             const versioned = harness.harness === 'codex' ? CODEX_VERIFIED_NPM_PACKAGE : harness.harness === 'pi' ? `${packageName}@${PI_VERIFIED_VERSION}` : `${packageName}@latest`;
-            const command = system ? `sudo -n /opt/matrix/bin/matrix-agent-runtime-control ${request.kind} ${harness.harness}` : `${quote(`${prefix}/bin/npm`)} ${request.kind === 'install' ? 'install' : 'uninstall'} -g --prefix ${quote(prefix)} ${request.kind === 'uninstall' || harness.harness === 'pi' ? '--ignore-scripts ' : ''}${quote(request.kind === 'install' ? versioned : packageName!)}`;
+            const command = antigravity ? antigravityInstallCommand(prefix) : system ? `sudo -n /opt/matrix/bin/matrix-agent-runtime-control ${request.kind} ${harness.harness}` : `${quote(`${prefix}/bin/npm`)} ${request.kind === 'install' ? 'install' : 'uninstall'} -g --prefix ${quote(prefix)} ${request.kind === 'uninstall' || harness.harness === 'pi' ? '--ignore-scripts ' : ''}${quote(request.kind === 'install' ? versioned : packageName!)}`;
             launchRequested = true; launchMayExist = true;
             const tab = await options.terminal.createTab(workspace.id, { name: tabName, cwd: '', ...(harness.harness === 'codex' || harness.harness === 'claude' ? { agent: { providerId: harness.harness } } : {}), command: ['sh', '-lc', command] });
             ref = { workspaceId: tab.workspaceId, tabId: tab.id };
@@ -425,6 +437,12 @@ export async function createNativeProviderWorkflowAdapters(options: {
               }
               else await confirmNativeLogin(request.idempotencyKey, nativeLoginStartRevision, () => !codexTerminalLogin || !completionAbort.signal.aborted);
               publish({ state: 'succeeded', safeFailure: null });
+              return;
+            }
+            if (antigravity) {
+              // No Settings row or catalog entry exists before sign-in; the binary probe is the install truth.
+              const installed = (await options.antigravityProbe!({ refresh: true })).state !== 'missing';
+              publish({ state: installed ? 'succeeded' : 'failed', safeFailure: installed ? null : 'unavailable' });
               return;
             }
             const confirmed = await options.store.getSnapshot({ refresh: true });

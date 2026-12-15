@@ -1,4 +1,7 @@
-import { CODEX_TERMINAL_LAUNCH_COMMAND, CODEX_VERIFIED_NPM_PACKAGE } from "@matrix-os/contracts";
+import { ANTIGRAVITY_INSTALLER_URL, CODEX_TERMINAL_LAUNCH_COMMAND, CODEX_VERIFIED_NPM_PACKAGE, officialInstallerCommand } from "@matrix-os/contracts";
+
+// One installer command for Terminal "+" Install and the Settings install workflow.
+export { officialInstallerCommand };
 
 export type TerminalAgentId = "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
 export type TerminalAgentInstallState = "installed" | "missing" | "unknown";
@@ -77,7 +80,7 @@ export const TERMINAL_AGENT_OPTIONS: TerminalAgentOption[] = [
     logoSrc: "/agent-logos/antigravity.svg",
     launchCommand: "agy",
     installPackage: null,
-    officialInstaller: { url: "https://antigravity.google/cli/install.sh" },
+    officialInstaller: { url: ANTIGRAVITY_INSTALLER_URL },
   },
 ];
 
@@ -146,12 +149,6 @@ export function terminalAgentInstallCommand(option: TerminalAgentOption): string
     return [...prefix, officialInstallerCommand(option.officialInstaller.url)].join("; ");
   }
   throw new Error("Native installation is unavailable from Terminal");
-}
-
-/** POSIX sh: fails when the download or the installer fails, and always removes the script. */
-export function officialInstallerCommand(url: string): string {
-  return `installer="$(mktemp)" && { curl -fsSL --connect-timeout 10 --max-time 120 -o "$installer" ${url} `
-    + `&& bash "$installer" --dir "$MATRIX_NODE_PREFIX/bin"; status=$?; rm -f "$installer"; [ "$status" -eq 0 ]; }`;
 }
 
 export function terminalAgentVisibleInstallCommand(option: TerminalAgentOption): string {

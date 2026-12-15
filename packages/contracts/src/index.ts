@@ -1496,6 +1496,7 @@ export { ImportedChatAssetRefSchema, importedChatAssetContentPath, type Imported
 export { AiCreditHistoryQuerySchema, AiCreditHistoryEntrySchema, AiCreditHistoryResponseSchema, type AiCreditHistoryEntry, type AiCreditHistoryResponse } from "#ai-credit-history";
 
 export * from "#provider-workflows";
+export * from "#antigravity";
 export * from '#chatgpt-plan-peer';
 export * from '#chatgpt-plan-poll-delivery';
 export * from '#inference-response-limits';

@@ -13,7 +13,7 @@ export function WorkflowKeyForm({ state }: { state: HarnessWorkflowController })
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!apiKey.trim()) return;
-                const formatFailure = keyFormatFailure(selectedOption?.providerId ?? providerId, apiKey);
+                const formatFailure = keyFormatFailure(selectedOption && selectedOption.providerId !== "google" ? selectedOption.providerId : providerId, apiKey);
                 if (formatFailure) { setFailure(formatFailure); return; }
                 void run(async (signal) => {
                   if (capability.connectionOptions) {
