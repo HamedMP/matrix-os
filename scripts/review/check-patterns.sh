@@ -262,6 +262,15 @@ if [[ -n "$MATCHES" ]]; then
   printf '%s\n' "$MATCHES" | head -20 || true
 fi
 
+header "10. Blackboard blocks — colour literals (theme tokens only)"
+
+# Spec 2797: blocks read theme tokens only, so an owner's theme always applies.
+MATCHES=$(rg_scan '(["'"'"'`])#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})["'"'"'`]|:\s*#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b' --glob 'packages/blocks/src/**/*.{ts,tsx}' --glob '!packages/blocks/src/lint/**' --glob '!**/node_modules/**')
+if [[ -n "$MATCHES" ]]; then
+  violation "Colour literal in packages/blocks; use a theme token such as var(--ac)"
+  printf '%s\n' "$MATCHES" | head -20 || true
+fi
+
 # ═══════════════════════════════════════════════════════════════
 # PASS 3: Repo-wide rules on added lines (scripts/review/check-added-patterns.mjs)
 # ═══════════════════════════════════════════════════════════════
