@@ -298,6 +298,8 @@ export function createApp(deps: {
   internalFundedAiRelayRoutes?: Hono<any>;
   internalFundedAiOperatorRoutes?: Hono<any>;
   internalSpeechRuntimeRoutes?: Hono<any>;
+  /** Runtime-readable flags (spec 2797); mounted before session routing like the other runtime routes. */
+  internalFlagRoutes?: Hono<any>;
   whatsappRoutes?: Hono<any>;
   fundedAiRepository?: import('./ai-funded-policy-repository.js').AiFundedPolicyRepository;
   fundedModelProbes?: import('./ai-funded-model-probes.js').FundedModelProbeService;
@@ -715,6 +717,9 @@ export function createApp(deps: {
   // through to Clerk session routing or the tenant proxy.
   if (deps.internalSpeechRuntimeRoutes) {
     app.route('/internal/containers/:handle/speech', deps.internalSpeechRuntimeRoutes);
+  }
+  if (deps.internalFlagRoutes) {
+    app.route('/internal/containers/:handle/flags', deps.internalFlagRoutes);
   }
 
   // Funded AI control routes authenticate with dedicated runtime, relay, or

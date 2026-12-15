@@ -1,5 +1,7 @@
 /** Every built-in block manifest, server-safe: the gateway validator and the kernel read these, never block code. */
 import type { BlockManifest } from "#blocks/manifest";
+
+export type { BlockManifest } from "#blocks/manifest";
 import { layoutGridManifest, layoutPageManifest, layoutSplitManifest, layoutStackManifest, layoutTabsManifest } from "#blocks/manifests/layout";
 import { badgeManifest, emptyManifest, feedManifest, keyvalueManifest, listManifest, skeletonManifest, statManifest, statTrendManifest, tableManifest, textBlockManifest } from "#blocks/manifests/data";
 import { chartAreaManifest, chartBarManifest, chartDonutManifest, chartLineManifest, chartRankManifest, chartSparkManifest } from "#blocks/manifests/chart";

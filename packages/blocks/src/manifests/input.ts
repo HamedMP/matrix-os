@@ -23,6 +23,7 @@ export const buttonManifest = blockManifest({
     examples: [{ prompt: "A button to add an expense", node: { id: "n_add", type: "button", props: { label: "Add expense" }, actions: { press: { op: "view.open", input: { view: "view_01JFA0EX" } } } } }],
     empty: "Nothing to press",
     a11y: { role: "button", label: "Button" },
+    copy: ["label"],
   });
 
 export const chipManifest = blockManifest({
@@ -39,6 +40,7 @@ export const chipManifest = blockManifest({
     examples: [{ prompt: "A filter for food", node: { id: "n_food", type: "chip", props: { label: "Food" }, actions: { press: { op: "state.set", input: { category: "Food" } } } } }],
     empty: "No choice",
     a11y: { role: "button", label: "Toggle" },
+    copy: ["label"],
   });
 
 export const inputTextManifest = blockManifest({
@@ -55,6 +57,7 @@ export const inputTextManifest = blockManifest({
     examples: [{ prompt: "Search my notes", node: { id: "n_search", type: "input.text", props: { label: "Search notes", kind: "search" }, actions: { change: { op: "state.set", input: { query: "{{ value }}" } } } } }],
     empty: "No field",
     a11y: { role: "textbox", label: "Text field" },
+    copy: ["label", "placeholder"],
   });
 
 export const formManifest = blockManifest({
@@ -77,4 +80,5 @@ export const formManifest = blockManifest({
     }],
     empty: "No fields yet",
     a11y: { role: "form", label: "Form" },
+    copy: ["submitLabel"],
   });

@@ -74,6 +74,7 @@ export const layoutPageManifest = blockManifest({
     examples: [{ prompt: "A Money page", node: { id: "n_page", type: "layout.page", props: { title: "Money" }, children: [] } }],
     empty: "Nothing here yet",
     a11y: { role: "region", label: "Page" },
+    copy: ["title"],
   });
 
 export const layoutTabsManifest = blockManifest({
@@ -98,4 +99,5 @@ export const layoutTabsManifest = blockManifest({
     examples: [{ prompt: "Overview and history tabs", node: { id: "n_tabs", type: "layout.tabs", props: { tabs: [{ label: "Overview" }, { label: "History" }] }, children: [] } }],
     empty: "Nothing here yet",
     a11y: { role: "tablist", label: "Sections" },
+    copy: ["label"],
   });

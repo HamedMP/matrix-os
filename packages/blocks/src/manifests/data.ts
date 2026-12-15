@@ -35,6 +35,7 @@ export const statManifest = blockManifest({
     examples: [{ prompt: "How many agents are running", node: { id: "n_running", type: "stat", props: { label: "Agents running" }, bind: { value: "agents | filter:status=working | count" } } }],
     empty: "No figure yet",
     a11y: { role: "group", label: "Figure" },
+    copy: ["label", "caption"],
   });
 
 export const statTrendManifest = blockManifest({
@@ -54,6 +55,7 @@ export const statTrendManifest = blockManifest({
     }],
     empty: "No figure yet",
     a11y: { role: "group", label: "Figure with trend" },
+    copy: ["label", "caption"],
   });
 
 export const listManifest = blockManifest({
@@ -77,6 +79,7 @@ export const listManifest = blockManifest({
     examples: [{ prompt: "My open tasks", node: { id: "n_tasks", type: "list", props: { primary: "title", meta: "due", metaFormat: "date:MMM d" }, bind: { rows: "tasks" } } }],
     empty: "Nothing in this list yet",
     a11y: { role: "list", label: "List" },
+    copy: ["label"],
   });
 
 export const tableManifest = blockManifest({
@@ -96,6 +99,7 @@ export const tableManifest = blockManifest({
     }],
     empty: "No rows yet",
     a11y: { role: "table", label: "Table" },
+    copy: ["label"],
   });
 
 export const feedManifest = blockManifest({
@@ -112,6 +116,7 @@ export const feedManifest = blockManifest({
     examples: [{ prompt: "What my agents did today", node: { id: "n_activity", type: "feed", props: { title: "summary", time: "at" }, bind: { rows: "events | sort:-at | limit:30" } } }],
     empty: "Nothing has happened yet",
     a11y: { role: "feed", label: "Activity" },
+    copy: ["label"],
   });
 
 export const keyvalueManifest = blockManifest({
@@ -131,6 +136,7 @@ export const keyvalueManifest = blockManifest({
     examples: [{ prompt: "Details of the selected run", node: { id: "n_run", type: "keyvalue", props: { fields: [{ field: "status" }, { field: "started", format: "ago" }] }, bind: { record: "run" } } }],
     empty: "Nothing to show yet",
     a11y: { role: "group", label: "Details" },
+    copy: ["label"],
   });
 
 export const emptyManifest = blockManifest({
@@ -147,6 +153,7 @@ export const emptyManifest = blockManifest({
     examples: [{ prompt: "Leave room for notes", node: { id: "n_notes_empty", type: "empty", props: { title: "No notes yet" } } }],
     empty: "Nothing here yet",
     a11y: { role: "status", label: "Empty" },
+    copy: ["title"],
   });
 
 export const skeletonManifest = blockManifest({
@@ -195,4 +202,5 @@ export const badgeManifest = blockManifest({
     examples: [{ prompt: "Show whether the deploy needs me", node: { id: "n_deploy", type: "badge", bind: { status: "deploy.status" } } }],
     empty: "No status yet",
     a11y: { role: "group", label: "Badge" },
+    copy: ["label"],
   });

@@ -29,6 +29,7 @@ function manifestFor(type: string, summaryText: string, use: string[], avoid: st
     examples: [{ prompt: "How my spending moved", node: { id: "n_trend", type, props: { label: "Spend", format: "currency:EUR" }, bind: { rows: "spend | bucket:day,date | sum:amount" } } }],
     empty: "No data to chart yet",
     a11y: { role: "img", label: "Chart" },
+    copy: ["label"],
   };
 }
 
@@ -61,6 +62,7 @@ export const chartDonutManifest = blockManifest({
     examples: [{ prompt: "Where my money went", node: { id: "n_cats", type: "chart.donut", props: { label: "category", value: "amount", format: "currency:EUR" }, bind: { rows: "byCategory" } } }],
     empty: "No parts to show yet",
     a11y: { role: "img", label: "Parts of a whole" },
+    copy: ["title"],
   });
 
 export const chartRankManifest = blockManifest({
@@ -77,6 +79,7 @@ export const chartRankManifest = blockManifest({
     examples: [{ prompt: "Top merchants this month", node: { id: "n_top", type: "chart.rank", props: { label: "merchant", value: "amount", format: "currency:EUR" }, bind: { rows: "byMerchant" } } }],
     empty: "Nothing to rank yet",
     a11y: { role: "list", label: "Ranking" },
+    copy: ["title"],
   });
 
 export const chartLineManifest = manifestFor("chart.line", "Lines for one quantity over 8 or more periods, one line per series.", ["several series over 8 or more periods"], ["fewer than 8 periods: use chart.bar", "one series that is a total: use chart.area"], 4);

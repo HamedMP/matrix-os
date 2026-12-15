@@ -32,6 +32,8 @@ export interface BlockManifest<P> {
   /** What the block says with no data. */
   empty: string;
   a11y: { role: string; label: string };
+  /** Props holding short owner-facing copy; the validator's copy rules read only these. */
+  copy?: readonly string[];
   /** Overrides the default "every bound value is empty" check. */
   isEmpty?: (data: Record<string, unknown>) => boolean;
 }

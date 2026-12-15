@@ -58,7 +58,11 @@ export class BlackboardNotFoundError extends Error {
 export interface ValidationIssue {
   rule: string;
   message: string;
+  nodeId?: string;
 }
+
+/** Design-rule check run inside the write transaction (see validate.ts). Restores skip it: recovery is never blocked. */
+export type ViewValidator = (view: BlackboardView, author: "owner" | "kernel", turnText?: string) => ValidationIssue[];
 
 export class BlackboardValidationError extends Error {
   constructor(readonly issues: ValidationIssue[]) {
@@ -122,8 +126,10 @@ function versionRow(viewId: string, revision: number, ops: JsonPatchOp[], invers
 export class BlackboardRepository {
   readonly kysely: Kysely<BlackboardDatabase>;
   private readonly ownsConnection: boolean;
+  private readonly validate: ViewValidator | undefined;
 
-  constructor(dialectOrKysely: Dialect | Kysely<BlackboardDatabase>) {
+  constructor(dialectOrKysely: Dialect | Kysely<BlackboardDatabase>, options: { validate?: ViewValidator } = {}) {
+    this.validate = options.validate;
     if (dialectOrKysely instanceof Kysely) {
       this.kysely = dialectOrKysely;
       this.ownsConnection = false;
@@ -131,6 +137,11 @@ export class BlackboardRepository {
       this.kysely = new Kysely<BlackboardDatabase>({ dialect: dialectOrKysely });
       this.ownsConnection = true;
     }
+  }
+
+  private checkRules(view: BlackboardView, author: "owner" | "kernel", turnText?: string): void {
+    const issues = this.validate?.(view, author, turnText) ?? [];
+    if (issues.length > 0) throw new BlackboardValidationError(issues);
   }
 
   static fromConnectionString(connectionString: string): BlackboardRepository {
@@ -225,13 +236,14 @@ export class BlackboardRepository {
 
   async createView(
     ownerId: string,
-    input: { kind: string; name: string; spec: Omit<BlackboardView, "id"> | Record<string, unknown>; createdBy: "owner" | "kernel"; forkedFrom?: string },
+    input: { kind: string; name: string; spec: Omit<BlackboardView, "id"> | Record<string, unknown>; createdBy: "owner" | "kernel"; forkedFrom?: string; turnText?: string },
   ): Promise<{ id: string; revision: number; forkedFrom: string | null }> {
     const kind = ViewKindSchema.safeParse(input.kind);
     if (!kind.success) throw invalid("Unknown view kind");
     const createdBy = AuthorSchema.parse(input.createdBy);
     const id = newViewId();
     const view = validView({ ...input.spec, id, kind: kind.data, name: input.name });
+    this.checkRules(view, createdBy, input.turnText);
     return this.kysely.transaction().execute(async (tx) => {
       const { space } = await this.lockSpace(tx, ownerId);
       if (space.views.length >= BLACKBOARD_LIMITS.maxViewsPerSpace) throw invalid("This space already has the most views it can hold", "max-views");
@@ -276,7 +288,7 @@ export class BlackboardRepository {
   async patchView(
     ownerId: string,
     id: string,
-    input: { baseRevision: number; mutationId: string; ops: JsonPatchOp[]; summary: string; author: "owner" | "kernel"; turnId?: string },
+    input: { baseRevision: number; mutationId: string; ops: JsonPatchOp[]; summary: string; author: "owner" | "kernel"; turnId?: string; turnText?: string },
   ): Promise<{ revision: number }> {
     const mutationId = MutationIdSchema.parse(input.mutationId);
     const ops = JsonPatchSchema.safeParse(input.ops);
@@ -296,6 +308,7 @@ export class BlackboardRepository {
       }
       if (applied.document.id !== id) throw invalid("A view's id cannot change", "patch");
       const next = validView(applied.document);
+      this.checkRules(next, author, input.turnText);
       return this.writeRevision(tx, row, next, ops.data as JsonPatchOp[], applied.inverse, { summary: input.summary, author, turnId: input.turnId, mutationId });
     });
   }

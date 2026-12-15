@@ -256,6 +256,7 @@ import { createTrustedOsViewAgentTools } from "./os-view-state/trusted-agent-too
 import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
+import { startBlackboard } from "./blackboard/startup.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
 import { registerConversationHistoryRoutes } from "./server/conversation-history-routes.js";
@@ -1800,6 +1801,8 @@ export async function createGateway(config: GatewayConfig) {
     app, upgradeWebSocket, canvasService, canvasSubscriptionHub,
     gatewayCollaboration, logUnexpectedWsSendFailure,
   });
+  const blackboard = await startBlackboard({ app, upgradeWebSocket, kysely: kyselyInstance, homePath, ownerId: process.env.MATRIX_USER_ID,
+    getUserId: (c) => requireRequestPrincipal(c).userId, env: process.env });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({
     app, appDb, homePath, queryEngine, syncDeps,
@@ -1943,6 +1946,7 @@ export async function createGateway(config: GatewayConfig) {
       if (canvasCleanupTimer) clearInterval(canvasCleanupTimer);
       await ownerDatabaseServices?.backgroundRepairs?.stop();
       canvasSubscriptionHub?.close();
+      await blackboard?.close();
       systemActivityCandidates.clear();
       await channelManager.stop();
       browserLab.close();

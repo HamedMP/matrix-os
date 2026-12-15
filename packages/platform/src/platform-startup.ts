@@ -1,3 +1,4 @@
+import { createPlatformInternalFlagRoutes } from './internal-flag-routes.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -310,6 +311,7 @@ type CreatePlatformApp = (deps: {
   internalFundedAiRelayRoutes?: Hono<any>;
   internalFundedAiOperatorRoutes?: Hono<any>;
   internalSpeechRuntimeRoutes?: Hono<any>;
+  internalFlagRoutes?: Hono<any>;
   whatsappRoutes?: Hono<any>;
   fundedAiRepository?: AiFundedPolicyRepository;
   fundedModelProbes?: FundedModelProbeService;
@@ -498,6 +500,9 @@ async function startPlatformServerWithCleanup(
   const appEnv = process.env;
   const serverFlags = createServerFeatureFlags({ env: appEnv });
   registerCustomMcpStartupCleanup(() => serverFlags.shutdown());
+  const internalFlagRoutes = platformSecret.length >= 32
+    ? createPlatformInternalFlagRoutes({ db, platformSecret, featureFlags: serverFlags })
+    : undefined;
   const freeTierConfig = loadConfiguredFreeTier(appEnv);
   // ENG-520: free plan events and owner plan identity (PostHog person properties, Clerk public metadata).
   // The PostHog client is created on first capture; shutdown drains pending syncs and flushes it.
@@ -1422,6 +1427,7 @@ async function startPlatformServerWithCleanup(
     internalFundedAiRelayRoutes,
     internalFundedAiOperatorRoutes,
     internalSpeechRuntimeRoutes,
+    internalFlagRoutes,
     whatsappRoutes: whatsappRuntime?.routes,
     fundedAiRepository,
     fundedModelProbes,

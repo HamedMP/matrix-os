@@ -34,6 +34,7 @@ export const chatThreadManifest = blockManifest({
     examples: [{ prompt: "Show this chat", node: { id: "n_thread", type: "chat.thread", bind: { messages: "messages" } } }],
     empty: "No messages yet",
     a11y: { role: "log", label: "Conversation" },
+    copy: ["label"],
   });
 
 export const chatSuggestionsManifest = blockManifest({
@@ -50,4 +51,5 @@ export const chatSuggestionsManifest = blockManifest({
     examples: [{ prompt: "Suggest what to build first", node: { id: "n_ideas", type: "chat.suggestions", props: { items: [{ text: "Track my spending" }, { text: "Plan my week" }] } } }],
     empty: "No suggestions",
     a11y: { role: "group", label: "Suggestions" },
+    copy: ["label"],
   });
