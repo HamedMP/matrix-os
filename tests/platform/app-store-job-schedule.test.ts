@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAppStoreJobIfDue } from '../../packages/platform/src/app-store/job-schedule.js';
 import { createAppStoreRuntime } from '../../packages/platform/src/app-store/runtime.js';
-import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 
 /**
@@ -10,8 +10,9 @@ import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-d
  * day, so the schedule lives in Postgres. Faults detected: a daily job that
  * never runs because every restart resets a process timer, a job that runs on
  * every check or on two workers at once, a failed run retried on every check,
- * timers left running after shutdown, and Stripe conflicts (spec 2796
- * double-billing guards) that are never swept after startup.
+ * timers left running after shutdown, Stripe conflicts (spec 2796
+ * double-billing guards) that are never swept after startup, and ended
+ * sandbox computers never removed.
  */
 
 const NOW = new Date('2026-12-14T12:00:00.000Z');
@@ -168,6 +169,38 @@ describe('App Store job schedule', () => {
         // The sweep writes its row before the database goes away.
         finish();
         await vi.waitFor(async () => expect(await sweptTimes('sub_slow')).toBe(1));
+        await runtime.shutdown();
+      }
+    });
+
+    it('removes an ended sandbox computer in the hourly sweep, through the platform delete path', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      // A test account's computer whose sandbox plan ended two days ago (the jobs run on the real clock).
+      const ended = new Date(Date.now() - 2 * DAY);
+      await insertUserMachine(db, {
+        machineId: 'machine-sandbox', clerkUserId: 'user_tester', handle: 'tester', status: 'running',
+        runtimeSlot: 'primary', provisionedAt: new Date(ended.getTime() - DAY).toISOString(),
+      });
+      await db.executor.insertInto('app_store_subscriptions').values({
+        original_transaction_id: '2000000900000001', clerk_user_id: 'user_tester', product_id: 'com.matrixos.mobile.plan.starter.monthly',
+        plan_slug: 'matrix_starter', status: 'expired', expires_at: ended, auto_renew: false, environment: 'Sandbox',
+        region_slug: 'region_ash', claimed_by: 'purchase', last_signed_at: ended, created_at: ended, updated_at: ended,
+      }).execute();
+      await db.executor.insertInto('app_store_machines').values({
+        machine_id: 'machine-sandbox', clerk_user_id: 'user_tester', original_transaction_id: '2000000900000001',
+        environment: 'Sandbox', created_at: ended,
+      }).execute();
+      const remove = vi.fn(async (machineId: string) => ({ deleted: true as const, machineId, status: 'deleted' as const }));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] });
+      const runtime = await createAppStoreRuntime({
+        db, env: { ...env(), APP_STORE_SANDBOX_ALLOWLIST: 'user_tester' }, featureFlags: undefined, backgroundWorkersEnabled: true,
+        customerVps: { resize: vi.fn(), delete: remove },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(31_000);
+        await vi.waitFor(() => expect(remove).toHaveBeenCalledWith('machine-sandbox'));
+      } finally {
         await runtime.shutdown();
       }
     });

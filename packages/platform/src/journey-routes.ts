@@ -177,6 +177,11 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     return true;
   }
 
+  /** A retry refused before anything started holds back no later retry (the region step, spec 2796). */
+  function releaseRetryStart(clerkUserId: string, startedAt: number | undefined): void {
+    if (startedAt !== undefined && lastRetryStart.get(clerkUserId) === startedAt) lastRetryStart.delete(clerkUserId);
+  }
+
   async function reconcileStale(clerkUserId: string, runtimeSlot: string): Promise<void> {
     if (!options.reconcileStaleRuntime) return;
     try {
@@ -238,6 +243,8 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     const parsed = RetryBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
     const runtimeSlot = parsed.data.runtimeSlot ?? 'primary';
+    /** When this request was let past the retry throttle, if it was. */
+    let admittedAt: number | undefined;
 
     if (!options.provisionRuntime && !options.resumePrebillingPreparation) {
       return c.json({ error: 'provisioning_unavailable' }, 503);
@@ -275,6 +282,7 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
         c.header('Retry-After', String(Math.ceil(RETRY_PROVISION_MIN_INTERVAL_MS / 1000)));
         return c.json({ error: 'retry_throttled' }, 429);
       }
+      admittedAt = lastRetryStart.get(clerkUserId);
       await options.provisionRuntime(clerkUserId, runtimeSlot);
       return c.json({ status: 'started', journey: await buildJourney(clerkUserId, runtimeSlot) }, 200);
     } catch (err: unknown) {
@@ -283,6 +291,11 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
         if (err.code === 'billing_required') return c.json({ error: 'billing_required' }, 402);
         if (err.code === 'retry_exhausted') return c.json({ error: 'retry_exhausted' }, 409);
         if (err.code === 'support_required') return c.json({ error: 'support_required' }, 409);
+        // An App Store plan bought without a region: the app asks for one, then retries at once (spec 2796).
+        if (err.code === 'region_required') {
+          releaseRetryStart(clerkUserId, admittedAt);
+          return c.json({ error: 'region_required' }, 409);
+        }
         if (err.code === 'retry_throttled') return c.json({ error: 'retry_throttled' }, 429);
         if (err.code === 'free_capacity_full') {
           // Same code as POST /api/auth/provision-runtime, so every client shows the capacity message.

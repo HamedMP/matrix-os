@@ -1,3 +1,4 @@
+import { appStoreBuildState, type AppStoreBuildState } from './app-store/builds.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
@@ -38,6 +39,7 @@ export type JourneyActionKind =
   | 'open_plans'
   | 'wait'
   | 'choose_default_installs'
+  | 'choose_region'
   | 'start_provision'
   | 'retry_provision'
   | 'contact_support'
@@ -85,12 +87,26 @@ export interface JourneyDerivationInputs {
    * plans and checkout and build their free metal runtime instead.
    */
   freePlanEligible?: boolean;
+  /**
+   * An App Store owner with no computer (spec 2796): `region_needed` asks
+   * where to build first; `lapsed` means Apple's subscription no longer pays,
+   * whatever the entitlement still says.
+   */
+  appStoreBuild?: AppStoreBuildState;
 }
 
 function plansUrl(appOrigin: string): string {
   const url = new URL(appOrigin);
   url.searchParams.set('plans', '1');
   return url.toString();
+}
+
+function planRequired(appOrigin: string): JourneyState {
+  return {
+    phase: 'plan_required',
+    detail: 'Choose a plan to create your Matrix computer.',
+    nextAction: { kind: 'open_plans', url: plansUrl(appOrigin) },
+  };
 }
 
 function shellUrl(appOrigin: string): string {
@@ -163,11 +179,7 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         };
       }
     }
-    return {
-      phase: 'plan_required',
-      detail: 'Choose a plan to create your Matrix computer.',
-      nextAction: { kind: 'open_plans', url: plansUrl(appOrigin) },
-    };
+    return planRequired(appOrigin);
   }
 
   // Entitled branch.
@@ -196,6 +208,13 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         nextAction: { kind: 'wait' },
         progress: { stage: 'creating_server', startedAt: prebillingIntent.createdAt },
       };
+    }
+    if (entitlement?.source === 'app_store') {
+      // App Store plans take no install choices; the computer goes to the region chosen when buying.
+      if (inputs.appStoreBuild === 'lapsed') return planRequired(appOrigin);
+      return inputs.appStoreBuild === 'region_needed'
+        ? { phase: 'install_choices_required', detail: 'Choose where your Matrix computer runs.', nextAction: { kind: 'choose_region' } }
+        : { phase: 'install_choices_required', detail: 'Set up your Matrix computer.', nextAction: { kind: 'start_provision' } };
     }
     return {
       phase: 'install_choices_required',
@@ -302,6 +321,9 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     && !getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate).runtimeProxyAllowed
     ? await deps.resolveFreePlanEligibility(clerkUserId, deps.runtimeSlot ?? 'primary')
     : false;
+  const appStoreBuild = entitlement?.source === 'app_store' && !liveMachine
+    ? await appStoreBuildState(deps.db, entitlement, now)
+    : undefined;
 
   const state = deriveJourneyPhase({
     entitlement,
@@ -315,6 +337,7 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     appOrigin: deps.appOrigin,
     readiness: deps.readiness,
     freePlanEligible,
+    ...(appStoreBuild ? { appStoreBuild } : {}),
   });
 
   if (deps.recordTransition !== false) {
