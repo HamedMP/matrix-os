@@ -13,6 +13,8 @@ import { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationE
 import type { BlackboardService } from "./service.js";
 import type { BlackboardGate } from "./flag.js";
 import { composeView, ComposeFailedError } from "./compose.js";
+import { chooseComposeRoute } from "./compose-route.js";
+import { AppAiRoutesSchema } from "@matrix-os/contracts";
 import { resolveViewSources, sampleSources } from "./sources.js";
 
 const LIMITS = { spec: 256 * 1024, patch: 64 * 1024, small: 4 * 1024, delete: 1024 } as const;
@@ -191,6 +193,10 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
     if (!limiter.acquire(userId)) return c.json({ error: "Matrix is already working on this. Try again in a moment." }, 429);
     try {
       const fetchInternal = (path: string) => deps.internalFetch!(c, path);
+      const routesResponse = await fetchInternal("/api/bridge/ai/routes?app=blackboard");
+      const routes = routesResponse.ok ? AppAiRoutesSchema.safeParse(await routesResponse.json()) : null;
+      const route = routes?.success ? chooseComposeRoute(routes.data) : null;
+      if (!route) return c.json({ error: "No AI model is ready. Connect one in Settings → Agents & providers.", issues: [] }, 422);
       const result = await composeView({
         repository: deps.service.repository,
         catalog: deps.service.catalog,
@@ -199,7 +205,7 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
         ...(input.viewId ? { viewId: input.viewId } : {}),
         samples: () => sampleSources(fetchInternal),
         generate: async (prompt) => {
-          const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt }) });
+          const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt, route }) });
           if (!response.ok) throw new Error(`AI route answered ${response.status}`);
           const answer = z.object({ text: z.string() }).parse(await response.json());
           return answer.text;

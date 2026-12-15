@@ -25,6 +25,7 @@ const off: FeatureFlagSource = { subscribe: (_key, listener) => { listener(false
 
 describe("blackboard screen", () => {
   let home: string | null;
+  let releaseSlow: (() => void) | null = null;
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -36,6 +37,8 @@ describe("blackboard screen", () => {
       if (url.endsWith("/api/blackboard/compose")) {
         const body = JSON.parse(String(init?.body));
         if (body.text === "fail") return respond({ error: "pg: connection to 10.0.0.5 refused" }, 500);
+        if (body.text === "no model") return respond({ error: "No AI model is ready. Connect one in Settings → Agents & providers.", issues: [] }, 422);
+        if (body.text === "slow") await new Promise<void>((resolve) => { releaseSlow = resolve; });
         home = VIEW_ID;
         return respond({ viewId: VIEW_ID, revision: 1, summary: "Your apps" }, 201);
       }
@@ -82,5 +85,31 @@ describe("blackboard screen", () => {
     });
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/10\.0\.0\.5|pg:/);
+  });
+
+  it("shows that Matrix is working while a turn runs, then lets the owner send again", async () => {
+    render(<Blackboard gatewayUrl="" />);
+    const input = await screen.findByRole("textbox", { name: /tell matrix/i });
+    fireEvent.change(input, { target: { value: "slow" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(screen.getByRole("status").textContent).toMatch(/building your view/i);
+    expect((screen.getByRole("button", { name: /working/i }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      releaseSlow?.();
+    });
+    expect(await screen.findByText("Your apps")).toBeTruthy();
+    expect(screen.queryByText(/building your view/i)).toBeNull();
+  });
+
+  it("shows the no-model message as written, since the owner can act on it", async () => {
+    render(<Blackboard gatewayUrl="" />);
+    const input = await screen.findByRole("textbox", { name: /tell matrix/i });
+    fireEvent.change(input, { target: { value: "no model" } });
+    await act(async () => {
+      fireEvent.submit(input.closest("form")!);
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("No AI model is ready. Connect one in Settings → Agents & providers.");
   });
 });

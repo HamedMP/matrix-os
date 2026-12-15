@@ -18,6 +18,8 @@ const reply = JSON.stringify({
   sources: { apps: { op: "apps.list" } },
   root: { id: "n_root", type: "layout.stack", children: [{ id: "n_count", type: "stat", props: { label: "Apps installed" }, bind: { value: "apps | count" } }] },
 });
+const MANAGED = { harnessId: "matrix_ai", accountId: null, accessSourceId: "matrix_cloudflare", modelId: "@cf/deepseek-ai/deepseek-v4.1-flash-1017" };
+const MANAGED_ROUTES = { routes: [{ ...MANAGED, displayName: "Matrix AI", availability: "available", readiness: "ready", reason: null }], defaultRoute: null };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("blackboard data and compose routes", () => {
@@ -30,6 +32,7 @@ describe("blackboard data and compose routes", () => {
     await repository.bootstrap();
     internalFetch = vi.fn(async (_c: Context, path: string) => {
       if (path === "/api/bridge/ai") return json({ text: reply });
+      if (path === "/api/bridge/ai/routes?app=blackboard") return json(MANAGED_ROUTES);
       if (path === "/api/apps") return json([{ slug: "notes", name: "Notes" }, { slug: "tasks", name: "Tasks" }]);
       return json({ chats: [], agents: [] });
     });
@@ -49,13 +52,13 @@ describe("blackboard data and compose routes", () => {
     const { viewId, summary } = (await response.json()) as { viewId: string; summary: string };
     expect(summary).toBe("Your apps");
     const aiCall = internalFetch.mock.calls.find(([, path]) => path === "/api/bridge/ai")!;
-    expect(JSON.parse(aiCall[2].body)).toMatchObject({ app: "blackboard" });
+    expect(JSON.parse(aiCall[2].body)).toEqual({ app: "blackboard", prompt: expect.any(String), route: MANAGED });
     const data = await post(`/views/${viewId}/data`, {});
     expect(await data.json()).toEqual({ results: { apps: { rows: [{ slug: "notes", name: "Notes" }, { slug: "tasks", name: "Tasks" }] } } });
   });
 
   it("answers a failed compose with a fixed message and the rules, not the model's words", async () => {
-    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ text: "I refuse. Internal route db://secret" }) : json([])));
+    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ text: "I refuse. Internal route db://secret" }) : path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([])));
     const response = await post("/compose", { text: "show my apps" });
     expect(response.status).toBe(422);
     const text = await response.text();
@@ -64,7 +67,7 @@ describe("blackboard data and compose routes", () => {
 
   it("tells the owner when their AI route is not reachable", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ error: "App AI access denied" }, 403) : json([])));
+    internalFetch.mockImplementation(async (_c: Context, path: string) => (path === "/api/bridge/ai" ? json({ error: "App AI access denied" }, 403) : path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([])));
     const response = await post("/compose", { text: "show my apps" });
     expect(response.status).toBe(422);
     expect(((await response.json()) as { error: string }).error).toMatch(/AI providers in Settings/);
@@ -78,7 +81,7 @@ describe("blackboard data and compose routes", () => {
         await new Promise<void>((resolve) => { release = resolve; });
         return json({ text: reply });
       }
-      return json([]);
+      return path.startsWith("/api/bridge/ai/routes") ? json(MANAGED_ROUTES) : json([]);
     });
     const first = post("/compose", { text: "show my apps" });
     await vi.waitFor(() => expect(release).toBeTypeOf("function"));
@@ -86,5 +89,20 @@ describe("blackboard data and compose routes", () => {
     expect(second.status).toBe(429);
     release();
     expect((await first).status).toBe(201);
+  });
+});
+
+describe("compose without a ready AI route", () => {
+  it("says so plainly and never calls the model", async () => {
+    const repository = new BlackboardRepository((await KyselyPGlite.create()).dialect, { validate: viewValidator(catalog) });
+    await repository.bootstrap();
+    const internalFetch = vi.fn(async (_c: Context, path: string) => (path.startsWith("/api/bridge/ai/routes") ? json({ routes: [], defaultRoute: null }) : json([])));
+    const service = new BlackboardService({ repository, catalog, hub: new BlackboardSubscriptionHub(), log: { warn: vi.fn() } });
+    const app = createBlackboardRoutes({ service, gate: { isEnabled: async () => true }, getUserId: () => "user_a", internalFetch });
+    const response = await app.request("/compose", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "show my apps" }) });
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toBe("No AI model is ready. Connect one in Settings → Agents & providers.");
+    expect(internalFetch.mock.calls.some(([, path]) => path === "/api/bridge/ai")).toBe(false);
+    await repository.destroy();
   });
 });
