@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertSoftResizeLifecycle, installSoftResizeGeometry, type SoftResizeTerminal } from "../helpers/terminal-soft-resize-regression";
@@ -857,6 +858,41 @@ describe("TerminalView session switching", () => {
       expect(invoke).not.toHaveBeenCalled();
       expect(attachmentWrite).not.toHaveBeenCalled();
     } finally { window.operator = previous; }
+  });
+
+  it.each(["main view", "dedicated window"])("only pastes text into a linked Desktop terminal in the %s", async (host) => {
+    const sessionName = `${desktopLinkWorkspaceId("a".repeat(64))}:tt_${"b".repeat(32)}`;
+    const file = new File(["image"], "desktop.png", { type: "image/png" });
+    const read = vi.fn().mockResolvedValue([{ types: [file.type], getType: async () => file }]);
+    const readText = vi.fn().mockResolvedValue("linked text");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read, readText } });
+    const invoke = vi.fn(async () => ({ status: "empty" }));
+    vi.stubGlobal("operator", { invoke, on: () => () => undefined });
+    const post = vi.fn(async () => ({ assets: [{ terminalPath: "/home/matrix/home/desktop.png" }] }));
+    useConnection.setState({ api: { post } as never });
+    const controlsHost = host === "main view" ? document.createElement("div") : null;
+    if (controlsHost) document.body.appendChild(controlsHost);
+
+    try {
+      const { container } = render(<TerminalView sessionName={sessionName} controlsHost={controlsHost} />);
+      const viewport = container.querySelector("[data-terminal-viewport]")!;
+      const clipboardData = { files: [file], types: ["Files", "text/plain"], getData: () => "linked text" };
+      expect(fireEvent.paste(viewport, { clipboardData })).toBe(true);
+      const dragPayload = { files: [file], types: ["Files"], dropEffect: "copy" };
+      expect(fireEvent.dragOver(viewport, { dataTransfer: dragPayload })).toBe(false);
+      expect(dragPayload.dropEffect).toBe("none");
+      expect(fireEvent.drop(viewport, { dataTransfer: { files: [file] } })).toBe(false);
+      fireEvent.contextMenu(viewport, { clientX: 120, clientY: 80 });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+
+      await waitFor(() => expect(attachmentWrite.mock.calls).toEqual([["linked text"]]));
+      expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+      expect(invoke).not.toHaveBeenCalledWith("terminal:read-clipboard-files", expect.anything());
+      expect(read).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      controlsHost?.remove();
+    }
   });
 
   it("keeps rich image paste precedence for Command+V", async () => {
