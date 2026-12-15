@@ -10,7 +10,7 @@ let mockSignedIn = true;
 
 // Expo Router hands out the same router on every render.
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args) };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => ({}) }));
 jest.mock("@clerk/clerk-expo", () => ({
   // @clerk/clerk-expo wraps getToken in a new function on every render.
   useAuth: () => ({ isSignedIn: mockSignedIn, userId: "user_a", getToken: () => mockGetToken(), signOut: jest.fn() }),

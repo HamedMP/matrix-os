@@ -636,18 +636,33 @@ updates published from CI would not agree on the runtime.
 
 ## Store Purchase Policy
 
-Native builds ship as a free companion to the paid web service (App Store
-Guideline 3.1.3(f); Google Play payments policy is similar). They must contain
-no in-app purchasing and no calls to action to buy outside the app: no plan,
-pricing, checkout, upgrade, or billing-portal buttons or links, and no
-server-provided copy or URLs that point at buying. Read-only plan status is
-fine.
+Native builds never link or point to buying outside the app: no pricing,
+checkout, or billing-portal buttons or links, and no server-provided copy or
+URLs that point at buying (App Store Guideline 3.1.1; Google Play payments
+policy is similar). Read-only plan status is fine.
 
 `allowsExternalPurchaseLinks()` in `apps/mobile/lib/store-policy.ts` is the
-only place that decides this; it returns `true` only for the web build. Gate
-any purchase-related UI on it instead of checking `Platform.OS`, and keep a
-native test proving the call to action is absent (see
+only place that decides on links out; it returns `true` only for the web
+build. Gate any external purchase link on it instead of checking
+`Platform.OS`, and keep a native test proving the link is absent (see
 `__tests__/JourneyGate.test.tsx` and `__tests__/billing-settings-screen.test.tsx`).
+
+iOS sells plans and Matrix AI credit through Apple's In-App Purchase (spec
+`specs/2796-ios-in-app-purchases/`). That code lives in `apps/mobile/lib/app-store/`
+and `apps/mobile/components/purchase/`, runs only where `isAppStoreRuntime()`
+is true, and needs billing status v2 (`entitlementSourceVersion=2`):
+
+- The journey gate offers plans (6.1) when the platform's `canPurchaseInApp`
+  and `appStoreOffer` say so; Settings › Billing manages an App Store plan
+  (7.1–7.6) and shows a plan billed elsewhere read-only (6.8).
+- Prices come from StoreKit, never from the server or the catalog.
+- Delete account says Apple keeps billing an App Store subscription (7.7):
+  Matrix cannot cancel it.
+- Android sells nothing. Billing keeps status v1. Delete account reads status
+  v2 to say Apple keeps billing a plan bought on an iPhone or iPad until it is
+  cancelled in that device's Settings, with no Manage subscription button. The
+  journey gate reads status v2 only to tell a live plan from none. No purchase
+  UI shows there.
 
 ## iOS TestFlight Release
 

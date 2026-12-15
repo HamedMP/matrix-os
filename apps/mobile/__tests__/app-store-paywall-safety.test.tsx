@@ -14,7 +14,7 @@ const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockSignOut = jest.fn(async () => undefined);
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args), push: (...args: unknown[]) => mockPush(...args) };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => ({}) }));
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token", signOut: mockSignOut }),
   getClerkInstance: () => ({ user: { id: "user_a" } }),
