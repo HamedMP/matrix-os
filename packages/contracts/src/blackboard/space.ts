@@ -1,7 +1,7 @@
 /** A space is one owner's OS: theme, home view, view order and composer settings (spec 2797 → View spec → Space). */
 import { z } from "zod/v4";
-import { BLACKBOARD_LIMITS } from "./limits.js";
-import { ViewIdSchema } from "./view.js";
+import { BLACKBOARD_LIMITS } from "#blackboard/limits";
+import { ViewIdSchema } from "#blackboard/view";
 
 export const THEME_PRESETS = ["night", "studio", "paper", "ember", "grove", "contrast"] as const;
 export const STATUS_STATES = ["working", "needs-you", "done", "failed", "idle"] as const;

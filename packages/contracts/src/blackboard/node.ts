@@ -1,6 +1,6 @@
 /** View nodes (spec 2797 → View spec → Field rules, Protected core, Design rules). */
 import { z } from "zod/v4";
-import { BLACKBOARD_LIMITS } from "./limits.js";
+import { BLACKBOARD_LIMITS } from "#blackboard/limits";
 
 export const NodeIdSchema = z.string().regex(/^n_[a-z0-9_]{1,48}$/, "Node ids are n_ plus a lowercase slug");
 export type NodeId = z.infer<typeof NodeIdSchema>;

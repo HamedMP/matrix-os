@@ -2,7 +2,7 @@
  * DataShape (spec 2797 → Component registry → Contract): a small type language
  * the validator uses to prove a binding's data fits the block before saving.
  */
-import { parseExpression, type Expression } from "./expr.js";
+import { parseExpression, type Expression } from "#blackboard/expr";
 
 export type ScalarKind = "number" | "string" | "date" | "boolean" | "any" | "tree";
 

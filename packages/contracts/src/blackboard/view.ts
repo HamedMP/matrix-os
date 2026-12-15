@@ -1,8 +1,8 @@
 /** Views and their sources (spec 2797 → View spec, Data layer → Source rules). */
 import { z } from "zod/v4";
 import { SAFE_SLUG } from "#contract-primitives";
-import { BLACKBOARD_LIMITS } from "./limits.js";
-import { OWNER_BLOCK_TYPE, OperationNameSchema, ViewNodeSchema, type ViewNode } from "./node.js";
+import { BLACKBOARD_LIMITS } from "#blackboard/limits";
+import { OWNER_BLOCK_TYPE, OperationNameSchema, ViewNodeSchema, type ViewNode } from "#blackboard/node";
 
 export const ViewIdSchema = z.string().regex(/^view_[0-9A-HJKMNP-TV-Z]{8,26}$/, "View ids are view_ plus a ULID");
 export const VIEW_KINDS = ["os", "app", "panel", "chat", "bot"] as const;

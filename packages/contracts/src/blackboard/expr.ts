@@ -5,7 +5,7 @@
  * budget and the transform row cap; any failure returns `null`, which a block
  * draws as its empty state.
  */
-import { BLACKBOARD_LIMITS } from "./limits.js";
+import { BLACKBOARD_LIMITS } from "#blackboard/limits";
 import {
   formatAgo,
   formatCurrency,
@@ -15,7 +15,7 @@ import {
   isoDay,
   toTimestamp,
   type FormatContext,
-} from "./expr-format.js";
+} from "#blackboard/expr-format";
 
 export interface ExpressionPipe {
   name: PipeName;
@@ -117,7 +117,11 @@ export function parseExpression(source: string): ParseResult {
 
 /** Rows grouped by `bucket`, waiting for an aggregate pipe. */
 class Groups {
-  constructor(readonly groups: Array<{ key: string; rows: Record<string, unknown>[] }>) {}
+  readonly groups: Array<{ key: string; rows: Record<string, unknown>[] }>;
+
+  constructor(groups: Array<{ key: string; rows: Record<string, unknown>[] }>) {
+    this.groups = groups;
+  }
 }
 
 class BudgetExceeded extends Error {}
