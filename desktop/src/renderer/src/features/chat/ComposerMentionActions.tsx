@@ -7,6 +7,7 @@ export interface ComposerMentionAction {
   consumeTrigger?: true;
   defaultDraft?: string;
   slashCommand?: string;
+  legacySlashCommand?: string;
   select: (queryDraft: string, remainingDraft?: string) => void;
 }
 
