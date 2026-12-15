@@ -1,4 +1,5 @@
 import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { join } from "node:path";
 import {
@@ -107,23 +108,26 @@ export async function readSavedProviderSettingsConfiguration(path: string): Prom
   }
 }
 
-export async function writeProviderJsonAtomic(path: string, value: unknown): Promise<void> {
+/** `uniqueTemporary` gives each write its own temporary file, for paths several processes write. */
+export async function writeProviderJsonAtomic(path: string, value: unknown, options: { uniqueTemporary?: boolean } = {}): Promise<void> {
   const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const metadata = await lstat(directory);
   if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error("Unsafe provider settings directory");
   await chmod(directory, 0o700);
-  const temporaryPath = join(directory, `.${basename(path)}.tmp`);
+  const temporaryPath = join(directory, `.${basename(path)}${options.uniqueTemporary ? `.${randomUUID()}` : ""}.tmp`);
   let temporaryCreated = false;
   try {
-    try {
-      const temporaryMetadata = await lstat(temporaryPath);
-      if (!temporaryMetadata.isFile() || temporaryMetadata.isSymbolicLink()) {
-        throw new Error("Unsafe provider settings temporary file");
+    if (!options.uniqueTemporary) {
+      try {
+        const temporaryMetadata = await lstat(temporaryPath);
+        if (!temporaryMetadata.isFile() || temporaryMetadata.isSymbolicLink()) {
+          throw new Error("Unsafe provider settings temporary file");
+        }
+        await unlink(temporaryPath);
+      } catch (error) {
+        if (!isMissing(error)) throw error;
       }
-      await unlink(temporaryPath);
-    } catch (error) {
-      if (!isMissing(error)) throw error;
     }
     await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     temporaryCreated = true;
@@ -133,7 +137,7 @@ export async function writeProviderJsonAtomic(path: string, value: unknown): Pro
     await rename(temporaryPath, path);
     temporaryCreated = false;
   } catch (error) {
-    if (temporaryCreated) {
+    if (temporaryCreated || options.uniqueTemporary) {
       await unlink(temporaryPath).catch((cleanupError: unknown) => {
         if (!isMissing(cleanupError)) console.warn("[provider-settings] Failed to clean temporary settings file");
       });
