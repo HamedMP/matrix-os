@@ -62,6 +62,22 @@ describe("native Codex Terminal MCP capability", () => {
     opened?.close();
     registry.close();
   });
+  it("uses the admitted worktree for read-only inspection only in an owner Full Access turn", () => {
+    const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: "owner" });
+    const scopes = createCodexMcpRunScope({ issuer: registry, gatewayPort: 4000 });
+    const base = input(new AbortController().signal);
+    const unselected = { ...base, parts: [{ type: "text", text: "Find the integration tester." } as const],
+      ownerSubmittedHerdrTurn: undefined, ownerSubmittedHerdrDiscovery: true as const };
+    const available = scopes.open(unselected)!;
+    const capability = registry.resolveRunContext(available.lease.token, "POST", "/api/chat/herdr-terminal")!;
+    expect(capability.herdr).toBeUndefined();
+    expect(capability.herdrInspection).toEqual({ worktreeId: base.worktreeId, executionRoot: base.executionRoot });
+    available.close();
+    const supervised = scopes.open({ ...unselected, permissionMode: "supervised" })!;
+    expect(registry.resolveRunContext(supervised.lease.token, "POST", "/api/chat/herdr-terminal")?.herdrInspection).toBeUndefined();
+    supervised.close();
+    registry.close();
+  });
   it("derives the ephemeral control admission only from a committed owner message in the current first attempt", () => {
     const run = { chatId: "chat_test", turnId: "cturn_selected", attempt: 1, driverKind: "codex" } as Parameters<
       typeof withOwnerHerdrAdmission

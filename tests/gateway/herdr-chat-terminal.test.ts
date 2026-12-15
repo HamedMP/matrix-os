@@ -2,10 +2,11 @@ import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHerdrAdapter } from "../../packages/gateway/src/herdr/adapter.js";
+import { createHerdrAdapter, HERDR_MAX_ATTACHMENTS } from "../../packages/gateway/src/herdr/adapter.js";
 import { herdrTerminalRef } from "../../packages/gateway/src/herdr/refs.js";
 import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
 import { discoverChatTerminals } from "../../packages/gateway/src/chat/herdr-discovery.js";
+import { createHerdrCandidateInspection } from "../../packages/gateway/src/chat/herdr-candidate-inspection.js";
 import { readHerdrChatRemoteWorktrees } from "../../packages/gateway/src/herdr/chat-remote.js";
 import { createFakeHerdrCore } from "./fixtures/fake-herdr-core-server.js";
 
@@ -50,6 +51,22 @@ describe("private Chat's selected Herdr terminal", () => {
     const handle = await bind();
     await expect(handle!.send("Verify the model picker, then report the result")).resolves.toMatchObject({ sent: true });
     expect(target.input).toEqual(["\x1b[200~Verify the model picker, then report the result\x1b[201~\r"]);
+  });
+  it("discovers the same process revision as the picker and changes it when the process is replaced", async () => {
+    const { target, adapter, root, revision } = await setup();
+    const input = { action: "discover", machine: "gateway" } as const;
+    expect(await discoverChatTerminals(adapter, input)).toMatchObject({
+      terminals: [{ address: "gateway/t1", revision }],
+    });
+
+    target.identity = { pid: 7, created_ms: 52, cwd: root };
+    const picker = await adapter.listForChatControl();
+    const replacementRevision = picker.sessions[0]?.revision;
+    expect(replacementRevision).toMatch(/^[a-f0-9]{64}$/);
+    expect(replacementRevision).not.toBe(revision);
+    expect(await discoverChatTerminals(adapter, input)).toMatchObject({
+      terminals: [{ address: "gateway/t1", revision: replacementRevision }],
+    });
   });
   it("rejects another worktree, replacement process or missing identity", async () => {
     const { bind, target, adapter, root } = await setup();
@@ -103,7 +120,7 @@ async function remoteSetup() {
   core.machines.set("unconfigured", { id: "d".repeat(32), state: "connected" });
   const remoteRoot = "/checkout/isolated";
   const identity = { pid: 12, created_ms: 113, cwd: remoteRoot };
-  core.add("devbox/t2", { identity, screen: "HEL1 output" });
+  core.add("devbox/t2", { identity, screen: "HEL1 output", status: { state: "working", msg: "Building test workspace" } });
   core.add("devbox/t3", { identity: { ...identity, pid: 13, cwd: "/home/operator" } });
   core.add("unconfigured/t4", { identity, title: "An unrelated open terminal" });
   core.add("t2", { screen: "Main output" });
@@ -123,6 +140,87 @@ async function remoteSetup() {
 }
 
 describe("direct remote terminal selection from Chat", () => {
+  it("can recommend a metadata-only candidate when the real attachment slots are full", async () => {
+    const { adapter, core, root } = await remoteSetup();
+    for (let index = 0; index < HERDR_MAX_ATTACHMENTS; index += 1) {
+      await adapter.attach("devbox/t2", { cols: 80, rows: 24 }, {
+        output: (_data, consumed) => consumed(),
+        closed: () => undefined,
+      });
+    }
+    expect(core.viewers).toHaveLength(HERDR_MAX_ATTACHMENTS);
+    const inspect = createHerdrCandidateInspection({ adapter, inputActivity: createTerminalInputActivity() });
+    const scope = new AbortController().signal;
+    const caller = new AbortController().signal;
+    const address = "machine:devbox/t2";
+    const request = await inspect({ action: "inspect", address }, scope, caller, { worktreeId: "wt_abcdef012345", executionRoot: root });
+    expect(request).toMatchObject({ candidate: { address, context: "Building test workspace" }, inspection: { state: "unavailable" } });
+    expect(await inspect({ action: "recommend", address }, scope, caller)).toMatchObject({
+      recommendation: { address, revision: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    });
+    expect(core.viewers).toHaveLength(HERDR_MAX_ATTACHMENTS);
+  });
+
+  it.each(["unavailable", "denied", "aborted"])(
+    "treats optional output failures appropriately when the terminal check is %s",
+    async (failure) => {
+      const { adapter, core, root } = await remoteSetup();
+      const caller = new AbortController();
+      const abortReason = new Error("Caller stopped inspecting");
+      const inspect = createHerdrCandidateInspection({
+        adapter: {
+          listForChatControl: adapter.listForChatControl,
+          async bindChatTerminal(...args) {
+            const handle = await adapter.bindChatTerminal(...args);
+            // Inventory is healthy and the process binds, but its next read-time list can fail.
+            core.failList(failure === "denied" ? "denied" : "unavailable");
+            if (failure === "aborted") caller.abort(abortReason);
+            return handle;
+          },
+        },
+        inputActivity: createTerminalInputActivity(),
+      });
+      const scope = new AbortController().signal;
+      const address = "machine:devbox/t2";
+      const result = inspect({ action: "inspect", address }, scope, caller.signal, { worktreeId: "wt_abcdef012345", executionRoot: root });
+      if (failure === "unavailable") {
+        await expect(result).resolves.toMatchObject({ candidate: { address, context: "Building test workspace" }, inspection: { state: "unavailable" } });
+      } else if (failure === "denied") {
+        await expect(result).rejects.toMatchObject({ kind: "denied" });
+      } else {
+        await expect(result).rejects.toBe(abortReason);
+      }
+      core.failList(null);
+      const recommendation = await inspect({ action: "recommend", address }, scope, new AbortController().signal);
+      if (failure === "unavailable") expect(recommendation).toMatchObject({ recommendation: { address } });
+      else expect(recommendation).toBeNull();
+      expect(core.viewers).toHaveLength(0);
+    },
+  );
+
+  it("limits direct candidate context to a mapped worktree and watches without sending input", async () => {
+    const { adapter, core, root } = await remoteSetup();
+    const inspect = createHerdrCandidateInspection({ adapter, inputActivity: createTerminalInputActivity() });
+    const lookup = { action: "inspect", address: "machine:devbox/t2" } as const;
+    const caller = new AbortController().signal;
+    expect(await inspect(lookup, new AbortController().signal, caller)).toMatchObject({
+      candidate: { context: "Building test workspace" }, inspection: { state: "unavailable" },
+    });
+    expect(await inspect(lookup, new AbortController().signal, caller, { worktreeId: "wt_abcdef012345", executionRoot: tmpdir() }))
+      .toMatchObject({ inspection: { state: "unavailable" } });
+    expect(core.calls.some(call => call.method === "terminal.attach")).toBe(false);
+    const scope = new AbortController();
+    expect(await inspect(lookup, scope.signal, caller, { worktreeId: "wt_abcdef012345", executionRoot: root }))
+      .toMatchObject({ inspection: { state: "read", excerpt: "HEL1 output" } });
+    expect(core.calls.filter(call => call.method === "terminal.attach")).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ observe: true, history: 8, terminal: "devbox/t2" }) }),
+    ]);
+    expect(await inspect({ ...lookup, address: "machine:unconfigured/t4" }, scope.signal, caller)).toBeNull();
+    expect(core.terminals.get("devbox/t2")?.input).toEqual([]);
+    expect(core.terminals.get("devbox/t2")?.resizes).toEqual([]);
+    expect(core.viewers).toHaveLength(0);
+  });
+
   it("lists the exact configured remote process only in the Chat picker and sends to it without a linked desktop", async () => {
     const { adapter, core, ref, selected, picker, bind } = await remoteSetup();
     expect(selected).toMatchObject({ id: "t2", machine: "devbox", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });

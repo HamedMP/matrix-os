@@ -65,6 +65,7 @@ export function ChatInput({
   followUp,
   toolbarControls,
   terminalControlPending,
+  onStageTerminalSelection,
   onChooseManagedTerminal,
   canRestoreTerminalDraft,
   queue,
@@ -105,6 +106,7 @@ export function ChatInput({
   /** Model, effort and access pickers, rendered before Send/Stop like Electron Desktop. */
   toolbarControls?: React.ReactNode;
   terminalControlPending?: boolean;
+  onStageTerminalSelection?: () => boolean;
   onChooseManagedTerminal?: () => void;
   canRestoreTerminalDraft?: boolean;
   /** Queued turns, attached above the prompt card. */
@@ -248,9 +250,23 @@ export function ChatInput({
     onDraftConsumed?.(draftRequest.id);
   }, [draftRequest, onDraftConsumed, resources, setDraft]);
 
+  const settleSubmission = () => {
+    permission.confirm(false);
+    projectSkillDraft.clear();
+  };
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!canSend) return;
+    if (!setupAnswer && onStageTerminalSelection) {
+      if (attachments.length || referenceCount) {
+        setError("Include the terminal task in the message before sending attachments or references.");
+      } else if (onStageTerminalSelection()) {
+        setError(null);
+        composer.clear({ retainIdentity: Boolean(composer.permissionIdentity) });
+        settleSubmission();
+      }
+      return;
+    }
     const attachmentError = !setupAnswer && attachmentPolicy?.(attachments.map(item => item.file));
     if (attachmentError) { setError(attachmentError); return; }
     const text = input.trim();
@@ -271,10 +287,6 @@ export function ChatInput({
       ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
     };
     let retry: FailedChatSend | undefined;
-    const settleSubmission = () => {
-      permission.confirm(false);
-      projectSkillDraft.clear();
-    };
     // The draft leaves the composer when its message shows, and comes back if the send is not admitted.
     const handoff = createComposerSendHandoff({
       clear: () => {

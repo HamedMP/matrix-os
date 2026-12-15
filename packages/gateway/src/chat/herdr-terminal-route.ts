@@ -11,12 +11,14 @@ import type { TerminalInputActivity } from "../terminal-agent/input-activity.js"
 import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "./matrix-mcp-launch.js";
 import type { ManagedTerminalBroker } from "./managed-terminal-source.js";
+import { createHerdrCandidateInspection, HerdrCandidateActionSchema } from "./herdr-candidate-inspection.js";
 
 export function createHerdrChatTerminalRoute(
-  adapter: Pick<HerdrAdapter, "bindChatTerminal"> & Partial<Pick<HerdrAdapter, "discoverTerminals">> | null, inputActivity: TerminalInputActivity,
+  adapter: Pick<HerdrAdapter, "bindChatTerminal"> & Partial<Pick<HerdrAdapter, "discoverTerminals" | "listForChatControl">> | null, inputActivity: TerminalInputActivity,
   desktops?: DesktopLinkRegistry | null, managed?: ManagedTerminalBroker | null,
 ) {
   const app = new Hono();
+  const inspectCandidate = createHerdrCandidateInspection({ adapter, desktops, managed, inputActivity });
   // A revocable run grant owns its single binding; simultaneous tool calls share the admission.
   const bindings = new WeakMap<AbortSignal, ReturnType<HerdrAdapter["bindChatTerminal"]>>();
   app.post("/", bodyLimit({ maxSize: 36 * 1024 }), async c => {
@@ -32,14 +34,22 @@ export function createHerdrChatTerminalRoute(
     try {
       const body = await c.req.json();
       if (discovery) {
+        const signal = run.herdrDiscoverySignal;
+        if (!signal || signal.aborted) return c.json({ error: "forbidden" }, 403);
+        const ownerBroker = managed?.ownerId === run.actorId ? managed : undefined;
+        if (body?.action === "inspect" || body?.action === "recommend") {
+          const action = HerdrCandidateActionSchema.safeParse(body);
+          if (!action.success) return c.json({ error: "invalid_request" }, 400);
+          if (action.data.address.startsWith("matrix:") && !ownerBroker) return c.json({ error: "forbidden" }, 403);
+          const result = await inspectCandidate(action.data, signal, c.req.raw.signal, run.herdrInspection);
+          return result ? c.json(result) : c.json({ error: "terminal_unavailable" }, 409);
+        }
         if (body?.action !== "discover") return c.json({ error: "forbidden" }, 403);
         const parsed = HerdrDiscoveryActionSchema.safeParse(body);
         if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
-        const signal = run.herdrDiscoverySignal;
-        if (!signal || signal.aborted) return c.json({ error: "forbidden" }, 403);
         const source = adapter?.discoverTerminals ? { discoverTerminals: adapter.discoverTerminals } : null;
         const result = await discoverChatTerminals(source, parsed.data, desktops,
-          managed?.ownerId === run.actorId ? { broker: managed, signal } : undefined);
+          ownerBroker ? { broker: ownerBroker, signal } : undefined);
         if (signal.aborted) return c.json({ error: "forbidden" }, 403);
         return c.json(result);
       }

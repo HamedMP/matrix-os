@@ -38,6 +38,13 @@ async function fetchInventory<T>(
   }
 }
 
+export async function loadTerminalInventory<T>(
+  request: HerdrSessionsRequest, path: string, schema: ZodType<T>, signal: AbortSignal,
+): Promise<InventoryResult<T>> {
+  const result = await fetchInventory(request, path, schema, signal);
+  return !signal.aborted && result.kind === "unavailable" && result.retryable ? fetchInventory(request, path, schema, signal) : result;
+}
+
 /** Retries only read-only inventory. The owner must still explicitly choose a fresh terminal. */
 export function useManagedTerminalInventory<T>(
   request: HerdrSessionsRequest, path: string | null, schema: ZodType<T>, debounceMs = 0,
@@ -52,12 +59,8 @@ export function useManagedTerminalInventory<T>(
     if (!path) return;
     const controller = new AbortController();
     const load = async () => {
-      const result = await fetchInventory(request, path, schema, controller.signal);
-      if (controller.signal.aborted) return;
-      const final = result.kind === "unavailable" && result.retryable
-        ? await fetchInventory(request, path, schema, controller.signal)
-        : result;
-      if (!controller.signal.aborted) setSnapshot({ request, path, attempt, result: final });
+      const result = await loadTerminalInventory(request, path, schema, controller.signal);
+      if (!controller.signal.aborted) setSnapshot({ request, path, attempt, result });
     };
     const timer = debounceMs ? setTimeout(() => void load(), debounceMs) : undefined;
     if (timer === undefined) void load();
