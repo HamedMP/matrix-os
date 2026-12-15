@@ -10,6 +10,8 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   overlayStyle?: React.CSSProperties;
   /** Confine the visual backdrop and centering to an app, retaining native modal focus handling. */
   boundary?: HTMLElement | null;
+  /** "studio": the Figma 03 Dialog `3032:415` surface and scrim. */
+  tone?: "studio";
 }
 
 const overlayStyle: React.CSSProperties = {
@@ -34,7 +36,7 @@ const contentStyle: React.CSSProperties = {
   boxShadow: "0 20px 60px rgba(0, 0, 0, 0.15)",
 };
 
-export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, boundary, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
+export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, boundary, tone, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
   useGettingStartedBlocker(open);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [bounds, setBounds] = useState<CSSProperties | null>(null);
@@ -99,13 +101,13 @@ export function Dialog({ open, onClose, className, style, overlayStyle: position
   }, []);
 
   return (
-    <dialog ref={dialogRef} className={cn("matrix-dialog-overlay", boundary && "matrix-dialog-overlay--bounded")} style={{ ...overlayStyle, ...positionedOverlay,
+    <dialog ref={dialogRef} className={cn("matrix-dialog-overlay", boundary && "matrix-dialog-overlay--bounded", tone === "studio" && "st-dialog-host")} style={{ ...overlayStyle, ...positionedOverlay,
       ...(boundary ? { position: "fixed", margin: 0, maxWidth: "none", maxHeight: "none", overflow: "hidden",
         display: open ? "flex" : undefined, alignItems: "center", justifyContent: "center",
         background: "rgba(0, 0, 0, 0.4)", backdropFilter: "blur(4px)", WebkitBackdropFilter: "blur(4px)",
         visibility: bounds ? "visible" : "hidden", ...bounds } : {}),
     }} aria-label={ariaLabel}>
-      <div className={cn("matrix-dialog", className)} style={{ ...contentStyle,
+      <div className={cn("matrix-dialog", tone === "studio" && "st-dialog", className)} style={{ ...(tone === "studio" ? {} : contentStyle),
         ...(boundary ? { width: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)" } : {}), ...style }} {...rest}>
         {children}
       </div>

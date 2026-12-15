@@ -6,6 +6,8 @@ export interface TooltipProps extends Omit<HTMLAttributes<HTMLDivElement>, "cont
   children: ReactNode;
   position?: "top" | "bottom" | "left" | "right";
   delay?: number;
+  /** "studio": Studio tooltip tokens. */
+  tone?: "studio";
 }
 
 const tooltipStyle: React.CSSProperties = {
@@ -36,6 +38,7 @@ export function Tooltip({
   children,
   position = "top",
   delay = 300,
+  tone,
   className,
   ...rest
 }: TooltipProps) {
@@ -64,10 +67,11 @@ export function Tooltip({
     >
       {children}
       <div
-        className="matrix-tooltip"
+        className={tone === "studio" ? "matrix-tooltip st-tooltip" : "matrix-tooltip"}
         role="tooltip"
         style={{
           ...tooltipStyle,
+          ...(tone === "studio" ? { padding: undefined, background: undefined, color: undefined, fontSize: undefined, fontFamily: undefined, borderRadius: undefined, boxShadow: undefined } : {}),
           ...positionMap[position],
           opacity: visible ? 1 : 0,
         }}

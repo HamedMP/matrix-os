@@ -3,7 +3,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, CircleCheck, LayoutGrid, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import { ChevronDown, CircleCheck, LayoutGrid, MessageCircle, Monitor, PanelLeft, Search, SquareTerminal } from "lucide-react";
 
 const colors: CSSProperties = {
   color: "var(--text-primary, var(--foreground))",
@@ -38,15 +38,16 @@ export function DesktopTopBarActions({ onSearch, onSupport, onTerminal, setup, i
   </nav>;
 }
 
-export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, tab = false, overlay }: {
+export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, onOpenStudio, selected, tab = false, overlay }: {
   mode: "desktop" | "canvas"; onModeChange(mode: "desktop" | "canvas"): void; onShowDesktop(): void; selected?: boolean; tab?: boolean; overlay?: MenuOverlay;
+  onOpenStudio?(): void;
 }) {
   const [open, setOpen] = useState(false);
   useMenuOverlay(open, overlay);
   const Icon = mode === "canvas" ? LayoutGrid : Monitor;
   return <DropdownMenu.Root open={open} onOpenChange={setOpen}>
     <DropdownMenu.Trigger asChild><button type="button" role={tab ? "tab" : undefined} aria-label={tab ? "Desktop" : "Workspace view"}
-      aria-selected={tab ? selected : undefined} title="Desktop and Canvas views"
+      aria-selected={tab ? selected : undefined} title={onOpenStudio ? "Desktop, Canvas and Studio views" : "Desktop and Canvas views"}
       className="no-drag flex h-[38px] w-14 shrink-0 items-center justify-center gap-1 border-r outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current"
       style={{ borderColor: colors.borderColor, color: colors.color }}><Icon size={14} aria-hidden="true" /><ChevronDown size={12} aria-hidden="true" /></button></DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content aria-label="Workspace view" side="bottom" align="start" sideOffset={6}
@@ -62,6 +63,7 @@ export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, t
           </DropdownMenu.RadioItem>;
         })}
       </DropdownMenu.RadioGroup>
+      {onOpenStudio ? <DropdownMenu.Item className={rowClass} onSelect={onOpenStudio}><PanelLeft size={14} aria-hidden="true" />Studio view</DropdownMenu.Item> : null}
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>;
 }

@@ -52,7 +52,11 @@
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",
     "./date-picker": "./src/date-picker/index.ts",
-    "./owned-computers": "./src/owned-computers/index.ts"
+    "./owned-computers": "./src/owned-computers/index.ts",
+    "./computers": "./src/computers/computer-binding.ts",
+    "./studio": "./src/studio/index.ts",
+    "./studio/model": "./src/studio/model/index.ts",
+    "./studio.css": "./src/studio/studio.css"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

@@ -58,6 +58,8 @@ import {
   type TerminalLayout,
 } from "./terminal-layout";
 import { formatShellDisplayName } from "./TerminalSidebarItems";
+import { parkEphemeralTerminal, reclaimEphemeralTerminal } from "./parked-ephemeral-terminals";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
 import { DesktopTerminalEmptyState, DesktopTerminalSessionHeader } from "./DesktopTerminalWorkspace";
 import { findEndedHerdrRefs, isHerdrRefKey } from "./herdr-shell-session";
@@ -518,7 +520,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     return () => {
       mountedRef.current = false;
       if (persistence === "ephemeral") {
-        destroyTerminalTabs(tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree)));
+        const sessionIds = tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree));
+        // A view switch unmounts the Terminal while its window stays open: park instead of ending setup.
+        if (launchTargetId && sessionIds.length > 0 && useWindowManager.getState().windows.some((w) => w.id === launchTargetId)) {
+          parkEphemeralTerminal(launchTargetId, { tabs: tabsRef.current, activeTabId: activeTabIdRef.current }, () => destroyTerminalTabs(sessionIds));
+          return;
+        }
+        destroyTerminalTabs(sessionIds);
         return;
       }
       if (!terminalLayoutDirtyRef.current) return;
@@ -717,6 +725,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       }
 
       if (persistence === "ephemeral") {
+        const parked = launchTargetId ? reclaimEphemeralTerminal(launchTargetId) : null;
+        if (parked && !cancelled) {
+          const nextActiveTab = parked.tabs.find((tab) => tab.id === parked.activeTabId) ?? parked.tabs[0];
+          setTabs(parked.tabs);
+          setActiveTabId(nextActiveTab?.id ?? null);
+          requestPaneFocus(nextActiveTab ? getFirstPaneId(nextActiveTab.paneTree) : null);
+        }
         if (!cancelled) setInitialized(true);
         return;
       }

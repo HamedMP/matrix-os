@@ -1,3 +1,4 @@
+import { runStudioShortcut } from "../studio/studio-actions";
 import { useEffect } from "react";
 import { isMainShortcutAction, type MainShortcutActionId, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { requestChatSearchShortcut } from "@matrix-os/ui";
@@ -262,6 +263,7 @@ export function runShortcutAction(id: ShortcutActionId): void {
   if (isGetStartedBlocking()) return;
   // The Terminal window's own actions never reach the main window.
   if (!isMainShortcutAction(id)) return;
+  if (runStudioShortcut(id)) return;
   SHORTCUT_HANDLERS[id]();
 }
 

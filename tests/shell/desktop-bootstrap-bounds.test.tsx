@@ -269,3 +269,16 @@ for (const savedIdentity of [false, true]) {
     expect(useWindowManager.getState().windows[0]).toMatchObject({ path: identity, title: `Owner ${slug}`, x: 321 });
   });
 }
+
+// Fault: a view switch (Web Desktop <-> Studio) remounts the bootstrap and reopens an app the user closed.
+it("a remount for the same entry does not restore again, so a closed app stays closed", async () => {
+  serveBootstrap(bootstrapWithWindows(2));
+  const first = renderHook(() => useDesktopBootstrap({ entryKey: "view-switch", openWindow: vi.fn() }));
+  await waitFor(() => expect(first.result.current.settled).toBe(true));
+  expect(useWindowManager.getState().windows).toHaveLength(2);
+  first.unmount();
+  act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
+  const second = renderHook(() => useDesktopBootstrap({ entryKey: "view-switch", openWindow: vi.fn() }));
+  await waitFor(() => expect(second.result.current.settled).toBe(true));
+  expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["apps/restored-1/dist/index.html"]);
+});

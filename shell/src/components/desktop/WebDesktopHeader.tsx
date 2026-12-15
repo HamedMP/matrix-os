@@ -15,6 +15,7 @@ interface WebDesktopHeaderProps {
   onActivateWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
   onShowDesktop: () => void;
+  onOpenStudio?: () => void;
   onToggleFullscreen: (id: string) => void;
   rightActions?: ReactNode;
   leadingAction?: ReactNode;
@@ -28,6 +29,7 @@ export function WebDesktopHeader({
   onActivateWindow,
   onCloseWindow,
   onShowDesktop,
+  onOpenStudio,
   onToggleFullscreen,
   rightActions,
   leadingAction,
@@ -68,7 +70,7 @@ export function WebDesktopHeader({
           >
             <PanelLeft className="size-3.5" aria-hidden="true" />
           </button>
-          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} onOpenStudio={onOpenStudio} />
           {leadingAction ? <div role="presentation" className="flex shrink-0 items-center border-r border-border/70 px-2">{leadingAction}</div> : null}
           {tabs.map((windowRecord, index) => (
             <DesktopTab
