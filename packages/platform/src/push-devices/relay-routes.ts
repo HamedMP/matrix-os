@@ -16,6 +16,7 @@ import {
 import {
   disableUnregisteredDevices,
   isDeviceNotRegistered,
+  isRetryableExpoError,
   matchRelayDevices,
   queueRelaySends,
   settleRelaySends,
@@ -26,6 +27,8 @@ import type { PushDevicesDatabase } from './schema.js';
 export const NOTIFICATION_RELAY_PATH = '/internal/containers/:handle/notifications';
 export const RELAY_SENDS_PER_MINUTE = 10;
 export const RELAY_SENDS_PER_HOUR = 60;
+/** How long a computer waits before retrying an event Expo rate-limited for one of its phones. */
+export const EXPO_RATE_LIMIT_RETRY_SECONDS = 30;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const RELAY_BODY_LIMIT = 8 * 1024;
@@ -176,9 +179,11 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       const queued = await queueRelaySends(db, { clerkUserId, handle, eventId: body.eventId, hashes: phones, now: at });
       const fresh = queued.flatMap((send) => (send.sendId ? [{ ...send, sendId: send.sendId }] : []));
       let unsent = false;
+      let deviceRateLimited = false;
       if (fresh.length) {
         const outcomes = await expo.send(fresh.map((send) => buildRelayPushMessage(body, { handle, token: send.token, now: at })));
         unsent = outcomes.some((outcome) => outcome.status === 'unsent');
+        deviceRateLimited = outcomes.some(isRetryableExpoError);
         try {
           await settleRelaySends(db, {
             sends: fresh.map((send, index) => ({ sendId: send.sendId, deviceId: send.deviceId,
@@ -192,6 +197,9 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
       }
       // Nothing reached Expo for some phone: the computer retries, then sends directly.
       if (unsent) return unavailable(c);
+      // Expo asked to slow down for some phone: the computer waits and retries the event. Its send was
+      // dropped, so only that phone is sent again; phones Expo accepted keep theirs and get nothing more.
+      if (deviceRateLimited) return rateLimited(c, { retryAfterSeconds: EXPO_RATE_LIMIT_RETRY_SECONDS });
       return c.json(relayResult(phones, new Set(queued.map((send) => send.identityHash)), queued.length), 202);
     } catch (error: unknown) {
       return failure(c, 'push', error);
@@ -224,6 +232,8 @@ export function registerNotificationRelayRoutes(app: Hono<any>, options: Notific
         logEvent('ERROR', 'push_relay.disable_failed', { errorName: errorNameOf(error) });
       }
       if (outcomes.some((outcome) => outcome.status === 'unsent')) return unavailable(c);
+      // Dismissals keep no sends: the computer dismisses again after the wait.
+      if (outcomes.some(isRetryableExpoError)) return rateLimited(c, { retryAfterSeconds: EXPO_RATE_LIMIT_RETRY_SECONDS });
       return c.json(relayResult(phones, new Set(devices.map((device) => device.identityHash)), devices.length), 202);
     } catch (error: unknown) {
       return failure(c, 'dismiss', error);
