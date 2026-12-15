@@ -175,6 +175,50 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
     )
   `.execute(db);
 
+  // A Stripe subscription that raced an App Store plan (spec 2796 double-billing
+  // guards): canceled and its latest paid invoice refunded in full by the
+  // conflict sweep, outside any database transaction. A Stripe-first takeover
+  // may also resize the computer up to Apple's larger plan. Rows lose their
+  // owner on account deletion; the refund still completes.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_stripe_conflicts (
+      stripe_subscription_id TEXT PRIMARY KEY CHECK (stripe_subscription_id ~ '^sub_[A-Za-z0-9]{1,255}$'),
+      clerk_user_id TEXT CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      direction TEXT NOT NULL CHECK (direction IN ('stripe_first', 'apple_first', 'test_account')),
+      original_transaction_id TEXT CHECK (original_transaction_id ~ '^[0-9]{1,32}$'),
+      status TEXT NOT NULL CHECK (status IN ('pending', 'awaiting_settlement', 'refund_pending', 'refund_failed', 'done')),
+      refund_id TEXT CHECK (refund_id ~ '^re_[A-Za-z0-9]{1,255}$'),
+      refund_status TEXT CHECK (refund_status IN ('pending', 'requires_action', 'succeeded', 'failed', 'canceled')),
+      refund_round INTEGER NOT NULL DEFAULT 0 CHECK (refund_round BETWEEN 0 AND 3),
+      machine_id TEXT CHECK (length(machine_id) BETWEEN 1 AND 255),
+      resize_server_type TEXT CHECK (resize_server_type ~ '^[a-z0-9-]{1,32}$'),
+      resize_status TEXT CHECK (resize_status IN ('pending', 'done', 'failed')),
+      resize_attempts INTEGER NOT NULL DEFAULT 0 CHECK (resize_attempts >= 0),
+      generation INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      lease_until TIMESTAMPTZ,
+      next_attempt_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL,
+      completed_at TIMESTAMPTZ,
+      CHECK ((direction = 'test_account') = (original_transaction_id IS NULL)),
+      CHECK ((resize_server_type IS NULL) = (resize_status IS NULL)),
+      CHECK (resize_server_type IS NULL OR machine_id IS NOT NULL)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_stripe_conflicts_due
+    ON app_store_stripe_conflicts (created_at) WHERE status <> 'done' OR resize_status = 'pending'
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_app_store_stripe_conflicts_refund
+    ON app_store_stripe_conflicts (refund_id) WHERE refund_id IS NOT NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_stripe_conflicts_owner
+    ON app_store_stripe_conflicts (clerk_user_id) WHERE clerk_user_id IS NOT NULL
+  `.execute(db);
+
   // The entitlement names the App Store subscription it comes from.
   await sql`ALTER TABLE billing_entitlements ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);
   await sql`

@@ -103,6 +103,32 @@ export interface AppStoreRequestWindowsTable {
   request_count: number;
 }
 
+export type AppStoreStripeConflictStatus = 'pending' | 'awaiting_settlement' | 'refund_pending' | 'refund_failed' | 'done';
+
+export interface AppStoreStripeConflictsTable {
+  stripe_subscription_id: string;
+  clerk_user_id: string | null;
+  direction: 'stripe_first' | 'apple_first' | 'test_account';
+  original_transaction_id: string | null;
+  status: AppStoreStripeConflictStatus;
+  refund_id: string | null;
+  refund_status: 'pending' | 'requires_action' | 'succeeded' | 'failed' | 'canceled' | null;
+  refund_round: ColumnType<number, number | undefined, number>;
+  machine_id: string | null;
+  resize_server_type: string | null;
+  resize_status: 'pending' | 'done' | 'failed' | null;
+  resize_attempts: ColumnType<number, number | undefined, number>;
+  generation: ColumnType<number, number | undefined, number>;
+  attempts: ColumnType<number, number | undefined, number>;
+  /** Held by the sweep working on the row; only the sweep sets it. */
+  lease_until: NullableTimestamp;
+  /** When the row is next due; null is due now. */
+  next_attempt_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+  completed_at: NullableTimestamp;
+}
+
 /** The App Store tables of `PlatformDatabase`. */
 export interface AppStoreTables {
   app_store_accounts: AppStoreAccountsTable;
@@ -112,4 +138,5 @@ export interface AppStoreTables {
   app_store_notifications: AppStoreNotificationsTable;
   app_store_request_windows: AppStoreRequestWindowsTable;
   app_store_job_runs: AppStoreJobRunsTable;
+  app_store_stripe_conflicts: AppStoreStripeConflictsTable;
 }
