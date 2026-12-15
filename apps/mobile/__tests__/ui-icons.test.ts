@@ -24,6 +24,7 @@ import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import GoogleIcon from "@hugeicons/core-free-icons/GoogleIcon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import HourglassIcon from "@hugeicons/core-free-icons/HourglassIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
@@ -33,6 +34,7 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import PauseCircleIcon from "@hugeicons/core-free-icons/PauseCircleIcon";
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
+import RotateLeft01Icon from "@hugeicons/core-free-icons/RotateLeft01Icon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import Share08Icon from "@hugeicons/core-free-icons/Share08Icon";
@@ -98,11 +100,13 @@ describe("role icons", () => {
       GlobeIcon,
       PauseIcon: PauseCircleIcon,
       WifiOffIcon: WifiOff01Icon,
+      HourglassIcon,
+      RestorePurchasesIcon: RotateLeft01Icon,
     });
   });
 
-  it("exports nothing but the 48 roles", () => {
-    expect(Object.keys(icons)).toHaveLength(48);
+  it("exports nothing but the 50 roles", () => {
+    expect(Object.keys(icons)).toHaveLength(50);
     for (const icon of Object.values(icons)) {
       expect(Array.isArray(icon)).toBe(true);
     }

@@ -294,6 +294,56 @@ describe("JourneyGate", () => {
   // The phase changes under the user (a build finishes, a payment clears), so
   // one screen fades into the next instead of cutting to it. A poll that brings
   // the same screen back leaves it alone, or it would flash every 5 seconds.
+  describe("paid plans in the App Store build (spec 2796)", () => {
+    const capacity = { result: freeStart, setupError: PROVISION_START_MESSAGES.capacityFull };
+    const inviteOnly = ok({ phase: "plan_required", freePlan: { status: "invite_required" } });
+
+    it.each([
+      ["3.1 set up your free computer", freeStart, null, "See paid plans", ["Set up", "See paid plans"]],
+      ["3.4 free computers at capacity", capacity.result, capacity.setupError, "Choose a paid plan", ["Try again", "Choose a paid plan"]],
+      ["3.7 invite-only", inviteOnly, null, "Choose a paid plan", ["Check again", "Choose a paid plan", "Use another account"]],
+      ["no active plan", ok({ phase: "plan_required" }), null, "Choose a plan", ["Choose a plan", "Check again", "Use another account"]],
+    ] as const)("%s opens the plans from %s", (_name, result, setupError, label, buttons) => {
+      const actions = handlers();
+      const onOpenPlans = jest.fn();
+      render(<JourneyGate result={result} setupError={setupError} {...actions} onOpenPlans={onOpenPlans} />);
+
+      const actionArea = screen.getByTestId(/-actions$/);
+      expect(within(actionArea).getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(buttons);
+      fireEvent.press(screen.getByLabelText(label));
+      expect(onOpenPlans).toHaveBeenCalledTimes(1);
+      expect(actions.onRetry).not.toHaveBeenCalled();
+    });
+
+    it("offers no plan where purchases are off, as on Android", () => {
+      render(<JourneyGate result={freeStart} {...handlers()} />);
+      expect(screen.queryByLabelText("See paid plans")).toBeNull();
+      render(<JourneyGate result={ok({ phase: "plan_required" })} {...handlers()} />);
+      expect(screen.queryByLabelText("Choose a plan")).toBeNull();
+    });
+
+    it("sets up a paid computer without the free plan's offer", () => {
+      const actions = handlers();
+      render(<JourneyGate result={freeStart} {...actions} paidPlan onOpenPlans={jest.fn()} />);
+
+      expect(screen.getByRole("header", { name: "Set up your computer" })).toBeTruthy();
+      expect(screen.getByText("Your plan is active. Set up your computer to start using it.")).toBeTruthy();
+      expect(screen.queryByTestId("free-plan-includes")).toBeNull();
+      expect(screen.queryByLabelText("See paid plans")).toBeNull();
+      fireEvent.press(screen.getByLabelText("Set up"));
+      expect(actions.onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks to check again when the region step cannot be shown", () => {
+      const actions = handlers();
+      render(<JourneyGate result={ok({ phase: "install_choices_required", nextAction: { kind: "choose_region" } })} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Choose where your computer runs" })).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Check again"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("moving between screens", () => {
     const building = () => ok({ phase: "provisioning", nextAction: { kind: "wait" } });
     const connecting = ok({ phase: "ready" });

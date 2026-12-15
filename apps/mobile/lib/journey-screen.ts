@@ -10,7 +10,10 @@ export type JourneyScreen =
   | { kind: "choose-plan"; plansUrl?: string }
   | { kind: "settling" }
   | { kind: "settling-delayed" }
-  | { kind: "set-up"; error?: string }
+  /** `paid`: an App Store plan with no computer yet, not the free plan. */
+  | { kind: "set-up"; error?: string; paid?: true }
+  /** 6.1's region step: an App Store plan that reached the server without a region. */
+  | { kind: "choose-region" }
   | { kind: "capacity" }
   | { kind: "finish-on-web" }
   | { kind: "building" }
@@ -23,20 +26,25 @@ export type JourneyScreenOptions = {
   setupError: string | null;
   /** Whether this build may link to plans outside the app (see `store-policy`). */
   planLinks: boolean;
+  /** Billing status names an App Store plan: the build to start is the plan's, not a free one. */
+  paidPlan?: boolean;
 };
 
 /** A start refused because the free plan is full has a screen of its own (3.4). */
-function startRefusal(setupError: string | null): { capacity: boolean; error?: string } {
-  if (setupError === PROVISION_START_MESSAGES.capacityFull) return { capacity: true };
+function startRefusal(setupError: string | null, paidPlan: boolean): { capacity: boolean; error?: string } {
+  // Only the free plan fills up; a paid start refused as busy is just unavailable.
+  if (setupError === PROVISION_START_MESSAGES.capacityFull) {
+    return paidPlan ? { capacity: false, error: PROVISION_START_MESSAGES.unavailable } : { capacity: true };
+  }
   return setupError ? { capacity: false, error: setupError } : { capacity: false };
 }
 
-export function journeyScreen(result: JourneyFetchResult, { setupError, planLinks }: JourneyScreenOptions): JourneyScreen {
+export function journeyScreen(result: JourneyFetchResult, { setupError, planLinks, paidPlan = false }: JourneyScreenOptions): JourneyScreen {
   if (result.status === "unauthorized") return { kind: "sign-in-again" };
   if (result.status === "unreachable") return { kind: "unreachable" };
 
   const { journey } = result;
-  const refusal = startRefusal(setupError);
+  const refusal = startRefusal(setupError, paidPlan);
   switch (journey.phase) {
     case "account_required":
       return { kind: "sign-in-again" };
@@ -45,12 +53,15 @@ export function journeyScreen(result: JourneyFetchResult, { setupError, planLink
       return planLinks ? { kind: "choose-plan", plansUrl: journey.nextAction.url } : { kind: "no-plan" };
     case "payment_settling":
       return journey.settling?.delayed ? { kind: "settling-delayed" } : { kind: "settling" };
-    case "install_choices_required":
-      // Only a free start can be made from the app; a paid plan's install
-      // choices are made on the web.
+    case "install_choices_required": {
+      if (journey.nextAction.kind === "choose_region") return { kind: "choose-region" };
+      // A free start or an App Store plan's start can be made from the app; a
+      // web plan's install choices are made on the web.
       if (journey.nextAction.kind !== "start_provision") return { kind: "finish-on-web" };
       if (refusal.capacity) return { kind: "capacity" };
-      return refusal.error ? { kind: "set-up", error: refusal.error } : { kind: "set-up" };
+      const setUp: Extract<JourneyScreen, { kind: "set-up" }> = paidPlan ? { kind: "set-up", paid: true } : { kind: "set-up" };
+      return refusal.error ? { ...setUp, error: refusal.error } : setUp;
+    }
     case "provisioning":
       return { kind: "building" };
     case "provisioning_failed":
