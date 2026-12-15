@@ -2,9 +2,10 @@ const mockReplace = jest.fn();
 const mockPush = jest.fn();
 const mockFetchMobileJourney = jest.fn();
 
-// Like Expo Router's, the router is the same object on every render.
+// Like Expo Router's, the router and navigation container are the same objects on every render.
 const mockRouter = { replace: mockReplace, push: mockPush };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+const mockNavigation = {};
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation }));
 // Clerk's own hook returns the same functions on every render.
 const mockGetToken = async () => "session-token";
 const mockSignOut = jest.fn();

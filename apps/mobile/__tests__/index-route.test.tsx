@@ -2,15 +2,20 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 const mockReplace = jest.fn();
+const mockShowGate = jest.fn();
 const mockFetchMobileJourney = jest.fn();
 let mockHostedGateway = true;
 let mockGatewayUrl = "https://example.test";
 let mockSignedInUserId: string | null = "user_a";
 let mockSignedIn = true;
 
-// Expo Router hands out the same router on every render.
+// Expo Router hands out the same router and navigation container on every render.
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args) };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+const mockNavigation = { name: "navigation container" };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation }));
+// Where the way back to the gate lands is checked with Expo Router's own
+// navigators in index-route-navigation.test.tsx.
+jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
 jest.mock("@clerk/clerk-expo", () => ({
   // @clerk/clerk-expo wraps getToken in a new function on every render.
   useAuth: () => ({ isSignedIn: mockSignedIn, userId: "user_a", getToken: () => mockGetToken(), signOut: jest.fn() }),
@@ -78,6 +83,7 @@ it("opens the shell on a remembered answer without waiting for the journey", asy
 
   await settle(journey("ready"));
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
 });
 
 it("does not use an answer remembered for someone else", async () => {
@@ -99,7 +105,7 @@ it("comes back to the gate when the remembered computer is no longer connectable
 
   await settle(journey("plan_required"));
 
-  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  expect(mockShowGate).toHaveBeenCalledWith(mockNavigation);
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -111,7 +117,7 @@ it("comes back to the gate when the session is no longer accepted", async () => 
 
   await settle({ status: "unauthorized" });
 
-  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  expect(mockShowGate).toHaveBeenCalledWith(mockNavigation);
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -126,6 +132,7 @@ it("ignores a late answer once someone else is signed in", async () => {
   await settle(journey("plan_required"));
 
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_b")).toBe(true);
 });
 
@@ -154,6 +161,7 @@ it("ignores a late answer once another computer is selected", async () => {
   // The answer is still true of the account, so the next launch asks again;
   // it just does not pull the user out of the computer they have since chosen.
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -166,6 +174,7 @@ it("stays in the shell on a remembered answer when the journey cannot be reached
   await settle({ status: "unreachable" });
 
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_a")).toBe(true);
 });
 
