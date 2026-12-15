@@ -2,8 +2,9 @@ import type { RoutineDestinationView } from "@matrix-os/contracts/routine-destin
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { RoutineDestinationSection } from "../components/agents/RoutineDestinationSection";
 import { requestRoutineDestination, RoutineDestinationRequestError } from "../lib/requests/routine-destination";
+import { mockClerkAuth } from "./clerk-auth-test-utils";
 const mockAuth = { getToken: jest.fn(async () => "fixture-owner-token"), userId: "owner-a", sessionId: "session-a", isLoaded: true, isSignedIn: true };
-jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockAuth }));
+jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockClerkAuth(mockAuth) }));
 const EMPTY: RoutineDestinationView = { preference: { revision: 0, target: null, updatedAt: null }, availability: "unset" };
 const selected = (chatId = "chat_current", revision = 1): RoutineDestinationView => ({ preference: { revision, target: { botId: "bot_research1", chatId, bindingCreatedAt: "2026-09-27T12:00:00.000Z" }, updatedAt: "2026-09-27T12:00:00.000Z" }, availability: "available" });
 const response = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body } as Response);
@@ -20,6 +21,13 @@ it("native authenticated request sends only strict owner selection/CAS, validate
   expect(init.headers).toMatchObject({ Authorization: "Bearer fixture-token" }); expect(init.signal).toBeDefined();
   await expect(requestRoutineDestination("fixture-token", "https://fixture.invalid", "remember", { botId: "bot_research1", chatId: "chat_current", baseRevision: 0, ownerId: "forged" })).rejects.toThrow();
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+it("native section reads the destination once while Clerk returns a new getToken every render", async () => {
+  const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(response(selected()));
+  render(section()); await screen.findByText("This Chat is the routine destination on this Computer.");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+  expect(fetchMock).toHaveBeenCalledTimes(1); expect(mockAuth.getToken).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Clear destination" }).props.accessibilityState.disabled).toBe(false);
 });
 it("native real section remembers once, reloads saved selection and clears with current CAS", async () => {
   let saved: RoutineDestinationView = EMPTY;

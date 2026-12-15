@@ -35,6 +35,11 @@ jest.mock("@/lib/requests", () => ({
 
 const gatewayUrl = "https://app.matrix-os.com/vm/alice";
 const mockGetToken = async () => mockSession.token;
+/** A request got a getter that reads the account's current Clerk token, not a token read earlier. */
+async function expectClerkGetter(getter: unknown) {
+  expect(typeof getter).toBe("function");
+  await expect((getter as () => Promise<string | null>)()).resolves.toBe(mockSession.token);
+}
 const inbox = { id: "bot_inbox001", name: "Inbox helper", revision: 3, archived: false };
 const brief = { id: "bot_brief001", name: "Daily brief", revision: 1, archived: false };
 
@@ -184,7 +189,8 @@ describe("agent hooks", () => {
         await expect(result.current.ensure.mutateAsync("bot_inbox001")).resolves.toBe("chat_inbox");
       });
 
-      expect(mockEnsureAgentDirectChat).toHaveBeenCalledWith(mockGetToken, gatewayUrl, "bot_inbox001");
+      expect(mockEnsureAgentDirectChat).toHaveBeenCalledWith(expect.any(Function), gatewayUrl, "bot_inbox001");
+      await expectClerkGetter(mockEnsureAgentDirectChat.mock.calls[0][0]);
       await waitFor(() => expect(result.current.chats).toBe("chats v2"));
     });
 
@@ -281,7 +287,8 @@ describe("agent hooks", () => {
       });
 
       await waitFor(() => expect(names(result)).toEqual(["Daily brief"]));
-      expect(mockArchiveAgent).toHaveBeenCalledWith(mockGetToken, gatewayUrl, "bot_inbox001", 3);
+      expect(mockArchiveAgent).toHaveBeenCalledWith(expect.any(Function), gatewayUrl, "bot_inbox001", 3);
+      await expectClerkGetter(mockArchiveAgent.mock.calls[0][0]);
     });
 
     it("shows the agent gone before the list has been read again", async () => {
