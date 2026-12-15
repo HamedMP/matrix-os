@@ -1,9 +1,11 @@
+import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { issueSyncJwt } from '../../packages/platform/src/sync-jwt.js';
 import { registerPlatformWebSocketUpgradeHandler } from '../../packages/platform/src/platform-websocket-upgrade.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 import { createMetalWakeRig, HANDLE, INGRESS_TOKEN, OWNER, type MetalWakeRig } from './metal-wake-rig.js';
@@ -14,6 +16,8 @@ import { createMetalWakeRig, HANDLE, INGRESS_TOKEN, OWNER, type MetalWakeRig } f
  * feat/2691-container-register tests/platform/container-websocket.test.ts.
  */
 
+const JWT_SECRET = 'jwt-secret-'.padEnd(40, 'z');
+
 type Outcome =
   | { kind: 'open'; ws: WebSocket; protocolHeader: string | undefined }
   | { kind: 'refused'; status: number; retryAfter: string | undefined; body: string };
@@ -23,6 +27,7 @@ describe('WebSocket upgrades to a metal runtime', () => {
   let rig: MetalWakeRig;
   let server: Server;
   let origin: string;
+  let shutdownDesktopLinks: () => void;
   const sockets: WebSocket[] = [];
 
   beforeEach(async () => {
@@ -30,10 +35,16 @@ describe('WebSocket upgrades to a metal runtime', () => {
     rig = await createMetalWakeRig(db);
     server = createServer((_req, res) => { res.writeHead(404); res.end(); });
     const decision = { runtimeProxyAllowed: true } as never;
-    registerPlatformWebSocketUpgradeHandler({
+    shutdownDesktopLinks = registerPlatformWebSocketUpgradeHandler({
       server, app: { capturePlatformEvent: vi.fn() }, db,
       clerkAuth: createClerkAuth({ verifyToken: async (token) => ({ sub: token }) }),
-      env: {}, platformSecret: 'platform-secret-123', platformJwtSecret: 'jwt-secret-'.padEnd(40, 'z'),
+      env: {}, platformSecret: 'platform-secret-123', platformJwtSecret: JWT_SECRET,
+      serverFlags: {
+        configured: true,
+        evaluate: async () => true,
+        onFlagChange: () => () => undefined,
+        shutdown: async () => undefined,
+      },
       legacyContainerRoutingEnabled: false, codeServerPort: 8080,
       getRuntimeEntitlementDecision: () => decision, getRuntimeEntitlementDecisionForUser: async () => decision,
       substrates: rig.substrates,
@@ -95,6 +106,29 @@ describe('WebSocket upgrades to a metal runtime', () => {
     expect(upgrade.path).toBe('/ws/terminal?x=1');
     expect(upgrade.headers.host).toBe('app.matrix-os.com');
     expect(upgrade.headers['x-matrix-host-auth']).toBe(INGRESS_TOKEN);
+  });
+
+  it('drains active Desktop Link upgrades before HTTP close, without terminating ordinary Terminal upgrades', async () => {
+    await db.executor.updateTable('user_machines').set({ status: 'running' }).where('machine_id', '=', rig.machineId).execute();
+    const { token } = await issueSyncJwt({
+      secret: JWT_SECRET, clerkUserId: OWNER, handle: HANDLE, runtimeSlot: 'primary',
+      gatewayUrl: 'https://app.matrix-os.com',
+    });
+    const [desktop, terminal] = await Promise.all([
+      connect('/vm/alice/ws/desktop-link', token),
+      connect('/vm/alice/ws/terminal'),
+    ]);
+    expect(desktop.kind).toBe('open');
+    expect(terminal.kind).toBe('open');
+    if (desktop.kind !== 'open' || terminal.kind !== 'open') return;
+
+    const desktopClosed = once(desktop.ws, 'close', { signal: AbortSignal.timeout(1_500) });
+    shutdownDesktopLinks();
+    const httpClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+    await expect(desktopClosed).resolves.toHaveLength(2);
+    expect(terminal.ws.readyState).toBe(WebSocket.OPEN);
+    terminal.ws.terminate();
+    await httpClosed;
   });
 
   it('an upgrade to a VM the host put to sleep wakes it and is retried once before completing', async () => {

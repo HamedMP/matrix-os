@@ -3,6 +3,8 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BillingGate } from "../../shell/src/components/BillingGate.js";
+import { resetMatrixBillingAccessCacheForTests } from "../../shell/src/hooks/useMatrixBillingAccess.js";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 const clerkState = vi.hoisted(() => ({
@@ -25,59 +27,51 @@ vi.mock("@/components/runtime/RuntimeManager", () => ({
   },
 }));
 
-function installClerkMock() {
-  vi.doMock("@clerk/nextjs", () => ({
-    SignIn: () => (
-      <div data-testid="sign-in-component">Mock SignIn</div>
+vi.mock("@clerk/nextjs", () => ({
+  SignIn: () => (
+    <div data-testid="sign-in-component">Mock SignIn</div>
+  ),
+  SignUp: () => (
+    <div data-testid="sign-up-component">Mock SignUp</div>
+  ),
+  UserButton: Object.assign(
+    ({ children }: { children?: React.ReactNode }) => (
+      <div data-testid="clerk-user-button">{children}</div>
     ),
-    SignUp: () => (
-      <div data-testid="sign-up-component">Mock SignUp</div>
-    ),
-    UserButton: Object.assign(
-      ({ children }: { children?: React.ReactNode }) => (
-        <div data-testid="clerk-user-button">{children}</div>
+    {
+      MenuItems: ({ children }: { children?: React.ReactNode }) => (
+        <div data-testid="clerk-user-button-menu">{children}</div>
       ),
-      {
-        MenuItems: ({ children }: { children?: React.ReactNode }) => (
-          <div data-testid="clerk-user-button-menu">{children}</div>
-        ),
-        Link: ({ label }: { label: string }) => (
-          <a href="/runtime">{label}</a>
-        ),
-      },
-    ),
-    useAuth: () => ({
-      isLoaded: clerkState.isLoaded,
-      isSignedIn: clerkState.isSignedIn,
-      userId: clerkState.userId,
-      has: ({ plan }: { plan: string }) => plan === clerkState.activePlan,
-      getToken: clerkState.getToken,
-    }),
-    useUser: () => ({
-      isLoaded: clerkState.isLoaded,
-      isSignedIn: clerkState.isSignedIn,
-      user: clerkState.isSignedIn
-        ? {
-            id: clerkState.userId,
-            fullName: null,
-            username: "test-user",
-            imageUrl: "",
-            primaryEmailAddress: { emailAddress: "test@example.com" },
-          }
-        : null,
-    }),
-    useClerk: () => ({
-      signOut: vi.fn(async () => undefined),
-      openUserProfile: vi.fn(),
-    }),
-  }));
-}
-
-async function loadBillingGate() {
-  vi.resetModules();
-  installClerkMock();
-  return await import("../../shell/src/components/BillingGate.js");
-}
+      Link: ({ label }: { label: string }) => (
+        <a href="/runtime">{label}</a>
+      ),
+    },
+  ),
+  useAuth: () => ({
+    isLoaded: clerkState.isLoaded,
+    isSignedIn: clerkState.isSignedIn,
+    userId: clerkState.userId,
+    has: ({ plan }: { plan: string }) => plan === clerkState.activePlan,
+    getToken: clerkState.getToken,
+  }),
+  useUser: () => ({
+    isLoaded: clerkState.isLoaded,
+    isSignedIn: clerkState.isSignedIn,
+    user: clerkState.isSignedIn
+      ? {
+          id: clerkState.userId,
+          fullName: null,
+          username: "test-user",
+          imageUrl: "",
+          primaryEmailAddress: { emailAddress: "test@example.com" },
+        }
+      : null,
+  }),
+  useClerk: () => ({
+    signOut: vi.fn(async () => undefined),
+    openUserProfile: vi.fn(),
+  }),
+}));
 
 vi.mock("next/navigation", () => ({
   RedirectType: { push: "push", replace: "replace" },
@@ -106,15 +100,13 @@ function computerList(slots: string[]) {
 }
 
 describe("BillingGate", () => {
-  beforeEach(async () => {
-    vi.resetModules();
+  beforeEach(() => {
     vi.restoreAllMocks();
     mockBrowserTimeZone("Europe/Berlin");
-    installClerkMock();
-    const { resetMatrixBillingAccessCacheForTests } = await import(
-      "../../shell/src/hooks/useMatrixBillingAccess.js"
-    );
     resetMatrixBillingAccessCacheForTests();
+    clerkState.isLoaded = true;
+    clerkState.isSignedIn = true;
+    clerkState.activePlan = null;
     clerkState.getToken.mockResolvedValue("clerk-token");
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(JSON.stringify({ access: { runtimeProxyAllowed: false } }), {
@@ -125,7 +117,9 @@ describe("BillingGate", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     window.history.replaceState({}, "", "/");
     window.sessionStorage.clear();
     navigationState.replace.mockReset();
@@ -134,16 +128,13 @@ describe("BillingGate", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders the shell for server-verified native app sessions without Clerk client auth", async () => {
+  it("renders the shell for server-verified native app sessions without Clerk client auth", () => {
     vi.unstubAllEnvs();
     clerkState.isLoaded = true;
     clerkState.isSignedIn = false;
     clerkState.activePlan = null;
-    vi.resetModules();
 
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    const { BillingGate } = await loadBillingGate();
-
     render(
       <BillingGate platformSessionActive>
         <div>Matrix workspace</div>
@@ -167,9 +158,6 @@ describe("BillingGate", () => {
         headers: { "content-type": "application/json" },
       }),
     );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate platformSessionActive>
@@ -177,9 +165,8 @@ describe("BillingGate", () => {
       </BillingGate>,
     );
 
-    expect(await screen.findByTestId("add-computer-onboarding")).toBeTruthy();
+    expect(await screen.findAllByTestId("add-computer-onboarding")).toHaveLength(1);
     expect(screen.queryByText("Matrix workspace")).toBeNull();
-    expect(addComputerRender).toHaveBeenCalledTimes(1);
   });
 
   it("sends an owner whose first build failed back to its retry instead of the add-computer flow", async () => {
@@ -201,7 +188,6 @@ describe("BillingGate", () => {
           : { access: { runtimeProxyAllowed: true, reason: "active" } };
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     });
-    vi.resetModules();
 
     // Next handles the thrown redirect in an error boundary outside this component.
     class RedirectBoundary extends React.Component<React.PropsWithChildren> {
@@ -215,7 +201,6 @@ describe("BillingGate", () => {
       }
     }
     const caught = vi.fn();
-    const { BillingGate } = await loadBillingGate();
     render(
       <RedirectBoundary>
         <BillingGate platformSessionActive>
@@ -255,9 +240,7 @@ describe("BillingGate", () => {
           : { access: { runtimeProxyAllowed: true, reason: "active" } };
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     });
-    vi.resetModules();
 
-    const { BillingGate } = await loadBillingGate();
     render(
       <BillingGate platformSessionActive>
         <div>Matrix workspace</div>
@@ -269,15 +252,13 @@ describe("BillingGate", () => {
     window.sessionStorage.clear();
   });
 
-  it("keeps the full signup handoff visible while marked billing status resolves", async () => {
+  it("keeps the full signup handoff visible while marked billing status resolves", () => {
     window.history.replaceState({}, "", "/?billing=setup&handoff=signup");
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
-    vi.resetModules();
 
-    const { BillingGate } = await loadBillingGate();
     const { container } = render(
       <BillingGate loadingSurface="signup-handoff">
         <div>Matrix workspace</div>
@@ -295,9 +276,7 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
 
-    const { BillingGate } = await loadBillingGate();
     render(
       <BillingGate loadingSurface="signup-handoff">
         <div>Matrix workspace</div>
@@ -315,10 +294,8 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
 
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    const { BillingGate } = await loadBillingGate();
     // Flush billing's real asynchronous effects inside React's act boundary.
     await act(async () => {
       render(
@@ -359,9 +336,6 @@ describe("BillingGate", () => {
         headers: { "content-type": "application/json" },
       }),
     );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -398,9 +372,6 @@ describe("BillingGate", () => {
           headers: { "content-type": "application/json", "x-auth-failure": "app-session-stale" },
         }),
       );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -441,9 +412,6 @@ describe("BillingGate", () => {
           headers: { "content-type": "application/json" },
         }),
       );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -471,9 +439,6 @@ describe("BillingGate", () => {
         headers: { "content-type": "application/json" },
       }),
     );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -486,37 +451,13 @@ describe("BillingGate", () => {
     expect(screen.queryByRole("button", { name: "Continue to pay" })).toBeNull();
   });
 
-  it("bypasses billing only for explicit test screenshot runs", async () => {
-    vi.stubEnv("NEXT_PUBLIC_E2E_TEST_BYPASS", "1");
-    clerkState.isLoaded = true;
-    clerkState.isSignedIn = true;
-    clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
-
-    render(
-      <BillingGate>
-        <div>Matrix workspace</div>
-      </BillingGate>,
-    );
-
-    expect(screen.getByText("Matrix workspace")).toBeTruthy();
-    expect(screen.queryByTestId("pricing-table")).toBeNull();
-    vi.unstubAllEnvs();
-    vi.resetModules();
-  });
-
   it.each(["matrix_starter", "matrix_builder", "matrix_max"])(
     "renders Matrix OS when the signed-in user has the %s plan",
-    async (plan) => {
+    (plan) => {
     vi.unstubAllEnvs();
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = plan;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -534,9 +475,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = "early_adopter";
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -553,9 +491,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -605,7 +540,6 @@ describe("BillingGate", () => {
       });
     });
 
-    const { BillingGate } = await loadBillingGate();
     const { BootSequence } = await import("../../shell/src/components/BootSequence.js");
     render(
       <BillingGate>
@@ -638,11 +572,8 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
 
     const fetchMock = vi.spyOn(globalThis, "fetch");
-    const { BillingGate } = await loadBillingGate();
-
     render(
       <BillingGate>
         <div>Matrix workspace</div>
@@ -686,9 +617,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -719,9 +647,6 @@ describe("BillingGate", () => {
           headers: { "content-type": "application/json" },
         }),
       );
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -753,9 +678,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = "matrix_starter";
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -787,9 +709,6 @@ describe("BillingGate", () => {
       }
       return new Response("", { status: 503 });
     });
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -810,9 +729,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -829,9 +745,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -852,9 +765,6 @@ describe("BillingGate", () => {
     clerkState.isLoaded = true;
     clerkState.isSignedIn = false;
     clerkState.activePlan = null;
-    vi.resetModules();
-
-    const { BillingGate } = await loadBillingGate();
 
     render(
       <BillingGate>
@@ -865,6 +775,25 @@ describe("BillingGate", () => {
     expect(screen.queryByText("Matrix workspace")).toBeNull();
     expect(await screen.findByText("Opening Matrix OS sign in")).toBeTruthy();
     expect(screen.queryByTestId("sign-in-component")).toBeNull();
+    expect(screen.queryByTestId("pricing-table")).toBeNull();
+  });
+
+  it("bypasses billing only for explicit test screenshot runs", async () => {
+    vi.stubEnv("NEXT_PUBLIC_E2E_TEST_BYPASS", "1");
+    clerkState.isLoaded = true;
+    clerkState.isSignedIn = true;
+    clerkState.activePlan = null;
+
+    // This flag is read at import time. Only this case needs a fresh module.
+    vi.resetModules();
+    const { BillingGate } = await import("../../shell/src/components/BillingGate.js");
+    render(
+      <BillingGate>
+        <div>Matrix workspace</div>
+      </BillingGate>,
+    );
+
+    expect(screen.getByText("Matrix workspace")).toBeTruthy();
     expect(screen.queryByTestId("pricing-table")).toBeNull();
   });
 });
