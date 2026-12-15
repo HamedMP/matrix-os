@@ -1,0 +1,113 @@
+import {
+  MATRIX_APP_STORE_ERROR_CODES,
+  MATRIX_APP_STORE_RUNTIME_SLOT,
+  MATRIX_APP_STORE_TRANSACTION_STATUSES,
+  MatrixAppStoreIntentAnswerSchema,
+  MatrixAppStoreRefusalSchema,
+  MatrixAppStoreRestoreAnswerSchema,
+  MatrixAppStoreTransactionAnswerSchema,
+  MatrixBillingStatusV2Schema,
+  type MatrixAppStoreErrorCode,
+  type MatrixAppStoreIntent,
+  type MatrixAppStoreIntentRequest,
+  type MatrixAppStoreRestoreRequest,
+  type MatrixAppStoreRestoreResult,
+  type MatrixAppStoreTransactionRequest,
+  type MatrixAppStoreTransactionStatus,
+  type MatrixBillingStatusV2,
+} from "@matrix-os/contracts";
+
+import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+import { fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
+
+/** A refusal code the app knows, or `unknown` for one it does not (the generic 6.5 message). */
+export type AppStoreFailureCode = MatrixAppStoreErrorCode | "unknown";
+export type AppStoreAnswer<T> = { ok: true; value: T } | { ok: false; code: AppStoreFailureCode };
+/** A transaction status this build knows, or `unknown` for one a newer server added. */
+export type AppStoreTransactionStatus = MatrixAppStoreTransactionStatus | "unknown";
+
+const ERROR_MESSAGE = "Purchase unavailable. Try again.";
+/** Statuses the App Store routes answer with a refusal code (route-helpers.ts). */
+const REFUSAL_STATUSES = [400, 409, 429, 503] as const;
+const KNOWN_CODES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_ERROR_CODES);
+const KNOWN_STATUSES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_TRANSACTION_STATUSES);
+
+/** Status v2: the `app_store` source, `canPurchaseInApp` and what the app may sell. */
+export function fetchAppStoreBillingStatus(token: RequestToken): Promise<MatrixBillingStatusV2> {
+  const url = new URL(`${HOSTED_GATEWAY_URL}/billing/status`);
+  url.searchParams.set("runtimeSlot", MATRIX_APP_STORE_RUNTIME_SLOT);
+  url.searchParams.set("trialOfferVersion", "2");
+  url.searchParams.set("entitlementSourceVersion", "2");
+  return fetchAuthenticatedJson({
+    url: url.toString(),
+    token,
+    schema: MatrixBillingStatusV2Schema,
+    errorMessage: "Billing information unavailable. Try again.",
+  });
+}
+
+export async function createAppStoreIntent(token: RequestToken, request: MatrixAppStoreIntentRequest): Promise<AppStoreAnswer<MatrixAppStoreIntent>> {
+  const answer = await postAppStore(token, "intents", request, MatrixAppStoreIntentAnswerSchema);
+  if (!answer.ok) return answer;
+  const { intentId, productId, appAccountToken } = answer.value;
+  return { ok: true, value: { intentId, productId, appAccountToken } };
+}
+
+export async function postAppStoreTransaction(
+  token: RequestToken,
+  request: MatrixAppStoreTransactionRequest,
+): Promise<AppStoreAnswer<{ status: AppStoreTransactionStatus }>> {
+  const answer = await postAppStore(token, "transactions", request, MatrixAppStoreTransactionAnswerSchema);
+  if (!answer.ok) return answer;
+  const { status } = answer.value;
+  return { ok: true, value: { status: KNOWN_STATUSES.has(status) ? status as MatrixAppStoreTransactionStatus : "unknown" } };
+}
+
+export async function restoreAppStoreTransactions(
+  token: RequestToken,
+  request: MatrixAppStoreRestoreRequest,
+): Promise<AppStoreAnswer<MatrixAppStoreRestoreResult>> {
+  const answer = await postAppStore(token, "restore", request, MatrixAppStoreRestoreAnswerSchema);
+  if (!answer.ok) return answer;
+  const { restored, linkedElsewhere, nothingFound, pending } = answer.value;
+  return { ok: true, value: { restored, linkedElsewhere, nothingFound, pending } };
+}
+
+/**
+ * Posts to an App Store route. A refusal (an answer naming its code) answers
+ * that code, or `unknown` for a code this build does not know. Anything else
+ * answers `unavailable`, so the caller tries again: no answer (offline, timed
+ * out), a server error such as a 500 or a 502 from a proxy, or an answer with
+ * no code. Apple may already have charged, so none of those may read as
+ * final. Nothing from a body is shown.
+ */
+async function postAppStore<T>(
+  token: RequestToken,
+  route: "intents" | "transactions" | "restore",
+  body: unknown,
+  schema: { parse(value: unknown): T },
+): Promise<AppStoreAnswer<T>> {
+  try {
+    return await fetchAuthenticatedResponse(
+      {
+        url: `${HOSTED_GATEWAY_URL}/billing/app-store/${route}`,
+        token,
+        errorMessage: ERROR_MESSAGE,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        expectedStatuses: REFUSAL_STATUSES,
+      },
+      async (response): Promise<AppStoreAnswer<T>> => {
+        if (response.ok) return { ok: true, value: schema.parse(await response.json()) };
+        const refusal = MatrixAppStoreRefusalSchema.safeParse(await response.json());
+        if (!refusal.success) return { ok: false, code: "unavailable" };
+        return { ok: false, code: KNOWN_CODES.has(refusal.data.code) ? refusal.data.code as MatrixAppStoreErrorCode : "unknown" };
+      },
+    );
+  } catch (error: unknown) {
+    // No answer, a status outside REFUSAL_STATUSES (a 500, a 502 from a proxy) or a body this build cannot read.
+    console.warn("[mobile] app store request unanswered", error instanceof Error ? error.name : "unknown");
+    return { ok: false, code: "unavailable" };
+  }
+}

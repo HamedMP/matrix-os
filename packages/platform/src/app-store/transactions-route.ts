@@ -1,6 +1,9 @@
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { z } from 'zod/v4';
+import {
+  MatrixAppStoreTransactionRequestSchema,
+  type MatrixAppStoreTransactionResult,
+} from '@matrix-os/contracts';
 import { loadRuntimeCatalog } from '../billing.js';
 import { fulfillAppStoreTransaction } from './fulfillment.js';
 import { appStoreFailure, appStoreRefusal, readAppStoreRequest, type AppStoreRouteContext } from './route-helpers.js';
@@ -8,12 +11,6 @@ import { appStoreEnvironmentAllowed } from './sandbox.js';
 import { admitAppStoreRequest } from './store.js';
 
 export const APP_STORE_TRANSACTIONS_PER_HOUR = 20;
-export const MAX_SIGNED_TRANSACTION_LENGTH = 16 * 1024;
-
-const TransactionRequestSchema = z.strictObject({
-  signedTransaction: z.string().min(1).max(MAX_SIGNED_TRANSACTION_LENGTH),
-  intentId: z.uuid().optional(),
-});
 
 /**
  * `POST /billing/app-store/transactions`: a purchase the app just made, or one
@@ -23,7 +20,7 @@ const TransactionRequestSchema = z.strictObject({
  */
 export function registerAppStoreTransactionRoute(app: Hono, ctx: AppStoreRouteContext): void {
   app.post('/transactions', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
-    const request = await readAppStoreRequest(ctx, c, TransactionRequestSchema);
+    const request = await readAppStoreRequest(ctx, c, MatrixAppStoreTransactionRequestSchema);
     if (request instanceof Response) return request;
     const { owner, body } = request;
     const now = ctx.now();
@@ -50,7 +47,7 @@ export function registerAppStoreTransactionRoute(app: Hono, ctx: AppStoreRouteCo
         case 'billed_elsewhere':
           return appStoreRefusal(c, result);
         default:
-          return c.json({ status: result }, 200);
+          return c.json({ status: result } satisfies MatrixAppStoreTransactionResult, 200);
       }
     } catch (err: unknown) {
       return appStoreFailure(c, 'transactions', err);
