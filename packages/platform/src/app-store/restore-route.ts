@@ -1,6 +1,9 @@
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { z } from 'zod/v4';
+import {
+  MatrixAppStoreRestoreRequestSchema,
+  type MatrixAppStoreRestoreResult,
+} from '@matrix-os/contracts';
 import { loadRuntimeCatalog } from '../billing.js';
 import { errorNameOf, logEvent } from '../structured-log.js';
 import { appStoreApiEnvironment } from './apple-state.js';
@@ -9,17 +12,10 @@ import { fulfillAppStoreTransaction } from './fulfillment.js';
 import { appStoreFailure, appStoreRefusal, readAppStoreRequest, type AppStoreRouteContext } from './route-helpers.js';
 import { appStoreEnvironmentAllowed } from './sandbox.js';
 import { admitAppStoreRequest, ensureAppStoreAccountToken } from './store.js';
-import { MAX_SIGNED_TRANSACTION_LENGTH } from './transactions-route.js';
 import { AppStorePurchaseError, type VerifiedAppStoreTransaction } from './verifier.js';
 
 export const APP_STORE_RESTORES_PER_HOUR = 10;
-const MAX_RESTORED_TRANSACTIONS = 20;
-
-const RestoreRequestSchema = z.strictObject({
-  signedTransactions: z.array(z.string().min(1).max(MAX_SIGNED_TRANSACTION_LENGTH)).max(MAX_RESTORED_TRANSACTIONS),
-});
-
-type RestoreCount = 'restored' | 'linkedElsewhere' | 'nothingFound' | 'pending';
+type RestoreCount = keyof MatrixAppStoreRestoreResult;
 
 /**
  * `POST /billing/app-store/restore`: the owner's current entitlements and
@@ -31,7 +27,7 @@ type RestoreCount = 'restored' | 'linkedElsewhere' | 'nothingFound' | 'pending';
  */
 export function registerAppStoreRestoreRoute(app: Hono, ctx: AppStoreRouteContext): void {
   app.post('/restore', bodyLimit({ maxSize: 384 * 1024 }), async (c) => {
-    const request = await readAppStoreRequest(ctx, c, RestoreRequestSchema);
+    const request = await readAppStoreRequest(ctx, c, MatrixAppStoreRestoreRequestSchema);
     if (request instanceof Response) return request;
     const { owner, body } = request;
     const now = ctx.now();
@@ -42,7 +38,7 @@ export function registerAppStoreRestoreRoute(app: Hono, ctx: AppStoreRouteContex
     } catch (err: unknown) {
       return appStoreFailure(c, 'restore', err);
     }
-    const counts: Record<RestoreCount, number> = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+    const counts: MatrixAppStoreRestoreResult = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
     const claimedSubscriptions: VerifiedAppStoreTransaction[] = [];
     const seen = new Set<string>();
     try {

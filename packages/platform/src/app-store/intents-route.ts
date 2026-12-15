@@ -3,12 +3,10 @@ import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
   MATRIX_APP_STORE_RUNTIME_SLOT,
-  MATRIX_HOSTED_BILLING_PLAN_SLUGS,
-  MATRIX_HOSTED_BILLING_REGION_SLUGS,
-  MatrixAppStoreCreditPackSchema,
+  MatrixAppStoreIntentRequestSchema,
   matrixAppStoreCreditProductId,
+  type MatrixAppStoreIntent,
 } from '@matrix-os/contracts';
-import { z } from 'zod/v4';
 import { getRuntimeAccessDecision, loadRuntimeCatalog } from '../billing.js';
 import { isAiCreditCheckoutRouteHealthy } from '../ai-credit-checkout-readiness.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../billing-entitlement-resolver.js';
@@ -22,17 +20,6 @@ import { admitAppStoreRequest, ensureAppStoreAccountToken, findAppStorePurchaseL
 export const APP_STORE_INTENTS_PER_HOUR = 10;
 const INTENT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
-const IntentRequestSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('plan'),
-    planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
-    regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
-    /** A plan change: the subscription StoreKit holds on this device, which Apple changes in place. */
-    originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
-  }),
-  z.strictObject({ kind: z.literal('credit'), pack: MatrixAppStoreCreditPackSchema }),
-]);
-
 /**
  * `POST /billing/app-store/intents`: the checks web checkout makes, before
  * Apple is asked to charge. Returns the product and the owner's
@@ -40,7 +27,7 @@ const IntentRequestSchema = z.discriminatedUnion('kind', [
  */
 export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext): void {
   app.post('/intents', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
-    const request = await readAppStoreRequest(ctx, c, IntentRequestSchema);
+    const request = await readAppStoreRequest(ctx, c, MatrixAppStoreIntentRequestSchema);
     if (request instanceof Response) return request;
     const { owner, body } = request;
     const now = ctx.now();
@@ -51,7 +38,7 @@ export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext
       // The rollout flag stops new purchases only; everything already bought keeps working.
       if (!await ctx.canPurchaseInApp(owner)) return appStoreRefusal(c, 'unavailable');
 
-      let productId: string;
+      let productId: MatrixAppStoreIntent['productId'];
       if (body.kind === 'plan') {
         if (await ownerOnFreePlan(ctx.db, owner)) return appStoreRefusal(c, 'free_upgrade_unavailable');
         if (await stripeBillsOwner(ctx.db, owner, now)) return appStoreRefusal(c, 'billed_elsewhere');
@@ -110,7 +97,7 @@ export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext
         created_at: now,
         expires_at: new Date(now.getTime() + INTENT_LIFETIME_MS),
       }).execute();
-      return c.json({ intentId, productId, appAccountToken }, 201);
+      return c.json({ intentId, productId, appAccountToken } satisfies MatrixAppStoreIntent, 201);
     } catch (err: unknown) {
       return appStoreFailure(c, 'intents', err);
     }
