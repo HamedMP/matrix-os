@@ -18,6 +18,7 @@ import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
 import { Desktop } from "@/components/Desktop";
+import { WebOsViewSwitch } from "@/blackboard/WebOsViewSwitch";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
@@ -238,6 +239,7 @@ function ShellHomeBody({
                 cacheScope={cacheScope}
               />
             ) : (
+              <WebOsViewSwitch gatewayUrl={chatGatewayUrl}>
               <Desktop
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
@@ -246,6 +248,7 @@ function ShellHomeBody({
                 sessionId={sessionId}
                 cacheScope={cacheScope}
               />
+              </WebOsViewSwitch>
             )}
           </div>
         </div>

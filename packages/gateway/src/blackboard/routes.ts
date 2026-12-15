@@ -12,6 +12,11 @@ import { isRequestPrincipalError, mapRequestPrincipalError } from "../request-pr
 import { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationError } from "./repository.js";
 import type { BlackboardService } from "./service.js";
 import type { BlackboardGate } from "./flag.js";
+import { composeView, ComposeFailedError } from "./compose.js";
+import { chooseComposeRoute } from "./compose-route.js";
+import { COMPOSE_TURN_ID, ComposeTurns } from "./compose-turns.js";
+import { AppAiRoutesSchema } from "@matrix-os/contracts";
+import { resolveViewSources, sampleSources } from "./sources.js";
 
 const LIMITS = { spec: 256 * 1024, patch: 64 * 1024, small: 4 * 1024, delete: 1024 } as const;
 const MutationId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -25,12 +30,41 @@ const Schemas = {
   patchSpace: z.strictObject({ baseRevision: z.int().min(1), mutationId: MutationId, patch: SpacePatchSchema }),
   restore: z.strictObject({ revision: z.int().min(1), mutationId: MutationId }),
   fork: z.strictObject({ name: z.string().trim().min(1).max(60) }),
+  compose: z.strictObject({ text: z.string().trim().min(1).max(8_000), viewId: ViewIdSchema.optional() }),
+  data: z.strictObject({}),
 };
+
+const COMPOSE_PER_MINUTE = 30;
+const MAX_TRACKED_OWNERS = 64;
+
+/** One compose turn at a time per owner, and at most 30 a minute. Both registries are capped. */
+class ComposeLimiter {
+  private readonly running = new Set<string>();
+  private readonly started = new Map<string, number[]>();
+
+  acquire(ownerId: string, now = Date.now()): boolean {
+    const recent = (this.started.get(ownerId) ?? []).filter((at) => now - at < 60_000);
+    if (this.running.has(ownerId) || recent.length >= COMPOSE_PER_MINUTE) return false;
+    if (!this.started.has(ownerId) && this.started.size >= MAX_TRACKED_OWNERS) {
+      const oldest = this.started.keys().next().value;
+      if (oldest !== undefined) this.started.delete(oldest);
+    }
+    this.started.set(ownerId, [...recent, now]);
+    this.running.add(ownerId);
+    return true;
+  }
+
+  release(ownerId: string): void {
+    this.running.delete(ownerId);
+  }
+}
 
 export interface BlackboardRouteDeps {
   service: BlackboardService;
   gate: Pick<BlackboardGate, "isEnabled">;
   getUserId: (c: Context) => string;
+  /** Calls another gateway route in-process as the same caller (sources, the owner's AI route). */
+  internalFetch?: (c: Context, path: string, init?: { method?: string; body?: string }) => Promise<Response>;
 }
 
 class UnauthorizedError extends Error {}
@@ -144,5 +178,74 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
   }));
 
   app.get("/blocks", handle(async (c) => c.json(deps.service.blocks())));
+
+  app.post("/views/:id/data", limit(LIMITS.small), handle(async (c, userId) => {
+    const id = param(c);
+    await body(c, Schemas.data);
+    if (!deps.internalFetch) throw new Error("Blackboard data is not configured");
+    const { view } = await deps.service.getView(userId, id);
+    return c.json({ results: await resolveViewSources(view, (path) => deps.internalFetch!(c, path)) });
+  }));
+
+  const limiter = new ComposeLimiter();
+  const turns = new ComposeTurns();
+  app.post("/compose", limit(16 * 1024), handle(async (c, userId) => {
+    const input = await body(c, Schemas.compose);
+    if (!deps.internalFetch) throw new Error("Blackboard compose is not configured");
+    if (!limiter.acquire(userId)) return c.json({ error: "Matrix is already working on this. Try again in a moment." }, 429);
+    let started = false;
+    try {
+      const fetchInternal = (path: string) => deps.internalFetch!(c, path);
+      const routesResponse = await fetchInternal("/api/bridge/ai/routes?app=blackboard");
+      const routes = routesResponse.ok ? AppAiRoutesSchema.safeParse(await routesResponse.json()) : null;
+      const route = routes?.success ? chooseComposeRoute(routes.data) : null;
+      if (!route) return c.json({ error: "No AI model is ready. Connect one in Settings → Agents & providers.", issues: [] }, 422);
+      // The model can take longer than the platform proxy's 30 s, so the turn runs on and the shell polls it.
+      const turnId = turns.start(userId, async () => {
+        try {
+          const result = await composeView({
+            repository: deps.service.repository,
+            catalog: deps.service.catalog,
+            ownerId: userId,
+            text: input.text,
+            ...(input.viewId ? { viewId: input.viewId } : {}),
+            samples: () => sampleSources(fetchInternal),
+            generate: async (prompt) => {
+              const response = await deps.internalFetch!(c, "/api/bridge/ai", { method: "POST", body: JSON.stringify({ app: "blackboard", prompt, route }) });
+              if (!response.ok) throw new Error(`AI route answered ${response.status}`);
+              const answer = z.object({ text: z.string() }).parse(await response.json());
+              return answer.text;
+            },
+          });
+          deps.service.notifyComposed(userId, result);
+          return { status: "done" as const, viewId: result.viewId, revision: result.revision, summary: result.summary };
+        } catch (error) {
+          if (error instanceof ComposeFailedError) {
+            return {
+              status: "failed" as const,
+              error: error.reason === "model"
+                ? "Matrix could not reach your AI model. Check AI providers in Settings."
+                : "Matrix could not build that view. Try saying it another way.",
+            };
+          }
+          console.warn("[blackboard/compose] turn failed:", error instanceof Error ? error.name : "UnknownError");
+          return { status: "failed" as const, error: "Something went wrong. Try again." };
+        } finally {
+          limiter.release(userId);
+        }
+      });
+      started = true;
+      return c.json({ turnId }, 202);
+    } finally {
+      if (!started) limiter.release(userId);
+    }
+  }));
+
+  app.get("/compose/:turnId", handle(async (c, userId) => {
+    const turnId = c.req.param("turnId") ?? "";
+    if (!COMPOSE_TURN_ID.test(turnId)) return c.json({ error: "Invalid request" }, 400);
+    const state = turns.get(userId, turnId);
+    return state ? c.json(state) : c.json({ error: "Not found" }, 404);
+  }));
   return app;
 }

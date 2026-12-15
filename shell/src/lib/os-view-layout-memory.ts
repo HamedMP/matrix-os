@@ -10,7 +10,7 @@ interface WindowGeometryEntry extends WindowGeometry {
 export type OsViewLayoutMemory = Record<DesktopMode, WindowGeometryEntry[] | null>;
 
 export function createOsViewLayoutMemory(): OsViewLayoutMemory {
-  return { desktop: null, canvas: null };
+  return { desktop: null, canvas: null, blackboard: null };
 }
 
 function captureGeometry(windows: readonly AppWindow[]): WindowGeometryEntry[] {

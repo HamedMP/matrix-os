@@ -97,7 +97,14 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   for (const timer of timers) timer.unref?.();
 
   // 7. Routes last.
-  options.app.route("/api/blackboard", createBlackboardRoutes({ service, gate, getUserId: options.getUserId }));
+  // Other gateway routes run in-process as the same caller, so their own auth and owner scoping apply.
+  const internalFetch = async (c: Context, path: string, init: { method?: string; body?: string } = {}): Promise<Response> => {
+    const headers = new Headers(c.req.raw.headers);
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    return options.app.request(path, { method: init.method ?? "GET", headers, ...(init.body ? { body: init.body } : {}) });
+  };
+  options.app.route("/api/blackboard", createBlackboardRoutes({ service, gate, getUserId: options.getUserId, internalFetch }));
   options.app.get("/ws/blackboard", options.upgradeWebSocket((c) => {
     const connectionId = `bb_${randomBytes(12).toString("hex")}`;
     let ownerId: string | null = null;

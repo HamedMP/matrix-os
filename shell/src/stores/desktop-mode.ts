@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { LayoutGridIcon, MonitorIcon, type LucideIcon } from "@/lib/hugeicons";
+import { LayoutGridIcon, MonitorIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
 import { normalizeOsViewMode, type OsViewMode } from "@matrix-os/contracts";
 
 export type DesktopMode = OsViewMode;
@@ -25,7 +25,23 @@ const MODE_CONFIGS: Record<DesktopMode, ModeConfig> = {
     description: "Full desktop with dock, windows, and sidebar chat",
     icon: MonitorIcon,
   },
+  blackboard: {
+    id: "blackboard",
+    label: "Blackboard",
+    description: "An OS you shape by talking to Matrix",
+    icon: SparklesIcon,
+  },
 };
+
+/** Set by the blackboard availability check; kept here so the store has no import cycle. */
+let blackboardOffered = (): boolean => false;
+export function offerBlackboardWhen(check: () => boolean): void {
+  blackboardOffered = check;
+}
+
+function liveModes(): ModeConfig[] {
+  return [MODE_CONFIGS.canvas, MODE_CONFIGS.desktop, ...(blackboardOffered() ? [MODE_CONFIGS.blackboard] : [])];
+}
 
 const DEFAULT_MODE: DesktopMode = "desktop";
 
@@ -54,8 +70,9 @@ export const useDesktopMode = create<DesktopModeStore>()(
       previousMode: null,
       _hydrated: false,
       setMode: (mode: DesktopMode) => set({ previousMode: get().mode, mode }),
-      allModes: () => Object.values(MODE_CONFIGS),
-      visibleModes: () => [MODE_CONFIGS.canvas, MODE_CONFIGS.desktop],
+      // The blackboard is live only while the gateway's gate is open for this owner.
+      allModes: () => liveModes(),
+      visibleModes: () => liveModes(),
     }),
     {
       name: "matrix-os-desktop-mode",

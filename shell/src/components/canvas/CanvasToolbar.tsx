@@ -14,6 +14,7 @@ import { WebDesktopControls, type WebDesktopSettingsSection } from "../desktop/W
 import { openShellSupport } from "@/lib/posthog-client";
 import { showWebDesktop } from "@/lib/web-desktop-app-launch";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebViewModes } from "@/blackboard/availability";
 
 interface CanvasToolbarProps {
   onOpenSettings?: (section: WebDesktopSettingsSection) => void;
@@ -24,6 +25,7 @@ interface CanvasToolbarProps {
 export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {} }: CanvasToolbarProps = {}) {
   const mode = useDesktopMode(state => state.mode);
   const setMode = useDesktopMode(state => state.setMode);
+  const viewModes = useWebViewModes();
   const zoom = useCanvasTransform((s) => s.zoom);
   const zoomIn = useCanvasTransform((s) => s.zoomIn);
   const zoomOut = useCanvasTransform((s) => s.zoomOut);
@@ -64,7 +66,7 @@ export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () 
 
   return (
     <>
-      <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} />
+      <DesktopViewMenu mode={mode} modes={viewModes} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} />
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
       <button
         type="button"

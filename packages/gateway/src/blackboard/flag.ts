@@ -9,6 +9,10 @@
  *   for this machine's owner. No PostHog key lives on the machine.
  * - Without the platform (self-hosted, local dev) the capability decides.
  *
+ * - Preview runtimes (`MATRIX_PREVIEW_RUNTIME=true`, written by the platform
+ *   only for `preview` and `private-preview` machines, which never reach
+ *   customers) are on: they exist to test unmerged work.
+ *
  * Answers are cached for five minutes; failures fail closed and are retried
  * after 30 seconds, so a slow platform never holds every request.
  */
@@ -42,6 +46,7 @@ export function createBlackboardGate(options: {
   const { env } = options;
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
+  const preview = env.MATRIX_PREVIEW_RUNTIME === "true";
   const capable = env.MATRIX_BLACKBOARD?.trim() === "1";
   const platform = env.PLATFORM_INTERNAL_URL?.trim();
   const token = env.UPGRADE_TOKEN;
@@ -71,6 +76,7 @@ export function createBlackboardGate(options: {
 
   return {
     async isEnabled() {
+      if (preview) return true;
       if (!capable) return false;
       if (!platformConfigured) return true;
       if (cached && now() < cached.until) return cached.value;

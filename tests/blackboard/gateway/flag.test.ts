@@ -19,6 +19,14 @@ describe("blackboard gate", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("is on for preview runtimes, which the platform marks and customers never get, without asking the platform", async () => {
+    const fetcher = vi.fn();
+    const gate = createBlackboardGate({ env: { ...PLATFORM, MATRIX_PREVIEW_RUNTIME: "true" }, fetch: fetcher });
+    expect(await gate.isEnabled()).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await createBlackboardGate({ env: { ...PLATFORM, MATRIX_PREVIEW_RUNTIME: "yes" }, fetch: fetcher }).isEnabled()).toBe(false);
+  });
+
   it("follows the capability alone where there is no platform (self-hosted, local)", async () => {
     expect(await createBlackboardGate({ env: { MATRIX_BLACKBOARD: "1" }, fetch: vi.fn() }).isEnabled()).toBe(true);
   });

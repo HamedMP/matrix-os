@@ -13,6 +13,7 @@ import {
   type ViewNode,
 } from "@matrix-os/contracts/blackboard";
 import { BUILT_IN_MANIFESTS, type BlockManifest } from "@matrix-os/blocks/manifests";
+import { BLACKBOARD_SOURCE_OPS } from "./sources.js";
 
 export interface BlockCatalog {
   types: ReadonlySet<string>;
@@ -102,6 +103,11 @@ export function validateView(
     message: issue.message,
     ...(issue.nodeId ? { nodeId: issue.nodeId } : {}),
   }));
+  for (const [name, source] of Object.entries(view.sources ?? {})) {
+    if ("op" in source && !Object.hasOwn(BLACKBOARD_SOURCE_OPS, source.op) && !source.op.startsWith("db.")) {
+      issues.push({ rule: "unknown-source", kind: "hard", message: `Source ${name} uses an operation the blackboard does not offer` });
+    }
+  }
   const heroes: ViewNode[] = [];
   let blocks = 0;
   let hasTabs = false;

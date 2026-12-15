@@ -36,6 +36,18 @@ describe("built-in blackboard themes", () => {
   });
 });
 
+describe("composer orb", () => {
+  it.each(BLACKBOARD_PRESETS)("%s draws the same ember orb, as designed for every theme", (preset) => {
+    const { vars } = resolveBlackboardTheme({ preset });
+    expect([vars["--orbhi"], vars["--orb"], vars["--orblo"]]).toEqual(["#F6CFA0", "#E8805C", "#B9503A"]);
+  });
+
+  it("keeps the orb when the owner changes the accent", () => {
+    const { vars } = resolveBlackboardTheme({ preset: "night", overrides: { accent: "#8FB8DE" } });
+    expect(vars["--orb"]).toBe("#E8805C");
+  });
+});
+
 describe("status tokens", () => {
   it("maps the five fixed states to theme colours and default words", () => {
     const { vars, statusWords } = resolveBlackboardTheme({ preset: "night" });
