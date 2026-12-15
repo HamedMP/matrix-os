@@ -1,5 +1,8 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
 import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
+import { registerProjectFolderOpenRoute } from "./project-folder-open-routes.js";
+import { registerHostedStudioProjectCheckoutRoute } from "./studio-hosted-project-checkout.js";
+import { processRuntimeIdentity } from "./chat/expected-target.js";
 import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
@@ -219,6 +222,8 @@ export function createWorkspaceRoutes(options: {
   backgroundRuntime?: BackgroundAgentRuntime;
   homePath: string;
   projectManager?: ProjectManager;
+  folderRuntimeOwnerId?: string;
+  folderOwnerDatabase?: Parameters<typeof createProjectManager>[0]["folderOwnerDatabase"];
   projectFolders?: ProjectFolders;
   gitLog?: GitLog;
   worktreeManager?: WorktreeManager;
@@ -246,7 +251,9 @@ export function createWorkspaceRoutes(options: {
   ) => Promise<readonly string[]>;
 }) {
   const app = new Hono();
-  const projectManager = options.projectManager ?? createProjectManager({ homePath: options.homePath });
+  const projectManager = options.projectManager ?? createProjectManager({
+    homePath: options.homePath, folderOwnerDatabase: options.folderOwnerDatabase, folderRuntimeSlot: processRuntimeIdentity().runtimeSlot,
+  });
   const projectFolders = options.projectFolders ?? createProjectFolders({ homePath: options.homePath });
   const gitLog = options.gitLog ?? createGitLog({ homePath: options.homePath });
   const worktreeManager = options.worktreeManager ?? createWorktreeManager({ homePath: options.homePath });
@@ -380,7 +387,19 @@ export function createWorkspaceRoutes(options: {
     }
   }
 
+  registerProjectFolderOpenRoute(app, {
+    runtimeOwnerId: options.folderRuntimeOwnerId,
+    openFolder: projectManager.ensureFolderProject,
+    getOwnerScope, principalError,
+  });
+  registerHostedStudioProjectCheckoutRoute(app, {
+    runtimeOwnerId: options.folderRuntimeOwnerId,
+    homePath: options.homePath,
+    manager: projectManager,
+    getOwnerScope, principalError,
+  });
   registerProjectMetadataRoutes(app, {
+    runtimeOwnerId: options.folderRuntimeOwnerId,
     filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager }),
     update: createProjectMetadataService({ homePath: options.homePath, projectManager }),
     getOwnerScope, principalError, admit: withLegacyProjectOperation,

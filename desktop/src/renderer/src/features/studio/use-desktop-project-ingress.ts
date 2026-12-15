@@ -1,0 +1,43 @@
+import { useCallback, useMemo } from "react";
+import {
+  studioProjectPageRef,
+  type StudioFolderBrowserHost, type StudioProjectPageHost,
+} from "@matrix-os/ui/studio";
+import { useTabs } from "../../stores/tabs";
+import { activateStudioTab } from "./studio-actions";
+import { useDesktopHostedProjectBrowser, type AcceptHostedProject } from "./use-desktop-hosted-project-browser";
+import { rememberDesktopProjectCheckout, useDesktopProjectOccurrences } from "./desktop-project-occurrences";
+
+export function useDesktopProjectIngress(label: string) {
+  const receipts = useDesktopProjectOccurrences();
+  const accept = useCallback<AcceptHostedProject>(({ title, checkout, authorityKey, authorityCurrent }) => {
+    if (!authorityCurrent()) return false;
+    const ref = studioProjectPageRef(checkout.projectId, checkout.computerId);
+    if (!ref) return false;
+    // Classic Desktop and Canvas also render this shared tab title.
+    const id = useTabs.getState().openTab({ kind: "studio", title: "Project", studioRef: ref });
+    rememberDesktopProjectCheckout(id, title, checkout, authorityKey, authorityCurrent);
+    activateStudioTab(id);
+    return true;
+  }, []);
+
+  const hosted = useDesktopHostedProjectBrowser(accept);
+  const browserHost = useMemo<StudioFolderBrowserHost>(() => ({
+    computers: hosted ? [{ computerId: hosted.computerId, name: label, availability: "ready" }] : [],
+    bindingFor: (id) => hosted?.computerId === id && hosted.current() ? hosted.browser : null,
+  }), [hosted, label]);
+  const receiptFor = useCallback((id: string) => {
+    const receipt = receipts.get(id);
+    return hosted && receipt?.authorityKey === hosted.catalog.key && receipt.authorityCurrent() && !receipt.lifetime.signal.aborted
+      ? receipt : null;
+  }, [hosted, receipts]);
+  const projectHost = useMemo<StudioProjectPageHost>(() => ({
+    catalog: hosted?.catalog ?? null,
+    computerFor: (id) => hosted?.computerId === id && hosted.current() ? { name: label } : null,
+    checkoutForTab: (id) => receiptFor(id)?.occurrence ?? null,
+    cloneBindingFor: () => null,
+  }), [hosted, label, receiptFor]);
+
+  return { browserHost, projectHost,
+    titleForTab: (id: string) => receiptFor(id)?.title };
+}
