@@ -2,6 +2,7 @@ import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./t
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
 import { documentToolDefinitions, type DocumentKernelTools } from "./tools/documents.js";
 import { projectTaskKernelContext, projectTaskToolDefinitions, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
+import { BLACKBOARD_MCP_SERVER, blackboardToolDefinitions, type BlackboardToolDeps } from "./tools/blackboard.js";
 import { z } from "zod/v4";
 import { readFileSync, existsSync, readdirSync, mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -1105,6 +1106,20 @@ export async function createIpcServer(
 
       ...createIntegrationIpcTools(tool),
     ],
+  });
+}
+
+/**
+ * The blackboard tools of one compose turn (spec 2797), in a server of their
+ * own: never part of the default set above that Chat, bots, channels and
+ * routines use. Dependencies are checked here, at registration.
+ */
+export async function createBlackboardIpcServer(deps: BlackboardToolDeps) {
+  const definitions = blackboardToolDefinitions(deps);
+  const { createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
+  return createSdkMcpServer({
+    name: BLACKBOARD_MCP_SERVER,
+    tools: definitions.map(definition => tool(definition.name, definition.description, definition.schema.shape, definition.handler)),
   });
 }
 
