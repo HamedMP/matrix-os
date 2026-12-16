@@ -9,6 +9,7 @@ import {
   TurnIdSchema,
   ViewIdSchema,
   type JsonPatchOp,
+  type OwnerBlockManifest,
   type SpacePatch,
 } from "@matrix-os/contracts/blackboard";
 
@@ -106,13 +107,29 @@ const CommitSchema = z.strictObject({
   viewId: ViewIdSchema.optional().describe("The view whose draft becomes a revision. Leave out when only the space changed."),
   summary: Note.describe("One line the owner reads in Versions, such as \"Grouped agents by project\"."),
 });
+/**
+ * `block.json` fields a fork changes: any manifest field, none required, no
+ * defaults filled in, so a fork keeps the built-in's value for every field
+ * the kernel leaves out.
+ */
+const ManifestChangesSchema = z.strictObject(Object.fromEntries(
+  Object.entries(OwnerBlockManifestSchema.omit({ forkedFrom: true }).shape)
+    .map(([key, field]) => [key, (field instanceof z.ZodDefault ? field.unwrap() : field).optional()]),
+)) as unknown as z.ZodType<Partial<OwnerBlockManifest>>;
+
 const BlockSchema = z.strictObject({
-  manifest: OwnerBlockManifestSchema
+  manifest: ManifestChangesSchema
     .refine((value) => JSON.stringify(value).length <= OWNER_BLOCK_LIMITS.manifestBytes, "Manifest too large")
-    .describe("block.json: type owner.<slug>, category, summary, binds (data shapes), events, size, empty, a11y; scopes and capabilities only when needed."),
-  source: z.string().min(1).max(OWNER_BLOCK_LIMITS.sourceBytes)
-    .describe("JSX module with a default-exported component taking { props, data, width, theme, emit }. Colours come from theme CSS variables."),
-  forkedFrom: z.strictObject({ type: BlockTypeSchema, version: z.int().min(1).max(10_000) }).optional(),
+    .describe("block.json: type owner.<slug>, category, summary, binds (data shapes), events, size, empty, a11y; scopes and capabilities only when needed. With forkedFrom, send only the fields that change."),
+  source: z.string().min(1).max(OWNER_BLOCK_LIMITS.sourceBytes).optional()
+    .describe("JSX module with a default-exported component taking { props, data, width, theme, emit }. Colours come from theme CSS variables. Leave out with forkedFrom to keep the fork's current source."),
+  forkedFrom: z.strictObject({ type: BlockTypeSchema, version: z.int().min(1).max(10_000).optional() }).optional()
+    .describe("Rung 4: the built-in block to fork, such as table. The fork starts from the built-in's manifest and a source seeded from it; calling again with the fork's type changes that fork."),
+}).superRefine((value, context) => {
+  if (value.forkedFrom) return;
+  if (!value.source) context.addIssue({ code: "custom", path: ["source"], message: "A new block needs its source" });
+  const full = OwnerBlockManifestSchema.safeParse(value.manifest);
+  if (!full.success) context.addIssue({ code: "custom", path: ["manifest"], message: zodSummary(full.error) });
 });
 const SpaceSchema = z.strictObject({ patch: SpacePatchSchema, note: Note });
 export type BlackboardBlockInput = z.infer<typeof BlockSchema>;
@@ -188,7 +205,7 @@ export function blackboardToolDefinitions(deps: BlackboardToolDeps): BlackboardT
       }),
     define("views_commit", "Save the draft as a new revision with a one-line summary. Returns the rules to fix when the draft breaks one.", CommitSchema,
       (input) => context.drafts.commit(input.viewId, input.summary)),
-    define("blocks_create", "Make an owner-made block (rung 3), only when no block in views_catalog fits. Then use it as a node of type owner.<slug>.", BlockSchema,
+    define("blocks_create", "Make an owner-made block (rung 3) only when no block in views_catalog fits, or fork a built-in with forkedFrom (rung 4). Then use it as a node of type owner.<slug>.", BlockSchema,
       (input) => {
         if (!catalogRead) throw new ToolRefusal("Read views_catalog first. Make a block only when no existing block fits.");
         return context.blocks.create(input);

@@ -93,6 +93,8 @@ const SYSTEM = `
 .bb-menu [role^="menuitem"][data-highlighted]{background:var(--s3);color:var(--tx)}
 .bb-menu [role="separator"]{background:var(--ln)}
 .bb-menu-hint{margin-left:auto;padding-left:16px;color:var(--mu);font-size:12px}
+.bb-menu-status{padding:6px 8px;color:var(--mu);font-size:12px}
+.bb-menu-status[data-offer]{color:var(--tx);font-weight:500}
 .bb-safe{position:absolute;top:max(16px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100% - 160px);min-height:44px;box-sizing:border-box;padding:6px 8px 6px 14px;border-radius:22px;background:var(--s2);border:1px solid var(--ac);color:var(--tx);font-size:14px}
 .bb-versions{pointer-events:auto;position:absolute;top:76px;left:16px;bottom:auto;right:auto;margin:0;width:min(380px,calc(100% - 32px));max-height:calc(100% - 200px);overflow-y:auto;box-sizing:border-box;padding:14px;border-radius:var(--r3);background:var(--s1);border:1px solid var(--ln2);box-shadow:var(--float);color:var(--tx)}
 .bb-versions-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}

@@ -34,6 +34,8 @@ Climb only when the rung below cannot meet the request. Read `views_catalog` and
 
 Making a block (rung 3): the manifest is `block.json` (type `owner.<slug>`, category, summary, `binds` as data shapes, `events`, `size`, `empty`, `a11y`). Ask for `scopes` and `capabilities` (`db`, `data`, `service`, `integrations`, `proxyFetch`) only when the block cannot work without them; the owner approves each. The source is one JSX module whose default export takes `{ props, data, width, theme, emit }`, colours only from the theme's CSS variables, and calls `emit(event, payload)` only for events in the manifest. A failed build answers with the build error: fix it and try once more, then build the closest view from existing blocks and say what is missing. The same applies when `blocks_create` answers `blocks_unavailable`.
 
+Forking a block (rung 4): call `blocks_create` with `forkedFrom: { type }` naming the built-in, `manifest.type` the fork's `owner.<slug>`, and only the manifest fields and source that change; the fork starts from the built-in's manifest and a seeded source. The catalog marks the owner's forks with `forkOf`: change an existing fork by calling again with its type. Switch nodes in this view to the fork with `views_patch`; the owner switches every use from the block's menu.
+
 ## View shape
 
 - Node ids are `n_` plus a lowercase slug, unique in the view. The root is a layout block (`layout.grid`, `layout.stack`, `layout.tabs`, `layout.split`).

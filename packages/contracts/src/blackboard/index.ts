@@ -7,3 +7,4 @@ export * from "#blackboard/space";
 export * from "#blackboard/patch";
 export * from "#blackboard/owner-block";
 export * from "#blackboard/publish";
+export * from "#blackboard/fork";

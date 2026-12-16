@@ -6,9 +6,10 @@
  * (`desktop/src/renderer/src/blackboard`). `useBlackboardBoard` runs the
  * board: the owner's space, the open view with its live data, the running
  * turn's draft and the owner's unsaved edits, compose turns, block actions,
- * selection, Undo, Versions, safe mode, publishing, host ops from blocks (`view.open`,
- * `view.back`, `state.set`, `toast`) and chat views (the composer as the open
- * Chat's input, its approvals as trust prompts). `BlackboardFrame` draws it under
+ * selection, Undo, Versions, safe mode, publishing, forks of built-in blocks,
+ * host ops from blocks (`view.open`, `view.back`, `state.set`, `toast`) and
+ * chat views (the composer as the open Chat's input, its approvals as trust
+ * prompts). `BlackboardFrame` draws it under
  * the host layer. A surface adds only what it owns (its Settings, its Chats,
  * its notification host) through the frame's props and `BlackboardHostProvider`;
  * the board's design and behaviour are the same everywhere.
@@ -37,6 +38,7 @@ import { useStarter } from "./host/useStarter";
 import { NodeMenu } from "./select/NodeMenu";
 import { useSelection } from "./select/store";
 import { moveOps } from "./select/tree";
+import { useForks } from "./select/useForks";
 import { useComposerTarget } from "./select/useTarget";
 import { useUndo } from "./select/useUndo";
 
@@ -67,6 +69,7 @@ export function useBlackboardBoard(gatewayUrl: string) {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const undo = useUndo(gatewayUrl, compose, doc, space);
   const ownerBlocks = useOwnerBlocks(gatewayUrl);
+  const forks = useForks(gatewayUrl, compose, doc);
   const hostOps = useHostOps(space, doc);
   // Only a saved view runs actions: a running turn's draft is not stored yet.
   const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable, hostOps);
@@ -89,7 +92,7 @@ export function useBlackboardBoard(gatewayUrl: string) {
   };
   const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
   const { theme, composer } = boardLook(space, safe);
-  const talk: TalkProps = { phase, onSubmit: send, context: target.label, onClearContext: clearSelection, onUndo: undo.undo };
+  const talk: TalkProps = { phase, onSubmit: send, context: target.label, onClearContext: clearSelection, onUndo: forks.undo ?? undo.undo };
   // While a chat view is open the composer is its Chat's input, unless a block is picked to change.
   const chats = useChatSurface({
     gatewayUrl, viewId: board.viewId, view: board.view, editable: board.editable, results: board.results, doc,
@@ -97,7 +100,7 @@ export function useBlackboardBoard(gatewayUrl: string) {
   });
   return {
     gatewayUrl, loaded, failed, runtime, board, target, width, model, setModel, ask, safe,
-    versionsOpen, setVersionsOpen, ownerBlocks, actions, starter, move, view, theme, composer, chats,
+    versionsOpen, setVersionsOpen, ownerBlocks, forks, actions, starter, move, view, theme, composer, chats,
     /** Publishes the open view; left out while there is no saved view (a running turn's draft is not stored). */
     publish: board.viewId && !board.drafted ? (visibility: "link" | "gallery") => void publish(visibility) : undefined,
     /** A notice a view asked the host to draw (`toast`), for a few seconds. */
@@ -138,7 +141,7 @@ export function BlackboardFrame({ board, ownerBlockFrames, settings, places, not
           onStarter={board.starter.choose}
           onSuggestedApp={board.starter.chooseApp}
           starting={board.starter.busy}
-          menu={<NodeMenu view={board.view} editable={board.board.editable} onMove={board.move} />}
+          menu={<NodeMenu view={board.view} editable={board.board.editable} onMove={board.move} forks={safe ? undefined : board.forks} />}
           {...chats.talk}
           model={board.model}
           onModelChange={board.setModel}

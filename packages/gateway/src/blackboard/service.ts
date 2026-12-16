@@ -117,6 +117,16 @@ export class BlackboardService {
     if (change.revision !== null && !change.created) this.saved(ownerId, change.viewId);
   }
 
+  /** After a change across several views (`view-batch.ts`): one notice per view, then one mirror sync. */
+  viewsChanged(ownerId: string, changes: ReadonlyArray<{ viewId: string; revision: number; ops: JsonPatchOp[] }>, author: "owner" | "kernel" = "owner"): void {
+    if (changes.length === 0) return;
+    this.after(ownerId, () => {
+      for (const change of changes) {
+        this.hub.broadcastView(ownerId, change.viewId, { type: "view.patched", viewId: change.viewId, revision: change.revision, ops: change.ops, author });
+      }
+    });
+  }
+
   /** Manifests as the kernel and shell read them: no schemas, no examples, no code. */
   blocks(): BlockSummary[] {
     return [...this.catalog.types].sort().flatMap((type) => {
