@@ -12,7 +12,7 @@ const credentials = vi.hoisted(() => ({ buildKernelCredentialLaunch: vi.fn(async
 vi.mock("../../../packages/gateway/src/kernel-credentials.js", async (importOriginal) => ({ ...(await importOriginal<object>()), ...credentials }));
 
 import { blackboardToolDefinitions } from "../../../packages/kernel/src/tools/blackboard.js";
-import { listComposeRoutes, resolveComposeRoute, ComposeRefusal } from "../../../packages/gateway/src/blackboard/compose-routing.js";
+import { composeWeight, listComposeRoutes, resolveComposeRoute, ComposeRefusal } from "../../../packages/gateway/src/blackboard/compose-routing.js";
 import { ComposeModelError, runFundedComposeTurn } from "../../../packages/gateway/src/blackboard/compose-funded.js";
 import { createComposeRunner } from "../../../packages/gateway/src/blackboard/compose-runner.js";
 import { createHarness, FLASH, fundingSummary, OWNER, PRINCIPAL, SONNET, snapshot, until, type Harness } from "./compose-harness.js";
@@ -83,6 +83,65 @@ describe("compose routing", () => {
     expect(resolveComposeRoute(both, "auto", NOW)).toMatchObject({ runner: "kernel", modelId: SONNET });
     expect(resolveComposeRoute(snapshot(["owner_key", "matrix"]), "auto", NOW)).toMatchObject({ runner: "funded", modelId: FLASH, api: "openai-completions" });
     expect(() => resolveComposeRoute(snapshot([]), "auto", NOW)).toThrow(expect.objectContaining({ code: "no_route" }));
+  });
+});
+
+const HAIKU = "claude-haiku-5";
+const OPUS = "claude-opus-5";
+
+/** The owner's Anthropic key offers a light, a standard and a strong model; Sonnet is the owner's default. */
+function tiered(options: { opus?: "current" | "retired"; active?: "owner" | "matrix" } = {}): AiProviderSnapshotV3 {
+  const active = options.active === "matrix" ? { accessSourceId: "matrix_cloudflare", modelId: FLASH } : { accessSourceId: "owner_anthropic_key", modelId: SONNET };
+  const value = snapshot(["owner_key", "matrix"], active) as unknown as { accessSources: any[]; models: any[] };
+  value.accessSources[0].eligibleModelIds.push(HAIKU, OPUS);
+  value.models.push(
+    { id: HAIKU, vendor: "anthropic", status: "current", capabilities: ["tools"], eligibleAccessSourceIds: ["owner_anthropic_key"] },
+    { id: OPUS, vendor: "anthropic", status: options.opus ?? "current", capabilities: ["tools"], eligibleAccessSourceIds: ["owner_anthropic_key"] },
+  );
+  return value as unknown as AiProviderSnapshotV3;
+}
+
+describe("light and strong models on Auto", () => {
+  let harness: Harness | undefined;
+  afterEach(async () => {
+    await harness?.close();
+    harness = undefined;
+  });
+
+  it("weighs a turn from its request: one selected node is light, a new app or a new block is strong", () => {
+    const view = "view_01JF9M4T";
+    expect(composeWeight({ text: "Call it spent", viewId: view, nodeIds: ["n_total"] })).toBe("light");
+    expect(composeWeight({ text: "Tidy these", viewId: view, nodeIds: ["n_total", "n_cats"] })).toBe("standard");
+    expect(composeWeight({ text: "Group agents by project", viewId: view })).toBe("standard");
+    expect(composeWeight({ text: "Make a habit tracker app with a table for each day" })).toBe("strong");
+    expect(composeWeight({ text: "Make a block that shows my meetings as arcs", viewId: view })).toBe("strong");
+    expect(composeWeight({ text: "Show my notes" })).toBe("standard");
+  });
+
+  it("picks a lighter or stronger model on the owner's default route, and the default otherwise", () => {
+    expect(resolveComposeRoute(tiered(), "auto", NOW, "light")).toMatchObject({ runner: "kernel", modelId: HAIKU });
+    expect(resolveComposeRoute(tiered(), "auto", NOW, "standard")).toMatchObject({ runner: "kernel", modelId: SONNET });
+    expect(resolveComposeRoute(tiered(), "auto", NOW, "strong")).toMatchObject({ runner: "kernel", modelId: OPUS });
+    expect(resolveComposeRoute(tiered(), "auto", NOW)).toMatchObject({ modelId: SONNET });
+  });
+
+  it("keeps an explicit model, and never leaves runnable routes or the default access source", () => {
+    expect(resolveComposeRoute(tiered(), { accessSourceId: "owner_anthropic_key", modelId: SONNET }, NOW, "strong")).toMatchObject({ modelId: SONNET });
+    expect(resolveComposeRoute(tiered({ opus: "retired" }), "auto", NOW, "strong")).toMatchObject({ modelId: SONNET });
+    expect(resolveComposeRoute(snapshot(["owner_key"], { accessSourceId: "owner_anthropic_key", modelId: SONNET }), "auto", NOW, "light")).toMatchObject({ modelId: SONNET });
+    // Matrix AI is the default: no stronger model there, and the owner's key is a different route.
+    expect(resolveComposeRoute(tiered({ active: "matrix" }), "auto", NOW, "strong")).toMatchObject({ runner: "funded", modelId: FLASH });
+    expect(resolveComposeRoute(tiered({ active: "matrix" }), "auto", NOW, "light")).toMatchObject({ runner: "funded", modelId: FLASH });
+  });
+
+  it("runs a compose turn on the model its weight picks", async () => {
+    harness = await createHarness({ snapshot: tiered() });
+    const { id } = await harness.createMoney();
+    const light = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Call it spent", model: "auto", context: { viewId: id, nodeIds: ["n_total"] } });
+    await until(() => harness!.compose.get(OWNER, light.turnId)?.status === "done");
+    const strong = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Make a habit tracker app with a table", model: "auto", context: {} });
+    await until(() => harness!.compose.get(OWNER, strong.turnId)?.status === "done");
+    expect(harness.runs.map((run) => run.route.modelId)).toEqual([HAIKU, OPUS]);
   });
 });
 

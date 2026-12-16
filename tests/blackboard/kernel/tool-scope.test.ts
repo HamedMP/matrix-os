@@ -98,6 +98,17 @@ describe("blackboard tool scope", () => {
     expect(await options.canUseTool("Bash", {})).toMatchObject({ behavior: "deny" });
   });
 
+  it("runs the compose turn on the system prompt the gateway built (instructions plus the skill)", async () => {
+    sdk.query.mockReturnValue({
+      async *[Symbol.asyncIterator]() {
+        yield { type: "result", subtype: "success", is_error: false, result: "Done", usage: { input_tokens: 1, output_tokens: 1 } };
+      },
+      close: vi.fn(),
+    });
+    await runComposeKernelTurn({ deps: deps(() => true), system: "Instructions\n\n# Skill", prompt: "p", model: "claude-haiku-4-5", env: {}, signal: new AbortController().signal });
+    expect(sdk.query.mock.calls[0]![0].options.systemPrompt).toBe("Instructions\n\n# Skill");
+  });
+
   it("denies any other tool in the compose turn's PreToolUse hook", async () => {
     const guard = composeToolGuard();
     expect(await guard({ tool_name: "Bash" })).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
