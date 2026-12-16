@@ -10,7 +10,7 @@ import type { MatrixOSBridge } from "../../../_shared/matrix-os";
 import { createDocxFromMarkdown } from "../../../_shared/office-engine/docx/index";
 import { isOfficeError } from "../../../_shared/office-engine/index";
 import { type OpenPathResult, useToast, watchLeave } from "../../../_shared/office-ui";
-import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, RecentFilesStore } from "../session/index";
+import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, type RecentMirrorKind, RecentFilesStore } from "../session/index";
 import { isDocxPath } from "./file-picker-model";
 import { useDocumentBound } from "./document-bound";
 import { saveForLeave } from "./leave-flow";
@@ -29,7 +29,19 @@ export function useDocsSession(bridge: MatrixOSBridge | undefined, author: strin
   useEffect(() => {
     const files = bridge?.files;
     if (files === undefined) return undefined;
-    const recents = bridge?.db === undefined ? null : new RecentFilesStore({ db: bridge.db });
+    const officeHome = bridge?.officeHome;
+    const recents = bridge?.db === undefined ? null : new RecentFilesStore({
+      db: bridge.db,
+      ...(officeHome ? {
+        mirror: (path: string, kind: RecentMirrorKind, editedAt?: string) =>
+          officeHome.touch({
+            path,
+            intent: kind === "saved" ? "save" : "open",
+            ...(kind === "saved-as" ? { edited: true } : {}),
+            ...(editedAt === undefined ? {} : { editedAt }),
+          }),
+      } : {}),
+    });
     const session = new DocumentSession({ files, author, recents, autosave });
     setHandles({ session, recents });
     // The shell may remove the window at any moment: save as soon as it loses focus or is hidden.
@@ -120,7 +132,12 @@ export interface DocumentActions {
   claim(): () => boolean;
   /** Opens a saved copy without counting as a new move; a failed read is left unreported for the caller's fallback. */
   openCopy(path: string): Promise<OpenPathResult>;
-  newBlank(): Promise<void>;
+  /**
+   * Starts a blank document. `onOpened` runs only when this create opened, right
+   * after it became the active document (also after Discard in the unsaved-changes
+   * question); a blocked, cancelled or superseded create never calls it.
+   */
+  newBlank(onOpened?: () => void): Promise<void>;
   newFromMarkdown(markdown: string): Promise<void>;
   /** Starts a document from a start-screen template. */
   newFromTemplate(id: DocsTemplateId): Promise<void>;
@@ -259,7 +276,11 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
 
   const openLocalFile = useCallback((file: LocalFileInput) => run((discardChanges) => session!.openLocal(file, { discardChanges }), null, openFailure), [run, session]);
 
-  const newBlank = useCallback(() => run((discardChanges) => session!.createNew({ discardChanges }), null, createFailure), [run, session]);
+  const newBlank = useCallback((onOpened?: () => void) => run(async (discardChanges) => {
+    const result = await session!.createNew({ discardChanges });
+    if (result.status === "opened") onOpened?.();
+    return result;
+  }, null, createFailure), [run, session]);
 
   const newFromMarkdown = useCallback(
     async (markdown: string) => {

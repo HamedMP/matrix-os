@@ -25,8 +25,9 @@ function preview(text: string): string {
 }
 
 export interface CompareSummaryCardProps {
-  result: Extract<CompareFlowResult, { status: "compared" }>;
-  onJump: (blockId: string) => void;
+  result: Pick<Extract<CompareFlowResult, { status: "compared" }>, "name" | "summary" | "answer" | "counts">;
+  /** Jumps to a change in the opened comparison; absent for a preview that is not opened yet. */
+  onJump?: (blockId: string) => void;
 }
 
 export function CompareSummaryCard({ result, onJump }: CompareSummaryCardProps) {
@@ -58,17 +59,28 @@ export function CompareSummaryCard({ result, onJump }: CompareSummaryCardProps) 
           </div>
         </dl>
       )}
-      <p className="docs-compare__hint">Opened as “{result.name}” in the markup view. Save it to keep it.</p>
+      <p className="docs-compare__hint">
+        {onJump ? `Opened as “${result.name}” in the markup view. Save it to keep it.` : `Not opened yet. Applying opens “${result.name}” as a new document with tracked changes; neither file changes.`}
+      </p>
       {listed.length > 0 && (
         <ul className="docs-compare__changes" aria-label="Changes">
-          {listed.map((change) => (
-            <li key={change.revisionId}>
-              <button type="button" className="docs-compare__change" data-kind={change.kind} onClick={() => onJump(change.blockIds[0] as string)}>
+          {listed.map((change) => {
+            const label = (
+              <>
                 <span className="docs-compare__kind">{KIND_LABEL[change.kind] ?? change.kind}</span>
                 {change.classification === "formatting" && <Badge>Formatting only</Badge>} “{preview(change.text)}”
-              </button>
-            </li>
-          ))}
+              </>
+            );
+            return (
+              <li key={change.revisionId}>
+                {onJump ? (
+                  <button type="button" className="docs-compare__change" data-kind={change.kind} onClick={() => onJump(change.blockIds[0] as string)}>{label}</button>
+                ) : (
+                  <span className="docs-compare__change" data-kind={change.kind}>{label}</span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {summary.changes.length > MAX_LISTED && <p className="docs-compare__hint">{summary.changes.length - MAX_LISTED} more changes are in the document.</p>}

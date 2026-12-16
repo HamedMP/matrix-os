@@ -6,12 +6,13 @@
  * classification and lists the changes with jump links.
  */
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
-import type { MatrixOSFiles } from "../../../../_shared/matrix-os";
-import { Badge, EmptyState, Spinner } from "../../../../_shared/office-ui";
-import { MAX_COMPARE_BYTES, compareWithBytes, compareWithFile } from "../../compare/index";
-import type { CompareFlowResult } from "../../compare/index";
+import type { BridgeFileEntry, MatrixOSFiles } from "../../../../_shared/matrix-os";
+import { Badge, EmptyState, Spinner, useOfficeHomeFlag, type OfficeHomeBridge } from "../../../../_shared/office-ui";
+import { earlierVersions, sameBytes, siblingCandidates, siblingFolder, versionsApiOf, type FileVersionEntry, type FilesVersionsApi } from "./version-sources";
+import { MAX_COMPARE_BYTES, applyComparison, compareWithBytes, compareWithFile, prepareComparison, prepareComparisonWithFile } from "../../compare/index";
+import type { CompareFlowResult, ComparePrepareResult, PreparedComparison } from "../../compare/index";
 import type { DocumentEditorController, ViewMode } from "../../editor/index";
 import type { DocumentSession } from "../../session/index";
 import { CompareSummaryCard } from "./CompareSummaryCard";
@@ -28,28 +29,102 @@ export interface ComparePanelProps {
   /** The workspace's view switch, so Find, exports and the ribbon follow the markup view too. Default: the editor's own. */
   setViewMode?: (mode: ViewMode) => void;
   /** Default `window.MatrixOS.files`. */
-  files?: Pick<MatrixOSFiles, "read">;
+  files?: Pick<MatrixOSFiles, "read"> & Partial<Pick<MatrixOSFiles, "list">>;
+  /** "Compare with" suggestions (spec 2788 OFF-2), on with `studio_v2_office`. Default: the host's flag. */
+  suggestVersions?: boolean;
 }
 
-type PanelState = { status: "idle" } | { status: "working" } | { status: "done"; result: Extract<CompareFlowResult, { status: "compared" }> } | { status: "error"; message: string; documentKey: number };
+type PanelState =
+  | { status: "idle" }
+  | { status: "working" }
+  /** Built, not opened (spec 2788 OFF-2): nothing changes until the owner applies it. */
+  | { status: "preview"; prepared: PreparedComparison }
+  | { status: "done"; result: Extract<CompareFlowResult, { status: "compared" }> }
+  | { status: "error"; message: string; documentKey: number };
 
 const DOCX = /\.docx$/i;
+
+function hostBridge(): OfficeHomeBridge | undefined {
+  return typeof window === "undefined" ? undefined : (window.MatrixOS as OfficeHomeBridge | undefined);
+}
+
+/** Sibling files of the open document that share its stem, listed once per open document. */
+function useSiblings(path: string | null, files: Partial<Pick<MatrixOSFiles, "list">> | undefined, enabled: boolean): BridgeFileEntry[] {
+  const [found, setFound] = useState<{ path: string; entries: BridgeFileEntry[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || path === null || typeof files?.list !== "function") return undefined;
+    let live = true;
+    files.list(siblingFolder(path)).then(
+      (listing) => { if (live) setFound({ path, entries: siblingCandidates(path, listing.entries) }); },
+      (error: unknown) => console.warn("docs compare: the folder could not be listed", error instanceof Error ? error.name : error),
+    );
+    return () => { live = false; };
+  }, [path, files, enabled]);
+  // Flag off: the shipped panel, even if suggestions were loaded while it was on.
+  return enabled && found !== null && found.path === path ? found.entries : [];
+}
+
+/** Earlier versions of the open document from WS-9, when the host has them. */
+/**
+ * Versions of the open document from WS-9, when the host has them. The newest is
+ * hidden only when its bytes equal the saved file (nothing to compare); a failed
+ * read keeps it rather than hiding the one useful comparison.
+ */
+async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "read"> | undefined, path: string, newest: FileVersionEntry | undefined, openVersion: string | null): Promise<boolean> {
+  if (!newest || !files) return false;
+  try {
+    const [version, saved] = await Promise.all([api.read(path, newest.commit), files.read(path)]);
+    // Only while the disk still holds the file this session opened: if it was replaced since,
+    // the clean editor's baseline is older and the newest commit is a useful comparison.
+    if (openVersion === null || saved.version !== openVersion) return false;
+    return sameBytes(version.bytes, saved.bytes);
+  } catch (error: unknown) {
+    console.warn("docs compare: the newest version could not be checked", error instanceof Error ? error.name : error);
+    return false;
+  }
+}
+
+function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean, dirty: boolean, openVersion: string | null): FileVersionEntry[] {
+  const [found, setFound] = useState<{ path: string; versions: FileVersionEntry[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || path === null || api === null) return undefined;
+    let live = true;
+    api.list(path, { limit: 11 }).then(
+      async (reply) => {
+        const newest = reply.status === "ok" ? reply.versions[0] : undefined;
+        // With unsaved edits Compare uses the edited document, so even a commit equal to the file on disk is useful.
+        const saved = !dirty && await newestIsSaved(api, files, path, newest, openVersion);
+        if (live) setFound({ path, versions: earlierVersions(reply, saved) });
+      },
+      (error: unknown) => console.warn("docs compare: versions are unavailable", error instanceof Error ? error.name : error),
+    );
+    return () => { live = false; };
+  }, [path, api, files, enabled, dirty, openVersion]);
+  return enabled && found !== null && found.path === path ? found.versions : [];
+}
 
 function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
   const files = typeof window === "undefined" ? undefined : window.MatrixOS?.files;
   return files !== undefined && typeof files.read === "function" ? files : undefined;
 }
 
-export function ComparePanel({ session, editor, pickDocument, files, setViewMode }: ComparePanelProps) {
+export function ComparePanel({ session, editor, pickDocument, files, setViewMode, suggestVersions }: ComparePanelProps) {
   const [state, setState] = useState<PanelState>({ status: "idle" });
   // Re-render when a document is opened or closed elsewhere.
-  const { documentKey: openKey } = useSyncExternalStore(session.subscribe, session.getState);
+  const { documentKey: openKey, path: openPath, dirty: openDirty, version: openVersion } = useSyncExternalStore(session.subscribe, session.getState);
+  const officeOn = useOfficeHomeFlag(hostBridge()) === true;
+  const versionsApi = versionsApiOf(files ?? (hostBridge() as { files?: unknown } | undefined)?.files);
+  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn, openDirty, openVersion);
+  const siblings = useSiblings(openPath, files ?? (hostBridge() as { files?: Partial<Pick<MatrixOSFiles, "list">> } | undefined)?.files, suggestVersions ?? officeOn);
   const input = useRef<HTMLInputElement>(null);
   const log = (message: string, error: unknown) => console.warn(message, error);
   const hasDocument = session.document !== null;
   const working = state.status === "working";
   // The answer and its jump links describe the comparison document; once another one is open they no longer apply.
   const result = state.status === "done" && state.result.documentKey === openKey && hasDocument ? state.result : null;
+  // A preview applies only to the document it was built from, unedited since.
+  const preview = state.status === "preview" && state.prepared.documentKey === openKey && session.editMark() === state.prepared.editMark && hasDocument
+    ? state.prepared : null;
   // So is a failure note: it stays with the document it was about.
   const error = state.status === "error" && state.documentKey === openKey ? state.message : null;
 
@@ -63,10 +138,16 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
     setState({ status: "done", result });
   };
 
-  const run = async (work: () => Promise<CompareFlowResult>) => {
+  // With the office flag on, a comparison is a preview until the owner applies it (spec 2788 OFF-2):
+  // opening the result leaves the original, which would save its unsaved edits without a click.
+  const previewFirst = suggestVersions ?? officeOn;
+
+  const run = async (work: () => Promise<CompareFlowResult | ComparePrepareResult>) => {
     setState({ status: "working" });
     try {
-      finish(await work());
+      const outcome = await work();
+      if (outcome.status === "prepared") setState({ status: "preview", prepared: outcome });
+      else finish(outcome);
     } catch (error) {
       log("docs compare: the comparison failed", error instanceof Error ? error.name : error);
       setState({ status: "error", message: "The comparison could not be made. Try again.", documentKey: session.getState().documentKey });
@@ -77,12 +158,37 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
   // for a document the owner has since left or edited is dropped instead of replacing the one now open.
   const mark = () => ({ documentKey: session.getState().documentKey, editMark: session.editMark() });
 
+  const fromFile = (taken: { documentKey: number; editMark: number }, path: string) => {
+    const deps = { session, ...taken, files: files ?? bridgeFiles(), log };
+    return previewFirst ? prepareComparisonWithFile(deps, path) : compareWithFile(deps, path);
+  };
+
+  const fromBytes = (taken: { documentKey: number; editMark: number }, bytes: Uint8Array, name: string) => {
+    const deps = { session, ...taken, log };
+    return previewFirst ? prepareComparison(deps, bytes, name) : compareWithBytes(deps, bytes, name);
+  };
+
   const chooseFromFiles = async () => {
     if (pickDocument === undefined) return;
     const taken = mark();
     const path = await pickDocument({ title: "Compare with another version" });
     if (path === null) return;
-    await run(() => compareWithFile({ session, ...taken, files: files ?? bridgeFiles(), log }, path));
+    await run(() => fromFile(taken, path));
+  };
+
+  const compareWithPath = async (path: string) => {
+    const taken = mark();
+    await run(() => fromFile(taken, path));
+  };
+
+  const compareWithVersion = async (api: FilesVersionsApi, path: string, version: FileVersionEntry) => {
+    const taken = mark();
+    const name = `${path.slice(path.lastIndexOf("/") + 1)} (${new Date(version.date).toLocaleDateString()})`;
+    await run(async () => fromBytes(taken, (await api.read(path, version.commit)).bytes, name));
+  };
+
+  const apply = async (prepared: PreparedComparison, saveOriginal: boolean) => {
+    await run(() => applyComparison(session, prepared, { saveOriginal, log }));
   };
 
   const compareFile = async (file: File | undefined) => {
@@ -97,7 +203,7 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
       return;
     }
     const taken = mark();
-    await run(async () => compareWithBytes({ session, ...taken, log }, new Uint8Array(await file.arrayBuffer()), file.name));
+    await run(async () => fromBytes(taken, new Uint8Array(await file.arrayBuffer()), file.name));
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -116,6 +222,36 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
         <p className="docs-compare__hint">
           The open document is the original. The differences open as a new document with tracked changes; the files stay as they are.
         </p>
+        {versions.length > 0 && versionsApi !== null && openPath !== null && (
+          <div className="docs-compare__with">
+            <h4 className="docs-compare__subtitle">Earlier versions</h4>
+            <ul className="docs-compare__siblings">
+              {versions.map((version) => (
+                <li key={version.commit}>
+                  <button type="button" className="docs-compare__sibling" disabled={working} onClick={() => void compareWithVersion(versionsApi, openPath, version)}>
+                    <span className="docs-compare__sibling-name">{version.message || "Saved version"}</span>
+                    <span className="docs-compare__hint">{new Date(version.date).toLocaleString()}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {siblings.length > 0 && (
+          <div className="docs-compare__with">
+            <h4 className="docs-compare__subtitle">Compare with</h4>
+            <ul className="docs-compare__siblings">
+              {siblings.map((entry) => (
+                <li key={entry.path}>
+                  <button type="button" className="docs-compare__sibling" disabled={working} onClick={() => void compareWithPath(entry.path)}>
+                    <span className="docs-compare__sibling-name">{entry.name}</span>
+                    <span className="docs-compare__hint">{new Date(entry.modifiedAt).toLocaleDateString()}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="docs-compare__actions">
           {pickDocument !== undefined && (
             <button type="button" className="oui-button oui-button--primary" disabled={working || !hasDocument} onClick={() => void chooseFromFiles()}>
@@ -145,6 +281,20 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
         <p role="alert" className="docs-compare__error">
           <Badge tone="danger">Could not compare</Badge> {error}
         </p>
+      )}
+      {preview !== null && (
+        <>
+          <CompareSummaryCard result={preview} />
+          <div className="docs-compare__actions">
+            {openDirty ? (
+              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, true)}>Save changes and apply</button>
+            ) : (
+              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, false)}>Apply as tracked changes</button>
+            )}
+            <button type="button" className="oui-button" disabled={working} onClick={() => setState({ status: "idle" })}>Discard</button>
+          </div>
+          {openDirty && <p className="docs-compare__hint">Your unsaved edits are saved to this document first, then the comparison opens as a new document.</p>}
+        </>
       )}
       {result !== null && <CompareSummaryCard result={result} onJump={(blockId) => editor?.scrollTo(blockId)} />}
     </div>
