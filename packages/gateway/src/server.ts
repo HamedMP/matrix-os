@@ -257,6 +257,7 @@ import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
 import { startBlackboard } from "./blackboard/startup.js";
+import { composeOwnAi } from "./blackboard/compose-own-ai.js";
 import { blackboardOpsPorts } from "./blackboard/ops/ports.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
@@ -1474,6 +1475,8 @@ export async function createGateway(config: GatewayConfig) {
     nativeProfileGuard: nativeProviderProfileGuard,
     hermesRuntimeSource: agentRuntimeServices.systemRuntimeSources.hermes,
     chatGptPlanSource: appSubscriptionSource,
+    codexProfile: { executable: codexExecutable, readAccount: nativeCodexRuntime.readAccount,
+      environment: () => codexNativeEnvironment(homePath, buildSettingsAccountEnvironment(homePath), process.env.CODEX_HOME) },
   });
   const canonicalExecutableDriverKinds = executableChatDrivers(codingAgentProviders, Boolean(codingAgentThreadStore));
   const chatDriveContext = await registerGatewayProjectDriveRoutes(app, { repository: chatRepository, collaborationReady: gatewayCollaboration !== null });
@@ -1808,7 +1811,7 @@ export async function createGateway(config: GatewayConfig) {
       homePath, runtimeOwnerId: terminalRuntimeOwnerId, chatService: localChatImportLifecycle.chatService, chatOutbox: chatRepository,
       agents: codingAgentWorkspaceRuntime, agentEvents: terminalAgents.events, notificationDb: kyselyInstance, usage: usageHistory,
       routines: cronService, memory: createMemoryStore(dispatcher.db), db: queryEngine,
-    }), compose: { providers: aiProviderService, fundedCredentialProvider, fundedAdmission, fundingSummary: fundedAiFundingSummaryReader } });
+    }), compose: { providers: aiProviderService, fundedCredentialProvider, fundedAdmission, fundingSummary: fundedAiFundingSummaryReader, ownAi: composeOwnAi(appAiRuntime) } });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({
     app, appDb, homePath, queryEngine, syncDeps,

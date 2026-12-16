@@ -29,10 +29,16 @@ export function projectAppAiAuthorizationRoutes(settings: ProviderSettingsSnapsh
                 && now.getTime() - Date.parse(account.lastCheckedAt) < 30000
                 && canonical?.instances.some(entry => entry.driverId === "claude_code" && entry.accountId === account.id && entry.accessSourceId === source.id && entry.modelIds.includes(harness.route.modelId));
             const local = Boolean(profile) || isLocallyObservedNativeHarnessRoute(harness, source, now);
+            // The owner's Codex login (ChatGPT subscription): the installed CLI, its exact authenticated account.
+            const codexLogin = harness.harness === "codex" && source.id === "owner_openai_profile" && source.kind === "provider_account"
+                && source.fundingKind === "owner_account" && account?.authMethod === "terminal" && account.authState === "authenticated"
+                && Boolean(canonical?.drivers?.some(entry => entry.id === "codex" && entry.installState === "installed"))
+                && Boolean(canonical?.instances.some(entry => entry.driverId === "codex" && entry.accountId === account.id && entry.accessSourceId === source.id && entry.modelIds.includes(harness.route.modelId)));
             const generic = harness.harness === "pi" || harness.harness === "opencode";
             const supported = generic && isRunnableGenericHarnessCredentialRoute(harness, source)
                 || harness.harness === "hermes" && isNativeGenericHarnessCredentialRoute(harness,source) && ["anthropic","openai-api","openai-codex","openrouter"].includes(harness.route.providerId)
-                || harness.harness === "claude" && (source.id === "owner_anthropic_key" || source.id === "owner_claude_profile");
+                || harness.harness === "claude" && (source.id === "owner_anthropic_key" || source.id === "owner_claude_profile")
+                || codexLogin;
             const sourceAccount = source.kind === "provider_account" ? source.accountId : null;
             const matching = harness.selectedAccountId === sourceAccount
                 && (sourceAccount === null || account?.accessSourceId === source.id && account.authState === "authenticated");

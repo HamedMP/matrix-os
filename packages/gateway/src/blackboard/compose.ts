@@ -22,7 +22,7 @@ import { emptyView, outline, TurnDraft } from "./compose-drafts.js";
 import { ComposeModelError } from "./compose-funded.js";
 import { overrideIssues, summaryWithNotes, TASTE_RULE_LABELS, turnOverrides } from "./compose-overrides.js";
 import { checkSpaceTheme, READABILITY_WARNING } from "./space-theme.js";
-import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, resolveComposeRoute, type ComposeModel, type ComposeRoute } from "./compose-routing.js";
+import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, NO_OWN_ROUTES, ownFallback, resolveComposeRoute, type ComposeModel, type ComposeRoute, type OwnComposeRoutes } from "./compose-routing.js";
 import type { ComposeTurnStore } from "./compose-store.js";
 import { COMPOSE_LIMITS, ComposeLimitError, ComposeTurnRegistry, type ComposeLimits, type ComposeTurn } from "./compose-turns.js";
 import { createTurnTools, type ComposeFrame, type TurnHost } from "./compose-workspace.js";
@@ -51,6 +51,9 @@ const SNAPSHOT_TIMEOUT_MS = 10_000;
 export interface ComposeRunInput {
   route: ComposeRoute;
   turnId: string;
+  /** The turn's draft view, and whether it is a new one. */
+  viewId: string;
+  isNewView: boolean;
   deps: BlackboardToolDeps;
   system: string;
   prompt: string;
@@ -67,6 +70,8 @@ export interface ComposeServiceDeps {
   providers: { getSnapshot(options?: { signal?: AbortSignal }): Promise<AiProviderSnapshotV3> };
   /** Present only when Matrix AI funding is configured on this runtime. */
   funded?: { summary: FundedAiFundingSummaryReader };
+  /** The owner's runnable own-subscription routes without tools (App AI), for single-shot turns. */
+  ownAi?: { routes(signal: AbortSignal): Promise<OwnComposeRoutes> };
   run: ComposeRunner;
   /** The compose turn's system prompt: the built-in instructions plus the `matrix-blackboard` skill, loaded at startup. */
   system?: string;
@@ -126,7 +131,19 @@ export class ComposeService implements TurnHost {
   }
 
   async routes(signal: AbortSignal) {
-    return listComposeRoutes(await this.deps.providers.getSnapshot({ signal }), this.now());
+    const [snapshot, own] = await Promise.all([this.deps.providers.getSnapshot({ signal }), this.ownRoutes(signal)]);
+    return listComposeRoutes(snapshot, this.now(), own);
+  }
+
+  /** Fails closed: an unreadable App AI catalog offers no own-subscription route. */
+  private async ownRoutes(signal: AbortSignal): Promise<OwnComposeRoutes> {
+    if (!this.deps.ownAi) return NO_OWN_ROUTES;
+    try {
+      return await this.deps.ownAi.routes(signal);
+    } catch (error) {
+      this.deps.log.warn("[blackboard/compose] own routes unavailable", { error: errorName(error) });
+      return NO_OWN_ROUTES;
+    }
   }
 
   /** Refusals (no route, no budget, limits) throw before anything is held or stored. */
@@ -135,11 +152,13 @@ export class ComposeService implements TurnHost {
     const existing = input.context.viewId ? await this.deps.repository.getView(input.ownerId, input.context.viewId) : null;
     const signal = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS);
     const weight = composeWeight({ text: input.text, ...input.context });
-    const snapshot = await this.deps.providers.getSnapshot({ signal });
-    const route = resolveComposeRoute(snapshot, input.model, this.now(), weight);
-    if (route.runner === "funded") {
-      if (!this.deps.funded) throw new ComposeRefusal("no_route");
-      if (!(await hasMatrixBudget(this.deps.funded.summary, signal))) throw new ComposeRefusal("no_budget");
+    const [snapshot, own] = await Promise.all([this.deps.providers.getSnapshot({ signal }), this.ownRoutes(signal)]);
+    let route = resolveComposeRoute(snapshot, input.model, this.now(), weight, own);
+    // Matrix AI without budget: on Auto the owner's own subscription runs instead; an explicit pick is kept.
+    if (route.runner === "funded" && !(this.deps.funded && await hasMatrixBudget(this.deps.funded.summary, signal))) {
+      const fallback = input.model === "auto" ? ownFallback(own) : null;
+      if (!fallback) throw new ComposeRefusal(this.deps.funded ? "no_budget" : "no_route");
+      route = fallback;
     }
     const viewId = input.context.viewId ?? newViewId(this.now());
     const draft = new TurnDraft(existing
@@ -378,7 +397,7 @@ export class ComposeService implements TurnHost {
       ...(answered ? { answered } : {}),
     });
     const controller = turn.controller;
-    this.deps.run({ route: runtime.route, turnId: turn.id, deps, system: this.deps.system ?? COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal }).then(
+    this.deps.run({ route: runtime.route, turnId: turn.id, viewId: turn.viewId, isNewView: turn.draft.isNew, deps, system: this.deps.system ?? COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal }).then(
       (result) => this.settle(turn, controller, result),
       (error: unknown) => this.settleError(turn, controller, error),
     );

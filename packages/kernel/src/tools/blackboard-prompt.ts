@@ -52,6 +52,11 @@ export function composeUserMessage(input: ComposeMessageInput): string {
   return parts.join("\n");
 }
 
+/** A view document for a turn without tools: its labels and source inputs come from the owner's apps, so it is fenced. */
+export function fenceBlackboardView(view: unknown, maxChars = 64_000): string {
+  return wrapExternalContent(JSON.stringify(view).slice(0, maxChars), { source: "api", from: "blackboard view" });
+}
+
 /** Sample rows from App OS sources, fenced as untrusted data. */
 export function fenceSourceSamples(samples: unknown): string {
   return wrapExternalContent(JSON.stringify(samples), { source: "api", from: "App OS sources", includeWarning: true });
