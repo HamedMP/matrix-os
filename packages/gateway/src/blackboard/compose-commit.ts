@@ -25,6 +25,8 @@ export async function commitDraft(input: {
   draft: TurnDraft;
   summary: string;
   turnText: string;
+  /** The critic's revision pass commits under its own mutation ids. */
+  revisionPass?: boolean;
 }): Promise<CommitOutcome> {
   const { draft } = input;
   if (!draft.changed) return { ok: false, code: "nothing" };
@@ -57,6 +59,7 @@ async function lockedSpaceRevision(tx: Transaction<BlackboardDatabase>, reposito
 
 async function write(input: Parameters<typeof commitDraft>[0], baseRevision: number | null): Promise<CommitOutcome> {
   const { repository, ownerId, turnId, draft } = input;
+  const tag = input.revisionPass ? "_pass2" : "";
   return repository.kysely.transaction().execute(async (tx) => {
     const space = await lockedSpaceRevision(tx, repository, ownerId);
     if (draft.space && space.revision !== draft.space.baseRevision) throw new SpaceConflict();
@@ -71,7 +74,7 @@ async function write(input: Parameters<typeof commitDraft>[0], baseRevision: num
     } else if (draft.ops.length > 0) {
       try {
         ({ revision } = await repository.patchView(ownerId, draft.viewId, {
-          baseRevision: baseRevision ?? 0, mutationId: `${turnId}_view`, ops: draft.ops, summary: input.summary, author: "kernel", turnId, turnText: input.turnText,
+          baseRevision: baseRevision ?? 0, mutationId: `${turnId}_view${tag}`, ops: draft.ops, summary: input.summary, author: "kernel", turnId, turnText: input.turnText,
         }, tx));
       } catch (error) {
         if (error instanceof BlackboardConflictError) throw new ViewConflict();
@@ -87,7 +90,7 @@ async function write(input: Parameters<typeof commitDraft>[0], baseRevision: num
       const views = patch.views && created ? [...patch.views, draft.viewId] : patch.views;
       try {
         ({ revision: spaceRevision } = await repository.patchSpace(ownerId, {
-          baseRevision: current.revision, mutationId: `${turnId}_space`, patch: { ...patch, ...(views ? { views } : {}) },
+          baseRevision: current.revision, mutationId: `${turnId}_space${tag}`, patch: { ...patch, ...(views ? { views } : {}) },
         }, tx));
       } catch (error) {
         if (error instanceof BlackboardConflictError) throw new SpaceConflict();
