@@ -162,7 +162,7 @@ describe("the Live Control runtime", () => {
     expect(createLiveControlRuntime({ ...base, enabled: false, ownerId: "owner", broker: s.broker, connectModel: model }).capabilities()).toEqual({ status: "unavailable", reason: "disabled", screens: [] });
     expect(createLiveControlRuntime({ ...base, enabled: true, ownerId: "owner", connectModel: model }).capabilities()).toEqual({ status: "unavailable", reason: "no_browser", screens: [] });
     expect(createLiveControlRuntime({ ...base, enabled: true, ownerId: "owner", broker: s.broker }).capabilities()).toEqual({ status: "unavailable", reason: "no_live_model", screens: [] });
-    expect(createLiveControlRuntime({ ...base, enabled: true, ownerId: "owner", broker: s.broker, connectModel: model }).capabilities()).toEqual({ status: "ready", screens: ["matrix_browser"] });
+    expect(createLiveControlRuntime({ ...base, enabled: true, ownerId: "owner", broker: s.broker, connectModel: model }).capabilities()).toEqual({ status: "ready", screens: ["matrix_browser", "mac"] });
   });
 
   it("gives the owner one session: a new one ends the old, and shutdown ends the last", async () => {

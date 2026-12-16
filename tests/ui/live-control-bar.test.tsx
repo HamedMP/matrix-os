@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveControlClientFrameSchema, DEFAULT_LIVE_CONTROL_SETTINGS, type LiveControlServerFrame } from "../../packages/contracts/src/live-control.js";
 import { LiveControl } from "../../packages/ui/src/live-control/LiveControl.js";
 import { LiveControlSettingsPanel } from "../../packages/ui/src/live-control/LiveControlSettingsPanel.js";
+import { LiveControlTargetPicker } from "../../packages/ui/src/live-control/LiveControlTargetPicker.js";
 import { LiveControlSettingsConflict } from "../../packages/ui/src/live-control/settings-client.js";
 
 // Outcome: from any host, the owner can start Live Control, see what it does,
@@ -120,6 +121,70 @@ describe("Live Control bar", () => {
     expect(second.socket.sent.at(-1)).toEqual({ type: "end" });
     expect(second.socket.readyState).toBe(3);
     expect(await screen.findByRole("button", { name: "Start Live Control" })).toBeTruthy();
+  });
+});
+
+describe("Live Control on a screen the client runs", () => {
+  const READING = { id: "r7", title: "Notes", elements: [{ index: 0, role: "button", name: "New Note" }] };
+  function mountMac(screenPort: { observe: ReturnType<typeof vi.fn>; execute: ReturnType<typeof vi.fn> }) {
+    const socket = new FakeSocket();
+    const onSessionStart = vi.fn();
+    render(<LiveControl zIndex={670} loadCapabilities={async () => ({ status: "ready", screens: ["matrix_browser", "mac"] })}
+      launcherExtra={<span>pick a target</span>}
+      ports={{ openSocket: async () => socket as unknown as WebSocket, onSessionStart, screen: { label: "Notes", ...screenPort } }} />);
+    return { socket, onSessionStart };
+  }
+
+  it("starts a session on the owner's Mac, says which app it drives, and answers the computer's reads and commands", async () => {
+    const observe = vi.fn(async () => ({ ok: true as const, reading: READING }));
+    const execute = vi.fn(async () => ({ ok: true as const }));
+    const { socket, onSessionStart } = mountMac({ observe, execute });
+    expect(await screen.findByText("pick a target")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live Control" }));
+    await waitFor(() => expect(socket.sent).toEqual([{ type: "start", screen: "mac" }]));
+    // The Matrix Browser is not brought forward for a session that drives something else.
+    expect(onSessionStart).not.toHaveBeenCalled();
+    socket.emit({ type: "ready", sessionId: "s1" });
+    socket.emit({ type: "state", phase: "idle", revision: 1 });
+    expect(screen.getByText("Notes").closest("p")?.textContent).toBe("Controlling Notes on this Mac");
+
+    socket.emit({ type: "screen.observe", requestId: "sr_1" });
+    await waitFor(() => expect(socket.sent).toContainEqual({ type: "screen.reading", requestId: "sr_1", reading: READING }));
+    socket.emit({ type: "screen.execute", requestId: "sr_2", readingId: "r7", command: { kind: "click", element: 0 }, element: READING.elements[0]! });
+    await waitFor(() => expect(socket.sent).toContainEqual({ type: "screen.result", requestId: "sr_2", ok: true }));
+    expect(execute).toHaveBeenCalledWith({ readingId: "r7", command: { kind: "click", element: 0 }, element: READING.elements[0] });
+  });
+
+  it("tells the computer when the Mac could not do it, with a fixed code and never the error itself", async () => {
+    const observe = vi.fn(async () => ({ ok: false as const, code: "needs_permission" as const }));
+    const execute = vi.fn(async () => { throw new Error("/Users/someone/private path"); });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { socket } = mountMac({ observe, execute });
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live Control" }));
+    await waitFor(() => expect(socket.sent).toHaveLength(1));
+    socket.emit({ type: "screen.observe", requestId: "sr_1" });
+    await waitFor(() => expect(socket.sent).toContainEqual({ type: "screen.failed", requestId: "sr_1", code: "needs_permission" }));
+    socket.emit({ type: "screen.execute", requestId: "sr_2", readingId: "r7", command: { kind: "click", element: 0 } });
+    await waitFor(() => expect(socket.sent).toContainEqual({ type: "screen.failed", requestId: "sr_2", code: "unavailable" }));
+    expect(JSON.stringify(socket.sent)).not.toContain("private path");
+  });
+
+  it("refuses a screen request in a session that drives the Matrix Browser", async () => {
+    const { socket } = await started();
+    socket.emit({ type: "screen.observe", requestId: "sr_1" });
+    await waitFor(() => expect(socket.sent).toContainEqual({ type: "screen.failed", requestId: "sr_1", code: "unavailable" }));
+  });
+});
+
+describe("Live Control target picker", () => {
+  it("shows what is chosen and, when the Mac needs permission first, how to give it", async () => {
+    const onAction = vi.fn();
+    render(<LiveControlTargetPicker value="app:41" onChange={() => {}} targets={[{ value: "matrix_browser", label: "Matrix Browser" }, { value: "app:41", label: "Notes on this Mac" }]}
+      notice={{ text: "Allow Matrix OS under Accessibility.", action: "Open System Settings", onAction }} />);
+    expect(screen.getByRole("combobox", { name: "What Live Control drives" }).textContent).toContain("Notes on this Mac");
+    expect(screen.getByRole("status").textContent).toContain("Allow Matrix OS under Accessibility.");
+    fireEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
+    expect(onAction).toHaveBeenCalledTimes(1);
   });
 });
 

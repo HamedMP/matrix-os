@@ -10,7 +10,8 @@
     "build": "pnpm --dir .. --filter @matrix-os/brand build && electron-vite build",
     "preview": "install-electron --no && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
-    "package": "pnpm run build && electron-builder --mac --publish never"
+    "package": "pnpm run build && electron-builder --mac --publish never",
+    "build:live-control-helper": "mkdir -p build/live-control && swiftc -O native/live-control-helper/main.swift -o build/live-control/live-control-helper"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.3",

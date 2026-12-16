@@ -184,7 +184,13 @@ The model's command lines go through code that already exists and is tested:
 | --- | --- | --- |
 | Matrix Browser | Element list, with ticked and disabled state, from the shared-browser broker's `snapshot`; a small picture from the broker's `capture` on the same run | Broker `click`, `type`, `select`, `navigate`, `tab_new`, `tab_switch`, plus `press`, `scroll`, `insert_text` (written, Live Control runs only) |
 | Matrix apps and windows | The shell's window and app list | `open` and `focus`, sent to the client and confirmed by it within 3 s |
-| The owner's Mac (step 2) | Electron Desktop: ScreenCaptureKit frames, change-gated; accessibility list of the chosen app | A signed helper in Electron main: accessibility actions first so the owner's pointer stays free, events posted to the app second |
+| The owner's Mac (step 2) | Electron Desktop: the accessibility list of the app the owner picked, with ticked and disabled state, read by a helper the trusted core runs. No picture yet. | The same helper: accessibility actions first so the owner's pointer stays free, events posted to that app second |
+
+The Mac screen is run by the owner's client. The gateway asks over the session
+socket (`screen.observe`, `screen.execute`) and waits at most 8 s for the
+answer; the client asks Electron's trusted core over IPC, which asks the
+helper. The owner picks the app in the bar before the session starts. The
+model never picks it, and it is fixed for the session.
 
 The Matrix Browser adapter holds a broker run of kind `live_control`, so the
 single-writer rule, Pause, Take over, Stop and the agent cursor all apply, and
@@ -245,8 +251,8 @@ on hover). At most 24 on screen; none over a secret field.
 
 ## Contracts
 
-`@matrix-os/contracts/live-control`. The command union exists. The session
-frames exist but predate this rework and need audio, drawings and settings.
+`@matrix-os/contracts/live-control` holds the command union, the session
+frames and the settings.
 
 | Method | Path | Body limit | Returns |
 | --- | --- | --- | --- |
@@ -254,14 +260,20 @@ frames exist but predate this rework and need audio, drawings and settings.
 | GET / PUT | `/api/live-control/settings` | 8 KiB | action speed, voice replies, custom instructions (≤ 4,000 characters) |
 | WS | `/ws/live-control` | frame ≤ 64 KiB | frames below |
 
-Client frames: `start { screen, voice }`, `audio { data }`, `text { text }`,
-`mute`, `stop`, `end`, `review.answer`, `shell.result`, `ping`; Mac clients
-add `observation`, `frame` and `command.result`.
+Client frames: `start { screen, voiceReplies }`, `audio { data }`,
+`text { text }`, `stop`, `end`, `review.answer`, `shell.result`, `ping`; a
+client that runs the screen adds `screen.reading`, `screen.result` and
+`screen.failed { code }`.
 
-Server frames: `ready`, `state`, `command`, `drawing`, `review.request`,
-`shell.action`, `say`, `caption`, `audio`, `error`, `ended`, `pong`.
+Server frames: `ready`, `state`, `command`, `review.request`, `review.closed`,
+`shell.action`, `screen.observe`, `screen.execute`, `say`, `caption`, `audio`,
+`error`, `ended`, `pong`.
 
-Phases: `idle`, `listening`, `acting`, `reviewing`, `paused`, `ended`.
+Electron IPC (main window only, each request and reply checked against
+`desktop/src/shared/live-control-ipc.ts`): `live-control:mac-status`,
+`mac-apps`, `mac-observe`, `mac-execute`, `mac-open-settings`.
+
+Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
 
 ## Security architecture
 
@@ -286,6 +298,15 @@ Phases: `idle`, `listening`, `acting`, `reviewing`, `paused`, `ended`.
   the page.
 - **Limits**: one live session per owner, a new one ends the old; 30 text
   requests a minute.
+- **A screen the client runs** is the owner's own, but its answers are still
+  data. Readings pass the same schema as browser readings (names, roles, tick
+  state; no field contents), commands still pass the grammar, element
+  re-finding, the safety rules and review on the gateway, and failures are a
+  fixed code list. An answer nobody is waiting for is dropped.
+- **Electron IPC for the Mac screen** is callable by the main window's own
+  page only, never an embedded app view or the Terminal window. The renderer
+  names a running app by process id; it cannot pass a path, a script or a key
+  event of its own. The helper's stderr is never logged.
 
 ## Integration wiring
 
@@ -328,15 +349,20 @@ Phases: `idle`, `listening`, `acting`, `reviewing`, `paused`, `ended`.
 
 | Surface | UI | Behavior | State/recovery | Automated tests | Real evidence |
 | --- | --- | --- | --- | --- | --- |
-| Web Canvas | bar, overlay, review card, settings | step 1 | reconnect | planned | planned |
-| Web Desktop | same shared components | step 1 | same | planned | planned |
-| Electron Desktop | same; global shortcut; the Mac screen in step 2 | steps 1 and 2 | same | planned | planned |
+| Web Canvas | bar, review card, settings | step 1 | session ends with the socket; start again | written | needed |
+| Web Desktop | same shared components | step 1 | same | written | needed |
+| Electron Desktop | same; Talk shortcut; app picker for the Mac screen | steps 1 and 2 | same | written | needed |
 | Web Mobile | N/A | N/A | N/A | N/A | N/A |
 | Native Mobile | N/A | N/A | N/A | N/A | N/A |
 
 Mobile is N/A here: a phone has no room to watch the screen being driven, and
 the Mac screen needs Electron Desktop. The shared UI lives in
 `packages/ui/src/live-control/`; surfaces supply chrome only.
+
+Known gaps on Electron Desktop, both from native app views painting above the
+renderer: the open bar holds an overlay lease, so the embedded Matrix Browser
+is hidden while the bar is open; a floating always-on-top bar window is the
+fix and is not written. Opening a Matrix app by name works for the Browser only.
 
 ## Acceptance
 
@@ -353,8 +379,8 @@ the Mac screen needs Electron Desktop. The shared UI lives in
    timeout both leave the page unchanged.
 8. "Show me where the settings are" draws on the screen and clicks nothing.
 9. With a Chat agent driving Chrome, a request answers busy.
-10. Step 2: on Electron Desktop the owner picks a Mac app, grants Screen
-    Recording and Accessibility, and the same requests work there.
+10. Step 2: on Electron Desktop the owner picks a Mac app, grants
+    Accessibility, and the same requests work there.
 
 ## Delivery (one GitHub native stack, ENG-799)
 
@@ -363,9 +389,9 @@ the Mac screen needs Electron Desktop. The shared UI lives in
 | 1 | This spec | Written |
 | 2 | Contracts and the hands: grammar, element re-finding, safety rules, instant commands | Written and tested |
 | 3 | Shared browser: `live_control` run kind, `press`, `scroll`, `insert_text`, a per-reading picture (`capture`), and ticked and disabled state on elements | Written and tested. A continuous frame stream is not written. |
-| 4 | Live model port, Gemini Live adapter, session, runtime, capabilities route, session socket, capability gate | Written and tested, including runs of the real code against Chrome and Gemini Live with typed and spoken requests (above). Settings route not written. |
-| 5 | Bar, overlay, review card, settings, microphone capture; mounted on the three surfaces | Not written |
-| 6 | Mac screen in Electron Desktop: capture, accessibility list, signed input helper, marker, permissions | Not written |
+| 4 | Live model port, Gemini Live adapter, session, runtime, capabilities route, session socket, capability gate | Written and tested, including runs of the real code against Chrome and Gemini Live with typed and spoken requests (above). |
+| 5 | Settings route and store; bar, review card, settings panel, microphone capture; mounted on the three surfaces | Written and tested. The real bar was run against the real session in a local page. Not yet run inside the shell or Electron Desktop against a live computer. Overlay drawings show as feed text only. |
+| 6 | Mac screen: client-run screen over the session socket, Electron IPC, the Swift helper, app picker and permission prompt | Written and tested up to the helper. The helper lists apps and reports permission on a real Mac; reading and acting on an app is not yet verified, because it needs Accessibility granted by the owner. The helper is built for development runs only (`pnpm --dir desktop run build:live-control-helper`); compiling, signing and bundling it in release builds is a follow-up, and until then released builds do not offer the Mac screen. No picture of the Mac screen and no on-screen marker yet. |
 
 OpenAI Realtime as a second adapter follows the stack.
 
@@ -400,5 +426,12 @@ OpenAI Realtime as a second adapter follows the stack.
 9. **Shared-browser changes** need the Browser owners' review: the new run
    kind appears in state other clients read, and must show as "Live Control".
 10. **Review rules are English words** in version one.
-11. **Step 2 is native work**: a signed helper, two macOS permissions and an
-    always-on-top transparent window. It gets its own review before PR 6.
+11. **Step 2 is native work**: the helper must be compiled per architecture,
+    signed with the app and notarized before any release offers the Mac
+    screen, and it needs its own security review. Accessibility lets it act in
+    any app, so the helper refuses password managers, system settings and
+    secure fields, never reads what a field contains, refuses shortcuts that
+    quit or leave the app, and accepts one command per fresh reading.
+12. **The Mac screen has no picture**, so the model sees names and tick state
+    only. The spikes found pictures cut repeated steps; expect more of those
+    on the Mac until capture is added.

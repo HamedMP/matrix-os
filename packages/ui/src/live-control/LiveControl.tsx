@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { FeatureFlagSource } from "../feature-flags.js";
 import { useLiveControlAvailable } from "./use-availability.js";
 import { LiveControlBar } from "./LiveControlBar.js";
@@ -14,6 +14,8 @@ export interface LiveControlProps {
   toggle?: { seq: number; voice: boolean };
   /** Rendered only while the bar is open, for hosts that must make room for it. */
   whileOpen?: ComponentType;
+  /** Shown beside the launcher, for a host that lets the owner choose what to drive. */
+  launcherExtra?: ReactNode;
 }
 
 /**
@@ -21,18 +23,18 @@ export interface LiveControlProps {
  * owner's computer reports the feature ready, so a client never shows a bar
  * that cannot work.
  */
-export function LiveControl({ ports, loadCapabilities, featureFlags, zIndex, shortcutHint, toggle, whileOpen }: LiveControlProps) {
+export function LiveControl({ ports, loadCapabilities, featureFlags, zIndex, shortcutHint, toggle, whileOpen, launcherExtra }: LiveControlProps) {
   const available = useLiveControlAvailable(loadCapabilities, featureFlags);
   if (!available) return null;
-  return <LiveControlSession ports={ports} zIndex={zIndex} shortcutHint={shortcutHint} toggle={toggle} whileOpen={whileOpen} />;
+  return <LiveControlSession ports={ports} zIndex={zIndex} shortcutHint={shortcutHint} toggle={toggle} whileOpen={whileOpen} launcherExtra={launcherExtra} />;
 }
 
-function LiveControlSession({ ports, zIndex, shortcutHint, toggle, whileOpen: WhileOpen }: Pick<LiveControlProps, "ports" | "zIndex" | "shortcutHint" | "toggle" | "whileOpen">) {
+function LiveControlSession({ ports, zIndex, shortcutHint, toggle, whileOpen: WhileOpen, launcherExtra }: Pick<LiveControlProps, "ports" | "zIndex" | "shortcutHint" | "toggle" | "whileOpen" | "launcherExtra">) {
   const controller = useLiveControl(ports);
   return (
     <>
       {WhileOpen && controller.state.status !== "off" ? <WhileOpen /> : null}
-      <LiveControlBar controller={controller} zIndex={zIndex} shortcutHint={shortcutHint} toggle={toggle} />
+      <LiveControlBar controller={controller} zIndex={zIndex} shortcutHint={shortcutHint} toggle={toggle} launcherExtra={launcherExtra} screenLabel={controller.screenLabel} />
     </>
   );
 }
