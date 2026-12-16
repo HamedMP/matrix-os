@@ -8,7 +8,7 @@ import {
   OS_VIEW_DESTINATION_PATHS,
   OS_VIEW_LABELS,
   isOsViewDestinationPath,
-  otherOsViewMode,
+  OS_VIEW_MODES,
   remoteBrowserSurfaceForPath,
   REMOTE_BROWSER_PATHS,
 } from "@matrix-os/contracts";
@@ -45,11 +45,8 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
   if (path === "__editor__") {
     return { kind: "app", name: "Editor", path: "__editor__" };
   }
-  if (path === OS_VIEW_DESTINATION_PATHS.canvas) {
-    return { kind: "os-view", mode: "canvas" };
-  }
-  if (path === OS_VIEW_DESTINATION_PATHS.desktop) {
-    return { kind: "os-view", mode: "desktop" };
+  for (const mode of OS_VIEW_MODES) {
+    if (path === OS_VIEW_DESTINATION_PATHS[mode]) return { kind: "os-view", mode };
   }
   return null;
 }
@@ -93,24 +90,25 @@ export function buildWebDesktopIconApps(apps: readonly AppEntry[]): AppEntry[] {
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
+  viewModes: readonly DesktopMode[] = useDesktopMode.getState().visibleModes().map((config) => config.id),
 ): AppEntry[] {
-  const destinationMode = otherOsViewMode(currentMode);
-  const viewDestination: AppEntry = {
-    name: `Web ${OS_VIEW_LABELS[destinationMode]}`,
-    path: OS_VIEW_DESTINATION_PATHS[destinationMode],
-    iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${destinationMode}.png`),
-  };
-  return [viewDestination, ...buildWebDesktopIconApps(apps)];
+  // Every other view the owner can open; the blackboard only while its gate is open.
+  const destinations: AppEntry[] = viewModes
+    .filter((mode) => mode !== currentMode)
+    .map((mode) => ({
+      name: mode === "blackboard" ? OS_VIEW_LABELS[mode] : `Web ${OS_VIEW_LABELS[mode]}`,
+      path: OS_VIEW_DESTINATION_PATHS[mode],
+      iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
+    }));
+  return [...destinations, ...buildWebDesktopIconApps(apps)];
 }
 
 
 /** Owner selections win; shell destinations use the same artwork in every web presentation. */
 export function webShellIconUrlForApp(app: { path: string; iconUrl?: string; icon?: string; slug?: string }): string | undefined {
   if (app.iconUrl) return app.iconUrl;
-  if (app.path === OS_VIEW_DESTINATION_PATHS.canvas || app.path === OS_VIEW_DESTINATION_PATHS.desktop) {
-    const mode = app.path === OS_VIEW_DESTINATION_PATHS.canvas ? "canvas" : "desktop";
-    return gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`);
-  }
+  const viewMode = OS_VIEW_MODES.find((mode) => OS_VIEW_DESTINATION_PATHS[mode] === app.path);
+  if (viewMode) return gatewayAssetUrl(`/system-app-icons/v3/${viewMode}.png`);
   return osViewIconUrlForApp(app, getGatewayUrl()) ?? iconUrlForSlug(app.icon ?? app.slug);
 }
 

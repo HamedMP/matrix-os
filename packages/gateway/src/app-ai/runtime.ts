@@ -11,7 +11,7 @@ import { requireRequestPrincipal } from "../request-principal.js";
 import { MATRIX_INCLUDED_MODEL_IDS } from "../ai-providers/model-catalog.js";
 import { KernelModelSchema } from "../kernel-settings.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-import { isTrustedFirstPartyApp } from "../app-capabilities/policy.js";
+import { isInstalledApp, isTrustedFirstPartyApp } from "../app-capabilities/policy.js";
 import { createAppAiRoutes } from "./routes.js";
 import { appAiHarness, projectAppAiAuthorizationRoutes, routeSelection, sameAppAiRoute } from "./connected-routes.js";
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
@@ -36,9 +36,16 @@ const PolicySchema = z.strictObject({
  * system/app-ai.json is authoritative and can revoke it.
  */
 const FIRST_PARTY_AI_DEFAULT_APPS = ["calendar", "docs", "sheets"] as const;
+/**
+ * OS-core callers (spec 2797: the blackboard composer) are not installed apps.
+ * They share the same default and owner revocation, and lose the default
+ * whenever an installed app takes the name.
+ */
+const OS_CORE_AI_DEFAULT_CALLERS = ["blackboard"] as const;
 async function firstPartyDefaultPolicy(homePath: string): Promise<z.infer<typeof PolicySchema>> {
     const trusted = await Promise.all(FIRST_PARTY_AI_DEFAULT_APPS.map(async app => (await isTrustedFirstPartyApp(homePath, app)) ? [app] : []));
-    return { apps: trusted.flat() };
+    const core = await Promise.all(OS_CORE_AI_DEFAULT_CALLERS.map(async caller => (await isInstalledApp(homePath, caller)) ? [] : [caller]));
+    return { apps: [...trusted.flat(), ...core.flat()] };
 }
 async function readPolicy(homePath: string) {
     const path = join(homePath, "system/app-ai.json");

@@ -8,7 +8,7 @@ interface SurfaceBoundsEntry extends DesktopSurfaceBounds {
 export type NativeOsViewLayoutMemory = Record<OsViewMode, SurfaceBoundsEntry[] | null>;
 
 export function createNativeOsViewLayoutMemory(): NativeOsViewLayoutMemory {
-  return { desktop: null, canvas: null };
+  return { desktop: null, canvas: null, blackboard: null };
 }
 
 export function transitionNativeOsViewLayout(

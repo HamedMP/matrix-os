@@ -3,7 +3,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, CircleCheck, LayoutGrid, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import type { OsViewMode } from "@matrix-os/contracts";
+import { ChevronDown, CircleCheck, LayoutGrid, MessageCircle, Monitor, Search, Sparkles, SquareTerminal } from "lucide-react";
 
 const colors: CSSProperties = {
   color: "var(--text-primary, var(--foreground))",
@@ -38,12 +39,20 @@ export function DesktopTopBarActions({ onSearch, onSupport, onTerminal, setup, i
   </nav>;
 }
 
-export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, tab = false, overlay }: {
-  mode: "desktop" | "canvas"; onModeChange(mode: "desktop" | "canvas"): void; onShowDesktop(): void; selected?: boolean; tab?: boolean; overlay?: MenuOverlay;
+const VIEW_ITEMS: Record<OsViewMode, { Icon: typeof Monitor; label: string }> = {
+  desktop: { Icon: Monitor, label: "Desktop view" },
+  canvas: { Icon: LayoutGrid, label: "Canvas view" },
+  blackboard: { Icon: Sparkles, label: "Blackboard view" },
+};
+const DEFAULT_VIEW_MODES: readonly OsViewMode[] = ["desktop", "canvas"];
+
+/** `modes` lists the views this renderer offers; Desktop and Canvas when omitted. */
+export function DesktopViewMenu({ mode, modes = DEFAULT_VIEW_MODES, onModeChange, onShowDesktop, selected, tab = false, overlay }: {
+  mode: OsViewMode; modes?: readonly OsViewMode[]; onModeChange(mode: OsViewMode): void; onShowDesktop(): void; selected?: boolean; tab?: boolean; overlay?: MenuOverlay;
 }) {
   const [open, setOpen] = useState(false);
   useMenuOverlay(open, overlay);
-  const Icon = mode === "canvas" ? LayoutGrid : Monitor;
+  const Icon = VIEW_ITEMS[mode].Icon;
   return <DropdownMenu.Root open={open} onOpenChange={setOpen}>
     <DropdownMenu.Trigger asChild><button type="button" role={tab ? "tab" : undefined} aria-label={tab ? "Desktop" : "Workspace view"}
       aria-selected={tab ? selected : undefined} title="Desktop and Canvas views"
@@ -54,10 +63,10 @@ export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, selected, t
       <DropdownMenu.Item className={rowClass} onSelect={onShowDesktop}><Monitor size={14} aria-hidden="true" />Show desktop</DropdownMenu.Item>
       <DropdownMenu.Separator className="my-0.5 h-px" style={{ background: colors.borderColor }} />
       <DropdownMenu.RadioGroup value={mode}>
-        {(["desktop", "canvas"] as const).map(value => {
-          const ModeIcon = value === "desktop" ? Monitor : LayoutGrid;
+        {modes.map(value => {
+          const { Icon: ModeIcon, label } = VIEW_ITEMS[value];
           return <DropdownMenu.RadioItem key={value} value={value} className={rowClass} onSelect={() => onModeChange(value)}>
-            <ModeIcon size={14} aria-hidden="true" /><span className="flex-1">{value === "desktop" ? "Desktop view" : "Canvas view"}</span>
+            <ModeIcon size={14} aria-hidden="true" /><span className="flex-1">{label}</span>
             <DropdownMenu.ItemIndicator><CircleCheck size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
           </DropdownMenu.RadioItem>;
         })}

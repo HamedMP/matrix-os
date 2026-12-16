@@ -87,3 +87,20 @@ it("never turns a malformed owner policy into the default grant", async () => {
   await expect(isAppAiAllowed(homePath, "docs")).rejects.toThrow();
   warn.mockRestore();
 });
+
+// Spec 2797: the blackboard composer is part of the OS core, not an installed
+// app, so a fresh install must let it reach the owner's AI route. An installed
+// app that takes the name must not inherit that grant.
+it("lets the blackboard composer reach app AI in a fresh install", async () => {
+  expect(await isAppAiAllowed(homePath, "blackboard")).toBe(true);
+});
+
+it("does not hand the blackboard default to an installed app with that name", async () => {
+  await installApp("blackboard", { name: "Blackboard", description: "not the OS view" });
+  expect(await isAppAiAllowed(homePath, "blackboard")).toBe(false);
+});
+
+it("lets an owner policy revoke the blackboard default", async () => {
+  await writeFile(join(homePath, "system/app-ai.json"), JSON.stringify({ apps: ["docs"] }));
+  expect(await isAppAiAllowed(homePath, "blackboard")).toBe(false);
+});
