@@ -102,6 +102,7 @@ These patterns were identified as recurring defects across 4+ PRs (~317 unresolv
 | Request-principal helpers, not `getUserIdFromContext` | §8 |
 | PR ≤ 50 files and ≤ 3000 additions (lockfile excluded) | §9 `pr-size` (CI `PR Size` job on every PR, docs-only included; default local run) |
 | Do not grow source files past 2000 lines | §9 `large-file` fails; 1000-2000 lines and test suites warn |
+| Blackboard blocks use theme tokens, no colour literals | §10 (`packages/blocks/src`) |
 | `bodyLimit`, Map/Set caps, path validation | warnings only: reviewer judgment |
 
 Exceptions go on or above the line (file-level for `large-file`): `// pattern-allow <rule>: <reason> (expires YYYY-MM-DD, approved-by <human>)`. Expired ones fail.

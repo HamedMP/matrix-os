@@ -1,0 +1,56 @@
+// Spec 2797 → Component registry → Contract. Fault caught: a block the kernel
+// cannot plan with (bad manifest, example that would not validate, unknown
+// child types), or a registry that disagrees with the contracts' structure check.
+import { describe, expect, it } from "vitest";
+import { BlockTypeSchema, checkViewStructure, parseView, ViewNodeSchema } from "@matrix-os/contracts/blackboard";
+import { BUILT_IN_BLOCKS, blockRegistry, knownBlockTypes } from "../../../packages/blocks/src/index";
+
+const A3_TYPES = [
+  "layout.stack", "layout.grid", "layout.split", "layout.tabs", "layout.page",
+  "stat", "stat.trend", "list", "table", "feed", "keyvalue", "empty", "skeleton", "text", "badge",
+];
+
+describe("built-in block manifests", () => {
+  it("registers the 15 core blocks once each", () => {
+    const types = BUILT_IN_BLOCKS.map((block) => block.manifest.type);
+    expect([...types].sort()).toEqual([...A3_TYPES].sort());
+    expect(new Set(types).size).toBe(types.length);
+  });
+
+  it.each(BUILT_IN_BLOCKS.map((block) => [block.manifest.type, block] as const))("%s has a complete manifest", (_type, block) => {
+    const { manifest } = block;
+    expect(BlockTypeSchema.safeParse(manifest.type).success).toBe(true);
+    expect(manifest.version).toBeGreaterThanOrEqual(1);
+    expect(manifest.summary.length).toBeGreaterThan(10);
+    expect(manifest.summary.length).toBeLessThanOrEqual(120);
+    expect(manifest.use.length).toBeGreaterThan(0);
+    expect(manifest.avoid.length).toBeGreaterThan(0);
+    expect(manifest.empty.length).toBeGreaterThan(0);
+    expect(manifest.a11y.role.length).toBeGreaterThan(0);
+    expect(manifest.size.minSpan).toBeGreaterThanOrEqual(1);
+    expect(manifest.size.idealSpan).toBeGreaterThanOrEqual(manifest.size.minSpan);
+    expect(manifest.size.idealSpan).toBeLessThanOrEqual(12);
+    expect(manifest.examples.length).toBeGreaterThanOrEqual(1);
+    expect(manifest.examples.length).toBeLessThanOrEqual(3);
+    for (const example of manifest.examples) {
+      expect(ViewNodeSchema.safeParse(example.node).success, example.prompt).toBe(true);
+      expect(example.node.type).toBe(manifest.type);
+      expect(manifest.props.safeParse(example.node.props ?? {}).success, example.prompt).toBe(true);
+      for (const key of Object.keys(example.node.bind ?? {})) expect(Object.keys(manifest.binds)).toContain(key);
+    }
+    for (const childType of manifest.children?.types ?? []) expect(A3_TYPES).toContain(childType);
+  });
+
+  it("defaults every prop, so an empty props object is valid", () => {
+    for (const { manifest } of BUILT_IN_BLOCKS) expect(manifest.props.safeParse({}).success, manifest.type).toBe(true);
+  });
+
+  it("feeds the contracts' unknown-type check", () => {
+    const node = { id: "n_root", type: "layout.stack", children: [{ id: "n_a", type: "stat" }, { id: "n_b", type: "chart.nope" }] };
+    const view = parseView({ id: "view_01JF9M4T", kind: "panel", name: "Test", root: node }, { knownTypes: knownBlockTypes() });
+    expect(view.ok).toBe(false);
+    const ok = { id: "view_01JF9M4T", kind: "panel" as const, name: "Test", sources: {}, root: { id: "n_root", type: "layout.stack", children: [{ id: "n_a", type: "stat" }] } };
+    expect(checkViewStructure(ok, { knownTypes: knownBlockTypes() })).toEqual([]);
+    expect(blockRegistry.get("stat")?.manifest.type).toBe("stat");
+  });
+});

@@ -11,7 +11,7 @@ const configs = [
   'packages/observability/tsconfig.json', 'packages/integrations-mcp/tsconfig.json',
   'packages/gateway/tsconfig.json', 'packages/platform/tsconfig.typecheck.json',
   'packages/proxy/tsconfig.json', 'packages/hostd/tsconfig.json', 'packages/guardian/tsconfig.json',
-  'packages/contracts/tsconfig.app-os.json', 'packages/contracts/tsconfig.blackboard.json', 'packages/edge-router/tsconfig.json',
+  'packages/contracts/tsconfig.app-os.json', 'packages/contracts/tsconfig.blackboard.json', 'packages/blocks/tsconfig.json', 'packages/edge-router/tsconfig.json',
   'packages/pr-evidence-worker/tsconfig.json', 'packages/office/tsconfig.json',
   'desktop/tsconfig.json', 'desktop/tsconfig.node.json', 'shell/tsconfig.e2e.json',
 ];
