@@ -29,8 +29,8 @@ export interface RendererProps {
   onNodeMenu?(nodeId: string, x: number, y: number): void;
   /** A block emitted an event: the host runs the node's action for it. */
   onAction?(nodeId: string, event: string, payload: unknown): void;
-  /** The owner's own blocks, by type, and what they need to draw. */
-  owner?: { blocks: ReadonlyMap<string, OwnerBlockInfo>; theme: Theme; gatewayUrl: string };
+  /** The owner's own blocks, by type, and what they need to draw; `framed: false` where their frame cannot run. */
+  owner?: { blocks: ReadonlyMap<string, OwnerBlockInfo>; theme: Theme; gatewayUrl: string; framed?: boolean };
 }
 
 function scopeFor(view: BlackboardView, results: SourceResults | null): Record<string, unknown> {
@@ -72,7 +72,7 @@ function NodeView({ node, width, draw }: { node: ViewNode; width: number; draw: 
         <OwnerBlock
           key={`${block.type}@${block.revision}`}
           block={block} node={node} data={data} status={status} width={width}
-          theme={draw.owner.theme} gatewayUrl={draw.owner.gatewayUrl} onEvent={onEvent}
+          theme={draw.owner.theme} gatewayUrl={draw.owner.gatewayUrl} framed={draw.owner.framed} onEvent={onEvent}
         />
       </div>
     );

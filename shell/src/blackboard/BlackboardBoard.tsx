@@ -98,8 +98,8 @@ export type BlackboardBoardState = ReturnType<typeof useBlackboardBoard>;
 
 export interface BlackboardFrameProps {
   board: BlackboardBoardState;
-  /** Draws owner-made blocks; left out where the surface cannot sandbox them. */
-  ownerBlocks: boolean;
+  /** Runs owner-made blocks in their sandboxed frame; where false they keep their box and say where they run. */
+  ownerBlockFrames: boolean;
   /** The Settings view on Web: the view to draw, its frame and its protected panel. */
   settings?: { view: BlackboardView | null; open: boolean; panel: ReactNode; wrap(views: ReactNode): ReactNode };
   /** The system button's places; the board's own (Chats, Settings view, Home) by default. */
@@ -110,7 +110,7 @@ export interface BlackboardFrameProps {
 
 const sameView = (views: ReactNode) => views;
 
-export function BlackboardFrame({ board, ownerBlocks, settings, places, notice }: BlackboardFrameProps) {
+export function BlackboardFrame({ board, ownerBlockFrames, settings, places, notice }: BlackboardFrameProps) {
   const { gatewayUrl, loaded, failed, runtime, target, safe, theme, composer, chats } = board;
   const drawn = settings ?? { view: board.view, open: false, panel: null, wrap: sameView };
   return (
@@ -121,7 +121,7 @@ export function BlackboardFrame({ board, ownerBlocks, settings, places, notice }
           settings={composer}
           empty={board.view === null && !drawn.open}
           views={<BoardViews view={drawn.view} wrap={drawn.wrap} results={board.board.results} width={board.width} drafted={board.board.drafted} selectedId={target.outlined}
-            onAction={board.actions.act} owner={safe || !ownerBlocks ? undefined : { blocks: board.ownerBlocks, theme, gatewayUrl }} />}
+            onAction={board.actions.act} owner={safe ? undefined : { blocks: board.ownerBlocks, theme, gatewayUrl, framed: ownerBlockFrames }} />}
           onStarter={board.starter.choose}
           starting={board.starter.busy}
           menu={<NodeMenu view={board.view} editable={board.board.editable} onMove={board.move} />}

@@ -57,7 +57,7 @@ function WebBoard({ gatewayUrl }: { gatewayUrl: string }) {
   return (
     <BlackboardFrame
       board={board}
-      ownerBlocks
+      ownerBlockFrames
       settings={settings}
       notice={<>
         {/* Desktop is not mounted here, so the blackboard hosts the shared notification stack. */}
