@@ -1,0 +1,83 @@
+"use client";
+
+/**
+ * The host layer (spec 2797 → Host-drawn surfaces). Views and the app frames
+ * inside them render in one isolated, paint-contained frame at
+ * `SHELL_Z_INDEX.blackboardViews`; the protected core (composer, system button,
+ * `compose.ask` questions, trust prompts) renders in a sibling layer above it
+ * at `SHELL_Z_INDEX.blackboardHost`. Because the frame is its own stacking
+ * context, no z-index a view spec or an app sets can draw over the host. While
+ * a trust prompt is open the frame is inert, so only the host's prompt can
+ * answer it.
+ */
+import type { CSSProperties, ReactNode } from "react";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+import { Composer, type ComposerProps } from "./Composer";
+import { EmptyBoard } from "./EmptyBoard";
+import { SystemButton } from "./SystemButton";
+import { TrustPrompt } from "./TrustPrompt";
+import type { StarterSpaceId, TrustAnswer, TrustRequest } from "./types";
+
+const VIEWS_STYLE: CSSProperties = {
+  isolation: "isolate",
+  contain: "layout paint",
+  zIndex: SHELL_Z_INDEX.blackboardViews,
+};
+const HOST_STYLE: CSSProperties = { zIndex: SHELL_Z_INDEX.blackboardHost };
+const DOCK_ANCHORS = new Set(["bottom-left", "bottom-right", "top-center"]);
+
+export interface HostLayerProps extends Omit<ComposerProps, "below"> {
+  /** No view yet: the composer sits centred with the empty board's suggestions. */
+  empty: boolean;
+  views?: ReactNode;
+  trust?: TrustRequest | null;
+  onTrustAnswer?(id: string, answer: TrustAnswer): void;
+  /** Defaults to sending the suggestion as a request. */
+  onSuggestion?(words: string): void;
+  onStarter?(id: StarterSpaceId): void;
+}
+
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, ...composer }: HostLayerProps) {
+  const prompting = Boolean(trust && onTrustAnswer);
+  const anchor = composer.settings.style?.anchor;
+  const busy = composer.phase.kind === "thinking" || composer.phase.kind === "listening";
+  return (
+    <div className="bb-root">
+      <div
+        data-blackboard-views=""
+        className="bb-views"
+        style={VIEWS_STYLE}
+        inert={prompting || undefined}
+        aria-hidden={prompting || undefined}
+      >
+        {views}
+      </div>
+      <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={HOST_STYLE}>
+        {empty ? null : <div className="bb-scrim" aria-hidden />}
+        <SystemButton />
+        <div
+          className="bb-dock"
+          data-placement={empty ? "center" : "bottom"}
+          data-anchor={!empty && anchor && DOCK_ANCHORS.has(anchor) ? anchor : undefined}
+        >
+          <Composer
+            key={composer.settings.rest}
+            {...composer}
+            below={empty ? (
+              <EmptyBoard
+                disabled={busy}
+                onSuggestion={onSuggestion ?? composer.onSubmit}
+                onStarter={onStarter ?? (() => undefined)}
+              />
+            ) : null}
+          />
+        </div>
+        {trust && onTrustAnswer ? (
+          <div className="bb-trust-layer">
+            <TrustPrompt request={trust} onAnswer={onTrustAnswer} />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

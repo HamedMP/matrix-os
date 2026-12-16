@@ -19,6 +19,7 @@ import { ArrowLeftIcon as ArrowLeftIconData } from "@hugeicons/core-free-icons";
 import { ArrowRight as ArrowRightData } from "@hugeicons/core-free-icons";
 import { ArrowUp as ArrowUpData } from "@hugeicons/core-free-icons";
 import { ArrowUp01Icon as ArrowUpCircleIconData } from "@hugeicons/core-free-icons";
+import { ArrowUp02Icon as ArrowUpStemIconData } from "@hugeicons/core-free-icons";
 import { ArrowUpIcon as ArrowUpIconData } from "@hugeicons/core-free-icons";
 import { ArrowUpRightIcon as ArrowUpRightIconData } from "@hugeicons/core-free-icons";
 import { AudioLinesIcon as AudioLinesIconData } from "@hugeicons/core-free-icons";
@@ -319,6 +320,8 @@ export const ArrowUp: LucideIcon = createIcon(ArrowUpData);
 export const ArrowUpCircleIcon: LucideIcon = createIcon(ArrowUpCircleIconData);
 export const ArrowUpIcon: LucideIcon = createIcon(ArrowUpIconData);
 export const ArrowUpRightIcon: LucideIcon = createIcon(ArrowUpRightIconData);
+/** An up arrow with a stem (send), where `ArrowUpIcon` is a chevron. */
+export const ArrowUpStemIcon: LucideIcon = createIcon(ArrowUpStemIconData);
 export const AudioLinesIcon: LucideIcon = createIcon(AudioLinesIconData);
 export const AudioWaveformIcon: LucideIcon = createIcon(AudioWaveformIconData);
 export const BatteryFullIcon: LucideIcon = createIcon(BatteryFullIconData);
