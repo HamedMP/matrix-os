@@ -82,6 +82,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     canonicalChatEventStream: null, chatRepository: service("Chat database"), closeCanonicalChatEventLifecycle: vi.fn(),
     canvasRepository: service("canvas database"), socialRoutes: service("social"), appDb: service("app database"),
     officeDocuments: service("office documents"),
+    blackboard: service("blackboard"),
     platformDb: service("platform database"), posthogErrorTracker: service("telemetry"), server: service("HTTP"),
   };
   // Exercise the actual production teardown sequence without booting a gateway.
@@ -113,6 +114,9 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   ]));
   expect(shutdown.calls.indexOf("notification presence.close")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   expect(shutdown.calls.indexOf("browser approvals.close")).toBeLessThan(shutdown.calls.indexOf("platform database.destroy"));
+  // The blackboard drains its sockets and turns while its database is still open.
+  expect(shutdown.calls.indexOf("blackboard.close")).toBeGreaterThan(-1);
+  expect(shutdown.calls.indexOf("blackboard.close")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   // A background repair writes through the Chat repository; it stops first.
   expect(shutdown.calls.indexOf("background repairs.stop")).toBeGreaterThanOrEqual(0);
   expect(shutdown.calls.indexOf("background repairs.stop")).toBeLessThan(shutdown.calls.indexOf("Chat database.release"));
