@@ -16,7 +16,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { Composer, type ComposerProps } from "./Composer";
 import { EmptyBoard } from "./EmptyBoard";
 import { SafeModeBanner, useSafeModeShortcut } from "./SafeMode";
-import { SystemButton } from "./SystemButton";
+import { SystemButton, type SystemPlaces } from "./SystemButton";
 import { TrustPrompt } from "./TrustPrompt";
 import type { StarterSpaceId, TrustAnswer, TrustRequest } from "./types";
 
@@ -42,6 +42,8 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   starting?: boolean;
   /** Host-drawn context menu for a block ("Change with Matrix"). */
   menu?: ReactNode;
+  /** Views the system button can open (Chats, back home). */
+  places?: SystemPlaces;
   /** Opens Versions from the system button; left out while there is no view. */
   onVersions?(): void;
   /** Host-drawn recovery panel (Versions), above every view. */
@@ -54,7 +56,7 @@ function BoardSuggestions({ phase, starting, onSuggestion, onStarter }: Pick<Hos
   return <EmptyBoard disabled={busy} onSuggestion={onSuggestion} onStarter={onStarter ?? (() => undefined)} />;
 }
 
-export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, starting = false, menu, onVersions, panel, ...composer }: HostLayerProps) {
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, starting = false, menu, places, onVersions, panel, ...composer }: HostLayerProps) {
   useSafeModeShortcut();
   const prompting = Boolean(trust && onTrustAnswer);
   const anchor = composer.settings.style?.anchor;
@@ -71,7 +73,7 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
       </div>
       <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={HOST_STYLE}>
         {empty ? null : <div className="bb-scrim" aria-hidden />}
-        <SystemButton onVersions={onVersions} />
+        <SystemButton onVersions={onVersions} places={places} />
         <SafeModeBanner />
         {menu}
         {panel}

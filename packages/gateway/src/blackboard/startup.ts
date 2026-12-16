@@ -39,6 +39,7 @@ import { OwnerBlockStore } from "./owner-block-store.js";
 import { orchestratorBuilder, OwnerBlocks, type OwnerBlockBuilder } from "./owner-blocks.js";
 import { createStarterRoutes } from "./starter-routes.js";
 import { StarterLibrary } from "./starters.js";
+import { BuiltinViewLibrary } from "./builtins.js";
 import { TrustBroker } from "./trust.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
@@ -170,6 +171,10 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   const cache = new SourceCache();
   const resolver = createSourceResolver({ ops, cache, log });
   live = new LiveSources({ ops, views: repository, resolver, log, broadcast: (ownerId, viewId, frame) => hub.broadcastView(ownerId, viewId, frame) });
+  const liveSources = live;
+  service.onViewSaved = (ownerId, viewId) => {
+    liveSources.restart(ownerId, viewId).catch((error: unknown) => log.warn("[blackboard] live sources restart failed", { error: errorName(error) }));
+  };
 
   // 6. Compose turns: the kernel tool factory gets these dependencies per turn, resolved now.
   const composeOptions = options.compose;
@@ -221,7 +226,8 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   }));
   options.app.route("/api/blackboard", createOwnerBlockRoutes({ blocks: ownerBlocks, trust, gate, getUserId: options.getUserId }));
   options.app.route("/api/blackboard", createStarterRoutes({
-    service, starters: new StarterLibrary({ homePath: options.homePath }), gate, getUserId: options.getUserId, log,
+    service, starters: new StarterLibrary({ homePath: options.homePath }), builtins: new BuiltinViewLibrary({ homePath: options.homePath }),
+    gate, getUserId: options.getUserId, log,
   }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
     service, gate, getUserId: options.getUserId, data: resolver,

@@ -122,6 +122,11 @@ export async function createBlackboardTables(db: Kysely<BlackboardDatabase>): Pr
     CREATE INDEX IF NOT EXISTS idx_blackboard_view_owner_live
     ON blackboard_view (owner_id, updated_at DESC) WHERE deleted_at IS NULL
   `.execute(db);
+  // One live copy of each built-in view (Chats, Settings) per owner.
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_blackboard_view_builtin_once
+    ON blackboard_view (owner_id, forked_from) WHERE deleted_at IS NULL AND forked_from LIKE 'builtin:%'
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS blackboard_view_version (
       view_id TEXT NOT NULL REFERENCES blackboard_view(id) ON DELETE CASCADE,

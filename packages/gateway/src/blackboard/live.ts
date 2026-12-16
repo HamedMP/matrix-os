@@ -28,6 +28,9 @@ export interface LiveSourcesOptions {
 interface Entry {
   ownerId: string;
   viewId: string;
+  principal: RequestPrincipal;
+  /** The sources and state the running sources were started from. */
+  signature: string;
   refs: number;
   stopped: boolean;
   streams: Array<() => void>;
@@ -54,6 +57,10 @@ function dependents(view: BlackboardView, bases: readonly string[]): string[] {
     }
   }
   return [...reached];
+}
+
+function signature(view: BlackboardView): string {
+  return JSON.stringify([view.sources ?? {}, view.state ?? {}]);
 }
 
 export class LiveSources {
@@ -84,11 +91,30 @@ export class LiveSources {
       existing.refs += 1;
       return;
     }
-    const entry: Entry = { ownerId, viewId, refs: 1, stopped: false, streams: [], polled: [], hashes: new Map() };
+    await this.begin(key, { ownerId, viewId, principal, signature: "", refs: 1, stopped: false, streams: [], polled: [], hashes: new Map() });
+  }
+
+  /**
+   * The view was saved. When its sources or state changed, its live sources
+   * start again from the saved view, for the same subscribers.
+   */
+  async restart(ownerId: string, viewId: string): Promise<void> {
+    const key = `${ownerId}\0${viewId}`;
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    const { view } = await this.options.views.getView(ownerId, viewId);
+    if (this.entries.get(key) !== entry || signature(view) === entry.signature) return;
+    const { refs, principal } = entry;
+    this.stop(key, entry);
+    await this.begin(key, { ownerId, viewId, principal, signature: "", refs, stopped: false, streams: [], polled: [], hashes: new Map() });
+  }
+
+  private async begin(key: string, entry: Entry): Promise<void> {
     this.entries.set(key, entry);
     try {
-      const { view } = await this.options.views.getView(ownerId, viewId);
-      if (!entry.stopped) await this.start(entry, view, principal);
+      const { view } = await this.options.views.getView(entry.ownerId, entry.viewId);
+      entry.signature = signature(view);
+      if (!entry.stopped) await this.start(entry, view, entry.principal);
     } catch (error) {
       this.log.warn("[blackboard/live] live sources failed to start", { error: errorName(error) });
       this.stop(key, entry);

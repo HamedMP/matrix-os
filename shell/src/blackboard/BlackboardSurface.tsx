@@ -20,8 +20,10 @@ import { ShellNotificationCard } from "@/components/ShellNotificationCard";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { useViewActions } from "./host/actions";
+import { useChatSurface } from "./chats/useChatSurface";
 import { HostAppFrames } from "./host/AppFrames";
 import { HostLayer } from "./host/HostLayer";
+import { useOpenView } from "./host/open-view";
 import { Renderer } from "./host/Renderer";
 import { DEFAULT_COMPOSER, DEFAULT_THEME, safeModeView } from "./host/safe-mode";
 import { useSafeMode } from "./host/SafeMode";
@@ -54,11 +56,14 @@ function alertOf(loadFailed: boolean, notice: string | null, actionFailed: boole
   return notice ?? (actionFailed ? ACTION_FAILED : null);
 }
 
+const firstNotice = (...notices: Array<string | null>) => notices.find(Boolean) ?? null;
+
 export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
   const { space, loaded, failed } = useSpace(gatewayUrl);
   const runtime = useBlackboardRuntime(gatewayUrl);
   const { doc, compose } = runtime;
-  const board = useBoardView(gatewayUrl, runtime, { loaded, viewId: space?.home ?? null });
+  const openedId = useOpenView((state) => state.opened?.viewId ?? null);
+  const board = useBoardView(gatewayUrl, runtime, { loaded, viewId: openedId ?? space?.home ?? null });
   const target = useComposerTarget(board.view);
   const width = useBoardWidth();
   const [model, setModel] = useState<ComposerModel>("auto");
@@ -85,7 +90,13 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
   };
   const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
   const { theme, composer } = lookOf(safe, space);
-  const alert = alertOf(failed || board.failed, board.notice ?? starter.notice, actions.failed);
+  // While a chat view is open the composer is its Chat's input, unless a block is picked to change.
+  const chats = useChatSurface({
+    gatewayUrl, viewId: board.viewId, view: board.view, editable: board.editable, results: board.results, doc,
+    picking: target.nodeId !== null, talk: { phase, onSubmit: send, context: target.label, onClearContext: clearSelection, onUndo: undo.undo },
+    compose: { trust, answerTrust: (id, answer) => compose.answerTrust(id, answer) },
+  });
+  const alert = firstNotice(alertOf(failed || board.failed, board.notice, actions.failed), starter.notice, chats.notice);
 
   return (
     <BlockThemeProvider theme={theme}>
@@ -111,18 +122,15 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
           onStarter={starter.choose}
           starting={starter.busy}
           menu={<NodeMenu view={view} editable={board.editable} onMove={move} />}
-          phase={phase}
+          {...chats.talk}
           model={model}
           onModelChange={setModel}
-          onSubmit={send}
           onStop={() => void compose.stop()}
-          context={target.label}
-          onClearContext={clearSelection}
           ask={ask}
           onAnswer={(questionId, answer) => void compose.answer(questionId, answer)}
-          trust={trust}
-          onTrustAnswer={(id, answer) => compose.answerTrust(id, answer)}
-          onUndo={undo.undo}
+          trust={chats.trust}
+          onTrustAnswer={chats.onTrustAnswer}
+          places={chats.places}
           onVersions={board.viewId ? () => setVersionsOpen(true) : undefined}
           panel={versionsOpen && board.viewId ? (
             <Versions gatewayUrl={gatewayUrl} viewId={board.viewId} onClose={() => setVersionsOpen(false)} onRestored={() => doc.refresh()} />

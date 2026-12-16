@@ -34,7 +34,7 @@ export type TrustRequest =
   | { kind: "permission"; id: string; view: string; scope: AppOsRiskyScope }
   /** An owner-made block asks for bridge powers beyond props, theme and emit. */
   | { kind: "grant"; id: string; block: string; capabilities: readonly OwnerBlockCapability[] }
-  | { kind: "command"; id: string; actor: string; command: string; where?: string }
+  | { kind: "command"; id: string; actor: string; command: string; where?: string; /** False hides "Approve for this chat". */ allowChat?: boolean }
   | {
       kind: "decision";
       id: string;

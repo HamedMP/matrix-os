@@ -8,11 +8,12 @@
  * (`document.ts`). Every request has a timeout; failures surface as one
  * generic message, never the server's words.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BlackboardView, Space } from "@matrix-os/contracts/blackboard";
 import { logFailure } from "../compose/messages";
 import type { BlackboardSocket } from "../compose/socket";
+import { foldResults, foldStream, MAX_THREAD_MESSAGES, streamSources } from "../chats/stream";
 import type { SourceResults } from "./Renderer";
 
 const TIMEOUT_MS = 10_000;
@@ -56,19 +57,31 @@ export function useSpace(gatewayUrl: string): SpaceState {
 interface LiveResults {
   viewId: string | null;
   results: SourceResults;
+  /** Stream sources' events since the fetch, folded on read (`chats/stream.ts`). */
+  events: Record<string, SourceResults[string][]>;
+}
+
+const NO_LIVE: LiveResults = { viewId: null, results: {}, events: {} };
+
+/** Remembers a stream event; a snapshot starts the list again. Bounded like the thread. */
+function remember(events: SourceResults[string][] = [], result: SourceResults[string]): SourceResults[string][] {
+  const snapshot = result.ok && (result.data as { type?: unknown } | null)?.type === "snapshot";
+  return snapshot ? [result] : [...events, result].slice(-MAX_THREAD_MESSAGES);
 }
 
 /**
- * The view's source results: fetched once per view and set of sources (owner
- * edits and drafts do not refetch), with live updates on top. Live results
- * are bounded by the view's sources and dropped when the view changes.
+ * The view's source results: fetched once per view, set of sources and saved
+ * state (owner edits and drafts do not refetch), with live updates on top.
+ * Live results are bounded by the view's sources and dropped when the view
+ * changes. Chat streams are folded into message lists.
  */
 export function useViewData(gatewayUrl: string, view: BlackboardView | null, socket: BlackboardSocket): { results: SourceResults | null; failed: boolean } {
   const viewId = view?.id ?? null;
   const names = view ? Object.keys(view.sources ?? {}).sort() : [];
   const key = names.join(",");
+  const state = JSON.stringify(view?.state ?? {});
   const data = useQuery({
-    queryKey: ["blackboard", "data", gatewayUrl, viewId, key],
+    queryKey: ["blackboard", "data", gatewayUrl, viewId, key, state],
     queryFn: () => getJson<SourceResults>(`${gatewayUrl}/api/blackboard/views/${encodeURIComponent(viewId!)}/data`, {
       method: "POST",
       body: JSON.stringify({ sources: key.split(",") }),
@@ -80,7 +93,10 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
     // Keep the figures while a changed set of sources loads, but never another view's.
     placeholderData: (previous, query) => (query?.queryKey[3] === viewId ? previous : undefined),
   });
-  const [live, setLive] = useState<LiveResults>({ viewId: null, results: {} });
+  const [live, setLive] = useState<LiveResults>(NO_LIVE);
+  // A stable set, so a save does not re-follow the view.
+  const streamKey = [...streamSources(view)].sort().join(",");
+  const streams = useMemo<ReadonlySet<string>>(() => new Set(streamKey ? streamKey.split(",") : []), [streamKey]);
 
   useEffect(() => {
     if (!viewId) return undefined;
@@ -88,16 +104,30 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
     const unlisten = socket.listen((event) => {
       if (event.kind !== "frame" || event.frame.type !== "source.changed" || event.frame.viewId !== viewId) return;
       const { source, result } = event.frame;
-      setLive((previous) => ({ viewId, results: { ...(previous.viewId === viewId ? previous.results : {}), [source]: result } }));
+      setLive((previous) => {
+        const same = previous.viewId === viewId ? previous : { ...NO_LIVE, viewId };
+        if (streams.has(source)) return { ...same, events: { ...same.events, [source]: remember(same.events[source], result) } };
+        return { ...same, results: { ...same.results, [source]: result } };
+      });
     });
     return () => {
       unlisten();
       release();
     };
-  }, [socket, viewId]);
+  }, [socket, viewId, streams]);
 
-  const fetched = key.length === 0 ? {} : data.data ?? null;
-  const results = fetched && live.viewId === viewId ? { ...fetched, ...live.results } : fetched;
+  const results = useMemo(() => {
+    const fetched = key.length === 0 ? {} : data.data ?? null;
+    if (!fetched) return null;
+    const folded = foldResults(streams, fetched);
+    if (live.viewId !== viewId) return folded;
+    const merged: SourceResults = { ...folded, ...live.results };
+    for (const [name, events] of Object.entries(live.events)) {
+      const start = merged[name];
+      merged[name] = events.reduce<SourceResults[string] | undefined>((list, next) => foldStream(list, next), start) ?? { ok: false };
+    }
+    return merged;
+  }, [key, data.data, streams, live, viewId]);
   return { results, failed: data.isError };
 }
 
