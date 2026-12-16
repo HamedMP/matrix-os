@@ -175,3 +175,27 @@ export function checkBinding(input: {
     message: `${input.prop} expects ${describeShape(input.accepts)} but the binding gives ${describeShape(provided)}`,
   };
 }
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+
+/**
+ * True when a concrete value has `shape`: how a test or the gateway proves an
+ * operation's real output is what it declares. A `stream` is checked per event,
+ * so any object fits it.
+ */
+export function valueMatchesShape(value: unknown, shape: DataShape, depth = 0): boolean {
+  if (depth > 8) return false;
+  switch (shape.kind) {
+    case "any": case "tree": return true;
+    case "number": return typeof value === "number" && Number.isFinite(value);
+    case "string": return typeof value === "string";
+    case "boolean": return typeof value === "boolean";
+    case "date": return typeof value === "string" && ISO_DATE.test(value) && !Number.isNaN(Date.parse(value));
+    case "stream": return typeof value === "object" && value !== null && !Array.isArray(value);
+    case "rows": case "series":
+      return Array.isArray(value) && value.every((item) => valueMatchesShape(item, shape.of, depth + 1));
+    case "record":
+      return typeof value === "object" && value !== null && !Array.isArray(value)
+        && Object.entries(shape.fields).every(([key, field]) => valueMatchesShape((value as Record<string, unknown>)[key], field, depth + 1));
+  }
+}

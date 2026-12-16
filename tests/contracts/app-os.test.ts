@@ -809,9 +809,10 @@ describe.each([
     ] }) as never });
     const description = plain(await matrix.os.describe()) as { operations: { name: string; state: string }[] };
     const states = Object.fromEntries(description.operations.map(({ name, state }) => [name, state]));
+    const known = Object.keys(APP_OS_OPERATIONS).filter((name) => name !== "kernel.submit");
     expect(states).toEqual({
+      ...Object.fromEntries(known.map((name) => [name, "unavailable"])),
       "notes.list": "available", "notes.add": "unavailable", "terminal.tabs.list": "needs_approval",
-      "terminal.events": "unavailable", "terminal.tab.attach": "unavailable", "permissions.request": "unavailable",
     });
     expect(Object.keys(description)).toEqual(["version", "operations"]);
   });
