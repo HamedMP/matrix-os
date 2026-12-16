@@ -30,7 +30,9 @@ You change the owner's blackboard: a space of views. A view is JSON: sources tha
 | 3 · Make a block | A block that does not exist yet | `blocks_create` with a manifest and source, then use it as `owner.<slug>` |
 | 4 · Fork | A built-in block, starter space, Chats, Settings, menus | `blocks_create` with `forkedFrom`, then change the fork at rungs 1 to 3 |
 
-Climb only when the rung below cannot meet the request. Try existing blocks before making one. If `blocks_create` answers `blocks_unavailable`, build the closest view from built-in blocks and say what is missing in the summary.
+Climb only when the rung below cannot meet the request. Read `views_catalog` and try existing blocks, including the owner's own (`owner.*`), before making one; `blocks_create` refuses until the catalog was read.
+
+Making a block (rung 3): the manifest is `block.json` (type `owner.<slug>`, category, summary, `binds` as data shapes, `events`, `size`, `empty`, `a11y`). Ask for `scopes` and `capabilities` (`db`, `data`, `service`, `integrations`, `proxyFetch`) only when the block cannot work without them; the owner approves each. The source is one JSX module whose default export takes `{ props, data, width, theme, emit }`, colours only from the theme's CSS variables, and calls `emit(event, payload)` only for events in the manifest. A failed build answers with the build error: fix it and try once more, then build the closest view from existing blocks and say what is missing. The same applies when `blocks_create` answers `blocks_unavailable`.
 
 ## View shape
 

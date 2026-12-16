@@ -9,6 +9,7 @@ import {
   blackboardToolDefinitions,
   type BlackboardToolDeps,
 } from "../../../packages/kernel/src/tools/blackboard.js";
+import { RADIAL_CLOCK_SOURCE, radialClockManifest } from "../fixtures/owner-block.js";
 
 const TURN = "turn_01JF9M4TABCDEF";
 const OWNER = "user_a";
@@ -52,7 +53,7 @@ const VALID: Record<(typeof BLACKBOARD_TOOL_NAMES)[number], unknown> = {
   views_ask: { question: "Which currency?", options: ["EUR", "USD"] },
   views_patch: { viewId: VIEW, ops: [{ op: "replace", path: "/name", value: "Money" }], note: "Rename" },
   views_commit: { viewId: VIEW, summary: "Renamed the view" },
-  blocks_create: { manifest: { type: "owner.chart" }, source: "export default {}" },
+  blocks_create: { manifest: radialClockManifest(), source: RADIAL_CLOCK_SOURCE },
   space_patch: { patch: { theme: { preset: "paper" } }, note: "Paper theme" },
 };
 
@@ -96,7 +97,10 @@ describe("blackboard kernel tools", () => {
 
     it(`${name} passes valid input to its port and returns data`, async () => {
       const { value } = deps();
-      const result = await byName(value)[name]!.handler(VALID[name]);
+      const tools = byName(value);
+      // A block is made only after the catalog was read (rung 3 only when no block fits).
+      if (name === "blocks_create") await tools.views_catalog!.handler({});
+      const result = await tools[name]!.handler(VALID[name]);
       expect(result.isError).toBeUndefined();
       expect(PORT[name](value)).toHaveBeenCalledTimes(1);
       expect(() => JSON.parse(result.content[0]!.text)).not.toThrow();

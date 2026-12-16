@@ -28,13 +28,18 @@ export interface ViewSource {
   getView(ownerId: string, viewId: string): Promise<{ view: BlackboardView }>;
 }
 
+/** The scopes each of an owner's owner-made blocks declares, by type. */
+export type BlockScopeSource = (ownerId: string) => Promise<ReadonlyMap<string, readonly AppOsScope[]>>;
+
 export class ViewPermissions {
   private readonly views: ViewSource;
   private readonly grants: Pick<ViewGrantStore, "list" | "add">;
+  private readonly blockScopes: BlockScopeSource | null;
 
-  constructor(options: { views: ViewSource; grants: Pick<ViewGrantStore, "list" | "add"> }) {
+  constructor(options: { views: ViewSource; grants: Pick<ViewGrantStore, "list" | "add">; blockScopes?: BlockScopeSource }) {
     this.views = options.views;
     this.grants = options.grants;
+    this.blockScopes = options.blockScopes ?? null;
   }
 
   /**
@@ -69,7 +74,8 @@ export class ViewPermissions {
   private async declared(ownerId: string, viewId: string): Promise<Set<AppOsScope> | null> {
     try {
       const { view } = await this.views.getView(ownerId, viewId);
-      return requiredViewScopes(view);
+      const blocks = this.blockScopes ? await this.blockScopes(ownerId) : null;
+      return requiredViewScopes(view, blocks ? (type) => blocks.get(type) : undefined);
     } catch (error) {
       if (error instanceof BlackboardNotFoundError) return null;
       throw error;

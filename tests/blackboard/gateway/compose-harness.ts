@@ -9,7 +9,7 @@ import { BlackboardRepository } from "../../../packages/gateway/src/blackboard/r
 import { BlackboardService } from "../../../packages/gateway/src/blackboard/service.js";
 import { BlackboardSubscriptionHub } from "../../../packages/gateway/src/blackboard/subscriptions.js";
 import { createBlockCatalog, viewValidator } from "../../../packages/gateway/src/blackboard/validate.js";
-import { ComposeService, type ComposeRunInput } from "../../../packages/gateway/src/blackboard/compose.js";
+import { ComposeService, type ComposeRunInput, type ComposeServiceDeps } from "../../../packages/gateway/src/blackboard/compose.js";
 import { ComposeTurnStore } from "../../../packages/gateway/src/blackboard/compose-store.js";
 import { COMPOSE_LIMITS, type ComposeLimits } from "../../../packages/gateway/src/blackboard/compose-turns.js";
 import type { FundedAiFundingSummaryReader } from "../../../packages/gateway/src/funded-ai-funding-summary-client.js";
@@ -89,6 +89,8 @@ export async function createHarness(options: {
   limits?: Partial<ComposeLimits>;
   now?: () => number;
   script?: Script;
+  /** Owner-made blocks for the turn (rung 3); built on the harness's own database. */
+  ownerBlocks?: (db: BlackboardRepository["kysely"]) => Promise<ComposeServiceDeps["ownerBlocks"]>;
 } = {}) {
   const pglite = await KyselyPGlite.create();
   const catalog = createBlockCatalog();
@@ -108,8 +110,10 @@ export async function createHarness(options: {
     const text = await state.script(toolsOf(input), input);
     return { text: text ?? "", tokensIn: 10, tokensOut: 5 };
   });
+  const ownerBlocks = options.ownerBlocks ? await options.ownerBlocks(repository.kysely) : undefined;
   const compose = new ComposeService({
     repository, service, hub, catalog, store, providers, run, sampleSources,
+    ...(ownerBlocks ? { ownerBlocks } : {}),
     log: { warn: vi.fn() },
     limits: { ...COMPOSE_LIMITS, ...options.limits },
     ...(options.now ? { now: options.now } : {}),

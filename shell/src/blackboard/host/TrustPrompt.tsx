@@ -10,6 +10,7 @@
  */
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { APP_OS_SCOPES } from "@matrix-os/contracts/app-os";
+import { OWNER_BLOCK_CAPABILITY_LABELS } from "@matrix-os/contracts/blackboard";
 import type { TrustAnswer, TrustRequest } from "./types";
 
 const LETTERS = "ABCDEFGHIJ";
@@ -32,6 +33,8 @@ export function TrustPrompt({ request, onAnswer }: TrustPromptProps) {
     <dialog open role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="bb-trust" data-host-surface="trust">
       {request.kind === "permission" ? (
         <PermissionPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
+      ) : request.kind === "grant" ? (
+        <GrantPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
       ) : request.kind === "command" ? (
         <CommandPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
       ) : (
@@ -63,6 +66,27 @@ function PermissionPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"p
         {/* Deny comes first and takes the focus: Enter never grants by accident. */}
         <button ref={firstRef} type="button" className="bb-trust-button" onClick={() => answer("deny")}>Deny</button>
         <button type="button" className="bb-trust-button" data-primary="" onClick={() => answer("approve")}>Allow for this view</button>
+      </div>
+    </>
+  );
+}
+
+/** An owner-made block asks for more than props, theme and emit. Each power is worded from the host's own list. */
+function GrantPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"grant">) {
+  const answer = (decision: "approve" | "deny") => onAnswer(request.id, { kind: "grant", decision });
+  return (
+    <>
+      <h2 className="bb-trust-head">
+        <span id={titleId}>{`Let the ${request.block} block do more?`}</span>
+        <span className="bb-trust-badge">needs you</span>
+      </h2>
+      <ul className="bb-trust-detail" data-tone="risk">
+        {request.capabilities.map((capability) => <li key={capability}>{OWNER_BLOCK_CAPABILITY_LABELS[capability]}</li>)}
+      </ul>
+      <div className="bb-trust-actions">
+        {/* Deny comes first and takes the focus: Enter never grants by accident. */}
+        <button ref={firstRef} type="button" className="bb-trust-button" onClick={() => answer("deny")}>Deny</button>
+        <button type="button" className="bb-trust-button" data-primary="" onClick={() => answer("approve")}>Allow for this block</button>
       </div>
     </>
   );

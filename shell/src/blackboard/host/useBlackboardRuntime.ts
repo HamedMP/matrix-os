@@ -4,7 +4,7 @@
  * Wires the blackboard's moving parts for one surface: the `/ws/blackboard`
  * socket, the view document and the compose client. Socket frames reach the
  * document (`view.patched`), the space query (`space.patched`, `view.created`,
- * `view.deleted`) and, after a reconnect, a refetch of the open view whose
+ * `view.deleted`), the owner's blocks (`blocks.changed`) and, after a reconnect, a refetch of the open view whose
  * revision may have moved. A committed turn reloads the space and the view
  * before its draft is dropped, so the board never flashes the old copy.
  */
@@ -16,6 +16,7 @@ import { createBlackboardSocket, type BlackboardSocket } from "../compose/socket
 import type { ComposeDraft } from "../compose/store";
 import { createViewDocument, type ViewDocument } from "./document";
 import { spaceKey } from "./useBoard";
+import { ownerBlocksKey } from "./useOwnerBlocks";
 
 export interface BlackboardRuntime {
   socket: BlackboardSocket;
@@ -73,6 +74,8 @@ export function useBlackboardRuntime(gatewayUrl: string): BlackboardRuntime {
       if (frame.type === "view.patched") doc.remote(frame);
       else if (frame.type === "space.patched" || frame.type === "view.created" || frame.type === "view.deleted") {
         void queryClient.invalidateQueries({ queryKey: spaceKey(gatewayUrl) });
+      } else if (frame.type === "blocks.changed") {
+        void queryClient.invalidateQueries({ queryKey: ownerBlocksKey(gatewayUrl) });
       }
     });
     compose.start();

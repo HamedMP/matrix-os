@@ -5,9 +5,10 @@
  * stream to the owner's shells as `compose.op` and are never saved here.
  */
 import type { BlackboardAskResult, BlackboardToolDeps, BlackboardToolResult } from "@matrix-os/kernel";
-import type { BlackboardView, JsonPatchOp, Space } from "@matrix-os/contracts/blackboard";
+import { OWNER_BLOCK_TYPE, type BlackboardView, type JsonPatchOp, type OwnerBlockInfo, type Space } from "@matrix-os/contracts/blackboard";
 import { outline, subtrees } from "./compose-drafts.js";
 import type { ComposeTurn } from "./compose-turns.js";
+import type { OwnerBlocks } from "./owner-blocks.js";
 import { BlackboardNotFoundError } from "./repository.js";
 import type { BlockSummary } from "./service.js";
 import { checkSpaceTheme } from "./space-theme.js";
@@ -32,7 +33,12 @@ export interface TurnHost {
   check(turn: ComposeTurn, view: BlackboardView): ViewIssue[];
   catalog: BlockCatalog;
   blocks(): BlockSummary[];
+  /** Owner-made blocks (rung 3). Without it `blocks_create` answers `blocks_unavailable`. */
+  ownerBlocks?: Pick<OwnerBlocks, "list" | "create"> | null;
 }
+
+/** A failed build may be retried once with its build error, then the turn stops making blocks. */
+const MAX_BUILD_ATTEMPTS = 2;
 
 function compactBlock(block: BlockSummary) {
   return {
@@ -48,17 +54,45 @@ function propKeys(schema: unknown): string[] {
 
 const OUTSIDE = { ok: false, issues: [{ rule: "scope", message: "This turn changes only its own draft view" }] };
 
+function compactOwnerBlock(block: OwnerBlockInfo) {
+  const { manifest } = block;
+  return { type: block.type, summary: manifest.summary, binds: Object.keys(manifest.binds), use: manifest.use.slice(0, 2), avoid: manifest.avoid.slice(0, 2), minSpan: manifest.size.minSpan, owner: true };
+}
+
+/** Owner-made block types a patch adds, wherever they sit in its values. */
+function ownerTypesIn(value: unknown, found = new Set<string>(), depth = 0): Set<string> {
+  if (depth > 40 || !value || typeof value !== "object") return found;
+  if (Array.isArray(value)) {
+    for (const item of value) ownerTypesIn(item, found, depth + 1);
+    return found;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "type" && typeof item === "string" && OWNER_BLOCK_TYPE.test(item)) found.add(item);
+    else ownerTypesIn(item, found, depth + 1);
+  }
+  return found;
+}
+
 export function createTurnTools(host: TurnHost, turn: ComposeTurn): BlackboardToolDeps {
   let patched = false;
+  let builds = 0;
+  let owned: Promise<OwnerBlockInfo[]> | null = null;
+  const ownerBlocks = () => {
+    owned ??= host.ownerBlocks ? host.ownerBlocks.list(turn.ownerId) : Promise.resolve([]);
+    return owned;
+  };
   return {
     turnId: turn.id,
     ownerId: turn.ownerId,
     turns: { isLive: (ownerId, turnId) => host.isLive(ownerId, turnId) },
     views: {
       async catalog(types) {
-        const blocks = host.blocks().map(compactBlock);
+        const mine = await ownerBlocks();
+        const blocks = [...host.blocks().map(compactBlock), ...mine.map(compactOwnerBlock)];
         if (!types?.length) return { blocks };
-        const detail = types.flatMap((type) => {
+        const detail = types.flatMap((type): Array<Record<string, unknown>> => {
+          const own = mine.find((block) => block.type === type);
+          if (own) return [{ type, props: own.manifest.props ?? {}, binds: own.manifest.binds, events: Object.keys(own.manifest.events) }];
           const manifest = host.catalog.manifest(type);
           return manifest ? [{ type, props: propKeys(manifest.props), binds: manifest.binds, examples: manifest.examples.slice(0, 2) }] : [];
         });
@@ -90,6 +124,12 @@ export function createTurnTools(host: TurnHost, turn: ComposeTurn): BlackboardTo
     drafts: {
       async patch(viewId, ops) {
         if (viewId !== turn.viewId) return OUTSIDE;
+        const added = ownerTypesIn(ops);
+        if (added.size > 0) {
+          const known = new Set((await ownerBlocks()).map((block) => block.type));
+          const unknown = [...added].filter((type) => !known.has(type));
+          if (unknown.length > 0) return { ok: false, issues: unknown.map((type) => ({ rule: "unknown-type", message: `${type} is not built yet. Make it with blocks_create first.` })) };
+        }
         const applied = turn.draft.apply(ops, (view) => host.check(turn, view));
         if (!applied.ok) return { ok: false, issues: applied.issues };
         if (!patched) {
@@ -115,8 +155,15 @@ export function createTurnTools(host: TurnHost, turn: ComposeTurn): BlackboardTo
     },
     ask: { ask: (question, options) => host.ask(turn, question, options) },
     blocks: {
-      async create() {
-        return { ok: false, code: "blocks_unavailable", message: "Owner-made blocks are not available yet. Use built-in blocks." };
+      async create(input) {
+        if (!host.ownerBlocks) return { ok: false, code: "blocks_unavailable", message: "Owner-made blocks are not available here. Use built-in blocks." };
+        if (builds >= MAX_BUILD_ATTEMPTS) return { ok: false, code: "stop", message: "No more block builds in this turn. Build the closest view from existing blocks and say what is missing." };
+        builds += 1;
+        host.frame(turn, { type: "compose.status", turnId: turn.id, step: "layout", text: "Making a new block" });
+        const result = await host.ownerBlocks.create(turn.ownerId, input);
+        // A new block joins the catalog the next patch is checked against.
+        if (result.ok) owned = null;
+        return result;
       },
     },
   };

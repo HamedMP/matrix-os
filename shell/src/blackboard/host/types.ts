@@ -4,6 +4,7 @@
  * then the surface drives them locally.
  */
 import type { AppOsRiskyScope } from "@matrix-os/contracts/app-os";
+import type { OwnerBlockCapability } from "@matrix-os/contracts/blackboard";
 
 /** Where a compose turn is, as the composer shows it. Typing and rest follow from the field. */
 export type ComposerPhase =
@@ -31,6 +32,8 @@ export interface ComposeAsk {
 /** A trust prompt: only the host draws the buttons that answer it. */
 export type TrustRequest =
   | { kind: "permission"; id: string; view: string; scope: AppOsRiskyScope }
+  /** An owner-made block asks for bridge powers beyond props, theme and emit. */
+  | { kind: "grant"; id: string; block: string; capabilities: readonly OwnerBlockCapability[] }
   | { kind: "command"; id: string; actor: string; command: string; where?: string }
   | {
       kind: "decision";
@@ -42,6 +45,7 @@ export type TrustRequest =
 
 export type TrustAnswer =
   | { kind: "permission"; decision: "approve" | "deny" }
+  | { kind: "grant"; decision: "approve" | "deny" }
   | { kind: "command"; decision: "approve" | "approve-chat" | "deny" }
   | { kind: "decision"; optionId: string }
   | { kind: "decision"; ask: true };
