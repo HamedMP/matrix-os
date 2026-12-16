@@ -7,7 +7,8 @@ import { badgeManifest, emptyManifest, feedManifest, keyvalueManifest, listManif
 import { chartAreaManifest, chartBarManifest, chartDonutManifest, chartLineManifest, chartRankManifest, chartSparkManifest } from "#blocks/manifests/chart";
 import { chatMessageManifest, chatSuggestionsManifest, chatThreadManifest } from "#blocks/manifests/chat";
 import { agentCardManifest, appTileManifest } from "#blocks/manifests/app";
-import { buttonManifest, chipManifest, formManifest, inputTextManifest } from "#blocks/manifests/input";
+import { buttonManifest, chipManifest, colorManifest, dateManifest, formManifest, inputAreaManifest, inputTextManifest, searchManifest, sliderManifest, stepperManifest } from "#blocks/manifests/input";
+import { chartBulletManifest, chartFunnelManifest, chartHeatmapManifest, chartNumberManifest, chartRingManifest, chartScatterManifest, chartStackedManifest } from "#blocks/manifests/measures";
 import { avatarStackManifest, boardManifest, galleryManifest, listRichManifest, noteManifest, progressManifest } from "#blocks/manifests/records";
 import { calendarMonthManifest, calendarWeekManifest, timelineManifest } from "#blocks/manifests/calendar";
 
@@ -18,6 +19,8 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   chatMessageManifest, chatThreadManifest, chatSuggestionsManifest, agentCardManifest, appTileManifest,
   buttonManifest, chipManifest, inputTextManifest, formManifest,
   progressManifest, listRichManifest, timelineManifest, calendarWeekManifest, calendarMonthManifest, boardManifest, galleryManifest, noteManifest, avatarStackManifest,
+  chartStackedManifest, chartFunnelManifest, chartHeatmapManifest, chartRingManifest, chartBulletManifest, chartScatterManifest, chartNumberManifest,
+  colorManifest, stepperManifest, inputAreaManifest, searchManifest, sliderManifest, dateManifest,
 ] as ReadonlyArray<BlockManifest<unknown>>);
 
 export const BUILT_IN_BLOCK_TYPES: ReadonlySet<string> = new Set(BUILT_IN_MANIFESTS.map((manifest) => manifest.type));

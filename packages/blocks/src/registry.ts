@@ -13,6 +13,9 @@ import { avatarStack, listRich, note, progress } from "./data/records.js";
 import { board, gallery } from "./data/board.js";
 import { timeline } from "./calendar/timeline.js";
 import { calendarMonth, calendarWeek } from "./calendar/calendars.js";
+import { chartHeatmap, chartScatter, chartStacked } from "./chart/grids.js";
+import { chartBullet, chartFunnel, chartNumber, chartRing } from "./chart/targets.js";
+import { color, date, inputArea, search, slider, stepper } from "./input/controls.js";
 
 /** Every built-in block. A fixed set, so the registry below never grows at runtime. */
 export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freeze([
@@ -22,6 +25,8 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   chatMessage, chatThread, chatSuggestions, agentCard, appTile,
   button, chip, inputText, form,
   progress, listRich, timeline, calendarWeek, calendarMonth, board, gallery, note, avatarStack,
+  chartStacked, chartFunnel, chartHeatmap, chartRing, chartBullet, chartScatter, chartNumber,
+  color, stepper, inputArea, search, slider, date,
 ]);
 
 export const blockRegistry: ReadonlyMap<string, BlockDefinition<any>> = new Map(
