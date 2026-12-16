@@ -16,6 +16,9 @@ import { agentBoardManifest, agentStatusManifest, botCardManifest, routineCardMa
 import { chartBulletManifest, chartFunnelManifest, chartHeatmapManifest, chartNumberManifest, chartRingManifest, chartScatterManifest, chartStackedManifest } from "#blocks/manifests/measures";
 import { avatarStackManifest, boardManifest, galleryManifest, listRichManifest, noteManifest, progressManifest } from "#blocks/manifests/records";
 import { calendarMonthManifest, calendarWeekManifest, timelineManifest } from "#blocks/manifests/calendar";
+import { appLiveManifest, appWindowManifest, layoutDockManifest, layoutFreeManifest, layoutSheetManifest, layoutWindowManifest } from "#blocks/manifests/frames";
+import { chatApprovalManifest, chatArtifactManifest, chatAskManifest, chatHeaderManifest, chatListManifest, chatThinkingManifest, chatToolManifest, navRailManifest } from "#blocks/manifests/chats";
+import { checkboxManifest, radioManifest, selectManifest, switchManifest } from "#blocks/manifests/choices";
 
 export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.freeze([
   layoutStackManifest, layoutGridManifest, layoutSplitManifest, layoutTabsManifest, layoutPageManifest,
@@ -34,6 +37,9 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   storeHeroManifest, storeCategoriesManifest, appCardManifest, appPermissionsManifest, integrationStatusManifest, versionHistoryManifest,
   reviewListManifest, orgAppsManifest, roleBadgeManifest, installStatusManifest,
   layoutOrbitManifest, layoutRailManifest, layoutStageManifest,
+  layoutFreeManifest, layoutDockManifest, layoutWindowManifest, layoutSheetManifest, appWindowManifest, appLiveManifest,
+  chatHeaderManifest, chatToolManifest, chatThinkingManifest, chatApprovalManifest, chatAskManifest, chatArtifactManifest, chatListManifest, navRailManifest,
+  switchManifest, selectManifest, checkboxManifest, radioManifest,
 ] as ReadonlyArray<BlockManifest<unknown>>);
 
 export const BUILT_IN_BLOCK_TYPES: ReadonlySet<string> = new Set(BUILT_IN_MANIFESTS.map((manifest) => manifest.type));

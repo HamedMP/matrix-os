@@ -16,6 +16,7 @@ import { useBlockTheme } from "../theme.js";
 import { record, text } from "../values.js";
 import { ProviderMark } from "../agent/marks.js";
 import { edgeFor, ellipsis, mono, outlineButton, readAgentTree, type AgentNode } from "./tree.js";
+import { ReviewButton } from "./ReviewButton.js";
 
 export const runGraph = defineBlock({
   manifest: runGraphManifest,
@@ -87,12 +88,6 @@ export const runLog = defineBlock({
   },
 });
 
-/** A neutral way to reach the host prompt; never worded as an answer. */
-function ReviewButton({ id, emit }: { id: string; emit: (event: string, payload: unknown) => void }) {
-  return (
-    <button type="button" onClick={() => emit("review", { id })} style={outlineButton}>Review</button>
-  );
-}
 
 export const chatCommand = defineBlock({
   manifest: chatCommandManifest,

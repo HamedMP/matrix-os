@@ -10,6 +10,7 @@ import { label, quiet, rowButton, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
 import { colorFor, initial, num, record, text } from "../values.js";
 import { WEEKDAY_KEYS, weekdayLetters } from "../calendar/dates.js";
+import { SwitchTrack } from "../input/SwitchTrack.js";
 
 /** Columns in the order the owner acts on them. */
 const BOARD_ORDER: BlackboardStatusState[] = ["needs-you", "working", "done", "failed", "idle"];
@@ -101,9 +102,7 @@ export const botCard = defineBlock({
             }}
             style={{ minHeight: 44, minWidth: 52, display: "grid", placeItems: "center", padding: 0, background: "transparent", border: 0, cursor: "pointer" }}
           >
-            <span aria-hidden style={{ width: 44, height: 24, borderRadius: 12, background: enabled ? "var(--ok)" : "var(--s3)", display: "flex", alignItems: "center", justifyContent: enabled ? "flex-end" : "flex-start", padding: 3, boxSizing: "border-box" }}>
-              <span style={{ width: 18, height: 18, borderRadius: 9, background: "var(--bg)" }} />
-            </span>
+            <SwitchTrack on={enabled} />
           </button>
         </div>
         {tools.length > 0 ? (
