@@ -4,7 +4,7 @@
  * and the fixed shortcut. Pure; the store, hooks and banner are in
  * `SafeMode.tsx`.
  */
-import type { BlackboardView, ComposerSettings, Theme, ViewNode } from "@matrix-os/contracts/blackboard";
+import type { BlackboardView, ComposerSettings, Space, Theme, ViewNode } from "@matrix-os/contracts/blackboard";
 
 export const DEFAULT_THEME: Theme = { preset: "night" };
 export const DEFAULT_COMPOSER: ComposerSettings = { rest: "center", voice: "tap", model: "auto" };
@@ -32,4 +32,10 @@ export function safeModeView(view: BlackboardView | null): BlackboardView | null
   if (!view) return view;
   const root = OWNER_BLOCK.test(view.root.type) ? { id: view.root.id, type: "layout.stack", children: [] } : withoutOwnerBlocks(view.root);
   return { ...view, root };
+}
+
+/** The theme and composer the board uses: Matrix's defaults in safe mode or before the space loads. */
+export function boardLook(space: Space | null, safe: boolean): { theme: Theme; composer: ComposerSettings } {
+  if (safe || !space) return { theme: DEFAULT_THEME, composer: DEFAULT_COMPOSER };
+  return { theme: space.theme, composer: space.composer };
 }

@@ -34,6 +34,8 @@ const VIEWS: Record<OsViewMode, { label: string; Icon: LucideIcon }> = {
 /** Views the system button opens. `home` is left out while home is open. */
 export interface SystemPlaces {
   chats?(): void;
+  /** Opens the Settings view; calls `fallback` (today's Settings) when it cannot. */
+  settings?(fallback: () => void): void;
   home?(): void;
 }
 
@@ -50,6 +52,8 @@ export function SystemButton({ onVersions, places }: SystemButtonProps) {
   const setMode = useDesktopMode((state) => state.setMode);
   const modes = useWebViewModes();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Settings is always reachable: the Settings view when there is one, else today's Settings.
+  const openSettings = () => (places?.settings ? places.settings(() => setSettingsOpen(true)) : setSettingsOpen(true));
   return (
     <>
       <DropdownMenu modal={false}>
@@ -60,7 +64,7 @@ export function SystemButton({ onVersions, places }: SystemButtonProps) {
         </DropdownMenuTrigger>
         {/* Not portalled: the menu stays in the host layer and reads the owner's theme tokens. */}
         <DropdownMenuContent portal={false} align="start" className="bb-menu">
-          <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+          <DropdownMenuItem onSelect={openSettings}>
             <SettingsIcon aria-hidden />
             Settings
           </DropdownMenuItem>

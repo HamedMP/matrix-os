@@ -21,11 +21,10 @@ import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { useViewActions } from "./host/actions";
 import { useChatSurface } from "./chats/useChatSurface";
-import { HostAppFrames } from "./host/AppFrames";
+import { BoardViews, VersionsPanel } from "./host/BoardParts";
 import { HostLayer } from "./host/HostLayer";
 import { useOpenView } from "./host/open-view";
-import { Renderer } from "./host/Renderer";
-import { DEFAULT_COMPOSER, DEFAULT_THEME, safeModeView } from "./host/safe-mode";
+import { boardLook, safeModeView } from "./host/safe-mode";
 import { useSafeMode } from "./host/SafeMode";
 import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./host/styles";
 import type { ComposerSettings, Theme } from "@matrix-os/contracts/blackboard";
@@ -40,16 +39,10 @@ import { useSelection } from "./select/store";
 import { moveOps } from "./select/tree";
 import { useComposerTarget } from "./select/useTarget";
 import { useUndo } from "./select/useUndo";
-import { Versions } from "./select/Versions";
+import { useSettingsSurface } from "./settings/useSettingsSurface";
 
 const LOAD_FAILED = "Matrix could not load your board. Try again in a moment.";
 const ACTION_FAILED = "That did not run. Try again in a moment.";
-
-/** Safe mode draws the Matrix default theme and composer, whatever the space says. */
-function lookOf(safe: boolean, space: { theme?: Theme; composer?: ComposerSettings } | null) {
-  if (safe || !space) return { theme: DEFAULT_THEME, composer: DEFAULT_COMPOSER };
-  return { theme: space.theme ?? DEFAULT_THEME, composer: space.composer ?? DEFAULT_COMPOSER };
-}
 
 function alertOf(loadFailed: boolean, notice: string | null, actionFailed: boolean): string | null {
   if (loadFailed) return LOAD_FAILED;
@@ -89,7 +82,8 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
     if (ops) doc.edit(ops, "Moved a block");
   };
   const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
-  const { theme, composer } = lookOf(safe, space);
+  const { theme, composer } = boardLook(space, safe);
+  const settings = useSettingsSurface(view);
   // While a chat view is open the composer is its Chat's input, unless a block is picked to change.
   const chats = useChatSurface({
     gatewayUrl, viewId: board.viewId, view: board.view, editable: board.editable, results: board.results, doc,
@@ -104,21 +98,9 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
       <main aria-label="Blackboard" className="absolute inset-0" aria-busy={!loaded && !failed}>
         <HostLayer
           settings={composer}
-          empty={view === null}
-          views={view ? (
-            <HostAppFrames>
-              <Renderer
-                view={view}
-                results={board.results}
-                width={width}
-                drafted={board.drafted}
-                selectedId={target.outlined}
-                onNodeMenu={(nodeId, x, y) => useSelection.getState().openMenu({ viewId: view.id, nodeId, x, y })}
-                onAction={actions.act}
-                owner={safe ? undefined : { blocks: ownerBlocks, theme, gatewayUrl }}
-              />
-            </HostAppFrames>
-          ) : null}
+          empty={view === null && !settings.open}
+          views={<BoardViews view={settings.view} wrap={settings.wrap} results={board.results} width={width} drafted={board.drafted} selectedId={target.outlined}
+            onAction={actions.act} owner={safe ? undefined : { blocks: ownerBlocks, theme, gatewayUrl }} />}
           onStarter={starter.choose}
           starting={starter.busy}
           menu={<NodeMenu view={view} editable={board.editable} onMove={move} />}
@@ -132,9 +114,10 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
           onTrustAnswer={chats.onTrustAnswer}
           places={chats.places}
           onVersions={board.viewId ? () => setVersionsOpen(true) : undefined}
-          panel={versionsOpen && board.viewId ? (
-            <Versions gatewayUrl={gatewayUrl} viewId={board.viewId} onClose={() => setVersionsOpen(false)} onRestored={() => doc.refresh()} />
-          ) : null}
+          panel={<>
+            {settings.panel}
+            <VersionsPanel gatewayUrl={gatewayUrl} viewId={board.viewId} open={versionsOpen} onClose={() => setVersionsOpen(false)} onRestored={() => doc.refresh()} />
+          </>}
         />
       </main>
       {/* Desktop is not mounted here, so the blackboard hosts the shared notification stack. */}
