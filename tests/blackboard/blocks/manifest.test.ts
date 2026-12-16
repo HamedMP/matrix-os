@@ -13,10 +13,15 @@ const CORE_TYPES = [
   "button", "chip", "input.text", "form",
 ];
 
+/** Stack F layers add the rest of the catalog (spec 2797 plan → Stack F). */
+const F1_TYPES = ["progress", "list.rich", "timeline", "calendar.week", "calendar.month", "board", "gallery", "note", "avatar.stack"];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES];
+
 describe("built-in block manifests", () => {
-  it("registers the 30 core blocks once each", () => {
+  it("registers every catalog block once", () => {
     const types = BUILT_IN_BLOCKS.map((block) => block.manifest.type);
-    expect([...types].sort()).toEqual([...CORE_TYPES].sort());
+    expect([...types].sort()).toEqual([...CATALOG_TYPES].sort());
     expect(new Set(types).size).toBe(types.length);
   });
 
@@ -41,7 +46,7 @@ describe("built-in block manifests", () => {
       expect(manifest.props.safeParse(example.node.props ?? {}).success, example.prompt).toBe(true);
       for (const key of Object.keys(example.node.bind ?? {})) expect(Object.keys(manifest.binds)).toContain(key);
     }
-    for (const childType of manifest.children?.types ?? []) expect(CORE_TYPES).toContain(childType);
+    for (const childType of manifest.children?.types ?? []) expect(CATALOG_TYPES).toContain(childType);
   });
 
   it("defaults every prop, so an empty props object is valid", () => {

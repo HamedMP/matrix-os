@@ -8,6 +8,8 @@ import { chartAreaManifest, chartBarManifest, chartDonutManifest, chartLineManif
 import { chatMessageManifest, chatSuggestionsManifest, chatThreadManifest } from "#blocks/manifests/chat";
 import { agentCardManifest, appTileManifest } from "#blocks/manifests/app";
 import { buttonManifest, chipManifest, formManifest, inputTextManifest } from "#blocks/manifests/input";
+import { avatarStackManifest, boardManifest, galleryManifest, listRichManifest, noteManifest, progressManifest } from "#blocks/manifests/records";
+import { calendarMonthManifest, calendarWeekManifest, timelineManifest } from "#blocks/manifests/calendar";
 
 export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.freeze([
   layoutStackManifest, layoutGridManifest, layoutSplitManifest, layoutTabsManifest, layoutPageManifest,
@@ -15,6 +17,7 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   chartLineManifest, chartAreaManifest, chartBarManifest, chartDonutManifest, chartRankManifest, chartSparkManifest,
   chatMessageManifest, chatThreadManifest, chatSuggestionsManifest, agentCardManifest, appTileManifest,
   buttonManifest, chipManifest, inputTextManifest, formManifest,
+  progressManifest, listRichManifest, timelineManifest, calendarWeekManifest, calendarMonthManifest, boardManifest, galleryManifest, noteManifest, avatarStackManifest,
 ] as ReadonlyArray<BlockManifest<unknown>>);
 
 export const BUILT_IN_BLOCK_TYPES: ReadonlySet<string> = new Set(BUILT_IN_MANIFESTS.map((manifest) => manifest.type));
