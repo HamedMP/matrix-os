@@ -8,12 +8,15 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::Config;
+use crate::enroll::Transport;
 use crate::env::EnvLookup;
 use crate::error::{Error, Result};
-use crate::fsutil;
 use crate::log::{Level, Logger};
+use crate::node::NodeRecord;
+use crate::pairing::{self, PairOptions};
 use crate::paths::NodePaths;
 use crate::privilege;
+use crate::validate;
 
 const HELP: &str = "\
 matrix-node: lightweight Matrix OS compute node
@@ -21,7 +24,11 @@ matrix-node: lightweight Matrix OS compute node
 Usage: matrix-node [--allow-root] <command> [options]
 
 Commands:
+  pair [--pair CODE] [--qr] [--tailscale] [--json]
+                    Add this machine to your Matrix (alias: join)
   status [--json]   Show whether this machine is paired and where its files live
+  disconnect --yes [--local]
+                    Remove this machine from your Matrix and revoke its key
   self-check        Verify this binary runs here and its config is readable
 
 Options:
@@ -40,6 +47,8 @@ pub enum Command {
     Version,
     Status { json: bool },
     SelfCheck,
+    Pair(PairOptions),
+    Disconnect { local: bool },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,35 +57,66 @@ pub struct Invocation {
     pub allow_root: bool,
 }
 
+/// What every command that touches this machine's state needs.
+pub struct Context<'a, 'sink> {
+    pub paths: NodePaths,
+    pub config: Config,
+    pub logger: &'a Logger<'sink>,
+}
+
 pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     use lexopt::prelude::*;
 
-    let usage = |message: String| Error::Usage(format!("{message}\nRun `matrix-node --help` for usage."));
     let mut parser = lexopt::Parser::from_args(args);
     let mut allow_root = false;
     let mut name: Option<String> = None;
-    let mut json = false;
+    let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
+    let mut pair_code: Option<String> = None;
 
-    while let Some(arg) = parser.next().map_err(|err| usage(err.to_string()))? {
+    while let Some(arg) = parser.next().map_err(|err| Error::usage(err.to_string()))? {
+        let command = name.as_deref();
         match arg {
             Short('h') | Long("help") => return Ok(Invocation { command: Command::Help, allow_root }),
             Short('V') | Long("version") => return Ok(Invocation { command: Command::Version, allow_root }),
             Long("allow-root") => allow_root = true,
-            Long("json") if name.as_deref() == Some("status") => json = true,
-            Value(value) if name.is_none() => {
-                name = Some(
-                    value.into_string().map_err(|_| usage("The command is not valid text.".to_string()))?,
-                );
+            Long("json") if matches!(command, Some("status" | "pair")) => json = true,
+            Long("qr") if command == Some("pair") => qr = true,
+            Long("tailscale") if command == Some("pair") => tailscale = true,
+            Long("pair") if command == Some("pair") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                let code = raw.to_str().and_then(validate::normalize_user_code).ok_or_else(|| {
+                    Error::usage("The pairing code should look like K7M4-P9Q2 (8 letters and digits).")
+                })?;
+                pair_code = Some(code);
             }
-            other => return Err(usage(other.unexpected().to_string())),
+            Long("yes") if command == Some("disconnect") => yes = true,
+            Long("local") if command == Some("disconnect") => local = true,
+            Value(value) if name.is_none() => {
+                let text = value.into_string().map_err(|_| Error::usage("The command is not valid text."))?;
+                // `join` is the name the `matrix` CLI and the docs use.
+                name = Some(if text == "join" { "pair".to_string() } else { text });
+            }
+            other => return Err(Error::usage(other.unexpected().to_string())),
         }
     }
 
     let command = match name.as_deref() {
         Some("status") => Command::Status { json },
         Some("self-check") => Command::SelfCheck,
-        Some(other) => return Err(usage(format!("Unknown command `{other}`."))),
-        None => return Err(usage("No command given.".to_string())),
+        Some("pair") => Command::Pair(PairOptions {
+            pair_code,
+            qr,
+            json,
+            transport: if tailscale { Transport::Tailscale } else { Transport::Ssh },
+        }),
+        Some("disconnect") if yes => Command::Disconnect { local },
+        Some("disconnect") => {
+            return Err(Error::usage(
+                "Disconnecting removes this machine from your Matrix. Run `matrix-node disconnect --yes` to confirm.",
+            ));
+        }
+        Some(other) => return Err(Error::usage(format!("Unknown command `{other}`."))),
+        None => return Err(Error::usage("No command given.")),
     };
     Ok(Invocation { command, allow_root })
 }
@@ -113,7 +153,7 @@ fn execute(
         Command::Version => {
             return print(stdout, &format!("matrix-node {} ({})\n", crate::VERSION, crate::TARGET));
         }
-        Command::Status { .. } | Command::SelfCheck => {}
+        _ => {}
     }
 
     let allow_root = invocation.allow_root || env("MATRIX_NODE_ALLOW_ROOT").as_deref() == Some("1");
@@ -124,10 +164,11 @@ fn execute(
         "config_loaded",
         &[("configDir", json!(paths.config_dir)), ("platformUrl", json!(config.platform_url))],
     );
+    let ctx = Context { paths, config, logger };
 
     match invocation.command {
         Command::Status { json } => {
-            let status = Status::read(&paths, &config)?;
+            let status = Status::read(&ctx)?;
             if json {
                 let text = serde_json::to_string_pretty(&status)
                     .map_err(|err| Error::local(format!("Could not encode status: {err}")))?;
@@ -142,9 +183,13 @@ fn execute(
                 "ok matrix-node {} ({}) platform {}\n",
                 crate::VERSION,
                 crate::TARGET,
-                config.platform_url
+                ctx.config.platform_url
             ),
         ),
+        Command::Pair(options) => {
+            pairing::pair(&ctx, &options, stdout, &mut |duration| std::thread::sleep(duration))
+        }
+        Command::Disconnect { local } => pairing::disconnect(&ctx, local, stdout),
         Command::Help | Command::Version => Ok(()),
     }
 }
@@ -162,6 +207,14 @@ pub struct Status {
     pub version: &'static str,
     pub target: &'static str,
     pub paired: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<String>,
+    /// Once paired, the platform this node paired with; before that, the
+    /// one `pair` would use.
     pub platform_url: String,
     pub channel: &'static str,
     pub config_dir: std::path::PathBuf,
@@ -169,23 +222,28 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn read(paths: &NodePaths, config: &Config) -> Result<Status> {
+    pub fn read(ctx: &Context<'_, '_>) -> Result<Status> {
+        let node = NodeRecord::load(&ctx.paths)?;
         Ok(Status {
             version: crate::VERSION,
             target: crate::TARGET,
-            paired: fsutil::regular_file_exists(&paths.node_file())?,
-            platform_url: config.platform_url.clone(),
-            channel: config.channel.as_str(),
-            config_dir: paths.config_dir.clone(),
-            state_dir: paths.state_dir.clone(),
+            paired: node.is_some(),
+            platform_url: node
+                .as_ref()
+                .map_or_else(|| ctx.config.platform_url.clone(), |n| n.platform_url.clone()),
+            node_id: node.as_ref().map(|n| n.node_id.clone()),
+            display_name: node.as_ref().map(|n| n.display_name.clone()),
+            paired_at: node.map(|n| n.paired_at),
+            channel: ctx.config.channel.as_str(),
+            config_dir: ctx.paths.config_dir.clone(),
+            state_dir: ctx.paths.state_dir.clone(),
         })
     }
 
     pub fn to_text(&self) -> String {
-        let pairing = if self.paired {
-            "Paired with your Matrix.".to_string()
-        } else {
-            "Not paired. Run `matrix-node pair` to add this machine to your Matrix.".to_string()
+        let pairing = match &self.display_name {
+            Some(name) => format!("Paired with your Matrix as \"{name}\"."),
+            None => "Not paired. Run `matrix-node pair` to add this machine to your Matrix.".to_string(),
         };
         format!(
             "matrix-node {} ({})\n{pairing}\nPlatform: {}\nChannel:  {}\nConfig:   {}\nState:    {}\n",
@@ -223,10 +281,58 @@ mod tests {
     }
 
     #[test]
+    fn parses_pair_and_its_join_alias() {
+        let plain = PairOptions { pair_code: None, qr: false, json: false, transport: Transport::Ssh };
+        assert_eq!(parse(args(&["pair"])).unwrap().command, Command::Pair(plain.clone()));
+        assert_eq!(parse(args(&["join"])).unwrap().command, Command::Pair(plain));
+        assert_eq!(
+            parse(args(&["join", "--pair", "k7m4-p9q2", "--qr", "--tailscale", "--json"])).unwrap().command,
+            Command::Pair(PairOptions {
+                pair_code: Some("K7M4-P9Q2".into()),
+                qr: true,
+                json: true,
+                transport: Transport::Tailscale
+            })
+        );
+        assert_eq!(
+            parse(args(&["pair", "--pair=K7M4P9Q2"])).unwrap().command,
+            Command::Pair(PairOptions {
+                pair_code: Some("K7M4-P9Q2".into()),
+                qr: false,
+                json: false,
+                transport: Transport::Ssh
+            })
+        );
+    }
+
+    #[test]
+    fn disconnect_needs_an_explicit_yes() {
+        assert_eq!(
+            parse(args(&["disconnect", "--yes"])).unwrap().command,
+            Command::Disconnect { local: false }
+        );
+        assert_eq!(
+            parse(args(&["disconnect", "--local", "--yes"])).unwrap().command,
+            Command::Disconnect { local: true }
+        );
+        let err = parse(args(&["disconnect"])).unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("--yes"));
+    }
+
+    #[test]
     fn rejects_bad_input_as_usage_errors() {
-        for list in
-            [&["nope"][..], &[][..], &["status", "extra"][..], &["self-check", "--json"][..], &["--json"][..]]
-        {
+        for list in [
+            &["nope"][..],
+            &[][..],
+            &["status", "extra"][..],
+            &["self-check", "--json"][..],
+            &["--json"][..],
+            &["status", "--qr"][..],
+            &["pair", "--pair"][..],
+            &["pair", "--pair", "x"][..],
+            &["pair", "--yes"][..],
+        ] {
             let err = parse(args(list)).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{list:?}");
             assert!(err.to_string().contains("matrix-node --help"), "{list:?}");
