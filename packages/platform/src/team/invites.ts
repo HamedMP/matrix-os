@@ -9,6 +9,14 @@
  *
  * Revoke takes effect at once (security first). Undo restores the same row
  * within TEAM_INVITE_UNDO_WINDOW_MS, revision-checked and only if unused.
+ *
+ * A Clerk invitation that must be revoked (revoke, resend, a late send) is
+ * queued in the same transaction as the Matrix change and retried until Clerk
+ * accepts it (`clerk-cleanups.ts`), so a Clerk outage never leaves it live.
+ *
+ * `lockOrganizationSeats` is the one org-level lock for every step that takes a
+ * place in the organization: creating or restoring an invite here and
+ * redeeming one in `join.ts`. Lock order: this lock, the invite row, redemptions.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -24,6 +32,7 @@ import { sql, type Kysely, type Selectable } from "kysely";
 import type { OrganizationInvitesTable, TeamOrgDatabase } from "./database.js";
 import type { TeamGroups } from "./groups.js";
 import { recordOrgAudit } from "./audit.js";
+import { enqueueClerkCleanup, type ClerkCleanups } from "./clerk-cleanups.js";
 import { TeamOrgError } from "./http.js";
 import { generateInviteCode, hashInviteCode, inviteLinkLabel, joinUrl } from "./invite-codes.js";
 
@@ -45,6 +54,8 @@ export interface TeamInvitesDeps {
   db: Kysely<TeamOrgDatabase>;
   groups: Pick<TeamGroups, "liveGroupIds">;
   upstream?: TeamInviteUpstream;
+  /** Sends queued Clerk revokes right after the commit that queued them; the sweeper retries. */
+  cleanups?: Pick<ClerkCleanups, "run">;
   appOrigin: string;
   now?: () => Date;
 }
@@ -95,8 +106,8 @@ export class TeamInvites {
     const emails = input.emailAddresses.map((email) => email.trim().toLowerCase());
     const now = this.now();
     const created = await this.deps.db.transaction().execute(async (trx) => {
-      await lockOrganizationInvites(trx, input.organizationId);
-      await assertCapacity(trx, input.organizationId, emails.length, emails.length);
+      await lockOrganizationSeats(trx, input.organizationId);
+      await assertCapacity(trx, input.organizationId, emails.length, emails.length, now);
       const existingMembers = await trx.selectFrom("organization_memberships").select("email")
         .where("organization_id", "=", input.organizationId).where("state", "=", "active")
         .where(sql`lower(email)`, "in", emails).execute();
@@ -144,8 +155,8 @@ export class TeamInvites {
     const code = generateInviteCode();
     const inviteId = randomUUID();
     await this.deps.db.transaction().execute(async (trx) => {
-      await lockOrganizationInvites(trx, input.organizationId);
-      await assertCapacity(trx, input.organizationId, 1, 0);
+      await lockOrganizationSeats(trx, input.organizationId);
+      await assertCapacity(trx, input.organizationId, 1, 0, now);
       await trx.insertInto("organization_invites").values({
         invite_id: inviteId,
         organization_id: input.organizationId,
@@ -170,26 +181,31 @@ export class TeamInvites {
   /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
   async revoke(input: { organizationId: string; inviteId: string; actorId: string }): Promise<{ revision: number }> {
     const row = await this.deps.db.transaction().execute(async (trx) => {
+      // Lock order on every path that touches both: the invite row first, then its redemptions.
       const revoked = await trx.updateTable("organization_invites")
         .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
-        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "in", ["pending", "exhausted"])
         .returning(["revision", "clerk_invitation_id"])
         .executeTakeFirst();
-      if (revoked) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
+      // Joins still waiting on an admin end with the invite. A join whose Clerk call is open is ended
+      // when that call answers (join.ts `finishJoin` reads this state under the row lock); one that
+      // never claimed is failed by the sweeper (claims refuse a revoked invite).
+      if (revoked) {
+        await trx.updateTable("organization_invite_redemptions").set({ state: "denied", updated_at: this.now(), revision: sql`revision + 1` })
+          .where("invite_id", "=", input.inviteId).where("state", "=", "awaiting_approval").execute();
+        if (revoked.clerk_invitation_id) {
+          await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: revoked.clerk_invitation_id, now: this.now() });
+        }
+        await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
+      }
       return revoked;
     });
-    if (!row) {
-      const existing = await this.get(input.organizationId, input.inviteId);
-      if (!existing) throw new TeamOrgError("not_found", "Invite not found");
-      return { revision: Number(existing.revision) };
-    }
-    if (row.clerk_invitation_id && this.deps.upstream) {
-      await this.deps.upstream.revokeInvitation(input.organizationId, row.clerk_invitation_id).catch((error: unknown) => {
-        // The Matrix row is already revoked, so the join page refuses it; Clerk's own copy expires.
-        console.warn("[team] Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
-      });
-    }
-    return { revision: Number(row.revision) };
+    // Also on a repeated revoke: a Clerk revoke that failed earlier is tried again now.
+    await this.deps.cleanups?.run({ organizationId: input.organizationId });
+    if (row) return { revision: Number(row.revision) };
+    const existing = await this.get(input.organizationId, input.inviteId);
+    if (!existing) throw new TeamOrgError("not_found", "Invite not found");
+    return { revision: Number(existing.revision) };
   }
 
   /** Flips the same invite back to pending, once, inside the undo window and only if unused. */
@@ -202,11 +218,11 @@ export class TeamInvites {
     try {
       row = await this.deps.db.transaction().execute(async (trx) => {
         // Restoring adds a pending invite (and an email seat): same lock and caps as creating one.
-        await lockOrganizationInvites(trx, input.organizationId);
+        await lockOrganizationSeats(trx, input.organizationId);
         const target = await trx.selectFrom("organization_invites").select("kind")
           .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).executeTakeFirst();
         if (!target) return undefined;
-        await assertCapacity(trx, input.organizationId, 1, target.kind === "link" ? 0 : 1);
+        await assertCapacity(trx, input.organizationId, 1, target.kind === "link" ? 0 : 1, this.now());
         return trx.updateTable("organization_invites")
         .set({
           state: "pending",
@@ -244,11 +260,11 @@ export class TeamInvites {
     const code = generateInviteCode();
     const replacementId = randomUUID();
     const previous = await this.deps.db.transaction().execute(async (trx) => {
-      await lockOrganizationInvites(trx, input.organizationId);
+      await lockOrganizationSeats(trx, input.organizationId);
       const before = await trx.selectFrom("organization_invites").select("state")
         .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).executeTakeFirst();
       // Replacing a pending invite keeps the count; resending an expired one adds a pending invite and a seat.
-      if (before && before.state !== "pending") await assertCapacity(trx, input.organizationId, 1, 1);
+      if (before && before.state !== "pending") await assertCapacity(trx, input.organizationId, 1, 1, now);
       const old = await trx.updateTable("organization_invites")
         .set({ state: "expired", revision: sql`revision + 1` })
         .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId)
@@ -275,14 +291,13 @@ export class TeamInvites {
         if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Already invited");
         throw error;
       }
+      if (old.clerk_invitation_id) {
+        await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: old.clerk_invitation_id, now });
+      }
       await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.resent", subjectRef: replacementId, detail: { replaces: input.inviteId } });
       return old;
     });
-    if (previous.clerk_invitation_id && this.deps.upstream) {
-      await this.deps.upstream.revokeInvitation(input.organizationId, previous.clerk_invitation_id).catch((error: unknown) => {
-        console.warn("[team] Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
-      });
-    }
+    await this.deps.cleanups?.run({ organizationId: input.organizationId });
     await this.deliver(replacementId, input.organizationId, previous.email_lower!, previous.role, code);
     return this.mustGetInvite(input.organizationId, input.organizationSlug, replacementId);
   }
@@ -320,9 +335,8 @@ export class TeamInvites {
         .executeTakeFirst();
       if (!saved) {
         // Revoked, resent or undone while Clerk was sending: this Clerk invitation must not stay live.
-        await this.deps.upstream.revokeInvitation(organizationId, invitationId).catch((error: unknown) => {
-          console.warn("[team] stale Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
-        });
+        await enqueueClerkCleanup(this.deps.db, { organizationId, kind: "revoke_invitation", targetId: invitationId, now: this.now() });
+        await this.deps.cleanups?.run({ organizationId });
       }
     } catch (error: unknown) {
       // Acceptable orphan: the row stays pending without a Clerk id and shows "Not sent · Resend".
@@ -349,23 +363,51 @@ export class TeamInvites {
   }
 }
 
-/** Serializes invite creation per organization so the member and pending caps hold. */
-async function lockOrganizationInvites(trx: Kysely<TeamOrgDatabase>, organizationId: string) {
+/** Serializes, per organization, every step that takes a place in it, so the member and pending caps hold. */
+export async function lockOrganizationSeats(trx: Kysely<TeamOrgDatabase>, organizationId: string) {
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-invites:${organizationId}`}))`.execute(trx);
 }
 
-async function assertCapacity(trx: Kysely<TeamOrgDatabase>, organizationId: string, newInvites: number, newSeats: number) {
-  const [members, pending] = await Promise.all([
-    trx.selectFrom("organization_memberships").select((eb) => eb.fn.countAll<string>().as("count"))
-      .where("organization_id", "=", organizationId).where("state", "=", "active").executeTakeFirstOrThrow(),
-    trx.selectFrom("organization_invites")
-      .select([(eb) => eb.fn.countAll<string>().as("count"), sql<string>`count(*) FILTER (WHERE email_lower IS NOT NULL)`.as("seats")])
-      .where("organization_id", "=", organizationId).where("state", "=", "pending").executeTakeFirstOrThrow(),
-  ]);
+/**
+ * Places taken in an organization: active members, pending email invites, and joins on the way
+ * (waiting for an admin or for Clerk, or joined and not yet in the membership projection).
+ * A joined person keeps their place until the projection shows them (then they count as a member)
+ * or shows that the membership ended: their row changed after the join, or Clerk's full member
+ * list was verified well after the join without them. An older `removed` row of a returning
+ * member is neither, so it frees nothing. Call under `lockOrganizationSeats`.
+ */
+export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId: string): Promise<number> {
+  const result = await sql<{ seats: string }>`
+    SELECT (
+      (SELECT count(*) FROM organization_memberships WHERE organization_id = ${organizationId} AND state = 'active')
+      + (SELECT count(*) FROM organization_invites WHERE organization_id = ${organizationId} AND state = 'pending' AND email_lower IS NOT NULL)
+      + (SELECT count(*) FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
+          WHERE i.organization_id = ${organizationId} AND (
+            r.state IN ('awaiting_approval', 'awaiting_upstream')
+            OR (r.state = 'joined'
+              AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id = i.organization_id
+                AND m.actor_id = r.actor_id AND (m.state = 'active' OR m.updated_at > r.updated_at))
+              AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.organization_id = i.organization_id
+                AND o.verified_at > r.updated_at + interval '60 seconds'))))
+    ) AS seats
+  `.execute(trx);
+  return Number(result.rows[0]?.seats ?? 0);
+}
+
+async function assertCapacity(trx: Kysely<TeamOrgDatabase>, organizationId: string, newInvites: number, newSeats: number, now: Date) {
+  // A used-up invite that a returned seat can reopen (someone on it still waits for an admin or for
+  // Clerk) counts as pending, so reopening it never takes the list past its cap.
+  const pending = await trx.selectFrom("organization_invites as i").select((eb) => eb.fn.countAll<string>().as("count"))
+    .where("i.organization_id", "=", organizationId)
+    .where((eb) => eb.or([
+      eb("i.state", "=", "pending"),
+      eb.and([eb("i.state", "=", "exhausted"), eb("i.expires_at", ">", now), eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
+        .whereRef("r.invite_id", "=", "i.invite_id").where("r.state", "in", ["awaiting_approval", "awaiting_upstream"]))]),
+    ])).executeTakeFirstOrThrow();
   if (Number(pending.count) + newInvites > TEAM_PENDING_INVITES_PER_ORG) {
     throw new TeamOrgError("limit", "Too many pending invites. Revoke some first.");
   }
-  if (Number(members.count) + Number(pending.seats) + newSeats > TEAM_MAX_MEMBERS) {
+  if (newSeats > 0 && (await orgSeatsTaken(trx, organizationId)) + newSeats > TEAM_MAX_MEMBERS) {
     throw new TeamOrgError("limit", `At the ${TEAM_MAX_MEMBERS.toLocaleString("en-US")}-member limit`);
   }
 }

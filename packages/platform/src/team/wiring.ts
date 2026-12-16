@@ -1,7 +1,8 @@
 /**
  * WS-11 platform composition (spec 2789 §10). Bootstraps the team-org tables,
  * builds the Team routes over the organization projection that collaboration
- * bootstrap owns, and runs the invite expiry sweeper. Without the projection
+ * bootstrap owns, and runs the invite sweeper (expiry, stuck joins, webhook-first
+ * email invites, queued Clerk cleanups). Without the projection
  * (collaboration fail-closed) every Team route answers 503, because missing
  * configuration is not "not found". Shutdown clears the sweeper and waits for
  * an in-flight tick (5 s cap) before the pool owner closes the pool.
@@ -13,12 +14,18 @@ import { createOrgOwnership, type OrgOwnership } from "../organizations/ownershi
 import type { PlatformOrganizations } from "../organizations/wiring.js";
 import { ClerkOrganizationUpstreamClient } from "../organizations/clerk-resolver.js";
 import type { ServerFeatureFlags } from "../feature-flags/server-flags.js";
+import { ClerkCleanups } from "./clerk-cleanups.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "./database.js";
 import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
+import { createTeamJoinRoutes } from "./join-routes.js";
+import { TeamJoin, type JoinUpstream } from "./join.js";
+import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
+import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
+import { runtimeSelectionSourceKey } from "../request-admission.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -31,6 +38,9 @@ export interface TeamOrgComposition {
   orgOwnership: OrgOwnership | null;
   invites: TeamInvites | null;
   groups: TeamGroups | null;
+  join: TeamJoin | null;
+  cleanups: ClerkCleanups | null;
+  membershipHook: MembershipProjectionHook | null;
   shutdown(): Promise<void>;
 }
 
@@ -49,10 +59,12 @@ export async function createTeamOrg(options: {
   env: NodeJS.ProcessEnv;
   flags?: ServerFeatureFlags;
   db?: Kysely<TeamOrgDatabase>;
-  organizations?: Pick<PlatformOrganizations, "repository" | "projection">;
+  /** With `setMembershipHook` (the real composition), Clerk's membership webhook settles email invites. */
+  organizations?: Pick<PlatformOrganizations, "repository" | "projection"> & Partial<Pick<PlatformOrganizations, "setMembershipHook">>;
   resolveActor: ActorResolver;
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
+  joinUpstream?: JoinUpstream;
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -73,13 +85,52 @@ export async function createTeamOrg(options: {
 
   let groups: TeamGroups | null = null;
   let invites: TeamInvites | null = null;
+  let join: TeamJoin | null = null;
+  let cleanups: ClerkCleanups | null = null;
+  let membershipHook: MembershipProjectionHook | null = null;
+  let sweepRevokes: (() => Promise<number>) | undefined;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
-    const upstream = options.inviteUpstream
-      ?? (options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined);
-    invites = new TeamInvites({ db: options.db, groups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
+    const upstream = options.inviteUpstream ?? clerk;
+    const joinUpstream = options.joinUpstream ?? clerk;
+    cleanups = new ClerkCleanups({
+      db: options.db,
+      now,
+      upstream: {
+        ...(upstream ? { revokeInvitation: (organizationId: string, invitationId: string) => upstream.revokeInvitation(organizationId, invitationId) } : {}),
+        ...(joinUpstream ? {
+          removeMembership: (organizationId: string, actorId: string) => joinUpstream.removeMembership(organizationId, actorId),
+          getMembership: (organizationId: string, actorId: string) => joinUpstream.getMembership(organizationId, actorId),
+        } : {}),
+      },
+    });
+    const reconciliation = { db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) };
+    membershipHook = createTeamMembershipHook(reconciliation);
+    organizations?.setMembershipHook?.(membershipHook);
+    sweepRevokes = () => sweepUnresolvedRevokes({ ...reconciliation, ...(organizations ? { reconcile: (id: string) => organizations.projection.reconcile(id) } : {}) });
+    invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    const resolveProfiles = options.resolveMemberProfiles;
+    join = new TeamJoin({
+      db: options.db,
+      now,
+      cleanups,
+      linksEnabled: (subjectId: string) => gate.isEnabled("team_invite_links", subjectId),
+      ...(joinUpstream ? { upstream: joinUpstream } : {}),
+      ...(resolveProfiles ? { resolveProfiles } : {}),
+      ...(resolveProfiles ? { resolveInviterName: async (actorId: string) => (await resolveProfiles([actorId])).get(actorId)?.displayName ?? null } : {}),
+      ...(organizations ? { reconcileOrganization: async (organizationId: string) => { await organizations.projection.reconcile(organizationId); } } : {}),
+    });
+    routes.route("/", createTeamJoinRoutes({
+      gate,
+      resolveActor: options.resolveActor,
+      available: Boolean(organizations),
+      join,
+      sourceKey: (c) => runtimeSelectionSourceKey(c, options.env.EDGE_ROUTER_SECRET),
+      ...access,
+    }));
     routes.route("/", createTeamInviteRoutes({
       gate,
       resolveActor: options.resolveActor,
@@ -92,11 +143,13 @@ export async function createTeamOrg(options: {
 
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
-  if (options.startTimers && invites) {
+  if (options.startTimers && invites && join && cleanups) {
     const sweeper = invites;
+    const joiner = join;
+    const cleaner = cleanups;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = sweeper.expireDue()
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
@@ -109,6 +162,9 @@ export async function createTeamOrg(options: {
     orgOwnership: organizations ? createOrgOwnership(organizations.repository) : null,
     invites,
     groups,
+    join,
+    cleanups,
+    membershipHook,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
