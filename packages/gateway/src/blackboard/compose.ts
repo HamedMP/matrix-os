@@ -26,6 +26,8 @@ import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, reso
 import type { ComposeTurnStore } from "./compose-store.js";
 import { COMPOSE_LIMITS, ComposeLimitError, ComposeTurnRegistry, type ComposeLimits, type ComposeTurn } from "./compose-turns.js";
 import { createTurnTools, type ComposeFrame, type TurnHost } from "./compose-workspace.js";
+import { revisionPass, type FirstCommit } from "./compose-critic.js";
+import type { TurnCritic } from "./critic.js";
 import { newViewId } from "./ids.js";
 import type { BlackboardRepository } from "./repository.js";
 import type { BlackboardService } from "./service.js";
@@ -71,6 +73,8 @@ export interface ComposeServiceDeps {
   sampleSources(principal: RequestPrincipal): Promise<unknown>;
   /** Owner-made blocks (rung 3); without them `blocks_create` answers `blocks_unavailable`. */
   ownerBlocks?: TurnHost["ownerBlocks"];
+  /** The design critic (stage 3). Without it, or without a vision route, turns end as composed. */
+  critic?: TurnCritic;
   limits?: ComposeLimits;
   now?: () => number;
   log: { warn(message: string, detail?: Record<string, string>): void };
@@ -96,6 +100,10 @@ interface Runtime {
   committing: boolean;
   deferredFailure?: string;
   sources?: Promise<unknown>;
+  /** The route the critic reviews on, or null when it does not run for this turn. */
+  criticRoute: ComposeRoute | null;
+  /** The commit the critic sent back for one revision pass; it stands if the pass saves nothing. */
+  first?: FirstCommit;
 }
 
 function errorName(error: unknown): string {
@@ -127,7 +135,8 @@ export class ComposeService implements TurnHost {
     const existing = input.context.viewId ? await this.deps.repository.getView(input.ownerId, input.context.viewId) : null;
     const signal = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS);
     const weight = composeWeight({ text: input.text, ...input.context });
-    const route = resolveComposeRoute(await this.deps.providers.getSnapshot({ signal }), input.model, this.now(), weight);
+    const snapshot = await this.deps.providers.getSnapshot({ signal });
+    const route = resolveComposeRoute(snapshot, input.model, this.now(), weight);
     if (route.runner === "funded") {
       if (!this.deps.funded) throw new ComposeRefusal("no_route");
       if (!(await hasMatrixBudget(this.deps.funded.summary, signal))) throw new ComposeRefusal("no_budget");
@@ -146,6 +155,7 @@ export class ComposeService implements TurnHost {
     this.runtimes.set(turn, {
       route, principal: input.principal, ...(input.context.nodeIds ? { nodeIds: input.context.nodeIds } : {}),
       timer: null, remainingMs: this.limits.turnMs, since: this.now(), commits: 0, committing: false,
+      criticRoute: this.deps.critic?.routeFor(snapshot, route) ?? null,
     });
     this.launch(turn);
     return { turnId: turn.id };
@@ -303,13 +313,20 @@ export class ComposeService implements TurnHost {
     }
     if (outcome.ok) {
       const final = this.summaryFor(turn, summary, leftOut);
-      turn.committed = true;
-      turn.result = { revision: outcome.revision, summary: final };
-      this.registry.end(turn, "done");
-      this.clearClock(turn);
-      this.deps.service.committed(turn.ownerId, { viewId: turn.viewId, revision: outcome.revision, created: outcome.created, ops: turn.draft.ops, spaceRevision: outcome.spaceRevision });
-      this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: outcome.revision, summary: final });
-      this.record(turn, "done");
+      const change = { viewId: turn.viewId, revision: outcome.revision, created: outcome.created, ops: turn.draft.ops, spaceRevision: outcome.spaceRevision };
+      // Stage 3: the critic may send the commit back for one revision pass before the summary.
+      if (outcome.revision !== null && runtime.criticRoute && this.deps.critic && !runtime.first && !runtime.deferredFailure) {
+        runtime.first = { revision: outcome.revision, summary: final, change };
+        this.pause(turn);
+        const pass = await revisionPass({ critic: this.deps.critic, turn, route: runtime.criticRoute, space: () => this.space(turn.ownerId), view: () => this.view(turn.ownerId, turn.viewId), log: this.deps.log });
+        if (turn.state !== "running") return { ok: true, revision: outcome.revision, stop: true };
+        if (pass) {
+          this.resumeClock(turn);
+          return pass;
+        }
+        delete runtime.first;
+      }
+      this.finishCommitted(turn, { revision: outcome.revision, summary: final, change });
       return { ok: true, revision: outcome.revision, ...(leftOut.length > 0 ? { leftOut } : {}) };
     }
     if (outcome.code === "nothing") return { ok: false, message: "Nothing to save. Patch the draft first, or reply without committing." };
@@ -321,7 +338,7 @@ export class ComposeService implements TurnHost {
   private async commitOnce(turn: ComposeTurn, runtime: Runtime, summary: string) {
     runtime.committing = true;
     try {
-      return await commitDraft({ repository: this.deps.repository, ownerId: turn.ownerId, turnId: turn.id, draft: turn.draft, summary, turnText: turn.text });
+      return await commitDraft({ repository: this.deps.repository, ownerId: turn.ownerId, turnId: turn.id, draft: turn.draft, summary, turnText: turn.text, revisionPass: runtime.first !== undefined });
     } finally {
       runtime.committing = false;
     }
@@ -373,6 +390,9 @@ export class ComposeService implements TurnHost {
       if (turn.state === "done" && tokens > 0) this.record(turn, "done", undefined, tokens);
       return;
     }
+    // A revision pass that saved nothing: the critic's first commit stands.
+    const first = this.runtimes.get(turn)?.first;
+    if (first) return this.finishCommitted(turn, first, tokens);
     if (turn.draft.changed) return this.fail(turn, "incomplete");
     turn.result = { revision: null, summary: "", reply: result.text };
     this.registry.end(turn, "done");
@@ -395,6 +415,13 @@ export class ComposeService implements TurnHost {
       runtime.deferredFailure ??= code;
       return;
     }
+    // A stop, timeout or failed revision pass after a committed first pass ends with that commit.
+    if (runtime?.first) {
+      this.deps.log.warn("[blackboard/compose] revision pass ended without a save", { code });
+      this.finishCommitted(turn, runtime.first);
+      turn.controller.abort();
+      return;
+    }
     this.registry.end(turn, code === "stopped" ? "stopped" : "failed");
     this.clearClock(turn);
     turn.error = { code, message: COMPOSE_MESSAGES[code] ?? COMPOSE_MESSAGES.unavailable! };
@@ -403,6 +430,23 @@ export class ComposeService implements TurnHost {
     turn.controller.abort();
     this.frame(turn, { type: "compose.failed", turnId: turn.id, ...turn.error });
     this.record(turn, code === "stopped" ? "stopped" : "failed", code);
+  }
+
+  /**
+   * Ends a turn whose view is saved. Subscribers hear of the critic's first
+   * commit only now, with the revision pass after it, so a shell never draws
+   * the first pass's ops twice.
+   */
+  private finishCommitted(turn: ComposeTurn, commit: FirstCommit, tokens?: number): void {
+    const first = this.runtimes.get(turn)?.first;
+    turn.committed = true;
+    turn.result = { revision: commit.revision, summary: commit.summary };
+    this.registry.end(turn, "done");
+    this.clearClock(turn);
+    if (first && first !== commit) this.deps.service.committed(turn.ownerId, first.change);
+    this.deps.service.committed(turn.ownerId, commit.change);
+    this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: commit.revision, summary: commit.summary });
+    this.record(turn, "done", undefined, tokens);
   }
 
   private record(turn: ComposeTurn, status: "waiting" | "done" | "failed" | "stopped", errorCode?: string, tokens?: number): void {

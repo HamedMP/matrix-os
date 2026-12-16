@@ -91,6 +91,8 @@ export async function createHarness(options: {
   script?: Script;
   /** Owner-made blocks for the turn (rung 3); built on the harness's own database. */
   ownerBlocks?: (db: BlackboardRepository["kysely"]) => Promise<ComposeServiceDeps["ownerBlocks"]>;
+  /** The design critic (stage 3). */
+  critic?: ComposeServiceDeps["critic"];
 } = {}) {
   const pglite = await KyselyPGlite.create();
   const catalog = createBlockCatalog();
@@ -114,6 +116,7 @@ export async function createHarness(options: {
   const compose = new ComposeService({
     repository, service, hub, catalog, store, providers, run, sampleSources,
     ...(ownerBlocks ? { ownerBlocks } : {}),
+    ...(options.critic ? { critic: options.critic } : {}),
     log: { warn: vi.fn() },
     limits: { ...COMPOSE_LIMITS, ...options.limits },
     ...(options.now ? { now: options.now } : {}),

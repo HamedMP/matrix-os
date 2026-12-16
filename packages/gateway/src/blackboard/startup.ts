@@ -42,6 +42,8 @@ import { StarterLibrary } from "./starters.js";
 import { BuiltinViewLibrary } from "./builtins.js";
 import { SuggestedAppLibrary } from "./suggested.js";
 import { TrustBroker } from "./trust.js";
+import { DesignCritic, type CriticScorer, type ViewScreenshotter } from "./critic.js";
+import { createFundedCriticScorer } from "./critic-scorer.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
 const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
@@ -80,6 +82,10 @@ export interface BlackboardStartupOptions {
     fundingSummary?: FundedAiFundingSummaryReader;
     /** Replaces the model runner (tests and the integration lane). */
     run?: ComposeRunner;
+    /** Replaces the critic's model call (tests). By default it runs on the funded relay when one is configured. */
+    criticScorer?: CriticScorer;
+    /** A headless browser for the critic's screenshot. None ships with the gateway, so the critic reads static HTML. */
+    screenshotter?: ViewScreenshotter;
   };
   /** Replaces the owner-made block build pipeline (tests). */
   blockBuilder?: OwnerBlockBuilder;
@@ -182,8 +188,15 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   const fundedProvider = composeOptions?.fundedCredentialProvider;
   // The `matrix-blackboard` skill joins every compose turn's system prompt; without the file, turns run on the instructions alone.
   const system = composeOptions?.providers ? composeSystemPrompt(await loadBlackboardSkill()) : undefined;
+  const criticScorer = composeOptions?.criticScorer ?? (fundedProvider
+    ? createFundedCriticScorer({ provider: fundedProvider, ...(composeOptions?.fundedAdmission ? { admission: composeOptions.fundedAdmission } : {}) })
+    : null);
+  const critic = criticScorer
+    ? new DesignCritic({ catalog, scorer: criticScorer, log, ...(composeOptions?.screenshotter ? { screenshotter: composeOptions.screenshotter } : {}) })
+    : null;
   const compose = composeOptions?.providers ? new ComposeService({
     repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log, ownerBlocks,
+    ...(critic ? { critic } : {}),
     ...(system ? { system } : {}),
     ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
     sampleSources: createSourceSampler(createBlackboardOps({
