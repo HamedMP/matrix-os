@@ -10,7 +10,8 @@ const WORKLET_NAME = "pcm16-processor";
 /** One second of audio; a chunk beyond this is dropped rather than sent. */
 const MAX_CHUNK_BYTES = 32_000;
 
-export function resolveLiveControlWorkletUrl(documentUrl: string = window.location.href): string {
+/** Where the worklet sits next to the page. Rendering without a page (tests, server rendering) gets a placeholder base; no microphone can start there. */
+export function resolveLiveControlWorkletUrl(documentUrl: string = typeof window === "undefined" ? "file:///" : window.location.href): string {
   return new URL(`./${WORKLET_ASSET_PATH}`, documentUrl).toString();
 }
 
