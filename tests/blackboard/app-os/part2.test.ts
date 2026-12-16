@@ -358,7 +358,7 @@ describe("App OS operations, part 2: handlers", () => {
   });
 });
 
-describe("chats.stream: live messages", () => {
+describe("live streams", () => {
   let h: Harness;
   beforeEach(async () => {
     h = await harness();
@@ -397,5 +397,22 @@ describe("chats.stream: live messages", () => {
     expect(events).toHaveLength(2);
     if (opened.ok) opened.close();
     expect(dispose).toHaveBeenCalled();
+  });
+
+  it("notifications.events re-reads open notices every 15 s and sends only a changed snapshot", async () => {
+    let open = [{ id: "00000000-0000-4000-8000-000000000001", kind: "approval", source: "canonical_chat", title: "Approve", preview: "", urgency: "high", chatId: "chat_one", at: NOW }];
+    const listOpen = vi.fn(async () => open);
+    const view = await viewUsing(h.repository, { sources: { notices: { op: "notifications.events" } } });
+    const events: unknown[] = [];
+    const opened = await createBlackboardOps({ permissions: h.permissions, notifications: { listOpen }, log: { warn: vi.fn() } })
+      .open("notifications.events", {}, ctx(view), { event: (event) => events.push(event), close: vi.fn() });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(events).toHaveLength(1);
+    open = [];
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(events).toEqual([expect.objectContaining({ type: "snapshot" }), { type: "snapshot", notices: [] }]);
+    if (opened.ok) opened.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listOpen).toHaveBeenCalledTimes(3);
   });
 });

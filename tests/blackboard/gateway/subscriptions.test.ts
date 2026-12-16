@@ -89,4 +89,26 @@ describe("blackboard subscription hub", () => {
     expect(subscriptions.size).toBe(0);
     expect(() => subscriptions.connect({ connectionId: "c2", ownerId: "user_a", send })).toThrow(/closed/i);
   });
+
+  it("tells its listener when a view gains or loses followers, including on disconnect and idle sweep", () => {
+    const now = { value: 0 };
+    const onView = vi.fn();
+    const subscriptions = new BlackboardSubscriptionHub({ maxSubscribers: 3, idleMs: 1_000, now: () => now.value, onView });
+    const principal = { userId: "user_a", source: "jwt" as const };
+    subscriptions.connect({ connectionId: "c1", ownerId: "user_a", principal, send: vi.fn() });
+    subscriptions.receive("c1", JSON.stringify({ type: "view.subscribe", viewId: VIEW }));
+    subscriptions.receive("c1", JSON.stringify({ type: "view.subscribe", viewId: VIEW }));
+    subscriptions.receive("c1", JSON.stringify({ type: "view.subscribe", viewId: OTHER_VIEW }));
+    subscriptions.receive("c1", JSON.stringify({ type: "view.unsubscribe", viewId: OTHER_VIEW }));
+    subscriptions.disconnect("c1");
+    subscriptions.connect({ connectionId: "c2", ownerId: "user_a", send: vi.fn() });
+    subscriptions.receive("c2", JSON.stringify({ type: "view.subscribe", viewId: VIEW }));
+    now.value = 5_000;
+    subscriptions.connect({ connectionId: "c3", ownerId: "user_a", send: vi.fn() });
+    expect(onView.mock.calls.map(([event]) => [event.type, event.viewId, event.principal?.userId])).toEqual([
+      ["followed", VIEW, "user_a"], ["followed", OTHER_VIEW, "user_a"], ["released", OTHER_VIEW, undefined],
+      ["released", VIEW, undefined], ["followed", VIEW, undefined], ["released", VIEW, undefined],
+    ]);
+  });
 });
+

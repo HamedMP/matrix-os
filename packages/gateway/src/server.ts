@@ -257,6 +257,7 @@ import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
 import { startBlackboard } from "./blackboard/startup.js";
+import { blackboardOpsPorts } from "./blackboard/ops/ports.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
 import { registerConversationHistoryRoutes } from "./server/conversation-history-routes.js";
@@ -1802,7 +1803,12 @@ export async function createGateway(config: GatewayConfig) {
     gatewayCollaboration, logUnexpectedWsSendFailure,
   });
   const blackboard = await startBlackboard({ app, upgradeWebSocket, kysely: kyselyInstance, homePath, ownerId: process.env.MATRIX_USER_ID,
-    getUserId: (c) => requireRequestPrincipal(c).userId, env: process.env });
+    getUserId: (c) => requireRequestPrincipal(c).userId, getPrincipal: (c) => requireRequestPrincipal(c), env: process.env,
+    machineOwners: terminalRuntimeOwnerIds, ops: blackboardOpsPorts({
+      homePath, runtimeOwnerId: terminalRuntimeOwnerId, chatService: localChatImportLifecycle.chatService, chatOutbox: chatRepository,
+      agents: codingAgentWorkspaceRuntime, agentEvents: terminalAgents.events, notificationDb: kyselyInstance, usage: usageHistory,
+      routines: cronService, memory: createMemoryStore(dispatcher.db), db: queryEngine,
+    }) });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({
     app, appDb, homePath, queryEngine, syncDeps,

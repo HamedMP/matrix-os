@@ -1,0 +1,182 @@
+/**
+ * Server-side source transforms and field projection (spec 2797 → Data layer
+ * → Source rules). Transforms run here, never in the browser, so a view never
+ * pulls 10,000 rows to draw 6 bars; no transform reads more than 10,000 rows.
+ * `boundFields` finds the fields a view's bindings and their blocks name, and
+ * `projectBound` drops every other field before data leaves the gateway.
+ */
+import {
+  BLACKBOARD_LIMITS,
+  parseExpression,
+  type BlackboardView,
+  type Source,
+  type ViewNode,
+} from "@matrix-os/contracts/blackboard";
+
+export type Row = Record<string, unknown>;
+type TransformStep = Extract<Source, { from: string }>["transform"][number];
+
+const MAX_ROWS = BLACKBOARD_LIMITS.maxTransformRows;
+const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const TEMPLATE_SLOT = /\{\{\s*([^{}]{1,1024}?)\s*\}\}/g;
+/** Pipes whose first argument names a field (`sum:amount`, `sort:-date`, `filter:status=open`). */
+const FIELD_PIPES = new Set(["sum", "avg", "min", "max", "pick", "sort", "filter"]);
+
+function numberOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function bucketKey(value: unknown, unit: "day" | "week" | "month"): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const time = typeof value === "number" ? value : Date.parse(value);
+  if (Number.isNaN(time)) return null;
+  const date = new Date(time);
+  if (unit === "week") date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  const day = date.toISOString().slice(0, 10);
+  return unit === "month" ? day.slice(0, 7) : day;
+}
+
+function compare(left: unknown, right: unknown): number {
+  if (typeof left === "number" && typeof right === "number") return left - right;
+  return String(left ?? "").localeCompare(String(right ?? ""));
+}
+
+function group(rows: Row[], step: Extract<TransformStep, { groupBy: string }>): Row[] {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = String(row[step.groupBy] ?? "");
+    const members = groups.get(key);
+    if (members) members.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups.entries()].map(([key, members]) => {
+    const out: Row = { [step.groupBy]: key };
+    if (step.sum) out[step.sum] = members.reduce((total, row) => total + numberOf(row[step.sum!]), 0);
+    if (step.avg) out[step.avg] = members.reduce((total, row) => total + numberOf(row[step.avg!]), 0) / members.length;
+    if (step.min) out[step.min] = Math.min(...members.map((row) => numberOf(row[step.min!])));
+    if (step.max) out[step.max] = Math.max(...members.map((row) => numberOf(row[step.max!])));
+    if (step.count) out.count = members.length;
+    return out;
+  });
+}
+
+/**
+ * Applies a derived source's steps. `lookup` gives the rows of another source
+ * for `join`, or null when it has none.
+ */
+export function applyTransforms(input: readonly Row[], steps: readonly TransformStep[], lookup: (source: string) => Row[] | null = () => null): Row[] {
+  let rows = input.slice(0, MAX_ROWS);
+  for (const step of steps) {
+    if ("groupBy" in step) rows = group(rows, step);
+    else if ("sort" in step) {
+      const descending = step.sort.startsWith("-");
+      const field = descending ? step.sort.slice(1) : step.sort;
+      rows = [...rows].sort((a, b) => (descending ? -1 : 1) * compare(a[field], b[field]));
+    } else if ("limit" in step) rows = rows.slice(0, step.limit);
+    else if ("filter" in step) rows = rows.filter((row) => row[step.filter.field] === step.filter.eq);
+    else if ("pick" in step) rows = rows.map((row) => Object.fromEntries(step.pick.map((field) => [field, row[field] ?? null])));
+    else if ("bucket" in step) {
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        const key = bucketKey(row[step.bucket.field], step.bucket.unit);
+        if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      rows = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, count]) => ({ date, count }));
+    } else if ("join" in step) {
+      const other = new Map<string, Row>();
+      for (const row of (lookup(step.join.source) ?? []).slice(0, MAX_ROWS)) {
+        const key = String(row[step.join.on] ?? "");
+        if (!other.has(key)) other.set(key, row);
+      }
+      rows = rows.map((row) => ({ ...other.get(String(row[step.join.on] ?? "")), ...row }));
+    }
+  }
+  return rows.slice(0, MAX_ROWS);
+}
+
+/** Field names an expression names past its source: `spend.total`, `sum:amount`, `bucket:day,date`. */
+function expressionFields(source: string): { root: string; fields: string[]; whole: boolean } | null {
+  const parsed = parseExpression(source);
+  if (!parsed.ok) return null;
+  const [root, ...path] = parsed.expression.path;
+  if (!root) return null;
+  const fields: string[] = [];
+  if (path[0] && FIELD.test(path[0])) fields.push(path[0]);
+  for (const pipe of parsed.expression.pipes) {
+    const arg = pipe.name === "bucket" ? pipe.args[1] : FIELD_PIPES.has(pipe.name) ? pipe.args[0] : undefined;
+    const field = arg?.replace(/^-/, "").split("=")[0]?.trim();
+    if (field && FIELD.test(field)) fields.push(field);
+  }
+  return { root, fields, whole: path.length === 0 && parsed.expression.pipes.length === 0 };
+}
+
+/**
+ * Fields a block names: its top-level text props (`label: "category"`), every
+ * `field` inside a prop (table columns), and `{{ row.id }}` slots in its props
+ * and actions. Over-including a name is harmless; it only keeps that field.
+ */
+function nodeFields(node: ViewNode): string[] {
+  const fields: string[] = [];
+  for (const value of Object.values(node.props ?? {})) if (typeof value === "string" && FIELD.test(value)) fields.push(value);
+  const stack: unknown[] = [node.props, node.actions];
+  let budget = 2_000;
+  while (stack.length > 0 && budget-- > 0) {
+    const value = stack.pop();
+    if (typeof value === "string") {
+      for (const [, slot] of value.matchAll(TEMPLATE_SLOT)) {
+        const parsed = slot ? parseExpression(slot) : null;
+        const path = parsed?.ok ? parsed.expression.path : [];
+        if ((path[0] === "row" || path[0] === "item") && path[1] && FIELD.test(path[1])) fields.push(path[1]);
+      }
+    } else if (Array.isArray(value)) stack.push(...value);
+    else if (value && typeof value === "object") {
+      const field = (value as Record<string, unknown>).field;
+      if (typeof field === "string" && FIELD.test(field)) fields.push(field);
+      stack.push(...Object.values(value));
+    }
+  }
+  return fields;
+}
+
+/**
+ * For each bound source, the fields its result may carry, or `"all"` when a
+ * block takes the source whole and names no field. Unbound sources are absent.
+ */
+export function boundFields(view: Pick<BlackboardView, "root" | "sources">): Map<string, Set<string> | "all"> {
+  const bound = new Map<string, Set<string> | "all">();
+  const add = (source: string, fields: string[]) => {
+    const current = bound.get(source);
+    if (current === "all") return;
+    const next = current ?? new Set<string>();
+    for (const field of fields) next.add(field);
+    bound.set(source, next);
+  };
+  const stack: ViewNode[] = [view.root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    const named = nodeFields(node);
+    for (const expression of Object.values(node.bind ?? {})) {
+      const used = expressionFields(expression);
+      if (!used || !Object.hasOwn(view.sources ?? {}, used.root)) continue;
+      if (used.whole && named.length === 0) bound.set(used.root, "all");
+      else add(used.root, used.whole ? [...used.fields, ...named] : used.fields);
+    }
+    stack.push(...(node.children ?? []));
+  }
+  return bound;
+}
+
+function pick(value: Row, fields: Set<string>): Row {
+  const out: Row = {};
+  for (const field of fields) if (Object.hasOwn(value, field)) out[field] = value[field];
+  return out;
+}
+
+/** Keeps only `fields` of each row, or of a record. Scalars pass as they are. */
+export function projectBound(data: unknown, fields: Set<string> | "all" | undefined): unknown {
+  if (fields === "all") return data;
+  const keep = fields ?? new Set<string>();
+  if (Array.isArray(data)) return data.map((row) => (row && typeof row === "object" && !Array.isArray(row) ? pick(row as Row, keep) : row));
+  if (data && typeof data === "object") return pick(data as Row, keep);
+  return data;
+}

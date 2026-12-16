@@ -35,7 +35,7 @@ import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
 import { createChatProviderRoutes } from "../chat/provider-routes.js";
 import { createGatewayChatProviderCatalog } from "../chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "../chat/runtime.js";
-import { createCanonicalChatRoutes } from "../chat/routes.js";
+import { createCanonicalChatRoutes, type CanonicalChatRouteService } from "../chat/routes.js";
 import { createChatUsageRoutes, type ChatUsageRuntime } from "../chat-usage-routes.js";
 import { withChatUsageDeletion } from "../chat-usage-deletion.js";
 import { createCanonicalChatService, createUnavailableCanonicalChatService } from "../chat/service.js";
@@ -84,7 +84,8 @@ export interface CollaborationChatRouteOptions {
   chatUsage?: ChatUsageRuntime;
 }
 
-export function registerCollaborationChatRoutes(options: CollaborationChatRouteOptions): { close(): Promise<void> } {
+/** Also returns the canonical Chat service it mounted, which blackboard views read Chats through. */
+export function registerCollaborationChatRoutes(options: CollaborationChatRouteOptions): { close(): Promise<void>; chatService: CanonicalChatRouteService } {
   const { app, upgradeWebSocket, canonicalChatEventStream, chatRepository,
     gatewayCollaboration, collaborationFailClosedReason, canonicalChatOrchestrator,
     canonicalChatExecutionRoots, canonicalChatCollaborationGuard, projectOwnerToolOutput,
@@ -209,5 +210,5 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
-  return localImports;
+  return { close: () => localImports.close(), chatService };
 }

@@ -52,13 +52,14 @@ export function dbOperations(port: DbPort | undefined, views: ViewAppsPort | und
       kind: "call",
       run: async (input: AppOsInput<"db.find">, ctx) => {
         const db = await engine(ctx, input.app);
+        const limit = input.limit ?? DEFAULT_LIMIT;
         const rows = await guarded(() => db.find(input.app, input.table, {
           ...(input.where ? { filter: input.where } : {}),
           ...(input.orderBy ? { orderBy: input.orderBy } : {}),
-          limit: input.limit ?? DEFAULT_LIMIT,
+          limit,
           ...(input.offset === undefined ? {} : { offset: input.offset }),
         }));
-        return rows.map(plainRow);
+        return rows.slice(0, limit).map(plainRow);
       },
     },
     "db.count": {

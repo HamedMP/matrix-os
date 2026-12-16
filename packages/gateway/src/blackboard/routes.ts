@@ -8,12 +8,13 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { JsonPatchSchema, SpacePatchSchema, ViewIdSchema, ViewKindSchema } from "@matrix-os/contracts/blackboard";
-import { isRequestPrincipalError, mapRequestPrincipalError } from "../request-principal.js";
+import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationError } from "./repository.js";
 import type { BlackboardService } from "./service.js";
 import type { BlackboardGate } from "./flag.js";
+import type { SourceResolver } from "./sources.js";
 
-const LIMITS = { spec: 256 * 1024, patch: 64 * 1024, small: 4 * 1024, delete: 1024 } as const;
+const LIMITS = { spec: 256 * 1024, patch: 64 * 1024, data: 8 * 1024, small: 4 * 1024, delete: 1024 } as const;
 const MutationId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 const Schemas = {
@@ -25,14 +26,24 @@ const Schemas = {
   patchSpace: z.strictObject({ baseRevision: z.int().min(1), mutationId: MutationId, patch: SpacePatchSchema }),
   restore: z.strictObject({ revision: z.int().min(1), mutationId: MutationId }),
   fork: z.strictObject({ name: z.string().trim().min(1).max(60) }),
+  data: z.strictObject({
+    sources: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/)).min(1).max(40),
+    params: z.record(z.string().max(40), z.unknown()).optional(),
+    state: z.record(z.string().max(40), z.unknown()).optional(),
+  }),
 };
 
 export interface BlackboardRouteDeps {
   service: BlackboardService;
   gate: Pick<BlackboardGate, "isEnabled">;
   getUserId: (c: Context) => string;
+  /** The caller's principal, for the operations a view's sources run. Needed by the data route. */
+  getPrincipal?: (c: Context) => RequestPrincipal;
+  /** Resolves view sources (`sources.ts`). Without it the data route answers 503. */
+  data?: SourceResolver;
 }
 
+class UnavailableError extends Error {}
 class UnauthorizedError extends Error {}
 class GateClosedError extends Error {}
 class BadRequestError extends Error {}
@@ -75,6 +86,7 @@ function fail(c: Context, error: unknown) {
   if (error instanceof UnauthorizedError) return c.json({ error: "Unauthorized" }, 401);
   if (error instanceof GateClosedError || error instanceof BlackboardNotFoundError) return c.json({ error: "Not found" }, 404);
   if (error instanceof BadRequestError) return c.json({ error: "Invalid request" }, 400);
+  if (error instanceof UnavailableError) return c.json({ error: "Blackboard request failed" }, 503);
   if (error instanceof BlackboardConflictError) {
     const message = error.reason === "home-view" ? "Choose another home view before deleting this one." : "This view changed. Reload it and try again.";
     return c.json({ error: message, latestRevision: error.latestRevision }, 409);
@@ -141,6 +153,21 @@ export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
   app.post("/views/:id/fork", limit(LIMITS.small), handle(async (c, userId) => {
     const id = param(c);
     return c.json(await deps.service.forkView(userId, id, await body(c, Schemas.fork)), 201);
+  }));
+
+  /** Resolves stored sources only: no ad-hoc operations (spec → Auth matrix). */
+  app.post("/views/:id/data", limit(LIMITS.data), handle(async (c, userId) => {
+    const id = param(c);
+    const input = await body(c, Schemas.data);
+    if (!deps.data || !deps.getPrincipal) throw new UnavailableError();
+    const principal = deps.getPrincipal(c);
+    const { view } = await deps.service.getView(userId, id);
+    if (input.sources.some((name) => !Object.hasOwn(view.sources ?? {}, name))) throw new BadRequestError();
+    const results = await deps.data.resolve({
+      principal, viewId: id, view, names: [...new Set(input.sources)],
+      scope: { ...(input.state ? { state: input.state } : {}), ...(input.params ? { params: input.params } : {}) },
+    });
+    return c.json(results);
   }));
 
   app.get("/blocks", handle(async (c) => c.json(deps.service.blocks())));

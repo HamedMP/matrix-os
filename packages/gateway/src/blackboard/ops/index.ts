@@ -53,8 +53,17 @@ export interface BlackboardOpsDeps {
   appPermissions?: AppPermissionsPort;
   /** The owner's views: `blackboard.views.*`, and the `apps` list `db.*` checks. */
   views?: ViewsPort;
+  /**
+   * The machine owners. When set, only they reach operations over the
+   * machine's own data (files, projects, agents, app tables, ...); other
+   * principals keep the per-principal ones (`PER_PRINCIPAL`).
+   */
+  machineOwners?: readonly string[];
   log?: OpLog;
 }
+
+/** Operations scoped to the caller's own principal, never to the machine owner's data. */
+const PER_PRINCIPAL = /^(?:chats\.|blackboard\.views\.|permissions\.request$)/;
 
 export type OpCallReply = { ok: true; result: unknown } | AppOsFailure;
 export type OpOpenReply = { ok: true; close(): void } | AppOsFailure;
@@ -94,6 +103,9 @@ export function createBlackboardOps(deps: BlackboardOpsDeps): BlackboardOps {
   /** Name, kind, input and access, in that order. */
   async function admit(name: string, kind: "call" | "subscribe", input: unknown, ctx: OpContext) {
     if (!isAppOsOperationName(name)) return { ok: false, failure: appOsFailure("not_found") } as const;
+    if (deps.machineOwners && !deps.machineOwners.includes(ctx.principal.userId) && !PER_PRINCIPAL.test(name)) {
+      return { ok: false, failure: appOsFailure("denied") } as const;
+    }
     const operation = APP_OS_OPERATIONS[name];
     if (operation.kind !== kind) return { ok: false, failure: appOsFailure("invalid_request") } as const;
     const parsed = operation.input.safeParse(input ?? {});

@@ -8,7 +8,7 @@ import { sql, type Kysely } from "kysely";
 import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import { unresolvedNotificationPredicate } from "../../notifications/event-status.js";
 import type { NotificationDatabase } from "../../notifications/schema.js";
-import { OpError, type CallHandler, type SubscribeHandler } from "./types.js";
+import { errorName, OpError, type CallHandler, type SubscribeHandler } from "./types.js";
 
 export interface NoticeRow {
   id: string; kind: string; source: string; title: string; preview: string; urgency: string; chatId: string; at: string;
@@ -19,6 +19,7 @@ export interface NotificationsPort {
 }
 
 const DEFAULT_LIMIT = 50;
+const POLL_MS = 15_000;
 
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
@@ -66,11 +67,24 @@ export function notificationsOperations(port: NotificationsPort | undefined): Re
     "notifications.events": {
       kind: "subscribe",
       // TODO(2797): `notifications/` has no in-process event hook, so the
-      // stream opens with a bounded snapshot and a live source re-opens it at
-      // the 15 s poll interval (`live.ts`). Push notices once the runtime emits them.
+      // stream re-reads open notices every 15 s (the spec's poll interval for
+      // sources without events) and sends a new snapshot when they changed.
       open: async (_input: AppOsInput<"notifications.events">, _ctx, sink) => {
-        sink.event({ type: "snapshot", notices: await notices().listOpen(DEFAULT_LIMIT) });
-        return { close: () => undefined };
+        let last = await notices().listOpen(DEFAULT_LIMIT);
+        sink.event({ type: "snapshot", notices: last });
+        let reading = false;
+        const timer = setInterval(() => {
+          if (reading) return;
+          reading = true;
+          notices().listOpen(DEFAULT_LIMIT).then((next) => {
+            if (JSON.stringify(next) === JSON.stringify(last)) return;
+            last = next;
+            sink.event({ type: "snapshot", notices: next });
+          }).catch((error: unknown) => console.warn("[blackboard/ops] notification poll failed", errorName(error)))
+            .finally(() => { reading = false; });
+        }, POLL_MS);
+        timer.unref?.();
+        return { close: () => clearInterval(timer) };
       },
     },
   };
