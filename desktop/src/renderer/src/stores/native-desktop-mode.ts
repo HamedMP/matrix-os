@@ -26,6 +26,12 @@ interface NativeDesktopModeState {
   resetCanvasTransform: () => void;
 }
 
+/** Electron Desktop offers Desktop and Canvas only; the blackboard is Web-first (spec 2797). */
+export function normalizeNativeDesktopMode(value: unknown): NativeDesktopMode {
+  const mode = normalizeOsViewMode(value);
+  return mode === "blackboard" ? "desktop" : mode;
+}
+
 function finiteOr(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
 }
@@ -59,7 +65,7 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
       try {
         const result = await invoke("state:get", { key: "desktopShell" });
         const persisted = result.value as { mode?: unknown } | null;
-        const persistedMode = normalizeOsViewMode(persisted?.mode);
+        const persistedMode = normalizeNativeDesktopMode(persisted?.mode);
         set(modeRevision === startingRevision
           ? {
               mode: persistedMode,
@@ -75,7 +81,8 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
       }
     },
 
-    setMode: (mode) => {
+    setMode: (requested) => {
+      const mode = normalizeNativeDesktopMode(requested);
       if (get().mode === mode) return;
       modeRevision += 1;
       set({ mode });

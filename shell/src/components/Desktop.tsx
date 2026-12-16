@@ -11,6 +11,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useCommandStore } from "@/stores/commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebViewModes } from "@/blackboard/availability";
 import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
@@ -566,6 +567,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const previousMode = useDesktopMode((s) => s.previousMode);
   const setDesktopMode = useDesktopMode((s) => s.setMode);
   const visibleModes = useDesktopMode((s) => s.visibleModes);
+  // Re-reads the launcher's view destinations when the blackboard gate answers.
+  const viewModes = useWebViewModes();
   const themeStyle = useThemeStyle();
   const osViewLayoutsRef = useRef(createOsViewLayoutMemory());
   // Windows designs replace the mac menu bar + dock with a bottom taskbar.
@@ -812,9 +815,9 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       "edit:select-all",
       "view:reload-app",
       "view:fullscreen",
-      ...visibleModes().map((m) => `mode:${m.id}`),
+      ...modeCommands.map((command) => command.id),
     ]);
-  }, [register, unregister, visibleModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, toggleVocal, wmToggleFullscreen, toggleSettings]);
+  }, [register, unregister, visibleModes, viewModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, toggleVocal, wmToggleFullscreen, toggleSettings]);
 
   useEffect(() => {
     const appCommands = apps.map((app) => ({
@@ -853,8 +856,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   ) : null;
 
   const launcherApps = useMemo(
-    () => buildWebDesktopLauncherApps(installedApps, desktopMode),
-    [installedApps, desktopMode],
+    () => buildWebDesktopLauncherApps(installedApps, desktopMode, viewModes),
+    [installedApps, desktopMode, viewModes],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {
