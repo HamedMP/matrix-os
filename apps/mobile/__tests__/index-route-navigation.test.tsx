@@ -8,16 +8,16 @@ import { Tabs } from "expo-router/tabs";
 import { renderRouter, type RenderRouterResult } from "expo-router/testing-library";
 
 const mockFetchMobileJourney = jest.fn();
+const mockSelectedGateway = jest.fn();
 
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => "session-token", signOut: jest.fn() }),
   getClerkInstance: () => ({ user: { id: "user_a" } }),
 }));
+// Only the stored computer choice is set by each test.
 jest.mock("@/lib/storage", () => ({
-  HOSTED_GATEWAY_URL: "https://example.test",
-  getSelectedGatewayConnection: async () => ({ url: "https://example.test" }),
-  isHostedGatewayUrl: (url: string) => url.startsWith("https://example.test"),
-  getMobileJourneyGatewayUrl: (url: string) => url,
+  ...jest.requireActual("@/lib/storage"),
+  getSelectedGatewayConnection: () => mockSelectedGateway(),
 }));
 jest.mock("@/lib/journey", () => ({
   ...jest.requireActual("@/lib/journey"),
@@ -38,6 +38,7 @@ jest.mock("@/components/JourneyGate", () => {
 
 import Index from "../app/index";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
+import { HOSTED_GATEWAY, HOSTED_GATEWAY_URL } from "../lib/storage";
 
 const Empty = () => null;
 const ROUTES = {
@@ -96,12 +97,18 @@ async function launchFromMemory() {
   return settle;
 }
 
+const realFetch = global.fetch;
+
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockSelectedGateway.mockResolvedValue(HOSTED_GATEWAY);
   await AsyncStorage.clear();
   jest.spyOn(console, "warn").mockImplementation(() => undefined);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  global.fetch = realFetch;
+  jest.restoreAllMocks();
+});
 
 it("leaves the computer for the region step once the live journey says the computer is not ready", async () => {
   const settle = await launchFromMemory();
@@ -140,6 +147,37 @@ it("leaves nothing of the shell under the gate when a page was open above it", a
   // Going back from the gate cannot reach the computer.
   expect(rootStackRoutes()).toEqual(["index"]);
   expect(app.getSegments()).toEqual([]);
+});
+
+it("asks about the selected computer and stays on it while the main computer is down", async () => {
+  // The main computer is suspended and still being rebuilt; the selected
+  // second computer has its own plan and runs.
+  mockSelectedGateway.mockResolvedValue({
+    ...HOSTED_GATEWAY,
+    id: "matrix-os-hosted:lab-2:alice",
+    url: `${HOSTED_GATEWAY_URL}/vm/alice?runtime=lab-2`,
+    runtimeSlot: "lab-2",
+  });
+  const requested: string[] = [];
+  global.fetch = jest.fn(async (input: string) => {
+    requested.push(input);
+    const aboutSecond = new URL(input).searchParams.get("runtimeSlot") === "lab-2";
+    const journey = aboutSecond
+      ? { phase: "ready", detail: "detail", nextAction: { kind: "open" } }
+      : { phase: "provisioning", detail: "detail", nextAction: { kind: "wait" } };
+    return new Response(JSON.stringify(journey), { status: 200 });
+  }) as unknown as typeof fetch;
+  mockFetchMobileJourney.mockImplementation(jest.requireActual("@/lib/journey").fetchMobileJourney);
+  await rememberJourneyConnectable("user_a");
+
+  app = await renderRouter(ROUTES, { initialUrl: "/" });
+  await flush();
+  await flush();
+
+  expect(requested).toEqual([`${HOSTED_GATEWAY_URL}/api/journey?runtimeSlot=lab-2`]);
+  expect(app.getSegments()).toEqual(CHAT_SCREEN);
+  expect(rootStackRoutes()).toEqual(["(drawer)"]);
+  expect(await wasJourneyConnectable("user_a")).toBe(true);
 });
 
 it("stays on the computer when the live journey confirms the remembered answer", async () => {

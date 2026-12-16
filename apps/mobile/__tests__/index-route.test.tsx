@@ -6,6 +6,7 @@ const mockShowGate = jest.fn();
 const mockFetchMobileJourney = jest.fn();
 let mockHostedGateway = true;
 let mockGatewayUrl = "https://example.test";
+let mockRuntimeSlot: string | undefined;
 let mockSignedInUserId: string | null = "user_a";
 let mockSignedIn = true;
 
@@ -26,6 +27,8 @@ jest.mock("@/lib/storage", () => ({
   getSelectedGatewayConnection: async () => ({ url: mockHostedGateway ? mockGatewayUrl : "http://10.0.0.2:4000" }),
   isHostedGatewayUrl: (url: string) => url.startsWith("https://example.test"),
   getMobileJourneyGatewayUrl: (url: string) => url,
+  // Which slot a selected computer names is covered in storage.test.ts.
+  getMobileJourneyRuntimeSlot: () => mockRuntimeSlot,
 }));
 jest.mock("@/lib/journey", () => ({
   ...jest.requireActual("@/lib/journey"),
@@ -52,6 +55,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockHostedGateway = true;
   mockGatewayUrl = "https://example.test";
+  mockRuntimeSlot = undefined;
   mockSignedInUserId = "user_a";
   mockSignedIn = true;
   await AsyncStorage.clear();
@@ -225,6 +229,32 @@ it("explains a free start the platform refused instead of silently reloading", a
     expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/journey/retry-provision", expect.objectContaining({ method: "POST" }));
     expect(screen.getByText("Matrix can’t start new computers right now. Try again in a few minutes.")).toBeTruthy();
     expect(screen.getByTestId("journey-start")).toBeTruthy();
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+it("checks and starts the selected computer, not the account's main one", async () => {
+  mockRuntimeSlot = "lab-2";
+  mockFetchMobileJourney.mockResolvedValue({
+    status: "ok",
+    journey: { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } },
+  });
+  const realFetch = global.fetch;
+  const fetchSpy = jest.fn(async () => new Response(JSON.stringify({ status: "started" }), { status: 200 }));
+  global.fetch = fetchSpy as unknown as typeof fetch;
+  try {
+    render(<Index />);
+    await flush();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await flush();
+    await flush();
+
+    expect(mockFetchMobileJourney).toHaveBeenCalledWith("https://example.test", "session-token", "lab-2");
+    expect(mockFetchMobileJourney.mock.calls.every((call) => call[2] === "lab-2")).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/journey/retry-provision", expect.objectContaining({
+      body: JSON.stringify({ runtimeSlot: "lab-2" }),
+    }));
   } finally {
     global.fetch = realFetch;
   }

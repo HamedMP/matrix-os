@@ -2,6 +2,7 @@ import * as SecureStore from "expo-secure-store";
 import {
   generateId,
   getMobileJourneyGatewayUrl,
+  getMobileJourneyRuntimeSlot,
   getSelectedGatewayConnection,
   isHostedGatewayUrl,
   resolveMobileAppSessionLaunchUrl,
@@ -43,6 +44,14 @@ describe("storage", () => {
         .toBe("https://app.matrix-os.com");
       expect(getMobileJourneyGatewayUrl("https://matrix.example.test"))
         .toBe("https://matrix.example.test");
+    });
+
+    it("names a second computer's slot in journey requests, and leaves the main computer unnamed", () => {
+      expect(getMobileJourneyRuntimeSlot("https://app.matrix-os.com/vm/alice?runtime=lab-2")).toBe("lab-2");
+      // As on the web: unnamed, the platform answers about the main computer with the account's plan.
+      expect(getMobileJourneyRuntimeSlot("https://app.matrix-os.com/vm/alice")).toBeUndefined();
+      expect(getMobileJourneyRuntimeSlot("https://app.matrix-os.com")).toBeUndefined();
+      expect(getMobileJourneyRuntimeSlot("https://matrix.example.test")).toBeUndefined();
     });
 
     it("routes hosted app sessions through the canonical platform origin", () => {

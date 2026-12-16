@@ -22,6 +22,7 @@ jest.mock("@/lib/storage", () => ({
   getSelectedGatewayConnection: async () => ({ url: "https://example.test" }),
   isHostedGatewayUrl: () => true,
   getMobileJourneyGatewayUrl: (url: string) => url,
+  getMobileJourneyRuntimeSlot: () => undefined,
 }));
 const mockRequestProvisionStart = jest.fn();
 jest.mock("@/lib/journey", () => ({

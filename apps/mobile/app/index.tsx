@@ -3,7 +3,13 @@ import { Linking } from "react-native";
 import { useNavigationContainerRef, useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useRef, useState } from "react";
-import { HOSTED_GATEWAY_URL, getMobileJourneyGatewayUrl, getSelectedGatewayConnection, isHostedGatewayUrl } from "@/lib/storage";
+import {
+  HOSTED_GATEWAY_URL,
+  getMobileJourneyGatewayUrl,
+  getMobileJourneyRuntimeSlot,
+  getSelectedGatewayConnection,
+  isHostedGatewayUrl,
+} from "@/lib/storage";
 import { JourneyGate } from "@/components/JourneyGate";
 import { StartupLoading } from "@/components/StartupScreen";
 import { SignInScreen } from "@/components/auth/SignInScreen";
@@ -70,7 +76,13 @@ function SignedInJourneyGate() {
           router.replace("/(drawer)" as any);
         }
         const token = await getTokenRef.current();
-        const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
+        // Asked about the selected computer: an account's other computers can
+        // be down while this one runs.
+        const next = await fetchMobileJourney(
+          getMobileJourneyGatewayUrl(gateway.url),
+          token,
+          getMobileJourneyRuntimeSlot(gateway.url),
+        );
         // With a remembered answer the shell has been open while this was in
         // flight, so by now another account may be signed in.
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
@@ -137,7 +149,9 @@ function SignedInJourneyGate() {
     let refusal: string | null;
     try {
       // A refused start says why; the journey's next answer shows the real state.
-      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken());
+      // The start is for the computer whose state the gate shows.
+      const gateway = await getSelectedGatewayConnection();
+      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken(), getMobileJourneyRuntimeSlot(gateway.url));
     } catch (err: unknown) {
       // getToken() (Clerk token refresh) can reject.
       console.warn("[mobile] retry-provision failed", err instanceof Error ? err.name : typeof err);
