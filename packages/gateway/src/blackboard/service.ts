@@ -97,6 +97,17 @@ export class BlackboardService {
     return result;
   }
 
+  /** After a compose turn's commit transaction: notify subscribers, then mirror. */
+  committed(ownerId: string, change: { viewId: string; revision: number | null; created: boolean; ops: JsonPatchOp[]; spaceRevision: number | null }): void {
+    this.after(ownerId, () => {
+      if (change.revision !== null) {
+        if (change.created) this.hub.broadcastOwner(ownerId, { type: "view.created", viewId: change.viewId, revision: change.revision });
+        else this.hub.broadcastView(ownerId, change.viewId, { type: "view.patched", viewId: change.viewId, revision: change.revision, ops: change.ops, author: "kernel" });
+      }
+      if (change.spaceRevision !== null) this.hub.broadcastOwner(ownerId, { type: "space.patched", revision: change.spaceRevision });
+    });
+  }
+
   /** Manifests as the kernel and shell read them: no schemas, no examples, no code. */
   blocks(): BlockSummary[] {
     return [...this.catalog.types].sort().flatMap((type) => {

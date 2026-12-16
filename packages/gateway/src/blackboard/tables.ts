@@ -51,11 +51,27 @@ export interface BlackboardViewGrantTable {
   granted_at: Timestamp;
 }
 
+/** One compose turn, for history and cost reporting (spec 2797 → Tables). Prompts follow the chat retention rules. */
+export interface BlackboardComposeTurnTable {
+  id: string;
+  owner_id: string;
+  view_id: string | null;
+  prompt: string;
+  model: string;
+  status: "running" | "waiting" | "done" | "failed" | "stopped";
+  plan: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
+  error_code: string | null;
+  tokens: ColumnType<number, number | undefined, number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface BlackboardDatabase {
   blackboard_space: BlackboardSpaceTable;
   blackboard_view: BlackboardViewTable;
   blackboard_view_version: BlackboardViewVersionTable;
   blackboard_view_grant: BlackboardViewGrantTable;
+  blackboard_compose_turn: BlackboardComposeTurnTable;
 }
 
 export function jsonb(value: unknown) {
@@ -128,5 +144,23 @@ export async function createBlackboardTables(db: Kysely<BlackboardDatabase>): Pr
       granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (owner_id, view_id, scope)
     )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS blackboard_compose_turn (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      view_id TEXT,
+      prompt TEXT NOT NULL,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('running', 'waiting', 'done', 'failed', 'stopped')),
+      plan JSONB,
+      error_code TEXT,
+      tokens INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_blackboard_compose_turn_status ON blackboard_compose_turn (status) WHERE status IN ('running', 'waiting')
   `.execute(db);
 }

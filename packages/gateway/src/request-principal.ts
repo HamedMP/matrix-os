@@ -75,6 +75,11 @@ export function markDelegatedRunPrincipal(c: PrincipalContextWriter): void {
   if (typeof c.set === "function") c.set(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never, true);
 }
 
+/** True for run-scoped agent bearers (Matrix MCP, Hermes): an owner principal without an owner session. */
+export function isDelegatedRunPrincipal(c: PrincipalContextReader): boolean {
+  return typeof c.get === "function" && c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true;
+}
+
 /** An owner session (platform-issued JWT or platform-verified browser proxy),
  * never a configured-owner/dev fallback or an agent run bearer. */
 export function isInteractiveOwnerPrincipal(c: PrincipalContextReader, principal: RequestPrincipal | null): boolean {
