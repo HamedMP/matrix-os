@@ -7,6 +7,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { BoundedPipedreamReadError } from "./pipedream-bounded-get.js";
 import { DriveContentError } from "./drive-content.js";
 import { executeCatalogBoundAction } from "./catalog-bound-action.js";
+import { withGmailDraftVersion, type GmailDraftLocks } from "./gmail-draft-version.js";
 
 export class IntegrationActionNotImplementedError extends Error {
   readonly serviceId: string;
@@ -35,6 +36,8 @@ export async function executeIntegrationAction(opts: {
   params?: Record<string, unknown>;
   beforeSend?: BeforeGmailSend;
   signal?: AbortSignal;
+  /** Required for Gmail draft mutations; without it they are refused. */
+  draftLocks?: GmailDraftLocks;
 }): Promise<{ data: unknown; summary?: string }> {
   const { pipedream, externalUserId, connection, def, actionDef, serviceId, actionId, params } = opts;
   const beforeSend = serviceId === "gmail" ? opts.beforeSend : undefined;
@@ -117,62 +120,26 @@ export async function executeIntegrationAction(opts: {
       ? { ...api.staticHeaders, ...(ifMatch ? { "If-Match": ifMatch } : {}) }
       : undefined;
 
-    switch (api.method) {
-      case "GET":
-        return {
-          data: await pipedream.proxyGet({
-            externalUserId,
-            accountId,
-            url,
-            params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "DELETE":
-        return {
-          data: await pipedream.proxyDelete({
-            externalUserId,
-            accountId,
-            url,
-            params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "POST":
-        return {
-          data: await pipedream.proxyPost({
-            externalUserId,
-            accountId,
-            url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "PUT":
-        return {
-          data: await pipedream.proxyPut({
-            externalUserId,
-            accountId,
-            url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      case "PATCH":
-        return {
-          data: await pipedream.proxyPatch({
-            externalUserId,
-            accountId,
-            url,
-            body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(headers ? { headers } : {}),
-          }, ...control),
-        };
-      default: {
-        const _exhaustive: never = api.method;
-        throw new Error(`Unsupported directApi method: ${String(_exhaustive)}`);
+    const request = { externalUserId, accountId, url, ...(headers ? { headers } : {}) };
+    const mapParams = () => ({ ...request, params: api.mapParams?.(params ?? {}) });
+    const mapBody = () => ({ ...request, body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}) });
+    const dispatch = () => {
+      switch (api.method) {
+        case "GET": return pipedream.proxyGet(mapParams(), ...control);
+        case "DELETE": return pipedream.proxyDelete(mapParams(), ...control);
+        case "POST": return pipedream.proxyPost(mapBody(), ...control);
+        case "PUT": return pipedream.proxyPut(mapBody(), ...control);
+        case "PATCH": return pipedream.proxyPatch(mapBody(), ...control);
+        default: {
+          const _exhaustive: never = api.method;
+          throw new Error(`Unsupported directApi method: ${String(_exhaustive)}`);
+        }
       }
+    };
+    if (serviceId === "gmail" && (actionId === "update_draft" || actionId === "send_draft" || actionId === "delete_draft")) {
+      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, actionId, params ?? {}, control, dispatch, opts.draftLocks) };
     }
+    return { data: await dispatch() };
   }
 
   throw new IntegrationActionNotImplementedError(serviceId, actionId);

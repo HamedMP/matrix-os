@@ -139,6 +139,8 @@ export function registerInternalIntegrationRoutes(app: Hono<any>, options: {
   });
   internalIntegrationApp.use('*', createAccountDeletionMutationGuard({ db,
     resolveOwner: (c) => c.get('internalContainerClerkUserId') as string | undefined,
+    // An app-grant report can only stop the Gmail call that holds this owner's lock; it must not queue behind it.
+    isWithdrawal: c => c.req.method === 'POST' && /^\/internal\/containers\/[^/]+\/integrations\/gmail\/app-grant$/.test(c.req.path),
     isCleanup: c => c.get('internalSignedOwnerDelegation') === true && c.req.method === 'POST'
       && /^\/internal\/containers\/[^/]+\/integrations\/gmail\/processing\/(?:purge-commands|purge-ack)$/.test(c.req.path),
   }));

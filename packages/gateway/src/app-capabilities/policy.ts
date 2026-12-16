@@ -5,6 +5,7 @@ import { AppIdentitySchema } from "@matrix-os/contracts";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
+import { gmailAppActionAllowed } from "../google-data/runtime/app-collection.js";
 
 const Name = z.string().min(1).max(128).regex(/^[a-z][a-z0-9_-]*$/);
 export const AppCapabilityPolicySchema = z.strictObject({
@@ -14,7 +15,7 @@ export const AppCapabilityPolicySchema = z.strictObject({
 });
 export type AppCapabilityGrant = z.infer<typeof AppCapabilityPolicySchema>["apps"][string];
 export type AppCapabilityAccess =
-  | { kind: "policy"; grant: AppCapabilityGrant }
+  | { kind: "policy"; grant: AppCapabilityGrant; firstParty?: true }
   | { kind: "trusted-default" };
 
 async function readAppCapabilityPolicy(homePath: string): Promise<z.infer<typeof AppCapabilityPolicySchema> | null> {
@@ -74,9 +75,13 @@ async function resolveInstalledApp(homePath: string, app: string): Promise<Resol
   return matches.length === 1 ? matches[0]! : null;
 }
 
+/** Who the app is. `hidden` only keeps it out of the launcher and is not part of its identity. */
+function isFirstPartyIdentity({ manifest, imported }: ResolvedApp): boolean {
+  return !imported && manifest.listingTrust === "first_party" && manifest.scope === "personal";
+}
+
 function isTrustedFirstParty(resolved: ResolvedApp): boolean {
-  const { manifest, imported } = resolved;
-  return !imported && manifest.listingTrust === "first_party" && manifest.scope === "personal" && !manifest.hidden;
+  return isFirstPartyIdentity(resolved) && !resolved.manifest.hidden;
 }
 
 /**
@@ -102,9 +107,11 @@ export async function readAppCapabilityAccess(homePath: string, app: string): Pr
   }
   const aliases = [...new Set([resolved.relativePath, resolved.manifest.slug])];
   const grants = aliases.flatMap(alias => policy?.apps[alias] ? [policy.apps[alias]] : []);
-  if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants) };
-  if (!isTrustedFirstParty(resolved)) return null;
-  return { kind: "trusted-default" };
+  // An explicit owner grant admits a first-party identity whether or not the
+  // launcher shows it. Only a visible app inherits the catalog without a grant.
+  const firstParty = isFirstPartyIdentity(resolved);
+  if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants), ...(firstParty ? { firstParty } : {}) };
+  return isTrustedFirstParty(resolved) ? { kind: "trusted-default" } : null;
 }
 
 export function appCapabilityServiceAllowed(access: AppCapabilityAccess | null, service: string): boolean {
@@ -113,6 +120,11 @@ export function appCapabilityServiceAllowed(access: AppCapabilityAccess | null, 
 
 export function appCapabilityActionAllowed(access: AppCapabilityAccess | null, service: string, action: string): boolean {
   return access?.kind === "trusted-default" || Boolean(access?.grant.services[service]?.includes(action));
+}
+
+export function nativeGmailAppActionAllowed(access: AppCapabilityAccess | null, action: string): boolean {
+  return Boolean(access && (access.kind === "trusted-default" || access.firstParty)
+    && gmailAppActionAllowed(action) && appCapabilityActionAllowed(access, "gmail", action));
 }
 
 export function appCapabilityIntegrationsAvailable(access: AppCapabilityAccess | null): boolean {

@@ -110,6 +110,7 @@ export function createIntegrationBridgeRoutes(options: IntegrationBridgeRoutesOp
         serviceId: service,
         actionId: action,
         params,
+        draftLocks: options.platformDb.googleData?.requestLedger,
       });
       await options.platformDb.touchServiceUsage(connection.id);
       return context.json({ data, service, action, ...(summary ? { summary } : {}) });

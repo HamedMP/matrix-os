@@ -20,6 +20,7 @@ export async function initializeOwnedIntegrationDb<T extends { migrate(): Promis
 }
 export interface PlatformGmailRuntime {
   client: LegacyClient;
+  collectionConfig?: { clientId: string };
   isEligible?: (userId: string) => Promise<boolean>;
   launchRoutes?: Hono;
   cleanup?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };

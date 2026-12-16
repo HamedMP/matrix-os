@@ -10,10 +10,13 @@ export function createAccountDeletionMutationGuard(options: {
   isMutation?: (context: Context) => boolean;
   /** Trusted server-only cleanup exception; never read a caller header/body to grant it. */
   isCleanup?: (context: Context) => boolean;
+  /** A route that only withdraws authority. It takes no owner lock, so it commits while the owner's
+   * other calls hold it, and it stays open during deletion. Never match a route that grants anything. */
+  isWithdrawal?: (context: Context) => boolean;
 }): MiddlewareHandler {
   const env = options.env ?? process.env;
   return async (c, next) => {
-    if (env.ACCOUNT_DELETION_SECRET === undefined) return next();
+    if (env.ACCOUNT_DELETION_SECRET === undefined || options.isWithdrawal?.(c) === true) return next();
     try {
       const owner = await options.resolveOwner(c);
       if (!owner || owner.length > 160 || !/^[A-Za-z0-9_-]+$/.test(owner)) return c.json({ error: 'Unauthorized' }, 401);

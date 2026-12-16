@@ -22,5 +22,7 @@ export function createNativeGmailRuntime(options: {
   const cleanup = { revoke: (input: { userId: string; connectionId: string }) => oauth.revoke(input) };
   // Rollback disables new consent and mailbox dispatch, while retained grants remain revocable.
   if (!enabled) return { client: options.legacy, oauth: undefined, cleanup, isEligible };
-  return { oauth, cleanup, isEligible, launchRoutes: options.resolveUserId ? createNativeGmailLaunchRoutes({ oauth, resolveUserId: options.resolveUserId }) : undefined, client: createNativeGmailClient({ legacy: options.legacy, oauth }) };
+  return { oauth, cleanup, isEligible, collectionConfig: { clientId: config.clientId },
+    launchRoutes: options.resolveUserId ? createNativeGmailLaunchRoutes({ oauth, resolveUserId: options.resolveUserId }) : undefined,
+    client: createNativeGmailClient({ legacy: options.legacy, oauth }) };
 }

@@ -156,7 +156,7 @@ import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-m
 import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
-import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
+import { createPlatformGoogleCollectionAdmission, type GatewayGoogleCollectionAdmissionOptions, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 import { startGuardianPurgeTimer } from './guardian/purge-timer.js';
 import { createExpoPushClientFromEnv, pushDevicesView, startPushDeviceSweep, startPushReceiptJob,
   type ExpoPushClient } from './push-devices/index.js';
@@ -252,7 +252,7 @@ interface GatewayPipedreamModule {
 }
 
 interface GatewayIntegrationRoutesModule {
-  createGoogleCollectionAdmissionForPlatform(input: { db: GatewayPlatformDb; machineTokenForHandle(handle: string, context: Context): string }): InternalGoogleCollectionAdmission;
+  createGoogleCollectionAdmissionForPlatform(input: GatewayGoogleCollectionAdmissionOptions<GatewayPlatformDb>): InternalGoogleCollectionAdmission;
   authorizeInternalJevLabels(c: Context): Promise<boolean>;
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
@@ -802,6 +802,7 @@ async function startPlatformServerWithCleanup(
       ...(googleQualifiedRuntime ? { resolveManagedRoute: googleQualifiedRuntime.resolveManagedRoute } : {}),
       db: trustedPlatformDb,
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
+        gmailConfig: gmail.collectionConfig,
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
       nativeGmail: gmail.oauth,
