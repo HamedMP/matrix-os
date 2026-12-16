@@ -7,11 +7,14 @@
 pub mod capacity;
 pub mod cli;
 pub mod config;
+pub mod daemon;
 pub mod enroll;
 pub mod env;
 pub mod error;
 pub mod exec;
 pub mod fsutil;
+pub mod health;
+pub mod heartbeat;
 pub mod hostinfo;
 pub mod http;
 pub mod identity;
@@ -20,6 +23,7 @@ pub mod node;
 pub mod pairing;
 pub mod paths;
 pub mod privilege;
+pub mod reach;
 pub mod validate;
 
 /// The Rust target this binary was built for, set by `build.rs`.

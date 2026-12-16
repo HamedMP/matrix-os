@@ -22,7 +22,7 @@ const SWAP_CRITICAL_AVAILABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const SUSTAIN_MS: u64 = 2 * 60 * 1000;
 const RECOVER_MS: u64 = 3 * 60 * 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PressureLevel {
     Ok,
