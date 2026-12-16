@@ -14,6 +14,12 @@ const spend = [
   { id: "e3", date: "2026-12-02", merchant: "Hardware", category: "Home", amount: 54 },
   { id: "e4", date: "2026-12-03", merchant: "Train", category: "Travel", amount: 18 },
 ];
+const week = [
+  { id: "w1", title: "Standup", start: "2026-12-14T09:30:00Z", end: "2026-12-14T10:00:00Z" },
+  { id: "w2", title: "Lunch with Ana", start: "2026-12-16T12:00:00Z", end: "2026-12-16T13:00:00Z" },
+  { id: "w3", title: "Review", start: "2026-12-15T15:00:00Z", end: "2026-12-15T16:00:00Z" },
+  { id: "w4", title: "Deep work", start: "2026-12-17T15:00:00Z", end: "2026-12-17T17:00:00Z" },
+];
 const byCategory = [
   { category: "Home", amount: 54 },
   { category: "Food", amount: 35 },
@@ -54,4 +60,19 @@ export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freez
   chip: { props: { label: "Food", selected: true }, data: {} },
   "input.text": { props: { label: "Search notes" }, data: {} },
   form: { props: { fields: [{ name: "merchant", label: "Merchant", required: true }, { name: "amount", label: "Amount", kind: "number" }], submitLabel: "Add" }, data: {} },
+  progress: { props: {}, data: { rows: [{ id: "g", label: "Groceries budget", value: 324, max: 450 }, { id: "r", label: "Reading goal", value: 9, max: 20 }, { id: "c", label: "AI credit used", value: 3.6, max: 20 }] } },
+  "list.rich": {
+    props: { primary: "name", secondary: "summary", meta: "at", metaFormat: "ago" },
+    data: { rows: [{ id: "a", name: "Ana", summary: "sent the demo script", at: "2026-12-15T10:51:00Z" }, { id: "l", name: "Leo", summary: "asked about Friday", at: "2026-12-15T10:00:00Z" }] },
+  },
+  timeline: { props: {}, data: { rows: [{ id: "s", title: "Standup", at: "2026-12-15T09:30:00Z" }, { id: "p", title: "Builder opens a pull request", at: "2026-12-15T11:00:00Z" }, { id: "r", title: "Review the import feature", at: "2026-12-15T14:30:00Z" }] } },
+  "calendar.week": { props: { days: 5 }, data: { events: week, anchor: "2026-12-15" } },
+  "calendar.month": { props: {}, data: { events: week.map((event) => ({ id: event.id, title: event.title, date: event.start })), anchor: "2026-12-15" } },
+  board: {
+    props: { column: "status", subtitle: "owner", columns: [{ value: "todo", label: "To do" }, { value: "doing", label: "Doing" }, { value: "done", label: "Done" }] },
+    data: { rows: [{ id: "1", title: "Import from a link", owner: "Builder", status: "todo" }, { id: "2", title: "Recipe search", owner: "Builder", status: "doing" }, { id: "3", title: "Shopping list", owner: "Reviewer", status: "done" }] },
+  },
+  gallery: { props: { caption: "minutes", captionFormat: "number" }, data: { rows: [{ id: "1", title: "Lemon pasta", minutes: 20 }, { id: "2", title: "Miso soup", minutes: 15 }, { id: "3", title: "Shakshuka", minutes: 35 }] } },
+  note: { props: { label: "note" }, data: { text: "Ship the import button before Friday. Ask @Ana about the demo.", tags: ["work", "this week"] } },
+  "avatar.stack": { props: { label: "editing now" }, data: { people: [{ name: "Ana" }, { name: "Leo" }, { name: "Mira" }, { name: "Sam" }, { name: "Kai" }] } },
 });
