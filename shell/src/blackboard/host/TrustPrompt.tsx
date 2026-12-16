@@ -9,6 +9,7 @@
  * decision.gate.
  */
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { APP_OS_SCOPES } from "@matrix-os/contracts/app-os";
 import type { TrustAnswer, TrustRequest } from "./types";
 
 const LETTERS = "ABCDEFGHIJ";
@@ -29,7 +30,9 @@ export function TrustPrompt({ request, onAnswer }: TrustPromptProps) {
   return (
     // A native dialog, shown in place (not in the top layer) so it stays inside the host layer.
     <dialog open role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="bb-trust" data-host-surface="trust">
-      {request.kind === "command" ? (
+      {request.kind === "permission" ? (
+        <PermissionPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
+      ) : request.kind === "command" ? (
         <CommandPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
       ) : (
         <DecisionPrompt key={request.id} request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
@@ -43,6 +46,26 @@ interface PartProps<T extends TrustRequest["kind"]> {
   titleId: string;
   firstRef: RefObject<HTMLButtonElement | null>;
   onAnswer(id: string, answer: TrustAnswer): void;
+}
+
+/** A view's action needs a risky scope. The risk is worded from the host's own scope list. */
+function PermissionPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"permission">) {
+  const { title, warning } = APP_OS_SCOPES[request.scope];
+  const answer = (decision: "approve" | "deny") => onAnswer(request.id, { kind: "permission", decision });
+  return (
+    <>
+      <h2 className="bb-trust-head">
+        <span id={titleId}>{`Allow ${request.view} to ${title.charAt(0).toLowerCase()}${title.slice(1)}?`}</span>
+        <span className="bb-trust-badge">needs you</span>
+      </h2>
+      <p className="bb-trust-detail" data-tone="risk">{warning}</p>
+      <div className="bb-trust-actions">
+        {/* Deny comes first and takes the focus: Enter never grants by accident. */}
+        <button ref={firstRef} type="button" className="bb-trust-button" onClick={() => answer("deny")}>Deny</button>
+        <button type="button" className="bb-trust-button" data-primary="" onClick={() => answer("approve")}>Allow for this view</button>
+      </div>
+    </>
+  );
 }
 
 function CommandPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"command">) {

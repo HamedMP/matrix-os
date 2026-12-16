@@ -7,7 +7,7 @@
  * to the orb (resting as `orb`, or Escape on an empty field) and opens again
  * with one tap. States follow `design/system/SysComposer`: rest, typing,
  * listening, thinking, asking, attached, with a file, model menu, done,
- * collapsed.
+ * collapsed. A long press on the orb, open or collapsed, enters safe mode.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ComposerSettings } from "@matrix-os/contracts/blackboard";
@@ -15,6 +15,7 @@ import { ArrowUpStemIcon, FileIcon, MicIcon, SquareIcon, XIcon } from "@/lib/hug
 import { AskCard } from "./AskCard";
 import { ComposerStatus } from "./ComposerStatus";
 import { ModelMenu } from "./ModelMenu";
+import { useLongPress, useSafeMode } from "./SafeMode";
 import type { ComposeAsk, ComposerModel, ComposerPhase } from "./types";
 
 const PLACEHOLDER = "Talk to your Matrix";
@@ -84,6 +85,8 @@ export function Composer(props: ComposerProps) {
   const { settings, phase, onSubmit, ask, onAnswer, below } = props;
   const { text, setText, collapsed, collapse, expand, focusOnMount } = useComposerField(phase, settings.rest === "orb", props.context);
   const busy = isBusy(phase);
+  const enterSafeMode = useSafeMode((state) => state.setActive);
+  const { consumed, ...press } = useLongPress(() => enterSafeMode(true));
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -93,7 +96,7 @@ export function Composer(props: ComposerProps) {
 
   if (collapsed) {
     return (
-      <button type="button" className="bb-collapsed" onClick={expand}>
+      <button type="button" className="bb-collapsed" {...press} onClick={() => consumed() || expand()}>
         <span className="bb-orb" aria-hidden />
         {phase.kind === "thinking" ? phase.note : PLACEHOLDER}
       </button>
@@ -112,7 +115,7 @@ export function Composer(props: ComposerProps) {
           data-shape={settings.style?.shape}
           data-size={settings.style?.size}
         >
-          <span className="bb-orbslot" aria-hidden>
+          <span className="bb-orbslot" aria-hidden data-orb-press="" {...press}>
             <span className="bb-orb" />
             {phase.kind === "thinking" ? <span className="bb-ring" /> : null}
           </span>

@@ -52,6 +52,7 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 | Compose turns (`compose-turns.ts`) | 256 turns; 1 running per view, 3 per owner, 30 started a minute per owner; 256 owners in the rate window | finished turns swept 10 minutes after they end (every minute); waiting turns 10 minutes after their question timed out; a full registry evicts the oldest finished turn, never a running one | `close()` refuses new turns, aborts running ones and discards every draft |
 | Turn drafts (`compose-drafts.ts`) | one per turn, 256 KB, 200 ops; patches 50 ops and 24 KB each | dropped with the turn | dropped with the turn |
 | Source samples (`compose-sources.ts`) | one per turn, 24 operations, 3 rows of 600 characters each | dropped with the turn | none needed |
+| Trust prompts (`trust.ts`) | 256, 8 per owner; one per view and scope | 10 minutes, swept every minute and on each use; past a cap the oldest resolves `expired` | `close()` clears them before the hub drains |
 
 ## App OS operations (`ops/`)
 
@@ -67,12 +68,22 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 
 Patches change only the turn's in-memory draft and stream as `compose.op`; `views_commit` writes the view and any staged space change in one transaction (`compose-commit.ts`), tagging the version with the turn id. A view the owner edited meanwhile is rebased once when the two touched different nodes (checked node by node after replaying the ops); otherwise the turn fails `view_changed` and the owner's edit stays. The first two commits that break a rule return the issues for repair; a third commits the valid part instead (`TurnDraft.keepValid`: blocks the turn added that still break a rule are dropped, blocks it changed are restored, and the summary ends "Left out: ..."), and fails `invalid` only when nothing valid is left. A taste-rule `override` the turn adds is a hard issue unless the owner's request asks for it (`compose-overrides.ts`, phrase rules per taste rule) and it carries the turn's id; the summary then ends "Set aside: ...". Sample rows reach the model only fenced as untrusted data. A stop or the 90 s clock (paused while a `views_ask` waits) aborts the model and drops the draft; a stop that arrives during the commit transaction waits for its outcome. A question unanswered for 2 minutes stops the turn as `waiting` and keeps its draft 10 minutes; an answer in that time resumes it. `blackboard_compose_turn` keeps one row per turn; startup marks rows left `running` or `waiting` as `failed` (`restarted`).
 
+## Actions and trust prompts (`action-routes.ts`, `trust.ts`)
+
+`POST /api/blackboard/views/:id/actions` (8 KB) runs one action stored on a node of the owner's view: the body names `nodeId` and `event` and may fill `row`, `state` and `params` templates; host ops (`view.open`, `view.back`, `state.set`, `toast`) and anything not stored are 400. It runs through `ops/` like a source. When the action's risky scope is not yet granted for the view, nothing runs: the trust broker sends `{ type: "trust.request", request: { kind: "permission", id, view, scope } }` to every shell of the owner, and the route answers 202 `{ ok: false, code: "approval_required", trustId }`. The host draws the prompt and words the risk from its own copy of `APP_OS_SCOPES`. The answer is accepted only as a `trust.answer` frame (`{ id, answer: { kind: "permission", decision: "approve" | "deny" } }`) on that owner's own `/ws/blackboard` connection, never over HTTP, so neither a view nor an owner-made block can answer it. Approve calls `ViewPermissions.grant` (scope and installation must still match the view) and then runs the held action once; deny, expiry and a grant that no longer matches grant nothing. Every outcome is broadcast as `{ type: "trust.resolved", id, outcome: "approved" | "denied" | "expired" }`; a prompt leaves the registry before any await, so it resolves once. A shell that connects later gets the open prompts after `ready`.
+
+## Space changes and contrast (`space-theme.ts`)
+
+Every theme written to the space is resolved and checked for contrast first (`@matrix-os/blocks/theme-check`). A failing theme is refused (`rule: "contrast"`) unless it carries `override: [{ rule: "contrast" }]`. From a compose turn (`space_patch`) the override must carry the turn's id and the owner's words in that turn must ask for low contrast; an override saved earlier stays valid only while the theme is unchanged. The owner's own `PATCH /space` may set it without a turn. A kept override always returns `warning` (and a compose summary ends "Set aside: contrast. Some text in this theme may be hard to read").
+
 ## Deferred to later layers
 
-- The host grant route behind the trust prompt (`ViewPermissions.grant`), and write-triggered re-fetch of sources reading the same table.
+- Write-triggered re-fetch of sources reading the same table.
+- Running block events from the shell: the renderer does not yet call the action route or the host ops; until then actions run only through `POST .../actions`.
+- Space history: the space has a revision but no version rows, so the composer's Undo of a theme or composer change writes the earlier settings back from the shell. A turn that created a view offers no Undo (there is no earlier revision); Versions and delete remain.
 - T068: a live run of `tests/blackboard-evals` (run by hand, see `run.eval.ts`) on the managed route and one own-subscription route, then the confirmed numbers in plan.md.
 - `right-chart` in the validator: the skill teaches chart choice and the evals score it, but the validator does not check it until it can see data shapes per period and part.
 - Compose on Bedrock-backed Matrix AI models (their relay accepts only streamed chat completions) and on harness routes (ChatGPT plan, Claude login, Pi, OpenCode, Hermes).
 - C5: `blocks_create` builds owner-made blocks; until then it answers `blocks_unavailable`.
 - Publishing routes.
-- C4: theme contrast on space changes; Electron Desktop's WebSocket auth path arrives with stack D.
+- Electron Desktop's WebSocket auth path arrives with stack D.

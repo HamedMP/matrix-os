@@ -21,6 +21,7 @@ import { commitDraft } from "./compose-commit.js";
 import { emptyView, outline, TurnDraft } from "./compose-drafts.js";
 import { ComposeModelError } from "./compose-funded.js";
 import { overrideIssues, summaryWithNotes, TASTE_RULE_LABELS, turnOverrides } from "./compose-overrides.js";
+import { checkSpaceTheme, READABILITY_WARNING } from "./space-theme.js";
 import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, resolveComposeRoute, type ComposeModel, type ComposeRoute } from "./compose-routing.js";
 import type { ComposeTurnStore } from "./compose-store.js";
 import { COMPOSE_LIMITS, ComposeLimitError, ComposeTurnRegistry, type ComposeLimits, type ComposeTurn } from "./compose-turns.js";
@@ -324,7 +325,12 @@ export class ComposeService implements TurnHost {
   private summaryFor(turn: ComposeTurn, summary: string, leftOut: string[]): string {
     const notes: string[] = [];
     const rules = turnOverrides(turn.draft.doc, turn.id);
+    const theme = turn.draft.space?.patch.theme;
+    const kept = theme?.override?.some((entry) => entry.turnId === turn.id) ? checkSpaceTheme(theme) : null;
+    const unreadable = kept?.ok === true && kept.warning !== null;
+    if (unreadable && !rules.includes("contrast")) rules.push("contrast");
     if (rules.length > 0) notes.push(`Set aside: ${rules.map((rule) => TASTE_RULE_LABELS[rule]).join(", ")}`);
+    if (unreadable) notes.push(READABILITY_WARNING.replace(/\.$/, ""));
     if (leftOut.length > 0) notes.push(`Left out: ${leftOut.join(", ")}`);
     return summaryWithNotes(summary, notes);
   }

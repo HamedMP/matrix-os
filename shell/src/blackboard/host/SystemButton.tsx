@@ -4,12 +4,12 @@
  * The system button (spec 2797 → Protected core): one host control, always on
  * the blackboard and never part of a view. Its menu opens Settings, so the
  * owner can connect an AI subscription or manage their account, and switches
- * between the views, so the owner can always leave. It grows with host
- * features (Versions, safe mode) in later layers.
+ * between the views, so the owner can always leave. It also holds recovery:
+ * Versions of the open view, and safe mode, which no space or view can hide.
  */
 import { useState } from "react";
 import { normalizeOsViewMode, type OsViewMode } from "@matrix-os/contracts";
-import { LayoutGridIcon, MonitorIcon, Settings as SettingsIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
+import { ClockIcon, LayoutGridIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
 import { Settings } from "@/components/Settings";
 import {
   DropdownMenu,
@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useWebViewModes } from "../availability";
+import { safeModeShortcutLabel } from "./safe-mode";
+import { useSafeMode } from "./SafeMode";
 
 const VIEWS: Record<OsViewMode, { label: string; Icon: LucideIcon }> = {
   desktop: { label: "Desktop", Icon: MonitorIcon },
@@ -29,7 +31,14 @@ const VIEWS: Record<OsViewMode, { label: string; Icon: LucideIcon }> = {
   blackboard: { label: "Blackboard", Icon: SparklesIcon },
 };
 
-export function SystemButton() {
+export interface SystemButtonProps {
+  /** Opens Versions of the open view; left out while there is no view. */
+  onVersions?(): void;
+}
+
+export function SystemButton({ onVersions }: SystemButtonProps) {
+  const safeMode = useSafeMode((state) => state.active);
+  const toggleSafeMode = useSafeMode((state) => state.toggle);
   const mode = useDesktopMode((state) => state.mode);
   const setMode = useDesktopMode((state) => state.setMode);
   const modes = useWebViewModes();
@@ -47,6 +56,17 @@ export function SystemButton() {
           <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
             <SettingsIcon aria-hidden />
             Settings
+          </DropdownMenuItem>
+          {onVersions ? (
+            <DropdownMenuItem onSelect={onVersions}>
+              <ClockIcon aria-hidden />
+              Versions
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem onSelect={toggleSafeMode}>
+            <ShieldIcon aria-hidden />
+            {safeMode ? "Leave safe mode" : "Safe mode"}
+            <span className="bb-menu-hint">{safeModeShortcutLabel()}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuRadioGroup value={mode} onValueChange={(value) => setMode(normalizeOsViewMode(value))}>

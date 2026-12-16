@@ -6,7 +6,8 @@
  */
 import type { JsonPatchOp, SpacePatch } from "@matrix-os/contracts/blackboard";
 import type { BlackboardMirror } from "./mirror.js";
-import type { BlackboardRepository } from "./repository.js";
+import { BlackboardValidationError, type BlackboardRepository } from "./repository.js";
+import { checkSpaceTheme } from "./space-theme.js";
 import type { BlackboardSubscriptionHub } from "./subscriptions.js";
 import type { BlockCatalog } from "./validate.js";
 
@@ -50,10 +51,13 @@ export class BlackboardService {
     return this.repository.getOrCreateSpace(ownerId);
   }
 
+  /** The owner's own edit. A theme that fails contrast is kept only with the owner's override, and then with a warning. */
   async patchSpace(ownerId: string, input: { baseRevision: number; mutationId: string; patch: SpacePatch }) {
+    const check = input.patch.theme ? checkSpaceTheme(input.patch.theme) : { ok: true as const, warning: null };
+    if (!check.ok) throw new BlackboardValidationError(check.issues);
     const result = await this.repository.patchSpace(ownerId, input);
     this.after(ownerId, () => this.hub.broadcastOwner(ownerId, { type: "space.patched", revision: result.revision, updatedAt: result.updatedAt }));
-    return result;
+    return check.warning ? { ...result, warning: check.warning } : result;
   }
 
   listViews(ownerId: string, options: { kind?: string; limit?: number }) {

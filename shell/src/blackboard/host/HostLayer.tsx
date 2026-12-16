@@ -8,12 +8,14 @@
  * at `SHELL_Z_INDEX.blackboardHost`. Because the frame is its own stacking
  * context, no z-index a view spec or an app sets can draw over the host. While
  * a trust prompt is open the frame is inert, so only the host's prompt can
- * answer it.
+ * answer it. Safe mode's shortcut and banner live here too, so every board
+ * state has them.
  */
 import type { CSSProperties, ReactNode } from "react";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { Composer, type ComposerProps } from "./Composer";
 import { EmptyBoard } from "./EmptyBoard";
+import { SafeModeBanner, useSafeModeShortcut } from "./SafeMode";
 import { SystemButton } from "./SystemButton";
 import { TrustPrompt } from "./TrustPrompt";
 import type { StarterSpaceId, TrustAnswer, TrustRequest } from "./types";
@@ -24,7 +26,8 @@ const VIEWS_STYLE: CSSProperties = {
   zIndex: SHELL_Z_INDEX.blackboardViews,
 };
 const HOST_STYLE: CSSProperties = { zIndex: SHELL_Z_INDEX.blackboardHost };
-const DOCK_ANCHORS = new Set(["bottom-left", "bottom-right", "top-center"]);
+/** Every anchor but the default bottom-center moves the dock (composer style, rung 1). */
+const DOCK_ANCHORS = new Set(["bottom-left", "bottom-right", "top-center", "center", "left", "right"]);
 
 export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   /** No view yet: the composer sits centred with the empty board's suggestions. */
@@ -37,9 +40,14 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   onStarter?(id: StarterSpaceId): void;
   /** Host-drawn context menu for a block ("Change with Matrix"). */
   menu?: ReactNode;
+  /** Opens Versions from the system button; left out while there is no view. */
+  onVersions?(): void;
+  /** Host-drawn recovery panel (Versions), above every view. */
+  panel?: ReactNode;
 }
 
-export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, menu, ...composer }: HostLayerProps) {
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, menu, onVersions, panel, ...composer }: HostLayerProps) {
+  useSafeModeShortcut();
   const prompting = Boolean(trust && onTrustAnswer);
   const anchor = composer.settings.style?.anchor;
   const busy = composer.phase.kind === "thinking" || composer.phase.kind === "listening";
@@ -56,12 +64,15 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
       </div>
       <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={HOST_STYLE}>
         {empty ? null : <div className="bb-scrim" aria-hidden />}
-        <SystemButton />
+        <SystemButton onVersions={onVersions} />
+        <SafeModeBanner />
         {menu}
+        {panel}
         <div
           className="bb-dock"
           data-placement={empty ? "center" : "bottom"}
           data-anchor={!empty && anchor && DOCK_ANCHORS.has(anchor) ? anchor : undefined}
+          data-orb={composer.settings.style?.orb}
         >
           <Composer
             key={composer.settings.rest}

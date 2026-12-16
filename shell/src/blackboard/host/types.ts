@@ -3,6 +3,7 @@
  * `design/system/SysComposer`). The compose client (C3) produces them; until
  * then the surface drives them locally.
  */
+import type { AppOsRiskyScope } from "@matrix-os/contracts/app-os";
 
 /** Where a compose turn is, as the composer shows it. Typing and rest follow from the field. */
 export type ComposerPhase =
@@ -29,6 +30,7 @@ export interface ComposeAsk {
 
 /** A trust prompt: only the host draws the buttons that answer it. */
 export type TrustRequest =
+  | { kind: "permission"; id: string; view: string; scope: AppOsRiskyScope }
   | { kind: "command"; id: string; actor: string; command: string; where?: string }
   | {
       kind: "decision";
@@ -39,6 +41,7 @@ export type TrustRequest =
     };
 
 export type TrustAnswer =
+  | { kind: "permission"; decision: "approve" | "deny" }
   | { kind: "command"; decision: "approve" | "approve-chat" | "deny" }
   | { kind: "decision"; optionId: string }
   | { kind: "decision"; ask: true };

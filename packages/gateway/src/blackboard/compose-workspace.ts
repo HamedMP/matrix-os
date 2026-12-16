@@ -10,6 +10,7 @@ import { outline, subtrees } from "./compose-drafts.js";
 import type { ComposeTurn } from "./compose-turns.js";
 import { BlackboardNotFoundError } from "./repository.js";
 import type { BlockSummary } from "./service.js";
+import { checkSpaceTheme } from "./space-theme.js";
 import type { BlockCatalog, ViewIssue } from "./validate.js";
 
 export type ComposeFrame =
@@ -104,8 +105,12 @@ export function createTurnTools(host: TurnHost, turn: ComposeTurn): BlackboardTo
         return host.commit(turn, summary);
       },
       async patchSpace(patch) {
-        const staged = turn.draft.stageSpace(patch, await host.space(turn.ownerId));
-        return staged.ok ? { ok: true, saved: "with the next views_commit" } : { ok: false, issues: staged.issues };
+        const current = await host.space(turn.ownerId);
+        const readable = patch.theme ? checkSpaceTheme(patch.theme, { before: current.space.theme, turn: { id: turn.id, text: turn.text } }) : null;
+        if (readable && !readable.ok) return { ok: false, issues: readable.issues };
+        const staged = turn.draft.stageSpace(patch, current);
+        if (!staged.ok) return { ok: false, issues: staged.issues };
+        return { ok: true, saved: "with the next views_commit", ...(readable?.warning ? { warning: readable.warning } : {}) };
       },
     },
     ask: { ask: (question, options) => host.ask(turn, question, options) },

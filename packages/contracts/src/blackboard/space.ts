@@ -1,6 +1,7 @@
 /** A space is one owner's OS: theme, home view, view order and composer settings (spec 2797 → View spec → Space). */
 import { z } from "zod/v4";
 import { BLACKBOARD_LIMITS } from "#blackboard/limits";
+import { TurnIdSchema } from "#blackboard/node";
 import { ViewIdSchema } from "#blackboard/view";
 
 export const THEME_PRESETS = ["night", "studio", "paper", "ember", "grove", "contrast"] as const;
@@ -27,6 +28,12 @@ export const ThemeSchema = z.strictObject({
       colors: z.partialRecord(z.enum(STATUS_STATES), HexColorSchema).optional(),
     })
     .optional(),
+  /**
+   * The owner asked for a theme that fails the contrast rule (a taste rule).
+   * A compose turn records its own id; the owner's own edits may leave it out.
+   * The gateway keeps a failing theme only with this, and warns.
+   */
+  override: z.array(z.strictObject({ rule: z.literal("contrast"), turnId: TurnIdSchema.optional() })).max(1).optional(),
 });
 export type Theme = z.infer<typeof ThemeSchema>;
 
