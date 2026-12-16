@@ -158,6 +158,20 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(logs.join("\n")).not.toContain(code);
     });
 
+    it("copied links and Clerk's emailed redirect use the app origin, never the API host in PLATFORM_PUBLIC_URL (codex #4128 r3 P0-1)", async () => {
+      for (const [appUrl, apiUrl] of [["https://app.matrix-os.com", "https://api.matrix-os.com"], ["https://app.preview.matrix-os.dev", "https://api.preview.matrix-os.dev"]] as const) {
+        // The Cloud Run shape: the app URL the shell is built with, and the platform's own (API) URL.
+        env = { MATRIX_FLAGS: "all", NEXT_PUBLIC_MATRIX_APP_URL: appUrl, PLATFORM_PUBLIC_URL: apiUrl };
+        const { call } = await app();
+        const link = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
+        expect(link.url.slice(0, link.url.lastIndexOf("/"))).toBe(`${appUrl}/join`);
+        const sent = upstream.createInvitation.mock.calls.length;
+        expect((await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: [`leo${sent}@northwind.test`], role: "org:member" })).status).toBe(201);
+        const redirectUrl = upstream.createInvitation.mock.calls[sent]![0].redirectUrl as string;
+        expect(redirectUrl.slice(0, redirectUrl.lastIndexOf("/"))).toBe(`${appUrl}/join`);
+      }
+    });
+
     it("refuses a second pending invite for the same email", async () => {
       const { call } = await app();
       await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });

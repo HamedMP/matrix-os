@@ -12,6 +12,13 @@ import { TeamOrgError } from "./http.js";
 import { inviteLinkLabel } from "./invite-codes.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
+/**
+ * How long a link join waits for an admin (spec 2789 §11: link approvals, 7 days). Counted from the
+ * moment the request started waiting (`updated_at`; nothing else touches a waiting row). After it,
+ * the request leaves this queue, no decision applies, and the sweeper ends it and returns its seat.
+ */
+export const APPROVAL_REQUEST_TTL_MS = 7 * 24 * 60 * 60_000;
+
 interface Position { requestedAt: Date; inviteId: string; actorId: string }
 
 function encodeCursor(position: Position): string {
@@ -29,13 +36,14 @@ function decodeCursor(cursor: string): Position {
 
 export async function listJoinRequests(
   deps: { db: Kysely<TeamOrgDatabase>; resolveProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>> },
-  input: { organizationId: string; organizationSlug: string; limit: number; cursor?: string },
+  input: { organizationId: string; organizationSlug: string; limit: number; cursor?: string; now: Date },
 ): Promise<JoinRequestPage> {
   const after = input.cursor ? decodeCursor(input.cursor) : undefined;
   let query = deps.db.selectFrom("organization_invite_redemptions as r")
     .innerJoin("organization_invites as i", "i.invite_id", "r.invite_id")
     .select(["r.invite_id", "r.actor_id", "r.created_at", "r.revision", "i.role", "i.code_preview"])
     .where("i.organization_id", "=", input.organizationId).where("r.state", "=", "awaiting_approval")
+    .where("r.updated_at", ">", new Date(input.now.getTime() - APPROVAL_REQUEST_TTL_MS))
     .orderBy("r.created_at").orderBy("r.invite_id").orderBy("r.actor_id")
     .limit(input.limit + 1);
   if (after) query = query.where(sql<boolean>`(r.created_at, r.invite_id, r.actor_id) > (${after.requestedAt}, ${after.inviteId}::uuid, ${after.actorId})`);

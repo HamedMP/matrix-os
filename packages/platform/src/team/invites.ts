@@ -33,6 +33,7 @@ import type { OrganizationInvitesTable, TeamOrgDatabase } from "./database.js";
 import type { TeamGroups } from "./groups.js";
 import { recordOrgAudit } from "./audit.js";
 import { enqueueClerkCleanup, type ClerkCleanups } from "./clerk-cleanups.js";
+import { lockMembershipProjection, queueMembershipReview } from "./membership-reviews.js";
 import { TeamOrgError } from "./http.js";
 import { generateInviteCode, hashInviteCode, inviteLinkLabel, joinUrl } from "./invite-codes.js";
 
@@ -109,7 +110,7 @@ export class TeamInvites {
       await lockOrganizationSeats(trx, input.organizationId);
       await assertCapacity(trx, input.organizationId, emails.length, emails.length, now);
       const existingMembers = await trx.selectFrom("organization_memberships").select("email")
-        .where("organization_id", "=", input.organizationId).where("state", "=", "active")
+        .where("organization_id", "=", input.organizationId).where("state", "=", "active").where("quarantined", "=", false)
         .where(sql`lower(email)`, "in", emails).execute();
       if (existingMembers.length > 0) throw new TeamOrgError("conflict", "Already a member");
       const rows = emails.map((email) => {
@@ -181,6 +182,7 @@ export class TeamInvites {
   /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
   async revoke(input: { organizationId: string; inviteId: string; actorId: string }): Promise<{ revision: number }> {
     const row = await this.deps.db.transaction().execute(async (trx) => {
+      await lockMembershipProjection(trx, input.organizationId);
       // Lock order on every path that touches both: the invite row first, then its redemptions.
       const revoked = await trx.updateTable("organization_invites")
         .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
@@ -191,10 +193,17 @@ export class TeamInvites {
       // when that call answers (join.ts `finishJoin` reads this state under the row lock); one that
       // never claimed is failed by the sweeper (claims refuse a revoked invite).
       if (revoked) {
+        const projected = await trx.selectFrom("organization_invite_redemptions as r")
+          .innerJoin("organization_memberships as m", (join) => join.onRef("m.actor_id", "=", "r.actor_id").on("m.organization_id", "=", input.organizationId))
+          .select("r.actor_id").where("r.invite_id", "=", input.inviteId).where("r.state", "=", "awaiting_upstream")
+          .where("r.member_at_first_claim", "=", false).where("m.state", "=", "active").execute();
+        for (const { actor_id: actorId } of projected) {
+          await queueMembershipReview(trx, { ...input, actorId, now: this.now(), needsReview: true });
+        }
         await trx.updateTable("organization_invite_redemptions").set({ state: "denied", updated_at: this.now(), revision: sql`revision + 1` })
           .where("invite_id", "=", input.inviteId).where("state", "=", "awaiting_approval").execute();
         if (revoked.clerk_invitation_id) {
-          await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: revoked.clerk_invitation_id, now: this.now() });
+          await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: revoked.clerk_invitation_id, inviteId: input.inviteId, now: this.now() });
         }
         await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.revoked", subjectRef: input.inviteId });
       }
@@ -292,7 +301,7 @@ export class TeamInvites {
         throw error;
       }
       if (old.clerk_invitation_id) {
-        await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: old.clerk_invitation_id, now });
+        await enqueueClerkCleanup(trx, { organizationId: input.organizationId, kind: "revoke_invitation", targetId: old.clerk_invitation_id, inviteId: input.inviteId, now });
       }
       await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.invite.resent", subjectRef: replacementId, detail: { replaces: input.inviteId } });
       return old;
@@ -328,16 +337,17 @@ export class TeamInvites {
     try {
       const redirectUrl = joinUrl(this.deps.appOrigin, code);
       const { invitationId } = await this.deps.upstream.createInvitation({ organizationId, emailAddress: email, role, redirectUrl });
-      const saved = await this.deps.db.updateTable("organization_invites")
-        .set({ clerk_invitation_id: invitationId })
-        .where("invite_id", "=", inviteId).where("state", "=", "pending").where("code_hash", "=", hashInviteCode(code))
-        .returning("invite_id")
-        .executeTakeFirst();
-      if (!saved) {
-        // Revoked, resent or undone while Clerk was sending: this Clerk invitation must not stay live.
-        await enqueueClerkCleanup(this.deps.db, { organizationId, kind: "revoke_invitation", targetId: invitationId, now: this.now() });
-        await this.deps.cleanups?.run({ organizationId });
-      }
+      const late = await this.deps.db.transaction().execute(async (trx) => {
+        const saved = await trx.updateTable("organization_invites")
+          .set({ clerk_invitation_id: invitationId })
+          .where("invite_id", "=", inviteId).where("code_hash", "=", hashInviteCode(code))
+          .returning("state").executeTakeFirst();
+        if (saved?.state === "pending") return false;
+        // Keep the association even when a resend or undo already changed the current delivery.
+        await enqueueClerkCleanup(trx, { organizationId, kind: "revoke_invitation", targetId: invitationId, inviteId, now: this.now() });
+        return true;
+      });
+      if (late) await this.deps.cleanups?.run({ organizationId });
     } catch (error: unknown) {
       // Acceptable orphan: the row stays pending without a Clerk id and shows "Not sent · Resend".
       console.warn("[team] Clerk invitation failed", error instanceof Error ? error.name : "UnknownError");
@@ -374,7 +384,12 @@ export async function lockOrganizationSeats(trx: Kysely<TeamOrgDatabase>, organi
  * A joined person keeps their place until the projection shows them (then they count as a member)
  * or shows that the membership ended: their row changed after the join, or Clerk's full member
  * list was verified well after the join without them. An older `removed` row of a returning
- * member is neither, so it frees nothing. Call under `lockOrganizationSeats`.
+ * member is neither, so it frees nothing.
+ * A join that ended while Clerk may still hold a membership it made keeps its place too: the
+ * review (`organization_clerk_cleanups`) counts until Clerk confirms absence or an admin resolves
+ * it. A projected Clerk membership counts toward capacity while quarantined. A review does not
+ * add a second seat next to that membership or a redemption already holding one.
+ * Call under `lockOrganizationSeats`.
  */
 export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId: string): Promise<number> {
   const result = await sql<{ seats: string }>`
@@ -389,6 +404,12 @@ export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId
                 AND m.actor_id = r.actor_id AND (m.state = 'active' OR m.updated_at > r.updated_at))
               AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.organization_id = i.organization_id
                 AND o.verified_at > r.updated_at + interval '60 seconds'))))
+      + (SELECT count(DISTINCT c.target_id) FROM organization_clerk_cleanups c
+          WHERE c.organization_id = ${organizationId} AND c.kind = 'remove_membership' AND c.review_resolution IS NULL
+            AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id = c.organization_id
+              AND m.actor_id = c.target_id AND m.state = 'active')
+            AND NOT EXISTS (SELECT 1 FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
+              WHERE i.organization_id = c.organization_id AND r.actor_id = c.target_id AND r.state IN ('awaiting_approval', 'awaiting_upstream')))
     ) AS seats
   `.execute(trx);
   return Number(result.rows[0]?.seats ?? 0);

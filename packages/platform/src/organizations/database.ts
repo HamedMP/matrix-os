@@ -38,6 +38,7 @@ export interface OrganizationMembershipsTable {
   membership_id: string;
   role: string;
   state: OrganizationMembershipState;
+  quarantined: Generated<boolean>;
   membership_epoch: number | string;
   source_updated_at: Timestamp;
   updated_at: Timestamp;
@@ -107,8 +108,8 @@ export interface OrganizationPlatformDatabase {
 
 /** Bump whenever organization DDL changes, so completed startups skip all table ALTERs. */
 export const ORGANIZATION_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: "30379c3d8a7dad92ea88c58ad1dc935a17e6ebaf17b3add810cc2acae7dcadb0",
+  generation: 2,
+  fingerprint: "organizations-membership-quarantine-v2",
 } as const;
 
 /**
@@ -153,6 +154,7 @@ async function createOrganizationTables(db: Transaction<OrganizationPlatformData
     )
   `.execute(db);
   // Display-only member profile for Share; added in place on existing tables.
+  await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT false`.execute(db);
   await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS display_name TEXT
     CHECK (display_name IS NULL OR char_length(display_name) BETWEEN 1 AND 120)`.execute(db);
   await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS email TEXT
