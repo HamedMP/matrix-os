@@ -88,3 +88,21 @@ export type { AuditLogger, AuditEntry, AuditLogEntry } from "./audit.js";
 export { detectAppType, createReactScaffold, registerModule } from "./build-pipeline.js";
 export type { ModuleEntry } from "./build-pipeline.js";
 export { generateAppText } from "./app-ai.js";
+export { runComposeKernelTurn } from "./compose-turn.js";
+export type { ComposeKernelTurnOptions, ComposeKernelTurnResult } from "./compose-turn.js";
+export {
+  BLACKBOARD_IPC_TOOL_NAMES,
+  BLACKBOARD_TOOL_NAMES,
+  BlackboardToolDepsError,
+  blackboardToolContext,
+  blackboardToolDefinitions,
+} from "./tools/blackboard.js";
+export type {
+  BlackboardAskResult,
+  BlackboardBlockInput,
+  BlackboardToolDefinition,
+  BlackboardToolDeps,
+  BlackboardToolResult,
+} from "./tools/blackboard.js";
+export { COMPOSE_SYSTEM_PROMPT, composeUserMessage, fenceSourceSamples } from "./tools/blackboard-prompt.js";
+export type { ComposeMessageInput } from "./tools/blackboard-prompt.js";
