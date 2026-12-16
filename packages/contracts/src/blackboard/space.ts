@@ -47,6 +47,7 @@ export const ComposerSettingsSchema = z.strictObject({
     })
     .optional(),
 });
+export type ComposerSettings = z.infer<typeof ComposerSettingsSchema>;
 
 export const SpaceSchema = z
   .strictObject({

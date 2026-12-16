@@ -9,6 +9,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { isOsViewDestinationPath, normalizeOsViewMode, OS_VIEW_DESTINATION_PATHS } from "@matrix-os/contracts";
 import { createBlackboardRoutes } from "../../../packages/gateway/src/blackboard/routes.js";
 import { useDesktopMode } from "../../../shell/src/stores/desktop-mode";
@@ -18,6 +19,7 @@ import { WebOsViewSwitch } from "../../../shell/src/blackboard/WebOsViewSwitch";
 import { buildWebDesktopLauncherApps, resolveWebDesktopBuiltInLaunch } from "../../../shell/src/lib/web-desktop-app-launch";
 import { CanvasToolbar } from "../../../shell/src/components/canvas/CanvasToolbar";
 
+vi.mock("../../../shell/src/components/Settings", () => ({ Settings: () => null }));
 vi.mock("@/components/UserButton", () => ({ UserButton: () => <button type="button">Account</button> }));
 vi.mock("../../../shell/src/components/onboarding/GettingStartedPopover", () => ({
   GettingStartedPopover: () => <button type="button">Getting started</button>,
@@ -169,9 +171,9 @@ describe("switching views", () => {
     useBlackboardAvailability.setState({ available: true });
     useDesktopMode.setState({ mode: "blackboard" });
     vi.stubGlobal("fetch", gatewayWithGate(true));
-    render(<BlackboardSurface gatewayUrl="http://gateway" />);
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Workspace view" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Desktop view" }));
+    render(<QueryClientProvider client={new QueryClient()}><BlackboardSurface gatewayUrl="http://gateway" /></QueryClientProvider>);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "System" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Desktop" }));
     expect(useDesktopMode.getState().mode).toBe("desktop");
   });
 });

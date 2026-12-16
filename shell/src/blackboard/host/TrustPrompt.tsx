@@ -1,0 +1,93 @@
+"use client";
+
+/**
+ * Trust prompts (spec 2797 → Protected core): command approvals and decision
+ * gates. Only the host draws the buttons that answer them; theme tokens apply,
+ * but the layout, the wording of the risk and the answers stay here. While one
+ * is open the host layer makes every view inert (see HostLayer), so a view's
+ * own "Approve" can never answer it. Design: `SysWork` → chat.command,
+ * decision.gate.
+ */
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import type { TrustAnswer, TrustRequest } from "./types";
+
+const LETTERS = "ABCDEFGHIJ";
+
+export interface TrustPromptProps {
+  request: TrustRequest;
+  onAnswer(id: string, answer: TrustAnswer): void;
+}
+
+export function TrustPrompt({ request, onAnswer }: TrustPromptProps) {
+  const titleId = useId();
+  const firstRef = useRef<HTMLButtonElement>(null);
+  // Focus moves into the prompt so the keyboard answers it, not the board behind.
+  useEffect(() => {
+    firstRef.current?.focus();
+  }, [request.id]);
+
+  return (
+    // A native dialog, shown in place (not in the top layer) so it stays inside the host layer.
+    <dialog open role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="bb-trust" data-host-surface="trust">
+      {request.kind === "command" ? (
+        <CommandPrompt request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
+      ) : (
+        <DecisionPrompt key={request.id} request={request} titleId={titleId} firstRef={firstRef} onAnswer={onAnswer} />
+      )}
+    </dialog>
+  );
+}
+
+interface PartProps<T extends TrustRequest["kind"]> {
+  request: Extract<TrustRequest, { kind: T }>;
+  titleId: string;
+  firstRef: RefObject<HTMLButtonElement | null>;
+  onAnswer(id: string, answer: TrustAnswer): void;
+}
+
+function CommandPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"command">) {
+  const answer = (decision: "approve" | "approve-chat" | "deny") => onAnswer(request.id, { kind: "command", decision });
+  return (
+    <>
+      <h2 className="bb-trust-head">
+        <span id={titleId}>{`${request.actor} wants to run a command`}</span>
+        <span className="bb-trust-badge">needs you</span>
+      </h2>
+      <pre className="bb-trust-code">{request.command}</pre>
+      <div className="bb-trust-actions">
+        <button ref={firstRef} type="button" className="bb-trust-button" data-primary="" onClick={() => answer("approve")}>Approve</button>
+        <button type="button" className="bb-trust-button" onClick={() => answer("approve-chat")}>Approve for this chat</button>
+        <button type="button" className="bb-trust-button" data-quiet="" onClick={() => answer("deny")}>Deny</button>
+        {request.where ? <span className="bb-trust-where">{request.where}</span> : null}
+      </div>
+    </>
+  );
+}
+
+function DecisionPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"decision">) {
+  const [choice, setChoice] = useState(request.options[0]?.id ?? "");
+  const index = Math.max(0, request.options.findIndex((option) => option.id === choice));
+  const name = useId();
+  return (
+    <>
+      <h2 className="bb-trust-head"><span id={titleId}>{request.title}</span></h2>
+      {request.detail ? <p className="bb-trust-detail">{request.detail}</p> : null}
+      <div role="radiogroup" aria-labelledby={titleId} className="bb-trust-options">
+        {request.options.map((option, position) => (
+          <label key={option.id} className="bb-trust-option">
+            <input type="radio" name={name} value={option.id} checked={option.id === choice} onChange={() => setChoice(option.id)} />
+            <span className="bb-trust-letter" aria-hidden>{LETTERS[position]}</span>
+            {option.label}
+            {option.source ? <span className="bb-trust-source">{option.source}</span> : null}
+          </label>
+        ))}
+      </div>
+      <div className="bb-trust-actions">
+        <button ref={firstRef} type="button" className="bb-trust-button" data-primary="" disabled={!choice} onClick={() => onAnswer(request.id, { kind: "decision", optionId: choice })}>
+          {`Approve ${LETTERS[index]}`}
+        </button>
+        <button type="button" className="bb-trust-button" onClick={() => onAnswer(request.id, { kind: "decision", ask: true })}>Ask coordinator</button>
+      </div>
+    </>
+  );
+}

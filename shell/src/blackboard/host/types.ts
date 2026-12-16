@@ -1,0 +1,53 @@
+/**
+ * Shapes the host layer draws (spec 2797 → Protected core, composer states in
+ * `design/system/SysComposer`). The compose client (C3) produces them; until
+ * then the surface drives them locally.
+ */
+
+/** Where a compose turn is, as the composer shows it. Typing and rest follow from the field. */
+export type ComposerPhase =
+  | { kind: "idle" }
+  | { kind: "listening" }
+  | { kind: "thinking"; note: string; steps?: readonly string[]; step?: number }
+  | { kind: "done"; note: string }
+  | { kind: "error"; message: string };
+
+/** The composer's model picker. Auto picks the owner's default route. */
+export const COMPOSER_MODELS = [
+  { id: "auto", label: "Auto", hint: "picks for you" },
+  { id: "fast", label: "Fast", hint: "quick edits" },
+  { id: "deep", label: "Deep", hint: "big builds" },
+] as const;
+export type ComposerModel = (typeof COMPOSER_MODELS)[number]["id"];
+
+/** A `compose.ask` question: one question, a few answers. Drawn by the host, never by a view. */
+export interface ComposeAsk {
+  questionId: string;
+  text: string;
+  options: readonly string[];
+}
+
+/** A trust prompt: only the host draws the buttons that answer it. */
+export type TrustRequest =
+  | { kind: "command"; id: string; actor: string; command: string; where?: string }
+  | {
+      kind: "decision";
+      id: string;
+      title: string;
+      detail?: string;
+      options: ReadonlyArray<{ id: string; label: string; source?: string }>;
+    };
+
+export type TrustAnswer =
+  | { kind: "command"; decision: "approve" | "approve-chat" | "deny" }
+  | { kind: "decision"; optionId: string }
+  | { kind: "decision"; ask: true };
+
+/** Starter spaces offered on the empty board (spec → Decisions, empty first board). */
+export const STARTER_SPACES = [
+  { id: "desktop", label: "Desktop" },
+  { id: "canvas", label: "Canvas" },
+  { id: "daybook", label: "Daybook" },
+  { id: "orbit", label: "Orbit" },
+] as const;
+export type StarterSpaceId = (typeof STARTER_SPACES)[number]["id"];

@@ -14,6 +14,9 @@ export const SHELL_Z_INDEX = {
   // mac menu bar (standard + macOS-glass variants): floats above app windows
   // and the canvas but below the Windows taskbar, Settings, and hard gates.
   menuBar: 60,
+  // Blackboard views and the app frames inside them (spec 2797): one isolated
+  // stacking context, so no z-index a view spec or app sets can leave it.
+  blackboardViews: 1,
   appWindowMax: 500,
   fullscreenWindow: 600,
   fullscreenExit: 601,
@@ -22,6 +25,9 @@ export const SHELL_Z_INDEX = {
   desktopDrawerBackdrop: 640,
   desktopDrawer: 645,
   desktopHeader: 650,
+  // Blackboard host layer: composer, system button, questions and trust
+  // prompts drawn above every view, below Settings and hard gates.
+  blackboardHost: 650,
   // macOS Launchpad (macos-glass design): full-screen launcher take-over above
   // every app window and the dock, but below Settings and hard gates. Shares
   // the taskbar band; the two never co-render (different designs).
