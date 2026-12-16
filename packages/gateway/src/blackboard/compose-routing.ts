@@ -14,6 +14,11 @@
  *
  * Bedrock-backed Matrix AI models are not offered yet: their relay accepts
  * only streamed chat completions, and compose reads bounded JSON replies.
+ *
+ * On Auto, a turn's weight may move it to a lighter or stronger model on the
+ * same route (same access source and runner), when that route offers one: a
+ * single-node edit goes light, a new app or an owner-made block goes strong.
+ * An explicit model is never changed.
  */
 import { z } from "zod/v4";
 import { MATRIX_BEDROCK_SOURCE_ID, isEffectiveBedrockModel, type AiProviderSnapshotV3 } from "@matrix-os/contracts";
@@ -50,6 +55,42 @@ export class ComposeRefusal extends Error {
 
 const MAX_OPTIONS = 64;
 
+export type ComposeWeight = "light" | "standard" | "strong";
+
+const STRONG_REQUEST = /\b(?:app|tracker|crm|database)\b/i;
+const NEW_BLOCK = /\b(?:make|build|create|design|write)\b[^.\n]{0,40}\b(?:block|widget|component)\b|\bfork\b|\bopen as code\b/i;
+
+/** How much a turn asks for, from its request alone: read before the model runs. */
+export function composeWeight(input: { text: string; viewId?: string; nodeIds?: readonly string[] }): ComposeWeight {
+  const text = input.text.slice(0, 8_000);
+  if (NEW_BLOCK.test(text) || (!input.viewId && STRONG_REQUEST.test(text))) return "strong";
+  if (input.viewId && input.nodeIds?.length === 1) return "light";
+  return "standard";
+}
+
+const LIGHT_MODEL = /haiku|flash|mini|nano|lite|small|instant/i;
+const STRONG_MODEL = /opus|(?:^|[-_./])pro(?:$|[-_./])|ultra|large/i;
+
+export function modelTier(modelId: string): ComposeWeight {
+  if (LIGHT_MODEL.test(modelId)) return "light";
+  if (STRONG_MODEL.test(modelId)) return "strong";
+  return "standard";
+}
+
+/** A runnable model of the wanted tier on the same route as `base`, or `base`. */
+function weighted(snapshot: AiProviderSnapshotV3, base: ComposeRoute, weight: ComposeWeight, now: number): ComposeRoute {
+  if (weight === "standard" || modelTier(base.modelId) === weight) return base;
+  for (const source of snapshot.accessSources.slice(0, 32)) {
+    if (!source.eligibleModelIds.includes(base.modelId) || exact(snapshot, source.id, base.modelId, now)?.runner !== base.runner) continue;
+    for (const modelId of source.eligibleModelIds.slice(0, MAX_OPTIONS)) {
+      if (modelTier(modelId) !== weight) continue;
+      const route = exact(snapshot, source.id, modelId, now);
+      if (route && route.runner === base.runner && route.api === base.api) return route;
+    }
+  }
+  return base;
+}
+
 function compose(snapshot: AiProviderSnapshotV3, resolved: ResolvedBotRoute): ComposeRoute | null {
   const { modelId, api, maxOutputTokens } = resolved.route;
   if (api === "openai-responses") return null;
@@ -84,7 +125,7 @@ export function listComposeRoutes(snapshot: AiProviderSnapshotV3, now = Date.now
 }
 
 /** The route for `model`, or a `no_route` refusal. Never a route the snapshot does not mark runnable. */
-export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: ComposeModel, now = Date.now()): ComposeRoute {
+export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: ComposeModel, now = Date.now(), weight: ComposeWeight = "standard"): ComposeRoute {
   if (model !== "auto") {
     const route = exact(snapshot, model.accessSourceId, model.modelId, now);
     if (!route) throw new ComposeRefusal("no_route");
@@ -92,14 +133,14 @@ export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: Compo
   }
   try {
     const route = compose(snapshot, resolveBotRoute(snapshot, now));
-    if (route) return route;
+    if (route) return weighted(snapshot, route, weight, now);
   } catch (error) {
     if (!(error instanceof BotRouteError)) throw error;
   }
   const first = listComposeRoutes(snapshot, now)[0];
   const route = first ? exact(snapshot, first.accessSourceId, first.modelId, now) : null;
   if (!route) throw new ComposeRefusal("no_route");
-  return route;
+  return weighted(snapshot, route, weight, now);
 }
 
 /** Fails closed: an unreadable summary is no budget. Nothing is held by asking. */

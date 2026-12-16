@@ -20,7 +20,8 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { commitDraft } from "./compose-commit.js";
 import { emptyView, outline, TurnDraft } from "./compose-drafts.js";
 import { ComposeModelError } from "./compose-funded.js";
-import { ComposeRefusal, hasMatrixBudget, listComposeRoutes, resolveComposeRoute, type ComposeModel, type ComposeRoute } from "./compose-routing.js";
+import { overrideIssues, summaryWithNotes, TASTE_RULE_LABELS, turnOverrides } from "./compose-overrides.js";
+import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, resolveComposeRoute, type ComposeModel, type ComposeRoute } from "./compose-routing.js";
 import type { ComposeTurnStore } from "./compose-store.js";
 import { COMPOSE_LIMITS, ComposeLimitError, ComposeTurnRegistry, type ComposeLimits, type ComposeTurn } from "./compose-turns.js";
 import { createTurnTools, type ComposeFrame, type TurnHost } from "./compose-workspace.js";
@@ -64,6 +65,8 @@ export interface ComposeServiceDeps {
   /** Present only when Matrix AI funding is configured on this runtime. */
   funded?: { summary: FundedAiFundingSummaryReader };
   run: ComposeRunner;
+  /** The compose turn's system prompt: the built-in instructions plus the `matrix-blackboard` skill, loaded at startup. */
+  system?: string;
   sampleSources(principal: RequestPrincipal): Promise<unknown>;
   limits?: ComposeLimits;
   now?: () => number;
@@ -120,7 +123,8 @@ export class ComposeService implements TurnHost {
     if (this.closed) throw new ComposeLimitError("closed");
     const existing = input.context.viewId ? await this.deps.repository.getView(input.ownerId, input.context.viewId) : null;
     const signal = AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS);
-    const route = resolveComposeRoute(await this.deps.providers.getSnapshot({ signal }), input.model, this.now());
+    const weight = composeWeight({ text: input.text, ...input.context });
+    const route = resolveComposeRoute(await this.deps.providers.getSnapshot({ signal }), input.model, this.now(), weight);
     if (route.runner === "funded") {
       if (!this.deps.funded) throw new ComposeRefusal("no_route");
       if (!(await hasMatrixBudget(this.deps.funded.summary, signal))) throw new ComposeRefusal("no_budget");
@@ -227,8 +231,12 @@ export class ComposeService implements TurnHost {
     return this.deps.repository.getOrCreateSpace(ownerId);
   }
 
+  /** Every rule, plus the turn's own: an override only where the owner's words in this turn asked for one. */
   check(turn: ComposeTurn, view: BlackboardView) {
-    return validateView(view, { catalog: this.catalog, author: "kernel", ownerText: turn.text });
+    return [
+      ...validateView(view, { catalog: this.catalog, author: "kernel", ownerText: turn.text }),
+      ...overrideIssues(view, turn.draft.base, turn),
+    ];
   }
 
   blocks() {
@@ -271,12 +279,15 @@ export class ComposeService implements TurnHost {
   async commit(turn: ComposeTurn, summary: string): Promise<BlackboardToolResult> {
     const runtime = this.runtimes.get(turn)!;
     runtime.commits += 1;
-    runtime.committing = true;
-    let outcome: Awaited<ReturnType<typeof commitDraft>>;
-    try {
-      outcome = await commitDraft({ repository: this.deps.repository, ownerId: turn.ownerId, turnId: turn.id, draft: turn.draft, summary, turnText: turn.text });
-    } finally {
-      runtime.committing = false;
+    let leftOut: string[] = [];
+    let outcome = await this.commitOnce(turn, runtime, this.summaryFor(turn, summary, leftOut));
+    // After two failed repair rounds, the valid part of the draft is committed instead (spec 2797 → Steps 6).
+    if (!outcome.ok && outcome.code === "invalid" && runtime.commits >= MAX_COMMIT_ATTEMPTS && !runtime.deferredFailure) {
+      const kept = turn.draft.keepValid((view) => this.check(turn, view));
+      if (kept) {
+        leftOut = kept;
+        outcome = await this.commitOnce(turn, runtime, this.summaryFor(turn, summary, leftOut));
+      }
     }
     // A stop or timeout that arrived during the transaction lands now, unless the commit already did.
     if (!outcome.ok && runtime.deferredFailure) {
@@ -284,19 +295,38 @@ export class ComposeService implements TurnHost {
       return { ok: false, stop: true };
     }
     if (outcome.ok) {
+      const final = this.summaryFor(turn, summary, leftOut);
       turn.committed = true;
-      turn.result = { revision: outcome.revision, summary };
+      turn.result = { revision: outcome.revision, summary: final };
       this.registry.end(turn, "done");
       this.clearClock(turn);
       this.deps.service.committed(turn.ownerId, { viewId: turn.viewId, revision: outcome.revision, created: outcome.created, ops: turn.draft.ops, spaceRevision: outcome.spaceRevision });
-      this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: outcome.revision, summary });
+      this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: outcome.revision, summary: final });
       this.record(turn, "done");
-      return { ok: true, revision: outcome.revision };
+      return { ok: true, revision: outcome.revision, ...(leftOut.length > 0 ? { leftOut } : {}) };
     }
     if (outcome.code === "nothing") return { ok: false, message: "Nothing to save. Patch the draft first, or reply without committing." };
     if (outcome.code === "invalid" && runtime.commits < MAX_COMMIT_ATTEMPTS) return { ok: false, issues: outcome.issues };
     this.fail(turn, outcome.code);
     return { ok: false, stop: true };
+  }
+
+  private async commitOnce(turn: ComposeTurn, runtime: Runtime, summary: string) {
+    runtime.committing = true;
+    try {
+      return await commitDraft({ repository: this.deps.repository, ownerId: turn.ownerId, turnId: turn.id, draft: turn.draft, summary, turnText: turn.text });
+    } finally {
+      runtime.committing = false;
+    }
+  }
+
+  /** The model's summary plus what the owner must know: rules set aside at their request, and blocks left out. */
+  private summaryFor(turn: ComposeTurn, summary: string, leftOut: string[]): string {
+    const notes: string[] = [];
+    const rules = turnOverrides(turn.draft.doc, turn.id);
+    if (rules.length > 0) notes.push(`Set aside: ${rules.map((rule) => TASTE_RULE_LABELS[rule]).join(", ")}`);
+    if (leftOut.length > 0) notes.push(`Left out: ${leftOut.join(", ")}`);
+    return summaryWithNotes(summary, notes);
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
@@ -313,13 +343,13 @@ export class ComposeService implements TurnHost {
       return this.fail(turn, "unavailable");
     }
     const prompt = composeUserMessage({
-      text: turn.text, viewId: turn.viewId, isNewView: turn.draft.isNew,
+      text: turn.text, viewId: turn.viewId, isNewView: turn.draft.isNew, turnId: turn.id,
       ...(runtime.nodeIds ? { nodeIds: runtime.nodeIds } : {}),
       ...(turn.draft.isNew ? {} : { outline: outline(turn.draft.doc) }),
       ...(answered ? { answered } : {}),
     });
     const controller = turn.controller;
-    this.deps.run({ route: runtime.route, turnId: turn.id, deps, system: COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal }).then(
+    this.deps.run({ route: runtime.route, turnId: turn.id, deps, system: this.deps.system ?? COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal }).then(
       (result) => this.settle(turn, controller, result),
       (error: unknown) => this.settleError(turn, controller, error),
     );

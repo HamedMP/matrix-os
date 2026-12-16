@@ -9,6 +9,7 @@ import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Kysely } from "kysely";
 import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
+import { composeSystemPrompt, loadBlackboardSkill } from "@matrix-os/kernel";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAiFundingSummaryReader } from "../funded-ai-funding-summary-client.js";
@@ -140,8 +141,11 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   // 6. Compose turns: the kernel tool factory gets these dependencies per turn, resolved now.
   const composeOptions = options.compose;
   const fundedProvider = composeOptions?.fundedCredentialProvider;
+  // The `matrix-blackboard` skill joins every compose turn's system prompt; without the file, turns run on the instructions alone.
+  const system = composeOptions?.providers ? composeSystemPrompt(await loadBlackboardSkill()) : undefined;
   const compose = composeOptions?.providers ? new ComposeService({
     repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log,
+    ...(system ? { system } : {}),
     ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
     sampleSources: createSourceSampler(createBlackboardOps({
       ...options.ops, permissions: samplingPermissions, views: service, log,

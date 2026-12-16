@@ -32,6 +32,8 @@ export interface DraftIssue {
 export type DraftApply = { ok: true; issues: DraftIssue[] } | { ok: false; issues: DraftIssue[] };
 
 const MAX_OUTLINE_LINES = 200;
+/** Steps the last-round fallback may take: each restores or drops one block. */
+const MAX_KEEP_STEPS = 30;
 
 function issue(rule: string, message: string): DraftIssue[] {
   return [{ rule, message }];
@@ -88,6 +90,41 @@ export class TurnDraft {
     return { ok: true, issues: strip(issues) };
   }
 
+  /**
+   * After the last repair round (spec 2797 → Steps 6): the draft minus what
+   * still breaks a rule. Each step takes the first block the checker names: a
+   * block this turn added is dropped, a block it changed is restored to the
+   * stored version (keeping its children), and a container whose own content
+   * is unchanged gives up its last changed child instead. The result is
+   * committed only if it passes every rule and still changes something.
+   * Returns what was left out, or null when nothing valid is left.
+   */
+  keepValid(check: (view: BlackboardView) => ViewIssue[]): string[] | null {
+    const baseNodes = ownIndex(this.base);
+    let doc = this.doc;
+    const extra: JsonPatchOp[] = [];
+    const leftOut: string[] = [];
+    for (let step = 0; step < MAX_KEEP_STEPS; step += 1) {
+      const target = check(doc).find((entry) => entry.nodeId)?.nodeId;
+      if (target === undefined) break;
+      const revert = revertStep(doc, target, baseNodes);
+      if (!revert) return null;
+      try {
+        doc = applyPatchWithInverse(doc, [revert.op]).document;
+      } catch (error) {
+        if (error instanceof PatchError) return null;
+        throw error;
+      }
+      extra.push(revert.op);
+      if (!leftOut.includes(revert.label)) leftOut.push(revert.label);
+    }
+    if (check(doc).length > 0 || stable(doc) === stable(this.base)) return null;
+    if (this.ops.length + extra.length > BLACKBOARD_LIMITS.maxPatchOps) return null;
+    this.doc = doc;
+    this.ops.push(...extra);
+    return leftOut;
+  }
+
   /** Stages a space change for the commit. `home` may name this turn's new view. */
   stageSpace(patch: SpacePatch, current: { space: Space; revision: number }): DraftApply {
     const merged = { ...(this.space?.patch ?? {}), ...patch };
@@ -100,6 +137,61 @@ export class TurnDraft {
     this.space = { patch: merged, baseRevision: this.space?.baseRevision ?? current.revision };
     return { ok: true, issues: [] };
   }
+}
+
+/** JSON with sorted keys, so content compares equal whatever order patches wrote it in. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function own(node: ViewNode): Omit<ViewNode, "children"> {
+  const { children: _children, ...rest } = node;
+  return rest;
+}
+
+function ownIndex(view: BlackboardView): Map<string, Omit<ViewNode, "children">> {
+  const index = new Map<string, Omit<ViewNode, "children">>();
+  const stack: ViewNode[] = [view.root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    index.set(node.id, own(node));
+    stack.push(...(node.children ?? []));
+  }
+  return index;
+}
+
+function locate(root: ViewNode, id: string): { node: ViewNode; path: string } | null {
+  const stack: Array<[ViewNode, string]> = [[root, "/root"]];
+  while (stack.length > 0) {
+    const [node, path] = stack.pop()!;
+    if (node.id === id) return { node, path };
+    (node.children ?? []).forEach((child, index) => stack.push([child, `${path}/children/${index}`]));
+  }
+  return null;
+}
+
+function revertStep(doc: BlackboardView, nodeId: string, base: Map<string, Omit<ViewNode, "children">>): { op: JsonPatchOp; label: string } | null {
+  const found = locate(doc.root, nodeId);
+  if (!found) return null;
+  const { node, path } = found;
+  const before = base.get(node.id);
+  if (!before) {
+    return path === "/root" ? null : { op: { op: "remove", path }, label: `the new ${node.type}` };
+  }
+  if (stable(own(node)) !== stable(before)) {
+    return { op: { op: "replace", path, value: { ...before, ...(node.children ? { children: node.children } : {}) } }, label: `changes to ${before.type}` };
+  }
+  const children = node.children ?? [];
+  for (let index = children.length - 1; index >= 0; index -= 1) {
+    const child = children[index]!;
+    const old = base.get(child.id);
+    if (!old || stable(own(child)) !== stable(old)) return revertStep(doc, child.id, base);
+  }
+  return null;
 }
 
 /** Each node as its own content plus its children's ids, and each top-level field. */

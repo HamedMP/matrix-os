@@ -4,7 +4,8 @@
  * aside with an `override` naming that rule, which only the owner's request
  * should cause (the compose turn records it; overrides never travel with a
  * gallery import). Right-chart and contrast are checked where their inputs
- * exist: chart choice at compose time (B4), theme contrast on space changes (C4).
+ * exist: chart choice is taught by the `matrix-blackboard` skill and scored by
+ * tests/blackboard-evals, theme contrast is checked on space changes (C4).
  */
 import {
   checkBinding,

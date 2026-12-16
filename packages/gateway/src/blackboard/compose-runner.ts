@@ -33,6 +33,6 @@ export function createComposeRunner(deps: {
       throw new ComposeModelError("model");
     }
     if (!env) throw new ComposeModelError("model");
-    return runComposeKernelTurn({ deps: input.deps, prompt: input.prompt, model: input.route.modelId, env, signal: input.signal });
+    return runComposeKernelTurn({ deps: input.deps, system: input.system, prompt: input.prompt, model: input.route.modelId, env, signal: input.signal });
   };
 }

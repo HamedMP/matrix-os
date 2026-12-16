@@ -104,5 +104,5 @@ export type {
   BlackboardToolDeps,
   BlackboardToolResult,
 } from "./tools/blackboard.js";
-export { COMPOSE_SYSTEM_PROMPT, composeUserMessage, fenceSourceSamples } from "./tools/blackboard-prompt.js";
+export { BLACKBOARD_SKILL_PATH, COMPOSE_SYSTEM_PROMPT, composeSystemPrompt, composeUserMessage, fenceSourceSamples, loadBlackboardSkill } from "./tools/blackboard-prompt.js";
 export type { ComposeMessageInput } from "./tools/blackboard-prompt.js";

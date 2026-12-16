@@ -13,6 +13,8 @@ import { COMPOSE_SYSTEM_PROMPT } from "./tools/blackboard-prompt.js";
  */
 export interface ComposeKernelTurnOptions {
   deps: BlackboardToolDeps;
+  /** The system prompt the gateway built (instructions plus the skill); the instructions alone when absent. */
+  system?: string;
   prompt: string;
   model: string;
   /** The launch environment for the turn's own credential (an owner key or login), from the gateway. */
@@ -63,7 +65,7 @@ export async function runComposeKernelTurn(options: ComposeKernelTurnOptions): P
         allowedTools: [...BLACKBOARD_IPC_TOOL_NAMES],
         settingSources: [],
         persistSession: false,
-        systemPrompt: COMPOSE_SYSTEM_PROMPT,
+        systemPrompt: options.system ?? COMPOSE_SYSTEM_PROMPT,
         maxTurns: options.maxTurns ?? DEFAULT_MAX_TURNS,
         canUseTool: async () => ({ behavior: "deny" as const, message: "Only blackboard tools run in a compose turn" }),
         hooks: { PreToolUse: [{ matcher: ".*", hooks: [composeToolGuard()] }] },
