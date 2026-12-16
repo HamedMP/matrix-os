@@ -5,15 +5,18 @@ import { describe, expect, it } from "vitest";
 import { BlockTypeSchema, checkViewStructure, parseView, ViewNodeSchema } from "@matrix-os/contracts/blackboard";
 import { BUILT_IN_BLOCKS, blockRegistry, knownBlockTypes } from "../../../packages/blocks/src/index";
 
-const A3_TYPES = [
+const CORE_TYPES = [
   "layout.stack", "layout.grid", "layout.split", "layout.tabs", "layout.page",
   "stat", "stat.trend", "list", "table", "feed", "keyvalue", "empty", "skeleton", "text", "badge",
+  "chart.line", "chart.area", "chart.bar", "chart.donut", "chart.rank", "chart.spark",
+  "chat.message", "chat.thread", "chat.suggestions", "agent.card", "app.tile",
+  "button", "chip", "input.text", "form",
 ];
 
 describe("built-in block manifests", () => {
-  it("registers the 15 core blocks once each", () => {
+  it("registers the 30 core blocks once each", () => {
     const types = BUILT_IN_BLOCKS.map((block) => block.manifest.type);
-    expect([...types].sort()).toEqual([...A3_TYPES].sort());
+    expect([...types].sort()).toEqual([...CORE_TYPES].sort());
     expect(new Set(types).size).toBe(types.length);
   });
 
@@ -38,7 +41,7 @@ describe("built-in block manifests", () => {
       expect(manifest.props.safeParse(example.node.props ?? {}).success, example.prompt).toBe(true);
       for (const key of Object.keys(example.node.bind ?? {})) expect(Object.keys(manifest.binds)).toContain(key);
     }
-    for (const childType of manifest.children?.types ?? []) expect(A3_TYPES).toContain(childType);
+    for (const childType of manifest.children?.types ?? []) expect(CORE_TYPES).toContain(childType);
   });
 
   it("defaults every prop, so an empty props object is valid", () => {
