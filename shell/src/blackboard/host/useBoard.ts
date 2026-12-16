@@ -8,7 +8,7 @@
  * (`document.ts`). Every request has a timeout; failures surface as one
  * generic message, never the server's words.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BlackboardView, Space } from "@matrix-os/contracts/blackboard";
 import { logFailure } from "../compose/messages";
@@ -57,12 +57,14 @@ export function useSpace(gatewayUrl: string): SpaceState {
 
 interface LiveResults {
   viewId: string | null;
+  /** The saved state the frames arrived under: a new state (another Chat) starts over. */
+  state: string;
   results: SourceResults;
   /** Stream sources' events since the fetch, folded on read (`chats/stream.ts`). */
   events: Record<string, SourceResults[string][]>;
 }
 
-const NO_LIVE: LiveResults = { viewId: null, results: {}, events: {} };
+const NO_LIVE: LiveResults = { viewId: null, state: "{}", results: {}, events: {} };
 
 /** Remembers a stream event; a snapshot starts the list again. Bounded like the thread. */
 function remember(events: SourceResults[string][] = [], result: SourceResults[string]): SourceResults[string][] {
@@ -74,7 +76,8 @@ function remember(events: SourceResults[string][] = [], result: SourceResults[st
  * The view's source results: fetched once per view, set of sources and saved
  * state (owner edits and drafts do not refetch), with live updates on top.
  * Live results are bounded by the view's sources and dropped when the view
- * changes. Chat streams are folded into message lists.
+ * or its saved state changes (`state.set`). Chat streams are folded into
+ * message lists.
  */
 export function useViewData(gatewayUrl: string, view: BlackboardView | null, socket: BlackboardSocket): { results: SourceResults | null; failed: boolean } {
   const viewId = view?.id ?? null;
@@ -98,6 +101,11 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
   // A stable set, so a save does not re-follow the view.
   const streamKey = [...streamSources(view)].sort().join(",");
   const streams = useMemo<ReadonlySet<string>>(() => new Set(streamKey ? streamKey.split(",") : []), [streamKey]);
+  // Read by the frame listener, so a new state does not re-follow the view.
+  const savedState = useRef(state);
+  useEffect(() => {
+    savedState.current = state;
+  }, [state]);
 
   useEffect(() => {
     if (!viewId) return undefined;
@@ -106,7 +114,8 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
       if (event.kind !== "frame" || event.frame.type !== "source.changed" || event.frame.viewId !== viewId) return;
       const { source, result } = event.frame;
       setLive((previous) => {
-        const same = previous.viewId === viewId ? previous : { ...NO_LIVE, viewId };
+        const current = savedState.current;
+        const same = previous.viewId === viewId && previous.state === current ? previous : { ...NO_LIVE, viewId, state: current };
         if (streams.has(source)) return { ...same, events: { ...same.events, [source]: remember(same.events[source], result) } };
         return { ...same, results: { ...same.results, [source]: result } };
       });
@@ -121,14 +130,14 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
     const fetched = key.length === 0 ? {} : data.data ?? null;
     if (!fetched) return null;
     const folded = foldResults(streams, fetched);
-    if (live.viewId !== viewId) return folded;
+    if (live.viewId !== viewId || live.state !== state) return folded;
     const merged: SourceResults = { ...folded, ...live.results };
     for (const [name, events] of Object.entries(live.events)) {
       const start = merged[name];
       merged[name] = events.reduce<SourceResults[string] | undefined>((list, next) => foldStream(list, next), start) ?? { ok: false };
     }
     return merged;
-  }, [key, data.data, streams, live, viewId]);
+  }, [key, data.data, streams, live, viewId, state]);
   return { results, failed: data.isError };
 }
 

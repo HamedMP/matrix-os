@@ -1,0 +1,33 @@
+{
+  "kind": "app",
+  "name": "Inbox",
+  "sources": {
+    "notifications": { "op": "notifications.list", "input": { "limit": 50 }, "live": true },
+    "chats": { "op": "chats.list", "input": { "limit": 50 }, "live": true }
+  },
+  "root": {
+    "id": "n_inbox",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      { "id": "n_urgent", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Needs you" }, "bind": { "value": "notifications | filter:urgency=high | count" } },
+      { "id": "n_approvals", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Waiting for approval" }, "bind": { "value": "chats | filter:attention=approval_required | count" } },
+      { "id": "n_questions", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Waiting for an answer" }, "bind": { "value": "chats | filter:attention=input_required | count" } },
+      {
+        "id": "n_queue",
+        "type": "notification.list",
+        "layout": { "span": 8 },
+        "emphasis": "hero",
+        "props": { "label": "Inbox", "max": 50 },
+        "bind": { "rows": "notifications" }
+      },
+      {
+        "id": "n_waiting",
+        "type": "list",
+        "layout": { "span": 4 },
+        "props": { "label": "Chats waiting on you", "primary": "title", "secondary": "preview", "meta": "updatedAt", "metaFormat": "ago" },
+        "bind": { "rows": "chats | filter:attention=approval_required" }
+      }
+    ]
+  }
+}

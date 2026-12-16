@@ -7,12 +7,14 @@
  * prompt opens over `/ws/blackboard`; approving there runs the action.
  *
  * Host ops (`view.open`, `view.back`, `state.set`, `toast`) never leave the
- * browser and are not sent. A draft from a running turn is not saved, so its
- * events run nothing.
+ * browser: they run in the shell (`host-ops.ts`, `useHostOps.ts`) and are
+ * never sent. A draft from a running turn is not saved, so its events run
+ * nothing.
  */
 import { useState } from "react";
 import { HOST_ACTION_OPS, type BlackboardView, type ViewNode } from "@matrix-os/contracts/blackboard";
 import { gatewayHref } from "./gateway-href";
+import { hostOpFor, type HostOp } from "./host-ops";
 
 const TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 8 * 1024;
@@ -24,6 +26,8 @@ export interface ActionBody {
   nodeId: string;
   event: string;
   row?: Record<string, unknown>;
+  /** The view's state as the owner sees it, so `{{ state.x }}` reads a `state.set` that is not saved yet. */
+  state?: Record<string, unknown>;
   params?: Record<string, unknown>;
 }
 
@@ -48,13 +52,19 @@ export function gatewayAction(view: BlackboardView, nodeId: string, event: strin
   return action;
 }
 
-/** The request body for an event: its `row` fills `{{ row.x }}`, the rest fills `{{ params.x }}`. Null when it cannot be sent. */
-export function actionBody(nodeId: string, event: string, payload: unknown): ActionBody | null {
+/**
+ * The request body for an event: its `row` fills `{{ row.x }}`, the rest fills
+ * `{{ params.x }}`, and the view's current state fills `{{ state.x }}`. Null
+ * when it cannot be sent.
+ */
+export function actionBody(nodeId: string, event: string, payload: unknown, state?: Record<string, unknown>): ActionBody | null {
   if (!EVENT_NAME.test(event)) return null;
   const { row, ...params } = isRecord(payload) ? payload : {};
+  const current = isRecord(state) ? state : {};
   const body: ActionBody = {
     nodeId, event,
     ...(isRecord(row) ? { row } : {}),
+    ...(Object.keys(current).length > 0 ? { state: current } : {}),
     ...(Object.keys(params).length > 0 ? { params } : {}),
   };
   return new TextEncoder().encode(JSON.stringify(body)).length <= MAX_BODY_BYTES ? body : null;
@@ -83,14 +93,26 @@ export async function runViewAction(gatewayUrl: string, viewId: string, body: Ac
 }
 
 /**
- * Runs block events of the saved view. `failed` is true after an action that
+ * Runs block events of the saved view: host ops in the shell through `host`,
+ * App OS actions through the gateway. `failed` is true after an action that
  * did not reach the gateway or was refused by it, until the next one.
  */
-export function useViewActions(gatewayUrl: string, saved: BlackboardView | null): { act(nodeId: string, event: string, payload: unknown): void; failed: boolean } {
+export function useViewActions(
+  gatewayUrl: string,
+  saved: BlackboardView | null,
+  host: { run(op: HostOp, view: BlackboardView): void },
+): { act(nodeId: string, event: string, payload: unknown): void; failed: boolean } {
   const [failed, setFailed] = useState(false);
   const act = (nodeId: string, event: string, payload: unknown) => {
-    if (!saved || !gatewayAction(saved, nodeId, event)) return;
-    const body = actionBody(nodeId, event, payload);
+    if (!saved) return;
+    const hostOp = hostOpFor(saved, nodeId, event, payload);
+    if (hostOp !== undefined) {
+      if (hostOp) host.run(hostOp, saved);
+      else console.warn("[blackboard] host op refused:", event);
+      return;
+    }
+    if (!gatewayAction(saved, nodeId, event)) return;
+    const body = actionBody(nodeId, event, payload, saved.state);
     if (!body) return;
     setFailed(false);
     void runViewAction(gatewayUrl, saved.id, body).then((outcome) => setFailed(outcome === "failed"));

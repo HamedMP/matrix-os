@@ -1,0 +1,71 @@
+{
+  "kind": "app",
+  "name": "Tasks",
+  "apps": ["todo"],
+  "state": { "task": null },
+  "sources": {
+    "open": { "op": "db.find", "input": { "app": "todo", "table": "tasks", "where": { "status": "open" }, "orderBy": { "due": "asc" }, "limit": 200 }, "live": true },
+    "finished": { "op": "db.count", "input": { "app": "todo", "table": "tasks", "where": { "status": "done" } }, "live": true },
+    "current": { "op": "db.find", "input": { "app": "todo", "table": "tasks", "where": { "id": "{{ state.task }}" }, "limit": 1 } }
+  },
+  "root": {
+    "id": "n_tasks",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      { "id": "n_open_count", "type": "stat", "layout": { "span": 6 }, "emphasis": "hero", "props": { "label": "Open tasks" }, "bind": { "value": "open | count" } },
+      { "id": "n_done_count", "type": "stat", "layout": { "span": 6 }, "props": { "label": "Done" }, "bind": { "value": "finished" } },
+      {
+        "id": "n_list",
+        "type": "list",
+        "layout": { "span": 7 },
+        "props": { "label": "Next up", "primary": "title", "secondary": "project", "meta": "due", "metaFormat": "date:MMM d", "max": 200 },
+        "bind": { "rows": "open" },
+        "actions": { "rowSelect": { "op": "state.set", "input": { "task": "{{ row.id }}" } } }
+      },
+      {
+        "id": "n_picked",
+        "type": "layout.stack",
+        "layout": { "span": 5 },
+        "props": { "gap": "sm" },
+        "children": [
+          {
+            "id": "n_task",
+            "type": "keyvalue",
+            "props": {
+              "label": "Task",
+              "fields": [
+                { "field": "title", "label": "Title" },
+                { "field": "due", "label": "Due", "format": "date:MMM d" },
+                { "field": "priority", "label": "Priority" },
+                { "field": "project", "label": "Project" }
+              ]
+            },
+            "bind": { "record": "current | first" }
+          },
+          {
+            "id": "n_finish",
+            "type": "button",
+            "props": { "label": "Mark done", "variant": "secondary" },
+            "actions": { "press": { "op": "db.update", "input": { "app": "todo", "table": "tasks", "id": "{{ state.task }}", "data": { "status": "done", "done": true } } } }
+          }
+        ]
+      },
+      {
+        "id": "n_new",
+        "type": "form",
+        "layout": { "span": 12 },
+        "props": {
+          "fields": [
+            { "name": "title", "label": "Task", "required": true },
+            { "name": "project", "label": "Project" }
+          ],
+          "submitLabel": "Add task"
+        },
+        "actions": {
+          "submit": { "op": "db.insert", "input": { "app": "todo", "table": "tasks", "data": { "title": "{{ params.values.title }}", "project": "{{ params.values.project }}", "status": "open", "done": false } } }
+        }
+      }
+    ]
+  }
+}

@@ -68,6 +68,11 @@ describe("blackboard surface", () => {
         home = VIEW_ID;
         return respond({ viewId: VIEW_ID, created: true }, starterStatus);
       }
+      if (url.endsWith("/api/blackboard/suggested/money")) {
+        if (starterStatus >= 400) return respond({ error: "pg: relation 10.0.0.5" }, starterStatus);
+        home = VIEW_ID;
+        return respond({ viewId: VIEW_ID, created: true, home: true }, starterStatus);
+      }
       if (url.endsWith(`/api/blackboard/views/${VIEW_ID}`)) return respond({ view, revision: 1 });
       if (url.endsWith(`/api/blackboard/views/${VIEW_ID}/data`)) return respond({ apps: { ok: true, data: [{ slug: "a" }, { slug: "b" }, { slug: "c" }] } });
       return respond({}, 404);
@@ -142,6 +147,31 @@ describe("blackboard surface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
     expect(await screen.findByText(/could not set up that space/i)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/ENOENT|shell-templates/);
+    expect(screen.getByRole("list", { name: "Suggestions" })).toBeTruthy();
+  });
+
+  it("adds a suggested app through the gateway with one tap and opens it", async () => {
+    surface();
+    fireEvent.click(await screen.findByRole("button", { name: "start from someone's" }));
+    const apps = screen.getByRole("list", { name: "Suggested apps" });
+    expect(Array.from(apps.querySelectorAll("button"), (button) => button.textContent)).toEqual(["Notes", "Tasks", "Inbox", "Agent board", "Money"]);
+    fireEvent.click(screen.getByRole("button", { name: "Money" }));
+    expect(await screen.findByText("Apps installed")).toBeTruthy();
+    const calls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/blackboard/suggested/money"));
+    expect(calls).toHaveLength(1);
+    const init = calls[0]![1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(String(init.body)).mutationId).toMatch(/^m_[a-f0-9]{32}$/);
+  });
+
+  it("says so in the host's words when a suggested app cannot be added", async () => {
+    starterStatus = 503;
+    surface();
+    fireEvent.click(await screen.findByRole("button", { name: "start from someone's" }));
+    fireEvent.click(screen.getByRole("button", { name: "Money" }));
+    expect(await screen.findByText(/could not add that app/i)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/10\.0\.0\.5|pg:/);
     expect(screen.getByRole("list", { name: "Suggestions" })).toBeTruthy();
   });
 

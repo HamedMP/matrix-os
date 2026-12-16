@@ -67,6 +67,11 @@ function WebBoard({ gatewayUrl }: { gatewayUrl: string }) {
             <ShellNotificationCard role="alert" className="bb-toast" data-tone="error">{board.alert}</ShellNotificationCard>
           </ShellNotificationPortal>
         ) : null}
+        {board.toast ? (
+          <ShellNotificationPortal>
+            <ShellNotificationCard role="status" className="bb-toast" data-tone={board.toast.tone === "failed" ? "error" : board.toast.tone ?? "done"}>{board.toast.message}</ShellNotificationCard>
+          </ShellNotificationPortal>
+        ) : null}
       </>}
     />
   );

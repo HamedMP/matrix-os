@@ -37,12 +37,13 @@ export class BuiltinViewLibrary {
   }
 }
 
-function liveCopy(db: BlackboardRepository["kysely"], ownerId: string, id: BuiltinViewId) {
+/** The owner's live view copied from a template, by the origin it records. */
+export function liveCopy(db: BlackboardRepository["kysely"], ownerId: string, origin: string) {
   return db
     .selectFrom("blackboard_view")
     .select("id")
     .where("owner_id", "=", ownerId)
-    .where("forked_from", "=", builtinOrigin(id))
+    .where("forked_from", "=", origin)
     .where("deleted_at", "is", null)
     .limit(1)
     .executeTakeFirst();
@@ -62,7 +63,7 @@ export async function ensureBuiltinView(
     return await repository.kysely.transaction().execute(async (tx) => {
       await repository.getOrCreateSpace(ownerId, tx);
       await tx.selectFrom("blackboard_space").select("owner_id").where("owner_id", "=", ownerId).forUpdate().executeTakeFirstOrThrow();
-      const existing = await liveCopy(tx, ownerId, id);
+      const existing = await liveCopy(tx, ownerId, builtinOrigin(id));
       if (existing) return { viewId: existing.id, created: false };
       const { kind, name, ...spec } = template;
       const created = await repository.createView(ownerId, { kind, name, spec, createdBy: "owner", forkedFrom: builtinOrigin(id) }, tx);
@@ -70,7 +71,7 @@ export async function ensureBuiltinView(
     });
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
-    const winner = await liveCopy(repository.kysely, ownerId, id);
+    const winner = await liveCopy(repository.kysely, ownerId, builtinOrigin(id));
     if (!winner) throw error;
     return { viewId: winner.id, created: false };
   }

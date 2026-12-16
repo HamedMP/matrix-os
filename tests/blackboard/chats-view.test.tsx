@@ -6,7 +6,9 @@
 // compose turns while a Chat is open (or sending past the view's scopes
 // instead of through its `chats.send` action); an agent's approval answered
 // by anything but the host's prompt, or the prompt vanishing before the Chat
-// confirms; server words reaching the owner.
+// confirms; picking another Chat in the list not switching the open Chat
+// (or showing the first Chat's streamed lines in the second); server words
+// reaching the owner.
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -109,7 +111,7 @@ describe("Chats on the blackboard", () => {
     actionStatus = 200;
     patches = [];
     FakeSocket.reset();
-    useOpenView.setState({ opened: null });
+    useOpenView.setState({ opened: null, trail: [] });
     useBlackboardAvailability.setState({ available: true });
     useDesktopMode.setState({ mode: "blackboard", previousMode: null, _hydrated: true });
     fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -134,7 +136,9 @@ describe("Chats on the blackboard", () => {
           ] },
           thread: chat === CHAT_A
             ? { ok: true, data: { type: "snapshot", messages: [message("m1", "Add an import button", "user"), message("m2", "Done. The form fills in.")] } }
-            : { ok: false, error: { code: "invalid_request", message: "pg: relation 10.0.0.5" } },
+            : chat === CHAT_B
+              ? { ok: true, data: { type: "snapshot", messages: [message("b1", "The weekly numbers are in.")] } }
+              : { ok: false, error: { code: "invalid_request", message: "pg: relation 10.0.0.5" } },
         });
       }
       if (pathname === `/api/blackboard/views/${CHATS_ID}/actions`) {
@@ -198,6 +202,25 @@ describe("Chats on the blackboard", () => {
     expect(await within(views).findAllByText("Reviewer has a look next")).toHaveLength(1);
     expect(within(views).getByText("Done. The form fills in.")).toBeTruthy();
     expect(patches).toEqual([]);
+  });
+
+  it("switches the open Chat when the owner picks another in the list, in the shell", async () => {
+    stored = { chat: CHAT_A };
+    const { container } = await openChats();
+    const views = container.querySelector<HTMLElement>("[data-blackboard-views]")!;
+    await within(views).findByText("Done. The form fills in.");
+    act(() => FakeSocket.latest().accept());
+    act(() => FakeSocket.latest().emit({ type: "source.changed", viewId: CHATS_ID, source: "thread", result: { ok: true, data: { type: "snapshot", messages: [message("m9", "A line from the first Chat")] } } }));
+    await within(views).findByText("A line from the first Chat");
+    fireEvent.click(within(views).getByRole("button", { name: /Weekly review/ }));
+    // state.set is an owner edit to the view's state; it never goes to the actions route.
+    await waitFor(() => expect(patches).toEqual([{ baseRevision: 1, mutationId: expect.any(String), ops: [{ op: "add", path: "/state/chat", value: CHAT_B }], summary: "Changed what the view shows" }]), { timeout: 3000 });
+    expect(calls("POST", `/views/${CHATS_ID}/actions`)).toHaveLength(0);
+    expect(await within(views).findByText("The weekly numbers are in.")).toBeTruthy();
+    expect(within(views).queryByText("A line from the first Chat")).toBeNull();
+    expect(within(views).getByRole("button", { name: /Weekly review/ }).getAttribute("aria-current")).toBe("page");
+    const field = screen.getByRole("textbox", { name: /tell matrix/i });
+    await waitFor(() => expect(field.getAttribute("placeholder")).toBe("Message Weekly review"));
   });
 
   it("makes the composer the open Chat's input, sending through the view's chats.send action", async () => {

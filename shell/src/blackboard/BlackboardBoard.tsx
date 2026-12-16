@@ -6,7 +6,8 @@
  * (`desktop/src/renderer/src/blackboard`). `useBlackboardBoard` runs the
  * board: the owner's space, the open view with its live data, the running
  * turn's draft and the owner's unsaved edits, compose turns, block actions,
- * selection, Undo, Versions, safe mode and chat views (the composer as the open
+ * selection, Undo, Versions, safe mode, host ops from blocks (`view.open`,
+ * `view.back`, `state.set`, `toast`) and chat views (the composer as the open
  * Chat's input, its approvals as trust prompts). `BlackboardFrame` draws it under
  * the host layer. A surface adds only what it owns (its Settings, its Chats,
  * its notification host) through the frame's props and `BlackboardHostProvider`;
@@ -29,6 +30,7 @@ import type { SystemPlaces } from "./host/SystemButton";
 import type { ComposerModel } from "./host/types";
 import { useBoardWidth, useSpace } from "./host/useBoard";
 import { useBlackboardRuntime } from "./host/useBlackboardRuntime";
+import { useHostOps } from "./host/useHostOps";
 import { useBoardView } from "./host/useBoardView";
 import { useOwnerBlocks } from "./host/useOwnerBlocks";
 import { useStarter } from "./host/useStarter";
@@ -65,8 +67,9 @@ export function useBlackboardBoard(gatewayUrl: string) {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const undo = useUndo(gatewayUrl, compose, doc, space);
   const ownerBlocks = useOwnerBlocks(gatewayUrl);
+  const hostOps = useHostOps(space, doc);
   // Only a saved view runs actions: a running turn's draft is not stored yet.
-  const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable);
+  const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable, hostOps);
   const starter = useStarter(gatewayUrl);
 
   const send = (text: string) => {
@@ -89,6 +92,8 @@ export function useBlackboardBoard(gatewayUrl: string) {
   return {
     gatewayUrl, loaded, failed, runtime, board, target, width, model, setModel, ask, safe,
     versionsOpen, setVersionsOpen, ownerBlocks, actions, starter, move, view, theme, composer, chats,
+    /** A notice a view asked the host to draw (`toast`), for a few seconds. */
+    toast: hostOps.toast,
     /** The board's message for the owner, if any. */
     alert: firstNotice(alertOf(failed || board.failed, board.notice, actions.failed), starter.notice, chats.notice),
   };
@@ -123,6 +128,7 @@ export function BlackboardFrame({ board, ownerBlockFrames, settings, places, not
           views={<BoardViews view={drawn.view} wrap={drawn.wrap} results={board.board.results} width={board.width} drafted={board.board.drafted} selectedId={target.outlined}
             onAction={board.actions.act} owner={safe ? undefined : { blocks: board.ownerBlocks, theme, gatewayUrl, framed: ownerBlockFrames }} />}
           onStarter={board.starter.choose}
+          onSuggestedApp={board.starter.chooseApp}
           starting={board.starter.busy}
           menu={<NodeMenu view={board.view} editable={board.board.editable} onMove={board.move} />}
           {...chats.talk}

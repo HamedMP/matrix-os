@@ -91,10 +91,18 @@ Chats (`kind: chat`) and Settings (`kind: os`) are views, one each per owner, ma
 
 Every save that changes a followed view's sources or state restarts its live sources (`LiveSources.restart`, called through `BlackboardService.onViewSaved`), so a stream reading `{{ state.x }}` follows the new value. Saves that change neither leave streams running.
 
+## Suggested apps (`suggested.ts`) and host ops
+
+Notes, Tasks, Inbox, Agent board and Money are gallery specs in the OS-owned `home/shell-templates/suggested/<id>.json`, made only of built-in blocks and App OS operations (Notes and Tasks read the `notes` and `todo` app tables, Money the spec's `money.expenses` shape). `POST /api/blackboard/suggested/:id` (1 KB, `{ mutationId }`, id from a fixed list) reads the spec fresh, then in one transaction holding the space row returns the owner's live copy (`forked_from = suggested:<id>`) or creates it as the owner, validated like any owner write, and makes it home when the space has none. It answers `{ viewId, created, home }`; a missing template is 503.
+
+Host ops (`view.open`, `view.back`, `state.set`, `toast`) run in the shell (`shell/src/blackboard/host/host-ops.ts`), never through the actions route: the shell fills the node's stored action with the event, checks it against bounded schemas (view ids of the owner's space only, at most 16 scalar state keys in 4 KB, a 120-character toast without control characters), then moves between views with a back stack, saves state as an owner edit to the view, or draws the toast in the host. App OS actions carry the view's current state, so `{{ state.x }}` reads a `state.set` the owner made a moment ago.
+
 ## Deferred to later layers
 
 - Write-triggered re-fetch of sources reading the same table.
-- Host ops from block events (`view.open`, `view.back`, `state.set`, `toast`): the renderer sends App OS actions to `POST .../actions` but does not run host ops yet.
+- `view.open` params: a host op may name `params`, but the opened view's sources do not read `{{ params.x }}` from it yet.
+- Email and Slack in the suggested Inbox: `integrations.query` answers `unavailable` until integrations have per-service scopes, so Inbox shows notifications and Chats waiting on the owner.
+- The suggested apps are copied as written: the kernel adapting a gallery spec to the owner's own tables (for example Money onto `expense-tracker`) is a compose turn the owner asks for.
 - Per-subscriber state for live sources: a live stream follows the view's saved state, so the Chat a shell opens is saved into the view (one owner revision per Chat opened).
 - Space history: the space has a revision but no version rows, so the composer's Undo of a theme or composer change writes the earlier settings back from the shell. A turn that created a view offers no Undo (there is no earlier revision); Versions and delete remain.
 - T068: a live run of `tests/blackboard-evals` (run by hand, see `run.eval.ts`) on the managed route and one own-subscription route, then the confirmed numbers in plan.md.
