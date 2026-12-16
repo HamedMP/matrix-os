@@ -439,10 +439,13 @@ describe("CollaborationDirectoryOutbox shared app presentation (ENG-490)", () =>
     });
     const outbox = worker(fetchImpl as unknown as typeof fetch, presentation);
     expect(await outbox.runOnce()).toBe(1);
+    // Newest field first: member access is dropped, then presentation, then routing metadata goes alone.
     const payloads = directoryPayloads(fetchImpl);
-    expect(payloads).toHaveLength(2);
-    expect(payloads[1]?.app).not.toHaveProperty("name");
-    expect(payloads[1]?.app).not.toHaveProperty("iconSha256");
+    expect(payloads).toHaveLength(3);
+    expect(payloads[1]?.app).not.toHaveProperty("access");
+    expect(payloads[2]?.app).not.toHaveProperty("name");
+    expect(payloads[2]?.app).not.toHaveProperty("iconSha256");
+    expect(payloads[2]?.app).not.toHaveProperty("access");
     await outbox.shutdown();
   });
 
@@ -453,6 +456,56 @@ describe("CollaborationDirectoryOutbox shared app presentation (ENG-490)", () =>
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(directoryPayloads(fetchImpl)[0]?.app).toMatchObject({ appId: "team-tracker" });
     expect(directoryPayloads(fetchImpl)[0]?.app).not.toHaveProperty("name");
+    await outbox.shutdown();
+  });
+
+  it("publishes what members can do with the share: full for a ready app, read-only for a blocked one (ENG-767)", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+    const ready = worker(fetchImpl as unknown as typeof fetch);
+    expect(await ready.runOnce()).toBe(1);
+    expect(directoryPayloads(fetchImpl)[0]?.app).toMatchObject({ state: "active", access: "full" });
+    await ready.shutdown();
+
+    await fixture.db.updateTable("collaboration_app_readiness").set({
+      status: "blocked", gate_results: JSON.stringify([{ code: "declaration", status: "blocked", action: "Declare collaboration" }]),
+    } as never).execute();
+    await fixture.db.updateTable("collaboration_directory_outbox").set({ delivered_at: null, attempts: 0, retry_after: now.toISOString() }).execute();
+    const blocked = worker(fetchImpl as unknown as typeof fetch);
+    expect(await blocked.runOnce()).toBe(1);
+    expect(directoryPayloads(fetchImpl)[1]?.app).toMatchObject({ state: "active", access: "read_only" });
+    await blocked.shutdown();
+  });
+
+  it("publishes no member access for a share nobody can open: stopped, or waiting for a recheck (ENG-767)", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+    await fixture.db.updateTable("collaboration_app_readiness").set({ status: "stale", invalidated_at: now.toISOString(), invalidation_reason: "manual_recheck" } as never).execute();
+    const stale = worker(fetchImpl as unknown as typeof fetch);
+    expect(await stale.runOnce()).toBe(1);
+    expect(directoryPayloads(fetchImpl)[0]?.app).toMatchObject({ state: "needs_recheck" });
+    expect(directoryPayloads(fetchImpl)[0]?.app).not.toHaveProperty("access");
+    await stale.shutdown();
+
+    await fixture.db.updateTable("collaboration_app_bindings").set({ state: "stopped", stopped_at: now.toISOString() } as never).execute();
+    await fixture.db.updateTable("collaboration_directory_outbox").set({ delivered_at: null, attempts: 0, retry_after: now.toISOString() }).execute();
+    const stopped = worker(fetchImpl as unknown as typeof fetch);
+    expect(await stopped.runOnce()).toBe(1);
+    expect(directoryPayloads(fetchImpl)[1]?.app).toMatchObject({ state: "stopped" });
+    expect(directoryPayloads(fetchImpl)[1]?.app).not.toHaveProperty("access");
+    await stopped.shutdown();
+  });
+
+  it("keeps the name and thumbnail for a platform that knows presentation but predates the access field (ENG-767)", async () => {
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { app?: Record<string, unknown> };
+      return new Response(null, { status: body.app && "access" in body.app ? 422 : 204 });
+    });
+    const outbox = worker(fetchImpl as unknown as typeof fetch, presentation);
+    expect(await outbox.runOnce()).toBe(1);
+    const payloads = directoryPayloads(fetchImpl);
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]?.app).toMatchObject({ name: "Team Tracker", access: "full" });
+    expect(payloads[1]?.app).toMatchObject({ name: "Team Tracker", thumbnail: { sha256: appIconSha256 } });
+    expect(payloads[1]?.app).not.toHaveProperty("access");
     await outbox.shutdown();
   });
 });

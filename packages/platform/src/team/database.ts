@@ -117,7 +117,8 @@ export interface OrganizationAuditTable {
 }
 
 export type AccessRequestKind = "app_access" | "new_invite";
-export type AccessRequestState = "pending" | "approved" | "denied" | "expired";
+/** `approving` (app access only): the owner approved; `approved` follows once the org audience is on. */
+export type AccessRequestState = "pending" | "approving" | "approved" | "denied" | "expired";
 
 export interface OrganizationAccessRequestsTable {
   request_id: string;
@@ -133,6 +134,8 @@ export interface OrganizationAccessRequestsTable {
   decided_by: string | null;
   created_at: Timestamp;
   revision: Generated<number>;
+  /** Times the platform asked the owner's computer to turn the org audience on for this approval. */
+  activation_attempts: Generated<number>;
 }
 
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
@@ -147,9 +150,9 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // 4 and 6 were taken by the access-request layer above this one.
-  generation: 7,
-  fingerprint: "ws11-team-org-a3-membership-identity-v7",
+  // 7 is layer A3 below this one; 4 and 6 were this layer on earlier A3 bases. Never reuse a generation.
+  generation: 8,
+  fingerprint: "ws11-team-org-b2-access-approval-activation-v8",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -311,5 +314,22 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       members_update_skills BOOLEAN NOT NULL DEFAULT false,
       revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)
     )
+  `.execute(db);
+  await addAccessApprovalActivation(db);
+}
+
+/**
+ * Layer B2 (generation 8): an approved app-access request is `approving` until the owner's computer
+ * has turned the org audience on. Expand-only: one more allowed state and a retry counter.
+ */
+async function addAccessApprovalActivation(db: Transaction<TeamOrgDatabase>): Promise<void> {
+  await sql`ALTER TABLE organization_access_requests DROP CONSTRAINT IF EXISTS organization_access_requests_state_check`.execute(db);
+  await sql`
+    ALTER TABLE organization_access_requests ADD CONSTRAINT organization_access_requests_state_check
+      CHECK (state IN ('pending', 'approving', 'approved', 'denied', 'expired'))
+  `.execute(db);
+  await sql`
+    ALTER TABLE organization_access_requests ADD COLUMN IF NOT EXISTS activation_attempts INTEGER NOT NULL DEFAULT 0
+      CHECK (activation_attempts >= 0)
   `.execute(db);
 }

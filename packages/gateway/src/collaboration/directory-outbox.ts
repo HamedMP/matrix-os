@@ -1,6 +1,6 @@
 import { COLLABORATION_HTTP_BODY_LIMIT, COLLABORATIVE_APP_ICON_MAX_BYTES, CollaborativeAppThumbnailSchema, CollaborationDirectoryEventSchema } from "@matrix-os/contracts";
 import type { Kysely, Transaction } from "kysely";
-import { isShareableAppReadiness } from "./collaborative-app-access.js";
+import { appShareAccess, isShareableAppReadiness, type CollaborativeAppShareAccess } from "./collaborative-app-access.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import { requireSecureCollaborationPlatformBaseUrl } from "./platform-base-url.js";
 import { PROJECT_CHAT_ROUTE_EVENT } from "./project-chat-routes.js";
@@ -44,6 +44,8 @@ interface ClaimedDirectoryEvent {
     shareRevision: number;
     state: "active" | "needs_recheck" | "stopped";
   };
+  /** What members can do with an active app share, from its bound readiness; display only. */
+  appAccess: CollaborativeAppShareAccess | null;
   /** A shared project's Chat route names its project; read inside the claim transaction. */
   parentScopeId: string | null;
   attempt: number;
@@ -137,15 +139,28 @@ export class CollaborationDirectoryOutbox {
         const presented = payload.app && payload.app.state !== "stopped"
           ? await this.presentApp(payload.app.appId)
           : {};
-        const decorated = payload.app ? { ...payload, app: { ...payload.app, ...presented } } : payload;
-        // Budget the entire UTF-8 event, including recipients and base64 expansion.
-        let response = await this.putDirectoryEvent(Buffer.byteLength(JSON.stringify(decorated)) <= COLLABORATION_HTTP_BODY_LIMIT ? decorated : payload);
-        // A platform that predates presentation fields rejects them as unknown; resend routing
-        // metadata alone so a host bundle shipped ahead of the platform never stalls a share.
-        if (response.status === 422 && Object.keys(presented).length > 0) {
-          await response.body?.cancel();
-          response = await this.putDirectoryEvent(payload);
+        // A platform that predates a display field rejects it as unknown (422). Resend with the
+        // newest field dropped first (member access, then presentation), ending with routing
+        // metadata alone, so a host bundle shipped ahead of the platform never stalls a share.
+        const decorations: Array<typeof presented & { access?: CollaborativeAppShareAccess }> = [
+          ...(payload.app && event.appAccess ? [{ ...presented, access: event.appAccess }] : []),
+          ...(Object.keys(presented).length > 0 ? [presented] : []),
+          {},
+        ];
+        let response: Response | undefined;
+        let sent: string | undefined;
+        for (const decoration of decorations) {
+          const decorated = payload.app && Object.keys(decoration).length > 0 ? { ...payload, app: { ...payload.app, ...decoration } } : payload;
+          // Budget the entire UTF-8 event, including recipients and base64 expansion.
+          const candidate = Buffer.byteLength(JSON.stringify(decorated)) <= COLLABORATION_HTTP_BODY_LIMIT ? decorated : payload;
+          const body = JSON.stringify(candidate);
+          if (body === sent) continue;
+          await response?.body?.cancel();
+          response = await this.putDirectoryEvent(candidate);
+          sent = body;
+          if (response.status !== 422) break;
         }
+        if (!response) throw new Error("Directory event was not sent");
         await response.body?.cancel();
         if (!response.ok) {
           console.warn("[collaboration-directory] platform rejected event", response.status);
@@ -368,6 +383,7 @@ export class CollaborationDirectoryOutbox {
             : row.organization_grant_id ?? null,
           parentScopeId,
           attempt,
+          appAccess: appState === "active" && row.app_readiness_status ? appShareAccess(row.app_readiness_status) : null,
           ...(appState && row.app_id && row.app_catalog_id && row.app_readiness_id
             && row.app_registration_incarnation && row.app_build_id ? {
               app: {
