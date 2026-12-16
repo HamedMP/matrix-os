@@ -1,10 +1,11 @@
 /**
- * Spec 652 C1: the platform push device registry.
+ * Spec 652 C1 and C3: the platform push device registry and relay.
  *
- * `push_devices` matches the spec's Platform Postgres block. `push_rate_windows`
- * holds the per-scope fixed-window counters: C1 uses `register:<clerkUserId>`,
- * and C3 adds its relay scopes. Both live under their own migration scope, so
- * a new push table never moves the core platform schema generation.
+ * `push_devices` and `push_sends` match the spec's Platform Postgres block.
+ * `push_rate_windows` holds the per-scope fixed-window counters: C1 uses
+ * `register:<clerkUserId>`, and the C3 relay uses `push:<handle>` and
+ * `dismiss:<handle>`. All live under their own migration scope, so a new push
+ * table never moves the core platform schema generation.
  */
 import { sql, type ColumnType, type Kysely } from 'kysely';
 import type { PlatformDatabase } from '../db.js';
@@ -35,13 +36,30 @@ export interface PushRateWindowsTable {
   count: number;
 }
 
+export type PushSendStatus = 'queued' | 'accepted' | 'error' | 'receipt_ok' | 'receipt_error';
+
+export interface PushSendsTable {
+  id: string;
+  clerk_user_id: string;
+  handle: string;
+  event_id: string;
+  device_id: string;
+  ticket_id: string | null;
+  status: PushSendStatus;
+  created_at: Timestamp;
+}
+
 export interface PushDevicesDatabase {
   push_devices: PushDevicesTable;
   push_rate_windows: PushRateWindowsTable;
+  push_sends: PushSendsTable;
 }
 
-/** Bump the generation (and fingerprint) whenever `migratePushDevices` changes. */
-export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 1, fingerprint: 'push-devices-registry-v1' } as const;
+/**
+ * Bump the generation (and fingerprint) whenever `migratePushDevices` changes.
+ * Generation 1 (C1) created the registry; generation 2 (C3) adds `push_sends`.
+ */
+export const PUSH_DEVICES_SCHEMA_REVISION = { generation: 2, fingerprint: 'push-devices-relay-v2' } as const;
 
 export async function migratePushDevices(db: PlatformMigrationExecutor): Promise<void> {
   await sql`
@@ -73,6 +91,27 @@ export async function migratePushDevices(db: PlatformMigrationExecutor): Promise
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS push_rate_windows_start ON push_rate_windows (window_start)`.execute(db);
+
+  // C3: one row per relayed event and device. The unique pair makes a repeated event a no-op.
+  await sql`
+    CREATE TABLE IF NOT EXISTS push_sends (
+      id            uuid PRIMARY KEY,
+      clerk_user_id text NOT NULL,
+      handle        text NOT NULL,
+      event_id      uuid NOT NULL,
+      device_id     uuid NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE,
+      ticket_id     text,
+      status        text NOT NULL CHECK (status IN ('queued','accepted','error','receipt_ok','receipt_error')),
+      created_at    timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (event_id, device_id)
+    )
+  `.execute(db);
+  // Device deletion cascades, account erasure deletes by owner, retention deletes by age,
+  // and the receipt job pages through accepted sends by age.
+  await sql`CREATE INDEX IF NOT EXISTS push_sends_device ON push_sends (device_id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS push_sends_owner ON push_sends (clerk_user_id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS push_sends_created ON push_sends (created_at)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS push_sends_awaiting_receipt ON push_sends (created_at, id) WHERE status = 'accepted'`.execute(db);
 }
 
 /**
