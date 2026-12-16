@@ -1,3 +1,4 @@
+import { CHAT_EXPECTED_TARGET_HEADER } from "@matrix-os/contracts";
 // Origin-scoped Authorization injection (FR-002/FR-003): the renderer never
 // holds the credential; the trusted core attaches it at the network layer for
 // the active gateway origin ONLY — and only on the renderer session. Embed
@@ -342,6 +343,7 @@ export function installGatewayCors(
         [
           "Authorization, Content-Type, x-runtime-slot, X-Matrix-Filename, X-Conversations-Token, X-Matrix-Chat-Metadata, X-Matrix-Chat-Import-Source, X-Matrix-Chat-Protocol, Last-Event-ID",
           DESKTOP_REQUEST_SESSION_HEADER,
+          CHAT_EXPECTED_TARGET_HEADER,
           ...COLLABORATION_REQUEST_HEADERS,
         ].join(", "),
       ];

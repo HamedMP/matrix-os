@@ -3,6 +3,7 @@ import {
   remoteBrowserWindowSize,
   type CollaborativeAppDirectoryItem,
 } from "@matrix-os/contracts";
+import type { StudioTabRef } from "@matrix-os/contracts/studio";
 import { constrainFloatingWindow } from "@matrix-os/ui";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
@@ -38,6 +39,8 @@ export interface AppWindow {
   terminalPersistence?: TerminalPersistence;
   sharedTerminalScopeId?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
+  /** The current Studio launch target. Persisted layout remains path-based. */
+  studioBuiltinRef?: Extract<StudioTabRef, { kind: "builtin" }>;
 }
 
 export interface LayoutWindow {
@@ -149,6 +152,7 @@ interface WindowOpenOptions {
   terminalPersistence?: TerminalPersistence;
   sharedTerminalScopeId?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
+  studioBuiltinRef?: AppWindow["studioBuiltinRef"];
 }
 
 interface WindowManagerActions {
@@ -333,6 +337,7 @@ function createWindowRecord(
     ...(terminalPersistence ? { terminalPersistence } : {}),
     ...(options.sharedTerminalScopeId ? { sharedTerminalScopeId: options.sharedTerminalScopeId } : {}),
     ...(options.sharedAppTarget ? { sharedAppTarget: options.sharedAppTarget } : {}),
+    ...(options.studioBuiltinRef ? { studioBuiltinRef: options.studioBuiltinRef } : {}),
   });
 }
 
@@ -448,6 +453,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
                     minimized: false,
                     zIndex: zState.nextZ,
                     ...(options.sharedAppTarget ? { sharedAppTarget: options.sharedAppTarget } : {}),
+                    ...(options.studioBuiltinRef ? { studioBuiltinRef: options.studioBuiltinRef } : {}),
                   })
                 : w,
             ),

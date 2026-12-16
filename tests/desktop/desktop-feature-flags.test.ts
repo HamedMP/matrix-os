@@ -73,6 +73,22 @@ describe("Electron Desktop feature flags", () => {
     expect(posthogClient.onFeatureFlags).toHaveBeenCalledTimes(MAX_PENDING_FLAG_LISTENERS);
   });
 
+  // Fault (Greptile #4105): Studio's gate (3 flags) plus its registry lookup (up to 64 flags) exceeded the
+  // renderer-wide cap of 8, so the source silently stopped the gate and a rollout kill was never heard.
+  it("Studio's gate keeps listening while its registry lookup tracks every flag it supports", async () => {
+    const { createDesktopFeatureFlagSource, markDesktopFeatureFlagsReady } = await loadModule();
+    const { createRegistryFlagLookup } = await import("@matrix-os/ui/studio");
+    markDesktopFeatureFlagsReady(posthogClient);
+    const source = createDesktopFeatureFlagSource()!;
+    const gateStops = ["studio_v2", "studio_v2_shell", "studio_v2_first_run"].map(() => vi.fn());
+    gateStops.forEach((stop) => posthogClient.onFeatureFlags.mockReturnValueOnce(stop));
+    for (const key of ["studio_v2", "studio_v2_shell", "studio_v2_first_run"]) source.subscribe(key, vi.fn());
+    const lookup = createRegistryFlagLookup(source, new Map());
+    for (let i = 0; i < 63; i += 1) lookup.isFlagOn(`studio_v2_flag_${i}`);
+    for (const stop of gateStops) expect(stop).not.toHaveBeenCalled();
+    lookup.dispose();
+  });
+
   it("reads flags from the recreated Support client instead of the discarded singleton", async () => {
     const { createDesktopFeatureFlagSource, markDesktopFeatureFlagsReady } = await loadModule();
     const replacement = {

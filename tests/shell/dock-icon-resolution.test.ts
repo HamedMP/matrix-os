@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { webShellIconUrlForApp } from "../../shell/src/lib/web-desktop-app-launch";
+import { isRetiredBuiltInAppPath } from "../../shell/src/lib/builtin-apps";
 import { iconUrlForSlug } from "../../shell/src/lib/app-launch";
 
 describe("dock icon resolution", () => {
@@ -29,15 +30,12 @@ describe("dock icon resolution", () => {
   });
 
   it("uses dedicated raster slugs for built-in launcher apps", async () => {
-    const [desktopSource, builtInSource] = await Promise.all([
-      readFile("shell/src/components/Desktop.tsx", "utf8"),
-      readFile("shell/src/lib/builtin-apps.ts", "utf8"),
-    ]);
+    const desktopSource = await readFile("shell/src/components/Desktop.tsx", "utf8");
 
     expect(desktopSource).toContain("buildWebDesktopIconApps(installedApps)");
-    expect(builtInSource).toContain('new Set(["__workspace__"])');
-    expect(builtInSource).not.toContain('"__workspace__",\n  "__terminal__"');
-    expect(desktopSource).toContain("buildWebDesktopLauncherApps(installedApps, desktopMode)");
+    expect(isRetiredBuiltInAppPath("__workspace__")).toBe(true);
+    expect(isRetiredBuiltInAppPath("__terminal__")).toBe(false);
+    expect(desktopSource).toContain("buildWebDesktopLauncherApps(installedApps, desktopMode");
   });
 
   it("writes regenerated icons into the React Query catalog", async () => {

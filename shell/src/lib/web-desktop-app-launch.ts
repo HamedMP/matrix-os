@@ -7,8 +7,8 @@ import {
   osViewIconUrlForApp,
   OS_VIEW_DESTINATION_PATHS,
   OS_VIEW_LABELS,
-  isOsViewDestinationPath,
-  otherOsViewMode,
+  isOsViewDestinationPath as isContractOsViewDestinationPath,
+  OS_VIEW_MODES,
   remoteBrowserSurfaceForPath,
   REMOTE_BROWSER_PATHS,
 } from "@matrix-os/contracts";
@@ -32,7 +32,10 @@ export type WebDesktopBuiltInLaunch =
   | { kind: "os-view"; mode: DesktopMode }
   | { kind: "app"; name: string; path: string };
 
-export { isOsViewDestinationPath };
+/** OS view paths and the retired Studio alias are reserved for the shell. */
+export function isOsViewDestinationPath(path: string): boolean {
+  return isContractOsViewDestinationPath(path) || path === STUDIO_DESTINATION_PATH;
+}
 
 export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInLaunch | null {
   const browserSurface = remoteBrowserSurfaceForPath(path);
@@ -87,20 +90,22 @@ export function buildWebDesktopIconApps(apps: readonly AppEntry[]): AppEntry[] {
     ...notesPaths,
     ...whiteboardPaths,
   ]);
-  return [...firstClass.map(app => ({ ...app, iconUrl: webShellIconUrlForApp(app) })), ...apps.filter((app) => !firstClassPaths.has(app.path))];
+  return [...firstClass.map(app => ({ ...app, iconUrl: webShellIconUrlForApp(app) })), ...apps.filter((app) => !firstClassPaths.has(app.path) && app.path !== STUDIO_DESTINATION_PATH)];
 }
+
+/** Retired app path. Studio is a Workspace view selected through its picker or shortcut. */
+export const STUDIO_DESTINATION_PATH = "__studio__";
 
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
 ): AppEntry[] {
-  const destinationMode = otherOsViewMode(currentMode);
-  const viewDestination: AppEntry = {
-    name: `Web ${OS_VIEW_LABELS[destinationMode]}`,
-    path: OS_VIEW_DESTINATION_PATHS[destinationMode],
-    iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${destinationMode}.png`),
-  };
-  return [viewDestination, ...buildWebDesktopIconApps(apps)];
+  const destinations: AppEntry[] = OS_VIEW_MODES.filter((mode) => mode !== currentMode).map((mode) => ({
+    name: `Web ${OS_VIEW_LABELS[mode]}`,
+    path: OS_VIEW_DESTINATION_PATHS[mode],
+    iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
+  }));
+  return [...destinations, ...buildWebDesktopIconApps(apps)];
 }
 
 

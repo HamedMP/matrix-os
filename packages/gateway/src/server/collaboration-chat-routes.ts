@@ -1,3 +1,4 @@
+import { registerChatExpectedTargetGuard } from "../chat/expected-target.js";
 import { createProjectSetupRoutes } from "../chat/project-setup-routes.js";
 import { ProjectSetupService } from "../chat/project-setup-service.js";
 import { openProjectSetupWorkspace } from "../chat/project-setup-workspace.js";
@@ -90,6 +91,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canonicalChatExecutionRoots, canonicalChatCollaborationGuard, projectOwnerToolOutput,
     canonicalChatRuntime, canonicalChatProviderCatalog, aiProviderService,
     providerSettingsStore, listGmailAccounts, botServices } = options;
+  registerChatExpectedTargetGuard(app, options.runtimeOwnerId);
   if (canonicalChatEventStream) {
     registerCanonicalChatEventWebSocketRoute({
       app,

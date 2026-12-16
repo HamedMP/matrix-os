@@ -1,0 +1,117 @@
+import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
+import { create } from "zustand";
+import { useTabs, type Tab } from "../../stores/tabs";
+import { closeApp, focusApp } from "../desktop-shell/app-switching";
+
+const MAX_HIDDEN = 50;
+
+interface StudioTabsView {
+  /** Tabs that cannot be closed (Chat, Files) hide from the Studio strip instead; focusing one shows it again. */
+  hidden: string[];
+  mounted: boolean;
+  setMounted(mounted: boolean): void;
+  hide(id: string): void;
+  show(id: string): void;
+}
+
+export const useStudioTabsView = create<StudioTabsView>()((set) => ({
+  hidden: [],
+  mounted: false,
+  setMounted: (mounted) => set({ mounted }),
+  hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
+  show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
+}));
+
+export function visibleStudioTabs(tabs: readonly Tab[], hidden: readonly string[]): Tab[] {
+  return tabs.filter((tab) => !hidden.includes(tab.id));
+}
+
+/** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */
+export function closeStudioTab(id: string): void {
+  const tab = useTabs.getState().tabs.find((candidate) => candidate.id === id);
+  if (!tab) return;
+  if (!tab.closable) useStudioTabsView.getState().hide(id);
+  closeApp(tab);
+  const remaining = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+  const active = useTabs.getState().activeTabId;
+  if (!active || !remaining.some((t) => t.id === active)) {
+    const next = remaining.at(-1);
+    if (next) focusApp(next.id);
+    // The last visible tab closed: nothing is selected, so Studio shows Nothing open.
+    else if (active) useTabs.getState().clearActiveTab(active);
+  }
+}
+
+export function activateStudioTab(id: string): void {
+  useStudioTabsView.getState().show(id);
+  focusApp(id);
+}
+
+/** ⌘1–8 by position, ⌘9 the last tab, over the tabs the Studio strip shows. */
+export function activateStudioTabByNumber(n: number): void {
+  const tabs = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+  const tab = n === 9 ? tabs.at(-1) : tabs[n - 1];
+  if (tab) activateStudioTab(tab.id);
+}
+
+/**
+ * Studio's take on main-process shortcut actions while Studio is on screen. Returns true when handled;
+ * everything else falls through to the Desktop handler (palette, settings, reopen, terminal focus).
+ */
+export function runStudioShortcut(id: ShortcutActionId): boolean {
+  if (!useStudioTabsView.getState().mounted) return false;
+  const switchMatch = /^app\.switch-([1-9])$/.exec(id);
+  if (switchMatch) {
+    activateStudioTabByNumber(Number(switchMatch[1]));
+    return true;
+  }
+  if (id === "app.next" || id === "app.previous") {
+    const tabs = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+    if (tabs.length === 0) return true;
+    const index = tabs.findIndex((t) => t.id === useTabs.getState().activeTabId);
+    const next = tabs[(index + (id === "app.next" ? 1 : tabs.length - 1) + tabs.length) % tabs.length];
+    if (next) activateStudioTab(next.id);
+    return true;
+  }
+  if (id === "tabs.new-context") {
+    // Desktop's handler needs a desktop surface record, which Studio-opened tabs do not have.
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    if (active && (active.kind === "chat" || (active.kind === "work" && active.workRoute === "chat"))) {
+      const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+      activateStudioTab(created);
+    }
+    return true;
+  }
+  if (id === "tabs.new") {
+    useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+    return true;
+  }
+  if (id === "app.launcher") {
+    useTabs.getState().openTab({ kind: "apps", title: "Apps" });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+    return true;
+  }
+  if (id === "tabs.close" || id === "app.close") {
+    const active = useTabs.getState().activeTabId;
+    if (active) closeStudioTab(active);
+    return true;
+  }
+  if (id === "app.show-desktop" || id.startsWith("app.tile-") || id === "app.minimize" || id === "app.toggle-full-size" || id === "app.restore-size") return true;
+  return false;
+}
+
+/** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
+export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
+  if (!tab) return null;
+  if (tab.kind === "terminal" && tab.sessionName) return `s:${computerId}:${tab.sessionName}`;
+  if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
+  return null;
+}
+
+/** Tabs drawn by a native view above the renderer (same rule as Desktop's surface frame). */
+export function isNativeEmbedTab(tab: Pick<Tab, "kind">): boolean {
+  return tab.kind === "home" || tab.kind === "app" || tab.kind === "browser" || tab.kind === "vscode";
+}

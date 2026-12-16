@@ -2,7 +2,7 @@ import type { LayoutWindow } from "@/hooks/useWindowManager";
 import { canonicalOsViewCatalogPath } from "@matrix-os/contracts";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { getCodeEditorUrl } from "./feature-flags";
-import { openWebAppBridgeWindow, resolveWebDesktopBuiltInLaunch } from "./web-desktop-app-launch";
+import { openWebAppBridgeWindow, resolveWebDesktopBuiltInLaunch, STUDIO_DESTINATION_PATH } from "./web-desktop-app-launch";
 
 const BUILT_IN_APP_VALUES = [
   "__terminal__",
@@ -14,7 +14,7 @@ const BUILT_IN_APP_VALUES = [
   "__cloud-desktop__",
 ] as const;
 
-const RETIRED_BUILT_IN_APP_PATHS = new Set(["__workspace__"]);
+const RETIRED_BUILT_IN_APP_PATHS = new Set(["__workspace__", STUDIO_DESTINATION_PATH]);
 
 export const DEFAULT_PINNED_APPS = Object.freeze([] as string[]);
 export const TERMINAL_DEFAULT_WINDOW_WIDTH = 1040;

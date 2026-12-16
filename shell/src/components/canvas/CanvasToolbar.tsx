@@ -19,9 +19,10 @@ interface CanvasToolbarProps {
   onOpenSettings?: (section: WebDesktopSettingsSection) => void;
   onOpenFirstWork?: (destination?: GettingStartedDestination) => void;
   onOpenCommandPalette?: () => void;
+  onOpenStudio?: () => void;
 }
 
-export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {} }: CanvasToolbarProps = {}) {
+export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {}, onOpenStudio }: CanvasToolbarProps = {}) {
   const mode = useDesktopMode(state => state.mode);
   const setMode = useDesktopMode(state => state.setMode);
   const zoom = useCanvasTransform((s) => s.zoom);
@@ -64,7 +65,7 @@ export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () 
 
   return (
     <>
-      <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} />
+      <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} onOpenStudio={onOpenStudio} />
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
       <button
         type="button"

@@ -54,10 +54,7 @@ import {
   webGalleryLauncherIconUrl,
   resolveWebDesktopBuiltInLaunch,
 } from "@/lib/web-desktop-app-launch";
-import {
-  createOsViewLayoutMemory,
-  transitionOsViewLayout,
-} from "@/lib/os-view-layout-memory";
+import { useOsViewLayoutTransition } from "@/hooks/useOsViewLayoutTransition";
 import { useCanvasTransformPersistence } from "@/hooks/useOsViewStatePersistence";
 import { isMainSectionApp, applyOrder } from "@/lib/dock-sections";
 import { MatrixLoadingScreen } from "./MatrixLoadingScreen";
@@ -106,13 +103,14 @@ interface DesktopProps {
   launchAppPath?: string | null;
   sharedTerminalScopeId?: string | null;
   onOpenCommandPalette?: () => void;
+  onOpenStudio?: () => void;
   chat?: import("@/hooks/useChatState").ChatState;
   cacheScope?: ShellSnapshotScope | null;
   sessionId?: string | null;
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, vocalMounted, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
-export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId }: DesktopProps) {
+export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, onOpenStudio, chat, cacheScope, sessionId }: DesktopProps) {
   const {
     fullscreenWindowId, desktopMaximizedWindowIds, isDesktopWindowHidden,
   } = useWebWindowPresentation();
@@ -397,6 +395,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   // of AppViewer, so dock, command-palette, launcher, and deep-link launches
   // must all resolve them before opening a window.
   const openAppOrFocus = useCallback((path: string, name?: string) => {
+    if (isRetiredBuiltInAppPath(path)) return;
     const builtInLaunch = resolveWebDesktopBuiltInLaunch(path);
     if (builtInLaunch?.kind === "external") {
       window.open(builtInLaunch.url, "_blank", "noopener,noreferrer");
@@ -567,7 +566,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const setDesktopMode = useDesktopMode((s) => s.setMode);
   const visibleModes = useDesktopMode((s) => s.visibleModes);
   const themeStyle = useThemeStyle();
-  const osViewLayoutsRef = useRef(createOsViewLayoutMemory());
   // Windows designs replace the mac menu bar + dock with a bottom taskbar.
   const isWindowsDesign = themeStyle === "winxp" || themeStyle === "win11";
 
@@ -585,24 +583,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     designStyleRef.current = themeStyle;
     void refetchApps();
   }, [refetchApps, themeStyle]);
-  // Geometry belongs to the presentation namespace. Switching OS views keeps
-  // canonical windows and sessions alive while restoring each view's last
-  // in-memory geometry. Durable namespaced geometry follows in the persistence
-  // slice; viewport reconciliation remains a renderer concern.
-  useEffect(() => {
-    if (!previousMode || previousMode === desktopMode) return;
-    const currentWindows = useWindowManager.getState().windows;
-    const transition = transitionOsViewLayout(
-      osViewLayoutsRef.current,
-      previousMode,
-      desktopMode,
-      currentWindows,
-      { width: window.innerWidth, height: window.innerHeight },
-    );
-    osViewLayoutsRef.current = transition.memory;
-    useWindowManager.setState({ windows: transition.windows });
-    if (desktopMode === "desktop") wmReconcileWindowsToViewport();
-  }, [desktopMode, previousMode, wmReconcileWindowsToViewport]);
+  useOsViewLayoutTransition(desktopMode, previousMode, wmReconcileWindowsToViewport);
 
   // Aoede is orthogonal to mode now — a pointer-events-none overlay that
   // can ride on top of any mode. The dock button toggles it.
@@ -849,6 +830,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       onOpenSettings={openWebSettings}
       onOpenFirstWork={openGettingStartedWork}
       onOpenCommandPalette={onOpenCommandPalette}
+      onOpenStudio={onOpenStudio}
     />
   ) : null;
 
@@ -1299,6 +1281,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onActivateWindow={(id) => wmRestoreAndFocusWindow(id)}
               onCloseWindow={wmCloseWindow}
               onShowDesktop={showWebDesktop}
+              onOpenStudio={onOpenStudio}
               onToggleFullscreen={wmToggleFullscreen}
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}

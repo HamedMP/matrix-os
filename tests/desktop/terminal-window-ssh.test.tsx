@@ -26,19 +26,26 @@ const fact = (id: string, title: string) => ({ id, title, status: null, statusAt
 function installOperator(options: {
   peers?: unknown;
   machines?: Machine[]; add?: (payload: { target: string; name?: string }) => unknown; facts?: unknown[]; refuseRemove?: boolean; failList?: () => boolean; refuseLogin?: boolean; failUpdate?: string[]; changedUpdate?: string[]; unsupportedUpdate?: string[];
-  holdInstall?: Promise<void>;
+  holdInstall?: Promise<void>; holdListAfterAdd?: Promise<void>;
 } = {}) {
   let machines = options.machines ?? [];
+  let added = false;
   const invoke = vi.fn(async (channel: string, payload: unknown) => {
     switch (channel) {
       case "auth:status": return { signedIn: false, platformHost: "https://app.matrix-os.com", authGeneration: 0 };
       case "state:get": return { value: null };
       case "app:get-zoom": return { factor: 1 };
       case "local-terminal:watch": return { status: "ready", terminals: [...(options.facts ?? []), fact("vps/t5", "Terminal")] };
-      case "local-terminal:machines": if (options.failList?.()) throw new Error("timed out"); return { status: "ready", machines };
+      case "local-terminal:machines":
+        if (added && options.holdListAfterAdd) await options.holdListAfterAdd;
+        if (options.failList?.()) throw new Error("timed out");
+        return { status: "ready", machines };
       case "local-terminal:machine-add": {
         const result = options.add?.(payload as { target: string; name?: string }) ?? { ok: false, reason: "unavailable" };
-        if ((result as { ok: boolean }).ok) machines = [...machines, (result as { machine: Machine }).machine];
+        if ((result as { ok: boolean }).ok) {
+          added = true;
+          machines = [...machines, (result as { machine: Machine }).machine];
+        }
         return result;
       }
       case "local-terminal:machine-remove":
@@ -59,16 +66,21 @@ function installOperator(options: {
         return options.failUpdate?.includes(name) ? { ok: false, reason: "failed" } : { ok: true };
       }
       case "local-terminal:ssh-login": return options.refuseLogin ? { status: "unavailable" } : { status: "ready", id: "t9" };
-      case "local-terminal:create": return { status: "ready", id: "vps/t5" };
+      case "local-terminal:create": return { status: "ready", id: `${(payload as { machine?: string }).machine ?? "vps"}/t5` };
       default: return { ok: true };
     }
   });
   const listeners: Array<(payload: unknown) => void> = [];
+  let command: ((payload: unknown) => void) | undefined;
   window.operator = { invoke, on: (channel: string, callback: (payload: unknown) => void) => {
     if (channel === "window:focus-changed") listeners.push(callback);
+    if (channel === "terminal-window:command") command = callback;
     return () => undefined;
   } };
-  return Object.assign(invoke, { focus: () => act(() => { for (const listener of listeners) listener({ focused: true }); }) });
+  return Object.assign(invoke, {
+    focus: () => act(() => { for (const listener of listeners) listener({ focused: true }); }),
+    space: (index: number) => act(() => command?.({ command: "space", index })),
+  });
 }
 
 const machinesList = () => screen.getByRole("list", { name: "Machines" });
@@ -88,6 +100,45 @@ describe("Terminal window ssh machines", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("local-terminal:machine-add", { target: "can@10.0.0.7:2222", name: "vps" }));
     expect(await within(machinesList()).findByText("can@10.0.0.7:2222 · Connected")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Add machine" })).toBeNull();
+  });
+
+  it.each([{ order: [] }, { order: ["ssh:second", "ssh:vps"] }])("preserves Ctrl+digit targets after Add ($order)", async ({ order }) => {
+    window.localStorage.setItem("matrix.terminal-window.sidebar.v1", JSON.stringify({ machineOrder: order }));
+    const refresh = Promise.withResolvers<void>();
+    let refreshed = false;
+    const invoke = installOperator({
+      machines: [
+        { name: "vps", target: "me@vps", state: "connected", temporary: false },
+        { name: "second", target: "me@second", state: "connected", temporary: false },
+      ],
+      holdListAfterAdd: refresh.promise,
+      failList: () => refreshed,
+      add: ({ target }) => ({ ok: true, machine: { name: "new-box", target, state: "connected", temporary: false } }),
+    });
+    render(<TerminalWindowApp />);
+    await within(await screen.findByRole("list", { name: "Machines" })).findByText("me@second · Connected");
+    function currentSpace() {
+      return screen.queryByRole("button", { name: /^Show all machines/ })?.getAttribute("aria-label");
+    }
+    const digits = order.length ? [1, 2] : [2, 3];
+    const targets = () => digits.map(index => { invoke.space(index); return currentSpace(); });
+    const before = targets();
+    expect(before).toEqual(order.length ? ["Show all machines (now second)", "Show all machines (now vps)"]
+      : ["Show all machines (now vps)", "Show all machines (now second)"]);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Add machine…" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Add machine" }));
+      fireEvent.change(dialog.getByRole("textbox", { name: "ssh address" }), { target: { value: "me@new-box" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Add", exact: true }));
+      expect(await within(machinesList()).findByText("me@new-box · Connected")).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "Add machine" })).toBeNull();
+      expect(targets()).toEqual(before);
+      fireEvent.click(within(machinesList()).getByRole("button", { name: "New terminal on new-box" }));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, machine: "new-box" });
+      expect((await screen.findByTestId("terminal-view")).textContent).toBe("local:new-box/t5");
+      await act(async () => { refreshed = true; refresh.resolve(); });
+      expect(targets()).toEqual(before);
+    } finally { await act(async () => refresh.resolve()); }
   });
 
   // Fault detected (Greptile, #3570): under StrictMode the dialog never closed after a finished add.

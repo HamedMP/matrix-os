@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDefaultOsViewDocument, mergeOsViewStatePatch, type PatchOsViewStateRequest } from "@matrix-os/contracts";
 
+import { DEFAULT_STUDIO_LAYOUT_PREFS } from "@matrix-os/contracts/studio";
+import type { FeatureFlagListener } from "@matrix-os/ui/feature-flags";
 import type { Desktop } from "../../shell/src/components/Desktop.js";
 import type { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import type { useDesktopConfigStore } from "../../shell/src/stores/desktop-config.js";
@@ -19,6 +21,32 @@ vi.mock("@clerk/nextjs", () => ({
   useOrganization: () => ({ organization: null }),
   useOrganizationList: () => ({ isLoaded: false, setActive: undefined }),
 }));
+
+const studioFlagListeners = vi.hoisted(() => new Map<string, Set<FeatureFlagListener>>());
+vi.mock("@/lib/posthog-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/posthog-client")>();
+  return { ...original, getShellFeatureFlagSource: () => ({
+    subscribe(key: string, listener: FeatureFlagListener) {
+      const listeners = studioFlagListeners.get(key) ?? new Set<FeatureFlagListener>();
+      listeners.add(listener);
+      studioFlagListeners.set(key, listeners);
+      return () => listeners.delete(listener);
+    },
+  }) };
+});
+
+function studioFlag(key: "studio_v2" | "studio_v2_shell", value: boolean) {
+  act(() => studioFlagListeners.get(key)?.forEach((listener) => listener(value)));
+}
+
+function studioAvailable() {
+  studioFlag("studio_v2", true);
+  studioFlag("studio_v2_shell", true);
+}
+
+function pressStudioShortcut() {
+  fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+}
 
 const fileWatcher = vi.hoisted(() => ({ callback: null as null | ((path: string, event: string) => void) }));
 vi.mock("../../shell/src/hooks/useFileWatcher.js", () => ({
@@ -99,7 +127,8 @@ vi.mock("../../shell/src/components/MissionControl.js", () => ({
   },
 }));
 
-vi.mock("../../shell/src/components/DotGrid.js", () => ({
+vi.mock("../../shell/src/components/DotGrid.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../shell/src/components/DotGrid")>(),
   DotGrid: () => null,
 }));
 
@@ -122,14 +151,16 @@ vi.mock("../../shell/src/components/canvas/CanvasRenderer.js", () => ({
   CanvasRenderer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", () => ({
-  CanvasToolbar: () => (
+const canvasToolbarFixture = vi.hoisted(() => ({ actual: false }));
+vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", async (importOriginal) => {
+  const { CanvasToolbar } = await importOriginal<typeof import("../../shell/src/components/canvas/CanvasToolbar")>();
+  return { CanvasToolbar: (props: React.ComponentProps<typeof CanvasToolbar>) => canvasToolbarFixture.actual ? <CanvasToolbar {...props} /> : (
     <>
       <button type="button" data-testid="canvas-zoom-control">Zoom</button>
       <input data-testid="canvas-zoom-slider" aria-label="Canvas zoom" type="range" />
     </>
-  ),
-}));
+  ) };
+});
 
 vi.mock("../../shell/src/components/VocalPanel.js", () => ({
   VocalPanel: () => null,
@@ -243,6 +274,10 @@ function resetShellMode(mode: "canvas" | "desktop" | "dev", hydrated: boolean) {
 describe("Desktop launcher dock button by mode", () => {
   beforeEach(async () => {
     vi.resetModules();
+    studioFlagListeners.clear();
+    canvasToolbarFixture.actual = false;
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "");
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const storage = createMemoryStorage();
     vi.stubGlobal("localStorage", storage);
     Object.defineProperty(window, "localStorage", {
@@ -272,6 +307,118 @@ describe("Desktop launcher dock button by mode", () => {
     vi.useRealTimers();
     queryClient.clear();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["desktop", "canvas"] as const)("keeps the saved %s on startup and reload while preserving Studio layout and open tabs", async (mode) => {
+    const { WebViewHost } = await import("../../shell/src/components/studio/WebViewHost");
+    const { useWebStudioShell, STUDIO_SHELL_STORAGE_KEY } = await import("../../shell/src/stores/studio/studio-shell");
+    resetShellMode(mode, true);
+    localStorage.setItem("matrix-os-desktop-mode", JSON.stringify({ version: 0, state: { mode } }));
+    await act(async () => { await desktopModeStore.persist.rehydrate(); });
+    windowManagerStore.getState().openWindow("Files", "__file-browser__", 70);
+    const id = windowManagerStore.getState().focusedWindowId;
+    localStorage.setItem(STUDIO_SHELL_STORAGE_KEY, JSON.stringify({ version: 0, state: {
+      version: 1, active: true, lastNonStudioView: mode, layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, sidebarCollapsed: true },
+    } }));
+    await act(async () => { await useWebStudioShell.persist.rehydrate(); });
+    const shell = <QueryClientProvider client={queryClient}><WebViewHost /></QueryClientProvider>;
+    const first = render(shell);
+    studioAvailable();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    expect(desktopModeStore.getState().mode).toBe(mode);
+    if (mode === "desktop") await screen.findByRole("tab", { name: "Desktop" });
+    else await screen.findByTestId("canvas-zoom-control");
+    pressStudioShortcut();
+    await screen.findByTestId("web-studio");
+    expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(true);
+    expect(windowManagerStore.getState().getWindow(id!)?.path).toBe("__file-browser__");
+    act(() => useWebStudioShell.getState().setLayout({ sidebarWidth: 280 }));
+    expect(JSON.parse(localStorage.getItem(STUDIO_SHELL_STORAGE_KEY)!).state.active).toBe(false);
+    first.unmount();
+    await act(async () => { await useWebStudioShell.persist.rehydrate(); });
+    render(shell);
+    studioAvailable();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    expect(desktopModeStore.getState().mode).toBe(mode);
+    expect(windowManagerStore.getState().getWindow(id!)?.path).toBe("__file-browser__");
+  });
+
+  it("keeps delayed Studio hydration inert and rejects ambient app routes", async () => {
+    const { WebViewHost } = await import("../../shell/src/components/studio/WebViewHost");
+    const { useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell");
+    const { routeAppBridgeLaunch } = await import("../../shell/src/lib/builtin-apps");
+    resetShellMode("desktop", true);
+    const storage = useWebStudioShell.persist.getOptions().storage!;
+    const write = vi.fn(storage.setItem);
+    let release!: () => void;
+    useWebStudioShell.persist.setOptions({ storage: { ...storage, setItem: write, getItem: () => new Promise((resolve) => {
+      release = () => resolve({ state: { version: 1, active: true, lastNonStudioView: "canvas", layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, sidebarCollapsed: true } } });
+    }) } });
+    const hydrated = useWebStudioShell.persist.rehydrate();
+    try {
+      render(<QueryClientProvider client={queryClient}><WebViewHost launchAppPath="__studio__" /></QueryClientProvider>);
+      studioAvailable();
+      await screen.findByRole("tab", { name: "Desktop" });
+      expect(write).not.toHaveBeenCalled();
+      await act(async () => { release(); await hydrated; });
+      expect(screen.queryByTestId("web-studio")).toBeNull();
+      expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(true);
+      const openWindow = vi.fn();
+      act(() => routeAppBridgeLaunch("Studio", "/files/__studio__", openWindow));
+      expect(openWindow).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("web-studio")).toBeNull();
+      expect(desktopModeStore.getState().mode).toBe("desktop");
+    } finally {
+      useWebStudioShell.persist.setOptions({ storage });
+    }
+  });
+
+  it.each(["desktop", "canvas"] as const)("admits Studio from the real %s View picker or shortcut and requires fresh intent after owner or flag changes", async (mode) => {
+    const { WebViewHost } = await import("../../shell/src/components/studio/WebViewHost");
+    canvasToolbarFixture.actual = true;
+    resetShellMode(mode, true);
+    const view = (owner: string, session: string) => <QueryClientProvider client={queryClient}>
+      <WebViewHost computerOwnerId={owner} sessionId={session} />
+    </QueryClientProvider>;
+    const mounted = render(view("owner-a", "session-a"));
+    const menu = async () => {
+      const trigger = mode === "desktop" ? await screen.findByRole("tab", { name: "Desktop" })
+        : await screen.findByRole("button", { name: "Workspace view" });
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      return within(await screen.findByRole("menu"));
+    };
+    let picker = await menu();
+    expect(picker.queryByRole("menuitem", { name: "Studio view" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    studioFlag("studio_v2_shell", true);
+    pressStudioShortcut();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    studioFlag("studio_v2", true);
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true, altKey: true });
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    picker = await menu();
+    fireEvent.click(picker.getByRole("menuitem", { name: "Studio view" }));
+    await screen.findByTestId("web-studio");
+
+    mounted.rerender(view("owner-a", "session-b"));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    pressStudioShortcut();
+    await screen.findByTestId("web-studio");
+    mounted.rerender(view("owner-b", "session-b"));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    mounted.rerender(view("owner-a", "session-a"));
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    pressStudioShortcut();
+    await screen.findByTestId("web-studio");
+    studioFlag("studio_v2_shell", false);
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    pressStudioShortcut();
+    studioFlag("studio_v2_shell", true);
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+    pressStudioShortcut();
+    await screen.findByTestId("web-studio");
   });
 
   it.each(["command", "canvas dock"])("opens agent setup from the %s after closing Connect Apps", async (entry) => {

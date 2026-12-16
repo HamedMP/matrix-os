@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+// Outcome: Web Desktop users reach Studio from the launcher or ⌃⌘3 and see the same open windows as
+// tabs; Desktop.tsx is not mounted while Studio is on; leaving Studio restores the chosen view.
+// Faults detected: Studio and Desktop both mounted (duplicate terminals), Studio persisted into
+// desktop-mode (older shells would drop it), built-in paths falling through to AppViewer, Studio
+// launcher entry visible with the flags off.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CalendarClock } from "lucide-react";
+
+vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
+vi.mock("@/components/studio/WebTabSurfaces", async () => {
+  const { useContext } = await import("react");
+  const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
+  function WebTabSurface({ win, active, onPageBack }: { win: { path: string; title: string }; active: boolean; onPageBack?: () => void }) {
+    const nav = useContext(WebProjectAgentContextNavigation);
+    return (
+      <div data-testid="surface">
+        {`${win.path}:${active ? "active" : "bg"}`}
+        {onPageBack ? <button type="button" onClick={onPageBack}>Back to app</button> : null}
+        {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
+      </div>
+    );
+  }
+  return { WebTabSurface };
+});
+vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
+
+let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
+let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
+let useWebStudioView: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioView;
+let useWindowManager: typeof import("../../shell/src/hooks/useWindowManager").useWindowManager;
+let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesktopMode;
+let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
+
+beforeAll(async () => {
+  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
+  ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
+  ({ useWebStudioShell, useWebStudioView } = await import("../../shell/src/stores/studio/studio-shell"));
+  ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
+  ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
+  launch = await import("../../shell/src/lib/web-desktop-app-launch");
+  (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+});
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  localStorage.clear();
+  useWebStudioView.getState().setScope(null);
+  useWindowManager.setState({ windows: [], focusedWindowId: null });
+});
+afterEach(cleanup);
+
+function renderStudio() {
+  render(<WebViewHost />);
+  fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+}
+
+describe("Web Studio", () => {
+  it("renders Desktop until Studio is chosen, then only Studio", () => {
+    render(<WebViewHost />);
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+    expect(screen.queryByTestId("web-desktop")).toBeNull();
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+  });
+
+  it("shows open windows as tabs: open = tab, minimized = background tab", () => {
+    useWindowManager.setState({
+      windows: [
+        { id: "w1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+        { id: "w2", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 2 },
+      ],
+      focusedWindowId: "w1",
+    });
+    renderStudio();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Terminal"), expect.stringContaining("Notes")]);
+    expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
+  });
+
+  it("reuses a registered built-in window with the newly requested computer", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    renderStudio();
+
+    const laptop = { kind: "builtin", path: "__schedules__", computerId: "computer:laptop" } as const;
+    const main = { ...laptop, computerId: "computer:primary" };
+    act(() => studioHost.host.openTab(laptop, { title: "Schedules" }));
+    const [opened] = useWindowManager.getState().windows;
+    expect(opened).toMatchObject({ studioBuiltinRef: laptop });
+
+    act(() => studioHost.host.openTab(main, { title: "Schedules" }));
+    expect(useWindowManager.getState().windows).toMatchObject([{ id: opened.id, studioBuiltinRef: main }]);
+    expect(useWindowManager.getState().focusedWindowId).toBe(opened.id);
+  });
+
+  it("opens a registered full page from the rail and returns to the previous tab without closing it", async () => {
+    const { registerRailItem, registerTabSurface, studioHost } = await import("@matrix-os/ui/studio");
+    const ref = { kind: "builtin", path: "__schedules__", computerId: "computer:laptop" } as const;
+    const unregisterRail = registerRailItem({ id: "schedules", label: "Schedules", icon: CalendarClock,
+      onSelect: () => studioHost.host.openTab(ref, { title: "Schedules" }) });
+    const unregisterSurface = registerTabSurface({ id: "schedules", kind: "builtin", path: ref.path, component: () => null,
+      page: true, railId: "schedules" });
+    onTestFinished(() => { unregisterSurface(); unregisterRail(); });
+    useWebStudioShell.getState().setLayout({ sidebarCollapsed: false });
+    useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
+    const previous = useWindowManager.getState().focusedWindowId;
+    renderStudio();
+
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+    expect(screen.getByRole("button", { name: "Schedules" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("separator", { name: "Resize sidebar" })).toBeNull();
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+
+    expect(useWindowManager.getState().focusedWindowId).toBe(previous);
+    expect(screen.getByRole("separator", { name: "Resize sidebar" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Schedules/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Studio" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Studio" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe(previous);
+  });
+
+  it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {
+    renderStudio();
+    act(() => { fireEvent.click(screen.getByRole("radio", { name: "Canvas" })); });
+    expect(useDesktopMode.getState().mode).toBe("canvas");
+    expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("matrix-os-desktop-mode") ?? "{}").state.mode).toBe("canvas");
+  });
+
+  it("does not offer or enter Studio through the app launcher", () => {
+    render(<WebViewHost />);
+    expect(launch.buildWebDesktopLauncherApps([{ name: "Studio", path: "__studio__" }], "desktop").some((app) => app.path === "__studio__")).toBe(false);
+    expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
+    expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toBeNull();
+    expect(screen.queryByTestId("web-studio")).toBeNull();
+  });
+
+  it("Settings opens the real Settings overlay", () => {
+    renderStudio();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+  });
+
+  // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
+  // Faults: Terminal focusing a setup Terminal (typing goes to the wrong session); Connect Apps opening the wrong page.
+  it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    useWindowManager.setState({ windows: [{ id: "setup", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }], focusedWindowId: "setup" });
+    renderStudio();
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:__plugins__")).toBe(true));
+    act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
+    expect(useWindowManager.getState().windows).toHaveLength(2);
+    expect(useWindowManager.getState().focusedWindowId).not.toBe("setup");
+    act(() => { useCommandStore.getState().commands.get("app:__plugins__")!.execute(); });
+    expect(screen.getByText("section:integrations")).toBeInTheDocument();
+  });
+
+  it("built-ins join the palette and open their surface; Settings opens the overlay, not a tab", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    renderStudio();
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
+    act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
+  });
+
+  it("Chat's provider-settings event opens Settings, and installed apps join the command palette", async () => {
+    const { OPEN_PROVIDER_SETTINGS_EVENT } = await import("../../shell/src/lib/canonical-provider-setup");
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    renderStudio();
+    act(() => { window.dispatchEvent(new Event(OPEN_PROVIDER_SETTINGS_EVENT)); });
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+    await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
+  });
+
+
+  // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
+  it("refuses an unregistered view id without activating Studio", async () => {
+    const { useDesktopMode } = await import("../../shell/src/stores/desktop-mode");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    useWebStudioView.getState().setScope(null);
+    const modeBefore = useDesktopMode.getState().mode;
+    act(() => { useWebStudioShell.getState().setView("acme-view" as never); });
+    expect(useWebStudioView.getState().active).toBe(false);
+    expect(useDesktopMode.getState().mode).toBe(modeBefore);
+    expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
+    warn.mockRestore();
+  });
+
+  // Fault: the Web sheet advertising keys the browser keeps (Cmd+W, Cmd+T, Cmd+Shift+T), so users close the browser tab.
+  it("the Web shortcut sheet leaves out browser-reserved keys", () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+    renderStudio();
+    fireEvent.keyDown(window, { key: "?" });
+    const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Command palette")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Close tab")).toBeNull();
+    expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
+    expect(within(sheet).queryByText("New terminal")).toBeNull();
+  });
+
+  // Fault: with every window minimized Studio showed tabs but no tab body.
+  it("with every window minimized, Studio shows and restores the first tab", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 1 }], focusedWindowId: null });
+    renderStudio();
+    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+    expect(useWindowManager.getState().windows[0]!.minimized).toBe(false);
+  });
+
+  // Fault: chat titles and session names in the sidebar were recorded by session replay.
+  it("the sidebar is excluded from session replay", () => {
+    renderStudio();
+    expect(screen.getByRole("listbox", { name: "Computers" }).closest(".ph-no-capture")).not.toBeNull();
+  });
+
+  // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
+  it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
+    useWindowManager.setState({ windows: [{ id: "c1", title: "Chat", path: "__chat__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "c1" });
+    renderStudio();
+    fireEvent.click(screen.getByRole("button", { name: "nav mcp" }));
+    expect(screen.getByText("section:integrations")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "nav files" }));
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__file-browser__");
+  });
+
+  it("a corrupt stored value falls back to defaults", async () => {
+    localStorage.setItem("matrix.studio.shell.v1", JSON.stringify({ state: { version: 1, active: "yes" }, version: 0 }));
+    await useWebStudioShell.persist.rehydrate();
+    expect(useWebStudioView.getState().active).toBe(false);
+  });
+});

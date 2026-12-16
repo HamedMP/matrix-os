@@ -87,6 +87,8 @@ function normalizeCssColor(color: string) {
 
 const expectedDarkTerminalBackground = normalizeCssColor(getTerminalThemePreset("dark").background);
 import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
+import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
+import { PARKED_TERMINAL_TTL_MS, resetParkedEphemeralTerminalsForTests } from "../../shell/src/components/terminal/parked-ephemeral-terminals.js";
 
 class ResizeObserverMock {
   observe() {}
@@ -900,6 +902,62 @@ describe("TerminalApp workspace contract", () => {
       expect.stringContaining(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${SECOND_TAB_ID}`),
       expect.objectContaining({ method: "DELETE", keepalive: true }),
     ]);
+  });
+
+  // Fault: a view switch (Web Desktop <-> Studio) unmounts a setup Terminal whose window is still open,
+  // and the unmount deleted its server tabs, ending sign-in or a setup command (Greptile #4105).
+  it("an ephemeral Terminal survives a remount while its window stays open, and ends when the window closes", async () => {
+    resetParkedEphemeralTerminalsForTests();
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace: workspace() });
+      if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") {
+        return json({ tab: tab(SECOND_TAB_ID, "Setup") }, 201);
+      }
+      return json({});
+    });
+    useWindowManager.setState({ windows: [{ id: "win-setup", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }] });
+    const deletes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE").length;
+    const creates = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input).endsWith("/tabs") && init?.method === "POST").length;
+
+    const first = render(<TerminalApp persistence="ephemeral" launchTargetId="win-setup" initialCommand="codex" />);
+    await settle();
+    expect(creates()).toBe(1);
+    first.unmount();
+    await settle();
+    expect(deletes()).toBe(0);
+
+    const second = render(<TerminalApp persistence="ephemeral" launchTargetId="win-setup" />);
+    await settle();
+    expect(creates()).toBe(1);
+    expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: { sessionId?: string } }).paneTree.sessionId).toBe(`${WORKSPACE_ID}:${SECOND_TAB_ID}`);
+
+    act(() => { useWindowManager.setState({ windows: [] }); });
+    second.unmount();
+    await settle();
+    expect(vi.mocked(fetch).mock.calls).toContainEqual([
+      expect.stringContaining(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${SECOND_TAB_ID}`),
+      expect.objectContaining({ method: "DELETE" }),
+    ]);
+  });
+
+  it("a parked ephemeral Terminal that nothing takes back ends after the TTL", async () => {
+    resetParkedEphemeralTerminalsForTests();
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace: workspace() });
+      if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") {
+        return json({ tab: tab(SECOND_TAB_ID, "Setup") }, 201);
+      }
+      return json({});
+    });
+    useWindowManager.setState({ windows: [{ id: "win-orphan", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1, terminalPersistence: "ephemeral" }] });
+    const view = render(<TerminalApp persistence="ephemeral" launchTargetId="win-orphan" initialCommand="codex" />);
+    await settle();
+    view.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(PARKED_TERMINAL_TTL_MS + 1); });
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+    useWindowManager.setState({ windows: [] });
   });
 
   it("recovers a missing durable tab with a replacement workspace tab", async () => {
