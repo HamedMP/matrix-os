@@ -5,6 +5,7 @@ import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
 import { Icon } from "@/components/ui";
+import { planDetailLine } from "@/lib/billing-plan-state";
 import { useSettingsBilling } from "@/lib/queries/use-settings-billing";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
@@ -25,9 +26,7 @@ export default function BillingSettingsScreen() {
     ? PLAN_NAMES[entitlement.planSlug] ?? entitlement.planSlug
     : isPending ? "Loading…" : isError ? "Unavailable" : "No active plan";
   const freePlan = entitlement?.source === "free";
-  const planDetail = entitlement?.billingInterval
-    ? `${plan} · ${entitlement.billingInterval}`
-    : plan;
+  const planDetail = billing ? planDetailLine(plan, billing) : plan;
 
   return (
     <SettingsPage>
