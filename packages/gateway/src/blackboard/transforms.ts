@@ -12,6 +12,7 @@ import {
   type Source,
   type ViewNode,
 } from "@matrix-os/contracts/blackboard";
+import { BUILT_IN_MANIFESTS } from "@matrix-os/blocks/manifests";
 
 export type Row = Record<string, unknown>;
 type TransformStep = Extract<Source, { from: string }>["transform"][number];
@@ -21,6 +22,13 @@ const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const TEMPLATE_SLOT = /\{\{\s*([^{}]{1,1024}?)\s*\}\}/g;
 /** Pipes whose first argument names a field (`sum:amount`, `sort:-date`, `filter:status=open`). */
 const FIELD_PIPES = new Set(["sum", "avg", "min", "max", "pick", "sort", "filter"]);
+/** Pipes after which a binding still hands its block the source's rows, or one of them. */
+const ROW_PIPES = new Set(["filter", "sort", "limit", "default", "first", "last"]);
+/** Template roots that are not a row's fields. */
+const SCOPE_ROOTS = new Set(["state", "params", "row", "item", "event", "data", "props"]);
+/** Props holding owner-facing copy (`label: "Apps"`), per block type: text, never a field name. */
+const BUILT_IN_COPY = new Map(BUILT_IN_MANIFESTS.map((manifest) => [manifest.type, new Set(manifest.copy ?? [])]));
+export type CopyProps = (type: string) => ReadonlySet<string> | undefined;
 
 function numberOf(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -94,8 +102,12 @@ export function applyTransforms(input: readonly Row[], steps: readonly Transform
   return rows.slice(0, MAX_ROWS);
 }
 
-/** Field names an expression names past its source: `spend.total`, `sum:amount`, `bucket:day,date`. */
-function expressionFields(source: string): { root: string; fields: string[]; whole: boolean } | null {
+/**
+ * Field names an expression names past its source: `spend.total`, `sum:amount`,
+ * `bucket:day,date`. `rows` when it hands the block the source's rows, or one
+ * row, whose fields the block itself reads.
+ */
+export function expressionFields(source: string): { root: string; fields: string[]; rows: boolean } | null {
   const parsed = parseExpression(source);
   if (!parsed.ok) return null;
   const [root, ...path] = parsed.expression.path;
@@ -107,42 +119,61 @@ function expressionFields(source: string): { root: string; fields: string[]; who
     const field = arg?.replace(/^-/, "").split("=")[0]?.trim();
     if (field && FIELD.test(field)) fields.push(field);
   }
-  return { root, fields, whole: path.length === 0 && parsed.expression.pipes.length === 0 };
+  return { root, fields, rows: path.length === 0 && parsed.expression.pipes.every((pipe) => ROW_PIPES.has(pipe.name)) };
+}
+
+function slotFields(text: string, bare: boolean): string[] {
+  const fields: string[] = [];
+  for (const [, slot] of text.matchAll(TEMPLATE_SLOT)) {
+    const parsed = slot ? parseExpression(slot) : null;
+    const path = parsed?.ok ? parsed.expression.path : [];
+    if ((path[0] === "row" || path[0] === "item") && path[1] && FIELD.test(path[1])) fields.push(path[1]);
+    else if (bare && path.length === 1 && path[0] && !SCOPE_ROOTS.has(path[0]) && FIELD.test(path[0])) fields.push(path[0]);
+  }
+  return fields;
+}
+
+/** Strings anywhere in `value`, and each `field` entry (table columns), bounded. */
+function visit(value: unknown, onText: (text: string) => void, onField: (field: string) => void): void {
+  const stack: unknown[] = [value];
+  let budget = 2_000;
+  while (stack.length > 0 && budget-- > 0) {
+    const item = stack.pop();
+    if (typeof item === "string") onText(item);
+    else if (Array.isArray(item)) stack.push(...item);
+    else if (item && typeof item === "object") {
+      const field = (item as Record<string, unknown>).field;
+      if (typeof field === "string" && FIELD.test(field)) onField(field);
+      stack.push(...Object.values(item));
+    }
+  }
 }
 
 /**
- * Fields a block names: its top-level text props (`label: "category"`), every
- * `field` inside a prop (table columns), and `{{ row.id }}` slots in its props
- * and actions. Over-including a name is harmless; it only keeps that field.
+ * Fields a block names: its top-level text props other than copy
+ * (`label: "category"` on a chart, never `label: "Apps"` on a grid), every
+ * `field` inside a prop (table columns), and `{{ row.id }}` slots in its props.
+ * `extra` are the fields its actions read (`{{ slug }}`, `{{ row.id }}`): they
+ * are kept when the block names fields, but never narrow a block that names
+ * none. Over-including a name is harmless; it only keeps that field.
  */
-function nodeFields(node: ViewNode): string[] {
-  const fields: string[] = [];
-  for (const value of Object.values(node.props ?? {})) if (typeof value === "string" && FIELD.test(value)) fields.push(value);
-  const stack: unknown[] = [node.props, node.actions];
-  let budget = 2_000;
-  while (stack.length > 0 && budget-- > 0) {
-    const value = stack.pop();
-    if (typeof value === "string") {
-      for (const [, slot] of value.matchAll(TEMPLATE_SLOT)) {
-        const parsed = slot ? parseExpression(slot) : null;
-        const path = parsed?.ok ? parsed.expression.path : [];
-        if ((path[0] === "row" || path[0] === "item") && path[1] && FIELD.test(path[1])) fields.push(path[1]);
-      }
-    } else if (Array.isArray(value)) stack.push(...value);
-    else if (value && typeof value === "object") {
-      const field = (value as Record<string, unknown>).field;
-      if (typeof field === "string" && FIELD.test(field)) fields.push(field);
-      stack.push(...Object.values(value));
-    }
+export function nodeFields(node: ViewNode, copyProps: CopyProps = (type) => BUILT_IN_COPY.get(type)): { named: string[]; extra: string[] } {
+  const named: string[] = [];
+  const extra: string[] = [];
+  const copy = copyProps(node.type);
+  for (const [key, value] of Object.entries(node.props ?? {})) {
+    if (typeof value === "string" && FIELD.test(value) && !copy?.has(key)) named.push(value);
   }
-  return fields;
+  visit(node.props, (text) => named.push(...slotFields(text, false)), (field) => named.push(field));
+  visit(node.actions, (text) => extra.push(...slotFields(text, true)), () => undefined);
+  return { named, extra };
 }
 
 /**
  * For each bound source, the fields its result may carry, or `"all"` when a
  * block takes the source whole and names no field. Unbound sources are absent.
  */
-export function boundFields(view: Pick<BlackboardView, "root" | "sources">): Map<string, Set<string> | "all"> {
+export function boundFields(view: Pick<BlackboardView, "root" | "sources">, copyProps?: CopyProps): Map<string, Set<string> | "all"> {
   const bound = new Map<string, Set<string> | "all">();
   const add = (source: string, fields: string[]) => {
     const current = bound.get(source);
@@ -154,12 +185,12 @@ export function boundFields(view: Pick<BlackboardView, "root" | "sources">): Map
   const stack: ViewNode[] = [view.root];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    const named = nodeFields(node);
+    const { named, extra } = nodeFields(node, copyProps);
     for (const expression of Object.values(node.bind ?? {})) {
       const used = expressionFields(expression);
       if (!used || !Object.hasOwn(view.sources ?? {}, used.root)) continue;
-      if (used.whole && named.length === 0) bound.set(used.root, "all");
-      else add(used.root, used.whole ? [...used.fields, ...named] : used.fields);
+      if (used.rows && named.length === 0) bound.set(used.root, "all");
+      else add(used.root, used.rows ? [...used.fields, ...named, ...extra] : used.fields);
     }
     stack.push(...(node.children ?? []));
   }
