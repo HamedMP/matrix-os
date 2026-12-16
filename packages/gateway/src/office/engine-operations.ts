@@ -1,4 +1,4 @@
-import { compareDocxDetailed, createDocx, createDocxFromMarkdown, openDocx } from "@matrix-os/office";
+import { compareDocxDetailed, createDocx, createDocxFromMarkdown, documentThumbnail, openDocx, sheetThumbnail } from "@matrix-os/office";
 import type { DocxDocument, DocxTextView, TextRange, Workbook } from "@matrix-os/office";
 import type { OfficeDocxEdit, OfficeSheetEdit } from "@matrix-os/contracts/office-documents";
 import {
@@ -113,7 +113,15 @@ export const ENGINE_OPERATIONS = {
     return { bytes: await document.save() };
   },
 
+  /** The skeleton thumbnail of the office homes: shape only, never text (spec 2788 HOME-4). */
+  async documentThumbnail(input: { bytes: Uint8Array }) {
+    return documentThumbnail(await openDocx(input.bytes));
+  },
+
   // ---- Sheets ----
+  async sheetThumbnail(input: { path: string; bytes: Uint8Array }) {
+    return sheetThumbnail(await loadWorkbook(input.path, input.bytes));
+  },
   async sheetDescribe(input: { path: string; bytes: Uint8Array; request: { sheet?: string; range?: string; maxChars: number } }) {
     return describeWorkbookSheet(await loadWorkbook(input.path, input.bytes), input.request);
   },
