@@ -14,6 +14,7 @@ import { FUNDED_PRICING_REVIEW_REVISION } from '../../packages/platform/src/data
 import { WHATSAPP_SCHEMA_REVISION } from '../../packages/platform/src/database/whatsapp-migration-revision.js';
 import { GOOGLE_TRACKING_REVISION } from '../../packages/platform/src/billing/google-tracking-revision.js';
 import { OWNED_MACHINES_SCHEMA_REVISION } from '../../packages/platform/src/owned-machines/migration.js';
+import { PUSH_DEVICES_SCHEMA_REVISION } from '../../packages/platform/src/push-devices/schema.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
@@ -92,6 +93,7 @@ describe('WhatsApp schema startup', () => {
         { scope: 'funded-probe-cache', ...FUNDED_PROBE_CACHE_REVISION },
         { scope: 'owned-machines', ...OWNED_MACHINES_SCHEMA_REVISION },
         { scope: 'preview-pairs', generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' },
+        { scope: 'push-devices', ...PUSH_DEVICES_SCHEMA_REVISION },
         { scope: 'sites', ...SITES_SCHEMA_REVISION },
         { scope: 'sites-social', generation: 1, fingerprint: 'public-app-sites-social-previews-v1' },
         { scope: 'whatsapp', ...WHATSAPP_SCHEMA_REVISION },
