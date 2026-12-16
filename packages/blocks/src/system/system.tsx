@@ -9,7 +9,7 @@ import { colorAt, initial, num, record, text } from "../values.js";
 /** Read by assistive tech; the segmented bar beside it is what the eye reads. */
 const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" } as const;
 
-const INTEGRATION_ID = /^[a-z0-9][a-z0-9_.-]{0,79}$/;
+export const INTEGRATION_ID = /^[a-z0-9][a-z0-9_.-]{0,79}$/;
 
 export const integrationCard = defineBlock({
   manifest: integrationCardManifest,

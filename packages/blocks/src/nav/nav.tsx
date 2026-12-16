@@ -6,13 +6,13 @@ import { rowsOf } from "../format.js";
 import { useStartingAt } from "../hooks.js";
 import { colorFor, text } from "../values.js";
 
-interface Option {
+export interface Option {
   value: string;
   label: string;
 }
 
 /** Arrow keys, Home and End move the choice and the focus, as in a tab list or radio group. */
-function moveWithKeys(event: KeyboardEvent<HTMLButtonElement>, options: Option[], index: number, choose: (value: string) => void) {
+export function moveWithKeys(event: KeyboardEvent<HTMLButtonElement>, options: Option[], index: number, choose: (value: string) => void) {
   const last = options.length - 1;
   const targets: Record<string, number> = { ArrowRight: index === last ? 0 : index + 1, ArrowDown: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, ArrowUp: index === 0 ? last : index - 1, Home: 0, End: last };
   const target = targets[event.key];
@@ -23,7 +23,7 @@ function moveWithKeys(event: KeyboardEvent<HTMLButtonElement>, options: Option[]
   if (sibling instanceof HTMLElement) sibling.focus();
 }
 
-function useChoice(options: Option[], selected: string | undefined, emit: (event: string, payload: unknown) => void): [string | undefined, (value: string) => void] {
+export function useChoice(options: Option[], selected: string | undefined, emit: (event: string, payload: unknown) => void): [string | undefined, (value: string) => void] {
   const initial = options.some((option) => option.value === selected) ? selected : options[0]?.value;
   const [value, setValue] = useStartingAt(initial, initial);
   return [

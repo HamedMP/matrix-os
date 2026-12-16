@@ -27,6 +27,27 @@ const byCategory = [
   { category: "Travel", amount: 18 },
 ];
 
+const run = {
+  id: "coord",
+  name: "coordinator",
+  provider: "claude",
+  computer: "Main computer",
+  status: "working",
+  summary: "plan: 3 workers · 2 done",
+  children: [
+    { id: "ux", name: "review-ux", provider: "codex", computer: "build-server", status: "done", summary: "2 findings, both fixed" },
+    { id: "pr1", name: "split-pr-1", provider: "claude", computer: "Main computer", status: "needs-you", summary: "wants to push release-1" },
+    { id: "pr2", name: "split-pr-2", provider: "claude", computer: "build-server", status: "working", summary: "building", children: [{ id: "docs", name: "docs", provider: "opencode", computer: "build-server", status: "done", summary: "updated docs/releases.md" }] },
+  ],
+};
+const computers = [
+  { id: "main", name: "Main computer", summary: "this computer", online: true, agents: 6 },
+  { id: "build", name: "build-server", summary: "cloud", online: true, agents: 4 },
+  { id: "studio", name: "Studio Mac mini", summary: "office", online: true, agents: 0 },
+  { id: "old", name: "Old laptop", online: false, lastSeen: "2026-12-14T10:00:00Z" },
+];
+const listing = { slug: "invoice-chaser", name: "Invoice Chaser", summary: "Polite reminders for unpaid invoices.", author: "Maya Ruiz", rating: 4.8, installs: 2140 };
+
 export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freeze({
   "layout.stack": { props: {}, data: {} },
   "layout.grid": { props: {}, data: {} },
@@ -111,5 +132,31 @@ export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freez
   "agent.status": { props: {}, data: { status: "working", activity: "recipe search" } },
   "bot.card": { props: {}, data: { bot: { id: "brief", name: "Morning brief", schedule: "weekdays at 07:30", destination: "to Chats", enabled: true, tools: ["calendar", "tasks", "agents", "weather"], summary: "Standup at 09:30, two tasks due, Reviewer is waiting on you." } } },
   "routine.card": { props: {}, data: { routine: { name: "Weekly review", schedule: "every Mon 09:00", days: ["mon"], next: "2026-12-22T09:00:00Z", runs: 6 } } },
+  "agent.tree": { props: {}, data: { agents: [{ id: "orc", name: "Orchestrator", provider: "claude", project: "global", computer: "Main computer", status: "working", pinned: true }, { ...run, name: "release-0.1.34", project: "matrix-os/release" }, { id: "fix", name: "fix-ci", provider: "codex", project: "matrix-os/fix-reconnect", computer: "Main computer", status: "idle" }] } },
+  "agent.children": { props: {}, data: { children: run.children.map((child) => ({ ...child, at: "2026-12-15T10:01:00Z" })) } },
+  "pr.card": { props: {}, data: { pr: { number: 4201, title: "Window leases and risk classifier", from: "release-d1", to: "main", agent: "review-ux", commit: "b-7f3a", added: 412, removed: 38, files: 9, checks: [{ name: "review 5/5", status: "done" }, { name: "CI", status: "done" }] } } },
+  "links.panel": { props: {}, data: { children: run.children.map((child) => ({ id: child.id, title: child.name })), results: [{ id: "plan", title: "plan.md" }, { id: "pr", title: "#4201 from review-ux" }], backlinks: [{ id: "brain", title: "Brain · Release 0.1.34" }] } },
+  "run.graph": { props: {}, data: { run } },
+  "run.log": { props: { title: "Coordinator log" }, data: { entries: [{ at: "2026-12-15T09:12:00Z", text: "dispatched review-ux to build-server" }, { at: "2026-12-15T09:13:00Z", text: "dispatched split-pr-1, split-pr-2" }, { at: "2026-12-15T09:31:00Z", text: "review-ux done: 2 findings" }] } },
+  "handoff.card": { props: {}, data: { handoff: { from: { name: "review-ux", computer: "build-server", status: "done" }, to: { name: "split-pr-1", computer: "Main computer", status: "working" }, summary: "Passed findings and the branch." } } },
+  "computer.list": { props: {}, data: { computers } },
+  "computer.tabs": { props: {}, data: { computers: computers.slice(0, 2), current: "main" } },
+  "page.tabs": { props: {}, data: { trail: ["Release 0.1.34", "Main computer", "release-0.1.34"] } },
+  "status.bar": { props: {}, data: { computers, agents: [{ status: "working" }, { status: "working" }, { status: "needs-you" }, { status: "done" }], branch: "fix-ci" } },
+  "chat.command": { props: {}, data: { command: { id: "cmd_1", agent: "split-pr-1", provider: "claude", command: "pnpm install --frozen-lockfile", status: "needs-you", project: "matrix-os", computer: "Main computer" } } },
+  "decision.gate": { props: {}, data: { gate: { id: "gate_1", title: "migration plan", summary: "Workers disagree. Pick one.", status: "needs-you", options: [{ id: "a", label: "Migrate in place", by: "split-pr-1" }, { id: "b", label: "New table, then backfill", by: "review-ux" }] } } },
+  "store.hero": { props: { badge: "Featured" }, data: { listing: { slug: "standup-notes", name: "Standup Notes", summary: "A two-minute standup from your tasks, commits and calendar, written before you sit down.", author: "Matrix", integrations: [{ name: "Calendar", connected: true }, { name: "GitHub", connected: true }] } } },
+  "store.categories": { props: {}, data: { categories: ["Work", "Money", "Sales", "Engineering", "Home", "Health", "Learning", "Games"].map((name) => ({ id: name.toLowerCase(), name })) } },
+  "app.card": { props: {}, data: { app: listing } },
+  "app.permissions": { props: {}, data: { permissions: { runsOn: [{ title: "On your Matrix computer", detail: "sandboxed; no data leaves unless a step below says so" }], scopes: [{ title: "Read and send email", detail: "only threads that mention an invoice number" }, { title: "Read invoices", detail: "status and amount" }, { title: "Post to one channel", detail: "you pick it" }], data: [{ title: "Its own tables", detail: "clients, reminders, schedule" }] } } },
+  "integration.status": { props: { note: "Installs in limited mode until connected." }, data: { integrations: [{ id: "gmail", name: "Gmail", summary: "reads threads, drafts nudges", connected: true }, { id: "stripe", name: "Stripe", summary: "checks if invoices are paid", connected: true }, { id: "slack", name: "Slack", summary: "tells you who still owes", connected: false }] } },
+  "version.history": { props: {}, data: { versions: [{ version: "1.4", summary: "Firmer second reminder, Slack digest", date: "2026-12-12" }, { version: "1.3", summary: "Stripe payment check", date: "2026-11-18" }, { version: "1.2", summary: "Fewer send times", date: "2026-10-30" }], current: "1.4" } },
+  "review.list": { props: {}, data: { reviews: [{ id: "1", author: "Jonas B.", rating: 5, text: "Got paid on two invoices in the first week.", at: "2026-12-13T10:00:00Z" }, { id: "2", author: "Lena O.", rating: 5, text: "I like that it waits for my OK before sending anything.", at: "2026-12-08T10:00:00Z" }], rating: 4.8, count: 312 } },
+  "org.apps": { props: {}, data: { apps: [{ slug: "expenses", name: "Expense approvals", role: "admin" }, { slug: "suppliers", name: "Supplier directory", role: "editor" }, { slug: "bookings", name: "Office bookings", role: "member" }, { slug: "forecast", name: "Sales forecast", role: "viewer" }], shared: [{ slug: "q1-board", name: "Q1 planning board", from: "Yohan" }, { slug: "pricing", name: "Pricing calculator", from: "Nina" }] } },
+  "role.badge": { props: {}, data: { role: "admin" } },
+  "install.status": { props: {}, data: { install: { slug: "invoice-chaser", name: "Invoice Chaser", status: "working", step: 2, steps: 3, progress: 0.64 } } },
+  "layout.orbit": { props: { rings: 2 }, data: {} },
+  "layout.rail": { props: { label: "Agents" }, data: {} },
+  "layout.stage": { props: {}, data: {} },
   "avatar.stack": { props: { label: "editing now" }, data: { people: [{ name: "Ana" }, { name: "Leo" }, { name: "Mira" }, { name: "Sam" }, { name: "Kai" }] } },
 });

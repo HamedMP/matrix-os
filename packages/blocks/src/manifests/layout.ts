@@ -101,3 +101,66 @@ export const layoutTabsManifest = blockManifest({
     a11y: { role: "tablist", label: "Sections" },
     copy: ["label"],
   });
+
+export const layoutOrbitManifest = blockManifest({
+    type: "layout.orbit",
+    version: 1,
+    category: "layout",
+    summary: "The first child in the centre and the rest on rings around it; each child sets ring and angle.",
+    props: z.object({ rings: z.int().min(1).max(4).default(2), label: z.string().max(60).default("Orbit") }),
+    binds: {},
+    events: {},
+    children: { min: 1, max: 25 },
+    size: { minSpan: 6, idealSpan: 12, minHeight: 6 },
+    use: ["a calm home with one focus and a few things around it"],
+    avoid: ["more than a dozen items: use layout.grid", "content to read in order: use layout.stack"],
+    examples: [{ prompt: "My day in the middle, the rest around it", node: { id: "n_orbit", type: "layout.orbit", props: { rings: 2 }, children: [] } }],
+    empty: "Nothing here yet",
+    a11y: { role: "group", label: "Orbit" },
+    copy: ["label"],
+  });
+
+export const RAIL_WIDTHS = { sm: 200, md: 260, lg: 320 } as const;
+
+export const layoutRailManifest = blockManifest({
+    type: "layout.rail",
+    version: 1,
+    category: "layout",
+    summary: "A fixed-width rail on one side holding the first child, with the rest beside it.",
+    props: z.object({
+      side: z.enum(["start", "end"]).default("start"),
+      width: z.enum(["sm", "md", "lg"]).default("md"),
+      label: z.string().max(60).default("Sidebar"),
+      gap: GapSchema,
+    }),
+    binds: {},
+    events: {},
+    children: { min: 2, max: 40 },
+    size: { minSpan: 6, idealSpan: 12, minHeight: 4 },
+    use: ["a list of chats or agents beside the open one", "a sidebar of sections"],
+    avoid: ["two panes of similar weight: use layout.split"],
+    examples: [{ prompt: "Agents down the side, the run beside them", node: { id: "n_rail", type: "layout.rail", props: { side: "start", width: "md", label: "Agents" }, children: [] } }],
+    empty: "Nothing here yet",
+    a11y: { role: "complementary", label: "Sidebar" },
+    copy: ["label"],
+  });
+
+export const STAGE_WIDTHS = { sm: 480, md: 720, lg: 1120 } as const;
+
+export const layoutStageManifest = blockManifest({
+    type: "layout.stage",
+    version: 1,
+    category: "layout",
+    summary: "One focus in the middle of the screen, with room kept below for the composer.",
+    props: z.object({ maxWidth: z.enum(["sm", "md", "lg"]).default("md"), label: z.string().max(60).default("Focus") }),
+    binds: {},
+    events: {},
+    children: { min: 1, max: 1 },
+    size: { minSpan: 6, idealSpan: 12, minHeight: 6 },
+    use: ["a single chart, answer or app the owner is looking at"],
+    avoid: ["several blocks side by side: use layout.grid"],
+    examples: [{ prompt: "Just this month's spend, big", node: { id: "n_stage", type: "layout.stage", props: { maxWidth: "md" }, children: [] } }],
+    empty: "Nothing here yet",
+    a11y: { role: "region", label: "Focus" },
+    copy: ["label"],
+  });

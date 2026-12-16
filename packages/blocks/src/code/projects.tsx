@@ -4,7 +4,7 @@ import { filesTreeManifest, previewManifest, worktreeListManifest } from "../man
 import { defineBlock } from "../manifest.js";
 import { rowKey, rowsOf } from "../format.js";
 import { label, rowButton, surface } from "../styles.js";
-import { num, record, text } from "../values.js";
+import { num, record, text, webAddress } from "../values.js";
 
 const MAX_NODES = 1000;
 const MAX_DEPTH = 12;
@@ -118,14 +118,6 @@ export const worktreeList = defineBlock({
     );
   },
 });
-
-/** Only web addresses become links; anything else is shown as text. */
-function webAddress(value: string): { href: string; shown: string } | null {
-  if (!URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  return { href: url.href.replace(/\/$/, ""), shown: `${url.host}${url.pathname === "/" ? "" : url.pathname}` };
-}
 
 export const preview = defineBlock({
   manifest: previewManifest,

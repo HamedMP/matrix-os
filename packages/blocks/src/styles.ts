@@ -33,6 +33,20 @@ export const rowButton: CSSProperties = {
   cursor: "pointer",
 };
 
+/** A filled button in the theme's text colour, at least 44 px tall. */
+export const solidButton: CSSProperties = {
+  minHeight: 44,
+  padding: "0 calc(var(--space) * 2)",
+  borderRadius: "var(--r2)",
+  border: 0,
+  background: "var(--tx)",
+  color: "var(--bg)",
+  font: "inherit",
+  fontSize: 14,
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
+
 export function gap(size: "sm" | "md" | "lg"): string {
   return { sm: "var(--space)", md: "calc(var(--space) * 2)", lg: "calc(var(--space) * 3)" }[size];
 }
