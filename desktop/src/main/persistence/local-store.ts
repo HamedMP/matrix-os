@@ -47,8 +47,10 @@ const TerminalAppearanceSchema = z.union([
   z.strictObject({ mode: z.enum(["dark", "light"]) }),
 ]);
 
+// The renderer stores the blackboard only while the gateway's gate is open
+// for the owner (spec 2797) and reads it back as Desktop once the gate closes.
 const DesktopShellSchema = z.strictObject({
-  mode: z.enum(["desktop", "canvas"]),
+  mode: z.enum(["desktop", "canvas", "blackboard"]),
 });
 
 const WindowBoundsSchema = z

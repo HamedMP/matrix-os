@@ -26,6 +26,7 @@ import { GENERIC_MESSAGE, logFailure, replyMessage, safeMessage, STOPPED_MESSAGE
 import type { BlackboardSocket, SocketEvent } from "./socket";
 import { createComposeStore, type ComposeState, type ComposeStore } from "./store";
 import { readSnapshot, type TurnSnapshot } from "./snapshot";
+import { gatewayHref } from "../host/gateway-href";
 
 const POLL_MS = 1_500;
 const CAP_MS = 180_000;
@@ -353,7 +354,7 @@ export class ComposeClient {
   }
 
   private request(path: string, init: RequestInit): Promise<Response> {
-    return fetch(`${this.options.gatewayUrl}${path}`, {
+    return fetch(gatewayHref(this.options.gatewayUrl, path), {
       cache: "no-store",
       ...init,
       headers: { "content-type": "application/json" },

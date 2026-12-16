@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { ShieldIcon } from "@/lib/hugeicons";
+import { ShieldIcon } from "../../lib/hugeicons";
 import { isSafeModeShortcut } from "./safe-mode";
 
 const LONG_PRESS_MS = 700;

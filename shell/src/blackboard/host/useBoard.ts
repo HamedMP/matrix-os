@@ -15,6 +15,7 @@ import { logFailure } from "../compose/messages";
 import type { BlackboardSocket } from "../compose/socket";
 import { foldResults, foldStream, MAX_THREAD_MESSAGES, streamSources } from "../chats/stream";
 import type { SourceResults } from "./Renderer";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 10_000;
 /** Widest a view is drawn (design: Home, 1240 on a 1440 board). */
@@ -43,7 +44,7 @@ export interface SpaceState {
 export function useSpace(gatewayUrl: string): SpaceState {
   const space = useQuery({
     queryKey: spaceKey(gatewayUrl),
-    queryFn: () => getJson<{ space: Space }>(`${gatewayUrl}/api/blackboard/space`).then(
+    queryFn: () => getJson<{ space: Space }>(gatewayHref(gatewayUrl, "/api/blackboard/space")).then(
       (body) => body.space,
       (error: unknown) => {
         logFailure("space load", error);
@@ -82,7 +83,7 @@ export function useViewData(gatewayUrl: string, view: BlackboardView | null, soc
   const state = JSON.stringify(view?.state ?? {});
   const data = useQuery({
     queryKey: ["blackboard", "data", gatewayUrl, viewId, key, state],
-    queryFn: () => getJson<SourceResults>(`${gatewayUrl}/api/blackboard/views/${encodeURIComponent(viewId!)}/data`, {
+    queryFn: () => getJson<SourceResults>(gatewayHref(gatewayUrl, `/api/blackboard/views/${encodeURIComponent(viewId!)}/data`), {
       method: "POST",
       body: JSON.stringify({ sources: key.split(",") }),
     }).catch((error: unknown) => {

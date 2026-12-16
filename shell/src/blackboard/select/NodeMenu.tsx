@@ -8,8 +8,8 @@
  * pointer, never inside the view frame, so no view can cover or imitate it.
  */
 import type { BlackboardView } from "@matrix-os/contracts/blackboard";
-import { ArrowDownIcon, ArrowUpIcon, SparklesIcon } from "@/lib/hugeicons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ArrowDownIcon, ArrowUpIcon, SparklesIcon } from "../../lib/hugeicons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@matrix-os/ui/dropdown-menu";
 import { useSelection } from "./store";
 import { locate, moveOps, nodeLabel } from "./tree";
 

@@ -13,6 +13,7 @@ import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { logFailure } from "../compose/messages";
 import type { StarterSpaceId } from "./types";
 import { spaceKey } from "./useBoard";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 15_000;
 export const STARTER_FAILED = "Matrix could not set up that space. Try again in a moment.";
@@ -33,7 +34,7 @@ export function useStarter(gatewayUrl: string): StarterControl {
     setBusy(true);
     setNotice(null);
     const run = async () => {
-      const response = await fetch(`${gatewayUrl}/api/blackboard/starters/${encodeURIComponent(id)}`, {
+      const response = await fetch(gatewayHref(gatewayUrl, `/api/blackboard/starters/${encodeURIComponent(id)}`), {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },

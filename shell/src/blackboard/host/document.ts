@@ -18,6 +18,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { applyPatchWithInverse, BLACKBOARD_LIMITS, PatchError, type BlackboardView, type JsonPatchOp } from "@matrix-os/contracts/blackboard";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { LOST_EDIT_MESSAGE, logFailure, UNSAVED_MESSAGE } from "../compose/messages";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 10_000;
 const DEBOUNCE_MS = 600;
@@ -101,7 +102,7 @@ export function createViewDocument(options: { gatewayUrl: string; debounceMs?: n
   let generation = 0;
   let loading: Promise<void> | null = null;
 
-  const url = (viewId: string) => `${options.gatewayUrl}/api/blackboard/views/${encodeURIComponent(viewId)}`;
+  const url = (viewId: string) => gatewayHref(options.gatewayUrl, `/api/blackboard/views/${encodeURIComponent(viewId)}`);
 
   async function fetchView(viewId: string): Promise<{ view: BlackboardView; revision: number }> {
     const response = await fetch(url(viewId), { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });

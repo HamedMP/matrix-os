@@ -15,6 +15,7 @@ import { ComposeClient } from "../compose/client";
 import { createBlackboardSocket, type BlackboardSocket } from "../compose/socket";
 import type { ComposeDraft } from "../compose/store";
 import { createViewDocument, type ViewDocument } from "./document";
+import { useBlackboardHost } from "./host-context";
 import { spaceKey } from "./useBoard";
 import { ownerBlocksKey } from "./useOwnerBlocks";
 
@@ -42,8 +43,8 @@ export function drawnView(view: BlackboardView | null, draft: ComposeDraft | nul
   }
 }
 
-function createRuntime(gatewayUrl: string, queryClient: QueryClient): BlackboardRuntime {
-  const socket = createBlackboardSocket();
+function createRuntime(gatewayUrl: string, socketUrl: () => Promise<string>, queryClient: QueryClient): BlackboardRuntime {
+  const socket = createBlackboardSocket(socketUrl);
   const doc = createViewDocument({ gatewayUrl });
   const compose = new ComposeClient({
     gatewayUrl,
@@ -60,7 +61,8 @@ function createRuntime(gatewayUrl: string, queryClient: QueryClient): Blackboard
 
 export function useBlackboardRuntime(gatewayUrl: string): BlackboardRuntime {
   const queryClient = useQueryClient();
-  const [runtime] = useState(() => createRuntime(gatewayUrl, queryClient));
+  const { socketUrl } = useBlackboardHost();
+  const [runtime] = useState(() => createRuntime(gatewayUrl, socketUrl, queryClient));
 
   useEffect(() => {
     const { socket, doc, compose } = runtime;

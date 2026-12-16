@@ -3,130 +3,79 @@
 /**
  * The blackboard as the third Web OS view (spec 2797). Rendered by ShellHome in
  * place of Desktop while the mode is "blackboard" and the gateway gate is open.
- * Draws the owner's board under the host layer: the empty board for a new
- * owner, otherwise the open view with its live data, the running turn's draft
- * and the owner's unsaved edits. The composer starts compose turns that change
- * the board; "Change with Matrix" on a block makes it the composer's target.
- * Recovery is host-drawn: Undo after each saved turn, Versions from the
- * system button, and safe mode, which draws the board with the default theme
- * and composer and without owner-made blocks. A block's event runs its node's
- * own action on the gateway (`host/actions.ts`); a risky one opens the trust
- * prompt instead.
+ * The board itself is shared with Electron Desktop (`BlackboardBoard`); this
+ * file adds what Web owns: its query-token socket, view store, Settings dialog,
+ * Chat client and `AppViewer` for apps, the Settings view with its protected
+ * part, and the shared notification stack.
  */
-import { useMemo, useState } from "react";
-import { useStore } from "zustand";
-import { BlockThemeProvider } from "@matrix-os/blocks";
+import { useMemo, useState, type ReactNode } from "react";
+import { AppViewer } from "@/components/AppViewer";
+import { Settings } from "@/components/Settings";
 import { ShellNotificationCard } from "@/components/ShellNotificationCard";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
-import { useViewActions } from "./host/actions";
-import { useChatSurface } from "./chats/useChatSurface";
-import { BoardViews, VersionsPanel } from "./host/BoardParts";
-import { HostLayer } from "./host/HostLayer";
-import { useOpenView } from "./host/open-view";
-import { boardLook, safeModeView } from "./host/safe-mode";
-import { useSafeMode } from "./host/SafeMode";
-import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./host/styles";
-import type { ComposerSettings, Theme } from "@matrix-os/contracts/blackboard";
-import type { ComposerModel } from "./host/types";
-import { useBoardWidth, useSpace } from "./host/useBoard";
-import { useBlackboardRuntime } from "./host/useBlackboardRuntime";
-import { useBoardView } from "./host/useBoardView";
-import { useOwnerBlocks } from "./host/useOwnerBlocks";
-import { useStarter } from "./host/useStarter";
-import { NodeMenu } from "./select/NodeMenu";
-import { useSelection } from "./select/store";
-import { moveOps } from "./select/tree";
-import { useComposerTarget } from "./select/useTarget";
-import { useUndo } from "./select/useUndo";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+import { createCanonicalShellChatClient } from "@/lib/canonical-chat-client";
+import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
+import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebViewModes } from "./availability";
+import { BlackboardFrame, useBlackboardBoard } from "./BlackboardBoard";
+import { BlackboardHostProvider, type BlackboardHostServices } from "./host/host-context";
 import { useSettingsSurface } from "./settings/useSettingsSurface";
 
-const LOAD_FAILED = "Matrix could not load your board. Try again in a moment.";
-const ACTION_FAILED = "That did not run. Try again in a moment.";
+const LAYERS = { views: SHELL_Z_INDEX.blackboardViews, host: SHELL_Z_INDEX.blackboardHost };
+const socketUrl = () => buildAuthenticatedWebSocketUrl("/ws/blackboard", undefined, { requireToken: true });
+const renderApp = (slug: string) => <AppViewer path={`matrix-app:${slug}`} />;
+const chatClient = (gatewayUrl: string) => createCanonicalShellChatClient({ gatewayUrl });
 
-function alertOf(loadFailed: boolean, notice: string | null, actionFailed: boolean): string | null {
-  if (loadFailed) return LOAD_FAILED;
-  return notice ?? (actionFailed ? ACTION_FAILED : null);
+/** Web's services for the shared board; also wraps host parts drawn on their own. */
+export function WebBlackboardHost({ children }: { children: ReactNode }) {
+  const mode = useDesktopMode((state) => state.mode);
+  const setMode = useDesktopMode((state) => state.setMode);
+  const modes = useWebViewModes();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const services = useMemo<BlackboardHostServices>(() => ({
+    socketUrl,
+    views: { mode, modes, setMode },
+    openSettings: () => setSettingsOpen(true),
+    renderApp,
+    chatClient,
+    layers: LAYERS,
+  }), [mode, modes, setMode]);
+  return (
+    <BlackboardHostProvider services={services}>
+      {children}
+      {/* Mounted on demand: Settings is heavy and the board should not load it up front. */}
+      {settingsOpen ? <Settings open onOpenChange={setSettingsOpen} defaultSection="agents-providers" /> : null}
+    </BlackboardHostProvider>
+  );
 }
 
-const firstNotice = (...notices: Array<string | null>) => notices.find(Boolean) ?? null;
+function WebBoard({ gatewayUrl }: { gatewayUrl: string }) {
+  const board = useBlackboardBoard(gatewayUrl);
+  const settings = useSettingsSurface(board.view);
+  return (
+    <BlackboardFrame
+      board={board}
+      ownerBlocks
+      settings={settings}
+      notice={<>
+        {/* Desktop is not mounted here, so the blackboard hosts the shared notification stack. */}
+        <ShellNotificationStack>{null}</ShellNotificationStack>
+        {board.alert ? (
+          <ShellNotificationPortal>
+            <ShellNotificationCard role="alert" className="bb-toast" data-tone="error">{board.alert}</ShellNotificationCard>
+          </ShellNotificationPortal>
+        ) : null}
+      </>}
+    />
+  );
+}
 
 export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
-  const { space, loaded, failed } = useSpace(gatewayUrl);
-  const runtime = useBlackboardRuntime(gatewayUrl);
-  const { doc, compose } = runtime;
-  const openedId = useOpenView((state) => state.opened?.viewId ?? null);
-  const board = useBoardView(gatewayUrl, runtime, { loaded, viewId: openedId ?? space?.home ?? null });
-  const target = useComposerTarget(board.view);
-  const width = useBoardWidth();
-  const [model, setModel] = useState<ComposerModel>("auto");
-  const phase = useStore(compose.store, (state) => state.phase);
-  const ask = useStore(compose.store, (state) => state.ask);
-  const trust = useStore(compose.store, (state) => state.trust);
-  const clearSelection = useSelection((state) => state.clear);
-  const safe = useSafeMode((state) => state.active);
-  const [versionsOpen, setVersionsOpen] = useState(false);
-  const undo = useUndo(gatewayUrl, compose, doc, space);
-  const ownerBlocks = useOwnerBlocks(gatewayUrl);
-  // Only a saved view runs actions: a running turn's draft is not stored yet.
-  const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable);
-  const starter = useStarter(gatewayUrl);
-
-  const send = (text: string) => {
-    undo.remember(space);
-    const context = { ...(board.viewId ? { viewId: board.viewId } : {}), ...(target.nodeId ? { nodeIds: [target.nodeId] } : {}) };
-    void compose.send({ text, context });
-  };
-  const move = (nodeId: string, delta: -1 | 1) => {
-    const ops = board.editable ? moveOps(board.editable, nodeId, delta) : null;
-    if (ops) doc.edit(ops, "Moved a block");
-  };
-  const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
-  const { theme, composer } = boardLook(space, safe);
-  const settings = useSettingsSurface(view);
-  // While a chat view is open the composer is its Chat's input, unless a block is picked to change.
-  const chats = useChatSurface({
-    gatewayUrl, viewId: board.viewId, view: board.view, editable: board.editable, results: board.results, doc,
-    picking: target.nodeId !== null, talk: { phase, onSubmit: send, context: target.label, onClearContext: clearSelection, onUndo: undo.undo },
-    compose: { trust, answerTrust: (id, answer) => compose.answerTrust(id, answer) },
-  });
-  const alert = firstNotice(alertOf(failed || board.failed, board.notice, actions.failed), starter.notice, chats.notice);
-
   return (
-    <BlockThemeProvider theme={theme}>
-      <style href={BLACKBOARD_STYLE_ID} precedence="medium">{BLACKBOARD_CSS}</style>
-      <main aria-label="Blackboard" className="absolute inset-0" aria-busy={!loaded && !failed}>
-        <HostLayer
-          settings={composer}
-          empty={view === null && !settings.open}
-          views={<BoardViews view={settings.view} wrap={settings.wrap} results={board.results} width={width} drafted={board.drafted} selectedId={target.outlined}
-            onAction={actions.act} owner={safe ? undefined : { blocks: ownerBlocks, theme, gatewayUrl }} />}
-          onStarter={starter.choose}
-          starting={starter.busy}
-          menu={<NodeMenu view={view} editable={board.editable} onMove={move} />}
-          {...chats.talk}
-          model={model}
-          onModelChange={setModel}
-          onStop={() => void compose.stop()}
-          ask={ask}
-          onAnswer={(questionId, answer) => void compose.answer(questionId, answer)}
-          trust={chats.trust}
-          onTrustAnswer={chats.onTrustAnswer}
-          places={chats.places}
-          onVersions={board.viewId ? () => setVersionsOpen(true) : undefined}
-          panel={<>
-            {settings.panel}
-            <VersionsPanel gatewayUrl={gatewayUrl} viewId={board.viewId} open={versionsOpen} onClose={() => setVersionsOpen(false)} onRestored={() => doc.refresh()} />
-          </>}
-        />
-      </main>
-      {/* Desktop is not mounted here, so the blackboard hosts the shared notification stack. */}
-      <ShellNotificationStack>{null}</ShellNotificationStack>
-      {alert ? (
-        <ShellNotificationPortal>
-          <ShellNotificationCard role="alert" className="bb-toast" data-tone="error">{alert}</ShellNotificationCard>
-        </ShellNotificationPortal>
-      ) : null}
-    </BlockThemeProvider>
+    <WebBlackboardHost>
+      <WebBoard gatewayUrl={gatewayUrl} />
+    </WebBlackboardHost>
   );
 }

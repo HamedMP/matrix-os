@@ -19,6 +19,7 @@ import { useDesktopMode } from "../../../shell/src/stores/desktop-mode";
 import { useBlackboardAvailability } from "../../../shell/src/blackboard/availability";
 import { BlackboardSurface } from "../../../shell/src/blackboard/BlackboardSurface";
 import { HostLayer } from "../../../shell/src/blackboard/host/HostLayer";
+import { WebBlackboardHost } from "../../../shell/src/blackboard/BlackboardSurface";
 import { safeModeView } from "../../../shell/src/blackboard/host/safe-mode";
 import { useSafeMode } from "../../../shell/src/blackboard/host/SafeMode";
 import { FakeSocket, respond, sampleView, TURN_ID, VIEW_ID } from "./realtime-fakes";
@@ -223,6 +224,7 @@ describe("recovery and rung 1 on the blackboard", () => {
         <BlockThemeProvider theme={{ preset: "night" }}>
           <HostLayer settings={{ ...STYLED, rest: "orb" }} empty={false} phase={{ kind: "idle" }} onSubmit={vi.fn()} />
         </BlockThemeProvider>,
+        { wrapper: WebBlackboardHost },
       );
       const orb = screen.getByRole("button", { name: /talk to your matrix/i });
       fireEvent.pointerDown(orb);
@@ -242,6 +244,7 @@ describe("recovery and rung 1 on the blackboard", () => {
     it.each(["bottom-left", "bottom-right", "top-center", "center", "left", "right"] as const)("moves the composer to %s", (anchor) => {
       const { container } = render(
         <HostLayer settings={{ ...STYLED, style: { anchor, orb: "ivory", shape: "round", size: "sm" } }} empty={false} phase={{ kind: "idle" }} onSubmit={vi.fn()} />,
+        { wrapper: WebBlackboardHost },
       );
       const dock = container.querySelector(".bb-dock")!;
       expect(dock.getAttribute("data-anchor")).toBe(anchor);

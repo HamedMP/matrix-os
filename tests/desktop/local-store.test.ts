@@ -172,6 +172,8 @@ describe("local store", () => {
     await store.set("desktopShell", { mode: "canvas" });
 
     expect(await store.get("desktopShell")).toEqual({ mode: "canvas" });
+    await store.set("desktopShell", { mode: "blackboard" });
+    expect(await store.get("desktopShell")).toEqual({ mode: "blackboard" });
     await expect(store.setUnknown("desktopShell", { mode: "ambient" })).rejects.toThrow();
     await expect(store.setUnknown("desktopShell", { mode: "canvas", privateState: true })).rejects.toThrow();
   });

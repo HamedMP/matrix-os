@@ -17,6 +17,8 @@ interface CanvasTransformPatch {
 interface NativeDesktopModeState {
   mode: NativeDesktopMode;
   hydrated: boolean;
+  /** The gateway's blackboard gate for this owner and computer; null until asked. */
+  blackboard: boolean | null;
   panX: number;
   panY: number;
   zoom: number;
@@ -24,13 +26,22 @@ interface NativeDesktopModeState {
   setMode: (mode: NativeDesktopMode) => void;
   setCanvasTransform: (patch: CanvasTransformPatch) => void;
   resetCanvasTransform: () => void;
+  /** Records the gate's answer; a closed gate moves a blackboard preference back to Desktop. */
+  settleBlackboard: (available: boolean) => void;
 }
 
-/** Electron Desktop offers Desktop and Canvas only; the blackboard is Web-first (spec 2797). */
-export function normalizeNativeDesktopMode(value: unknown): NativeDesktopMode {
+/**
+ * The blackboard is kept only while its gate may be open (spec 2797, as on
+ * Web): a saved preference waits for the gateway's answer (`gate` null) and a
+ * closed gate reads as Desktop.
+ */
+export function normalizeNativeDesktopMode(value: unknown, gate: boolean | null = false): NativeDesktopMode {
   const mode = normalizeOsViewMode(value);
-  return mode === "blackboard" ? "desktop" : mode;
+  return mode === "blackboard" && gate === false ? "desktop" : mode;
 }
+
+const VIEW_MODES: readonly OsViewMode[] = ["desktop", "canvas"];
+const VIEW_MODES_WITH_BLACKBOARD: readonly OsViewMode[] = ["desktop", "canvas", "blackboard"];
 
 function finiteOr(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
@@ -56,6 +67,7 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
   return {
     mode: "desktop",
     hydrated: false,
+    blackboard: null,
     panX: 0,
     panY: 0,
     zoom: DEFAULT_CANVAS_ZOOM,
@@ -65,7 +77,7 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
       try {
         const result = await invoke("state:get", { key: "desktopShell" });
         const persisted = result.value as { mode?: unknown } | null;
-        const persistedMode = normalizeNativeDesktopMode(persisted?.mode);
+        const persistedMode = normalizeNativeDesktopMode(persisted?.mode, get().blackboard);
         set(modeRevision === startingRevision
           ? {
               mode: persistedMode,
@@ -81,9 +93,10 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
       }
     },
 
+    // The blackboard is selectable only while its gate is open; any other request is ignored.
     setMode: (requested) => {
-      const mode = normalizeNativeDesktopMode(requested);
-      if (get().mode === mode) return;
+      const mode = normalizeOsViewMode(requested);
+      if (get().mode === mode || (mode === "blackboard" && get().blackboard !== true)) return;
       modeRevision += 1;
       set({ mode });
       persistMode(mode);
@@ -96,5 +109,19 @@ export const useNativeDesktopMode = create<NativeDesktopModeState>()((set, get) 
     })),
 
     resetCanvasTransform: () => set({ panX: 0, panY: 0, zoom: DEFAULT_CANVAS_ZOOM }),
+
+    settleBlackboard: (available) => {
+      set({ blackboard: available });
+      if (!available && get().mode === "blackboard") {
+        modeRevision += 1;
+        set({ mode: "desktop" });
+        persistMode("desktop");
+      }
+    },
   };
 });
+
+/** The views the Electron view menus list. Stable arrays, so selectors never allocate. */
+export function useNativeViewModes(): readonly OsViewMode[] {
+  return useNativeDesktopMode((state) => (state.blackboard === true ? VIEW_MODES_WITH_BLACKBOARD : VIEW_MODES));
+}

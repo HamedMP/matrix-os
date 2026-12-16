@@ -217,10 +217,12 @@ describe("before the presentation resolves", () => {
   });
 });
 
-describe("Electron Desktop keeps two views", () => {
-  it("never stores or loads the blackboard mode", async () => {
+describe("Electron Desktop reads the blackboard mode only through its gate", () => {
+  it("keeps a saved blackboard while the gate is unknown or open and reads it as Desktop once closed", async () => {
     const { normalizeNativeDesktopMode } = await import("../../../desktop/src/renderer/src/stores/native-desktop-mode");
-    expect(normalizeNativeDesktopMode("blackboard")).toBe("desktop");
+    expect(normalizeNativeDesktopMode("blackboard", null)).toBe("blackboard");
+    expect(normalizeNativeDesktopMode("blackboard", true)).toBe("blackboard");
+    expect(normalizeNativeDesktopMode("blackboard", false)).toBe("desktop");
     expect(normalizeNativeDesktopMode("canvas")).toBe("canvas");
   });
 });

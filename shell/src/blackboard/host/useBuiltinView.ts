@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { logFailure } from "../compose/messages";
 import { useOpenView, type BuiltinView } from "./open-view";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 10_000;
 export const BUILTIN_FAILED = "Matrix could not open that. Try again in a moment.";
@@ -19,7 +20,7 @@ export function useBuiltinView(gatewayUrl: string): { open(id: BuiltinView, onFa
   const open = (id: BuiltinView, onFail?: () => void) => {
     setNotice(null);
     const run = async () => {
-      const response = await fetch(`${gatewayUrl}/api/blackboard/builtins/${id}`, {
+      const response = await fetch(gatewayHref(gatewayUrl, `/api/blackboard/builtins/${id}`), {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },

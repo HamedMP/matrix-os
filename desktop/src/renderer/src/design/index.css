@@ -14,6 +14,8 @@
 @source "../../../../../packages/ui/src/owned-computers";
 @source "../../../../../packages/ui/src/project-board";
 @source "../../../../../packages/ui/src/date-picker";
+@source "../../../../../packages/ui/src/DropdownMenu.tsx";
+@source "../../../../../shell/src/blackboard/";
 @import "@fontsource/inter/400.css";
 @import "@fontsource/inter/500.css";
 @import "@fontsource/instrument-sans/400.css";

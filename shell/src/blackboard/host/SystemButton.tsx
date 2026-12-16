@@ -7,10 +7,8 @@
  * between the views, so the owner can always leave. It also holds recovery:
  * Versions of the open view, and safe mode, which no space or view can hide.
  */
-import { useState } from "react";
 import { normalizeOsViewMode, type OsViewMode } from "@matrix-os/contracts";
-import { ClockIcon, HomeIcon, LayoutGridIcon, MessageSquareIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
-import { Settings } from "@/components/Settings";
+import { ClockIcon, HomeIcon, LayoutGridIcon, MessageSquareIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "../../lib/hugeicons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,9 +17,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { useDesktopMode } from "@/stores/desktop-mode";
-import { useWebViewModes } from "../availability";
+} from "@matrix-os/ui/dropdown-menu";
+import { useBlackboardHost } from "./host-context";
 import { safeModeShortcutLabel } from "./safe-mode";
 import { useSafeMode } from "./SafeMode";
 
@@ -48,55 +45,48 @@ export interface SystemButtonProps {
 export function SystemButton({ onVersions, places }: SystemButtonProps) {
   const safeMode = useSafeMode((state) => state.active);
   const toggleSafeMode = useSafeMode((state) => state.toggle);
-  const mode = useDesktopMode((state) => state.mode);
-  const setMode = useDesktopMode((state) => state.setMode);
-  const modes = useWebViewModes();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  // Settings is always reachable: the Settings view when there is one, else today's Settings.
-  const openSettings = () => (places?.settings ? places.settings(() => setSettingsOpen(true)) : setSettingsOpen(true));
+  const { views: { mode, modes, setMode }, openSettings: openSurfaceSettings } = useBlackboardHost();
+  // Settings is always reachable: the Settings view when there is one, else the surface's own Settings.
+  const openSettings = () => (places?.settings ? places.settings(openSurfaceSettings) : openSurfaceSettings());
   return (
-    <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className="bb-system" aria-label="System" title="Settings and views" data-host-surface="system">
-            <SettingsIcon size={20} aria-hidden />
-          </button>
-        </DropdownMenuTrigger>
-        {/* Not portalled: the menu stays in the host layer and reads the owner's theme tokens. */}
-        <DropdownMenuContent portal={false} align="start" className="bb-menu">
-          <DropdownMenuItem onSelect={openSettings}>
-            <SettingsIcon aria-hidden />
-            Settings
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="bb-system" aria-label="System" title="Settings and views" data-host-surface="system">
+          <SettingsIcon size={20} aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      {/* Not portalled: the menu stays in the host layer and reads the owner's theme tokens. */}
+      <DropdownMenuContent portal={false} align="start" className="bb-menu">
+        <DropdownMenuItem onSelect={openSettings}>
+          <SettingsIcon aria-hidden />
+          Settings
+        </DropdownMenuItem>
+        <PlaceItems places={places} />
+        {onVersions ? (
+          <DropdownMenuItem onSelect={onVersions}>
+            <ClockIcon aria-hidden />
+            Versions
           </DropdownMenuItem>
-          <PlaceItems places={places} />
-          {onVersions ? (
-            <DropdownMenuItem onSelect={onVersions}>
-              <ClockIcon aria-hidden />
-              Versions
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuItem onSelect={toggleSafeMode}>
-            <ShieldIcon aria-hidden />
-            {safeMode ? "Leave safe mode" : "Safe mode"}
-            <span className="bb-menu-hint">{safeModeShortcutLabel()}</span>
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuRadioGroup value={mode} onValueChange={(value) => setMode(normalizeOsViewMode(value))}>
-            {modes.map((value) => {
-              const { label, Icon } = VIEWS[value];
-              return (
-                <DropdownMenuRadioItem key={value} value={value}>
-                  <Icon aria-hidden />
-                  {label}
-                </DropdownMenuRadioItem>
-              );
-            })}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {/* Mounted on demand: Settings is heavy and the board should not load it up front. */}
-      {settingsOpen ? <Settings open onOpenChange={setSettingsOpen} defaultSection="agents-providers" /> : null}
-    </>
+        ) : null}
+        <DropdownMenuItem onSelect={toggleSafeMode}>
+          <ShieldIcon aria-hidden />
+          {safeMode ? "Leave safe mode" : "Safe mode"}
+          <span className="bb-menu-hint">{safeModeShortcutLabel()}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup value={mode} onValueChange={(value) => setMode(normalizeOsViewMode(value))}>
+          {modes.map((value) => {
+            const { label, Icon } = VIEWS[value];
+            return (
+              <DropdownMenuRadioItem key={value} value={value}>
+                <Icon aria-hidden />
+                {label}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

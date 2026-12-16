@@ -6,6 +6,7 @@
  * the host's trust prompt, and the gateway sends the message once approved.
  */
 import { logFailure } from "../compose/messages";
+import { gatewayHref } from "../host/gateway-href";
 
 const TIMEOUT_MS = 15_000;
 
@@ -22,7 +23,7 @@ async function answer(response: Response): Promise<{ ok?: unknown; code?: unknow
 
 export async function sendToChat(input: { gatewayUrl: string; viewId: string; nodeId: string; chatId: string; text: string }): Promise<ChatSendOutcome> {
   try {
-    const response = await fetch(`${input.gatewayUrl}/api/blackboard/views/${encodeURIComponent(input.viewId)}/actions`, {
+    const response = await fetch(gatewayHref(input.gatewayUrl, `/api/blackboard/views/${encodeURIComponent(input.viewId)}/actions`), {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },
