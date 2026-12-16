@@ -15,9 +15,9 @@ import { z } from "zod/v4";
 import { parseShape, ShapeSyntaxError, type DataShape, type OwnerBlockInfo, type Theme, type ViewNode } from "@matrix-os/contracts/blackboard";
 import { BlockView, type BlockDefinition, type BlockRenderProps, type BlockStatus } from "@matrix-os/blocks";
 import { resolveBlackboardTheme } from "@matrix-os/brand/themes/blackboard/index";
-import { injectScriptIntoAppHtml } from "@/components/app-viewer-helpers";
-import { openAppSession } from "@/lib/app-session";
-import type { ThemeVars } from "@/lib/os-bridge";
+import { injectScriptIntoAppHtml } from "../../components/app-viewer-helpers";
+import { openAppSession } from "../../lib/app-session";
+import type { ThemeVars } from "../../lib/os-bridge";
 import { buildOwnerBlockBridgeScript, handleOwnerBlockMessage, OWNER_BLOCK_SANDBOX, type OwnerBlockFrameProps } from "./OwnerBlockBridge";
 import { markBlockDrawn, requestBlockGrants } from "./useOwnerBlocks";
 

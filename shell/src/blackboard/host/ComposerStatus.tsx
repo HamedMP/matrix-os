@@ -5,7 +5,7 @@
  * turn while Matrix thinks, what it just did with Open and a one-tap Undo, or
  * why a turn failed. The working line itself is drawn inside the pill.
  */
-import { CheckIcon, CircleAlertIcon, RotateCcwIcon } from "@/lib/hugeicons";
+import { CheckIcon, CircleAlertIcon, RotateCcwIcon } from "../../lib/hugeicons";
 import type { ComposerPhase } from "./types";
 
 export interface ComposerStatusProps {

@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ComposerSettings } from "@matrix-os/contracts/blackboard";
-import { ArrowUpStemIcon, FileIcon, MicIcon, SquareIcon, XIcon } from "@/lib/hugeicons";
+import { ArrowUpStemIcon, FileIcon, MicIcon, SquareIcon, XIcon } from "../../lib/hugeicons";
 import { AskCard } from "./AskCard";
 import { ComposerStatus } from "./ComposerStatus";
 import { ModelMenu } from "./ModelMenu";

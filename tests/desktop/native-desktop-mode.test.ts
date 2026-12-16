@@ -50,6 +50,28 @@ describe("native desktop mode store", () => {
     });
   });
 
+  it("selects and persists the blackboard only while the gateway's gate is open", async () => {
+    useNativeDesktopMode.getState().setMode("blackboard");
+    expect(useNativeDesktopMode.getState().mode).toBe("desktop");
+
+    useNativeDesktopMode.getState().settleBlackboard(true);
+    useNativeDesktopMode.getState().setMode("blackboard");
+
+    expect(useNativeDesktopMode.getState().mode).toBe("blackboard");
+    await vi.waitFor(() => {
+      expect(window.operator.invoke).toHaveBeenCalledWith("state:set", { key: "desktopShell", value: { mode: "blackboard" } });
+    });
+  });
+
+  it("reads a saved blackboard as Desktop when the gate is already closed", async () => {
+    window.operator.invoke = vi.fn(async () => ({ value: { mode: "blackboard" } }));
+    useNativeDesktopMode.getState().settleBlackboard(false);
+
+    await useNativeDesktopMode.getState().load();
+
+    expect(useNativeDesktopMode.getState()).toMatchObject({ mode: "desktop", hydrated: true });
+  });
+
   it("bounds Canvas zoom and resets the spatial view", () => {
     useNativeDesktopMode.getState().setCanvasTransform({ panX: 120, panY: 80, zoom: 9 });
     expect(useNativeDesktopMode.getState().zoom).toBe(2);

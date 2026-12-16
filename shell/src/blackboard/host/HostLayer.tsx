@@ -3,29 +3,25 @@
 /**
  * The host layer (spec 2797 → Host-drawn surfaces). Views and the app frames
  * inside them render in one isolated, paint-contained frame at
- * `SHELL_Z_INDEX.blackboardViews`; the protected core (composer, system button,
- * `compose.ask` questions, trust prompts) renders in a sibling layer above it
- * at `SHELL_Z_INDEX.blackboardHost`. Because the frame is its own stacking
+ * the surface's views layer (`SHELL_Z_INDEX.blackboardViews` on Web); the
+ * protected core (composer, system button, `compose.ask` questions, trust
+ * prompts) renders in a sibling layer above it at the surface's host layer
+ * (`SHELL_Z_INDEX.blackboardHost` on Web). Because the frame is its own stacking
  * context, no z-index a view spec or an app sets can draw over the host. While
  * a trust prompt is open the frame is inert, so only the host's prompt can
  * answer it. Safe mode's shortcut and banner live here too, so every board
  * state has them.
  */
 import type { CSSProperties, ReactNode } from "react";
-import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { Composer, type ComposerProps } from "./Composer";
 import { EmptyBoard } from "./EmptyBoard";
+import { useBlackboardHost } from "./host-context";
 import { SafeModeBanner, useSafeModeShortcut } from "./SafeMode";
 import { SystemButton, type SystemPlaces } from "./SystemButton";
 import { TrustPrompt } from "./TrustPrompt";
 import type { StarterSpaceId, TrustAnswer, TrustRequest } from "./types";
 
-const VIEWS_STYLE: CSSProperties = {
-  isolation: "isolate",
-  contain: "layout paint",
-  zIndex: SHELL_Z_INDEX.blackboardViews,
-};
-const HOST_STYLE: CSSProperties = { zIndex: SHELL_Z_INDEX.blackboardHost };
+const VIEWS_STYLE: CSSProperties = { isolation: "isolate", contain: "layout paint" };
 /** Every anchor but the default bottom-center moves the dock (composer style, rung 1). */
 const DOCK_ANCHORS = new Set(["bottom-left", "bottom-right", "top-center", "center", "left", "right"]);
 
@@ -58,6 +54,7 @@ function BoardSuggestions({ phase, starting, onSuggestion, onStarter }: Pick<Hos
 
 export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, starting = false, menu, places, onVersions, panel, ...composer }: HostLayerProps) {
   useSafeModeShortcut();
+  const { layers } = useBlackboardHost();
   const prompting = Boolean(trust && onTrustAnswer);
   const anchor = composer.settings.style?.anchor;
   return (
@@ -65,13 +62,13 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
       <div
         data-blackboard-views=""
         className="bb-views"
-        style={VIEWS_STYLE}
+        style={{ ...VIEWS_STYLE, zIndex: layers.views }}
         inert={prompting || undefined}
         aria-hidden={prompting || undefined}
       >
         {views}
       </div>
-      <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={HOST_STYLE}>
+      <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={{ zIndex: layers.host }}>
         {empty ? null : <div className="bb-scrim" aria-hidden />}
         <SystemButton onVersions={onVersions} places={places} />
         <SafeModeBanner />

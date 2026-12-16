@@ -12,9 +12,9 @@
  * must map to a granted power before it is sent on with the app's identity.
  */
 import { OWNER_BLOCK_CAPABILITIES, type OwnerBlockCapability } from "@matrix-os/contracts/blackboard";
-import { readAppBridgeResponse, appBridgeTimeoutMs } from "@/components/app-capability-request";
-import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "@/components/app-viewer-bridge-request";
-import type { ThemeVars } from "@/lib/os-bridge";
+import { readAppBridgeResponse, appBridgeTimeoutMs } from "../../components/app-capability-request";
+import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "../../components/app-viewer-bridge-request";
+import type { ThemeVars } from "../../lib/os-bridge";
 
 /** Narrower than an app frame: scripts only, no forms, popups, downloads or navigation of the shell. */
 export const OWNER_BLOCK_SANDBOX = "allow-scripts";

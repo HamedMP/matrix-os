@@ -42,6 +42,7 @@
     "./ai-usage-auto": "./src/ai-usage/AutomaticAiUsagePanel.tsx",
     "./private-network": "./src/private-network/index.ts",
     "./select": "./src/Select.tsx",
+    "./dropdown-menu": "./src/DropdownMenu.tsx",
     "./layering": "./src/layering.ts",
     "./ai-usage-select": "./src/ai-usage/UsageSelect.tsx",
     "./ai-usage-load": "./src/ai-usage/load-matrix-usage.ts",

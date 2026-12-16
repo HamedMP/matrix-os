@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { BlackboardView, OwnerBlockInfo } from "@matrix-os/contracts/blackboard";
 import { Renderer, type SourceResults } from "../../../shell/src/blackboard/host/Renderer";
 import { HostLayer } from "../../../shell/src/blackboard/host/HostLayer";
+import { WebBlackboardHost } from "../../../shell/src/blackboard/BlackboardSurface";
 import { DEFAULT_COMPOSER } from "../../../shell/src/blackboard/host/safe-mode";
 import { BlackboardSurface } from "../../../shell/src/blackboard/BlackboardSurface";
 import { useBlackboardAvailability } from "../../../shell/src/blackboard/availability";
@@ -71,6 +72,7 @@ function board(onAction = vi.fn()) {
       views={<Renderer view={clockView()} results={RESULTS} width={900} onAction={onAction} owner={{ blocks: new Map([[BLOCK.type, BLOCK]]), theme: { preset: "paper" }, gatewayUrl: "http://gateway" }} />}
       phase={{ kind: "idle" }} model="auto" onModelChange={() => undefined} onSubmit={() => undefined} onStop={() => undefined}
     />,
+    { wrapper: WebBlackboardHost },
   );
   return { ...utils, onAction };
 }

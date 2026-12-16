@@ -1,4 +1,4 @@
-import { buildBridgeScript, withCredentialedAssets, type ThemeVars } from "@/lib/os-bridge";
+import { buildBridgeScript, withCredentialedAssets, type ThemeVars } from "../lib/os-bridge";
 import { appRuntimeSlugFromIdentity, remoteBrowserSurfaceForPath, type CollaborationParticipant } from "@matrix-os/contracts";
 import { isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 
@@ -30,8 +30,8 @@ const APP_IFRAME_CSP = [
 
 export function appIdentityFromPath(path: string): string {
   const explicit = path.match(/^matrix-app:([a-z0-9][a-z0-9-]{0,63})$/);
-  if (explicit) return explicit[1];
-  if (path.startsWith("modules/")) return path.split("/")[1];
+  if (explicit) return explicit[1] ?? "";
+  if (path.startsWith("modules/")) return path.split("/")[1] ?? "";
   return path.replace(/^apps\//, "").replace(/\/(?:dist\/)?index\.html$/, "").replace(/\.html$/, "").replace(/\/$/, "");
 }
 
@@ -45,14 +45,14 @@ export function appDataChangeMessageForIdentity(identity: string, changedApp: st
 
 export function extractSlug(path: string): string | null {
   const explicit = path.match(/^matrix-app:([a-z0-9][a-z0-9-]{0,63})$/);
-  if (explicit) return explicit[1];
+  if (explicit) return explicit[1] ?? null;
   const topLevel = path.match(/^apps\/([a-z0-9][a-z0-9-]{0,63})(?:\/(?:index\.html)?)?$/);
-  if (topLevel) return topLevel[1];
+  if (topLevel) return topLevel[1] ?? null;
 
   // Older saved layouts used filesystem paths for migrated bundled games. Only
   // rewrite known migrated slugs; other nested paths still load as files.
   const nestedIndex = path.match(/^apps\/games\/([a-z0-9][a-z0-9-]{0,63})\/index\.html$/);
-  if (nestedIndex && LEGACY_NESTED_RUNTIME_APP_SLUGS.has(nestedIndex[1])) {
+  if (nestedIndex && LEGACY_NESTED_RUNTIME_APP_SLUGS.has(nestedIndex[1] ?? "")) {
     return appRuntimeSlugFromIdentity(appIdentityFromPath(path));
   }
   return null;

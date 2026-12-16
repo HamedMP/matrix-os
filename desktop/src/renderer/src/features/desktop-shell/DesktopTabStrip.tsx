@@ -1,6 +1,6 @@
 import { useUi } from "../../stores/ui";
 import { DesktopTab, DesktopViewMenu } from "@matrix-os/ui";
-import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
+import { useNativeDesktopMode, useNativeViewModes } from "../../stores/native-desktop-mode";
 import { PanelLeft } from "@renderer/lib/hugeicons";
 import type { DesktopSurface } from "../../stores/desktop-surfaces";
 import type { Tab } from "../../stores/tabs";
@@ -37,6 +37,7 @@ export default function DesktopTabStrip({
 }) {
   const mode = useNativeDesktopMode(state => state.mode);
   const setMode = useNativeDesktopMode(state => state.setMode);
+  const modes = useNativeViewModes();
   const tabbed = tabs.filter((tab) => surfaces[tab.id]?.mode === "tab");
   return (
     <DesktopTabGroup>
@@ -47,7 +48,7 @@ export default function DesktopTabStrip({
         selected={sidebarOpen}
         onClick={onToggleSidebar}
       />
-      <DesktopViewMenu overlay={menuOverlay} tab mode={mode} selected={workspaceView === "desktop"} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+      <DesktopViewMenu overlay={menuOverlay} tab mode={mode} modes={modes} selected={workspaceView === "desktop"} onShowDesktop={onShowDesktop} onModeChange={setMode} />
       {tabbed.map((tab) => {
         const active = workspaceView === "tabs" && tab.id === activeTabId;
         return (

@@ -1,12 +1,12 @@
 /**
- * The shell's one `/ws/blackboard` connection (spec 2797 → WebSocket). Browsers
- * cannot set headers on an upgrade, so the URL carries a short-lived query
- * token (`buildAuthenticatedWebSocketUrl`). It reconnects with backoff, follows
+ * The board's one `/ws/blackboard` connection (spec 2797 → WebSocket). The
+ * surface names the URL: on Web browsers cannot set headers on an upgrade, so
+ * it carries a short-lived query token; Electron Desktop's trusted core adds
+ * the bearer to the upgrade instead. It reconnects with backoff, follows
  * the views the host has open again after every reconnect, and pings so the
  * gateway's 5 minute idle sweep never drops a quiet board. Listeners and
  * followed views are capped.
  */
-import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import { logFailure } from "./messages";
 import { parseFrame, type ServerFrame } from "./frames";
 
@@ -192,10 +192,10 @@ export class BlackboardSocket {
   }
 }
 
-/** The shell's socket: query-token auth on the gateway's `/ws/blackboard`. */
-export function createBlackboardSocket(): BlackboardSocket {
+/** The board's socket on the gateway's `/ws/blackboard`, at the URL its surface names. */
+export function createBlackboardSocket(url: () => Promise<string>): BlackboardSocket {
   return new BlackboardSocket({
-    url: () => buildAuthenticatedWebSocketUrl("/ws/blackboard", undefined, { requireToken: true }),
+    url,
     create: (url) => new WebSocket(url),
   });
 }

@@ -1,14 +1,14 @@
 "use client";
 
 /** The composer's model picker (design: SysComposer → model menu). Auto picks the owner's default route. */
-import { ChevronDownIcon } from "@/lib/hugeicons";
+import { ChevronDownIcon } from "../../lib/hugeicons";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@matrix-os/ui/dropdown-menu";
 import { COMPOSER_MODELS, type ComposerModel } from "./types";
 
 function toModel(value: string): ComposerModel {

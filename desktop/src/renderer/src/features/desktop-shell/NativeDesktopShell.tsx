@@ -53,6 +53,7 @@ import {
   toggleShowDesktop,
 } from "./app-switching";
 import { moveAppWindow } from "./window-tiling";
+import NativeBlackboard from "../../blackboard/ElectronBlackboard";
 
 function currentViewport(): DesktopViewport {
   if (typeof window === "undefined") return { width: 1280, height: 720 };
@@ -374,7 +375,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         onCloseTab={closeApp}
       />
       {desktopModeHydrated ? (
-        <>
+        <NativeBlackboard sessionKey={entryKey}>
       {desktopMode === "desktop" && !tabWorkspaceActive ? (
         <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} />
       ) : null}
@@ -431,7 +432,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
           onActivate={focusApp}
         />
       ) : null}
-        </>
+        </NativeBlackboard>
       ) : null}
     </div>
   );

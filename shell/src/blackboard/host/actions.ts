@@ -12,6 +12,7 @@
  */
 import { useState } from "react";
 import { HOST_ACTION_OPS, type BlackboardView, type ViewNode } from "@matrix-os/contracts/blackboard";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 8 * 1024;
@@ -61,7 +62,7 @@ export function actionBody(nodeId: string, event: string, payload: unknown): Act
 
 export async function runViewAction(gatewayUrl: string, viewId: string, body: ActionBody): Promise<ActionOutcome> {
   try {
-    const response = await fetch(`${gatewayUrl}/api/blackboard/views/${encodeURIComponent(viewId)}/actions`, {
+    const response = await fetch(gatewayHref(gatewayUrl, `/api/blackboard/views/${encodeURIComponent(viewId)}/actions`), {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/json" },

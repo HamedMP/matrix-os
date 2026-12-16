@@ -17,7 +17,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import type { BlackboardView } from "@matrix-os/contracts/blackboard";
-import { createCanonicalShellChatClient } from "@/lib/canonical-chat-client";
 import { logFailure } from "../compose/messages";
 import type { ViewDocument } from "../host/document";
 import type { SourceResults } from "../host/Renderer";
@@ -25,6 +24,7 @@ import type { ComposerPhase, TrustAnswer, TrustRequest } from "../host/types";
 import { chatDecision, isChatApprovalId, pendingApprovals } from "./approvals";
 import { chatInputNode, openChat, openChatOps } from "./chat-view";
 import { sendToChat } from "./send";
+import { useBlackboardHost } from "../host/host-context";
 
 const APPROVALS_EVERY_MS = 10_000;
 const SEND_FAILED = "Matrix could not send that message. Try again.";
@@ -66,7 +66,8 @@ export function useChatView({ gatewayUrl, viewId, view, editable, results, doc }
   const saved = useRef<string | null>(null);
   const answering = useRef<string | null>(null);
   const queryClient = useQueryClient();
-  const client = useMemo(() => createCanonicalShellChatClient({ gatewayUrl }), [gatewayUrl]);
+  const { chatClient } = useBlackboardHost();
+  const client = useMemo(() => chatClient(gatewayUrl), [chatClient, gatewayUrl]);
   const chatId = chat?.id ?? null;
   const stored = chat?.stored ?? true;
 

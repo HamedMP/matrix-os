@@ -15,6 +15,7 @@ import { SHELL_Z_INDEX } from "../../../shell/src/lib/shell-layering";
 import { useDesktopMode } from "../../../shell/src/stores/desktop-mode";
 import { useBlackboardAvailability } from "../../../shell/src/blackboard/availability";
 import { HostLayer, type HostLayerProps } from "../../../shell/src/blackboard/host/HostLayer";
+import { WebBlackboardHost } from "../../../shell/src/blackboard/BlackboardSurface";
 
 vi.mock("../../../shell/src/components/Settings", () => ({
   Settings: ({ open, defaultSection, onOpenChange }: { open: boolean; defaultSection?: string; onOpenChange(open: boolean): void }) =>
@@ -29,6 +30,7 @@ function host(props: Partial<HostLayerProps> = {}) {
     <BlockThemeProvider theme={{ preset: "night" }}>
       <HostLayer settings={SETTINGS} empty={false} phase={{ kind: "idle" }} onSubmit={onSubmit} {...props} />
     </BlockThemeProvider>,
+    { wrapper: WebBlackboardHost },
   );
   return { ...utils, onSubmit };
 }

@@ -9,7 +9,7 @@
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { XIcon } from "@/lib/hugeicons";
+import { XIcon } from "../../lib/hugeicons";
 import { listVersions, restoreRevision } from "./recovery";
 
 const RESTORE_FAILED = "Matrix could not restore that version. Your view is unchanged.";

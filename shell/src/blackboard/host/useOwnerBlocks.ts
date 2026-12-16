@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { OwnerBlockManifestSchema, type OwnerBlockInfo } from "@matrix-os/contracts/blackboard";
 import { logFailure } from "../compose/messages";
+import { gatewayHref } from "./gateway-href";
 
 const TIMEOUT_MS = 10_000;
 const MAX_ASKED = 200;
@@ -29,7 +30,7 @@ function readBlocks(body: unknown): OwnerBlockInfo[] {
 }
 
 async function loadOwnerBlocks(gatewayUrl: string): Promise<OwnerBlockInfo[]> {
-  const response = await fetch(`${gatewayUrl}/api/blackboard/owner-blocks`, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const response = await fetch(gatewayHref(gatewayUrl, "/api/blackboard/owner-blocks"), { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`Owner blocks request failed (${response.status})`);
   return readBlocks(await response.json());
 }
@@ -60,7 +61,7 @@ export function requestBlockGrants(gatewayUrl: string, block: OwnerBlockInfo): v
   if (asked.size >= MAX_ASKED) asked.delete(asked.values().next().value!);
   asked.add(key);
   const slug = block.type.slice("owner.".length);
-  fetch(`${gatewayUrl}/api/blackboard/owner-blocks/${encodeURIComponent(slug)}/grants`, {
+  fetch(gatewayHref(gatewayUrl, `/api/blackboard/owner-blocks/${encodeURIComponent(slug)}/grants`), {
     method: "POST",
     cache: "no-store",
     headers: { "content-type": "application/json" },
@@ -77,7 +78,7 @@ export function requestBlockGrants(gatewayUrl: string, block: OwnerBlockInfo): v
 /** Marks a block as drawn, so the unused sweep keeps it. */
 export function markBlockDrawn(gatewayUrl: string, type: string): void {
   const slug = type.slice("owner.".length);
-  fetch(`${gatewayUrl}/api/blackboard/owner-blocks/${encodeURIComponent(slug)}/drawn`, {
+  fetch(gatewayHref(gatewayUrl, `/api/blackboard/owner-blocks/${encodeURIComponent(slug)}/drawn`), {
     method: "POST", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS),
   }).then(
     (response) => {

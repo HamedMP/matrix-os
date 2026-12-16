@@ -1,10 +1,19 @@
 "use client"
 
+/**
+ * shadcn dropdown menu shared by Web and Electron Desktop (first used by the
+ * blackboard host, spec 2797). Class names merge with tailwind-merge, so a
+ * caller's classes win over the defaults.
+ */
 import * as React from "react"
-import { CheckIcon } from "@/lib/hugeicons"
-import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
+import { CheckIcon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
+import { twMerge } from "tailwind-merge"
 
-import { cn } from "@/lib/utils"
+function cn(...classes: Array<string | false | null | undefined>): string {
+  return twMerge(classes.filter(Boolean).join(" "))
+}
 
 function DropdownMenu({
   ...props
@@ -83,7 +92,7 @@ function DropdownMenuRadioItem({
       {indicator ? (
         <span className="ml-auto flex size-3.5 items-center justify-center">
           <DropdownMenuPrimitive.ItemIndicator>
-            <CheckIcon className="size-4" />
+            <HugeiconsIcon icon={CheckIcon} className="size-4" strokeWidth={1.5} />
           </DropdownMenuPrimitive.ItemIndicator>
         </span>
       ) : null}
