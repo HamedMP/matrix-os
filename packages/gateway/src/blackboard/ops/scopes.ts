@@ -13,7 +13,14 @@ function scopeOf(op: string, input: unknown): AppOsScope | null {
   return requiredAppOsScope(op, input ?? {});
 }
 
-export function requiredViewScopes(view: Pick<BlackboardView, "sources" | "root">): Set<AppOsScope> {
+/**
+ * `blockScopes` names the scopes an owner-made block declares in its
+ * manifest; they join the scope list of every view that uses the block.
+ */
+export function requiredViewScopes(
+  view: Pick<BlackboardView, "sources" | "root">,
+  blockScopes?: (type: string) => readonly AppOsScope[] | undefined,
+): Set<AppOsScope> {
   const scopes = new Set<AppOsScope>();
   for (const source of Object.values(view.sources ?? {})) {
     if ("op" in source) {
@@ -24,6 +31,7 @@ export function requiredViewScopes(view: Pick<BlackboardView, "sources" | "root"
   const stack: ViewNode[] = [view.root];
   while (stack.length > 0) {
     const node = stack.pop()!;
+    for (const scope of blockScopes?.(node.type) ?? []) scopes.add(scope);
     for (const action of Object.values(node.actions ?? {})) {
       const scope = scopeOf(action.op, action.input);
       if (scope) scopes.add(scope);

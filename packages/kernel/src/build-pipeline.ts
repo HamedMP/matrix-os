@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import * as fs from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export interface ModuleEntry {
@@ -278,4 +279,91 @@ export function registerModule(homePath: string, entry: ModuleEntry): void {
 
   mkdirSync(join(homePath, "system"), { recursive: true });
   writeTextFile(modulesPath, JSON.stringify(modules, null, 2) + "\n");
+}
+
+export interface OwnerBlockScaffold {
+  /** The app slug, `block-<slug>`. */
+  appSlug: string;
+  /** `block.json`: the block's manifest, already validated by the caller. */
+  manifest: { type: string; summary: string; scopes?: readonly string[] } & Record<string, unknown>;
+  /** The block's component module: a default-exported React component. */
+  source: string;
+}
+
+/**
+ * The block's own entry. It mounts the owner's component with what the host
+ * sends through the narrowed bridge (`window.MatrixOS.props`, `theme`, `emit`)
+ * and reports a render error to the host, which then shows the block's error
+ * state. Nothing else of the app bridge exists here.
+ */
+const OWNER_BLOCK_MAIN = `import React from "react";
+import { createRoot } from "react-dom/client";
+import Block from "./Block";
+
+const bridge = window.MatrixOS;
+
+class Guard extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { bridge.fail("render"); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
+const root = createRoot(document.getElementById("root"));
+function draw(input) {
+  root.render(
+    <Guard>
+      <Block props={input.props || {}} data={input.data || {}} width={input.width || 0} theme={bridge.theme} emit={bridge.emit} />
+    </Guard>,
+  );
+}
+window.addEventListener("error", () => bridge.fail("script"));
+draw(bridge.props);
+bridge.onProps(draw);
+`;
+
+/**
+ * Writes an owner-made block as a Vite app (spec 2797 → Owner-made blocks):
+ * `block.json`, a hidden `matrix.json` with its scopes, the entry and the
+ * owner's component. Every file is an exclusive create into a fresh
+ * directory, so a scaffold never overwrites a file it did not write.
+ */
+export async function scaffoldOwnerBlock(dir: string, block: OwnerBlockScaffold): Promise<void> {
+  await mkdir(join(dir, "src"), { recursive: true });
+  const write = (name: string, content: string) => writeFile(join(dir, name), content, { flag: "wx" });
+  const matrix = {
+    name: block.manifest.summary.slice(0, 60),
+    slug: block.appSlug,
+    description: block.manifest.summary,
+    version: "1.0.0",
+    runtime: "vite",
+    runtimeVersion: "^1.0.0",
+    hidden: true,
+    permissions: [...(block.manifest.scopes ?? [])],
+    build: {
+      install: "true",
+      command: "vite build --base ./ --outDir dist",
+      output: "dist",
+      timeout: 120,
+      sourceGlobs: ["src/**", "index.html", "matrix.json", "block.json", "vite.config.mjs"],
+    },
+  };
+  await write("block.json", `${JSON.stringify(block.manifest, null, 2)}\n`);
+  await write("matrix.json", `${JSON.stringify(matrix, null, 2)}\n`);
+  await write("index.html", `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+`);
+  // The automatic JSX runtime, so the owner's component needs no React import.
+  await write("vite.config.mjs", `export default { base: "./", esbuild: { jsx: "automatic" }, build: { outDir: "dist", emptyOutDir: true } };\n`);
+  await write(join("src", "main.jsx"), OWNER_BLOCK_MAIN);
+  await write(join("src", "Block.jsx"), block.source);
 }

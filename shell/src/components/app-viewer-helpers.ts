@@ -80,6 +80,15 @@ export function injectBridgeIntoAppHtml(
 ): string {
   const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
+  return injectScriptIntoAppHtml(html, bridgeScript, baseHref);
+}
+
+/**
+ * Puts a bridge script, the app CSP and the base URL at the top of an app
+ * document for a sandboxed `srcdoc` frame. Owner-made blocks use it with
+ * their narrowed bridge (`blackboard/host/OwnerBlockBridge.ts`).
+ */
+export function injectScriptIntoAppHtml(html: string, bridgeScript: string, baseHref: string): string {
   const escapedBaseHref = baseHref.replace(/"/g, "&quot;");
   const injection = [
     `<base href="${escapedBaseHref}">`,

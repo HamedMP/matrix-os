@@ -9,7 +9,9 @@ import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Kysely } from "kysely";
 import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
-import { composeSystemPrompt, loadBlackboardSkill } from "@matrix-os/kernel";
+import { composeSystemPrompt, loadBlackboardSkill, scaffoldOwnerBlock } from "@matrix-os/kernel";
+import { BuildOrchestrator } from "../app-runtime/build-orchestrator.js";
+import { invalidateManifestCache } from "../app-runtime/manifest-loader.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAiFundingSummaryReader } from "../funded-ai-funding-summary-client.js";
@@ -32,6 +34,9 @@ import { createSourceResolver, SourceCache } from "./sources.js";
 import { BlackboardSubscriptionHub } from "./subscriptions.js";
 import { createBlockCatalog, viewValidator } from "./validate.js";
 import { createActionRoutes } from "./action-routes.js";
+import { createOwnerBlockRoutes } from "./owner-block-routes.js";
+import { OwnerBlockStore } from "./owner-block-store.js";
+import { orchestratorBuilder, OwnerBlocks, type OwnerBlockBuilder } from "./owner-blocks.js";
 import { TrustBroker } from "./trust.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
@@ -39,6 +44,7 @@ const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
 const CACHE_SWEEP_EVERY_MS = 60_000;
 const COMPOSE_SWEEP_EVERY_MS = 60_000;
 const TRUST_SWEEP_EVERY_MS = 60_000;
+const BLOCK_SWEEP_EVERY_MS = 24 * 60 * 60_000;
 
 interface StartupLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -71,6 +77,8 @@ export interface BlackboardStartupOptions {
     /** Replaces the model runner (tests and the integration lane). */
     run?: ComposeRunner;
   };
+  /** Replaces the owner-made block build pipeline (tests). */
+  blockBuilder?: OwnerBlockBuilder;
   log?: StartupLog;
 }
 
@@ -98,8 +106,10 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   const catalog = createBlockCatalog();
   const repository = new BlackboardRepository(options.kysely, { validate: viewValidator(catalog) });
   const turnStore = new ComposeTurnStore(repository.kysely);
+  const blockStore = new OwnerBlockStore(repository.kysely);
   try {
     await repository.bootstrap();
+    await blockStore.bootstrap();
     // 3. Turns a previous process left running end as failed.
     const orphans = await turnStore.failOrphans();
     if (orphans > 0) log.warn("[blackboard] marked interrupted compose turns failed", { count: String(orphans) });
@@ -131,8 +141,21 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   }
   const service = new BlackboardService({ repository, catalog, hub, mirror, mirrorOwnerId: options.ownerId ?? null, log });
 
+  // Owner-made blocks (rung 3): built with the app build pipeline, one build per owner.
+  const ownerBlocks = new OwnerBlocks({
+    homePath: options.homePath, store: blockStore, scaffold: scaffoldOwnerBlock, log,
+    builder: options.blockBuilder ?? orchestratorBuilder(new BuildOrchestrator({ concurrency: 1 })),
+    onChanged(ownerId) {
+      invalidateManifestCache();
+      hub.broadcastOwner(ownerId, { type: "blocks.changed" });
+    },
+  });
+
   // 6. App OS operations, source resolution and live sources.
-  const permissions = new ViewPermissions({ views: repository, grants: new ViewGrantStore(repository.kysely) });
+  const permissions = new ViewPermissions({
+    views: repository, grants: new ViewGrantStore(repository.kysely),
+    blockScopes: async (ownerId) => new Map((await ownerBlocks.list(ownerId)).map((block) => [block.type, block.manifest.scopes])),
+  });
   const ops = createBlackboardOps({
     ...options.ops, permissions, views: service, log,
     ...(options.machineOwners ? { machineOwners: options.machineOwners } : {}),
@@ -152,7 +175,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   // The `matrix-blackboard` skill joins every compose turn's system prompt; without the file, turns run on the instructions alone.
   const system = composeOptions?.providers ? composeSystemPrompt(await loadBlackboardSkill()) : undefined;
   const compose = composeOptions?.providers ? new ComposeService({
-    repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log,
+    repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log, ownerBlocks,
     ...(system ? { system } : {}),
     ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
     sampleSources: createSourceSampler(createBlackboardOps({
@@ -179,6 +202,9 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   }
   timers.push(setInterval(() => cache.sweep(), CACHE_SWEEP_EVERY_MS));
   timers.push(setInterval(() => trust.sweep(), TRUST_SWEEP_EVERY_MS));
+  timers.push(setInterval(() => {
+    ownerBlocks.sweep().catch((error: unknown) => log.error("[blackboard] owner-made block sweep failed", { error: errorName(error) }));
+  }, BLOCK_SWEEP_EVERY_MS));
   if (compose) timers.push(setInterval(() => compose.sweep(), COMPOSE_SWEEP_EVERY_MS));
   for (const timer of timers) timer.unref?.();
 
@@ -191,6 +217,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     service, ops, trust, gate, getUserId: options.getUserId,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
   }));
+  options.app.route("/api/blackboard", createOwnerBlockRoutes({ blocks: ownerBlocks, trust, gate, getUserId: options.getUserId }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
     service, gate, getUserId: options.getUserId, data: resolver,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),

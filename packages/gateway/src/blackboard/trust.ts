@@ -12,10 +12,14 @@
  *   its next try.
  * - Each prompt resolves once: it leaves the registry before any await, and
  *   every shell of the owner gets `trust.resolved`.
+ * - A grant prompt asks to give an owner-made block bridge powers beyond
+ *   `props`, `theme` and `emit` (spec → Owner-made blocks). Approve runs its
+ *   `apply`, which records the grant; the block is drawn again with it.
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import type { AppOsRiskyScope } from "@matrix-os/contracts/app-os";
+import { OwnerBlockCapabilitySchema, type OwnerBlockCapability } from "@matrix-os/contracts/blackboard";
 import type { ViewPermissions } from "./ops/permissions.js";
 
 export const TRUST_TTL_MS = 10 * 60_000;
@@ -25,6 +29,7 @@ const MAX_PER_OWNER = 8;
 export const TrustIdSchema = z.string().regex(/^tr_[a-f0-9]{16}$/);
 export const TrustAnswerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("permission"), decision: z.enum(["approve", "deny"]) }),
+  z.strictObject({ kind: z.literal("grant"), decision: z.enum(["approve", "deny"]) }),
 ]);
 export type TrustAnswer = z.infer<typeof TrustAnswerSchema>;
 export type TrustOutcome = "approved" | "denied" | "expired";
@@ -40,10 +45,20 @@ export interface TrustAsk {
   retry?: () => Promise<unknown>;
 }
 
-interface Pending extends TrustAsk {
-  id: string;
-  expiresAt: number;
+/** An owner-made block asks for bridge powers. */
+export interface GrantAsk {
+  ownerId: string;
+  /** The block's type, `owner.<slug>`: one open prompt per block. */
+  block: string;
+  /** The block's name, as the prompt names it. */
+  blockName: string;
+  capabilities: OwnerBlockCapability[];
+  /** Records the approval. False when the block changed meanwhile. */
+  apply(): Promise<boolean>;
 }
+
+type Opening = ({ kind: "permission" } & TrustAsk) | ({ kind: "grant" } & GrantAsk);
+type Pending = Opening & { id: string; expiresAt: number };
 
 interface TrustLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -80,12 +95,22 @@ export class TrustBroker {
 
   /** Opens a prompt, or reuses the open one for the same view and scope (its action is replaced). Returns its id. */
   ask(input: TrustAsk): string {
+    return this.open({ kind: "permission", ...input }, (entry) => entry.kind === "permission" && entry.viewId === input.viewId && entry.scope === input.scope);
+  }
+
+  /** Opens a grant prompt for an owner-made block, or reuses the open one for that block. */
+  askGrant(input: GrantAsk): string {
+    const capabilities = OwnerBlockCapabilitySchema.array().min(1).parse(input.capabilities);
+    return this.open({ kind: "grant", ...input, capabilities }, (entry) => entry.kind === "grant" && entry.block === input.block);
+  }
+
+  private open(input: Opening, same: (entry: Pending) => boolean): string {
     this.sweep();
-    const same = [...this.pending.values()].find((entry) => entry.ownerId === input.ownerId && entry.viewId === input.viewId && entry.scope === input.scope);
-    if (same) {
-      Object.assign(same, { retry: input.retry, viewName: input.viewName, installation: input.installation, expiresAt: this.now() + this.ttlMs });
-      this.send(input.ownerId, this.requestFrame(same));
-      return same.id;
+    const existing = [...this.pending.values()].find((entry) => entry.ownerId === input.ownerId && same(entry));
+    if (existing) {
+      Object.assign(existing, input, { id: existing.id, expiresAt: this.now() + this.ttlMs });
+      this.send(input.ownerId, this.requestFrame(existing));
+      return existing.id;
     }
     const owned = [...this.pending.values()].filter((entry) => entry.ownerId === input.ownerId);
     if (owned.length >= MAX_PER_OWNER) this.resolve(owned[0]!, "expired");
@@ -100,19 +125,21 @@ export class TrustBroker {
   async answer(ownerId: string, id: string, answer: TrustAnswer): Promise<TrustOutcome | null> {
     this.sweep();
     const entry = this.pending.get(id);
-    if (!entry || entry.ownerId !== ownerId) return null;
+    if (!entry || entry.ownerId !== ownerId || entry.kind !== answer.kind) return null;
     this.pending.delete(id);
     if (answer.decision === "deny") return this.finish(entry, "denied");
     let granted = false;
     try {
-      granted = await this.permissions.grant(entry.ownerId, entry.viewId, entry.scope, entry.installation);
+      granted = entry.kind === "grant"
+        ? await entry.apply()
+        : await this.permissions.grant(entry.ownerId, entry.viewId, entry.scope, entry.installation);
     } catch (error) {
       this.log.warn("[blackboard/trust] grant failed", { error: error instanceof Error ? error.name : "unknown" });
     }
     // The view changed meanwhile (scope dropped, view deleted): nothing is granted.
     if (!granted) return this.finish(entry, "expired");
     this.finish(entry, "approved");
-    if (entry.retry) {
+    if (entry.kind === "permission" && entry.retry) {
       entry.retry().catch((error: unknown) => this.log.warn("[blackboard/trust] approved action failed", { error: error instanceof Error ? error.name : "unknown" }));
     }
     return "approved";
@@ -148,6 +175,9 @@ export class TrustBroker {
   }
 
   private requestFrame(entry: Pending) {
+    if (entry.kind === "grant") {
+      return { type: "trust.request", request: { kind: "grant", id: entry.id, block: entry.blockName.slice(0, 60), capabilities: entry.capabilities } };
+    }
     return { type: "trust.request", request: { kind: "permission", id: entry.id, view: entry.viewName.slice(0, 60), scope: entry.scope } };
   }
 

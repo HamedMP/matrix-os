@@ -10,7 +10,7 @@
  */
 import { z } from "zod/v4";
 import { APP_OS_RISKY_SCOPE_NAMES } from "@matrix-os/contracts/app-os";
-import { JsonPatchSchema, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/blackboard";
+import { JsonPatchSchema, OWNER_BLOCK_CAPABILITIES, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/blackboard";
 
 /** Live source results can be large; the gateway caps rows, this caps bytes. */
 const MAX_FRAME_CHARS = 2 * 1024 * 1024;
@@ -34,6 +34,8 @@ export const TrustRequestSchema = z.discriminatedUnion("kind", [
   }),
   // A view's action needs a risky scope. The host words the risk from its own scope list, never from the gateway.
   z.strictObject({ kind: z.literal("permission"), id: TrustId, view: Text(60), scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) }),
+  // An owner-made block asks for bridge powers. The host words each power from its own list.
+  z.strictObject({ kind: z.literal("grant"), id: TrustId, block: Text(60), capabilities: z.array(z.enum(OWNER_BLOCK_CAPABILITIES)).min(1).max(OWNER_BLOCK_CAPABILITIES.length) }),
 ]);
 
 const ServerFrameSchema = z.discriminatedUnion("type", [
@@ -46,6 +48,7 @@ const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("view.created"), viewId: ViewIdSchema }),
   z.object({ type: z.literal("view.deleted"), viewId: ViewIdSchema }),
   z.object({ type: z.literal("space.patched"), revision: z.int().min(1) }),
+  z.object({ type: z.literal("blocks.changed") }),
   z.object({ type: z.literal("source.changed"), viewId: ViewIdSchema, source: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/), result: SourceResultSchema }),
   z.object({ type: z.literal("compose.status"), turnId: TurnIdSchema, step: z.enum(["plan", "data", "layout", "check", "waiting"]) }),
   z.object({ type: z.literal("compose.op"), turnId: TurnIdSchema, viewId: ViewIdSchema, ops: JsonPatchSchema }),

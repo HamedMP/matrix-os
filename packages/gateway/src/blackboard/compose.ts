@@ -69,6 +69,8 @@ export interface ComposeServiceDeps {
   /** The compose turn's system prompt: the built-in instructions plus the `matrix-blackboard` skill, loaded at startup. */
   system?: string;
   sampleSources(principal: RequestPrincipal): Promise<unknown>;
+  /** Owner-made blocks (rung 3); without them `blocks_create` answers `blocks_unavailable`. */
+  ownerBlocks?: TurnHost["ownerBlocks"];
   limits?: ComposeLimits;
   now?: () => number;
   log: { warn(message: string, detail?: Record<string, string>): void };
@@ -242,6 +244,10 @@ export class ComposeService implements TurnHost {
 
   blocks() {
     return this.deps.service.blocks();
+  }
+
+  get ownerBlocks() {
+    return this.deps.ownerBlocks ?? null;
   }
 
   sources(turn: ComposeTurn): Promise<unknown> {
