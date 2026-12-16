@@ -7,8 +7,10 @@
  * a handler forgets to drop never reaches a view. Failures are App OS codes
  * with fixed messages; detail stays in the log as an error name only.
  *
- * B1 serves apps, chats, agents, notifications and usage. B2 adds the rest of
- * the operations and `POST /api/blackboard/views/:id/data`, which calls this.
+ * B1 serves apps, chats, agents, notifications and usage; B2 projects,
+ * worktrees, files, routines, memory, app tables, pull requests, the store,
+ * app permissions and views. Operations without a backing module yet answer
+ * `unavailable` (`unavailable.ts` names what each is waiting for).
  */
 import {
   APP_OS_OPERATIONS,
@@ -20,10 +22,18 @@ import {
 import { agentsOperations, type AgentEventsPort, type AgentsPort } from "./agents.js";
 import { appsOperations, type AppsPort } from "./apps.js";
 import { chatsOperations, type ChatsPort } from "./chats.js";
+import { dbOperations, type DbPort } from "./db.js";
+import { filesOperations, type FilesPort } from "./files.js";
+import { memoryOperations, type MemoryPort } from "./memory.js";
 import { notificationsOperations, type NotificationsPort } from "./notifications.js";
 import type { ViewPermissions } from "./permissions.js";
+import { projectsOperations, type ProjectsPort } from "./projects.js";
+import { routinesOperations, type RoutinesPort } from "./routines.js";
+import { storeOperations, type AppPermissionsPort, type StorePort } from "./store.js";
 import { OpError, errorName, type OpContext, type OpHandler, type OpLog, type OpSink } from "./types.js";
+import { unavailableOperations } from "./unavailable.js";
 import { usageOperations, type UsagePort } from "./usage.js";
+import { viewsOperations, type ViewsPort } from "./views.js";
 
 export interface BlackboardOpsDeps {
   permissions: Pick<ViewPermissions, "check">;
@@ -34,6 +44,15 @@ export interface BlackboardOpsDeps {
   agentEvents?: AgentEventsPort;
   notifications?: NotificationsPort;
   usage?: UsagePort;
+  projects?: ProjectsPort;
+  files?: FilesPort;
+  routines?: RoutinesPort;
+  memory?: MemoryPort;
+  db?: DbPort;
+  store?: StorePort;
+  appPermissions?: AppPermissionsPort;
+  /** The owner's views: `blackboard.views.*`, and the `apps` list `db.*` checks. */
+  views?: ViewsPort;
   log?: OpLog;
 }
 
@@ -56,6 +75,14 @@ export function createBlackboardOps(deps: BlackboardOpsDeps): BlackboardOps {
     ...agentsOperations(deps.agents, deps.agentEvents),
     ...notificationsOperations(deps.notifications),
     ...usageOperations(deps.usage),
+    ...projectsOperations(deps.projects),
+    ...filesOperations(deps.files),
+    ...routinesOperations(deps.routines),
+    ...memoryOperations(deps.memory),
+    ...dbOperations(deps.db, deps.views),
+    ...storeOperations(deps.store, deps.appPermissions),
+    ...viewsOperations(deps.views),
+    ...unavailableOperations(),
   };
 
   function failed(name: string, error: unknown): AppOsFailure {

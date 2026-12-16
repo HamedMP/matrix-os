@@ -13,6 +13,7 @@ import {
 } from "#contracts-root";
 import { isHerdrTerminalRef } from "#herdr-terminals";
 import { APP_OS_PART1_OPERATIONS } from "#app-os/os-operations";
+import { APP_OS_PART2_OPERATIONS } from "#app-os/os-operations-2";
 
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
@@ -193,6 +194,7 @@ const operations = {
     send: AppOsTerminalSendSchema,
   },
   ...APP_OS_PART1_OPERATIONS,
+  ...APP_OS_PART2_OPERATIONS,
 } as const satisfies Record<string, AppOsOperation>;
 
 type Operations = typeof operations;

@@ -65,9 +65,9 @@ export function notificationsOperations(port: NotificationsPort | undefined): Re
     },
     "notifications.events": {
       kind: "subscribe",
-      // TODO(2797 B2 · source resolution): push new notices live from the
-      // notification runtime over `/ws/blackboard`. Until then the stream opens
-      // with a bounded snapshot and B2's resolver re-reads it every 15 s.
+      // TODO(2797): `notifications/` has no in-process event hook, so the
+      // stream opens with a bounded snapshot and a live source re-opens it at
+      // the 15 s poll interval (`live.ts`). Push notices once the runtime emits them.
       open: async (_input: AppOsInput<"notifications.events">, _ctx, sink) => {
         sink.event({ type: "snapshot", notices: await notices().listOpen(DEFAULT_LIMIT) });
         return { close: () => undefined };
