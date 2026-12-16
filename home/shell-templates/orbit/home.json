@@ -1,0 +1,65 @@
+{
+  "kind": "os",
+  "name": "Orbit",
+  "sources": {
+    "apps": { "op": "apps.list" },
+    "agents": { "op": "agents.list", "input": { "limit": 20 }, "live": true },
+    "notifications": { "op": "notifications.list", "input": { "limit": 20 }, "live": true }
+  },
+  "root": {
+    "id": "n_orbit",
+    "type": "layout.orbit",
+    "props": { "rings": 2, "label": "Orbit" },
+    "children": [
+      {
+        "id": "n_working",
+        "type": "stat",
+        "emphasis": "hero",
+        "props": { "label": "Agents working" },
+        "bind": { "value": "agents | filter:status=running | count" }
+      },
+      {
+        "id": "n_waiting",
+        "type": "stat",
+        "layout": { "ring": 1, "angle": 200 },
+        "props": { "label": "Waiting on you" },
+        "bind": { "value": "agents | filter:status=waiting | count" }
+      },
+      {
+        "id": "n_news",
+        "type": "stat",
+        "layout": { "ring": 1, "angle": 20 },
+        "props": { "label": "New for you" },
+        "bind": { "value": "notifications | count" }
+      },
+      {
+        "id": "n_notes",
+        "type": "app.tile",
+        "layout": { "ring": 2, "angle": 300 },
+        "bind": { "app": "apps | filter:slug=notes | first" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      },
+      {
+        "id": "n_calendar",
+        "type": "app.tile",
+        "layout": { "ring": 2, "angle": 30 },
+        "bind": { "app": "apps | filter:slug=calendar | first" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      },
+      {
+        "id": "n_money",
+        "type": "app.tile",
+        "layout": { "ring": 2, "angle": 120 },
+        "bind": { "app": "apps | filter:slug=expense-tracker | first" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      },
+      {
+        "id": "n_journal",
+        "type": "app.tile",
+        "layout": { "ring": 2, "angle": 210 },
+        "bind": { "app": "apps | filter:slug=docs | first" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      }
+    ]
+  }
+}

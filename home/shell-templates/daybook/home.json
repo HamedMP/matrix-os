@@ -1,0 +1,46 @@
+{
+  "kind": "os",
+  "name": "Daybook",
+  "sources": {
+    "agents": { "op": "agents.list", "input": { "limit": 6 }, "live": true },
+    "notifications": { "op": "notifications.list", "input": { "limit": 8 }, "live": true },
+    "routines": { "op": "routines.list" },
+    "apps": { "op": "apps.list" }
+  },
+  "root": {
+    "id": "n_day",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      {
+        "id": "n_agents",
+        "type": "list",
+        "layout": { "span": 4 },
+        "props": { "label": "Agents", "primary": "agent", "meta": "status" },
+        "bind": { "rows": "agents" }
+      },
+      {
+        "id": "n_inbox",
+        "type": "notification.list",
+        "layout": { "span": 8 },
+        "props": { "label": "Today", "max": 8 },
+        "bind": { "rows": "notifications" }
+      },
+      {
+        "id": "n_routines",
+        "type": "list",
+        "layout": { "span": 6 },
+        "props": { "label": "Routines", "primary": "name", "meta": "schedule" },
+        "bind": { "rows": "routines" }
+      },
+      {
+        "id": "n_apps",
+        "type": "app.grid",
+        "layout": { "span": 6 },
+        "props": { "label": "Apps" },
+        "bind": { "apps": "apps | limit:8" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      }
+    ]
+  }
+}

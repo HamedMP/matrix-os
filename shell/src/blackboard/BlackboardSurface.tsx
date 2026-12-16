@@ -20,6 +20,7 @@ import { ShellNotificationCard } from "@/components/ShellNotificationCard";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { useViewActions } from "./host/actions";
+import { HostAppFrames } from "./host/AppFrames";
 import { HostLayer } from "./host/HostLayer";
 import { Renderer } from "./host/Renderer";
 import { DEFAULT_COMPOSER, DEFAULT_THEME, safeModeView } from "./host/safe-mode";
@@ -31,6 +32,7 @@ import { useBoardWidth, useSpace } from "./host/useBoard";
 import { useBlackboardRuntime } from "./host/useBlackboardRuntime";
 import { useBoardView } from "./host/useBoardView";
 import { useOwnerBlocks } from "./host/useOwnerBlocks";
+import { useStarter } from "./host/useStarter";
 import { NodeMenu } from "./select/NodeMenu";
 import { useSelection } from "./select/store";
 import { moveOps } from "./select/tree";
@@ -70,6 +72,7 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
   const ownerBlocks = useOwnerBlocks(gatewayUrl);
   // Only a saved view runs actions: a running turn's draft is not stored yet.
   const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable);
+  const starter = useStarter(gatewayUrl);
 
   const send = (text: string) => {
     undo.remember(space);
@@ -82,7 +85,7 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
   };
   const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
   const { theme, composer } = lookOf(safe, space);
-  const alert = alertOf(failed || board.failed, board.notice, actions.failed);
+  const alert = alertOf(failed || board.failed, board.notice ?? starter.notice, actions.failed);
 
   return (
     <BlockThemeProvider theme={theme}>
@@ -92,17 +95,21 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
           settings={composer}
           empty={view === null}
           views={view ? (
-            <Renderer
-              view={view}
-              results={board.results}
-              width={width}
-              drafted={board.drafted}
-              selectedId={target.outlined}
-              onNodeMenu={(nodeId, x, y) => useSelection.getState().openMenu({ viewId: view.id, nodeId, x, y })}
-              onAction={actions.act}
-              owner={safe ? undefined : { blocks: ownerBlocks, theme, gatewayUrl }}
-            />
+            <HostAppFrames>
+              <Renderer
+                view={view}
+                results={board.results}
+                width={width}
+                drafted={board.drafted}
+                selectedId={target.outlined}
+                onNodeMenu={(nodeId, x, y) => useSelection.getState().openMenu({ viewId: view.id, nodeId, x, y })}
+                onAction={actions.act}
+                owner={safe ? undefined : { blocks: ownerBlocks, theme, gatewayUrl }}
+              />
+            </HostAppFrames>
           ) : null}
+          onStarter={starter.choose}
+          starting={starter.busy}
           menu={<NodeMenu view={view} editable={board.editable} onMove={move} />}
           phase={phase}
           model={model}

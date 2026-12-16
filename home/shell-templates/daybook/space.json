@@ -1,0 +1,7 @@
+{
+  "name": "Daybook",
+  "summary": "Today on one page: agents, what came in, routines and apps",
+  "theme": { "preset": "paper" },
+  "composer": { "rest": "bottom", "voice": "tap", "model": "auto" },
+  "home": "home.json"
+}

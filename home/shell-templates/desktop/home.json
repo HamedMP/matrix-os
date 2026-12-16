@@ -1,0 +1,54 @@
+{
+  "kind": "os",
+  "name": "Desktop",
+  "sources": {
+    "apps": { "op": "apps.list" },
+    "chats": { "op": "chats.list", "input": { "limit": 20 }, "live": true }
+  },
+  "root": {
+    "id": "n_dock",
+    "type": "layout.dock",
+    "props": { "edge": "bottom", "label": "Dock" },
+    "children": [
+      {
+        "id": "n_shelf",
+        "type": "app.shelf",
+        "props": { "label": "Apps" },
+        "bind": { "apps": "apps" },
+        "actions": { "open": { "op": "apps.open", "input": { "slug": "{{ slug }}" } } }
+      },
+      {
+        "id": "n_side",
+        "type": "layout.sheet",
+        "props": { "side": "end", "width": "md", "label": "Chats" },
+        "children": [
+          {
+            "id": "n_desk",
+            "type": "layout.free",
+            "props": { "zoom": 1, "dots": false, "label": "Desktop" },
+            "children": [
+              {
+                "id": "n_notes",
+                "type": "app.window",
+                "layout": { "x": 48, "y": 40, "w": 520, "h": 380 },
+                "bind": { "app": "apps | filter:slug=notes | first" }
+              },
+              {
+                "id": "n_calendar",
+                "type": "app.window",
+                "layout": { "x": 600, "y": 88, "w": 480, "h": 360 },
+                "bind": { "app": "apps | filter:slug=calendar | first" }
+              }
+            ]
+          },
+          {
+            "id": "n_chats",
+            "type": "chat.list",
+            "props": { "label": "Chats", "max": 20 },
+            "bind": { "chats": "chats" }
+          }
+        ]
+      }
+    ]
+  }
+}
