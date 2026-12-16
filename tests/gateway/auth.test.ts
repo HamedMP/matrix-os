@@ -478,6 +478,18 @@ describe("T133: Auth token middleware", () => {
     expect(nextCalled).toBe(true);
   });
 
+  it("allows the blackboard WebSocket with a query token, since browsers cannot set headers on an upgrade", async () => {
+    const mw = authMiddleware("secret-token");
+    let nextCalled = false;
+    // Its own client address, so this failed attempt does not count against other tests' rate-limit bucket.
+    await mw(mockContext("/ws/blackboard", undefined, "secret-token", "203.0.113.97"), async () => { nextCalled = true; });
+    expect(nextCalled).toBe(true);
+    nextCalled = false;
+    const result = await mw(mockContext("/ws/blackboard", undefined, "wrong-token", "203.0.113.97"), async () => { nextCalled = true; });
+    expect(nextCalled).toBe(false);
+    expect(result?.status).toBe(401);
+  });
+
   it("rejects WebSocket with wrong query token", async () => {
     const mw = authMiddleware("secret-token");
     let nextCalled = false;

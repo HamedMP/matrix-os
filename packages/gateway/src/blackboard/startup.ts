@@ -1,0 +1,143 @@
+/**
+ * Starts the blackboard domain (spec 2797 → Integration wiring → Startup).
+ * `server.ts` calls this once. Every fallible step runs before any route is
+ * mounted, so a half-started module never leaves live routes. Shutdown stops
+ * timers and drains subscribers; the shared owner pool is never closed here.
+ */
+import { randomBytes } from "node:crypto";
+import type { Context, Hono } from "hono";
+import type { createNodeWebSocket } from "@hono/node-ws";
+import type { Kysely } from "kysely";
+import { createBlackboardGate } from "./flag.js";
+import { BlackboardMirror } from "./mirror.js";
+import { BlackboardRepository } from "./repository.js";
+import { createBlackboardRoutes } from "./routes.js";
+import { BlackboardService } from "./service.js";
+import { BlackboardSubscriptionHub } from "./subscriptions.js";
+import { createBlockCatalog, viewValidator } from "./validate.js";
+
+const PURGE_EVERY_MS = 24 * 60 * 60_000;
+const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
+
+interface StartupLog {
+  warn(message: string, detail?: Record<string, string>): void;
+  error(message: string, detail?: Record<string, string>): void;
+}
+
+export interface BlackboardStartupOptions {
+  app: Hono;
+  upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"];
+  /** The owner Postgres handle. Shared: this module never destroys it. */
+  kysely: Kysely<any> | null;
+  homePath: string;
+  /** The machine owner, whose space is mirrored to home/shell. */
+  ownerId: string | undefined;
+  getUserId: (c: Context) => string;
+  env: Readonly<Record<string, string | undefined>>;
+  fetch?: typeof fetch;
+  log?: StartupLog;
+}
+
+export interface BlackboardHandle {
+  close(): Promise<void>;
+}
+
+const consoleLog: StartupLog = {
+  warn: (message, detail) => console.warn(message, detail ?? ""),
+  error: (message, detail) => console.error(message, detail ?? ""),
+};
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : "unknown";
+}
+
+export async function startBlackboard(options: BlackboardStartupOptions): Promise<BlackboardHandle | null> {
+  const log = options.log ?? consoleLog;
+  if (!options.kysely) {
+    log.warn("[blackboard] no owner database; blackboard routes are not mounted");
+    return null;
+  }
+
+  // 1-2. Storage.
+  const catalog = createBlockCatalog();
+  const repository = new BlackboardRepository(options.kysely, { validate: viewValidator(catalog) });
+  try {
+    await repository.bootstrap();
+  } catch (error) {
+    log.error("[blackboard] storage failed to start; blackboard routes are not mounted", { error: errorName(error) });
+    return null;
+  }
+
+  // 4. Gate, hub, mirror, service.
+  const gate = createBlackboardGate({ env: options.env, fetch: options.fetch });
+  const hub = new BlackboardSubscriptionHub();
+  const mirror = options.ownerId ? new BlackboardMirror({ homePath: options.homePath, repository, log }) : null;
+  if (mirror && options.ownerId) {
+    try {
+      const imported = await mirror.importIfEmpty(options.ownerId);
+      if (imported > 0) log.warn("[blackboard] imported views from home/shell", { count: String(imported) });
+    } catch (error) {
+      log.error("[blackboard] home/shell import failed; continuing with Postgres", { error: errorName(error) });
+    }
+  }
+  const service = new BlackboardService({ repository, catalog, hub, mirror, mirrorOwnerId: options.ownerId ?? null, log });
+
+  // 5. Timers: purge old soft-deleted views daily; retry a lagging mirror.
+  const timers: Array<ReturnType<typeof setInterval>> = [];
+  timers.push(setInterval(() => {
+    repository.purgeDeletedViews().catch((error: unknown) => log.error("[blackboard] purge failed", { error: errorName(error) }));
+  }, PURGE_EVERY_MS));
+  if (mirror && options.ownerId) {
+    const ownerId = options.ownerId;
+    timers.push(setInterval(() => {
+      if (!mirror.pending()) return;
+      mirror.sync(ownerId).catch((error: unknown) => log.error("[blackboard] mirror retry failed", { error: errorName(error) }));
+    }, MIRROR_RETRY_EVERY_MS));
+  }
+  for (const timer of timers) timer.unref?.();
+
+  // 7. Routes last.
+  options.app.route("/api/blackboard", createBlackboardRoutes({ service, gate, getUserId: options.getUserId }));
+  options.app.get("/ws/blackboard", options.upgradeWebSocket((c) => {
+    const connectionId = `bb_${randomBytes(12).toString("hex")}`;
+    let ownerId: string | null = null;
+    try {
+      ownerId = options.getUserId(c);
+    } catch (error) {
+      log.warn("[blackboard/ws] upgrade without an owner", { error: errorName(error) });
+    }
+    return {
+      async onOpen(_event, ws) {
+        const refuse = () => {
+          try {
+            ws.send(JSON.stringify({ type: "error", error: "Realtime request failed" }));
+          } finally {
+            ws.close();
+          }
+        };
+        try {
+          if (!ownerId || !(await gate.isEnabled())) return refuse();
+          hub.connect({ connectionId, ownerId, send: (message) => ws.send(message) });
+          ws.send(JSON.stringify({ type: "ready" }));
+        } catch (error) {
+          log.warn("[blackboard/ws] connection refused", { error: errorName(error) });
+          refuse();
+        }
+      },
+      onMessage(event) {
+        hub.receive(connectionId, typeof event.data === "string" ? event.data : "");
+      },
+      onClose() {
+        hub.disconnect(connectionId);
+      },
+    };
+  }));
+
+  return {
+    async close() {
+      for (const timer of timers) clearInterval(timer);
+      timers.length = 0;
+      hub.close();
+    },
+  };
+}

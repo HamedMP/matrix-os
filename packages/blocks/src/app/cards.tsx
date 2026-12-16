@@ -1,15 +1,11 @@
 /** agent.card and app.tile. */
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod/v4";
-import { BLACKBOARD_STATUS_STATES } from "@matrix-os/brand/themes/blackboard/index";
+import { agentCardManifest, appTileManifest, StatusSchema, SLUG } from "../manifests/app.js";
 import { defineBlock } from "../manifest.js";
 import { label, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
 
-const StatusSchema = z.enum(BLACKBOARD_STATUS_STATES);
 /** App slugs as the gateway accepts them; anything else gets no icon request. */
-const SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
-
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -19,21 +15,7 @@ function str(value: unknown, max: number): string {
 }
 
 export const agentCard = defineBlock({
-  manifest: {
-    type: "agent.card",
-    version: 1,
-    category: "agent",
-    summary: "One agent: its name, status, provider, computer and current task.",
-    props: z.object({}),
-    binds: { agent: { kind: "any" } },
-    events: {},
-    size: { minSpan: 3, idealSpan: 4, minHeight: 2 },
-    use: ["one running or pinned agent"],
-    avoid: ["many agents: use agent.board"],
-    examples: [{ prompt: "Show my reviewer agent", node: { id: "n_reviewer", type: "agent.card", bind: { agent: "agents | filter:name=Reviewer | first" } } }],
-    empty: "No agent yet",
-    a11y: { role: "article", label: "Agent" },
-  },
+  manifest: agentCardManifest,
   Component: ({ data }) => {
     const { statusWords } = useBlockTheme();
     const agent = record(data.agent);
@@ -57,21 +39,7 @@ export const agentCard = defineBlock({
 });
 
 export const appTile = defineBlock({
-  manifest: {
-    type: "app.tile",
-    version: 1,
-    category: "app",
-    summary: "An app's icon and name; pressing it opens the app.",
-    props: z.object({ size: z.enum(["sm", "md"]).default("md") }),
-    binds: { app: { kind: "any" } },
-    events: { open: z.object({ slug: z.string().regex(SLUG) }) },
-    size: { minSpan: 1, idealSpan: 2, minHeight: 2 },
-    use: ["one app on a home view"],
-    avoid: ["many apps: use app.grid"],
-    examples: [{ prompt: "A shortcut to Notes", node: { id: "n_notes", type: "app.tile", bind: { app: "apps | filter:slug=notes | first" }, actions: { open: { op: "apps.open", input: { slug: "{{ item.slug }}" } } } } }],
-    empty: "No app",
-    a11y: { role: "button", label: "App" },
-  },
+  manifest: appTileManifest,
   Component: ({ props, data, emit }) => {
     const app = record(data.app);
     const slug = str(app.slug, 80);

@@ -57,3 +57,20 @@ describe("built-in block manifests", () => {
     expect(blockRegistry.get("stat")?.manifest.type).toBe("stat");
   });
 });
+
+describe("server-safe manifests", () => {
+  it("are the same objects the rendered blocks use", async () => {
+    const { BUILT_IN_MANIFESTS } = await import("../../../packages/blocks/src/manifests/index");
+    expect(BUILT_IN_MANIFESTS).toEqual(BUILT_IN_BLOCKS.map((block) => block.manifest));
+  });
+
+  it("load under native Node without React, as the gateway loads them", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { resolve } = await import("node:path");
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      const { BUILT_IN_MANIFESTS } = await import('@matrix-os/blocks/manifests');
+      console.log(BUILT_IN_MANIFESTS.length);
+    `], { cwd: resolve(import.meta.dirname, "../../../packages/blocks"), encoding: "utf8", timeout: 10_000 });
+    expect(Number(output.trim())).toBe(BUILT_IN_BLOCKS.length);
+  });
+});

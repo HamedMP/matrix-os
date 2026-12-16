@@ -1,28 +1,12 @@
 /** Single figures: stat and stat.trend. The figure always comes from a binding. */
-import { z } from "zod/v4";
+import { statManifest, statTrendManifest } from "../manifests/data.js";
 import { defineBlock } from "../manifest.js";
-import { FormatSchema, formatValue, rowsOf } from "../format.js";
+import { formatValue, rowsOf } from "../format.js";
 import { figure, label, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
 
-const StatProps = z.object({ label: z.string().max(40).default(""), format: FormatSchema.optional(), caption: z.string().max(60).optional() });
-
 export const stat = defineBlock({
-  manifest: {
-    type: "stat",
-    version: 1,
-    category: "data",
-    summary: "One figure with a label, such as a total or a count.",
-    props: StatProps,
-    binds: { value: { kind: "any" } },
-    events: {},
-    size: { minSpan: 2, idealSpan: 3, minHeight: 2 },
-    use: ["a single total, count or status figure"],
-    avoid: ["a figure with history: use stat.trend", "more than four figures in a row: use keyvalue"],
-    examples: [{ prompt: "How many agents are running", node: { id: "n_running", type: "stat", props: { label: "Agents running" }, bind: { value: "agents | filter:status=working | count" } } }],
-    empty: "No figure yet",
-    a11y: { role: "group", label: "Figure" },
-  },
+  manifest: statManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     return (
@@ -49,24 +33,7 @@ function sparkPath(values: number[], width: number, height: number): string {
 }
 
 export const statTrend = defineBlock({
-  manifest: {
-    type: "stat.trend",
-    version: 1,
-    category: "data",
-    summary: "A figure with a small line of its recent history.",
-    props: StatProps,
-    binds: { value: { kind: "any" }, series: { kind: "rows", of: { kind: "record", fields: { date: { kind: "date" }, value: { kind: "number" } } } } },
-    events: {},
-    size: { minSpan: 3, idealSpan: 4, minHeight: 2 },
-    use: ["a total with how it moved over time"],
-    avoid: ["fewer than two points of history: use stat"],
-    examples: [{
-      prompt: "What I spent this month and how it moved",
-      node: { id: "n_spent", type: "stat.trend", props: { label: "Spent in December", format: "currency:EUR" }, bind: { value: "spend | sum:amount", series: "spend | bucket:day,date | sum:amount" } },
-    }],
-    empty: "No figure yet",
-    a11y: { role: "group", label: "Figure with trend" },
-  },
+  manifest: statTrendManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     const values = rowsOf(data.series, 400).map((row) => row.value).filter((value): value is number => typeof value === "number");

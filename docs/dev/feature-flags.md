@@ -111,6 +111,14 @@ deploy, then target internal Clerk user ids before widening.
 
 The flag is optional: without it new connections stay open. Create it and turn it off for `platform:owned-machines-enrollment` only to pause new connections.
 
+## Blackboard flag (spec 2797, ENG-796)
+
+| Flag | Gates | Flag known | Cold start / missing | No key configured |
+| --- | --- | --- | --- | --- |
+| `blackboard-shell` | The blackboard presentation: shell entry points (`useFeatureFlag`) and every `/api/blackboard/*` route and `/ws/blackboard` on the gateway, evaluated per owner (Clerk user id) | flag | off | off |
+
+This is the first flag a customer gateway reads. The gateway holds no PostHog key: it asks the platform at `GET /internal/containers/:handle/flags/blackboard-shell` with its machine bearer (hosted handle token or owned-machine epoch token, matched by `matchRuntimeBearerForHandle`), and the platform evaluates the flag for that machine's owner. The gateway caches the answer for five minutes, uses a five-second timeout, and treats any failure as off for 30 seconds. `MATRIX_BLACKBOARD=1` is the installed-capability gate: without it the gateway never asks and the blackboard stays off. Self-hosted and local runtimes without a platform follow the capability alone. Only flags on the platform's runtime-readable list can be read this way.
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.

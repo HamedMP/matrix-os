@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
 import { BlackboardRepository } from "../../../packages/gateway/src/blackboard/repository.js";
 import { BlackboardMirror } from "../../../packages/gateway/src/blackboard/mirror.js";
+import { BlackboardService } from "../../../packages/gateway/src/blackboard/service.js";
+import { BlackboardSubscriptionHub } from "../../../packages/gateway/src/blackboard/subscriptions.js";
+import { createBlockCatalog } from "../../../packages/gateway/src/blackboard/validate.js";
 import { moneyView } from "../fixtures/money-view.js";
 
 const OWNER = "user_a";
@@ -63,6 +66,15 @@ describe("home/shell mirror", () => {
     expect(await mirror.sync(OWNER)).toBe(true);
     expect(mirror.pending()).toBe(false);
     expect(JSON.parse(await readFile(join(home, `shell/views/${id}.json`), "utf8")).name).toBe("Money");
+  });
+
+  it("mirrors only the machine owner's space, never a collaborator's", async () => {
+    const service = new BlackboardService({ repository, catalog: createBlockCatalog(), hub: new BlackboardSubscriptionHub(), mirror, mirrorOwnerId: OWNER, log: { warn: vi.fn() } });
+    const sync = vi.spyOn(mirror, "sync");
+    await service.createView("user_collaborator", { kind: "app", name: "Theirs", spec: spec(), author: "owner" });
+    expect(sync).not.toHaveBeenCalled();
+    await service.createView(OWNER, { kind: "app", name: "Mine", spec: spec(), author: "owner" });
+    expect(sync).toHaveBeenCalledWith(OWNER);
   });
 
   it("removes a deleted view's file", async () => {

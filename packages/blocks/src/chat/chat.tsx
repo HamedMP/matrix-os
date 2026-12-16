@@ -3,7 +3,7 @@
  * data from other people and agents, so it is always rendered as text, never
  * as markup. Approvals are not here: only the host draws their buttons.
  */
-import { z } from "zod/v4";
+import { chatMessageManifest, chatThreadManifest, chatSuggestionsManifest, Suggestion } from "../manifests/chat.js";
 import { defineBlock } from "../manifest.js";
 import { formatValue, rowKey, rowsOf } from "../format.js";
 import { label } from "../styles.js";
@@ -50,21 +50,7 @@ function Bubble({ message }: { message: Message }) {
 }
 
 export const chatMessage = defineBlock({
-  manifest: {
-    type: "chat.message",
-    version: 1,
-    category: "chat",
-    summary: "One chat message: the owner's on the right, an agent's on the left.",
-    props: z.object({}),
-    binds: { message: { kind: "any" } },
-    events: {},
-    size: { minSpan: 3, idealSpan: 8, minHeight: 1 },
-    use: ["a single message, such as the last reply of a chat"],
-    avoid: ["a whole conversation: use chat.thread"],
-    examples: [{ prompt: "Show the last reply", node: { id: "n_last", type: "chat.message", bind: { message: "messages | last" } } }],
-    empty: "No message yet",
-    a11y: { role: "article", label: "Message" },
-  },
+  manifest: chatMessageManifest,
   Component: ({ data }) => {
     const message = toMessage(data.message);
     return message ? <Bubble message={message} /> : null;
@@ -72,21 +58,7 @@ export const chatMessage = defineBlock({
 });
 
 export const chatThread = defineBlock({
-  manifest: {
-    type: "chat.thread",
-    version: 1,
-    category: "chat",
-    summary: "A conversation, oldest message first, that grows as new messages arrive.",
-    props: z.object({ max: z.int().min(1).max(500).default(200), label: z.string().max(60).default("Conversation") }),
-    binds: { messages: { kind: "any" } },
-    events: {},
-    size: { minSpan: 4, idealSpan: 8, minHeight: 6 },
-    use: ["the body of a chat or a bot's conversation"],
-    avoid: ["a list of chats: use chat.list"],
-    examples: [{ prompt: "Show this chat", node: { id: "n_thread", type: "chat.thread", bind: { messages: "messages" } } }],
-    empty: "No messages yet",
-    a11y: { role: "log", label: "Conversation" },
-  },
+  manifest: chatThreadManifest,
   Component: ({ props, data }) => {
     const rows = rowsOf(data.messages, props.max);
     return (
@@ -100,24 +72,8 @@ export const chatThread = defineBlock({
   },
 });
 
-const Suggestion = z.object({ text: z.string().trim().min(1).max(80) });
-
 export const chatSuggestions = defineBlock({
-  manifest: {
-    type: "chat.suggestions",
-    version: 1,
-    category: "chat",
-    summary: "Up to four quiet suggestions the owner can pick instead of typing.",
-    props: z.object({ items: z.array(Suggestion).max(4).default([]), label: z.string().max(60).default("Suggestions") }),
-    binds: { suggestions: { kind: "rows", of: { kind: "record", fields: { text: { kind: "string" } } } } },
-    events: { pick: Suggestion },
-    size: { minSpan: 3, idealSpan: 8, minHeight: 1 },
-    use: ["next steps after a reply", "ideas on an empty board"],
-    avoid: ["more than four choices: use list"],
-    examples: [{ prompt: "Suggest what to build first", node: { id: "n_ideas", type: "chat.suggestions", props: { items: [{ text: "Track my spending" }, { text: "Plan my week" }] } } }],
-    empty: "No suggestions",
-    a11y: { role: "group", label: "Suggestions" },
-  },
+  manifest: chatSuggestionsManifest,
   Component: ({ props, data, emit }) => {
     const bound = rowsOf(data.suggestions, 4).map((row) => Suggestion.safeParse(row)).filter((parsed) => parsed.success).map((parsed) => parsed.data);
     const items = bound.length > 0 ? bound : props.items;

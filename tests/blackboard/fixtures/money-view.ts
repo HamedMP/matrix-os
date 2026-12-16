@@ -1,6 +1,9 @@
 import type { BlackboardView } from "@matrix-os/contracts/blackboard";
 
-/** The Money example from spec 2797 → View spec → View, plus its `apps` list. */
+/**
+ * The Money example from spec 2797 → View spec → View, plus its `apps` list.
+ * Spans are 6 + 6 + 12: the spec's 4 + 4 + 12 leaves a short first row, which its own grid rule refuses.
+ */
 export function moneyView(): BlackboardView {
   return {
     id: "view_01JF9M4T",
@@ -27,14 +30,14 @@ export function moneyView(): BlackboardView {
         {
           id: "n_total",
           type: "stat.trend",
-          layout: { span: 4 },
+          layout: { span: 6 },
           props: { label: "Spent in December", format: "currency:EUR" },
           bind: { value: "spend | sum:amount", series: "spend | bucket:day,date | sum:amount" },
         },
         {
           id: "n_cats",
           type: "chart.donut",
-          layout: { span: 4 },
+          layout: { span: 6 },
           props: { label: "category", value: "amount", format: "currency:EUR" },
           bind: { rows: "byCategory" },
         },

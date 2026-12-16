@@ -32,6 +32,8 @@ export interface BlockManifest<P> {
   /** What the block says with no data. */
   empty: string;
   a11y: { role: string; label: string };
+  /** Props holding short owner-facing copy; the validator's copy rules read only these. */
+  copy?: readonly string[];
   /** Overrides the default "every bound value is empty" check. */
   isEmpty?: (data: Record<string, unknown>) => boolean;
 }
@@ -51,6 +53,11 @@ export interface BlockRenderProps<P> {
 export interface BlockDefinition<P = unknown> {
   manifest: BlockManifest<P>;
   Component: ComponentType<BlockRenderProps<P>>;
+}
+
+/** Infers the props type of a manifest from its schema. */
+export function blockManifest<P>(manifest: BlockManifest<P>): BlockManifest<P> {
+  return manifest;
 }
 
 export function defineBlock<P>(definition: BlockDefinition<P>): BlockDefinition<P> {
