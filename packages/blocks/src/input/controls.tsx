@@ -12,14 +12,8 @@ import { useBlockTheme } from "../theme.js";
 import { num } from "../values.js";
 import { dayOf, monthStart } from "../calendar/dates.js";
 import { MonthGrid } from "../calendar/MonthGrid.js";
+import { useStartingAt } from "../hooks.js";
 import { control, pressable } from "./inputs.js";
-
-/** Local state that starts again at `start` whenever `key` (the bound value) changes, without an effect. */
-function useStartingAt<T>(key: unknown, start: T): [T, (next: T) => void] {
-  const [state, setState] = useState({ key, value: start });
-  const value = Object.is(state.key, key) ? state.value : start;
-  return [value, (next) => setState({ key, value: next })];
-}
 
 export const color = defineBlock({
   manifest: colorManifest,

@@ -20,6 +20,7 @@ const week = [
   { id: "w3", title: "Review", start: "2026-12-15T15:00:00Z", end: "2026-12-15T16:00:00Z" },
   { id: "w4", title: "Deep work", start: "2026-12-17T15:00:00Z", end: "2026-12-17T17:00:00Z" },
 ];
+const apps = ["notes", "tasks", "money", "files", "habits", "inbox"].map((slug) => ({ slug, name: slug.slice(0, 1).toUpperCase() + slug.slice(1) }));
 const byCategory = [
   { category: "Home", amount: 54 },
   { category: "Food", amount: 35 },
@@ -90,5 +91,25 @@ export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freez
   search: { props: { label: "Search recipes" }, data: {} },
   slider: { props: { label: "Budget", min: 0, max: 1000, step: 10, format: "currency:EUR" }, data: { value: 450 } },
   date: { props: { label: "Due" }, data: { value: "2026-12-15" } },
+  "app.shelf": { props: {}, data: { apps: apps.slice(0, 4) } },
+  "app.grid": { props: {}, data: { apps } },
+  "nav.tabs": { props: { label: "Money", options: [{ value: "overview", label: "Overview" }, { value: "expenses", label: "Expenses" }, { value: "budgets", label: "Budgets" }] }, data: {} },
+  "nav.segmented": { props: { label: "Period", options: [{ value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }], selected: "week" }, data: {} },
+  "nav.spaces": { props: {}, data: { spaces: [{ id: "home", name: "Home", color: "c1" }, { id: "recipes", name: "Recipe box", color: "c3" }, { id: "matrix", name: "Matrix OS", color: "c4" }], current: "home" } },
+  "command.palette": { props: {}, data: { items: [{ id: "money", group: "apps", title: "Money", meta: "open" }, { id: "chat1", group: "chats", title: "Monthly budget ideas" }] } },
+  toast: { props: { message: "Moved your agents to the left", action: "Undo" }, data: {} },
+  "notification.list": { props: {}, data: { rows: [{ id: "1", title: "Reviewer wants to merge feat-import", source: "Chats", at: "2026-12-15T10:00:00Z", unread: true }, { id: "2", title: "Money was published", source: "Sites", at: "2026-12-14T10:00:00Z" }] } },
+  terminal: { props: { title: "recipe-box" }, data: { output: "~/recipe-box $ pnpm test\n✓ parse-recipe (3)\n✓ import-form (5)\n\nTests  8 passed\n" } },
+  code: { props: {}, data: { path: "lib/parse-recipe.ts", code: "export function parseRecipe(html: string) {\n  const doc = read(html);\n  return { title: doc.find(\"h1\") };\n}" } },
+  diff: { props: {}, data: { diff: "--- a/app/import/page.tsx\n+++ b/app/import/page.tsx\n@@ -14,4 +14,5 @@\n <form onSubmit={save}>\n-  <input name=\"title\" />\n+  <input name=\"link\" />\n+  <button onClick={fill}>Import</button>\n </form>" } },
+  "files.tree": { props: {}, data: { tree: { name: "recipe-box", children: [{ name: "app", children: [{ name: "page.tsx", status: "changed" }] }, { name: "lib", children: [{ name: "parse-recipe.ts", status: "new" }] }, { name: "matrix.json" }] } } },
+  "worktree.list": { props: {}, data: { rows: [{ id: "w1", name: "feat-import", summary: "Builder · 3 commits", added: 84, removed: 12 }, { id: "w2", name: "main", summary: "up to date" }] } },
+  preview: { props: {}, data: { page: { url: "https://money.matrix.page", status: "published" } } },
+  "integration.card": { props: {}, data: { integration: { id: "gmail", name: "Gmail", summary: "read and draft", connected: false } } },
+  "usage.meter": { props: { label: "AI credit this month", format: "currency:EUR" }, data: { used: 8.4, limit: 20, parts: [{ label: "building", value: 5 }, { label: "chats", value: 2.4 }, { label: "bots", value: 1 }] } },
+  "agent.board": { props: {}, data: { agents: [{ id: "b", name: "Builder", status: "working" }, { id: "r", name: "Reviewer", status: "needs-you" }, { id: "s", name: "Scout", status: "working" }, { id: "p", name: "Planner", status: "idle" }] } },
+  "agent.status": { props: {}, data: { status: "working", activity: "recipe search" } },
+  "bot.card": { props: {}, data: { bot: { id: "brief", name: "Morning brief", schedule: "weekdays at 07:30", destination: "to Chats", enabled: true, tools: ["calendar", "tasks", "agents", "weather"], summary: "Standup at 09:30, two tasks due, Reviewer is waiting on you." } } },
+  "routine.card": { props: {}, data: { routine: { name: "Weekly review", schedule: "every Mon 09:00", days: ["mon"], next: "2026-12-22T09:00:00Z", runs: 6 } } },
   "avatar.stack": { props: { label: "editing now" }, data: { people: [{ name: "Ana" }, { name: "Leo" }, { name: "Mira" }, { name: "Sam" }, { name: "Kai" }] } },
 });

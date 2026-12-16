@@ -1,9 +1,9 @@
 /** agent.card and app.tile. */
-import { useEffect, useRef, useState } from "react";
 import { agentCardManifest, appTileManifest, StatusSchema, SLUG } from "../manifests/app.js";
 import { defineBlock } from "../manifest.js";
 import { label, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
+import { AppIcon } from "./AppIcon.js";
 
 /** App slugs as the gateway accepts them; anything else gets no icon request. */
 function record(value: unknown): Record<string, unknown> {
@@ -46,15 +46,6 @@ export const appTile = defineBlock({
     const safe = SLUG.test(slug);
     const name = str(app.name, 40) || slug;
     const icon = props.size === "sm" ? 40 : 56;
-    // Remember which slug failed, so a new app gets a fresh try (AGENTS.md: reset imgFailed when the icon URL changes).
-    const [failedSlug, setFailedSlug] = useState<string | null>(null);
-    const showIcon = safe && failedSlug !== slug;
-    const image = useRef<HTMLImageElement>(null);
-    // A server-rendered image can fail before React attaches onError; check once mounted.
-    useEffect(() => {
-      const element = image.current;
-      if (element && element.complete && element.naturalWidth === 0 && element.currentSrc) setFailedSlug(slug);
-    }, [slug]);
     return (
       <button
         type="button"
@@ -63,13 +54,7 @@ export const appTile = defineBlock({
         onClick={() => emit("open", { slug })}
         style={{ display: "grid", justifyItems: "center", gap: 6, minHeight: 44, minWidth: 44, padding: "var(--space)", background: "transparent", border: 0, borderRadius: "var(--r2)", color: "var(--tx)", font: "inherit", fontSize: 13, cursor: safe ? "pointer" : "default" }}
       >
-        {showIcon ? (
-          <img ref={image} src={`/icons/${slug}.png`} alt="" width={icon} height={icon} onError={() => setFailedSlug(slug)} style={{ borderRadius: "var(--r2)" }} />
-        ) : (
-          <span aria-hidden style={{ width: icon, height: icon, borderRadius: "var(--r2)", background: "var(--s3)", display: "grid", placeItems: "center", color: "var(--mu)", fontSize: icon / 2.5 }}>
-            {name.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+        <AppIcon slug={slug} name={name} size={icon} />
         <span>{name}</span>
       </button>
     );
