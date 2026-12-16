@@ -94,4 +94,20 @@ describe("PR size CI lane", () => {
     const actual = runGate({ EVENT_NAME: "push", FRESH_HEAD: "true", PR_SIZE_RESULT: "skipped" });
     expect(actual.status, actual.stderr).toBe(0);
   });
+
+  it("uses the verified grant only for the size step", () => {
+    const job = jobs["pr-size"];
+    const size = job.steps.find(({ name }: { name?: string }) => name?.startsWith("Enforce the 50-file"));
+    expect(size.if).toBe("steps.layer-base.outputs.size_exception != 'true'");
+    expect(job.steps.find(({ id }: { id?: string }) => id === "layer-base").if).toBeUndefined();
+    expect(job.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+  });
+
+  it.each(Object.keys(gate.env).filter(key => key.endsWith("_RESULT") && key !== "PR_SIZE_RESULT"))(
+    "keeps CI Results red when %s fails even if the size lane passed",
+    result => {
+      expect(runGate({ EVENT_NAME: "pull_request", FRESH_HEAD: "true", PR_SIZE_RESULT: "success",
+        [result]: "failure" }).status).toBe(1);
+    },
+  );
 });

@@ -14,7 +14,8 @@ async function main() {
     throw new Error("Invalid PR size context");
   }
   const options = { encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] };
-  const pull = JSON.parse(execFileSync("gh", ["api", `repos/${repository}/pulls/${number}`], options));
+  const ghApi = (endpoint, flags = []) => JSON.parse(execFileSync("gh", ["api", ...flags, endpoint], options));
+  const pull = ghApi(`repos/${repository}/pulls/${number}`);
   const base = pull?.base?.sha;
   if (pull?.head?.sha !== expectedHead || !sha.test(base ?? "")) throw new Error("PR size metadata changed or is invalid");
   // Keep main's shared CI review-base contract, but require it to match the
@@ -26,6 +27,21 @@ async function main() {
   // parent rewrite made it unavailable; never fall back to a cumulative diff.
   execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], options);
   await appendFile(process.env.GITHUB_OUTPUT, `base_sha=${base}\n`);
+
+  const policy = process.env.ENG756_PR_SIZE_EXCEPTIONS;
+  if (!policy) return;
+  const { readEng756SizeException } = await import("./eng756-pr-size-exception.mjs");
+  const exception = readEng756SizeException({ repository, number, pull, ghApi, policy });
+  if (!exception || !process.env.GITHUB_STEP_SUMMARY) return;
+  const { measured } = exception;
+  await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+    "### ENG-756 PR Size exception",
+    `PR #${number}, head \`${expectedHead}\`, base \`${base}\``,
+    `Measured ${measured.files} files / ${measured.additions} additions, approved up to ${exception.files} / ${exception.additions}.`,
+    `Approved by GitHub user ${exception.approverId}, comment ${exception.approvalCommentId}, label event ${exception.labelEventId}, expires ${exception.expiresAt}.`,
+    "",
+  ].join("\n"));
+  await appendFile(process.env.GITHUB_OUTPUT, "size_exception=true\n");
 }
 
 await main().catch(error => {
