@@ -293,9 +293,15 @@ Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
 - **Errors**: clients get a fixed code list. Provider names, model errors and
   CDP errors are logged, never sent.
 - **Outbound**: the only outbound call is the live model connection, through
-  the platform relay the gateway already uses for Gemini Live. No provider key
-  lives on the computer. Connect timeout 10 s; no URL comes from the owner or
-  the page.
+  the platform relay the gateway already uses for Gemini Live. A customer
+  computer holds no provider key. Connect timeout 10 s; no URL comes from the
+  owner or the page.
+- **Computers the relay does not serve**: the relay accepts only the token of
+  a computer the platform provisioned for a customer, so a preview or an owned
+  machine gets 401. Such a computer may hold its own key in the secret
+  `LIVE_CONTROL_GEMINI_API_KEY`; Live Control then connects to the provider
+  directly with it. The key is sent as a request header only, never logged and
+  never sent to a client; a value that cannot be a key is ignored.
 - **Limits**: one live session per owner, a new one ends the old; 30 text
   requests a minute.
 - **A screen the client runs** is the owner's own, but its answers are still
