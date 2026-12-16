@@ -2,7 +2,9 @@
 import type { BlockManifest } from "#blocks/manifest";
 
 export type { BlockManifest } from "#blocks/manifest";
-import { layoutGridManifest, layoutPageManifest, layoutSplitManifest, layoutStackManifest, layoutTabsManifest } from "#blocks/manifests/layout";
+import { layoutGridManifest, layoutOrbitManifest, layoutPageManifest, layoutRailManifest, layoutSplitManifest, layoutStackManifest, layoutStageManifest, layoutTabsManifest } from "#blocks/manifests/layout";
+import { agentChildrenManifest, agentTreeManifest, chatCommandManifest, computerListManifest, computerTabsManifest, decisionGateManifest, handoffCardManifest, linksPanelManifest, pageTabsManifest, prCardManifest, runGraphManifest, runLogManifest, statusBarManifest } from "#blocks/manifests/work";
+import { appCardManifest, appPermissionsManifest, installStatusManifest, integrationStatusManifest, orgAppsManifest, reviewListManifest, roleBadgeManifest, storeCategoriesManifest, storeHeroManifest, versionHistoryManifest } from "#blocks/manifests/store";
 import { badgeManifest, emptyManifest, feedManifest, keyvalueManifest, listManifest, skeletonManifest, statManifest, statTrendManifest, tableManifest, textBlockManifest } from "#blocks/manifests/data";
 import { chartAreaManifest, chartBarManifest, chartDonutManifest, chartLineManifest, chartRankManifest, chartSparkManifest } from "#blocks/manifests/chart";
 import { chatMessageManifest, chatSuggestionsManifest, chatThreadManifest } from "#blocks/manifests/chat";
@@ -27,6 +29,11 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   appShelfManifest, appGridManifest, navTabsManifest, navSegmentedManifest, navSpacesManifest, commandPaletteManifest, toastManifest, notificationListManifest,
   terminalManifest, codeManifest, diffManifest, filesTreeManifest, worktreeListManifest, previewManifest, integrationCardManifest, usageMeterManifest,
   agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest,
+  agentTreeManifest, agentChildrenManifest, prCardManifest, linksPanelManifest, runGraphManifest, runLogManifest, handoffCardManifest,
+  computerListManifest, computerTabsManifest, pageTabsManifest, statusBarManifest, chatCommandManifest, decisionGateManifest,
+  storeHeroManifest, storeCategoriesManifest, appCardManifest, appPermissionsManifest, integrationStatusManifest, versionHistoryManifest,
+  reviewListManifest, orgAppsManifest, roleBadgeManifest, installStatusManifest,
+  layoutOrbitManifest, layoutRailManifest, layoutStageManifest,
 ] as ReadonlyArray<BlockManifest<unknown>>);
 
 export const BUILT_IN_BLOCK_TYPES: ReadonlySet<string> = new Set(BUILT_IN_MANIFESTS.map((manifest) => manifest.type));

@@ -1,7 +1,8 @@
 /** agent.board, agent.status, bot.card and routine.card. Status words and colours are the owner's theme tokens. */
 import type { BlackboardStatusState } from "@matrix-os/brand/themes/blackboard/index";
 import { agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest } from "../manifests/agents.js";
-import { StatusSchema } from "../manifests/data.js";
+import { statusOf } from "./status.js";
+import { Dot } from "./marks.js";
 import { defineBlock } from "../manifest.js";
 import { formatValue, rowKey, rowsOf } from "../format.js";
 import { useStartingAt } from "../hooks.js";
@@ -12,15 +13,6 @@ import { WEEKDAY_KEYS, weekdayLetters } from "../calendar/dates.js";
 
 /** Columns in the order the owner acts on them. */
 const BOARD_ORDER: BlackboardStatusState[] = ["needs-you", "working", "done", "failed", "idle"];
-
-function statusOf(value: unknown): BlackboardStatusState {
-  const parsed = StatusSchema.safeParse(value);
-  return parsed.success ? parsed.data : "idle";
-}
-
-function Dot({ status }: { status: BlackboardStatusState }) {
-  return <span aria-hidden style={{ width: 8, height: 8, flex: "none", borderRadius: 4, background: `var(--status-${status})` }} />;
-}
 
 export const agentBoard = defineBlock({
   manifest: agentBoardManifest,

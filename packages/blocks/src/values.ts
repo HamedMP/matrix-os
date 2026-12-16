@@ -31,3 +31,11 @@ export function num(value: unknown): number | null {
 export function initial(name: string): string {
   return (name.trim().slice(0, 1) || "?").toUpperCase();
 }
+
+/** Only web addresses become links; anything else is shown as text. */
+export function webAddress(value: string): { href: string; shown: string } | null {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  return { href: url.href.replace(/\/$/, ""), shown: `${url.host}${url.pathname === "/" ? "" : url.pathname}` };
+}

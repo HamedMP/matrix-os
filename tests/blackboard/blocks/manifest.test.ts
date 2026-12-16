@@ -27,7 +27,16 @@ const F3_TYPES = [
   "agent.board", "agent.status", "bot.card", "routine.card",
 ];
 
-const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES];
+/** The 23 Matrix 2.0 blocks plus the three layouts no other layer owns. */
+const F4_TYPES = [
+  "agent.tree", "agent.children", "pr.card", "links.panel", "run.graph", "run.log", "handoff.card",
+  "computer.list", "computer.tabs", "page.tabs", "status.bar", "chat.command", "decision.gate",
+  "store.hero", "store.categories", "app.card", "app.permissions", "integration.status", "version.history",
+  "review.list", "org.apps", "role.badge", "install.status",
+  "layout.orbit", "layout.rail", "layout.stage",
+];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES, ...F4_TYPES];
 
 describe("built-in block manifests", () => {
   it("registers every catalog block once", () => {

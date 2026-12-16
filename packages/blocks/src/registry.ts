@@ -24,6 +24,12 @@ import { code, diff, terminal } from "./code/source.js";
 import { filesTree, preview, worktreeList } from "./code/projects.js";
 import { integrationCard, usageMeter } from "./system/system.js";
 import { agentBoard, agentStatus, botCard, routineCard } from "./agent/agents.js";
+import { agentChildren, agentTree, handoffCard, linksPanel, prCard } from "./work/agents.js";
+import { chatCommand, decisionGate, runGraph, runLog } from "./work/runs.js";
+import { computerList, computerTabs, pageTabs, statusBar } from "./work/computers.js";
+import { appCard, reviewList, storeCategories, storeHero, versionHistory } from "./store/listings.js";
+import { appPermissions, installStatus, integrationStatus, orgApps, roleBadge } from "./store/access.js";
+import { layoutOrbit, layoutRail, layoutStage } from "./layout/spatial.js";
 
 /** Every built-in block. A fixed set, so the registry below never grows at runtime. */
 export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freeze([
@@ -38,6 +44,11 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   appShelf, appGrid, navTabs, navSegmented, navSpaces, commandPalette, toast, notificationList,
   terminal, code, diff, filesTree, worktreeList, preview, integrationCard, usageMeter,
   agentBoard, agentStatus, botCard, routineCard,
+  agentTree, agentChildren, prCard, linksPanel, runGraph, runLog, handoffCard,
+  computerList, computerTabs, pageTabs, statusBar, chatCommand, decisionGate,
+  storeHero, storeCategories, appCard, appPermissions, integrationStatus, versionHistory,
+  reviewList, orgApps, roleBadge, installStatus,
+  layoutOrbit, layoutRail, layoutStage,
 ]);
 
 export const blockRegistry: ReadonlyMap<string, BlockDefinition<any>> = new Map(
