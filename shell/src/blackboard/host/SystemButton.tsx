@@ -8,7 +8,7 @@
  * Versions of the open view, and safe mode, which no space or view can hide.
  */
 import { normalizeOsViewMode, type OsViewMode } from "@matrix-os/contracts";
-import { ClockIcon, HomeIcon, LayoutGridIcon, MessageSquareIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "../../lib/hugeicons";
+import { ClockIcon, Globe as GlobeIcon, HomeIcon, LayoutGridIcon, MessageSquareIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, UploadIcon, type LucideIcon } from "../../lib/hugeicons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,9 +40,11 @@ export interface SystemButtonProps {
   /** Opens Versions of the open view; left out while there is no view. */
   onVersions?(): void;
   places?: SystemPlaces;
+  /** Publishes the open view; left out while there is no view. The host prompt confirms first. */
+  onPublish?(visibility: "link" | "gallery"): void;
 }
 
-export function SystemButton({ onVersions, places }: SystemButtonProps) {
+export function SystemButton({ onVersions, places, onPublish }: SystemButtonProps) {
   const safeMode = useSafeMode((state) => state.active);
   const toggleSafeMode = useSafeMode((state) => state.toggle);
   const { views: { mode, modes, setMode }, openSettings: openSurfaceSettings } = useBlackboardHost();
@@ -68,6 +70,7 @@ export function SystemButton({ onVersions, places }: SystemButtonProps) {
             Versions
           </DropdownMenuItem>
         ) : null}
+        <PublishItems onPublish={onPublish} />
         <DropdownMenuItem onSelect={toggleSafeMode}>
           <ShieldIcon aria-hidden />
           {safeMode ? "Leave safe mode" : "Safe mode"}
@@ -105,6 +108,22 @@ function PlaceItems({ places }: { places?: SystemPlaces }) {
           Chats
         </DropdownMenuItem>
       ) : null}
+    </>
+  );
+}
+
+function PublishItems({ onPublish }: Pick<SystemButtonProps, "onPublish">) {
+  if (!onPublish) return null;
+  return (
+    <>
+      <DropdownMenuItem onSelect={() => onPublish("link")}>
+        <GlobeIcon aria-hidden />
+        Publish to matrix.page
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onPublish("gallery")}>
+        <UploadIcon aria-hidden />
+        Share to the gallery
+      </DropdownMenuItem>
     </>
   );
 }

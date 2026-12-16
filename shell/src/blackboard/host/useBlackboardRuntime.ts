@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { applyPatchWithInverse, PatchError, type BlackboardView } from "@matrix-os/contracts/blackboard";
 import { ComposeClient } from "../compose/client";
+import { PublishClient } from "../compose/publish";
 import { createBlackboardSocket, type BlackboardSocket } from "../compose/socket";
 import type { ComposeDraft } from "../compose/store";
 import { createViewDocument, type ViewDocument } from "./document";
@@ -23,6 +24,7 @@ export interface BlackboardRuntime {
   socket: BlackboardSocket;
   doc: ViewDocument;
   compose: ComposeClient;
+  publish: PublishClient;
 }
 
 /** What a brand-new view starts as (the gateway's `emptyView`), so a first turn's draft can be drawn. */
@@ -56,7 +58,7 @@ function createRuntime(gatewayUrl: string, socketUrl: () => Promise<string>, que
       else if (open === null) await doc.open(viewId);
     },
   });
-  return { socket, doc, compose };
+  return { socket, doc, compose, publish: new PublishClient({ gatewayUrl, socket }) };
 }
 
 export function useBlackboardRuntime(gatewayUrl: string): BlackboardRuntime {
@@ -65,7 +67,7 @@ export function useBlackboardRuntime(gatewayUrl: string): BlackboardRuntime {
   const [runtime] = useState(() => createRuntime(gatewayUrl, socketUrl, queryClient));
 
   useEffect(() => {
-    const { socket, doc, compose } = runtime;
+    const { socket, doc, compose, publish } = runtime;
     const unlisten = socket.listen((event) => {
       if (event.kind === "open") {
         void doc.refresh();
@@ -81,10 +83,12 @@ export function useBlackboardRuntime(gatewayUrl: string): BlackboardRuntime {
       }
     });
     compose.start();
+    publish.start();
     socket.start();
     return () => {
       unlisten();
       compose.dispose();
+      publish.dispose();
       doc.dispose();
       socket.close();
     };

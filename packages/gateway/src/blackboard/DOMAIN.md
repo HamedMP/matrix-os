@@ -4,7 +4,7 @@ Owns the owner's blackboard space, views and view versions, and the `home/shell/
 
 ## Source of truth
 
-- Owner Postgres is canonical: `blackboard_space` (one row per owner), `blackboard_view`, `blackboard_view_version` (append only, cascades with its view), `blackboard_view_grant` (risky scopes the owner approved per view; cascades with its view).
+- Owner Postgres is canonical: `blackboard_space` (one row per owner), `blackboard_view`, `blackboard_view_version` (append only, cascades with its view), `blackboard_view_grant` (risky scopes the owner approved per view; cascades with its view), `blackboard_publication` (every page and gallery listing an owner published; a page row holds its last good HTML) and `blackboard_gallery_listing` (gallery packages on this machine).
 - `home/shell/space.json` and `home/shell/views/<id>.json` are a write-behind mirror. It is never read on the hot path. It is imported only when the owner has no views in Postgres (a restore or a move), in one transaction, and only files that pass `parseView` with a matching id are imported.
 - `home/shell/` is owner data: listed in the host bundle's protected paths and in template sync's user-owned prefixes.
 
@@ -54,6 +54,7 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 | Source samples (`compose-sources.ts`) | one per turn, 24 operations, 3 rows of 600 characters each | dropped with the turn | none needed |
 | Trust prompts (`trust.ts`) | 256, 8 per owner; one per view and scope, one grant prompt per block | 10 minutes, swept every minute and on each use; past a cap the oldest resolves `expired` | `close()` clears them before the hub drains |
 | Critic reviews (`critic.ts`) | one per owner, 64 owners reviewing | a second review for a reviewing owner is skipped, not queued; removed in `finally`; 20 s for render plus score | none needed: the review aborts with its turn |
+| Publish tokens (`publish.ts`) | 256 | 5 minutes, swept every minute; spent on first use whether or not it matched; past the cap the oldest is dropped | `close()` clears them |
 | Owner-made block builds (`owner-blocks.ts`) | one per owner, 64 owners building | removed when the build settles; staging directories older than an hour swept daily | the build process is killed at its own deadline |
 
 ## App OS operations (`ops/`)
@@ -81,6 +82,20 @@ Patches change only the turn's in-memory draft and stream as `compose.op`; `view
 ## Design critic (`render.ts`, `critic.ts`, `critic-scorer.ts`, `compose-critic.ts`)
 
 After a turn's first commit, the committed view (read back from Postgres, so a rebased commit is what is judged) is drawn as static HTML by `render.ts`: no script, a `default-src 'none'` CSP, every string escaped, theme tokens as CSS variables, and no owner data (bindings draw as placeholders). The gateway runtime has no headless browser, so a `ViewScreenshotter` is an optional dependency; without one the model reads the HTML. The rubric (hierarchy, density, alignment, answers the request; 1 to 5 each) passes at a mean of 3.5 with no criterion below 3. The review runs on the turn's own route only when the Provider V3 snapshot marks that model `vision` and the scorer can call its runner: today the funded relay (`createFundedCriticScorer`, leased, admission-queued and claimed as `compose-<turnId>`). Owner-key turns run through the Agent SDK and are not reviewed yet. The turn clock pauses during the review. Below the bar the draft restarts from the committed revision and `views_commit` answers `{ ok, revision, critique, next }`; the kernel may patch and commit once more (mutation ids tagged `_pass2`). There is exactly one pass. The first commit is held and is the result when the pass saves nothing, is stopped, times out or fails; subscribers hear of the first commit only when the turn ends, so a shell never draws the pass's ops twice. A busy, failed or timed-out review is logged and the turn ends as composed.
+
+## Publishing (`publish.ts`, `publish-package.ts`, `publish-store.ts`, `publish-routes.ts`)
+
+Routes (owner only, gate, Zod params and bodies, fixed errors): `POST /views/:id/publish` (4 KB, `{ visibility: "link" | "gallery", refreshMinutes? >= 60, confirmToken? }`), `POST /space/publish` and `POST /blocks/:type/publish` (4 KB, gallery only), `GET /publications`, `DELETE /publications/:id` (1 KB, `{}`), `GET /gallery/:id` (re-validated preview) and `POST /gallery/:id/import` (1 KB, `{}`).
+
+A publish without `confirmToken` prepares everything (view, theme check, public data, package) and opens a host prompt through the trust broker: `{ kind: "publish", title, destination, sources, sample, risky }`. Nothing leaves. The owner's approve on their own socket mints a one-time token bound to owner, target, destination and the revision shown, sent only in `trust.resolved` to that owner. The second request carries it; a forged, spent, expired or mismatched token is 403. So the kernel or a view can at most open the prompt.
+
+matrix.page (views only): only sources marked `public: true` are resolved, through the normal source resolver as the owner; the page is `render.ts` HTML (no script, `default-src 'none'`). A space theme that fails contrast is refused, override or not. `savePage` runs under a per-owner advisory transaction lock and checks the 10-page cap inside its insert, so two publishes cannot both take the tenth; a republish updates the live row. The page store is canonical and `serve(id)` is what a host reads; takedown nulls the HTML and stops `serve` in one statement, then tells the host (a failure there is logged; the store no longer serves it). The refresh timer (every 5 minutes, ten pages a run) re-renders pages due by their own interval (at least 60 minutes), pushes to the host first and records the new HTML only after; three failures in a row pause the page, keep the last good HTML serving and send `publication.paused` to the owner.
+
+Gallery: views, spaces (up to 50 views) and owner-made blocks as packages of at most 512 KB. A package holds specs without `state`, the space theme and composer, and the manifest and `src/Block.jsx` of every owner-made block the views use (read without following links, 256 KB cap); no source result ever enters one. A republish replaces the owner's listing and withdraws the old one; takedown withdraws it, and copies others imported stay theirs.
+
+Import trusts nothing: views get new ids (exact references to old ids, such as `view.open` inputs, are rewritten), `state` and every taste-rule override are removed, each view is parsed and checked by the importer's validator, every owner-made block a view names must travel with it, and a space theme loses its override and must pass contrast. A failing package is 400 with the rules it broke. Otherwise the host import prompt shows the risky scopes, the apps whose tables the views read and the block powers asked for (they start ungranted); approve installs: blocks build first as `origin: "gallery"` (an import that names a block the owner already has is refused), then every view and the space's home, theme and composer in one transaction. Risky scopes are not granted by an import; each asks on first use. A block built before a failed view transaction stays as an unused block and is swept after 30 days.
+
+Not here yet: a matrix.page host. `PageHost` is the interface the platform must implement (accept a page's HTML, remove it, serve `https://matrix.page/...`); without one, page publishing answers 503. The gallery is this machine's (`PostgresGalleryStore`); a platform-wide gallery implements `GalleryStore`. Takedown from Versions in the shell, a list of publications in the shell, and a kernel tool that prepares a publish are later layers.
 
 ## Space changes and contrast (`space-theme.ts`)
 
@@ -113,6 +128,5 @@ Host ops (`view.open`, `view.back`, `state.set`, `toast`) run in the shell (`she
 - T068: a live run of `tests/blackboard-evals` (run by hand, see `run.eval.ts`) on the managed route and one own-subscription route, then the confirmed numbers in plan.md.
 - `right-chart` in the validator: the skill teaches chart choice and the evals score it, but the validator does not check it until it can see data shapes per period and part.
 - Compose on Bedrock-backed Matrix AI models (their relay accepts only streamed chat completions) and on harness routes (ChatGPT plan, Claude login, Pi, OpenCode, Hermes).
-- Rung 4 (forking a built-in, `forkedFrom` switching every use in one revision), block versions in Versions, and gallery publishing of owner-made blocks.
-- Publishing routes.
+- Rung 4 (forking a built-in, `forkedFrom` switching every use in one revision) and block versions in Versions.
 - Electron Desktop's WebSocket auth path arrives with stack D.
