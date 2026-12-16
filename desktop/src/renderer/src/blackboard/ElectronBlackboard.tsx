@@ -9,7 +9,10 @@
 //
 // Apps inside a view (`app.window`, `app.live`) draw the blocks' "Opens in
 // Matrix" placeholder here: Electron runs apps in main-process native views,
-// which paint above the renderer and so would cover the host layer.
+// which paint above the renderer and so would cover the host layer. Owner-made
+// blocks keep their box and states but do not run: a srcdoc frame inherits the
+// packaged renderer's `script-src 'self'`, so their scripts would be refused
+// (checked against Electron 45). Versions, Undo and safe mode are the board's.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BlackboardFrame, useBlackboardBoard } from "../../../../../shell/src/blackboard/BlackboardBoard";
@@ -52,7 +55,7 @@ function ElectronBoard({ gatewayUrl }: { gatewayUrl: string }) {
   const board = useBlackboardBoard(gatewayUrl);
   // Settings opens Electron Desktop's own Settings, never a Settings view without its protected part.
   const { chats, home } = board.chats.places;
-  return <BlackboardFrame board={board} ownerBlocks={false} places={{ chats, home }} notice={<BoardNotice text={board.alert} />} />;
+  return <BlackboardFrame board={board} ownerBlockFrames={false} places={{ chats, home }} notice={<BoardNotice text={board.alert} />} />;
 }
 
 export interface ElectronBlackboardProps {
