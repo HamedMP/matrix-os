@@ -62,6 +62,7 @@ describe("App OS scopes", () => {
       "chats.approve": "risky", "chats.delete": "risky",
       "desktop.windows": "ordinary", "desktop.replace": "risky",
       "settings.write": "risky", "agents.run": "risky", "apps.write": "risky",
+      "files.read": "ordinary", "memory.read": "ordinary", "blackboard.write": "ordinary",
     });
     for (const { tier, title, warning } of Object.values(APP_OS_SCOPES)) {
       expect(title.trim()).not.toBe("");

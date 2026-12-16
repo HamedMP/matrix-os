@@ -7,17 +7,29 @@
  * `chats.send` writes only into an existing Chat, with that Chat's own model
  * and the modes of its latest run, so a view can never choose a stronger
  * permission mode than the owner already used there.
+ *
+ * `chats.stream` opens with a bounded snapshot, then follows the Chat outbox:
+ * a committed run or turn event for that Chat and owner re-reads the Chat
+ * (debounced) and forwards each newly committed message once.
  */
 import { randomUUID } from "node:crypto";
 import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import type { CanonicalChatRouteService } from "../../chat/routes.js";
 import { ownerHttpInputProvenance } from "../../chat/owner-http-input.js";
-import { chatOwner, OpError, type CallHandler, type OpContext, type SubscribeHandler } from "./types.js";
+import { chatOwner, errorName, OpError, type CallHandler, type OpContext, type SubscribeHandler } from "./types.js";
 
-export type ChatsPort = Pick<CanonicalChatRouteService, "list" | "getDetail" | "admitTurn" | "submitApproval">;
+/** The canonical Chat repository's outbox: every committed Chat event, for every owner. */
+export interface ChatOutboxPort {
+  registerOutboxSink(sink: (input: { owner: { type: string; ownerId?: string }; event: { chatId: string; eventType: string } }) => void): { dispose(): void };
+}
+export type ChatsPort = Pick<CanonicalChatRouteService, "list" | "getDetail" | "admitTurn" | "submitApproval"> & Partial<ChatOutboxPort>;
 
 const DEFAULT_LIMIT = 50;
 const MAX_TEXT = 8_000;
+const REFRESH_DEBOUNCE_MS = 250;
+/** Message ids one stream remembers so each is forwarded once. */
+const MAX_SEEN = 500;
+const LIVE_EVENTS = new Set(["turn.accepted", "run.message", "run.completed", "run.failed", "run.aborted"]);
 
 interface RecordLike {
   chat: {
@@ -29,7 +41,7 @@ interface RecordLike {
 }
 
 interface MessageLike {
-  id: string; chatId: string; role: string; createdAt: string;
+  id: string; chatId: string; role: string; createdAt: string; state?: string;
   parts: ReadonlyArray<{ type: string; text?: unknown }>;
 }
 
@@ -81,14 +93,45 @@ export function chatsOperations(port: ChatsPort | undefined): Record<string, Cal
     },
     "chats.stream": {
       kind: "subscribe",
-      // TODO(2797 B2 · source resolution): forward new messages live from the
-      // canonical Chat event stream over `/ws/blackboard` (`source.changed`).
-      // Until then the stream opens with a bounded snapshot and B2's resolver
-      // re-reads it at the 15 s poll interval the spec gives sources without events.
       open: async (input: AppOsInput<"chats.stream">, ctx, sink) => {
-        const found = await detail(ctx, input.chatId, input.limit ?? DEFAULT_LIMIT);
-        sink.event({ type: "snapshot", messages: (found.messages as unknown as MessageLike[]).map(messageRow).slice(-100) });
-        return { close: () => undefined };
+        const limit = input.limit ?? DEFAULT_LIMIT;
+        const read = async () => (await detail(ctx, input.chatId, limit)).messages as unknown as MessageLike[];
+        const snapshot = (await read()).map(messageRow).slice(-100);
+        sink.event({ type: "snapshot", messages: snapshot });
+        if (!port?.registerOutboxSink) return { close: () => undefined };
+
+        const seen = new Set(snapshot.map((message) => message.id));
+        let closed = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const refresh = async () => {
+          for (const message of await read()) {
+            if (closed || seen.has(message.id) || (message.state !== undefined && message.state !== "committed")) continue;
+            seen.add(message.id);
+            if (seen.size > MAX_SEEN) seen.delete(seen.values().next().value!);
+            sink.event({ type: "message", message: messageRow(message) });
+          }
+        };
+        const registration = port.registerOutboxSink(({ owner, event }) => {
+          if (closed || event.chatId !== input.chatId || owner.type !== "personal" || owner.ownerId !== ctx.principal.userId) return;
+          if (event.eventType === "chat.deleted") {
+            stop();
+            sink.close("closed");
+            return;
+          }
+          if (!LIVE_EVENTS.has(event.eventType) || timer) return;
+          timer = setTimeout(() => {
+            timer = undefined;
+            refresh().catch((error: unknown) => console.warn("[blackboard/ops] chat stream refresh failed", errorName(error)));
+          }, REFRESH_DEBOUNCE_MS);
+          timer.unref?.();
+        });
+        function stop() {
+          closed = true;
+          if (timer) clearTimeout(timer);
+          timer = undefined;
+          registration.dispose();
+        }
+        return { close: stop };
       },
     },
     "chats.send": {

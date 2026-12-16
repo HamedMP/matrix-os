@@ -8,16 +8,23 @@ import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Kysely } from "kysely";
+import type { RequestPrincipal } from "../request-principal.js";
 import { createBlackboardGate } from "./flag.js";
+import { LiveSources } from "./live.js";
+import { createBlackboardOps, type BlackboardOpsDeps } from "./ops/index.js";
+import { ViewGrantStore } from "./ops/grants.js";
+import { ViewPermissions } from "./ops/permissions.js";
 import { BlackboardMirror } from "./mirror.js";
 import { BlackboardRepository } from "./repository.js";
 import { createBlackboardRoutes } from "./routes.js";
 import { BlackboardService } from "./service.js";
+import { createSourceResolver, SourceCache } from "./sources.js";
 import { BlackboardSubscriptionHub } from "./subscriptions.js";
 import { createBlockCatalog, viewValidator } from "./validate.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
 const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
+const CACHE_SWEEP_EVERY_MS = 60_000;
 
 interface StartupLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -33,6 +40,12 @@ export interface BlackboardStartupOptions {
   /** The machine owner, whose space is mirrored to home/shell. */
   ownerId: string | undefined;
   getUserId: (c: Context) => string;
+  /** The caller's principal; sources and live sources run their operations as it. */
+  getPrincipal?: (c: Context) => RequestPrincipal;
+  /** Backing modules of the App OS operations views use. Each is optional. */
+  ops?: Omit<BlackboardOpsDeps, "permissions" | "views" | "machineOwners" | "log">;
+  /** Owners of this machine: only they reach operations over its data. */
+  machineOwners?: readonly string[];
   env: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
   log?: StartupLog;
@@ -70,7 +83,16 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
 
   // 4. Gate, hub, mirror, service.
   const gate = createBlackboardGate({ env: options.env, fetch: options.fetch });
-  const hub = new BlackboardSubscriptionHub();
+  let live: LiveSources | null = null;
+  const hub = new BlackboardSubscriptionHub({
+    onView(event) {
+      if (!live) return;
+      if (event.type === "released") return live.release(event.ownerId, event.viewId);
+      if (!event.principal) return;
+      live.attach(event.ownerId, event.viewId, event.principal)
+        .catch((error: unknown) => log.warn("[blackboard] live sources failed", { error: errorName(error) }));
+    },
+  });
   const mirror = options.ownerId ? new BlackboardMirror({ homePath: options.homePath, repository, log }) : null;
   if (mirror && options.ownerId) {
     try {
@@ -81,6 +103,16 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     }
   }
   const service = new BlackboardService({ repository, catalog, hub, mirror, mirrorOwnerId: options.ownerId ?? null, log });
+
+  // 6. App OS operations, source resolution and live sources.
+  const permissions = new ViewPermissions({ views: repository, grants: new ViewGrantStore(repository.kysely) });
+  const ops = createBlackboardOps({
+    ...options.ops, permissions, views: service, log,
+    ...(options.machineOwners ? { machineOwners: options.machineOwners } : {}),
+  });
+  const cache = new SourceCache();
+  const resolver = createSourceResolver({ ops, cache, log });
+  live = new LiveSources({ ops, views: repository, resolver, log, broadcast: (ownerId, viewId, frame) => hub.broadcastView(ownerId, viewId, frame) });
 
   // 5. Timers: purge old soft-deleted views daily; retry a lagging mirror.
   const timers: Array<ReturnType<typeof setInterval>> = [];
@@ -94,15 +126,21 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
       mirror.sync(ownerId).catch((error: unknown) => log.error("[blackboard] mirror retry failed", { error: errorName(error) }));
     }, MIRROR_RETRY_EVERY_MS));
   }
+  timers.push(setInterval(() => cache.sweep(), CACHE_SWEEP_EVERY_MS));
   for (const timer of timers) timer.unref?.();
 
   // 7. Routes last.
-  options.app.route("/api/blackboard", createBlackboardRoutes({ service, gate, getUserId: options.getUserId }));
+  options.app.route("/api/blackboard", createBlackboardRoutes({
+    service, gate, getUserId: options.getUserId, data: resolver,
+    ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
+  }));
   options.app.get("/ws/blackboard", options.upgradeWebSocket((c) => {
     const connectionId = `bb_${randomBytes(12).toString("hex")}`;
     let ownerId: string | null = null;
+    let principal: RequestPrincipal | undefined;
     try {
       ownerId = options.getUserId(c);
+      principal = options.getPrincipal?.(c);
     } catch (error) {
       log.warn("[blackboard/ws] upgrade without an owner", { error: errorName(error) });
     }
@@ -117,7 +155,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
         };
         try {
           if (!ownerId || !(await gate.isEnabled())) return refuse();
-          hub.connect({ connectionId, ownerId, send: (message) => ws.send(message) });
+          hub.connect({ connectionId, ownerId, ...(principal ? { principal } : {}), send: (message) => ws.send(message) });
           ws.send(JSON.stringify({ type: "ready" }));
         } catch (error) {
           log.warn("[blackboard/ws] connection refused", { error: errorName(error) });
@@ -137,6 +175,8 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     async close() {
       for (const timer of timers) clearInterval(timer);
       timers.length = 0;
+      live?.close();
+      cache.clear();
       hub.close();
     },
   };

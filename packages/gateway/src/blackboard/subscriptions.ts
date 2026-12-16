@@ -2,10 +2,20 @@
  * Realtime fan-out for `/ws/blackboard` (spec 2797 → WebSocket). One entry per
  * connection, capped, swept by `lastTouched` before the cap applies, drained on
  * shutdown. Each frame is size-checked, parsed, then schema-validated. A failed
- * send drops that subscriber after the broadcast loop.
+ * send drops that subscriber after the broadcast loop. `onView` hears when a
+ * connection starts or stops following a view (unsubscribe, disconnect, idle
+ * sweep or a dead send), which is how live sources start and stop.
  */
 import { z } from "zod/v4";
 import { ViewIdSchema } from "@matrix-os/contracts/blackboard";
+import type { RequestPrincipal } from "../request-principal.js";
+
+export interface ViewFollowEvent {
+  type: "followed" | "released";
+  ownerId: string;
+  viewId: string;
+  principal?: RequestPrincipal;
+}
 
 const DEFAULT_MAX_SUBSCRIBERS = 100;
 const DEFAULT_IDLE_MS = 5 * 60_000;
@@ -21,6 +31,7 @@ const InboundFrameSchema = z.discriminatedUnion("type", [
 
 interface Connection {
   ownerId: string;
+  principal?: RequestPrincipal;
   send: (message: string) => void;
   views: Set<string>;
   lastTouched: number;
@@ -31,9 +42,11 @@ export class BlackboardSubscriptionHub {
   private readonly maxSubscribers: number;
   private readonly idleMs: number;
   private readonly now: () => number;
+  private readonly onView?: (event: ViewFollowEvent) => void;
   private closed = false;
 
-  constructor(options: { maxSubscribers?: number; idleMs?: number; now?: () => number } = {}) {
+  constructor(options: { maxSubscribers?: number; idleMs?: number; now?: () => number; onView?: (event: ViewFollowEvent) => void } = {}) {
+    this.onView = options.onView;
     this.maxSubscribers = options.maxSubscribers ?? DEFAULT_MAX_SUBSCRIBERS;
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
     this.now = options.now ?? Date.now;
@@ -47,17 +60,21 @@ export class BlackboardSubscriptionHub {
     return this.connections.get(connectionId)?.views.size ?? 0;
   }
 
-  connect(input: { connectionId: string; ownerId: string; send: (message: string) => void }): void {
+  connect(input: { connectionId: string; ownerId: string; principal?: RequestPrincipal; send: (message: string) => void }): void {
     if (this.closed) throw new Error("Realtime hub is closed");
     this.sweep();
     if (!this.connections.has(input.connectionId) && this.connections.size >= this.maxSubscribers) {
       throw new Error("Too many realtime connections");
     }
-    this.connections.set(input.connectionId, { ownerId: input.ownerId, send: input.send, views: new Set(), lastTouched: this.now() });
+    this.drop(input.connectionId);
+    this.connections.set(input.connectionId, {
+      ownerId: input.ownerId, send: input.send, views: new Set(), lastTouched: this.now(),
+      ...(input.principal ? { principal: input.principal } : {}),
+    });
   }
 
   disconnect(connectionId: string): void {
-    this.connections.delete(connectionId);
+    this.drop(connectionId);
   }
 
   /** Handles one inbound frame. Bad frames get a generic error; detail stays in the log. */
@@ -79,10 +96,12 @@ export class BlackboardSubscriptionHub {
         this.sendTo(connectionId, SAFE_ERROR);
         return;
       }
+      const added = !connection.views.has(parsed.viewId);
       connection.views.add(parsed.viewId);
       this.sendTo(connectionId, JSON.stringify({ type: "view.subscribed", viewId: parsed.viewId }));
+      if (added) this.notify({ type: "followed", ownerId: connection.ownerId, viewId: parsed.viewId, ...(connection.principal ? { principal: connection.principal } : {}) });
     } else if (parsed.type === "view.unsubscribe") {
-      connection.views.delete(parsed.viewId);
+      if (connection.views.delete(parsed.viewId)) this.notify({ type: "released", ownerId: connection.ownerId, viewId: parsed.viewId });
     } else {
       this.sendTo(connectionId, JSON.stringify({ type: "pong" }));
     }
@@ -123,7 +142,7 @@ export class BlackboardSubscriptionHub {
         dead.push(connectionId);
       }
     }
-    for (const connectionId of dead) this.connections.delete(connectionId);
+    for (const connectionId of dead) this.drop(connectionId);
   }
 
   private sendTo(connectionId: string, message: string): void {
@@ -133,14 +152,31 @@ export class BlackboardSubscriptionHub {
       connection.send(message);
     } catch (error) {
       console.error("[blackboard/realtime] Send failed:", error instanceof Error ? error.name : "unknown");
-      this.connections.delete(connectionId);
+      this.drop(connectionId);
+    }
+  }
+
+  /** Removes a connection and releases every view it followed. */
+  private drop(connectionId: string): void {
+    const connection = this.connections.get(connectionId);
+    if (!connection) return;
+    this.connections.delete(connectionId);
+    for (const viewId of connection.views) this.notify({ type: "released", ownerId: connection.ownerId, viewId });
+  }
+
+  private notify(event: ViewFollowEvent): void {
+    if (!this.onView) return;
+    try {
+      this.onView(event);
+    } catch (error) {
+      console.error("[blackboard/realtime] View listener failed:", error instanceof Error ? error.name : "unknown");
     }
   }
 
   private sweep(): void {
     const now = this.now();
     for (const [connectionId, connection] of this.connections) {
-      if (now - connection.lastTouched > this.idleMs) this.connections.delete(connectionId);
+      if (now - connection.lastTouched > this.idleMs) this.drop(connectionId);
     }
   }
 }

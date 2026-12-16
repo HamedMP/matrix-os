@@ -8,6 +8,7 @@ import { KyselyPGlite } from "kysely-pglite";
 import { Kysely } from "kysely";
 import { BlackboardRepository } from "../../../packages/gateway/src/blackboard/repository.js";
 import { startBlackboard } from "../../../packages/gateway/src/blackboard/startup.js";
+import { moneyView } from "../fixtures/money-view.js";
 
 const stubUpgrade = (() => () => new Response("ws")) as never;
 
@@ -75,4 +76,29 @@ describe("startBlackboard", () => {
     expect(vi.getTimerCount()).toBe(before);
     expect(destroy).not.toHaveBeenCalled();
   });
+
+  it("serves view data through the App OS operations it was given, for machine owners only", async () => {
+    const { app, options } = context(await pgliteKysely());
+    let user = "user_a";
+    const find = vi.fn(async () => [{ id: "e1", date: "2026-12-01", merchant: "Cafe", amount: 4, category: "food" }]);
+    const handle = await startBlackboard({
+      ...options, getUserId: () => user, getPrincipal: () => ({ userId: user, source: "jwt" }), machineOwners: ["user_a"],
+      ops: { db: { find, count: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() } as never },
+    });
+    const { id: _id, ...spec } = moneyView();
+    const request = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const created = await request("/api/blackboard/views", { kind: "app", name: "Money", spec });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const data = await request(`/api/blackboard/views/${id}/data`, { sources: ["byCategory"] });
+    expect(await data.json()).toEqual({ byCategory: { ok: true, data: [{ category: "food", amount: 4 }] } });
+    user = "user_b";
+    const theirs = await request("/api/blackboard/views", { kind: "app", name: "Money", spec });
+    const other = ((await theirs.json()) as { id: string }).id;
+    const refused = await request(`/api/blackboard/views/${other}/data`, { sources: ["spend"] });
+    expect(((await refused.json()) as Record<string, { error: { code: string } }>).spend!.error.code).toBe("denied");
+    expect(find).toHaveBeenCalledTimes(1);
+    await handle!.close();
+  });
 });
+
