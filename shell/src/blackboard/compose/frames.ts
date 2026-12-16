@@ -10,7 +10,7 @@
  */
 import { z } from "zod/v4";
 import { APP_OS_RISKY_SCOPE_NAMES } from "@matrix-os/contracts/app-os";
-import { JsonPatchSchema, OWNER_BLOCK_CAPABILITIES, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/blackboard";
+import { JsonPatchSchema, OWNER_BLOCK_CAPABILITIES, PublishTokenSchema, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/blackboard";
 
 /** Live source results can be large; the gateway caps rows, this caps bytes. */
 const MAX_FRAME_CHARS = 2 * 1024 * 1024;
@@ -36,6 +36,17 @@ export const TrustRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("permission"), id: TrustId, view: Text(60), scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) }),
   // An owner-made block asks for bridge powers. The host words each power from its own list.
   z.strictObject({ kind: z.literal("grant"), id: TrustId, block: Text(60), capabilities: z.array(z.enum(OWNER_BLOCK_CAPABILITIES)).min(1).max(OWNER_BLOCK_CAPABILITIES.length) }),
+  // A publish: the sources and sample lines are the owner's own public data, shown as text.
+  z.strictObject({
+    kind: z.literal("publish"), id: TrustId, title: Text(60), destination: z.enum(["page", "gallery"]),
+    sources: z.array(Text(40)).max(40), sample: z.array(Text(120)).max(5), risky: z.array(z.enum(APP_OS_RISKY_SCOPE_NAMES)).max(APP_OS_RISKY_SCOPE_NAMES.length),
+  }),
+  // An import: the host words each risky scope and block power from its own lists.
+  z.strictObject({
+    kind: z.literal("import"), id: TrustId, name: Text(60), what: z.enum(["view", "space", "block"]),
+    risky: z.array(z.enum(APP_OS_RISKY_SCOPE_NAMES)).max(APP_OS_RISKY_SCOPE_NAMES.length),
+    apps: z.array(Text(64)).max(20), capabilities: z.array(z.enum(OWNER_BLOCK_CAPABILITIES)).max(OWNER_BLOCK_CAPABILITIES.length),
+  }),
 ]);
 
 const ServerFrameSchema = z.discriminatedUnion("type", [
@@ -59,7 +70,8 @@ const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("compose.done"), turnId: TurnIdSchema, viewId: ViewIdSchema, revision: z.int().min(1).nullable(), summary: Text(2_000) }),
   z.object({ type: z.literal("compose.failed"), turnId: TurnIdSchema, code: Text(40), message: Text(500) }),
   z.object({ type: z.literal("trust.request"), request: TrustRequestSchema }),
-  z.object({ type: z.literal("trust.resolved"), id: TrustId, outcome: z.enum(["approved", "denied", "expired"]).optional() }),
+  // An approved publish prompt carries the one-time token the publish route needs.
+  z.object({ type: z.literal("trust.resolved"), id: TrustId, outcome: z.enum(["approved", "denied", "expired"]).optional(), token: PublishTokenSchema.optional() }),
 ]);
 
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;

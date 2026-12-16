@@ -44,6 +44,9 @@ import { SuggestedAppLibrary } from "./suggested.js";
 import { TrustBroker } from "./trust.js";
 import { DesignCritic, type CriticScorer, type ViewScreenshotter } from "./critic.js";
 import { createFundedCriticScorer } from "./critic-scorer.js";
+import { PublishService } from "./publish.js";
+import { createPublishRoutes } from "./publish-routes.js";
+import { createPublishTables, PostgresGalleryStore, PublicationStore, type GalleryStore, type PageHost } from "./publish-store.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
 const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
@@ -51,6 +54,7 @@ const CACHE_SWEEP_EVERY_MS = 60_000;
 const COMPOSE_SWEEP_EVERY_MS = 60_000;
 const TRUST_SWEEP_EVERY_MS = 60_000;
 const BLOCK_SWEEP_EVERY_MS = 24 * 60 * 60_000;
+const PAGE_REFRESH_EVERY_MS = 5 * 60_000;
 
 interface StartupLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -89,6 +93,12 @@ export interface BlackboardStartupOptions {
   };
   /** Replaces the owner-made block build pipeline (tests). */
   blockBuilder?: OwnerBlockBuilder;
+  /**
+   * Publishing (E3). `pages` is the matrix.page host; without one, page
+   * publishing answers 503. `gallery` defaults to this machine's gallery in
+   * owner Postgres.
+   */
+  publishing?: { pages?: PageHost & { url(id: string): string }; gallery?: GalleryStore };
   log?: StartupLog;
 }
 
@@ -120,6 +130,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   try {
     await repository.bootstrap();
     await blockStore.bootstrap();
+    await createPublishTables(repository.kysely);
     // 3. Turns a previous process left running end as failed.
     const orphans = await turnStore.failOrphans();
     if (orphans > 0) log.warn("[blackboard] marked interrupted compose turns failed", { count: String(orphans) });
@@ -177,6 +188,13 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   });
   const cache = new SourceCache();
   const resolver = createSourceResolver({ ops, cache, log });
+  const publish = new PublishService({
+    repository, service, catalog, resolver, trust, log, homePath: options.homePath, blocks: ownerBlocks,
+    store: new PublicationStore(repository.kysely),
+    gallery: options.publishing?.gallery ?? new PostgresGalleryStore(repository.kysely),
+    pages: options.publishing?.pages ?? null,
+    notify: (ownerId, frame) => hub.broadcastOwner(ownerId, frame),
+  });
   live = new LiveSources({ ops, views: repository, resolver, log, broadcast: (ownerId, viewId, frame) => hub.broadcastView(ownerId, viewId, frame) });
   const liveSources = live;
   service.onViewSaved = (ownerId, viewId) => {
@@ -222,7 +240,14 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     }, MIRROR_RETRY_EVERY_MS));
   }
   timers.push(setInterval(() => cache.sweep(), CACHE_SWEEP_EVERY_MS));
-  timers.push(setInterval(() => trust.sweep(), TRUST_SWEEP_EVERY_MS));
+  timers.push(setInterval(() => {
+    trust.sweep();
+    publish.tokens.sweep();
+  }, TRUST_SWEEP_EVERY_MS));
+  // 5. The matrix.page refresh scheduler: pages refresh at most hourly, checked every five minutes.
+  timers.push(setInterval(() => {
+    publish.refreshDue().catch((error: unknown) => log.error("[blackboard] page refresh failed", { error: errorName(error) }));
+  }, PAGE_REFRESH_EVERY_MS));
   timers.push(setInterval(() => {
     ownerBlocks.sweep().catch((error: unknown) => log.error("[blackboard] owner-made block sweep failed", { error: errorName(error) }));
   }, BLOCK_SWEEP_EVERY_MS));
@@ -236,6 +261,10 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   }));
   options.app.route("/api/blackboard", createActionRoutes({
     service, ops, trust, gate, getUserId: options.getUserId,
+    ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
+  }));
+  options.app.route("/api/blackboard", createPublishRoutes({
+    publish, gate, getUserId: options.getUserId,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
   }));
   options.app.route("/api/blackboard", createOwnerBlockRoutes({ blocks: ownerBlocks, trust, gate, getUserId: options.getUserId }));
@@ -295,6 +324,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
       live?.close();
       cache.clear();
       trust.close();
+      publish.tokens.clear();
       hub.close();
     },
   };

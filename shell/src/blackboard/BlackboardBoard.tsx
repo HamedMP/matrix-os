@@ -6,7 +6,7 @@
  * (`desktop/src/renderer/src/blackboard`). `useBlackboardBoard` runs the
  * board: the owner's space, the open view with its live data, the running
  * turn's draft and the owner's unsaved edits, compose turns, block actions,
- * selection, Undo, Versions, safe mode, host ops from blocks (`view.open`,
+ * selection, Undo, Versions, safe mode, publishing, host ops from blocks (`view.open`,
  * `view.back`, `state.set`, `toast`) and chat views (the composer as the open
  * Chat's input, its approvals as trust prompts). `BlackboardFrame` draws it under
  * the host layer. A surface adds only what it owns (its Settings, its Chats,
@@ -72,6 +72,12 @@ export function useBlackboardBoard(gatewayUrl: string) {
   const actions = useViewActions(gatewayUrl, board.drafted ? null : board.editable, hostOps);
   const starter = useStarter(gatewayUrl);
 
+  const publish = async (visibility: "link" | "gallery") => {
+    if (!board.viewId) return;
+    const outcome = await runtime.publish.view(board.viewId, visibility);
+    if (outcome.kind === "published") compose.settle({ kind: "done", note: visibility === "link" ? `Published at ${outcome.url}` : "Shared to the gallery" });
+    else if (outcome.kind === "failed") compose.settle({ kind: "error", message: outcome.message });
+  };
   const send = (text: string) => {
     undo.remember(space);
     const context = { ...(board.viewId ? { viewId: board.viewId } : {}), ...(target.nodeId ? { nodeIds: [target.nodeId] } : {}) };
@@ -92,6 +98,8 @@ export function useBlackboardBoard(gatewayUrl: string) {
   return {
     gatewayUrl, loaded, failed, runtime, board, target, width, model, setModel, ask, safe,
     versionsOpen, setVersionsOpen, ownerBlocks, actions, starter, move, view, theme, composer, chats,
+    /** Publishes the open view; left out while there is no saved view (a running turn's draft is not stored). */
+    publish: board.viewId && !board.drafted ? (visibility: "link" | "gallery") => void publish(visibility) : undefined,
     /** A notice a view asked the host to draw (`toast`), for a few seconds. */
     toast: hostOps.toast,
     /** The board's message for the owner, if any. */
@@ -141,6 +149,7 @@ export function BlackboardFrame({ board, ownerBlockFrames, settings, places, not
           onTrustAnswer={chats.onTrustAnswer}
           places={places ?? chats.places}
           onVersions={board.board.viewId ? () => board.setVersionsOpen(true) : undefined}
+          onPublish={board.publish}
           panel={<>
             {drawn.panel}
             <VersionsPanel gatewayUrl={gatewayUrl} viewId={board.board.viewId} open={board.versionsOpen} onClose={() => board.setVersionsOpen(false)} onRestored={() => runtime.doc.refresh()} />

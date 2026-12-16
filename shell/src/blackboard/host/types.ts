@@ -34,6 +34,26 @@ export type TrustRequest =
   | { kind: "permission"; id: string; view: string; scope: AppOsRiskyScope }
   /** An owner-made block asks for bridge powers beyond props, theme and emit. */
   | { kind: "grant"; id: string; block: string; capabilities: readonly OwnerBlockCapability[] }
+  /** The owner is about to publish: what becomes public, and where. */
+  | {
+      kind: "publish";
+      id: string;
+      title: string;
+      destination: "page" | "gallery";
+      sources: readonly string[];
+      sample: readonly string[];
+      risky: readonly AppOsRiskyScope[];
+    }
+  /** The owner is about to install a gallery item: what it may do, before it is installed. */
+  | {
+      kind: "import";
+      id: string;
+      name: string;
+      what: "view" | "space" | "block";
+      risky: readonly AppOsRiskyScope[];
+      apps: readonly string[];
+      capabilities: readonly OwnerBlockCapability[];
+    }
   | { kind: "command"; id: string; actor: string; command: string; where?: string; /** False hides "Approve for this chat". */ allowChat?: boolean }
   | {
       kind: "decision";
@@ -46,6 +66,8 @@ export type TrustRequest =
 export type TrustAnswer =
   | { kind: "permission"; decision: "approve" | "deny" }
   | { kind: "grant"; decision: "approve" | "deny" }
+  | { kind: "publish"; decision: "approve" | "deny" }
+  | { kind: "import"; decision: "approve" | "deny" }
   | { kind: "command"; decision: "approve" | "approve-chat" | "deny" }
   | { kind: "decision"; optionId: string }
   | { kind: "decision"; ask: true };
