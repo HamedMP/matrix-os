@@ -12,6 +12,7 @@ import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
 import type { StoreInitialView } from "./store-launch.js";
+import { Publishing } from "./Publishing.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar, StoreShowMore } from "./StoreParts.js";
@@ -185,8 +186,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
         <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
       ));
     case "publishing":
-      // The Publishing tab ships in the next stack layer (publishing UI).
-      return null;
+      return <Publishing client={client} />;
     case "my-apps":
       // An install that finishes while My apps is open shows up (reloaded in place, Undo kept).
       return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
@@ -254,6 +254,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
         <nav className="mxs-tabs" aria-label="Matrix Store">
           <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
           <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
         </nav>
       </header>
       <div className="mxs-toolbar">
