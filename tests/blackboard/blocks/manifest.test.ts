@@ -36,7 +36,14 @@ const F4_TYPES = [
   "layout.orbit", "layout.rail", "layout.stage",
 ];
 
-const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES, ...F4_TYPES];
+/** The layouts, app frames, Chats and Settings blocks stack D's views need. */
+const F5_TYPES = [
+  "layout.free", "layout.dock", "layout.window", "layout.sheet", "app.window", "app.live",
+  "chat.header", "chat.tool", "chat.thinking", "chat.approval", "chat.ask", "chat.artifact", "chat.list", "nav.rail",
+  "switch", "select", "checkbox", "radio",
+];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES, ...F4_TYPES, ...F5_TYPES];
 
 describe("built-in block manifests", () => {
   it("registers every catalog block once", () => {

@@ -30,6 +30,12 @@ import { computerList, computerTabs, pageTabs, statusBar } from "./work/computer
 import { appCard, reviewList, storeCategories, storeHero, versionHistory } from "./store/listings.js";
 import { appPermissions, installStatus, integrationStatus, orgApps, roleBadge } from "./store/access.js";
 import { layoutOrbit, layoutRail, layoutStage } from "./layout/spatial.js";
+import { layoutDock, layoutFree, layoutSheet, layoutWindow } from "./layout/frames.js";
+import { appLive, appWindow } from "./app/frame.js";
+import { chatApproval, chatArtifact, chatAsk, chatThinking, chatTool } from "./chat/turns.js";
+import { chatHeader, chatList } from "./chat/threads.js";
+import { navRail } from "./nav/rail.js";
+import { checkbox, radio, select, switchBlock } from "./input/choices.js";
 
 /** Every built-in block. A fixed set, so the registry below never grows at runtime. */
 export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freeze([
@@ -49,6 +55,9 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   storeHero, storeCategories, appCard, appPermissions, integrationStatus, versionHistory,
   reviewList, orgApps, roleBadge, installStatus,
   layoutOrbit, layoutRail, layoutStage,
+  layoutFree, layoutDock, layoutWindow, layoutSheet, appWindow, appLive,
+  chatHeader, chatTool, chatThinking, chatApproval, chatAsk, chatArtifact, chatList, navRail,
+  switchBlock, select, checkbox, radio,
 ]);
 
 export const blockRegistry: ReadonlyMap<string, BlockDefinition<any>> = new Map(

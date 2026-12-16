@@ -6,3 +6,5 @@ export { formatValue } from "./format.js";
 export { findHexColors } from "./lint/no-hex.js";
 export { chooseChart, type ChartFacts } from "./chart/choice.js";
 export { BLOCK_SAMPLES } from "./samples.js";
+export { AppFrameProvider } from "./app/AppFrameProvider.js";
+export type { AppFrameRenderer, AppFrameRequest } from "./app/frame-context.js";
