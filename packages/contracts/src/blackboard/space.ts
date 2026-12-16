@@ -50,11 +50,21 @@ export const ComposerSettingsSchema = z.strictObject({
 
 export const SpaceSchema = z
   .strictObject({
-    home: ViewIdSchema,
+    /** Null until the first view exists: an empty space is what shows the empty board. */
+    home: ViewIdSchema.nullable(),
     views: z.array(ViewIdSchema).max(BLACKBOARD_LIMITS.maxViewsPerSpace),
     theme: ThemeSchema,
     composer: ComposerSettingsSchema,
   })
   .refine((space) => new Set(space.views).size === space.views.length, "A view appears twice in the space")
-  .refine((space) => space.views.includes(space.home), "The home view must be one of the space's views");
+  .refine((space) => space.home === null || space.views.includes(space.home), "The home view must be one of the space's views");
 export type Space = z.infer<typeof SpaceSchema>;
+
+/** A change to the space. `views` may only reorder the existing views; creating and deleting views goes through the view routes. */
+export const SpacePatchSchema = z.strictObject({
+  home: ViewIdSchema.nullable().optional(),
+  views: z.array(ViewIdSchema).max(BLACKBOARD_LIMITS.maxViewsPerSpace).optional(),
+  theme: ThemeSchema.optional(),
+  composer: ComposerSettingsSchema.optional(),
+});
+export type SpacePatch = z.infer<typeof SpacePatchSchema>;

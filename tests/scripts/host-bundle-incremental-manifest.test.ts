@@ -74,6 +74,7 @@ describe("host bundle incremental manifest", () => {
       "/home/matrix/home/system/icons/",
       "/home/matrix/home/conversations/",
       "/home/matrix/home/memory/",
+      "/home/matrix/home/shell/",
     ]);
   });
 
