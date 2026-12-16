@@ -13,7 +13,7 @@ import { KyselyPGlite } from "kysely-pglite";
 import { TASTE_RULES } from "@matrix-os/contracts/blackboard";
 import { estimateTokens } from "../../../packages/kernel/src/prompt.js";
 import {
-  BLACKBOARD_SKILL_PATH,
+  blackboardSkillPath,
   COMPOSE_SYSTEM_PROMPT,
   composeSystemPrompt,
   loadBlackboardSkill,
@@ -27,8 +27,8 @@ const CHART_BLOCKS = ["chart.line", "chart.area", "chart.bar", "chart.donut", "c
 
 describe("matrix-blackboard skill", () => {
   it("lives at skills/matrix-blackboard and loads without its frontmatter", async () => {
-    expect(BLACKBOARD_SKILL_PATH).toBe(join(ROOT, "skills/matrix-blackboard/SKILL.md"));
-    const file = await readFile(BLACKBOARD_SKILL_PATH, "utf8");
+    expect(blackboardSkillPath()).toBe(join(ROOT, "skills/matrix-blackboard/SKILL.md"));
+    const file = await readFile(blackboardSkillPath()!, "utf8");
     expect(file).toMatch(/^---\nname: matrix-blackboard\n/);
     const skill = (await loadBlackboardSkill())!;
     expect(skill.startsWith("# ")).toBe(true);

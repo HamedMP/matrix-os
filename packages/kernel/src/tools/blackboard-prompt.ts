@@ -64,11 +64,16 @@ export function fenceSourceSamples(samples: unknown): string {
  * `skills/matrix-blackboard/SKILL.md`, beside the `packages/` tree, and is not
  * part of the coding-agent skill pack: only compose turns have its tools.
  */
-export const BLACKBOARD_SKILL_PATH = fileURLToPath(new URL("../../../../skills/matrix-blackboard/SKILL.md", import.meta.url));
+export function blackboardSkillPath(moduleUrl: string = import.meta.url): string | null {
+  // Resolved on use, not at import: browser-like bundles that import the kernel have no file URLs.
+  if (!moduleUrl.startsWith("file:")) return null;
+  return fileURLToPath(new URL("../../../../skills/matrix-blackboard/SKILL.md", moduleUrl));
+}
 const MAX_SKILL_CHARS = 20_000;
 
 /** The skill body without its frontmatter, or null when the file cannot be read (compose then runs on the instructions alone). */
-export async function loadBlackboardSkill(path: string = BLACKBOARD_SKILL_PATH): Promise<string | null> {
+export async function loadBlackboardSkill(path: string | null = blackboardSkillPath()): Promise<string | null> {
+  if (!path) return null;
   let text: string;
   try {
     text = await readFile(path, "utf8");
