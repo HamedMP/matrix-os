@@ -107,5 +107,9 @@ export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freez
   preview: { props: {}, data: { page: { url: "https://money.matrix.page", status: "published" } } },
   "integration.card": { props: {}, data: { integration: { id: "gmail", name: "Gmail", summary: "read and draft", connected: false } } },
   "usage.meter": { props: { label: "AI credit this month", format: "currency:EUR" }, data: { used: 8.4, limit: 20, parts: [{ label: "building", value: 5 }, { label: "chats", value: 2.4 }, { label: "bots", value: 1 }] } },
+  "agent.board": { props: {}, data: { agents: [{ id: "b", name: "Builder", status: "working" }, { id: "r", name: "Reviewer", status: "needs-you" }, { id: "s", name: "Scout", status: "working" }, { id: "p", name: "Planner", status: "idle" }] } },
+  "agent.status": { props: {}, data: { status: "working", activity: "recipe search" } },
+  "bot.card": { props: {}, data: { bot: { id: "brief", name: "Morning brief", schedule: "weekdays at 07:30", destination: "to Chats", enabled: true, tools: ["calendar", "tasks", "agents", "weather"], summary: "Standup at 09:30, two tasks due, Reviewer is waiting on you." } } },
+  "routine.card": { props: {}, data: { routine: { name: "Weekly review", schedule: "every Mon 09:00", days: ["mon"], next: "2026-12-22T09:00:00Z", runs: 6 } } },
   "avatar.stack": { props: { label: "editing now" }, data: { people: [{ name: "Ana" }, { name: "Leo" }, { name: "Mira" }, { name: "Sam" }, { name: "Kai" }] } },
 });

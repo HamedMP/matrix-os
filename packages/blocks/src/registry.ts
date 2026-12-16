@@ -23,6 +23,7 @@ import { commandPalette } from "./nav/palette.js";
 import { code, diff, terminal } from "./code/source.js";
 import { filesTree, preview, worktreeList } from "./code/projects.js";
 import { integrationCard, usageMeter } from "./system/system.js";
+import { agentBoard, agentStatus, botCard, routineCard } from "./agent/agents.js";
 
 /** Every built-in block. A fixed set, so the registry below never grows at runtime. */
 export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freeze([
@@ -36,6 +37,7 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   color, stepper, inputArea, search, slider, date,
   appShelf, appGrid, navTabs, navSegmented, navSpaces, commandPalette, toast, notificationList,
   terminal, code, diff, filesTree, worktreeList, preview, integrationCard, usageMeter,
+  agentBoard, agentStatus, botCard, routineCard,
 ]);
 
 export const blockRegistry: ReadonlyMap<string, BlockDefinition<any>> = new Map(

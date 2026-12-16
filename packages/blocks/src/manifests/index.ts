@@ -10,6 +10,7 @@ import { agentCardManifest, appTileManifest } from "#blocks/manifests/app";
 import { buttonManifest, chipManifest, colorManifest, dateManifest, formManifest, inputAreaManifest, inputTextManifest, searchManifest, sliderManifest, stepperManifest } from "#blocks/manifests/input";
 import { appGridManifest, appShelfManifest, commandPaletteManifest, navSegmentedManifest, navSpacesManifest, navTabsManifest, notificationListManifest, toastManifest } from "#blocks/manifests/navigation";
 import { codeManifest, diffManifest, filesTreeManifest, integrationCardManifest, previewManifest, terminalManifest, usageMeterManifest, worktreeListManifest } from "#blocks/manifests/code";
+import { agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest } from "#blocks/manifests/agents";
 import { chartBulletManifest, chartFunnelManifest, chartHeatmapManifest, chartNumberManifest, chartRingManifest, chartScatterManifest, chartStackedManifest } from "#blocks/manifests/measures";
 import { avatarStackManifest, boardManifest, galleryManifest, listRichManifest, noteManifest, progressManifest } from "#blocks/manifests/records";
 import { calendarMonthManifest, calendarWeekManifest, timelineManifest } from "#blocks/manifests/calendar";
@@ -25,6 +26,7 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   colorManifest, stepperManifest, inputAreaManifest, searchManifest, sliderManifest, dateManifest,
   appShelfManifest, appGridManifest, navTabsManifest, navSegmentedManifest, navSpacesManifest, commandPaletteManifest, toastManifest, notificationListManifest,
   terminalManifest, codeManifest, diffManifest, filesTreeManifest, worktreeListManifest, previewManifest, integrationCardManifest, usageMeterManifest,
+  agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest,
 ] as ReadonlyArray<BlockManifest<unknown>>);
 
 export const BUILT_IN_BLOCK_TYPES: ReadonlySet<string> = new Set(BUILT_IN_MANIFESTS.map((manifest) => manifest.type));
