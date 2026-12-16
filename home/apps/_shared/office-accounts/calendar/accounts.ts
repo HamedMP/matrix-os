@@ -23,7 +23,7 @@ export interface ConnectedCalendarAccount {
 const PROVIDER_FOR_SERVICE = new Map<string, CalendarProviderId>(
   Object.entries(CALENDAR_SERVICE_IDS).map(([provider, service]) => [service, provider as CalendarProviderId]),
 );
-/** More connected calendar accounts than this are ignored. */
+/** More connected calendar accounts than this are not read; discovery returns one extra, unread, to say so. */
 export const MAX_CALENDAR_ACCOUNTS = 20;
 
 interface ConnectedRow {
@@ -71,9 +71,15 @@ export async function listCalendarAccounts(bridge: CalendarAccountsBridge): Prom
   // Reading addresses stops once the host's request budget is used up.
   let canReadAddresses = true;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (accounts.length >= MAX_CALENDAR_ACCOUNTS) break;
+    // One account past the limit is kept, unread, so the caller knows some accounts were left out
+    // and gives no free-time answer that could cover their meetings.
+    if (accounts.length > MAX_CALENDAR_ACCOUNTS) break;
     const entry = connectedRow(row);
     if (!entry || (entry.email && seen.has(calendarAccountId(entry.provider, entry.email)))) continue;
+    if (accounts.length === MAX_CALENDAR_ACCOUNTS) {
+      accounts.push(toAccount(entry, entry.email));
+      break;
+    }
     let address = entry.email;
     if (!address && canReadAddresses) {
       try {
