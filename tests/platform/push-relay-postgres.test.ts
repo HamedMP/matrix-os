@@ -20,7 +20,7 @@ import {
 // Spec 652 C3 on real PostgreSQL: two platform instances with their own pools
 // share one database. The per-computer limits and the one-send-per-phone rule
 // must hold for concurrent relay calls, which a single-session WASM database
-// cannot show.
+// cannot show, and a phone row any instance deletes leaves its removal mark.
 
 const T0 = new Date('2026-12-10T10:00:30.000Z');
 const MINUTE = 60_000;
@@ -90,10 +90,21 @@ describe('platform push relay on PostgreSQL (spec 652 C3)', () => {
     const responses = await Promise.all(apps.map(app => relayCall(app, 'alice', 'push', body)));
 
     expect(await Promise.all(responses.map(response => response.json()))).toEqual([
-      { accepted: 1, unmatched: [] }, { accepted: 1, unmatched: [] },
+      { contract: 2, accepted: 1, unmatched: [] }, { contract: 2, accepted: 1, unmatched: [] },
     ]);
     expect(expo.messages).toHaveLength(1);
     const rows = await sql<{ status: string }>`SELECT status FROM push_sends`.execute(scoped.pools[1].kysely);
     expect(rows.rows).toEqual([{ status: 'accepted' }]);
+  });
+
+  it('keeps a removed phone out of unmatched on every instance, whichever platform build deleted its row (AC-21)', async () => {
+    // The phone signed in to bob. One instance deletes his row the way platform code from before
+    // the marks does, with no mark of its own; another instance answers alice's computer.
+    const moved = await registerRelayPhone(scoped.pools[0], { clerkUserId: 'user_bob', seed: 'moved', at: T0 });
+    await sql`DELETE FROM push_devices WHERE id = ${moved.id}`.execute(scoped.pools[0].kysely);
+
+    const response = await relayCall(apps[1]!, 'alice', 'push', pushBody([moved.hash]));
+    expect(await response.json()).toEqual({ contract: 2, accepted: 0, unmatched: [] });
+    expect(expo.messages).toEqual([]);
   });
 });

@@ -11,6 +11,12 @@ const DAY_MS = 24 * PUSH_RATE_HOUR_MS;
 export const PUSH_DEVICE_UNSEEN_DISABLE_MS = 120 * DAY_MS;
 export const PUSH_DEVICE_DISABLED_DELETE_MS = 30 * DAY_MS;
 export const PUSH_RATE_WINDOW_RETENTION_MS = 2 * PUSH_RATE_HOUR_MS;
+/**
+ * How long a removed phone stays barred from direct sends (spec 652 AC-21). A computer lists only
+ * phones it saw in the last 30 days, and a phone that left an account stops reaching that account's
+ * computer before the platform removes its row, so the mark outlasts every stale listing.
+ */
+export const PUSH_DEVICE_REMOVAL_MARK_MS = 31 * DAY_MS;
 const SWEEP_BATCH = 500;
 const SWEEP_MAX_BATCHES = 40;
 
@@ -131,7 +137,10 @@ export async function listActivePushDevices(db: PushDb, clerkUserId: string): Pr
   }));
 }
 
-/** Deletes the caller's own Expo row for `token`, if any. Idempotent. */
+/**
+ * Sign-out or turning push off on the last computer: deletes the caller's own Expo row for `token`,
+ * if any. Idempotent. The delete trigger marks the phone removed (spec 652 AC-21).
+ */
 export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, token: string): Promise<void> {
   await db.deleteFrom('push_devices')
     .where('clerk_user_id', '=', clerkUserId)
@@ -143,7 +152,8 @@ export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, toke
 /**
  * Account erasure: every device, every relay send and the registration counter
  * for one Clerk user. Sends go by owner too: a send's device may since have
- * moved to whoever signed in on that phone next.
+ * moved to whoever signed in on that phone next. The erased phones keep only
+ * their removal marks, which name no account.
  */
 export async function erasePushDeviceOwnerData(db: PushDb, clerkUserId: string): Promise<void> {
   await db.deleteFrom('push_sends').where('clerk_user_id', '=', clerkUserId).execute();
@@ -155,6 +165,7 @@ export interface PushDeviceSweepResult {
   disabled: number;
   deleted: number;
   rateWindows: number;
+  removals: number;
 }
 
 async function inBatches(run: () => Promise<number>, shouldStop: () => boolean): Promise<number> {
@@ -174,13 +185,15 @@ function affectedRows(result: { rows: unknown[] }): number {
 
 /**
  * Retention (spec 652 Resource management): disable devices unseen for 120
- * days, delete devices disabled for 30 days or more, and drop rate windows
- * older than 2 hours. Bounded batches; `shouldStop` ends the pass early.
+ * days, delete devices disabled for 30 days or more (marking them removed),
+ * drop rate windows older than 2 hours and removal marks 31 days old. Bounded
+ * batches; `shouldStop` ends the pass early.
  */
 export async function sweepPushDevices(db: PushDb, now: Date, shouldStop: () => boolean = () => false): Promise<PushDeviceSweepResult> {
   const unseenBefore = new Date(now.getTime() - PUSH_DEVICE_UNSEEN_DISABLE_MS);
   const disabledBefore = new Date(now.getTime() - PUSH_DEVICE_DISABLED_DELETE_MS);
   const windowsBefore = new Date(now.getTime() - PUSH_RATE_WINDOW_RETENTION_MS);
+  const marksBefore = new Date(now.getTime() - PUSH_DEVICE_REMOVAL_MARK_MS);
   const disabled = await inBatches(async () => affectedRows(await sql`
     UPDATE push_devices SET disabled_at = ${now}
     WHERE disabled_at IS NULL AND last_seen_at <= ${unseenBefore} AND id IN (
@@ -200,5 +213,11 @@ export async function sweepPushDevices(db: PushDb, now: Date, shouldStop: () => 
       ORDER BY window_start LIMIT ${SWEEP_BATCH})
     RETURNING scope
   `.execute(db)), shouldStop);
-  return { disabled, deleted, rateWindows };
+  const removals = await inBatches(async () => affectedRows(await sql`
+    DELETE FROM push_device_removals WHERE identity_hash IN (
+      SELECT identity_hash FROM push_device_removals WHERE removed_at <= ${marksBefore}
+      ORDER BY removed_at LIMIT ${SWEEP_BATCH})
+    RETURNING identity_hash
+  `.execute(db)), shouldStop);
+  return { disabled, deleted, rateWindows, removals };
 }

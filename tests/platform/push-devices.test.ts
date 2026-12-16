@@ -18,6 +18,8 @@ import { stubOrchestrator } from './proxy-routing-test-utils.js';
 // phone's delivery token is reachable only by the signed-in owner who last
 // registered it, the raw push identity never reaches platform storage, and
 // the caps, limits, account erasure and retention sweep keep the table bounded.
+// Every removal leaves a hash-only mark for 31 days, so a computer of another
+// account cannot send to the phone directly meanwhile (spec 652 AC-21).
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -29,6 +31,11 @@ const clerk = {
     ? { authenticated: true, userId: token.slice('session:'.length) }
     : { authenticated: false }),
 };
+
+async function removals(db: PlatformDB) {
+  return (await sql<{ identity_hash: string; removed_at: Date }>`
+    SELECT identity_hash, removed_at FROM push_device_removals ORDER BY removed_at, identity_hash`.execute(db.kysely)).rows;
+}
 
 function expoToken(seed: string | number): string {
   return `ExponentPushToken[${String(seed).padStart(22, 'x')}]`;
@@ -249,6 +256,8 @@ describe('platform push device registry (spec 652 C1)', () => {
       expect(await response.text()).toBe('');
     }
     expect(await rows(db)).toEqual([]);
+    // Turning push off or signing out leaves only the mark: the hash and when (the database's clock), no account.
+    expect(await removals(db)).toEqual([{ identity_hash: identityHash('identity-mine'), removed_at: expect.any(Date) }]);
   });
 
   it.each([
@@ -312,6 +321,10 @@ describe('platform push device retention (spec 652 C1)', () => {
     await sql`INSERT INTO push_rate_windows (scope, window_start, count) VALUES (${scope}, ${start}, 3)`.execute(db.kysely);
   }
 
+  async function seedRemoval(hash: string, at: Date) {
+    await sql`INSERT INTO push_device_removals (identity_hash, removed_at) VALUES (${hash}, ${at})`.execute(db.kysely);
+  }
+
   it('account erasure deletes the owner’s devices and registration window, and nobody else’s', async () => {
     await seedDevice(expoToken('owner-active'), 'user_erased', T0);
     await seedDevice(expoToken('owner-disabled'), 'user_erased', T0, T0);
@@ -325,9 +338,12 @@ describe('platform push device retention (spec 652 C1)', () => {
       .toEqual([{ token: expoToken('neighbor') }]);
     expect((await sql<{ scope: string }>`SELECT scope FROM push_rate_windows`.execute(db.kysely)).rows)
       .toEqual([{ scope: 'register:user_neighbor' }]);
+    // Erasure leaves only unlinked marks for the erased phones.
+    expect((await removals(db)).map(removal => removal.identity_hash).toSorted())
+      .toEqual([identityHash(expoToken('owner-active')), identityHash(expoToken('owner-disabled'))].toSorted());
   });
 
-  it('disables devices unseen for 120 days, deletes those disabled for 30 days and drops old rate windows', async () => {
+  it('disables devices unseen for 120 days, deletes those disabled for 30 days, marks them removed, and drops old rate windows and marks', async () => {
     const now = new Date('2026-12-10T12:00:00.000Z');
     await seedDevice(expoToken('unseen-121d'), 'user_owner', new Date(now.getTime() - 121 * DAY));
     await seedDevice(expoToken('unseen-120d'), 'user_owner', new Date(now.getTime() - 120 * DAY));
@@ -336,8 +352,10 @@ describe('platform push device retention (spec 652 C1)', () => {
     await seedDevice(expoToken('disabled-29d'), 'user_owner', new Date(now.getTime() - 60 * DAY), new Date(now.getTime() - 29 * DAY));
     await seedWindow('register:user_owner', new Date(now.getTime() - 3 * HOUR));
     await seedWindow('register:user_other', new Date(now.getTime() - HOUR));
+    await seedRemoval(identityHash('removed-31d'), new Date(now.getTime() - 31 * DAY));
+    await seedRemoval(identityHash('removed-30d'), new Date(now.getTime() - 30 * DAY));
 
-    expect(await sweepPushDevices(pushDevicesView(db), now)).toEqual({ disabled: 2, deleted: 1, rateWindows: 1 });
+    expect(await sweepPushDevices(pushDevicesView(db), now)).toEqual({ disabled: 2, deleted: 1, rateWindows: 1, removals: 1 });
 
     const devices = (await sql<{ token: string; disabled_at: Date | null }>`SELECT token, disabled_at FROM push_devices ORDER BY last_seen_at`
       .execute(db.kysely)).rows;
@@ -349,6 +367,31 @@ describe('platform push device retention (spec 652 C1)', () => {
     ]);
     expect((await sql<{ scope: string }>`SELECT scope FROM push_rate_windows`.execute(db.kysely)).rows)
       .toEqual([{ scope: 'register:user_other' }]);
+    expect(await removals(db)).toEqual([
+      { identity_hash: identityHash('removed-30d'), removed_at: new Date(now.getTime() - 30 * DAY) },
+      { identity_hash: identityHash(expoToken('disabled-30d')), removed_at: expect.any(Date) },
+    ]);
+  });
+
+  it('marks every deleted phone in the database itself, whatever code deletes it, and never shortens a mark (AC-21)', async () => {
+    const before = new Date();
+    const later = new Date(before.getTime() + 20 * DAY);
+    await seedDevice(expoToken('unmarked'), 'user_owner', T0);
+    await seedDevice(expoToken('marked-20d-ago'), 'user_owner', T0);
+    await seedDevice(expoToken('marked-later'), 'user_owner', T0);
+    await seedDevice(expoToken('kept'), 'user_other', T0);
+    await seedRemoval(identityHash(expoToken('marked-20d-ago')), new Date(before.getTime() - 20 * DAY));
+    await seedRemoval(identityHash(expoToken('marked-later')), later);
+
+    // As platform code from before the marks deletes: one plain statement, no mark of its own.
+    await sql`DELETE FROM push_devices WHERE clerk_user_id = 'user_owner'`.execute(db.kysely);
+
+    const marks = new Map((await removals(db)).map(mark => [mark.identity_hash, mark.removed_at]));
+    expect([...marks.keys()].toSorted()).toEqual(
+      ['unmarked', 'marked-20d-ago', 'marked-later'].map(seed => identityHash(expoToken(seed))).toSorted());
+    expect(marks.get(identityHash(expoToken('unmarked')))!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(marks.get(identityHash(expoToken('marked-20d-ago')))!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(marks.get(identityHash(expoToken('marked-later')))).toEqual(later);
   });
 
   it('runs the sweep on its timer and stops for good once stopped', async () => {

@@ -44,6 +44,23 @@ function inList(values: readonly string[]) {
   return sql.join(values.map((value) => sql`${value}`));
 }
 
+/**
+ * The hashes among `hashes` that a computer must never reach directly (spec
+ * 652 AC-21): phones another account holds, enabled or not, since the phone
+ * may be signed in there now, and phones the platform removed in the last 31
+ * days, since one may have left an account and then turned push off.
+ */
+export async function phonesBarredFromDirectSend(db: PushDb, clerkUserId: string, hashes: readonly string[]): Promise<Set<string>> {
+  if (!hashes.length) return new Set();
+  const result = await sql<{ identity_hash: string }>`
+    SELECT identity_hash FROM push_devices
+    WHERE kind = 'expo' AND clerk_user_id <> ${clerkUserId} AND identity_hash IN (${inList(hashes)})
+    UNION
+    SELECT identity_hash FROM push_device_removals WHERE identity_hash IN (${inList(hashes)})
+  `.execute(db);
+  return new Set(result.rows.map((row) => row.identity_hash));
+}
+
 /** The owner's active Expo devices for these hashes, one per hash: the most recently seen. */
 export async function matchRelayDevices(db: PushDb, clerkUserId: string, hashes: readonly string[]): Promise<RelayDevice[]> {
   if (!hashes.length) return [];

@@ -112,7 +112,7 @@ describe('relay messages match the gateway direct path (spec 652 C3)', () => {
     const direct = await directMessages(adapter => adapter.sendAttention(push, 7), runtimeSlot);
     const response = await relayCall(createRelayTestApp(platformDb, expo), 'alice', 'push', gatewayRelayBody(push, 7, [hash], runtimeSlot));
 
-    expect(await response.json()).toEqual({ accepted: 1, unmatched: [] });
+    expect(await response.json()).toEqual({ contract: 2, accepted: 1, unmatched: [] });
     expect(direct).toHaveLength(1);
     expect(expo.messages).toStrictEqual(direct);
   });
@@ -126,7 +126,7 @@ describe('relay messages match the gateway direct path (spec 652 C3)', () => {
     const response = await relayCall(createRelayTestApp(platformDb, expo), 'alice', 'dismiss',
       { eventIds, badge: 4, runtimeSlot: 'primary', phones: [hash] });
 
-    expect(await response.json()).toEqual({ accepted: 1, unmatched: [] });
+    expect(await response.json()).toEqual({ contract: 2, accepted: 1, unmatched: [] });
     expect(direct).toHaveLength(1);
     expect(expo.messages).toStrictEqual(direct);
     // The phone's own parser accepts what the relay sends.
