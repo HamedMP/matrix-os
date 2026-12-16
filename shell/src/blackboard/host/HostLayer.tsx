@@ -35,9 +35,11 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   /** Defaults to sending the suggestion as a request. */
   onSuggestion?(words: string): void;
   onStarter?(id: StarterSpaceId): void;
+  /** Host-drawn context menu for a block ("Change with Matrix"). */
+  menu?: ReactNode;
 }
 
-export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, ...composer }: HostLayerProps) {
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, menu, ...composer }: HostLayerProps) {
   const prompting = Boolean(trust && onTrustAnswer);
   const anchor = composer.settings.style?.anchor;
   const busy = composer.phase.kind === "thinking" || composer.phase.kind === "listening";
@@ -55,6 +57,7 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
       <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={HOST_STYLE}>
         {empty ? null : <div className="bb-scrim" aria-hidden />}
         <SystemButton />
+        {menu}
         <div
           className="bb-dock"
           data-placement={empty ? "center" : "bottom"}

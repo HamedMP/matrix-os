@@ -9,7 +9,7 @@
  * listening, thinking, asking, attached, with a file, model menu, done,
  * collapsed.
  */
-import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ComposerSettings } from "@matrix-os/contracts/blackboard";
 import { ArrowUpStemIcon, FileIcon, MicIcon, SquareIcon, XIcon } from "@/lib/hugeicons";
 import { AskCard } from "./AskCard";
@@ -47,21 +47,32 @@ function isBusy(phase: ComposerPhase): boolean {
 /**
  * The field's own state. Adjusted while rendering, not in an effect: a
  * finished change clears the field, and the keyboard comes back to it once
- * Matrix stops working or the orb is opened.
+ * Matrix stops working or the orb is opened. Picking something to change
+ * ("Change with Matrix") opens the composer and moves the keyboard to it.
  */
-function useComposerField(phase: ComposerPhase, restsAsOrb: boolean) {
+function useComposerField(phase: ComposerPhase, restsAsOrb: boolean, context: string | null | undefined) {
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState(restsAsOrb);
   const [focusField, setFocusField] = useState(false);
   const [seenPhase, setSeenPhase] = useState(phase.kind);
+  const [seenContext, setSeenContext] = useState(context ?? null);
+  const field = useRef<HTMLInputElement | null>(null);
   if (seenPhase !== phase.kind) {
     setSeenPhase(phase.kind);
     if (phase.kind === "done") setText("");
     if (seenPhase === "thinking" || seenPhase === "listening") setFocusField(true);
   }
+  if (seenContext !== (context ?? null)) {
+    setSeenContext(context ?? null);
+    if (context) setCollapsed(false);
+  }
   const focusOnMount = useCallback((node: HTMLInputElement | null) => {
+    field.current = node;
     if (node && focusField) node.focus();
   }, [focusField]);
+  useEffect(() => {
+    if (context) field.current?.focus();
+  }, [context]);
   const expand = () => {
     setCollapsed(false);
     setFocusField(true);
@@ -71,7 +82,7 @@ function useComposerField(phase: ComposerPhase, restsAsOrb: boolean) {
 
 export function Composer(props: ComposerProps) {
   const { settings, phase, onSubmit, ask, onAnswer, below } = props;
-  const { text, setText, collapsed, collapse, expand, focusOnMount } = useComposerField(phase, settings.rest === "orb");
+  const { text, setText, collapsed, collapse, expand, focusOnMount } = useComposerField(phase, settings.rest === "orb", props.context);
   const busy = isBusy(phase);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {

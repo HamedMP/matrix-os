@@ -3,8 +3,8 @@
 // empty board or the home view under the host layer. Faults caught: a new
 // owner seeing anything but the empty board; the home view not drawn or drawn
 // with figures that do not come from its bound data; a failed load leaking
-// server words or hiding the composer and the system button; composing before
-// the compose client exists pretending to work.
+// server words or hiding the composer and the system button; a request that
+// never reaches the compose route or loses the view it acts on.
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,8 +12,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useDesktopMode } from "../../../shell/src/stores/desktop-mode";
 import { useBlackboardAvailability } from "../../../shell/src/blackboard/availability";
 import { BlackboardSurface } from "../../../shell/src/blackboard/BlackboardSurface";
+import { FakeSocket } from "./realtime-fakes";
 
 vi.mock("../../../shell/src/components/Settings", () => ({ Settings: () => null }));
+vi.mock("../../../shell/src/lib/websocket-auth", () => ({
+  buildAuthenticatedWebSocketUrl: async () => "ws://gateway/ws/blackboard?token=t",
+}));
 
 const VIEW_ID = "view_01JF9M4TAAAAAAAAAAAAAAAAAA";
 const view = {
@@ -59,6 +63,7 @@ describe("blackboard surface", () => {
       return respond({}, 404);
     });
     vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("WebSocket", FakeSocket);
   });
 
   afterEach(() => {
@@ -94,13 +99,14 @@ describe("blackboard surface", () => {
     expect(screen.getByRole("button", { name: "System" })).toBeTruthy();
   });
 
-  it("says plainly that composing is not connected yet, without calling the gateway", async () => {
+  it("starts a compose turn with the owner's words and the board's view", async () => {
+    home = VIEW_ID;
     surface();
-    const input = await screen.findByRole("textbox", { name: /tell matrix/i });
-    const calls = fetchMock.mock.calls.length;
-    fireEvent.change(input, { target: { value: "plan my week" } });
+    await screen.findByText("3");
+    fireEvent.change(screen.getByRole("textbox", { name: /tell matrix/i }), { target: { value: "plan my week" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/can't change the board yet/i);
-    expect(fetchMock.mock.calls.length).toBe(calls);
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/blackboard/compose"))).toBe(true));
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/api/blackboard/compose"));
+    expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({ text: "plan my week", model: "auto", context: { viewId: VIEW_ID } });
   });
 });
