@@ -12,11 +12,14 @@
 // which paint above the renderer and so would cover the host layer. Owner-made
 // blocks keep their box and states but do not run: a srcdoc frame inherits the
 // packaged renderer's `script-src 'self'`, so their scripts would be refused
-// (checked against Electron 45). Versions, Undo and safe mode are the board's.
+// (checked against Electron 45). Versions, Undo, safe mode and host ops from
+// blocks (`view.open`, `view.back`, `state.set`, `toast`) are the board's; a
+// view's toast shows in Electron Desktop's own notification host.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BlackboardFrame, useBlackboardBoard } from "../../../../../shell/src/blackboard/BlackboardBoard";
 import { BlackboardHostProvider, type BlackboardChatClient, type BlackboardHostServices } from "../../../../../shell/src/blackboard/host/host-context";
+import type { HostToast } from "../../../../../shell/src/blackboard/host/host-ops";
 import type { ApiClient } from "../lib/api";
 import { createCanonicalChatClient } from "../lib/canonical-chat-client";
 import { Dialog } from "../design/primitives";
@@ -28,6 +31,7 @@ import { blackboardGatewayUrl, blackboardSocketUrl, probeBlackboard } from "./ga
 /** Inside the blackboard's own stacking context, below every Electron dialog and popover. */
 const LAYERS = { views: 1, host: 2 };
 const NOTICE_ID = "blackboard-notice";
+const TOAST_ID = "blackboard-toast";
 const renderApp = () => null;
 
 /** Shows the board's message in Electron Desktop's notification host while it stands. */
@@ -39,6 +43,21 @@ function BoardNotice({ text }: { text: string | null }) {
       toast.dismiss(NOTICE_ID);
     };
   }, [text]);
+  return null;
+}
+
+/** Shows a view's `toast` in Electron Desktop's notification host; the board decides how long it stands. */
+function BoardToast({ toast: shown }: { toast: HostToast | null }) {
+  useEffect(() => {
+    if (!shown) return undefined;
+    const options = { id: TOAST_ID, duration: Number.POSITIVE_INFINITY };
+    if (shown.tone === "failed") toast.error(shown.message, options);
+    else if (shown.tone === "needs-you") toast.warning(shown.message, options);
+    else toast.success(shown.message, options);
+    return () => {
+      toast.dismiss(TOAST_ID);
+    };
+  }, [shown]);
   return null;
 }
 
@@ -55,7 +74,7 @@ function ElectronBoard({ gatewayUrl }: { gatewayUrl: string }) {
   const board = useBlackboardBoard(gatewayUrl);
   // Settings opens Electron Desktop's own Settings, never a Settings view without its protected part.
   const { chats, home } = board.chats.places;
-  return <BlackboardFrame board={board} ownerBlockFrames={false} places={{ chats, home }} notice={<BoardNotice text={board.alert} />} />;
+  return <BlackboardFrame board={board} ownerBlockFrames={false} places={{ chats, home }} notice={<><BoardNotice text={board.alert} /><BoardToast toast={board.toast} /></>} />;
 }
 
 export interface ElectronBlackboardProps {

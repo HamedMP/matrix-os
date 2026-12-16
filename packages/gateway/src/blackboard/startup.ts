@@ -40,6 +40,7 @@ import { orchestratorBuilder, OwnerBlocks, type OwnerBlockBuilder } from "./owne
 import { createStarterRoutes } from "./starter-routes.js";
 import { StarterLibrary } from "./starters.js";
 import { BuiltinViewLibrary } from "./builtins.js";
+import { SuggestedAppLibrary } from "./suggested.js";
 import { TrustBroker } from "./trust.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
@@ -227,6 +228,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   options.app.route("/api/blackboard", createOwnerBlockRoutes({ blocks: ownerBlocks, trust, gate, getUserId: options.getUserId }));
   options.app.route("/api/blackboard", createStarterRoutes({
     service, starters: new StarterLibrary({ homePath: options.homePath }), builtins: new BuiltinViewLibrary({ homePath: options.homePath }),
+    suggested: new SuggestedAppLibrary({ homePath: options.homePath }),
     gate, getUserId: options.getUserId, log,
   }));
   options.app.route("/api/blackboard", createBlackboardRoutes({

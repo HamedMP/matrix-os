@@ -1,0 +1,60 @@
+{
+  "kind": "app",
+  "name": "Agent board",
+  "state": { "agent": "claude" },
+  "sources": {
+    "agents": { "op": "agents.list", "input": { "limit": 50 }, "live": true }
+  },
+  "root": {
+    "id": "n_agent_board",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      { "id": "n_working", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Working" }, "bind": { "value": "agents | filter:status=running | count" } },
+      { "id": "n_waiting", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Waiting on you" }, "bind": { "value": "agents | filter:status=waiting | count" } },
+      { "id": "n_resting", "type": "stat", "layout": { "span": 4 }, "props": { "label": "Resting" }, "bind": { "value": "agents | filter:status=idle | count" } },
+      {
+        "id": "n_board",
+        "type": "board",
+        "layout": { "span": 12 },
+        "emphasis": "hero",
+        "props": {
+          "label": "Agents by status",
+          "column": "status",
+          "columns": [
+            { "value": "running", "label": "Working" },
+            { "value": "waiting", "label": "Waiting on you" },
+            { "value": "idle", "label": "Resting" },
+            { "value": "failed", "label": "Failed" }
+          ],
+          "title": "agent",
+          "subtitle": "project"
+        },
+        "bind": { "rows": "agents" }
+      },
+      {
+        "id": "n_pick",
+        "type": "select",
+        "layout": { "span": 6 },
+        "props": {
+          "label": "Agent",
+          "options": [
+            { "value": "claude", "label": "Claude" },
+            { "value": "codex", "label": "Codex" },
+            { "value": "opencode", "label": "OpenCode" },
+            { "value": "pi", "label": "Pi" }
+          ]
+        },
+        "bind": { "value": "state.agent" },
+        "actions": { "change": { "op": "state.set", "input": { "agent": "{{ value }}" } } }
+      },
+      {
+        "id": "n_start",
+        "type": "button",
+        "layout": { "span": 6 },
+        "props": { "label": "Start agent" },
+        "actions": { "press": { "op": "agents.start", "input": { "agent": "{{ state.agent }}" } } }
+      }
+    ]
+  }
+}

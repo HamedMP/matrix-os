@@ -69,6 +69,7 @@ const AROUND = `
 .bb-steps [data-past]{color:var(--tx);opacity:.8}
 .bb-toast{display:flex;align-items:center;gap:10px;max-width:100%;min-height:44px;box-sizing:border-box;margin:0;padding:6px 8px 6px 14px;border-radius:22px;background:var(--s2);border:1px solid var(--ln2);font-size:14px;line-height:20px;color:var(--tx);animation:bb-rise var(--motion) ease-out}
 .bb-toast[data-tone="error"]{padding-right:18px;border-color:color-mix(in srgb,var(--er) 40%,var(--ln2))}
+.bb-toast[data-tone="needs-you"]{border-color:color-mix(in srgb,var(--ac) 40%,var(--ln2))}
 .bb-toast-icon{flex:none;display:inline-flex}
 .bb-toast[data-tone="done"] .bb-toast-icon{color:var(--ok)}
 .bb-toast[data-tone="error"] .bb-toast-icon{color:var(--er)}

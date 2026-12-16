@@ -58,3 +58,13 @@ export const STARTER_SPACES = [
   { id: "orbit", label: "Orbit" },
 ] as const;
 export type StarterSpaceId = (typeof STARTER_SPACES)[number]["id"];
+
+/** Apps suggested on the empty board (spec → Apps worth suggesting first); each is a gallery spec. */
+export const SUGGESTED_APPS = [
+  { id: "notes", label: "Notes" },
+  { id: "tasks", label: "Tasks" },
+  { id: "inbox", label: "Inbox" },
+  { id: "agent-board", label: "Agent board" },
+  { id: "money", label: "Money" },
+] as const;
+export type SuggestedAppId = (typeof SUGGESTED_APPS)[number]["id"];

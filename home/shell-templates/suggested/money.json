@@ -1,0 +1,74 @@
+{
+  "kind": "app",
+  "name": "Money",
+  "apps": ["money"],
+  "state": { "month": "2026-12" },
+  "sources": {
+    "spend": { "op": "db.find", "input": { "app": "money", "table": "expenses", "where": { "month": "{{ state.month }}" } }, "live": true },
+    "byCategory": { "from": "spend", "transform": [{ "groupBy": "category", "sum": "amount" }, { "sort": "-amount" }, { "limit": 6 }] }
+  },
+  "root": {
+    "id": "n_money",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      {
+        "id": "n_month",
+        "type": "search",
+        "layout": { "span": 12 },
+        "props": { "label": "Month", "placeholder": "Year and month, like YYYY-MM" },
+        "actions": { "submit": { "op": "state.set", "input": { "month": "{{ value }}" } } }
+      },
+      {
+        "id": "n_total",
+        "type": "stat.trend",
+        "layout": { "span": 6 },
+        "emphasis": "hero",
+        "props": { "label": "Spent this month", "format": "currency:EUR" },
+        "bind": { "value": "spend | sum:amount", "series": "spend | bucket:day,date | sum:amount" }
+      },
+      {
+        "id": "n_cats",
+        "type": "chart.donut",
+        "layout": { "span": 6 },
+        "props": { "title": "By category", "label": "category", "value": "amount", "format": "currency:EUR" },
+        "bind": { "rows": "byCategory" }
+      },
+      {
+        "id": "n_rows",
+        "type": "table",
+        "layout": { "span": 12 },
+        "props": {
+          "label": "Expenses",
+          "columns": [
+            { "field": "date", "format": "date:MMM d" },
+            { "field": "merchant" },
+            { "field": "category" },
+            { "field": "amount", "format": "currency:EUR", "align": "end" }
+          ]
+        },
+        "bind": { "rows": "spend" }
+      },
+      {
+        "id": "n_add",
+        "type": "form",
+        "layout": { "span": 12 },
+        "props": {
+          "fields": [
+            { "name": "date", "label": "Date", "kind": "date", "required": true },
+            { "name": "merchant", "label": "Merchant", "required": true },
+            { "name": "category", "label": "Category" },
+            { "name": "amount", "label": "Amount", "kind": "number", "required": true }
+          ],
+          "submitLabel": "Add expense"
+        },
+        "actions": {
+          "submit": {
+            "op": "db.insert",
+            "input": { "app": "money", "table": "expenses", "data": { "date": "{{ params.values.date }}", "merchant": "{{ params.values.merchant }}", "category": "{{ params.values.category }}", "amount": "{{ params.values.amount }}", "month": "{{ state.month }}" } }
+          }
+        }
+      }
+    ]
+  }
+}

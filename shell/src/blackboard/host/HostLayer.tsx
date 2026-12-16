@@ -19,7 +19,7 @@ import { useBlackboardHost } from "./host-context";
 import { SafeModeBanner, useSafeModeShortcut } from "./SafeMode";
 import { SystemButton, type SystemPlaces } from "./SystemButton";
 import { TrustPrompt } from "./TrustPrompt";
-import type { StarterSpaceId, TrustAnswer, TrustRequest } from "./types";
+import type { StarterSpaceId, SuggestedAppId, TrustAnswer, TrustRequest } from "./types";
 
 const VIEWS_STYLE: CSSProperties = { isolation: "isolate", contain: "layout paint" };
 /** Every anchor but the default bottom-center moves the dock (composer style, rung 1). */
@@ -34,7 +34,9 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   /** Defaults to sending the suggestion as a request. */
   onSuggestion?(words: string): void;
   onStarter?(id: StarterSpaceId): void;
-  /** A starter space is being copied in: the suggestions wait. */
+  /** Adds a suggested app (Notes, Tasks, ...) as the owner's view. */
+  onSuggestedApp?(id: SuggestedAppId): void;
+  /** A starter space or suggested app is being copied in: the suggestions wait. */
   starting?: boolean;
   /** Host-drawn context menu for a block ("Change with Matrix"). */
   menu?: ReactNode;
@@ -47,12 +49,14 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
 }
 
 /** The empty board's suggestions; they wait while Matrix works or a starter is copied in. */
-function BoardSuggestions({ phase, starting, onSuggestion, onStarter }: Pick<HostLayerProps, "phase" | "starting" | "onStarter"> & { onSuggestion(words: string): void }) {
+const ignore = () => undefined;
+
+function BoardSuggestions({ phase, starting, onSuggestion, onStarter, onSuggestedApp }: Pick<HostLayerProps, "phase" | "starting" | "onStarter" | "onSuggestedApp"> & { onSuggestion(words: string): void }) {
   const busy = starting || phase.kind === "thinking" || phase.kind === "listening";
-  return <EmptyBoard disabled={busy} onSuggestion={onSuggestion} onStarter={onStarter ?? (() => undefined)} />;
+  return <EmptyBoard disabled={busy} onSuggestion={onSuggestion} onStarter={onStarter ?? ignore} onSuggestedApp={onSuggestedApp ?? ignore} />;
 }
 
-export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, starting = false, menu, places, onVersions, panel, ...composer }: HostLayerProps) {
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, onSuggestedApp, starting = false, menu, places, onVersions, panel, ...composer }: HostLayerProps) {
   useSafeModeShortcut();
   const { layers } = useBlackboardHost();
   const prompting = Boolean(trust && onTrustAnswer);
@@ -84,7 +88,7 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
             key={composer.settings.rest}
             {...composer}
             below={empty ? (
-              <BoardSuggestions phase={composer.phase} starting={starting} onSuggestion={onSuggestion ?? composer.onSubmit} onStarter={onStarter} />
+              <BoardSuggestions phase={composer.phase} starting={starting} onSuggestion={onSuggestion ?? composer.onSubmit} onStarter={onStarter} onSuggestedApp={onSuggestedApp} />
             ) : null}
           />
         </div>

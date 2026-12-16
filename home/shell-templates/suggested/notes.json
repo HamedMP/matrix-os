@@ -1,0 +1,48 @@
+{
+  "kind": "app",
+  "name": "Notes",
+  "apps": ["notes"],
+  "state": { "note": null },
+  "sources": {
+    "notes": { "op": "db.find", "input": { "app": "notes", "table": "notes", "orderBy": { "updated_at": "desc" }, "limit": 100 }, "live": true },
+    "open": { "op": "db.find", "input": { "app": "notes", "table": "notes", "where": { "id": "{{ state.note }}" }, "limit": 1 } }
+  },
+  "root": {
+    "id": "n_notes",
+    "type": "layout.grid",
+    "props": { "columns": 12, "gap": "md" },
+    "children": [
+      {
+        "id": "n_list",
+        "type": "list",
+        "layout": { "span": 5 },
+        "props": { "label": "Notes", "primary": "title", "secondary": "content", "meta": "updated_at", "metaFormat": "ago", "max": 100 },
+        "bind": { "rows": "notes" },
+        "actions": { "rowSelect": { "op": "state.set", "input": { "note": "{{ row.id }}" } } }
+      },
+      {
+        "id": "n_open",
+        "type": "note",
+        "layout": { "span": 7 },
+        "emphasis": "hero",
+        "props": { "label": "Open note" },
+        "bind": { "text": "open | first | pick:content" }
+      },
+      {
+        "id": "n_new",
+        "type": "form",
+        "layout": { "span": 12 },
+        "props": {
+          "fields": [
+            { "name": "title", "label": "Title", "required": true },
+            { "name": "content", "label": "Note", "kind": "area" }
+          ],
+          "submitLabel": "Add note"
+        },
+        "actions": {
+          "submit": { "op": "db.insert", "input": { "app": "notes", "table": "notes", "data": { "title": "{{ params.values.title }}", "content": "{{ params.values.content }}" } } }
+        }
+      }
+    ]
+  }
+}
