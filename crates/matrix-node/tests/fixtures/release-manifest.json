@@ -1,0 +1,5 @@
+{
+  "manifest": "{\"channel\":\"stable\",\"publishedAt\":\"2026-12-08T18:00:00Z\",\"targets\":{\"x86_64-unknown-linux-musl\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1234,\"url\":\"0.2.0/matrix-node-x86_64-unknown-linux-musl.tar.gz\"}},\"version\":\"0.2.0\"}",
+  "publicKey": "2LkEBGeEN7ivXQOc-JAqJUl91LSjEn1uhHPWM_SL3x0",
+  "signature": "rwD5Tmddvt9OhgNliSd4MYivE9tivD+y4z0rDRmDXb/CQdGF14+tyQShV2K43v+N2wCX5g3EOZkh49btAvdBCQ=="
+}
