@@ -2,14 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { fakeGateway, baseInput } from "./hermes-test-gateway.js";
 import type { CanonicalProviderRunEvent } from "../../packages/gateway/src/chat/provider-adapter.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
 
+const HOME = useDisposableHermesHome();
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 async function start() {
   vi.useFakeTimers();
   const gateway = fakeGateway();
   const controller = new AbortController();
-  const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+  const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
   const events: CanonicalProviderRunEvent[] = [];
   const done = (async () => {
     for await (const event of adapter.start({ ...baseInput, signal: controller.signal })) events.push(event);
