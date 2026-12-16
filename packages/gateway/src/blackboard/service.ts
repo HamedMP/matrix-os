@@ -36,6 +36,8 @@ export class BlackboardService {
   private readonly mirror: BlackboardMirror | null;
   private readonly mirrorOwnerId: string | null;
   private readonly log: ServiceLog;
+  /** Told after a view's saved revision changes (live sources restart from it). Set once at startup. */
+  onViewSaved: ((ownerId: string, viewId: string) => void) | null = null;
 
   /** `mirrorOwnerId` is the machine owner: only their space is mirrored to home/shell. */
   constructor(options: { repository: BlackboardRepository; catalog: BlockCatalog; hub: BlackboardSubscriptionHub; mirror?: BlackboardMirror | null; mirrorOwnerId?: string | null; log: ServiceLog }) {
@@ -77,6 +79,7 @@ export class BlackboardService {
   async patchView(ownerId: string, id: string, input: { baseRevision: number; mutationId: string; ops: JsonPatchOp[]; summary: string; author: "owner" | "kernel" }) {
     const result = await this.repository.patchView(ownerId, id, input);
     this.after(ownerId, () => this.hub.broadcastView(ownerId, id, { type: "view.patched", viewId: id, revision: result.revision, ops: input.ops, author: input.author }));
+    this.saved(ownerId, id);
     return result;
   }
 
@@ -92,6 +95,7 @@ export class BlackboardService {
   async restoreView(ownerId: string, id: string, input: { revision: number; mutationId: string }) {
     const result = await this.repository.restoreView(ownerId, id, input);
     this.after(ownerId, () => this.hub.broadcastView(ownerId, id, { type: "view.patched", viewId: id, revision: result.revision, author: "owner", restored: input.revision }));
+    this.saved(ownerId, id);
     return result;
   }
 
@@ -110,6 +114,7 @@ export class BlackboardService {
       }
       if (change.spaceRevision !== null) this.hub.broadcastOwner(ownerId, { type: "space.patched", revision: change.spaceRevision });
     });
+    if (change.revision !== null && !change.created) this.saved(ownerId, change.viewId);
   }
 
   /** Manifests as the kernel and shell read them: no schemas, no examples, no code. */
@@ -131,6 +136,14 @@ export class BlackboardService {
         empty: manifest.empty,
       }];
     });
+  }
+
+  private saved(ownerId: string, viewId: string): void {
+    try {
+      this.onViewSaved?.(ownerId, viewId);
+    } catch (error) {
+      this.log.warn("[blackboard] view saved hook failed", { error: error instanceof Error ? error.name : "unknown" });
+    }
   }
 
   private after(ownerId: string, notify: () => void): void {

@@ -103,7 +103,9 @@ function CommandPrompt({ request, titleId, firstRef, onAnswer }: PartProps<"comm
       <pre className="bb-trust-code">{request.command}</pre>
       <div className="bb-trust-actions">
         <button ref={firstRef} type="button" className="bb-trust-button" data-primary="" onClick={() => answer("approve")}>Approve</button>
-        <button type="button" className="bb-trust-button" onClick={() => answer("approve-chat")}>Approve for this chat</button>
+        {request.allowChat === false ? null : (
+          <button type="button" className="bb-trust-button" onClick={() => answer("approve-chat")}>Approve for this chat</button>
+        )}
         <button type="button" className="bb-trust-button" data-quiet="" onClick={() => answer("deny")}>Deny</button>
         {request.where ? <span className="bb-trust-where">{request.where}</span> : null}
       </div>

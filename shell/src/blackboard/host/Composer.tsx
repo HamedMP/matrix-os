@@ -37,6 +37,8 @@ export interface ComposerProps {
   onAnswer?(questionId: string, answer: string): void;
   onOpenResult?(): void;
   onUndo?(): void;
+  /** The field's hint; defaults to "Talk to your Matrix". */
+  placeholder?: string;
   /** Drawn under the pill: the empty board's suggestions. */
   below?: ReactNode;
 }
@@ -82,7 +84,7 @@ function useComposerField(phase: ComposerPhase, restsAsOrb: boolean, context: st
 }
 
 export function Composer(props: ComposerProps) {
-  const { settings, phase, onSubmit, ask, onAnswer, below } = props;
+  const { settings, phase, onSubmit, ask, onAnswer, below, placeholder = PLACEHOLDER } = props;
   const { text, setText, collapsed, collapse, expand, focusOnMount } = useComposerField(phase, settings.rest === "orb", props.context);
   const busy = isBusy(phase);
   const enterSafeMode = useSafeMode((state) => state.setActive);
@@ -98,7 +100,7 @@ export function Composer(props: ComposerProps) {
     return (
       <button type="button" className="bb-collapsed" {...press} onClick={() => consumed() || expand()}>
         <span className="bb-orb" aria-hidden />
-        {phase.kind === "thinking" ? phase.note : PLACEHOLDER}
+        {phase.kind === "thinking" ? phase.note : placeholder}
       </button>
     );
   }
@@ -131,7 +133,7 @@ export function Composer(props: ComposerProps) {
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && text.length === 0) collapse();
                 }}
-                placeholder={ask ? "or say another" : PLACEHOLDER}
+                placeholder={ask ? "or say another" : placeholder}
                 maxLength={MAX_LENGTH}
                 autoComplete="off"
                 enterKeyHint="send"

@@ -1,0 +1,30 @@
+{
+  "kind": "chat",
+  "name": "Chats",
+  "state": { "chat": null },
+  "sources": {
+    "chats": { "op": "chats.list", "input": { "limit": 50 }, "live": true },
+    "thread": { "op": "chats.stream", "input": { "chatId": "{{ state.chat }}", "limit": 100 }, "live": true }
+  },
+  "root": {
+    "id": "n_chats_view",
+    "type": "layout.split",
+    "props": { "ratio": "1:2", "gap": "md" },
+    "children": [
+      {
+        "id": "n_chat_list",
+        "type": "chat.list",
+        "props": { "label": "Chats", "max": 50 },
+        "bind": { "chats": "chats", "current": "state.chat" },
+        "actions": { "chatSelect": { "op": "state.set", "input": { "chat": "{{ id }}" } } }
+      },
+      {
+        "id": "n_thread",
+        "type": "chat.thread",
+        "props": { "label": "Conversation", "max": 200 },
+        "bind": { "messages": "thread" },
+        "actions": { "send": { "op": "chats.send", "input": { "chatId": "{{ state.chat }}", "text": "{{ params.text }}" } } }
+      }
+    ]
+  }
+}

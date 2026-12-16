@@ -85,10 +85,17 @@ Every theme written to the space is resolved and checked for contrast first (`@m
 
 Starters (Desktop, Canvas, Daybook, Orbit) are OS-owned templates in `home/shell-templates/<id>/`: `space.json` (name, summary, theme, composer, home file) and the home view without an id. Template sync manages that folder; it never writes `home/shell/`. `POST /api/blackboard/starters/:id` (1 KB, `{ mutationId }`, id from a fixed list) reads the template fresh from the owner's home (symlinked folders and files over the view cap refused), then in one transaction that holds the space row creates the home view as the owner (revision 1, `forked_from = starter:<id>`, validated like any owner write) and patches the space's home, theme and composer with the same mutation id, so a retry changes nothing and a refused space change rolls the view back. A missing or broken template answers 503, never 404. The service then broadcasts `view.created` and `space.patched` and mirrors.
 
+## Built-in views (`builtins.ts`)
+
+Chats is a `kind: chat` view, one per owner, made from `home/shell-templates/chats.json` on first use: `POST /api/blackboard/builtins/:id` (1 KB, body `{}`, id from a fixed list) returns the owner's live copy (`forked_from = builtin:<id>`) or creates it, in a transaction holding the space row; a unique partial index on live built-in copies backs that up, and a racing loser returns the winner's copy. It never changes home. A soft-deleted copy is not reused. The view's open Chat is `state.chat`: its thread source is `chats.stream` with `{{ state.chat }}`, and its `chats.send` action is how the shell's composer sends into it (the action route, so the view's scopes and the trust prompt apply).
+
+Every save that changes a followed view's sources or state restarts its live sources (`LiveSources.restart`, called through `BlackboardService.onViewSaved`), so a stream reading `{{ state.x }}` follows the new value. Saves that change neither leave streams running.
+
 ## Deferred to later layers
 
 - Write-triggered re-fetch of sources reading the same table.
 - Host ops from block events (`view.open`, `view.back`, `state.set`, `toast`): the renderer sends App OS actions to `POST .../actions` but does not run host ops yet.
+- Per-subscriber state for live sources: a live stream follows the view's saved state, so the Chat a shell opens is saved into the view (one owner revision per Chat opened).
 - Space history: the space has a revision but no version rows, so the composer's Undo of a theme or composer change writes the earlier settings back from the shell. A turn that created a view offers no Undo (there is no earlier revision); Versions and delete remain.
 - T068: a live run of `tests/blackboard-evals` (run by hand, see `run.eval.ts`) on the managed route and one own-subscription route, then the confirmed numbers in plan.md.
 - `right-chart` in the validator: the skill teaches chart choice and the evals score it, but the validator does not check it until it can see data shapes per period and part.

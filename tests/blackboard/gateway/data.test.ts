@@ -233,4 +233,41 @@ describe("live sources", () => {
     live.close();
     expect(live.count(OWNER, id)).toBe(0);
   });
+
+  it("starts a view's streams again when a save changes its state or sources, and only then", async () => {
+    const closes: Array<ReturnType<typeof vi.fn>> = [];
+    const agentEvents = { subscribe: vi.fn(() => {
+      const close = vi.fn();
+      closes.push(close);
+      return { touch: vi.fn(), close, markSeen: vi.fn() };
+    }) };
+    const ops = createBlackboardOps({ permissions: h.permissions, agentEvents: agentEvents as never, log: { warn: vi.fn() } });
+    const live = new LiveSources({ ops, views: h.repository, resolver: createSourceResolver({ ops, cache: new SourceCache() }), broadcast: vi.fn() });
+    const view = liveView(0);
+    view.state = { chat: null };
+    view.sources = { activity: { op: "agents.events", live: true } };
+    const { id } = await h.repository.createView(OWNER, { kind: "app", name: "Agents", createdBy: "owner", spec: specOf(view) });
+    await live.attach(OWNER, id, PRINCIPAL);
+    await live.attach(OWNER, id, PRINCIPAL);
+    expect(agentEvents.subscribe).toHaveBeenCalledTimes(1);
+
+    // A save that moves blocks only leaves the streams running.
+    await h.repository.patchView(OWNER, id, { baseRevision: 1, mutationId: "m_name", ops: [{ op: "replace", path: "/name", value: "Agents now" }], summary: "Renamed", author: "owner" });
+    await live.restart(OWNER, id);
+    expect(agentEvents.subscribe).toHaveBeenCalledTimes(1);
+
+    await h.repository.patchView(OWNER, id, { baseRevision: 2, mutationId: "m_state", ops: [{ op: "replace", path: "/state/chat", value: "chat_two" }], summary: "Opened a chat", author: "owner" });
+    await live.restart(OWNER, id);
+    expect(agentEvents.subscribe).toHaveBeenCalledTimes(2);
+    expect(closes[0]).toHaveBeenCalled();
+    // Both subscribers still hold it: one release keeps it, the second stops it.
+    live.release(OWNER, id);
+    expect(live.count(OWNER, id)).toBe(1);
+    live.release(OWNER, id);
+    expect(live.count(OWNER, id)).toBe(0);
+    expect(closes[1]).toHaveBeenCalled();
+    await live.restart(OWNER, id);
+    expect(agentEvents.subscribe).toHaveBeenCalledTimes(2);
+    live.close();
+  });
 });

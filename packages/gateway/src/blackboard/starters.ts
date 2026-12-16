@@ -66,42 +66,52 @@ function code(error: unknown): string | null {
   return typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : null;
 }
 
-/** Reads starter templates from `<home>/shell-templates`. */
+/**
+ * One bounded JSON file under `<home>/shell-templates`, at `folder/file` or
+ * `file`. The folder must be the real folder, not a symlink out of the
+ * templates, and the file must be a regular file under the view size cap.
+ */
+export async function readTemplateJson(homePath: string, folder: string | null, file: string): Promise<unknown> {
+  const root = resolveWithinHome(homePath, TEMPLATE_FOLDER);
+  if (!root) throw new StarterTemplateError("missing");
+  try {
+    const dir = folder ? join(root, folder) : root;
+    const realRoot = await realpath(root);
+    if ((await realpath(dir)) !== (folder ? join(realRoot, folder) : realRoot)) throw new StarterTemplateError("invalid");
+    const path = join(dir, file);
+    const stats = await lstat(path);
+    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) throw new StarterTemplateError("invalid");
+    return JSON.parse(await readFile(path, "utf8")) as unknown;
+  } catch (error) {
+    if (error instanceof StarterTemplateError) throw error;
+    if (error instanceof SyntaxError) throw new StarterTemplateError("invalid");
+    if (code(error) === "ENOENT" || code(error) === "ENOTDIR") throw new StarterTemplateError("missing");
+    throw error;
+  }
+}
+
+/** A template's view: an object with a known kind. Full validation happens on write. */
+export function viewTemplate(raw: unknown): ViewTemplate {
+  const kind = ViewKindSchema.safeParse((raw as { kind?: unknown } | null)?.kind);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !kind.success) throw new StarterTemplateError("invalid");
+  return raw as ViewTemplate;
+}
+
+/** Reads starter templates from `<home>/shell-templates/<id>/`. */
 export class StarterLibrary {
-  private readonly root: string | null;
+  private readonly homePath: string;
 
   constructor(options: { homePath: string }) {
-    this.root = resolveWithinHome(options.homePath, TEMPLATE_FOLDER);
+    this.homePath = options.homePath;
   }
 
   async load(id: StarterId): Promise<Starter> {
     const starterId = StarterIdSchema.parse(id);
-    if (!this.root) throw new StarterTemplateError("missing");
-    const space = StarterSpaceFileSchema.safeParse(await this.readJson(starterId, "space.json"));
+    const space = StarterSpaceFileSchema.safeParse(await readTemplateJson(this.homePath, starterId, "space.json"));
     if (!space.success) throw new StarterTemplateError("invalid");
-    const home = await this.readJson(starterId, space.data.home);
-    const kind = ViewKindSchema.safeParse((home as { kind?: unknown } | null)?.kind);
-    if (!home || typeof home !== "object" || Array.isArray(home) || !kind.success) throw new StarterTemplateError("invalid");
+    const home = viewTemplate(await readTemplateJson(this.homePath, starterId, space.data.home));
     const { name, summary, theme, composer } = space.data;
-    return { id: starterId, name, summary, theme, composer, home: home as ViewTemplate };
-  }
-
-  /** One bounded JSON file inside the starter's own folder; symlinks are refused. */
-  private async readJson(id: StarterId, file: string): Promise<unknown> {
-    const root = this.root!;
-    try {
-      const folder = join(root, id);
-      if ((await realpath(folder)) !== join(await realpath(root), id)) throw new StarterTemplateError("invalid");
-      const path = join(folder, file);
-      const stats = await lstat(path);
-      if (!stats.isFile() || stats.size > MAX_FILE_BYTES) throw new StarterTemplateError("invalid");
-      return JSON.parse(await readFile(path, "utf8")) as unknown;
-    } catch (error) {
-      if (error instanceof StarterTemplateError) throw error;
-      if (error instanceof SyntaxError) throw new StarterTemplateError("invalid");
-      if (code(error) === "ENOENT" || code(error) === "ENOTDIR") throw new StarterTemplateError("missing");
-      throw error;
-    }
+    return { id: starterId, name, summary, theme, composer, home };
   }
 }
 

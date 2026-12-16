@@ -9,7 +9,7 @@
  */
 import { useState } from "react";
 import { normalizeOsViewMode, type OsViewMode } from "@matrix-os/contracts";
-import { ClockIcon, LayoutGridIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
+import { ClockIcon, HomeIcon, LayoutGridIcon, MessageSquareIcon, MonitorIcon, Settings as SettingsIcon, ShieldIcon, SparklesIcon, type LucideIcon } from "@/lib/hugeicons";
 import { Settings } from "@/components/Settings";
 import {
   DropdownMenu,
@@ -31,12 +31,19 @@ const VIEWS: Record<OsViewMode, { label: string; Icon: LucideIcon }> = {
   blackboard: { label: "Blackboard", Icon: SparklesIcon },
 };
 
+/** Views the system button opens. `home` is left out while home is open. */
+export interface SystemPlaces {
+  chats?(): void;
+  home?(): void;
+}
+
 export interface SystemButtonProps {
   /** Opens Versions of the open view; left out while there is no view. */
   onVersions?(): void;
+  places?: SystemPlaces;
 }
 
-export function SystemButton({ onVersions }: SystemButtonProps) {
+export function SystemButton({ onVersions, places }: SystemButtonProps) {
   const safeMode = useSafeMode((state) => state.active);
   const toggleSafeMode = useSafeMode((state) => state.toggle);
   const mode = useDesktopMode((state) => state.mode);
@@ -57,6 +64,7 @@ export function SystemButton({ onVersions }: SystemButtonProps) {
             <SettingsIcon aria-hidden />
             Settings
           </DropdownMenuItem>
+          <PlaceItems places={places} />
           {onVersions ? (
             <DropdownMenuItem onSelect={onVersions}>
               <ClockIcon aria-hidden />
@@ -84,6 +92,25 @@ export function SystemButton({ onVersions }: SystemButtonProps) {
       </DropdownMenu>
       {/* Mounted on demand: Settings is heavy and the board should not load it up front. */}
       {settingsOpen ? <Settings open onOpenChange={setSettingsOpen} defaultSection="agents-providers" /> : null}
+    </>
+  );
+}
+
+function PlaceItems({ places }: { places?: SystemPlaces }) {
+  return (
+    <>
+      {places?.home ? (
+        <DropdownMenuItem onSelect={places.home}>
+          <HomeIcon aria-hidden />
+          Home
+        </DropdownMenuItem>
+      ) : null}
+      {places?.chats ? (
+        <DropdownMenuItem onSelect={places.chats}>
+          <MessageSquareIcon aria-hidden />
+          Chats
+        </DropdownMenuItem>
+      ) : null}
     </>
   );
 }
