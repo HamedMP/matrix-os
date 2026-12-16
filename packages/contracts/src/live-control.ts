@@ -135,3 +135,22 @@ export const LiveControlCapabilitiesSchema = z.object({
   screens: z.array(z.enum(LIVE_CONTROL_SCREENS)).max(LIVE_CONTROL_SCREENS.length),
 }).strict();
 export type LiveControlCapabilities = z.infer<typeof LiveControlCapabilitiesSchema>;
+
+export const LIVE_CONTROL_ACTION_SPEEDS = ["deliberate", "balanced", "fast"] as const;
+export type LiveControlActionSpeed = (typeof LIVE_CONTROL_ACTION_SPEEDS)[number];
+/** Pause before each command, so the owner can follow what happens. */
+export const LIVE_CONTROL_ACTION_PACE_MS: Record<LiveControlActionSpeed, number> = { deliberate: 800, balanced: 150, fast: 0 };
+export const LIVE_CONTROL_INSTRUCTIONS_MAX = 4000;
+
+/** The owner's Live Control preferences. `revision` guards against a lost update. */
+export const LiveControlSettingsSchema = z.object({
+  version: z.literal(1),
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  actionSpeed: z.enum(LIVE_CONTROL_ACTION_SPEEDS),
+  /** Play the model's spoken replies. Written replies always show. */
+  voiceReplies: z.boolean(),
+  /** Standing instructions added to every session. Never sent anywhere but the live model. */
+  instructions: z.string().max(LIVE_CONTROL_INSTRUCTIONS_MAX),
+}).strict();
+export type LiveControlSettings = z.infer<typeof LiveControlSettingsSchema>;
+export const DEFAULT_LIVE_CONTROL_SETTINGS: LiveControlSettings = { version: 1, revision: 0, actionSpeed: "balanced", voiceReplies: false, instructions: "" };
