@@ -13,7 +13,8 @@ function fundedBackgroundOrigin(raw: string): string {
 }
 const AnthropicResult = z.object({ stop_reason: z.literal("end_turn"), content: z.array(z.object({ type: z.literal("text"), text: z.string().max(64000) })).max(32) });
 const OpenAiResult = z.object({ choices: z.array(z.object({ finish_reason: z.literal("stop"), message: z.object({ content: z.string().max(64000), tool_calls: z.array(z.never()).max(0).optional() }) })).length(1) });
-async function readResult(response: Response, signal: AbortSignal): Promise<unknown> {
+/** Reads a bounded JSON body (256 KB), cancelling the stream on abort or overflow. */
+export async function readResult(response: Response, signal: AbortSignal): Promise<unknown> {
     if (!response.body)
         throw new Error("App AI response unavailable");
     const reader = response.body.getReader();

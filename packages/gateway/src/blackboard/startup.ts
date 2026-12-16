@@ -8,7 +8,16 @@ import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Kysely } from "kysely";
-import type { RequestPrincipal } from "../request-principal.js";
+import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
+import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
+import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
+import type { FundedAiFundingSummaryReader } from "../funded-ai-funding-summary-client.js";
+import { isDelegatedRunPrincipal, type RequestPrincipal } from "../request-principal.js";
+import { ComposeService, type ComposeRunner } from "./compose.js";
+import { createComposeRoutes } from "./compose-routes.js";
+import { createComposeRunner } from "./compose-runner.js";
+import { createSourceSampler, samplingPermissions } from "./compose-sources.js";
+import { ComposeTurnStore } from "./compose-store.js";
 import { createBlackboardGate } from "./flag.js";
 import { LiveSources } from "./live.js";
 import { createBlackboardOps, type BlackboardOpsDeps } from "./ops/index.js";
@@ -25,6 +34,7 @@ import { createBlockCatalog, viewValidator } from "./validate.js";
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
 const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
 const CACHE_SWEEP_EVERY_MS = 60_000;
+const COMPOSE_SWEEP_EVERY_MS = 60_000;
 
 interface StartupLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -48,6 +58,15 @@ export interface BlackboardStartupOptions {
   machineOwners?: readonly string[];
   env: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
+  /** Compose turns (B3). Without a provider snapshot reader, compose routes answer 503. */
+  compose?: {
+    providers?: { getSnapshot(options?: { signal?: AbortSignal }): Promise<AiProviderSnapshotV3> };
+    fundedCredentialProvider?: MatrixFundedCredentialProvider;
+    fundedAdmission?: FundedAdmissionQueue;
+    fundingSummary?: FundedAiFundingSummaryReader;
+    /** Replaces the model runner (tests and the integration lane). */
+    run?: ComposeRunner;
+  };
   log?: StartupLog;
 }
 
@@ -74,8 +93,12 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   // 1-2. Storage.
   const catalog = createBlockCatalog();
   const repository = new BlackboardRepository(options.kysely, { validate: viewValidator(catalog) });
+  const turnStore = new ComposeTurnStore(repository.kysely);
   try {
     await repository.bootstrap();
+    // 3. Turns a previous process left running end as failed.
+    const orphans = await turnStore.failOrphans();
+    if (orphans > 0) log.warn("[blackboard] marked interrupted compose turns failed", { count: String(orphans) });
   } catch (error) {
     log.error("[blackboard] storage failed to start; blackboard routes are not mounted", { error: errorName(error) });
     return null;
@@ -114,6 +137,22 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   const resolver = createSourceResolver({ ops, cache, log });
   live = new LiveSources({ ops, views: repository, resolver, log, broadcast: (ownerId, viewId, frame) => hub.broadcastView(ownerId, viewId, frame) });
 
+  // 6. Compose turns: the kernel tool factory gets these dependencies per turn, resolved now.
+  const composeOptions = options.compose;
+  const fundedProvider = composeOptions?.fundedCredentialProvider;
+  const compose = composeOptions?.providers ? new ComposeService({
+    repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log,
+    ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
+    sampleSources: createSourceSampler(createBlackboardOps({
+      ...options.ops, permissions: samplingPermissions, views: service, log,
+      ...(options.machineOwners ? { machineOwners: options.machineOwners } : {}),
+    })),
+    run: composeOptions.run ?? createComposeRunner({
+      homePath: options.homePath, env: options.env as NodeJS.ProcessEnv,
+      ...(fundedProvider ? { funded: { provider: fundedProvider, ...(composeOptions.fundedAdmission ? { admission: composeOptions.fundedAdmission } : {}) } } : {}),
+    }),
+  }) : null;
+
   // 5. Timers: purge old soft-deleted views daily; retry a lagging mirror.
   const timers: Array<ReturnType<typeof setInterval>> = [];
   timers.push(setInterval(() => {
@@ -127,9 +166,14 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     }, MIRROR_RETRY_EVERY_MS));
   }
   timers.push(setInterval(() => cache.sweep(), CACHE_SWEEP_EVERY_MS));
+  if (compose) timers.push(setInterval(() => compose.sweep(), COMPOSE_SWEEP_EVERY_MS));
   for (const timer of timers) timer.unref?.();
 
   // 7. Routes last.
+  options.app.route("/api/blackboard", createComposeRoutes({
+    compose, gate, getUserId: options.getUserId, isComposeCaller: (c) => !isDelegatedRunPrincipal(c),
+    ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
+  }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
     service, gate, getUserId: options.getUserId, data: resolver,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
@@ -173,6 +217,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
 
   return {
     async close() {
+      compose?.close();
       for (const timer of timers) clearInterval(timer);
       timers.length = 0;
       live?.close();

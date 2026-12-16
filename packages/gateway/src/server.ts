@@ -1808,7 +1808,7 @@ export async function createGateway(config: GatewayConfig) {
       homePath, runtimeOwnerId: terminalRuntimeOwnerId, chatService: localChatImportLifecycle.chatService, chatOutbox: chatRepository,
       agents: codingAgentWorkspaceRuntime, agentEvents: terminalAgents.events, notificationDb: kyselyInstance, usage: usageHistory,
       routines: cronService, memory: createMemoryStore(dispatcher.db), db: queryEngine,
-    }) });
+    }), compose: { providers: aiProviderService, fundedCredentialProvider, fundedAdmission, fundingSummary: fundedAiFundingSummaryReader } });
 
   const socialRoutes = await registerGatewaySyncAndSocialRoutes({
     app, appDb, homePath, queryEngine, syncDeps,

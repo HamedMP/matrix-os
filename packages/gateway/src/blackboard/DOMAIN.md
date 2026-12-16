@@ -49,6 +49,9 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 | Message ids per `chats.stream` stream (`ops/chats.ts`) | 500 | oldest dropped | released with the stream's `close()`, which also clears its debounce timer and outbox sink |
 | Source cache (`sources.ts`) | 200 entries and 8 MB per owner, 50 owners | 30 s TTL; LRU past the caps; swept every minute | `close()` clears it and the sweep timer |
 | Live sources (`live.ts`) | 12 per view, 60 per owner (the rest answer `busy`) | released when the last subscriber of the view leaves (unsubscribe, disconnect, idle sweep, dead send) | `close()` closes every stream and poll timer before the hub drains |
+| Compose turns (`compose-turns.ts`) | 256 turns; 1 running per view, 3 per owner, 30 started a minute per owner; 256 owners in the rate window | finished turns swept 10 minutes after they end (every minute); waiting turns 10 minutes after their question timed out; a full registry evicts the oldest finished turn, never a running one | `close()` refuses new turns, aborts running ones and discards every draft |
+| Turn drafts (`compose-drafts.ts`) | one per turn, 256 KB, 200 ops; patches 50 ops and 24 KB each | dropped with the turn | dropped with the turn |
+| Source samples (`compose-sources.ts`) | one per turn, 24 operations, 3 rows of 600 characters each | dropped with the turn | none needed |
 
 ## App OS operations (`ops/`)
 
@@ -58,8 +61,17 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 
 `POST /api/blackboard/views/:id/data` (8 KB body) resolves only sources stored in the view, through `ops/`: write operations (`APP_OS_WRITE_OPERATIONS`) are never run as sources, `{{ state.x }}` and `{{ params.x }}` in inputs are filled first, and each source has its own 10 s timeout, so one slow source answers `unavailable` and the rest render (the timed-out call is not aborted; its result is dropped). Operation results are capped at 10,000 rows (marked `truncated`) and cached 30 s per view and input. Derived sources are transformed in the gateway, and every result is projected to the fields the view's bindings and their blocks name (`boundFields`). Live sources follow `/ws/blackboard` subscriptions: subscribe operations push `source.changed` as events arrive (Chat messages from the Chat outbox; notifications by a 15 s re-read inside the handler), calls are polled every 15 s and sent only when changed. `machineOwners` limits operations over the machine's own data to its owners; Chats and views stay per principal.
 
+## Compose turns (`compose*.ts`)
+
+`POST /api/blackboard/compose` (16 KB, owner from the shell, never an agent run's bearer) resolves the model route from the Provider V3 snapshot exactly as bots do (`compose-routing.ts`, `bots/route-resolver.ts`), checks the Matrix AI budget for funded routes, then admits the turn synchronously against the limits above and answers 202 with the turn id. A refusal (no route, no budget, limits) starts nothing, stores nothing and spends no rate slot. The turn runs either through the kernel (`runComposeKernelTurn`: the Agent SDK with only the eight blackboard tools, for the owner's own Anthropic key) or through the funded relay loop (`compose-funded.ts`: each request leased, queued in the funded admission queue and tagged `x-matrix-funded-claim-key: compose-<turnId>`, so the relay holds and settles it as it does for App AI and bots). Both register the same tool definitions from the turn's `BlackboardToolDeps` (`compose-workspace.ts`), resolved when the turn starts.
+
+Patches change only the turn's in-memory draft and stream as `compose.op`; `views_commit` writes the view and any staged space change in one transaction (`compose-commit.ts`), tagging the version with the turn id. A view the owner edited meanwhile is rebased once when the two touched different nodes (checked node by node after replaying the ops); otherwise the turn fails `view_changed` and the owner's edit stays. A stop or the 90 s clock (paused while a `views_ask` waits) aborts the model and drops the draft; a stop that arrives during the commit transaction waits for its outcome. A question unanswered for 2 minutes stops the turn as `waiting` and keeps its draft 10 minutes; an answer in that time resumes it. `blackboard_compose_turn` keeps one row per turn; startup marks rows left `running` or `waiting` as `failed` (`restarted`).
+
 ## Deferred to later layers
 
 - The host grant route behind the trust prompt (`ViewPermissions.grant`), and write-triggered re-fetch of sources reading the same table.
-- B: compose routes and turns, `blackboard_compose_turn`, publishing routes.
+- B4: the `matrix-blackboard` skill and evals; committing only the valid part after two failed repair rounds (B3 fails the turn `invalid` instead); light and strong model choice on Auto.
+- Compose on Bedrock-backed Matrix AI models (their relay accepts only streamed chat completions) and on harness routes (ChatGPT plan, Claude login, Pi, OpenCode, Hermes).
+- C5: `blocks_create` builds owner-made blocks; until then it answers `blocks_unavailable`.
+- Publishing routes.
 - C4: theme contrast on space changes; Electron Desktop's WebSocket auth path arrives with stack D.

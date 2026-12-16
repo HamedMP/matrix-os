@@ -24,6 +24,7 @@ import {
   type SpacePatch,
 } from "@matrix-os/contracts/blackboard";
 import { newViewId } from "./ids.js";
+import { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationError, type ViewValidator } from "./repository-errors.js";
 import { createBlackboardTables, iso, jsonb, parseJson, type BlackboardDatabase, type BlackboardViewTable } from "./tables.js";
 
 export const BLACKBOARD_SNAPSHOT_EVERY = 50;
@@ -41,35 +42,8 @@ export const DEFAULT_SPACE: Space = {
   composer: { rest: "center", voice: "tap", model: "auto" },
 };
 
-export class BlackboardConflictError extends Error {
-  constructor(readonly latestRevision: number, readonly reason: "stale" | "home-view" = "stale") {
-    super("Blackboard conflict");
-    this.name = "BlackboardConflictError";
-  }
-}
-
-export class BlackboardNotFoundError extends Error {
-  constructor() {
-    super("Blackboard view not found");
-    this.name = "BlackboardNotFoundError";
-  }
-}
-
-export interface ValidationIssue {
-  rule: string;
-  message: string;
-  nodeId?: string;
-}
-
-/** Design-rule check run inside the write transaction (see validate.ts). Restores skip it: recovery is never blocked. */
-export type ViewValidator = (view: BlackboardView, author: "owner" | "kernel", turnText?: string) => ValidationIssue[];
-
-export class BlackboardValidationError extends Error {
-  constructor(readonly issues: ValidationIssue[]) {
-    super("Blackboard validation failed");
-    this.name = "BlackboardValidationError";
-  }
-}
+export { BlackboardConflictError, BlackboardNotFoundError, BlackboardValidationError } from "./repository-errors.js";
+export type { ValidationIssue, ViewValidator } from "./repository-errors.js";
 
 export interface SpaceResponse {
   space: Space;
@@ -173,11 +147,11 @@ export class BlackboardRepository {
     return this.spaceResponse(row);
   }
 
-  async patchSpace(ownerId: string, input: { baseRevision: number; mutationId: string; patch: SpacePatch }): Promise<SpaceResponse> {
+  async patchSpace(ownerId: string, input: { baseRevision: number; mutationId: string; patch: SpacePatch }, db?: Db): Promise<SpaceResponse> {
     const mutationId = MutationIdSchema.parse(input.mutationId);
     const patch = SpacePatchSchema.safeParse(input.patch);
     if (!patch.success) throw invalid("The space change is not valid");
-    return this.kysely.transaction().execute(async (tx) => {
+    return this.inTransaction(db, async (tx) => {
       await this.getOrCreateSpace(ownerId, tx);
       const row = await tx.selectFrom("blackboard_space").selectAll().where("owner_id", "=", ownerId).forUpdate().executeTakeFirstOrThrow();
       if (ids(row.recent_mutation_ids).includes(mutationId)) return this.spaceResponse(row);
@@ -236,15 +210,16 @@ export class BlackboardRepository {
 
   async createView(
     ownerId: string,
-    input: { kind: string; name: string; spec: Omit<BlackboardView, "id"> | Record<string, unknown>; createdBy: "owner" | "kernel"; forkedFrom?: string; turnText?: string },
+    input: { kind: string; name: string; spec: Omit<BlackboardView, "id"> | Record<string, unknown>; createdBy: "owner" | "kernel"; forkedFrom?: string; turnText?: string; id?: string; turnId?: string },
+    db?: Db,
   ): Promise<{ id: string; revision: number; forkedFrom: string | null }> {
     const kind = ViewKindSchema.safeParse(input.kind);
     if (!kind.success) throw invalid("Unknown view kind");
     const createdBy = AuthorSchema.parse(input.createdBy);
-    const id = newViewId();
+    const id = input.id ?? newViewId();
     const view = validView({ ...input.spec, id, kind: kind.data, name: input.name });
     this.checkRules(view, createdBy, input.turnText);
-    return this.kysely.transaction().execute(async (tx) => {
+    return this.inTransaction(db, async (tx) => {
       const { space } = await this.lockSpace(tx, ownerId);
       if (space.views.length >= BLACKBOARD_LIMITS.maxViewsPerSpace) throw invalid("This space already has the most views it can hold", "max-views");
       await tx
@@ -253,7 +228,7 @@ export class BlackboardRepository {
         .execute();
       await tx
         .insertInto("blackboard_view_version")
-        .values(versionRow(id, 1, [{ op: "replace", path: "", value: view }], [], view, { summary: input.forkedFrom ? "Forked" : "Created", author: createdBy }))
+        .values(versionRow(id, 1, [{ op: "replace", path: "", value: view }], [], view, { summary: input.forkedFrom ? "Forked" : "Created", author: createdBy, ...(input.turnId ? { turnId: input.turnId } : {}) }))
         .execute();
       await this.setSpaceViews(tx, ownerId, [...space.views, id]);
       return { id, revision: 1, forkedFrom: input.forkedFrom ?? null };
@@ -289,12 +264,13 @@ export class BlackboardRepository {
     ownerId: string,
     id: string,
     input: { baseRevision: number; mutationId: string; ops: JsonPatchOp[]; summary: string; author: "owner" | "kernel"; turnId?: string; turnText?: string },
+    db?: Db,
   ): Promise<{ revision: number }> {
     const mutationId = MutationIdSchema.parse(input.mutationId);
     const ops = JsonPatchSchema.safeParse(input.ops);
     if (!ops.success) throw invalid("The patch is not valid");
     const author = AuthorSchema.parse(input.author);
-    return this.kysely.transaction().execute(async (tx) => {
+    return this.inTransaction(db, async (tx) => {
       const row = await this.liveRow(tx, ownerId, id, true);
       if (ids(row.recent_mutation_ids).includes(mutationId)) return { revision: Number(row.revision) };
       if (Number(row.revision) !== input.baseRevision) throw new BlackboardConflictError(Number(row.revision));
@@ -436,6 +412,12 @@ export class BlackboardRepository {
   }
 
   // ── Internals ──────────────────────────────────────────────────────────
+
+  /** Joins the caller's transaction when given one, so several writes commit or roll back together. */
+  private inTransaction<T>(db: Db | undefined, run: (tx: Transaction<BlackboardDatabase>) => Promise<T>): Promise<T> {
+    if (db?.isTransaction) return run(db as Transaction<BlackboardDatabase>);
+    return (db ?? this.kysely).transaction().execute(run);
+  }
 
   private async writeRevision(
     tx: Transaction<BlackboardDatabase>,

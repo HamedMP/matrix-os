@@ -43,16 +43,16 @@ export interface BlackboardRouteDeps {
   data?: SourceResolver;
 }
 
-class UnavailableError extends Error {}
+export class UnavailableError extends Error {}
 class UnauthorizedError extends Error {}
 class GateClosedError extends Error {}
-class BadRequestError extends Error {}
+export class BadRequestError extends Error {}
 
-function tooLarge(c: Context) {
+export function tooLarge(c: Context) {
   return c.json({ error: "Request body too large" }, 413);
 }
 
-async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
+export async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   let raw: unknown;
   try {
     raw = await c.req.json();
@@ -77,7 +77,7 @@ function query<T extends z.ZodType>(c: Context, schema: T): z.infer<T> {
   return parsed.data;
 }
 
-function fail(c: Context, error: unknown) {
+export function fail(c: Context, error: unknown) {
   if (isRequestPrincipalError(error)) {
     const mapped = mapRequestPrincipalError(error, "Blackboard request failed");
     if (mapped.log) console.error("[blackboard/routes] Request principal misconfigured:", error.name);
@@ -99,26 +99,27 @@ function fail(c: Context, error: unknown) {
   return c.json({ error: "Blackboard request failed" }, 500);
 }
 
+/** The owner of the request: 401 without one, 404 while the blackboard is off. */
+export async function requireOwner(deps: Pick<BlackboardRouteDeps, "getUserId" | "gate">, c: Context): Promise<string> {
+  let userId: string;
+  try {
+    userId = deps.getUserId(c);
+  } catch (error) {
+    if (isRequestPrincipalError(error)) throw error;
+    throw new UnauthorizedError();
+  }
+  if (!userId) throw new UnauthorizedError();
+  if (!(await deps.gate.isEnabled())) throw new GateClosedError();
+  return userId;
+}
+
 export function createBlackboardRoutes(deps: BlackboardRouteDeps): Hono {
   const app = new Hono();
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: tooLarge });
 
-  async function owner(c: Context): Promise<string> {
-    let userId: string;
-    try {
-      userId = deps.getUserId(c);
-    } catch (error) {
-      if (isRequestPrincipalError(error)) throw error;
-      throw new UnauthorizedError();
-    }
-    if (!userId) throw new UnauthorizedError();
-    if (!(await deps.gate.isEnabled())) throw new GateClosedError();
-    return userId;
-  }
-
   const handle = (run: (c: Context, userId: string) => Promise<Response>) => async (c: Context) => {
     try {
-      return await run(c, await owner(c));
+      return await run(c, await requireOwner(deps, c));
     } catch (error) {
       return fail(c, error);
     }

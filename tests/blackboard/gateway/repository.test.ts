@@ -39,7 +39,7 @@ describe("BlackboardRepository", () => {
     const tables = await sql<{ table_name: string }>`
       SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'blackboard_%' ORDER BY table_name
     `.execute(repository.kysely);
-    expect(tables.rows.map((row) => row.table_name)).toEqual(["blackboard_space", "blackboard_view", "blackboard_view_grant", "blackboard_view_version"]);
+    expect(tables.rows.map((row) => row.table_name)).toEqual(["blackboard_compose_turn", "blackboard_space", "blackboard_view", "blackboard_view_grant", "blackboard_view_version"]);
   });
 
   describe("space", () => {
