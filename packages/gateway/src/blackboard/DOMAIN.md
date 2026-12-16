@@ -4,7 +4,7 @@ Owns the owner's blackboard space, views and view versions, and the `home/shell/
 
 ## Source of truth
 
-- Owner Postgres is canonical: `blackboard_space` (one row per owner), `blackboard_view`, `blackboard_view_version` (append only, cascades with its view).
+- Owner Postgres is canonical: `blackboard_space` (one row per owner), `blackboard_view`, `blackboard_view_version` (append only, cascades with its view), `blackboard_view_grant` (risky scopes the owner approved per view; cascades with its view).
 - `home/shell/space.json` and `home/shell/views/<id>.json` are a write-behind mirror. It is never read on the hot path. It is imported only when the owner has no views in Postgres (a restore or a move), in one transaction, and only files that pass `parseView` with a matching id are imported.
 - `home/shell/` is owner data: listed in the host bundle's protected paths and in template sync's user-owned prefixes.
 
@@ -45,8 +45,14 @@ The validator (`validate.ts`) runs inside the write transaction through the repo
 | Views per connection | 20 | unsubscribe | cleared with the connection |
 | Gate cache (`flag.ts`) | one entry | 5 minutes (30 seconds after a failure) | none needed |
 | Mirror run (`mirror.ts`) | one in flight plus one follow-up | coalesced | none needed |
+| Agent tabs per `agents.events` stream (`ops/agents.ts`) | 1,024 | oldest dropped; cleared on each snapshot | released with the stream's `close()` |
+
+## App OS operations (`ops/`)
+
+`ops/index.ts` runs App OS operations for a view: known name and kind, strict input, then `ops/permissions.ts` (the caller's live view, else `not_found`; the scope must be one the view's sources or actions need, else `undeclared`; a risky scope needs the owner's grant for that view, else `approval_required` with the view's installation), then the handler, then the contract's output or event schema. Errors leave as App OS codes with fixed messages; the log gets the error name only. A view's scopes are computed by `ops/scopes.ts`, never stored. Backing modules: `apps.ts` `listApps`, the canonical Chat service (`chat/routes.ts`), the workspace session orchestrator and terminal event hub, the notification events store, and the usage history reader. Each is optional; without one its operations answer `unavailable`.
 
 ## Deferred to later layers
 
+- B2: the `POST /views/:id/data` route that calls `ops/`, the host grant route behind the trust prompt (`ViewPermissions.grant`), and live events for `chats.stream` and `notifications.events` (both open with a bounded snapshot today; see the TODOs in `ops/chats.ts` and `ops/notifications.ts`).
 - B: compose routes and turns, `blackboard_compose_turn`, data sources (`POST /views/:id/data`) and their cache, publishing routes.
 - C4: theme contrast on space changes; Electron Desktop's WebSocket auth path arrives with stack D.

@@ -7,11 +7,15 @@
  * exist: chart choice at compose time (B4), theme contrast on space changes (C4).
  */
 import {
+  checkBinding,
   checkViewStructure,
   parseExpression,
+  parseShape,
   type BlackboardView,
+  type DataShape,
   type ViewNode,
 } from "@matrix-os/contracts/blackboard";
+import { APP_OS_OPERATIONS, isAppOsOperationName } from "@matrix-os/contracts/app-os";
 import { BUILT_IN_MANIFESTS, type BlockManifest } from "@matrix-os/blocks/manifests";
 
 export interface BlockCatalog {
@@ -49,6 +53,20 @@ function walk(root: ViewNode, visit: (node: ViewNode, parent: ViewNode | null, d
     visit(node, parent, depth);
     for (const child of [...(node.children ?? [])].reverse()) stack.push([child, node, depth + 1]);
   }
+}
+
+/**
+ * The declared output shape of each operation source. Derived sources, and
+ * operations that declare no shape yet (B2 adds the rest), are `any`.
+ */
+function sourceShapes(view: BlackboardView): Record<string, DataShape> {
+  const shapes: Record<string, DataShape> = {};
+  for (const [name, source] of Object.entries(view.sources ?? {})) {
+    if (!("op" in source) || !isAppOsOperationName(source.op)) continue;
+    const declared = APP_OS_OPERATIONS[source.op].shape;
+    if (declared) shapes[name] = parseShape(declared);
+  }
+  return shapes;
 }
 
 function overridden(node: ViewNode, rule: string): boolean {
@@ -102,6 +120,7 @@ export function validateView(
     message: issue.message,
     ...(issue.nodeId ? { nodeId: issue.nodeId } : {}),
   }));
+  const shapes = sourceShapes(view);
   const heroes: ViewNode[] = [];
   let blocks = 0;
   let hasTabs = false;
@@ -128,6 +147,9 @@ export function validateView(
         issues.push({ rule: "unknown-binding", kind: "hard", nodeId: node.id, message: `${node.type} has no bindable ${prop}` });
       } else if (!parseExpression(expression).ok) {
         issues.push({ rule: "expression", kind: "hard", nodeId: node.id, message: `The binding for ${prop} is not a valid expression` });
+      } else {
+        const misfit = checkBinding({ nodeId: node.id, prop, expression, accepts: manifest.binds[prop]!, sources: shapes });
+        if (misfit) issues.push({ rule: misfit.rule, kind: "hard", nodeId: node.id, message: misfit.message });
       }
     }
     if (options.author === "kernel") {

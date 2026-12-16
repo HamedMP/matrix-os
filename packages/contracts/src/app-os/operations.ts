@@ -12,6 +12,7 @@ import {
   TerminalWorkspaceIdSchema,
 } from "#contracts-root";
 import { isHerdrTerminalRef } from "#herdr-terminals";
+import { APP_OS_PART1_OPERATIONS } from "#app-os/os-operations";
 
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
@@ -30,6 +31,11 @@ interface AppOsOperationBase {
    */
   scope: AppOsScope | null;
   input: z.ZodType;
+  /**
+   * The `DataShape` (spec 2797) of the output, or of each event, so a view's
+   * binding can be checked before it is saved. Operations for apps only omit it.
+   */
+  shape?: string;
 }
 export type AppOsOperation =
   | (AppOsOperationBase & { kind: "call"; output: z.ZodType })
@@ -186,6 +192,7 @@ const operations = {
     event: AppOsTerminalFrameSchema,
     send: AppOsTerminalSendSchema,
   },
+  ...APP_OS_PART1_OPERATIONS,
 } as const satisfies Record<string, AppOsOperation>;
 
 type Operations = typeof operations;
@@ -203,8 +210,11 @@ export function isAppOsOperationName(name: string): name is AppOsOperationName {
   return Object.hasOwn(operations, name);
 }
 
-/** The scope one valid request needs. An attach is `terminal.control` unless it asks for exactly `observe`. */
-export function requiredAppOsScope(name: AppOsOperationName, input: unknown): AppOsScope {
+/**
+ * The scope one valid request needs, or null when the operation needs none.
+ * An attach is `terminal.control` unless it asks for exactly `observe`.
+ */
+export function requiredAppOsScope(name: AppOsOperationName, input: unknown): AppOsScope | null {
   if (name === "permissions.request") return PermissionRequestSchema.parse(input).scope;
   if (name !== "terminal.tab.attach") return operations[name].scope;
   const mode = typeof input === "object" && input !== null && "mode" in input ? input.mode : undefined;

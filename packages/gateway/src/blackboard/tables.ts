@@ -43,10 +43,19 @@ export interface BlackboardViewVersionTable {
   created_at: Timestamp;
 }
 
+/** A risky App OS scope the owner approved for one view (spec 2797 → Security → Scopes). */
+export interface BlackboardViewGrantTable {
+  owner_id: string;
+  view_id: string;
+  scope: string;
+  granted_at: Timestamp;
+}
+
 export interface BlackboardDatabase {
   blackboard_space: BlackboardSpaceTable;
   blackboard_view: BlackboardViewTable;
   blackboard_view_version: BlackboardViewVersionTable;
+  blackboard_view_grant: BlackboardViewGrantTable;
 }
 
 export function jsonb(value: unknown) {
@@ -109,6 +118,15 @@ export async function createBlackboardTables(db: Kysely<BlackboardDatabase>): Pr
       turn_id TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (view_id, revision)
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS blackboard_view_grant (
+      owner_id TEXT NOT NULL,
+      view_id TEXT NOT NULL REFERENCES blackboard_view(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL,
+      granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (owner_id, view_id, scope)
     )
   `.execute(db);
 }
