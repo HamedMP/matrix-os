@@ -21,7 +21,12 @@ const F2_TYPES = [
   "color", "stepper", "input.area", "search", "slider", "date",
 ];
 
-const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES];
+const F3_TYPES = [
+  "app.shelf", "app.grid", "nav.tabs", "nav.segmented", "nav.spaces", "command.palette", "toast", "notification.list",
+  "terminal", "code", "diff", "files.tree", "worktree.list", "preview", "integration.card", "usage.meter",
+];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES];
 
 describe("built-in block manifests", () => {
   it("registers every catalog block once", () => {

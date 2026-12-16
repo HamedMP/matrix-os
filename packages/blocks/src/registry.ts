@@ -16,6 +16,13 @@ import { calendarMonth, calendarWeek } from "./calendar/calendars.js";
 import { chartHeatmap, chartScatter, chartStacked } from "./chart/grids.js";
 import { chartBullet, chartFunnel, chartNumber, chartRing } from "./chart/targets.js";
 import { color, date, inputArea, search, slider, stepper } from "./input/controls.js";
+import { appGrid, appShelf } from "./app/apps.js";
+import { notificationList, toast } from "./app/notices.js";
+import { navSegmented, navSpaces, navTabs } from "./nav/nav.js";
+import { commandPalette } from "./nav/palette.js";
+import { code, diff, terminal } from "./code/source.js";
+import { filesTree, preview, worktreeList } from "./code/projects.js";
+import { integrationCard, usageMeter } from "./system/system.js";
 
 /** Every built-in block. A fixed set, so the registry below never grows at runtime. */
 export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freeze([
@@ -27,6 +34,8 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   progress, listRich, timeline, calendarWeek, calendarMonth, board, gallery, note, avatarStack,
   chartStacked, chartFunnel, chartHeatmap, chartRing, chartBullet, chartScatter, chartNumber,
   color, stepper, inputArea, search, slider, date,
+  appShelf, appGrid, navTabs, navSegmented, navSpaces, commandPalette, toast, notificationList,
+  terminal, code, diff, filesTree, worktreeList, preview, integrationCard, usageMeter,
 ]);
 
 export const blockRegistry: ReadonlyMap<string, BlockDefinition<any>> = new Map(
