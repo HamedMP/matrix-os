@@ -51,6 +51,7 @@ const BaseManifestSchema = z.object({
   publishing: SitePublishingSchema.optional(),
   collaboration: CollaborativeAppManifestDeclarationSchema.optional(),
   listingTrust: z.string().optional(),
+  installed_from: z.unknown().optional(),
   /** When true, the app is not surfaced in the launcher/app list (and not registered). Use to park unfinished apps. */
   hidden: z.boolean().optional(),
   /** OS design systems this app is scoped to. When set, the app is listed only while the shell's active design matches one of these ids. */
@@ -86,6 +87,13 @@ export const AppManifestSchema = z.preprocess(rejectDistributionStatus, BaseMani
   );
 
 export type AppManifest = z.infer<typeof AppManifestSchema>;
+
+export function requiresPrebuiltArtifacts(manifest: AppManifest): boolean {
+  const provenance = manifest.installed_from;
+  return manifest.listingTrust === "community" || (
+    typeof provenance === "object" && provenance !== null && Object.hasOwn(provenance, "store")
+  );
+}
 
 export type ParseResult =
   | { ok: true; manifest: AppManifest }

@@ -49,3 +49,35 @@ it('keeps a separate ordinary build from rewriting dist until public bytes finis
   expect(await readFile(join(dir, 'dist/style.css'), 'utf8')).toBe('/*second*/');
  } finally { resume.resolve(); await Promise.allSettled([publishing, ...(ordinary ? [ordinary] : [])]); }
 }, 15000);
+
+it.each([
+ ['legacy Store provenance', { installed_from: { store: { listingId: 'publisher:event' } } }],
+ ['community trust', { listingTrust: 'community' }],
+])('shares only existing dist for %s without running manifest commands', async (_label, provenance) => {
+ const manifestPath = join(dir, 'matrix.json');
+ const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+ await writeFile(manifestPath, JSON.stringify({ ...manifest, ...provenance }));
+ const platform = { request: vi.fn(async (_slug: string, _method: string, _body: unknown) => ({ id: 'site' })) };
+ const app = new Hono();
+ app.use('*', async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, 'owner'); await next(); });
+ app.route('/', createSiteRoutes({ homePath: home, ownerIds: ['owner'], platform, submissions: null }));
+ const publish = () => app.request('/api/apps/event/site', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewedConfig: {} }) });
+ const orchestrator = new BuildOrchestrator({ concurrency: 1 });
+ const command = vi.spyOn(BuildOrchestrator.prototype as unknown as { runCommand: () => Promise<unknown> }, 'runCommand').mockRejectedValue(new Error('Host commands must not run'));
+ try {
+  expect(await orchestrator.build('event', dir)).toMatchObject({ ok: false, error: { code: 'prebuilt_required' } });
+  const missing = await publish();
+  expect(missing.status).toBe(400);
+  expect(await missing.json()).toMatchObject({ code: 'prebuilt_required' });
+  expect(platform.request).not.toHaveBeenCalled();
+  await mkdir(join(dir, 'dist'));
+  await writeFile(join(dir, 'dist/index.html'), '<html>Installed build</html>');
+  expect((await publish()).status).toBe(200);
+  expect(platform.request.mock.calls[0]?.[2]).toMatchObject({
+   files: [{ path: 'index.html', body: Buffer.from('<html>Installed build</html>').toString('base64') }],
+  });
+  expect(command).not.toHaveBeenCalled();
+ } finally {
+  command.mockRestore();
+ }
+});

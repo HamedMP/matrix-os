@@ -1,0 +1,168 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { isFirstPartyListingId, StoreError } from "@matrix-os/contracts/store";
+import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
+import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { listCommunityInstalls } from "./community-installs.js";
+import type { StorePlatformClient } from "./platform-client.js";
+import { STAGING_SLOTS } from "./staging.js";
+
+const UPDATE_CHECK_CONCURRENCY = 4;
+const UPDATE_CHECK_TIMEOUT_MS = 10_000;
+
+export interface StoreUpdateInfo { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }
+
+async function listFiles(dir: string, prefix = "", depth = 0, out: string[] = []): Promise<string[]> {
+  if (depth > 16 || out.length > 2000) return out;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) await listFiles(join(dir, entry.name), rel, depth + 1, out);
+    else out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * R-MY-5: an app is "edited" when any recorded file (including matrix.json) changed or is missing,
+ * or when the owner added a file. Edited apps are never overwritten.
+ */
+export async function isEdited(homePath: string, slug: string, record: InstallRecord, signal?: AbortSignal): Promise<boolean> {
+  const present = await listFiles(join(homePath, "apps", slug));
+  if (present.some(path => !(path in record.files))) return true;
+  for (const [path, sha] of Object.entries(record.files)) {
+    try {
+      const bytes = await readFile(join(homePath, "apps", slug, path), { signal });
+      if (createHash("sha256").update(bytes).digest("hex") !== sha) return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
+/** The `service.action` pairs of the app's live grant; an app with no entry has none. */
+function liveAccess(grant: CapabilityGrant | null): Set<string> {
+  return new Set(Object.entries(grant?.services ?? {}).flatMap(([service, actions]) => actions.map(action => `${service}.${action}`)));
+}
+
+/**
+ * The access a version declares that the app does not have now. It is measured against the live
+ * grant (system/app-capabilities.json), never against what an earlier install was given, so access
+ * the owner revoked since then counts as new and is asked for again.
+ */
+function newAccess(live: CapabilityGrant | null, next: readonly { id: string; actions: readonly string[] }[]): string[] {
+  const has = liveAccess(live);
+  return next.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).filter(x => !has.has(x));
+}
+
+/** Bound concurrent Store mutations and release each slug when its operation settles. */
+export function createStoreAppMutationGuard() {
+  const active = new Set<string>();
+  return async <T>(slug: string, operation: () => Promise<T>): Promise<T> => {
+    if (active.has(slug) || active.size >= STAGING_SLOTS) throw new StoreError("busy");
+    active.add(slug);
+    try { return await operation(); }
+    finally { active.delete(slug); }
+  };
+}
+
+/** Updates (R-MY-1, R-MY-5): compares each Store-installed community app with its live version. */
+export function createStoreUpdates(options: { homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring>; tables?: StoreAppRegistry | null }) {
+  async function applyUpdate(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
+    if (!options.platform?.artifact) throw new StoreError("unavailable");
+    const record = await readRecord(options.homePath, slug);
+    // A Made by Matrix app has a record too, and no Store update: it ships with Matrix.
+    if (!record || isFirstPartyListingId(record.listingId)) throw new StoreError("not_found");
+    const requireInstalledVersion = async (): Promise<void> => {
+      const current = await readRecord(options.homePath, slug);
+      if (current?.listingId !== record.listingId || current.versionId !== record.versionId) throw new StoreError("conflict");
+      try {
+        if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new StoreError("conflict");
+        throw error;
+      }
+    };
+    await requireInstalledVersion();
+    const signed = await options.platform.artifact(record.listingId);
+    if (signed.listingId !== record.listingId) throw new StoreError("conflict");
+    if (signed.versionId === record.versionId) {
+      await requireInstalledVersion();
+      return { version: record.version };
+    }
+    // A release other than the one the owner reviewed asks again (the page refreshes what it shows).
+    if (expectedVersion && signed.version !== expectedVersion) throw new StoreError("approval_required");
+    const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
+    const approved = new Set(allowNewAccess ? approvedAccess : []);
+    await installCommunityApp({
+      // Its own staging folder for every attempt: never a name another attempt could have.
+      homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${randomUUID()}`,
+      // The new version's tables and columns exist before the old app is replaced.
+      tables: options.tables,
+      // Decided under the owner-file lock, against the grant as it is now, before anything moves.
+      decideGrant: live => {
+        const has = liveAccess(live);
+        if (newAccess(live, signed.capabilities).some(access => !approved.has(access))) throw new StoreError("approval_required");
+        return signed.capabilities.map(c => ({ ...c, actions: c.actions.filter(a => has.has(`${c.id}.${a}`) || approved.has(`${c.id}.${a}`)) }));
+      },
+      checkReplacement: requireInstalledVersion,
+      replaceExisting: replaceWithTrash(options.homePath, slug),
+    });
+    return { version: signed.version };
+  }
+
+  return {
+    async list(): Promise<StoreUpdateInfo[]> {
+      const { homePath, platform } = options;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const deadline = Promise.withResolvers<never>();
+      const timer = setTimeout(() => {
+        const error = new StoreError("unavailable");
+        deadline.reject(error);
+        controller.abort(error);
+      }, UPDATE_CHECK_TIMEOUT_MS).unref();
+
+      async function checkAll(): Promise<StoreUpdateInfo[]> {
+        const apps = (await listCommunityInstalls(homePath)).slice(0, 50);
+        signal.throwIfAborted();
+        if (!apps.length) return [];
+        if (!platform) throw new StoreError("unavailable");
+        const updates: Array<StoreUpdateInfo | undefined> = new Array(apps.length);
+        let cursor = 0;
+        async function worker(client: StorePlatformClient): Promise<void> {
+          while (!signal.aborted && cursor < apps.length) {
+            const index = cursor++;
+            const app = apps[index]!;
+            const record = await readRecord(homePath, app.slug);
+            signal.throwIfAborted();
+            if (!record) continue;
+            const listing = await client.listing(app.listingId, signal);
+            signal.throwIfAborted();
+            if (!listing || listing.version === record.version) continue;
+            updates[index] = {
+              slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
+              edited: await isEdited(homePath, app.slug, record, signal),
+              newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), listing.worksWith),
+            };
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, () => worker(platform)));
+        signal.throwIfAborted();
+        return updates.filter(item => item !== undefined);
+      }
+
+      try { return await Promise.race([checkAll(), deadline.promise]); }
+      finally { clearTimeout(timer); controller.abort(); }
+    },
+    /**
+     * Installs the live version; an edited app is refused. The new grant is the live grant narrowed
+     * to what the new version declares, plus the added access the owner approved. Added access
+     * needs `allowNewAccess` and `approvedAccess` naming every added action (the `newAccess` the
+     * owner was shown), so an update never restores access the owner revoked without asking.
+     */
+    update: applyUpdate,
+  };
+}
