@@ -1,0 +1,7 @@
+{
+  "name": "Desktop",
+  "summary": "Windows on a desktop, a dock of apps and your chats at the side",
+  "theme": { "preset": "night" },
+  "composer": { "rest": "bottom", "voice": "tap", "model": "auto" },
+  "home": "home.json"
+}

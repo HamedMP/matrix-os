@@ -81,6 +81,10 @@ Patches change only the turn's in-memory draft and stream as `compose.op`; `view
 
 Every theme written to the space is resolved and checked for contrast first (`@matrix-os/blocks/theme-check`). A failing theme is refused (`rule: "contrast"`) unless it carries `override: [{ rule: "contrast" }]`. From a compose turn (`space_patch`) the override must carry the turn's id and the owner's words in that turn must ask for low contrast; an override saved earlier stays valid only while the theme is unchanged. The owner's own `PATCH /space` may set it without a turn. A kept override always returns `warning` (and a compose summary ends "Set aside: contrast. Some text in this theme may be hard to read").
 
+## Starter spaces (`starters.ts`, `starter-routes.ts`)
+
+Starters (Desktop, Canvas, Daybook, Orbit) are OS-owned templates in `home/shell-templates/<id>/`: `space.json` (name, summary, theme, composer, home file) and the home view without an id. Template sync manages that folder; it never writes `home/shell/`. `POST /api/blackboard/starters/:id` (1 KB, `{ mutationId }`, id from a fixed list) reads the template fresh from the owner's home (symlinked folders and files over the view cap refused), then in one transaction that holds the space row creates the home view as the owner (revision 1, `forked_from = starter:<id>`, validated like any owner write) and patches the space's home, theme and composer with the same mutation id, so a retry changes nothing and a refused space change rolls the view back. A missing or broken template answers 503, never 404. The service then broadcasts `view.created` and `space.patched` and mirrors.
+
 ## Deferred to later layers
 
 - Write-triggered re-fetch of sources reading the same table.

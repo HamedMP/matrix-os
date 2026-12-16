@@ -1,0 +1,45 @@
+{
+  "kind": "os",
+  "name": "Canvas",
+  "sources": {
+    "apps": { "op": "apps.list" },
+    "agents": { "op": "agents.list", "input": { "limit": 10 }, "live": true }
+  },
+  "root": {
+    "id": "n_canvas",
+    "type": "layout.free",
+    "props": { "zoom": 1, "dots": true, "label": "Canvas" },
+    "children": [
+      {
+        "id": "n_plans",
+        "type": "layout.stack",
+        "layout": { "x": 64, "y": 64, "w": 400, "h": 300 },
+        "props": { "gap": "sm" },
+        "children": [
+          { "id": "n_plans_label", "type": "text", "props": { "text": "Plans", "variant": "caption" } },
+          { "id": "n_todo", "type": "app.live", "bind": { "app": "apps | filter:slug=todo | first" } }
+        ]
+      },
+      {
+        "id": "n_board",
+        "type": "app.window",
+        "layout": { "x": 504, "y": 64, "w": 600, "h": 440 },
+        "bind": { "app": "apps | filter:slug=whiteboard | first" }
+      },
+      {
+        "id": "n_agents_window",
+        "type": "layout.window",
+        "layout": { "x": 64, "y": 400, "w": 400, "h": 260 },
+        "props": { "title": "Agents" },
+        "children": [
+          {
+            "id": "n_agents",
+            "type": "list",
+            "props": { "primary": "agent", "secondary": "project", "meta": "status" },
+            "bind": { "rows": "agents" }
+          }
+        ]
+      }
+    ]
+  }
+}

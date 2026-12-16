@@ -1,0 +1,7 @@
+{
+  "name": "Orbit",
+  "summary": "Your day in the middle, everything else around it",
+  "theme": { "preset": "ember" },
+  "composer": { "rest": "bottom", "voice": "tap", "model": "auto", "style": { "orb": "ember" } },
+  "home": "home.json"
+}

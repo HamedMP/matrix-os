@@ -37,6 +37,8 @@ import { createActionRoutes } from "./action-routes.js";
 import { createOwnerBlockRoutes } from "./owner-block-routes.js";
 import { OwnerBlockStore } from "./owner-block-store.js";
 import { orchestratorBuilder, OwnerBlocks, type OwnerBlockBuilder } from "./owner-blocks.js";
+import { createStarterRoutes } from "./starter-routes.js";
+import { StarterLibrary } from "./starters.js";
 import { TrustBroker } from "./trust.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
@@ -218,6 +220,9 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
   }));
   options.app.route("/api/blackboard", createOwnerBlockRoutes({ blocks: ownerBlocks, trust, gate, getUserId: options.getUserId }));
+  options.app.route("/api/blackboard", createStarterRoutes({
+    service, starters: new StarterLibrary({ homePath: options.homePath }), gate, getUserId: options.getUserId, log,
+  }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
     service, gate, getUserId: options.getUserId, data: resolver,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),

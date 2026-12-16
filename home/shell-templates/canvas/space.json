@@ -1,0 +1,7 @@
+{
+  "name": "Canvas",
+  "summary": "Apps and notes spread out on a plane you can zoom",
+  "theme": { "preset": "studio" },
+  "composer": { "rest": "bottom", "voice": "tap", "model": "auto" },
+  "home": "home.json"
+}
