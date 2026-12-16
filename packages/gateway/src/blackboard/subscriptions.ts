@@ -5,10 +5,13 @@
  * send drops that subscriber after the broadcast loop. `onView` hears when a
  * connection starts or stops following a view (unsubscribe, disconnect, idle
  * sweep or a dead send), which is how live sources start and stop.
+ * `onTrustAnswer` hears the owner's answers to trust prompts; the hub only
+ * validates them, the broker decides.
  */
 import { z } from "zod/v4";
 import { ViewIdSchema } from "@matrix-os/contracts/blackboard";
 import type { RequestPrincipal } from "../request-principal.js";
+import { TrustAnswerSchema, TrustIdSchema, type TrustAnswer } from "./trust.js";
 
 export interface ViewFollowEvent {
   type: "followed" | "released";
@@ -27,7 +30,11 @@ const InboundFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("view.subscribe"), viewId: ViewIdSchema }),
   z.strictObject({ type: z.literal("view.unsubscribe"), viewId: ViewIdSchema }),
   z.strictObject({ type: z.literal("ping") }),
+  z.strictObject({ type: z.literal("trust.answer"), id: TrustIdSchema, answer: TrustAnswerSchema }),
 ]);
+
+/** The owner answered a trust prompt on their own socket (`trust.ts`). */
+export type TrustAnswerListener = (event: { ownerId: string; id: string; answer: TrustAnswer }) => void;
 
 interface Connection {
   ownerId: string;
@@ -43,6 +50,7 @@ export class BlackboardSubscriptionHub {
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly onView?: (event: ViewFollowEvent) => void;
+  private onTrustAnswer: TrustAnswerListener | null = null;
   private closed = false;
 
   constructor(options: { maxSubscribers?: number; idleMs?: number; now?: () => number; onView?: (event: ViewFollowEvent) => void } = {}) {
@@ -54,6 +62,11 @@ export class BlackboardSubscriptionHub {
 
   get size(): number {
     return this.connections.size;
+  }
+
+  /** Set once at startup, after the broker exists. */
+  listenTrustAnswers(listener: TrustAnswerListener): void {
+    this.onTrustAnswer = listener;
   }
 
   viewsFor(connectionId: string): number {
@@ -102,6 +115,12 @@ export class BlackboardSubscriptionHub {
       if (added) this.notify({ type: "followed", ownerId: connection.ownerId, viewId: parsed.viewId, ...(connection.principal ? { principal: connection.principal } : {}) });
     } else if (parsed.type === "view.unsubscribe") {
       if (connection.views.delete(parsed.viewId)) this.notify({ type: "released", ownerId: connection.ownerId, viewId: parsed.viewId });
+    } else if (parsed.type === "trust.answer") {
+      try {
+        this.onTrustAnswer?.({ ownerId: connection.ownerId, id: parsed.id, answer: parsed.answer });
+      } catch (error) {
+        console.error("[blackboard/realtime] Trust listener failed:", error instanceof Error ? error.name : "unknown");
+      }
     } else {
       this.sendTo(connectionId, JSON.stringify({ type: "pong" }));
     }

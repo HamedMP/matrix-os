@@ -7,16 +7,20 @@
  * owner, otherwise the open view with its live data, the running turn's draft
  * and the owner's unsaved edits. The composer starts compose turns that change
  * the board; "Change with Matrix" on a block makes it the composer's target.
+ * Recovery is host-drawn: Undo after each saved turn, Versions from the
+ * system button, and safe mode, which draws the board with the default theme
+ * and composer and without owner-made blocks.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { BlockThemeProvider } from "@matrix-os/blocks";
-import type { ComposerSettings } from "@matrix-os/contracts/blackboard";
 import { ShellNotificationCard } from "@/components/ShellNotificationCard";
 import { ShellNotificationPortal } from "@/components/ShellNotificationPortal";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { HostLayer } from "./host/HostLayer";
 import { Renderer } from "./host/Renderer";
+import { DEFAULT_COMPOSER, DEFAULT_THEME, safeModeView } from "./host/safe-mode";
+import { useSafeMode } from "./host/SafeMode";
 import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./host/styles";
 import type { ComposerModel } from "./host/types";
 import { useBoardWidth, useSpace } from "./host/useBoard";
@@ -26,9 +30,9 @@ import { NodeMenu } from "./select/NodeMenu";
 import { useSelection } from "./select/store";
 import { moveOps } from "./select/tree";
 import { useComposerTarget } from "./select/useTarget";
+import { useUndo } from "./select/useUndo";
+import { Versions } from "./select/Versions";
 
-const DEFAULT_THEME = { preset: "night" } as const;
-const DEFAULT_COMPOSER: ComposerSettings = { rest: "center", voice: "tap", model: "auto" };
 const LOAD_FAILED = "Matrix could not load your board. Try again in a moment.";
 
 export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
@@ -43,8 +47,12 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
   const ask = useStore(compose.store, (state) => state.ask);
   const trust = useStore(compose.store, (state) => state.trust);
   const clearSelection = useSelection((state) => state.clear);
+  const safe = useSafeMode((state) => state.active);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const undo = useUndo(gatewayUrl, compose, doc, space);
 
   const send = (text: string) => {
+    undo.remember(space);
     const context = { ...(board.viewId ? { viewId: board.viewId } : {}), ...(target.nodeId ? { nodeIds: [target.nodeId] } : {}) };
     void compose.send({ text, context });
   };
@@ -52,15 +60,15 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
     const ops = board.editable ? moveOps(board.editable, nodeId, delta) : null;
     if (ops) doc.edit(ops, "Moved a block");
   };
-  const view = board.view;
+  const view = useMemo(() => (safe ? safeModeView(board.view) : board.view), [safe, board.view]);
   const alert = failed || board.failed ? LOAD_FAILED : board.notice;
 
   return (
-    <BlockThemeProvider theme={space?.theme ?? DEFAULT_THEME}>
+    <BlockThemeProvider theme={safe ? DEFAULT_THEME : space?.theme ?? DEFAULT_THEME}>
       <style href={BLACKBOARD_STYLE_ID} precedence="medium">{BLACKBOARD_CSS}</style>
       <main aria-label="Blackboard" className="absolute inset-0" aria-busy={!loaded && !failed}>
         <HostLayer
-          settings={space?.composer ?? DEFAULT_COMPOSER}
+          settings={safe ? DEFAULT_COMPOSER : space?.composer ?? DEFAULT_COMPOSER}
           empty={view === null}
           views={view ? (
             <Renderer
@@ -84,6 +92,11 @@ export function BlackboardSurface({ gatewayUrl }: { gatewayUrl: string }) {
           onAnswer={(questionId, answer) => void compose.answer(questionId, answer)}
           trust={trust}
           onTrustAnswer={(id, answer) => compose.answerTrust(id, answer)}
+          onUndo={undo.undo}
+          onVersions={board.viewId ? () => setVersionsOpen(true) : undefined}
+          panel={versionsOpen && board.viewId ? (
+            <Versions gatewayUrl={gatewayUrl} viewId={board.viewId} onClose={() => setVersionsOpen(false)} onRestored={() => doc.refresh()} />
+          ) : null}
         />
       </main>
       {/* Desktop is not mounted here, so the blackboard hosts the shared notification stack. */}

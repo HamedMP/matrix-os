@@ -93,7 +93,7 @@ export class ComposeClient {
     if (this.busy) return;
     this.starting = true;
     this.early = [];
-    this.set({ phase: thinking(0), ask: null, draft: null });
+    this.set({ phase: thinking(0), ask: null, draft: null, committed: null });
     const turnId = await this.begin(request).finally(() => {
       this.starting = false;
     });
@@ -149,6 +149,12 @@ export class ComposeClient {
   answerTrust(id: string, answer: TrustAnswer): void {
     if (this.state().trust?.id !== id) return;
     if (!this.options.socket.send({ type: "trust.answer", id, answer })) console.warn("[blackboard] trust answer not sent");
+  }
+
+  /** After Undo: the composer shows the outcome and the turn can no longer be undone. */
+  settle(phase: Extract<ComposerPhase, { kind: "done" | "error" }>): void {
+    if (this.busy) return;
+    this.set({ phase, committed: null });
   }
 
   /** Stops listening and polling. A running turn goes on in the gateway; its result shows on the next load. */
@@ -236,7 +242,7 @@ export class ComposeClient {
     if (turn.ended) return;
     this.end(turn);
     const note = summary.trim().slice(0, MAX_NOTE) || "Done";
-    this.set({ phase: { kind: "done", note }, ask: null });
+    this.set({ phase: { kind: "done", note }, ask: null, committed: viewId ? { turnId: turn.id, viewId, revision } : null });
     if (viewId) {
       try {
         await this.options.onCommitted(viewId, revision);

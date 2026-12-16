@@ -31,11 +31,14 @@ import { BlackboardService } from "./service.js";
 import { createSourceResolver, SourceCache } from "./sources.js";
 import { BlackboardSubscriptionHub } from "./subscriptions.js";
 import { createBlockCatalog, viewValidator } from "./validate.js";
+import { createActionRoutes } from "./action-routes.js";
+import { TrustBroker } from "./trust.js";
 
 const PURGE_EVERY_MS = 24 * 60 * 60_000;
 const MIRROR_RETRY_EVERY_MS = 5 * 60_000;
 const CACHE_SWEEP_EVERY_MS = 60_000;
 const COMPOSE_SWEEP_EVERY_MS = 60_000;
+const TRUST_SWEEP_EVERY_MS = 60_000;
 
 interface StartupLog {
   warn(message: string, detail?: Record<string, string>): void;
@@ -134,6 +137,11 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     ...options.ops, permissions, views: service, log,
     ...(options.machineOwners ? { machineOwners: options.machineOwners } : {}),
   });
+  // Trust prompts for risky scopes: answers arrive on the owner's own socket.
+  const trust = new TrustBroker({ permissions, broadcast: (ownerId, frame) => hub.broadcastOwner(ownerId, frame), log });
+  hub.listenTrustAnswers(({ ownerId, id, answer }) => {
+    trust.answer(ownerId, id, answer).catch((error: unknown) => log.warn("[blackboard] trust answer failed", { error: errorName(error) }));
+  });
   const cache = new SourceCache();
   const resolver = createSourceResolver({ ops, cache, log });
   live = new LiveSources({ ops, views: repository, resolver, log, broadcast: (ownerId, viewId, frame) => hub.broadcastView(ownerId, viewId, frame) });
@@ -170,12 +178,17 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     }, MIRROR_RETRY_EVERY_MS));
   }
   timers.push(setInterval(() => cache.sweep(), CACHE_SWEEP_EVERY_MS));
+  timers.push(setInterval(() => trust.sweep(), TRUST_SWEEP_EVERY_MS));
   if (compose) timers.push(setInterval(() => compose.sweep(), COMPOSE_SWEEP_EVERY_MS));
   for (const timer of timers) timer.unref?.();
 
   // 7. Routes last.
   options.app.route("/api/blackboard", createComposeRoutes({
     compose, gate, getUserId: options.getUserId, isComposeCaller: (c) => !isDelegatedRunPrincipal(c),
+    ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
+  }));
+  options.app.route("/api/blackboard", createActionRoutes({
+    service, ops, trust, gate, getUserId: options.getUserId,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),
   }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
@@ -205,6 +218,8 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
           if (!ownerId || !(await gate.isEnabled())) return refuse();
           hub.connect({ connectionId, ownerId, ...(principal ? { principal } : {}), send: (message) => ws.send(message) });
           ws.send(JSON.stringify({ type: "ready" }));
+          // Prompts asked before this shell connected.
+          for (const frame of trust.frames(ownerId)) ws.send(frame);
         } catch (error) {
           log.warn("[blackboard/ws] connection refused", { error: errorName(error) });
           refuse();
@@ -226,6 +241,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
       timers.length = 0;
       live?.close();
       cache.clear();
+      trust.close();
       hub.close();
     },
   };

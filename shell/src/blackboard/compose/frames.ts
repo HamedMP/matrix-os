@@ -9,6 +9,7 @@
  * `trust.answer`. The prompt closes when the gateway resolves it, never before.
  */
 import { z } from "zod/v4";
+import { APP_OS_RISKY_SCOPE_NAMES } from "@matrix-os/contracts/app-os";
 import { JsonPatchSchema, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/blackboard";
 
 /** Live source results can be large; the gateway caps rows, this caps bytes. */
@@ -31,6 +32,8 @@ export const TrustRequestSchema = z.discriminatedUnion("kind", [
     detail: Text(500).optional(),
     options: z.array(z.strictObject({ id: TrustId, label: Text(120), source: Text(80).optional() })).min(1).max(10),
   }),
+  // A view's action needs a risky scope. The host words the risk from its own scope list, never from the gateway.
+  z.strictObject({ kind: z.literal("permission"), id: TrustId, view: Text(60), scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) }),
 ]);
 
 const ServerFrameSchema = z.discriminatedUnion("type", [
@@ -53,7 +56,7 @@ const ServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("compose.done"), turnId: TurnIdSchema, viewId: ViewIdSchema, revision: z.int().min(1).nullable(), summary: Text(2_000) }),
   z.object({ type: z.literal("compose.failed"), turnId: TurnIdSchema, code: Text(40), message: Text(500) }),
   z.object({ type: z.literal("trust.request"), request: TrustRequestSchema }),
-  z.object({ type: z.literal("trust.resolved"), id: TrustId }),
+  z.object({ type: z.literal("trust.resolved"), id: TrustId, outcome: z.enum(["approved", "denied", "expired"]).optional() }),
 ]);
 
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;
