@@ -16,7 +16,12 @@ const CORE_TYPES = [
 /** Stack F layers add the rest of the catalog (spec 2797 plan → Stack F). */
 const F1_TYPES = ["progress", "list.rich", "timeline", "calendar.week", "calendar.month", "board", "gallery", "note", "avatar.stack"];
 
-const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES];
+const F2_TYPES = [
+  "chart.stacked", "chart.funnel", "chart.heatmap", "chart.ring", "chart.bullet", "chart.scatter", "chart.number",
+  "color", "stepper", "input.area", "search", "slider", "date",
+];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES];
 
 describe("built-in block manifests", () => {
   it("registers every catalog block once", () => {

@@ -9,7 +9,7 @@ import { buttonManifest, chipManifest, inputTextManifest, formManifest, type Fie
 import { defineBlock } from "../manifest.js";
 import { quiet } from "../styles.js";
 
-const control: CSSProperties = {
+export const control: CSSProperties = {
   minHeight: 44,
   width: "100%",
   boxSizing: "border-box",
@@ -28,7 +28,7 @@ const VARIANTS: Record<"primary" | "secondary" | "quiet", CSSProperties> = {
   quiet: { background: "transparent", color: "var(--tx)", border: "1px solid var(--ln2)" },
 };
 
-const pressable: CSSProperties = {
+export const pressable: CSSProperties = {
   minHeight: 44,
   padding: "0 calc(var(--space) * 2.25)",
   borderRadius: "var(--r2)",
