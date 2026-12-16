@@ -87,6 +87,12 @@ const SYSTEM = `
 .bb-menu-hint{margin-left:auto;padding-left:16px;color:var(--mu);font-size:12px}
 `;
 
+const SELECT = `
+.bb-node{min-width:0;border-radius:var(--r2)}
+.bb-node[data-selected]{outline:2px solid var(--ac);outline-offset:4px}
+.bb-node-anchor{position:fixed;width:0;height:0;pointer-events:none}
+`;
+
 const TRUST = `
 .bb-trust-layer{position:absolute;inset:0;display:grid;place-items:center;padding:24px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
 .bb-trust{position:static;inset:auto;margin:0;width:min(640px,100%);max-width:none;box-sizing:border-box;padding:20px;border-radius:var(--r4);background:var(--s1);border:1px solid var(--ac);box-shadow:var(--float);color:var(--tx)}
@@ -124,4 +130,4 @@ const MOTION = `
 }
 `;
 
-export const BLACKBOARD_CSS = [BOARD, DOCK, PILL, AROUND, SYSTEM, TRUST, MOTION].join("");
+export const BLACKBOARD_CSS = [BOARD, DOCK, PILL, AROUND, SYSTEM, SELECT, TRUST, MOTION].join("");
