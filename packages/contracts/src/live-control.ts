@@ -154,3 +154,6 @@ export const LiveControlSettingsSchema = z.object({
 }).strict();
 export type LiveControlSettings = z.infer<typeof LiveControlSettingsSchema>;
 export const DEFAULT_LIVE_CONTROL_SETTINGS: LiveControlSettings = { version: 1, revision: 0, actionSpeed: "balanced", voiceReplies: false, instructions: "" };
+
+/** PostHog flag that shows Live Control in a client. The gateway's own gate is separate. */
+export const LIVE_CONTROL_FEATURE_FLAG = "live_control";
