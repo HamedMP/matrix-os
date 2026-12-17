@@ -19,7 +19,7 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import type { Context } from "hono";
-import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
+import { TerminalRateLimitedError, TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
 import {
@@ -28,6 +28,8 @@ import {
 } from "../collaboration/project-fence.js";
 import { z } from "zod/v4";
 import { toShellError } from "./errors.js";
+import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
+import { SHELL_SESSION_CREATE_RATE_LIMIT } from "./routes.js";
 import {
   saveTerminalPasteAsset,
   TERMINAL_PASTE_ASSET_BODY_LIMIT,
@@ -202,6 +204,8 @@ export function createTerminalWorkspaceRoutes(options: {
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
+  /** Tab creation is rate-limited, not count-capped (spec 2772 E4). */
+  tabCreateRateLimiter?: RateLimiter;
   chatTerminals?: {
     prepare(principal: RequestPrincipal, chatId: string): Promise<{ runId?: string; cwd?: string }>;
     bind(principal: RequestPrincipal, input: {
@@ -227,6 +231,7 @@ export function createTerminalWorkspaceRoutes(options: {
   }
   const app = new Hono();
   const mutationLimit = bodyLimit({ maxSize: 16 * 1024 });
+  const tabCreateLimiter = options.tabCreateRateLimiter ?? createRateLimiter(SHELL_SESSION_CREATE_RATE_LIMIT);
   const deleteLimit = bodyLimit({ maxSize: 1024 });
   const pasteLimit = bodyLimit({ maxSize: TERMINAL_PASTE_ASSET_JSON_LIMIT });
   const getResourceOwnerId = (c: Context, principal: RequestPrincipal) => (
@@ -265,6 +270,13 @@ export function createTerminalWorkspaceRoutes(options: {
       const workspaceId = TerminalWorkspaceIdSchema.parse(c.req.param("workspaceId"));
       const body = CreateTabSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
+      if (!tabCreateLimiter.check(getResourceOwnerId(c, principal))) {
+        return c.json(
+          { error: { code: "rate_limited", message: "Too many terminals opened at once" } },
+          429,
+          { "Retry-After": String(Math.ceil(SHELL_SESSION_CREATE_RATE_LIMIT.lockoutMs / 1000)) },
+        );
+      }
       if (body.chatId && (!principal || !options.chatTerminals)) {
         throw new Error("Chat terminal dependencies are unavailable");
       }
@@ -481,9 +493,21 @@ function requestFailure(c: Parameters<typeof runtimeFailure>[0], error: unknown)
 }
 
 function runtimeFailure(c: {
-  json: (body: { error: string }, status: 400 | 404 | 409 | 413 | 500 | 503) => Response;
+  json: (
+    body: { error: string | { code: string; message: string } },
+    status: 400 | 404 | 409 | 413 | 429 | 500 | 503,
+    headers?: Record<string, string>,
+  ) => Response;
 }, error: unknown) {
   console.error("[gateway] terminal workspace request failed", error);
+  // The runtime's own tab rate limit (agent launches share it): the same answer as the route's limiter.
+  if (error instanceof TerminalRateLimitedError) {
+    return c.json(
+      { error: { code: "rate_limited", message: "Too many terminals opened at once" } },
+      429,
+      { "Retry-After": String(error.retryAfterSeconds) },
+    );
+  }
   if (error instanceof ProjectFenceError) {
     if (error.code === "invalid") return c.json({ error: "Invalid request" }, 400);
     if (["not_found", "conflict", "fenced", "scope_required"].includes(error.code)) {
