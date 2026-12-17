@@ -34,7 +34,8 @@ export function matchInstantCommand(request: string, context: InstantContext): L
   }
   if ((match = /^open\s+(?:the\s+)?(.+?)(?:\s+app)?$/i.exec(text))) {
     const wanted = match[1]!.trim().toLowerCase();
-    const app = context.apps.find((name) => name.trim().toLowerCase() === wanted);
+    // "the chats app" still means Chat.
+    const app = context.apps.find((name) => { const known = name.trim().toLowerCase(); return known === wanted || `${known}s` === wanted; });
     return app ? single(parseCommandLine(`open "${app.replace(/(["\\])/g, "\\$1")}"`)) : null;
   }
   return null;

@@ -273,6 +273,30 @@ describe('shared owner Chrome CDP driver', () => {
     expect((await driver.execute({ action: 'tabs' }, signal)).tabs).toHaveLength(2);
     expect(fake.messages.filter(row => row.method === 'Target.createTarget')).toHaveLength(2); await driver.detach();
   });
+  it('closes a tab it opened for automation, and never a tab it did not open', async () => {
+    const { driver, fake, signal } = await rig(); await driver.execute({ action: 'tab_new' }, signal); await driver.execute({ action: 'tab_new' }, signal);
+    expect(await driver.execute({ action: 'tab_close', targetId: 'agent-tab' }, signal)).toMatchObject({ success: true });
+    expect(fake.messages.filter(row => row.method === 'Target.closeTarget').map(row => row.params.targetId)).toEqual(['agent-tab']);
+    expect((await driver.execute({ action: 'tabs' }, signal)).tabs?.map(row => row.targetId)).toEqual(['agent-tab-2']);
+    await expect(driver.execute({ action: 'tab_close', targetId: 'owner-tab' }, signal)).rejects.toMatchObject({ code: 'invalid_action' });
+    expect(fake.messages.filter(row => row.method === 'Target.closeTarget')).toHaveLength(1);
+    await driver.detach();
+  });
+  it('releases the tab in view before closing it, and reads a fresh tab afterwards', async () => {
+    const { driver, fake, signal } = await rig(); await driver.execute({ action: 'snapshot' }, signal);
+    await driver.execute({ action: 'tab_close', targetId: 'agent-tab' }, signal);
+    const methods = fake.messages.map(row => row.method);
+    expect(methods.lastIndexOf('Target.detachFromTarget')).toBeLessThan(methods.lastIndexOf('Target.closeTarget'));
+    expect(methods.lastIndexOf('Target.detachFromTarget')).toBeGreaterThan(-1);
+    expect(await driver.execute({ action: 'snapshot' }, signal)).toMatchObject({ success: true, targetId: 'agent-tab-2' });
+    await driver.detach();
+  });
+  it('still lists a tab left on a browser error page, without an address', async () => {
+    const { driver, fake, signal } = await rig(); await driver.execute({ action: 'tab_new' }, signal);
+    fake.setUrl('chrome-error://chromewebdata/');
+    expect((await driver.execute({ action: 'tabs' }, signal)).tabs).toEqual([{ targetId: 'agent-tab', title: '', url: '' }]);
+    await driver.detach();
+  });
   it('does not classify general target lookup failures as confirmed closures', async () => {
     const { driver, fake, signal } = await rig(); await driver.execute({ action: 'snapshot' }, signal); await driver.detach();
     fake.failLookup({ code: -32000, message: 'No target with given id found' });

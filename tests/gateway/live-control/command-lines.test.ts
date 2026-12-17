@@ -46,6 +46,14 @@ describe("the command grammar", () => {
     ["circle #5", { kind: "circle", element: 5 }],
     ["clear", { kind: "clear" }],
     ["  CLICK   #7  ", { kind: "click", element: 7 }],
+    ["new tab", { kind: "tab_new" }],
+    ['new tab "example.com"', { kind: "tab_new", target: "example.com" }],
+    ["tab 3", { kind: "tab_switch", tab: 3 }],
+    ["close tab 2", { kind: "tab_close", tab: 2 }],
+    ["close tab", { kind: "tab_close", tab: "current" }],
+    ["close all tabs", { kind: "tab_close", tab: "all" }],
+    ["show desktop", { kind: "show", surface: "desktop" }],
+    ["show page", { kind: "show", surface: "page" }],
   ])("parses %s", (line, expected) => {
     const command = parseCommandLine(line);
     expect(command).toEqual(expected);

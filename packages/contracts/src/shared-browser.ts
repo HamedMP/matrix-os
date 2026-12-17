@@ -47,12 +47,15 @@ export const SharedBrowserInputActionSchema = z.discriminatedUnion("action", [
   /** A small picture of the observed page. Reads only; refused while a credential field is visible. */
   z.object({ action: z.literal("capture"), observationId: Reference }).strict(),
 ]);
+/** Closes one tab the Browser opened for automation. The owner's own tabs are
+ * never listed and never closed. Live Control runs only, like the input actions. */
+export const SharedBrowserTabCloseActionSchema = z.object({ action: z.literal("tab_close"), targetId: Reference }).strict();
 /** Base64 JPEG. The cap matches the largest string the Chrome connection accepts in one reply. */
 export const SHARED_BROWSER_FRAME_MAX_BASE64 = 64 * 1024;
 export type SharedBrowserInputAction = z.infer<typeof SharedBrowserInputActionSchema>;
 /** Everything the broker and driver accept. */
 export const SharedBrowserBrokerActionSchema = z.discriminatedUnion("action", [
-  ...SharedBrowserActionSchema.options, ...SharedBrowserInputActionSchema.options,
+  ...SharedBrowserActionSchema.options, ...SharedBrowserInputActionSchema.options, SharedBrowserTabCloseActionSchema,
 ]);
 export type SharedBrowserBrokerAction = z.infer<typeof SharedBrowserBrokerActionSchema>;
 

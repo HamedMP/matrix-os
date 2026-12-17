@@ -242,6 +242,113 @@ describe("a live session", () => {
   });
 });
 
+// Outcome: one page that fails costs one step, not the session; the model can
+// reach the Browser's tabs and the Matrix desktop; and it knows which apps exist.
+describe("a live session beyond one page", () => {
+  it("tells the model a page did not load, shows the owner no screen error, and carries on", async () => {
+    const r = rig();
+    (r.screen.execute as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new LiveScreenError("load_failed"));
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ['open "down.example"', "click #1"] });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(['open "down.example" -> that page did not load', "click #1 -> ok"]);
+    expect(r.frames("error")).toEqual([]);
+  });
+
+  it("tells the model when an address cannot be opened or a tab does not exist", async () => {
+    const r = rig();
+    (r.screen.execute as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new LiveScreenError("bad_address")).mockRejectedValueOnce(new LiveScreenError("no_tab"));
+    await r.session.start();
+    r.call("act", { lines: ['open "nowhere.invalid"', "tab 7"] });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(['open "nowhere.invalid" -> that address cannot be opened', "tab 7 -> no such tab; use the Tabs list"]);
+    expect(r.frames("error")).toEqual([]);
+  });
+
+  it("runs tab commands on the screen, with a new tab's address made a full one", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("act", { lines: ['new tab "example.com"', "tab 2", "close tab 2", "close all tabs"] });
+    await r.settle();
+    const commands = (r.screen.execute as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0]);
+    expect(commands).toEqual([{ kind: "tab_new", target: "https://example.com" }, { kind: "tab_switch", tab: 2 }, { kind: "tab_close", tab: 2 }, { kind: "tab_close", tab: "all" }]);
+  });
+
+  it("stops asking a screen that stays unreachable, and tells the owner once", async () => {
+    const r = rig();
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockRejectedValue(new LiveScreenError("unavailable"));
+    await r.session.start();
+    for (let attempt = 0; attempt < 4; attempt++) { r.call("act", { lines: ['open "example.com"'] }); await r.settle(); }
+    expect(r.frames("error")).toEqual([{ type: "error", code: "unavailable" }]);
+    expect(r.lastResult()?.results[0]).toContain("still unavailable");
+  });
+
+  it("looks at the page for an address and at the desktop for an app", async () => {
+    const shown: string[] = [];
+    const r = rig({ shellActionTimeoutMs: 250 });
+    r.screen.show = (surface) => { shown.push(surface); return true; };
+    const answerShell = async (count: number) => {
+      await vi.waitFor(() => expect(r.frames("shell.action")).toHaveLength(count));
+      const action = r.frames("shell.action").at(-1)!;
+      r.session.receive({ type: "shell.result", actionId: action.type === "shell.action" ? action.actionId : "", ok: true });
+    };
+    await r.session.start();
+    r.call("act", { lines: ['open "Chat"'] });
+    await answerShell(1);
+    await r.settle();
+    expect(shown).toEqual(["desktop"]);
+    r.call("act", { lines: ['open "example.com"'] });
+    // Going back to the page also brings the Browser to the front for the owner.
+    await answerShell(2);
+    await r.settle();
+    expect(r.frames("shell.action").at(-1)).toMatchObject({ kind: "focus", target: "Browser" });
+    r.call("act", { lines: ["show desktop", "show page"] });
+    await answerShell(3);
+    await r.settle();
+    expect(shown).toEqual(["desktop", "page", "desktop", "page"]);
+    expect(r.lastResult()?.results).toEqual(["show desktop -> ok", "show page -> ok"]);
+  });
+
+  it("asks before Enter only when a button beside the cursor calls for it, on a screen that can tell", async () => {
+    const r = rig();
+    const reading = (near: string[]): ScreenReading => ({ id: `d-${near.length}-${Math.random()}`, near, elements: TASKS.map(([role, name], index) => ({ index, role, name })) });
+    await r.session.start();
+    // "Send report" is on the screen, but not by the cursor: Enter runs.
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockResolvedValueOnce(reading(["Attach files"]));
+    r.call("act", { lines: ["press Enter"] });
+    await r.settle();
+    expect(r.frames("review.request")).toEqual([]);
+    expect(r.executed).toHaveLength(1);
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockResolvedValueOnce(reading(["Attach files", "Send message"]));
+    r.call("act", { lines: ["press Enter"] });
+    await vi.waitFor(() => expect(r.frames("review.request")).toHaveLength(1));
+    expect(r.frames("review.request")[0]).toMatchObject({ action: "send" });
+    expect(r.executed).toHaveLength(1);
+    r.session.receive({ type: "stop" });
+    await r.settle();
+  });
+
+  it("says a second surface is not there on a screen that has only one", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("act", { lines: ["show desktop"] });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(["show desktop -> there is only this screen"]);
+  });
+
+  it("names the apps it can open, from the computer and from the client, and opens one the client named", async () => {
+    const r = rig({ clientApps: ["Chat", "Terminal", "Files"], shellActionTimeoutMs: 250 });
+    await r.session.start();
+    await vi.waitFor(() => expect(r.prompt()).toContain("Chat, Terminal, Files, Notes"));
+    r.session.receive({ type: "text", text: "open the chat app" });
+    await vi.waitFor(() => expect(r.frames("shell.action")).toHaveLength(1));
+    expect(r.frames("shell.action")[0]).toMatchObject({ kind: "open", target: "Chat" });
+    expect(r.model.sendText).not.toHaveBeenCalled();
+  });
+});
+
 describe("a live session's lifetime", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

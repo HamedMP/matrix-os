@@ -9,7 +9,7 @@ import { matchInstantCommand } from "./instant-commands.js";
 import type { LiveModelConnect, LiveModelSession, LiveModelToolCall } from "./live-model.js";
 import { buildLiveControlPrompt, describeScreen, LIVE_CONTROL_TOOLS } from "./prompt.js";
 import { assessCommand, reviewActionFor } from "./safety-rules.js";
-import { LiveScreenError, type LiveScreen, type ScreenCommand, type ScreenReading } from "./screen.js";
+import { LiveScreenError, type LiveScreen, type LiveSurface, type ScreenCommand, type ScreenReading } from "./screen.js";
 
 export interface LiveControlSessionOptions {
   sessionId: string;
@@ -18,6 +18,8 @@ export interface LiveControlSessionOptions {
   send(frame: LiveControlServerFrame): void;
   /** Names of the Matrix apps the owner can open. */
   apps(): Promise<readonly string[]>;
+  /** App names the owner's client says it can open, such as its built-in apps. Untrusted labels, already bounded. */
+  clientApps?: readonly string[];
   /** Pause before each command, from the owner's action speed setting. */
   paceMs(): number;
   instructions?: string;
@@ -36,7 +38,17 @@ const STOPPED: Outcome = { text: "stopped", halt: true };
 const shortId = (prefix: string) => `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const ADDRESS = /^(?:https?:\/\/\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#]\S*)?)$/i;
 const isScreenCommand = (command: LiveControlCommand): command is ScreenCommand =>
-  ["click", "type", "select", "press", "scroll", "open"].includes(command.kind);
+  ["click", "type", "select", "press", "scroll", "open", "tab_new", "tab_switch", "tab_close"].includes(command.kind);
+const isTabCommand = (command: LiveControlCommand) => command.kind === "tab_new" || command.kind === "tab_switch" || command.kind === "tab_close";
+const fullAddress = (text: string) => (/^https?:\/\//i.test(text.trim()) ? text.trim() : `https://${text.trim()}`);
+const isBrowserApp = (name: string) => /^(?:the\s+)?(?:matrix\s+)?browser$/i.test(name.trim());
+/** What the model is told when a screen command fails for a reason it can act on. None of these ends the call. */
+const SCREEN_FAILURES: Partial<Record<LiveScreenError["code"], string>> = {
+  unsupported: "not supported on this screen",
+  load_failed: "that page did not load",
+  bad_address: "that address cannot be opened",
+  no_tab: "no such tab; use the Tabs list",
+};
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -74,6 +86,8 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
   let maxTimer: ReturnType<typeof setTimeout> | undefined;
   /** Start times of recent commands; never longer than the per-minute cap. */
   const recentCommands: number[] = [];
+  /** Reads and commands in a row that found no screen. The owner is told once, not every time. */
+  let unreachable = 0;
 
   const log = (message: string, error: unknown) => console.warn(`[live-control] ${message}`, error instanceof Error ? error.name : "UnknownError");
   function send(frame: LiveControlServerFrame) {
@@ -91,6 +105,18 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     idleTimer = setTimeout(() => { void end("idle"); }, LIVE_CONTROL_LIMITS.idleTimeoutMs);
     idleTimer.unref?.();
   }
+  function screenUnavailable(): Outcome {
+    if (unreachable++ === 0) { fail("unavailable"); return { text: "the screen is unavailable", halt: true }; }
+    return { text: "the screen is still unavailable; stop and tell the owner", halt: true };
+  }
+  /** The apps the owner can open: the client's own first, then the ones installed on the computer. */
+  async function appNames(): Promise<string[]> {
+    const installed = await options.apps().catch((error: unknown) => { log("app list unavailable", error); return []; });
+    const seen = new Set<string>();
+    return [...(options.clientApps ?? []), ...installed]
+      .filter((name) => { const key = name.trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
+      .slice(0, LIVE_CONTROL_LIMITS.appsMax);
+  }
   function enqueue(work: () => Promise<void>) {
     active++;
     tail = tail.then(work).catch((error: unknown) => { log("session work failed", error); fail("internal"); }).finally(() => { active--; });
@@ -99,13 +125,14 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
   async function read(signal: AbortSignal): Promise<ScreenReading | Outcome> {
     if (options.screen.phase() === "paused") setPhase("paused");
     try {
-      return await options.screen.observe(signal);
+      const reading = await options.screen.observe(signal);
+      unreachable = 0;
+      return reading;
     } catch (error: unknown) {
       if (signal.aborted) return STOPPED;
       if (error instanceof LiveScreenError && error.code === "busy") { fail("busy"); return { text: "the browser is busy", halt: true }; }
       if (!(error instanceof LiveScreenError)) log("screen read failed", error);
-      fail("unavailable");
-      return { text: "the screen is unavailable", halt: true };
+      return screenUnavailable();
     } finally {
       if (phase === "paused") setPhase("acting");
     }
@@ -134,7 +161,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     });
   }
 
-  function shellAction(kind: "open" | "focus", target: string, signal: AbortSignal): Promise<Outcome> {
+  function shellAction(kind: "open" | "focus", target: string, signal: AbortSignal, surface: LiveSurface | null = isBrowserApp(target) ? "page" : "desktop"): Promise<Outcome> {
     const id = shortId("sa");
     send({ type: "shell.action", actionId: id, kind, target });
     return new Promise<Outcome>((resolve) => {
@@ -145,6 +172,8 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
         pendingShell = undefined;
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
+        // An app or window is part of the desktop; the Browser's page is the other thing a session can look at.
+        if (ok === true && surface) options.screen.show?.(surface);
         resolve(ok === true ? OK : signal.aborted ? STOPPED : { text: ok === false ? "that could not be opened" : "the app did not respond" });
       };
       pendingShell = { id, finish };
@@ -175,7 +204,8 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     if (isOutcome(reading)) return reading;
     let located = locate(command, reading);
     if ("text" in located) return located;
-    const submitLabel = reading.elements.find((element) => /button|link/.test(element.role) && reviewActionFor(element.name))?.name;
+    // Where the screen says which buttons sit by the cursor, Enter is judged by those; otherwise by every button on it.
+    const submitLabel = (reading.near ?? reading.elements.filter((element) => /button|link/.test(element.role)).map((element) => element.name)).find((name) => reviewActionFor(name));
     const decision = assessCommand(command, { element: located.element, submitLabel });
     if (decision.decision === "refuse") {
       fail("refused");
@@ -203,10 +233,10 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     } catch (error: unknown) {
       if (error instanceof LiveScreenError) {
         if (error.code === "screen_changed") return SCREEN_CHANGED;
-        if (error.code === "unsupported") return { text: "not supported on this screen" };
+        const told = SCREEN_FAILURES[error.code];
+        if (told) return { text: told };
         if (error.code === "busy") { fail("busy"); return { text: "the browser is busy", halt: true }; }
-        fail("unavailable");
-        return { text: "the screen is unavailable", halt: true };
+        return screenUnavailable();
       }
       if (signal.aborted) return STOPPED;
       log("command failed", error);
@@ -218,6 +248,11 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     }
     touch();
     return OK;
+  }
+
+  /** Looks at the other part of a two-part screen. Going back to the page brings the Browser forward for the owner. */
+  async function showSurface(surface: LiveSurface, signal: AbortSignal) {
+    if (options.screen.show?.(surface) && surface === "page") await shellAction("focus", "Browser", signal, null);
   }
 
   function overlay(command: Extract<LiveControlCommand, { kind: "point" | "circle" | "clear" }>): Outcome {
@@ -236,11 +271,19 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
       case "wait": await sleep(command.ms, signal); return signal.aborted ? STOPPED : OK;
       case "point": case "circle": case "clear": return overlay(command);
       case "focus": return shellAction("focus", command.target, signal);
+      case "show":
+        if (!options.screen.show) return { text: "there is only this screen" };
+        await showSurface(command.surface, signal);
+        return signal.aborted ? STOPPED : OK;
       case "open":
         if (!ADDRESS.test(command.target.trim())) return shellAction("open", command.target, signal);
-        return runOnScreen({ kind: "open", target: /^https?:\/\//i.test(command.target.trim()) ? command.target.trim() : `https://${command.target.trim()}` }, signal);
+        await showSurface("page", signal);
+        return runOnScreen({ kind: "open", target: fullAddress(command.target) }, signal);
       default:
-        return isScreenCommand(command) ? runOnScreen(command, signal) : { text: "not a command" };
+        if (!isScreenCommand(command)) return { text: "not a command" };
+        // Tabs belong to the Browser, whatever the session was looking at.
+        if (isTabCommand(command)) await showSurface("page", signal);
+        return runOnScreen(command.kind === "tab_new" && command.target ? { kind: "tab_new", target: fullAddress(command.target) } : command, signal);
     }
   }
 
@@ -320,7 +363,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
 
   async function ownerText(text: string) {
     if (ended || !model) return;
-    const instant = matchInstantCommand(text, { apps: await options.apps().catch((error: unknown) => { log("app list unavailable", error); return []; }) });
+    const instant = matchInstantCommand(text, { apps: await appNames() });
     if (instant) {
       await runLines(instant.map((command) => ({ line: command.kind, command })));
       setPhase("idle");
@@ -355,7 +398,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
       send({ type: "state", phase, revision });
       try {
         model = await options.connectModel({
-          system: buildLiveControlPrompt(options.instructions),
+          system: buildLiveControlPrompt(options.instructions, { apps: await appNames(), desktop: Boolean(options.screen.show) }),
           tools: LIVE_CONTROL_TOOLS,
           events: {
             toolCall: (call) => { if (!ended) enqueue(() => handleTool(call)); },
