@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import { createCustomerVpsRoutes } from '../../packages/platform/src/customer-vps-routes.js';
 import { PreviewRuntimeAccessError } from '../../packages/platform/src/preview-runtime-access.js';
+import type { PreviewRuntimeAccessActivator } from '../../packages/platform/src/preview-runtime-activation.js';
 
 describe('managed feature operator activation', () => {
   const secret = 'platform-operator-test-secret';
@@ -38,13 +39,49 @@ describe('managed feature operator activation', () => {
 describe('Preview runtime access activation route', () => {
   const secret = 'platform-operator-test-secret';
   const headers = { authorization: `Bearer ${secret}`, 'content-type': 'application/json' };
-  const body = JSON.stringify({ ownerId: 'user_preview', machineId: '71cf5b5b-f624-4c1c-9b6c-4dd2d46b2b02',
-    runtimeSlot: 'pr-2383', expectedRuntimeTokenEpoch: 1 });
-  function routes(activate: () => Promise<never>) {
+  const path = '/vps/preview/access/activate';
+  const input = { ownerId: 'user_preview', machineId: '71cf5b5b-f624-4c1c-9b6c-4dd2d46b2b02',
+    runtimeSlot: 'pr-2383', expectedRuntimeTokenEpoch: 1 };
+  const body = JSON.stringify(input);
+  function routes(activate: PreviewRuntimeAccessActivator) {
     return new Hono().route('/vps', createCustomerVpsRoutes({ platformSecret: secret,
       service: {} as Parameters<typeof createCustomerVpsRoutes>[0]['service'],
-      activatePreviewRuntimeAccess: activate as never }));
+      activatePreviewRuntimeAccess: activate }));
   }
+  it.each(['pr-2383', 'pv-2383-deadbeef'])('dispatches an operator activation for %s', async (runtimeSlot) => {
+    const request = { ...input, runtimeSlot };
+    const limits = { requestLimit: 25, requestsUsed: 0, requestsRemaining: 25 };
+    const result = {
+      status: 'ready',
+      fundedAiConfigured: true,
+      speechConfigured: true,
+      allocation: {
+        identity: { ownerId: input.ownerId, machineId: input.machineId, runtimeSlot, runtimeTokenEpoch: 1 },
+        ai: { budgetMicrousd: 1_000_000, ...limits },
+        speech: limits,
+        maxConcurrency: 1,
+        expiresAt: '2026-12-03T06:00:00.000Z',
+      },
+    } as const;
+    const activate = vi.fn(async () => result);
+    const app = routes(activate);
+    expect((await app.request(path, { method: 'POST', body: JSON.stringify(request) })).status).toBe(401);
+    expect(activate).not.toHaveBeenCalled();
+    const response = await app.request(path, { method: 'POST', headers, body: JSON.stringify(request) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    expect(activate).toHaveBeenCalledExactlyOnceWith(request);
+  });
+  it.each(['primary', 'pv-2383-deadbee', 'pv-2383-DEADBEEF', 'pv-02383-deadbeef'])(
+    'keeps %s outside operator Preview activation',
+    async (runtimeSlot) => {
+      const activate = vi.fn<PreviewRuntimeAccessActivator>();
+      const response = await routes(activate).request(path, { method: 'POST', headers,
+        body: JSON.stringify({ ...input, runtimeSlot }) });
+      expect(response.status).toBe(400);
+      expect(activate).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     ['ineligible', 'preview_access_ineligible'],
     ['identity_mismatch', 'preview_access_ineligible'],
