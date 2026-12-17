@@ -19,6 +19,7 @@
     "./feature-flags": "./src/feature-flags.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-search": "./src/terminal-search/index.ts",
+    "./terminal-search.css": "./src/terminal-search/terminal-search.css",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
