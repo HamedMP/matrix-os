@@ -41,10 +41,17 @@ export interface VaultChange {
   etag: string | null;
 }
 
+/** Index hooks, awaited in the write path so an API edit is searchable when the save returns. */
+export interface VaultIndexHooks {
+  afterWrite(path: string, content: string, etag: string, modifiedAt: Date): Promise<void>;
+  afterRemove(path: string): Promise<void>;
+}
+
 export interface VaultServiceOptions {
   homePath: string;
   now?: () => Date;
   onChange?: (change: VaultChange) => void;
+  hooks?: VaultIndexHooks;
 }
 
 /** The `~/brain` vault: Markdown files the owner owns. Saves are atomic and etag-checked. */
@@ -53,12 +60,27 @@ export class VaultService {
   private readonly root: string;
   private readonly now: () => Date;
   private readonly onChange: (change: VaultChange) => void;
+  private hooks: VaultIndexHooks | null;
 
   constructor(options: VaultServiceOptions) {
     this.homePath = options.homePath;
     this.root = vaultRoot(options.homePath);
     this.now = options.now ?? (() => new Date());
     this.onChange = options.onChange ?? (() => undefined);
+    this.hooks = options.hooks ?? null;
+  }
+
+  setHooks(hooks: VaultIndexHooks): void {
+    this.hooks = hooks;
+  }
+
+  /** A failed index update never fails the save: the watcher and boot reconcile repair the index. */
+  private async runHook(operation: () => Promise<void> | undefined): Promise<void> {
+    try {
+      await operation();
+    } catch (error: unknown) {
+      console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error);
+    }
   }
 
   /** True when `~/brain` exists as a real directory. */
@@ -87,6 +109,7 @@ export class VaultService {
     for (const [path, content] of Object.entries(BRAIN_TEMPLATES)) {
       try {
         await writeFile(await resolveVaultPath(this.homePath, path, "note"), content, { flag: "wx" });
+        await this.runHook(() => this.hooks?.afterWrite(path, content, noteEtag(content), this.now()));
       } catch (error: unknown) {
         if (errorCode(error) !== "EEXIST") throw error;
       }
@@ -149,6 +172,7 @@ export class VaultService {
       }));
       const info = await lstat(absolute);
       const etag = noteEtag(input.content);
+      await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, info.mtime));
       this.onChange({ path: input.path, change: result.created ? "created" : "updated", etag });
       return { path: input.path, etag, updatedAt: info.mtime.toISOString(), created: result.created };
     } finally {
@@ -166,6 +190,7 @@ export class VaultService {
     if (!result.ok || !result.trashPath || !result.entryId) {
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "unavailable");
     }
+    await this.runHook(() => this.hooks?.afterRemove(path));
     this.onChange({ path, change: "deleted", etag: null });
     return {
       path, trashPath: result.trashPath, entryId: result.entryId,
@@ -189,8 +214,40 @@ export class VaultService {
     if (!restored.startsWith(`${BRAIN_VAULT_DIR}/`)) throw new BrainError("invalid");
     const path = restored.slice(BRAIN_VAULT_DIR.length + 1);
     const note = await this.read(path);
+    await this.runHook(() => this.hooks?.afterWrite(path, note.content, note.etag, new Date(note.updatedAt)));
     this.onChange({ path, change: "restored", etag: note.etag });
     return { path };
+  }
+
+  /** Renames a note under the owner lock after checking its etag; the destination must not exist. */
+  async move(from: string, to: string, baseEtag: string): Promise<void> {
+    await this.ensureVault();
+    const source = await resolveVaultPath(this.homePath, from, "note");
+    const target = await resolveVaultPath(this.homePath, to, "note");
+    await mkdir(dirname(target), { recursive: true });
+    await resolveVaultPath(this.homePath, to, "note");
+    // Both files are locked, in path order, so the sync daemon cannot create the destination between
+    // the existence check and the rename (and two renames can never deadlock on each other).
+    const [first, second] = source < target ? [source, target] : [target, source];
+    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, first, (firstLock) => withOwnerFilePublishLock(this.homePath, second, async (secondLock) => {
+      const current = await this.readAbsolute(from, source);
+      if (!current) throw new BrainError("not_found");
+      if (current.etag !== baseEtag) throw new BrainNoteConflict(current);
+      try {
+        await lstat(target);
+        throw new BrainError("conflict");
+      } catch (error: unknown) {
+        if (errorCode(error) !== "ENOENT") throw error;
+      }
+      await firstLock.assertHeld();
+      await secondLock.assertHeld();
+      await rename(source, target);
+      return current;
+    })));
+    await this.runHook(() => this.hooks?.afterRemove(from));
+    await this.runHook(() => this.hooks?.afterWrite(to, note.content, note.etag, new Date()));
+    this.onChange({ path: from, change: "deleted", etag: null });
+    this.onChange({ path: to, change: "created", etag: note.etag });
   }
 
   /** One page of a folder: folders first, then notes, by name. Cursors are opaque and bounded. */

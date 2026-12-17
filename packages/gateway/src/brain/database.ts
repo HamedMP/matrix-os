@@ -66,7 +66,20 @@ export interface BrainEventsTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainCapturesTable {
+  id: Generated<string>;
+  owner_id: string;
+  client_capture_id: string;
+  channel: string;
+  text: string;
+  target_path: string;
+  local_date: ColumnType<string, string, string>;
+  status: Generated<"pending" | "saved" | "undone">;
+  created_at: Generated<Date>;
+}
+
 export interface BrainDatabase {
+  brain_captures: BrainCapturesTable;
   brain_schema_migrations: BrainSchemaMigrationsTable;
   brain_settings: BrainSettingsTable;
   brain_sources: BrainSourcesTable;
