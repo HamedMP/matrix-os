@@ -149,22 +149,28 @@ it("leaves nothing of the shell under the gate when a page was open above it", a
   expect(app.getSegments()).toEqual([]);
 });
 
-it("asks about the selected computer and stays on it while the main computer is down", async () => {
-  // The main computer is suspended and still being rebuilt; the selected
-  // second computer has its own plan and runs.
+// The platform's answer about the selected computer, as journey-routes.test.ts
+// gets it from the real route for a running connected server with no plan.
+const READY = { phase: "ready", detail: "Your Matrix computer is ready.", nextAction: { kind: "open_shell", url: "https://app.matrix-os.com/" } };
+
+it.each([
+  // Has its own plan and runs.
+  ["a second computer", "lab-2"],
+  // Runs on the owner's machine and needs no plan.
+  ["a connected server", "owned-0a1b2c3d"],
+])("asks about %s by its slot and stays on it after a relaunch while the main computer is down", async (_name, slot) => {
   mockSelectedGateway.mockResolvedValue({
     ...HOSTED_GATEWAY,
-    id: "matrix-os-hosted:lab-2:alice",
-    url: `${HOSTED_GATEWAY_URL}/vm/alice?runtime=lab-2`,
-    runtimeSlot: "lab-2",
+    id: `matrix-os-hosted:${slot}:alice`,
+    url: `${HOSTED_GATEWAY_URL}/vm/alice?runtime=${slot}`,
+    runtimeSlot: slot,
   });
   const requested: string[] = [];
   global.fetch = jest.fn(async (input: string) => {
     requested.push(input);
-    const aboutSecond = new URL(input).searchParams.get("runtimeSlot") === "lab-2";
-    const journey = aboutSecond
-      ? { phase: "ready", detail: "detail", nextAction: { kind: "open" } }
-      : { phase: "provisioning", detail: "detail", nextAction: { kind: "wait" } };
+    // The main computer is suspended and still being rebuilt.
+    const aboutSelected = new URL(input).searchParams.get("runtimeSlot") === slot;
+    const journey = aboutSelected ? READY : { phase: "provisioning", detail: "detail", nextAction: { kind: "wait" } };
     return new Response(JSON.stringify(journey), { status: 200 });
   }) as unknown as typeof fetch;
   mockFetchMobileJourney.mockImplementation(jest.requireActual("@/lib/journey").fetchMobileJourney);
@@ -174,7 +180,7 @@ it("asks about the selected computer and stays on it while the main computer is 
   await flush();
   await flush();
 
-  expect(requested).toEqual([`${HOSTED_GATEWAY_URL}/api/journey?runtimeSlot=lab-2`]);
+  expect(requested).toEqual([`${HOSTED_GATEWAY_URL}/api/journey?runtimeSlot=${slot}`]);
   expect(app.getSegments()).toEqual(CHAT_SCREEN);
   expect(rootStackRoutes()).toEqual(["(drawer)"]);
   expect(await wasJourneyConnectable("user_a")).toBe(true);
