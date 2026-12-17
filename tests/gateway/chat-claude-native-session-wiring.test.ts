@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { CanonicalChatRun } from "@matrix-os/contracts";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { AGENT_BOARD_TOKEN_FILE_ENV } from "@matrix-os/contracts/project-tasks";
+import { CHAT_BOARD_TOKEN_RELATIVE_DIR } from "../../packages/gateway/src/project-tasks/chat-board-token-file.js";
 import { createClaudeChatProviderAdapter } from "../../packages/gateway/src/chat/claude-provider-adapter.js";
 import { legacyClaudeChatArgs } from "../../packages/gateway/src/chat/claude-legacy-launch-guidance.js";
 import { buildMatrixAgentOrientation, MATRIX_SHARED_BROWSER_LAUNCH_POINTER } from "../../packages/contracts/matrix-agent-orientation.mjs";
@@ -118,6 +121,74 @@ describe("Claude protected recovery launch plan", () => {
       await expect(adapter.prepareNativeRecovery(recovery)).resolves.toBeNull();
     } finally {
       await browser.close();
+      matrixMcp.close();
+    }
+  });
+
+  it("names the chat's board token file in a recovered launch so retained turns keep board access", async () => {
+    const nativeSessions = pool();
+    const matrixMcp = createMatrixMcpCapabilityRegistry({ configuredOwnerId: input.owner.ownerId });
+    const adapter = createClaudeChatProviderAdapter({ homePath: "/owner", spawnFn, nativeSessions, resolveNativeProtocol,
+      resolveCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: "owner-key", GATEWAY_URL: "http://127.0.0.1:4100" } }),
+      matrixMcpCapabilityIssuer: matrixMcp });
+    try {
+      await collect(adapter.start(input));
+      const original = nativeSessions.runTurn.mock.calls[0]![0];
+      const tokenFile = original.env[AGENT_BOARD_TOKEN_FILE_ENV];
+      expect(tokenFile).toBe(join("/owner", CHAT_BOARD_TOKEN_RELATIVE_DIR, `${input.chatId}.token`));
+      const plan = await adapter.prepareNativeRecovery({ owner: input.owner, run, state: { sessionId }, sessionId,
+        expectedSourceFingerprint: original.sourceFingerprint, signal: input.signal });
+      expect(plan).toMatchObject({ sourceFingerprint: original.sourceFingerprint });
+      // The restored process is reused for later turns, which rewrite this file with each turn's token.
+      expect(plan?.env[AGENT_BOARD_TOKEN_FILE_ENV]).toBe(tokenFile);
+      expect(plan?.env.GATEWAY_URL).toBe(original.env.GATEWAY_URL);
+      expect(plan?.env).not.toHaveProperty("MATRIX_AGENT_INTEGRATIONS_TOKEN");
+    } finally {
+      matrixMcp.close();
+    }
+  });
+
+  // Fault detected: a supervised project chat's live launch lists its board tools in --settings,
+  // but recovery rebuilt it without them, so the fingerprint never matched and its schedule died on restart.
+  it("rebuilds a project chat's board tool permissions so its scheduled session recovers", async () => {
+    const nativeSessions = pool();
+    const matrixMcp = createMatrixMcpCapabilityRegistry({ configuredOwnerId: input.owner.ownerId });
+    const adapter = createClaudeChatProviderAdapter({ homePath: "/owner", spawnFn, nativeSessions, resolveNativeProtocol,
+      resolveCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: "owner-key", HOME: "/owner" } }),
+      matrixMcpCapabilityIssuer: matrixMcp });
+    try {
+      await collect(adapter.start({ ...input, projectSlug: "alpha" }));
+      const original = nativeSessions.runTurn.mock.calls[0]![0];
+      expect(original.args.join(" ")).toContain("project_task_list");
+      const recovery = { owner: input.owner, run, state: { sessionId }, sessionId,
+        expectedSourceFingerprint: original.sourceFingerprint, signal: input.signal };
+      await expect(adapter.prepareNativeRecovery({ ...recovery, projectSlug: "alpha" }))
+        .resolves.toMatchObject({ sourceFingerprint: original.sourceFingerprint });
+      // Outside a project the recovered launch has no board grant, so it cannot match this source.
+      await expect(adapter.prepareNativeRecovery(recovery)).resolves.toBeNull();
+    } finally {
+      matrixMcp.close();
+    }
+  });
+
+  // Fault detected: production credential envs carry no GATEWAY_URL, so `matrix tasks` in a
+  // chat on a non-default gateway port called localhost:4000 instead of its chat's board.
+  it("names the gateway's own address in live and recovered launches when the credential env has none", async () => {
+    const nativeSessions = pool();
+    const matrixMcp = createMatrixMcpCapabilityRegistry({ configuredOwnerId: input.owner.ownerId });
+    const adapter = createClaudeChatProviderAdapter({ homePath: "/owner", spawnFn, nativeSessions, resolveNativeProtocol,
+      resolveCredentialLaunch: async () => ({ env: { ANTHROPIC_API_KEY: "owner-key", HOME: "/owner" } }),
+      matrixMcpCapabilityIssuer: matrixMcp, gatewayPort: 4100 });
+    try {
+      await collect(adapter.start(input));
+      const original = nativeSessions.runTurn.mock.calls[0]![0];
+      expect(original.env[AGENT_BOARD_TOKEN_FILE_ENV]).toBeTruthy();
+      expect(original.env.GATEWAY_URL).toBe("http://127.0.0.1:4100");
+      const plan = await adapter.prepareNativeRecovery({ owner: input.owner, run, state: { sessionId }, sessionId,
+        expectedSourceFingerprint: original.sourceFingerprint, signal: input.signal });
+      expect(plan).toMatchObject({ sourceFingerprint: original.sourceFingerprint });
+      expect(plan?.env.GATEWAY_URL).toBe("http://127.0.0.1:4100");
+    } finally {
       matrixMcp.close();
     }
   });

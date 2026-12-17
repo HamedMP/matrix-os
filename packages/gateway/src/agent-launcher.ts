@@ -13,7 +13,7 @@ import { createDetectionCache, credentialFileFingerprint, executableFingerprint 
 import { homedir } from "node:os";
 import { nativeCodexLaunchPolicy, type NativeCodexSubscriptionLaunch } from "./coding-agents/native-codex-launch-policy.js";
 import { CODEX_APP_SERVER_CONTRACT, verifiedCodexWorkspaceVersion } from "./coding-agents/codex-app-server-version.js";
-import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
+import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, MATRIX_PROJECT_TASK_READ_TOOLS, MATRIX_PROJECT_TASK_WRITE_TOOLS, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
 import { MATRIX_INTEGRATION_DISCOVERY_TOOLS, MATRIX_INTEGRATION_ACTION_TOOLS } from "./chat/integration-tool-authority.js";
 import { INTEGRATION_READ_GUIDANCE } from "./chat/integration-read-guidance.js";
 import { buildClaudeChatOrientation, buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
@@ -80,6 +80,8 @@ export interface AgentLaunchInput {
   matrixDriveContext?: boolean;
   matrixIntegrationRead?: boolean;
   matrixCustomMcpScope?: "call" | "discovery" | "chat_call" | "chat_discovery" | "preview_drive_call";
+  /** Server-set when a chat run's token carries its project board grant (spec 2699). */
+  matrixProjectBoard?: boolean;
   /** Server-issued run capability for the Matrix Core MCP server (Codex); never a renderer DTO. */
   matrixCoreMcp?: { scope: "call" | "discovery"; token: string };
 }
@@ -235,11 +237,13 @@ const ClaudeAllowRuleSchema = z.union([
   z.enum(MATRIX_INTEGRATION_DISCOVERY_TOOLS),
   z.enum(MATRIX_COMPANY_DRIVE_TOOLS),
   z.enum(MATRIX_INTEGRATION_READ_TOOLS),
+  z.enum(MATRIX_PROJECT_TASK_READ_TOOLS),
+  z.enum(MATRIX_PROJECT_TASK_WRITE_TOOLS),
 ]);
 const ClaudeLaunchSettingsSchema = z.object({
   permissions: z.object({
-    // Twenty writable roots plus fixed built-in, Custom MCP, Core MCP and company Drive wrappers.
-    allow: z.array(ClaudeAllowRuleSchema).max(33).optional(),
+    // Twenty writable roots plus fixed built-in, Custom MCP, Core MCP, company Drive and project board wrappers.
+    allow: z.array(ClaudeAllowRuleSchema).max(40).optional(),
     ask: z.array(z.enum(MATRIX_INTEGRATION_ACTION_TOOLS)).max(4).optional(),
     deny: z.array(z.enum(["Edit", "Write", "NotebookEdit"])).max(3).optional(),
   }).strict().optional(),
@@ -313,7 +317,11 @@ function claudeLaunchSettings(input: AgentLaunchInput): z.infer<typeof ClaudeLau
     ? [...(input.matrixIntegrationRead && !chatIntegrations ? MATRIX_INTEGRATION_READ_TOOLS : []), ...(!previewDrive && input.matrixDriveContext ? MATRIX_COMPANY_DRIVE_TOOLS : []), ...(previewDrive ? [MATRIX_INTEGRATION_DISCOVERY_TOOLS[0], MATRIX_INTEGRATION_DISCOVERY_TOOLS[2]]
       : chatIntegrations ? MATRIX_INTEGRATION_DISCOVERY_TOOLS : []), ...(previewDrive ? [] : mode === "read-only" || claudePermissionMode(input) === "default"
       ? [...MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS]
-      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS])]
+      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS]),
+      // The stdio permission handler has no approval path for board tools, so a granted run
+      // must allow them here; discovery and read-only runs get only the reads the server registers.
+      ...(input.matrixProjectBoard && chatIntegrations && !previewDrive ? [...MATRIX_PROJECT_TASK_READ_TOOLS,
+        ...(mode === "read-only" || input.matrixCustomMcpScope === "chat_discovery" ? [] : MATRIX_PROJECT_TASK_WRITE_TOOLS)] : [])]
     : [];
   if (mode === "read-only") {
     return ClaudeLaunchSettingsSchema.parse({
