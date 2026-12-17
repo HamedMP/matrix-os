@@ -14,6 +14,7 @@ function statusDotColor(status: ShellVisualStatus, live: boolean): string {
   return "var(--terminal-drawer-muted)";
 }
 import { ThemePickerButton } from "./TerminalThemePicker";
+import { TerminalThemeFooterControl } from "./TerminalAccountAppearance";
 
 export function DesktopTerminalSidebar({
   sessions,
@@ -134,7 +135,7 @@ export function DesktopTerminalSidebar({
         className="shrink-0 border-t p-3"
         style={{ borderColor: "var(--terminal-drawer-border)" }}
       >
-        <ThemePickerButton mobile={false} menuPlacement="above-start" />
+        <TerminalThemeFooterControl fallback={<ThemePickerButton mobile={false} menuPlacement="above-start" />} />
       </footer>
     </aside>
   );

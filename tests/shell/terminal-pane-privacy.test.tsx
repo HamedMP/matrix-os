@@ -23,6 +23,7 @@ const stubTerminal = vi.hoisted(() => ({
   onData: vi.fn(() => ({ dispose: vi.fn() })),
   onBinary: vi.fn(() => ({ dispose: vi.fn() })),
   onResize: vi.fn(() => ({ dispose: vi.fn() })),
+  onBell: vi.fn(() => ({ dispose: vi.fn() })),
   attachCustomKeyEventHandler: vi.fn(),
   customKeyEventHandler: null as ((event: KeyboardEvent) => boolean) | null,
   clearSelection: vi.fn(),
@@ -82,6 +83,8 @@ vi.mock("../../shell/src/components/terminal/terminal-appearance.js", () => ({
 vi.mock("@/stores/terminal-settings", () => {
   const state = {
     themeId: "system",
+    account: null,
+    setAccount: () => undefined,
     fontSize: 13,
     fontFamily: "JetBrains Mono",
     ligatures: true,
