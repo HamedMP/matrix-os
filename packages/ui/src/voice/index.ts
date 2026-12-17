@@ -13,3 +13,4 @@ export { VoiceHello } from "./VoiceHello.js";
 export { VoiceWaveform } from "./VoiceWaveform.js";
 export { NotedChips, type VoiceNote } from "./NotedChips.js";
 export { voicePrivacyLine, voiceProcessingBadge } from "./privacy-line.js";
+export { TicketedTalkSurface, type TicketedTalkOpen } from "./TicketedTalkSurface.js";
