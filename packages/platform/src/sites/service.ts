@@ -31,12 +31,14 @@ type Storage = Omit<CustomerVpsObjectStore, 'getObject'> & {
         signal?: AbortSignal;
     }): Promise<void>;
 };
+/** Matches the contract's `versions` cap; the oldest inactive versions beyond it are dropped. */
+const MAX_RETAINED_VERSIONS = 50;
 const key = (owner: string, site: string, version: string, path: string) => `${siteOwnerPrefix(owner)}${site}/${version}/${path}`;
 function ownership(db: PlatformDB, owner: SiteOwner) {
     return db.executor.selectFrom('public_sites').selectAll().where('owner_id', '=', owner.ownerId).where('machine_id', '=', owner.machineId).where('app_slug', '=', owner.appSlug);
 }
 async function project(db: PlatformDB, row: Selectable<SitesTable>, emailCapability?: () => Promise<boolean>): Promise<SiteRecord> {
-    const versions = await db.executor.selectFrom('public_site_versions').select(['id', 'created_at']).where('site_id', '=', row.id).orderBy('created_at', 'desc').orderBy('id', 'desc').limit(50).execute();
+    const versions = await db.executor.selectFrom('public_site_versions').select(['id', 'created_at']).where('site_id', '=', row.id).orderBy('created_at', 'desc').orderBy('id', 'desc').limit(MAX_RETAINED_VERSIONS).execute();
     const active = row.active_version ? await db.executor.selectFrom('public_site_versions').select('config').where('id', '=', row.active_version).where('site_id', '=', row.id).executeTakeFirst() : undefined;
     return SiteRecordSchema.parse({ id: row.id, appSlug: row.app_slug, title: row.title, description: row.description, slug: row.slug,
         url: `https://matrix.page/${row.slug ?? row.id}`, revision: row.revision, status: row.status, accessMode: row.access_mode,
@@ -151,6 +153,7 @@ export function createSitesService(options: {
             throw new SiteError('unavailable');
         const version = randomUUID();
         const uploaded: string[] = [];
+        let dropped: string[] = [];
         let activationCompleted = false;
         check();
         const timeout = AbortSignal.timeout(Math.max(1, Math.min(25000, deadlineAt - Date.now())));
@@ -185,8 +188,6 @@ export function createSitesService(options: {
                     throw new SiteError('conflict');
                 assertNoNewPrivateLink(request.accessMode, row.access_mode);
                 await claimAlias(trx, row.id, request.slug);
-                if (await trx.executor.selectFrom('public_site_versions').select('id').where('site_id', '=', row.id).limit(50).execute().then(v => v.length >= 50))
-                    throw new SiteError('conflict');
                 check();
                 const files = [];
                 for (const file of request.files) {
@@ -217,11 +218,22 @@ export function createSitesService(options: {
                 check();
                 if (!changed)
                     throw new SiteError('conflict');
+                // Also keep the version this publish replaced: its readers may still be loading
+                // assets, and after a rollback it can be the oldest one.
+                const live = row.active_version ? [version, row.active_version] : [version];
+                const removed = await trx.executor.deleteFrom('public_site_versions').where('site_id', '=', row.id)
+                    .where('id', 'in', trx.executor.selectFrom('public_site_versions').select('id')
+                        .where('site_id', '=', row.id).where('id', 'not in', live)
+                        .orderBy('created_at', 'desc').orderBy('id', 'desc').offset(MAX_RETAINED_VERSIONS - live.length))
+                    .returning(['id', 'files']).execute();
+                dropped = removed.flatMap(old => old.files.map(file => key(owner.ownerId, row.id, old.id, file.path)));
                 const result = await project(trx, changed, options.emailCapability);
                 check(); // Roll back activation if any awaited DB work crossed the deadline.
                 activationCompleted = true;
                 return result;
             }, env);
+            // Only after a confirmed commit, and detached so it cannot delay or fail a live publish.
+            void removeObjects(dropped, 'dropped version');
             emitSiteTelemetry(captureEvent, MATRIX_TELEMETRY_EVENTS.MATRIX_PAGE_PUBLISHED,
                 { access_mode: result.accessMode, operation }, owner.ownerId);
             if (operation !== 'first_publish' && previousAccessMode !== undefined && previousAccessMode !== result.accessMode)
@@ -230,20 +242,25 @@ export function createSitesService(options: {
             return result;
         }
         catch (error) {
-            const cleanupSignal = AbortSignal.timeout(5000);
             // A completed callback may have committed even if its acknowledgement failed.
             // Preserve these owner-scoped bytes for account cleanup rather than risk live assets.
-            if (!activationCompleted && storage.deleteObject)
-                await Promise.all(uploaded.map(async (objectKey) => {
-                    try {
-                        await storage.deleteObject!(objectKey, { signal: cleanupSignal });
-                    }
-                    catch (cleanupError) {
-                        console.warn('[sites] candidate cleanup failed', cleanupError instanceof Error ? cleanupError.name : 'UnknownError');
-                    }
-                }));
+            if (!activationCompleted)
+                await removeObjects(uploaded, 'candidate');
             throw error;
         }
+    }
+    /** Bounded and best-effort: never rejects. Leftovers stay under the owner prefix that account erasure lists. */
+    async function removeObjects(objectKeys: string[], kind: 'candidate' | 'dropped version') {
+        if (!storage?.deleteObject || !objectKeys.length) return;
+        const signal = AbortSignal.timeout(5000);
+        await Promise.all(objectKeys.map(async (objectKey) => {
+            try {
+                await storage.deleteObject!(objectKey, { signal });
+            }
+            catch (error) {
+                console.warn(`[sites] ${kind} cleanup failed`, error instanceof Error ? error.name : 'UnknownError');
+            }
+        }));
     }
     async function mutate(owner: SiteOwner, revision: number | undefined, apply: (trx: PlatformDB, row: Selectable<SitesTable>) => Promise<Updateable<SitesTable>>) {
         return managementAdmission(owner.ownerId, () => withSiteOwnerAdmission(db, owner.ownerId, async (trx) => {

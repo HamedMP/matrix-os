@@ -288,6 +288,38 @@ postgres('public sites independent PostgreSQL sessions', () => {
             expect(await service.get(delayedOwner)).toBeNull();
         } finally { release.resolve(); await Promise.allSettled([holder, outcome]); vi.useRealTimers(); }
     });
+    it('rejects a rollback that waited behind the publish which dropped its version', async () => {
+        const publisher = { ownerId: 'user_drop_race', machineId: 'drop-race-runtime', appSlug: 'event' };
+        await insertUserMachine(dbA, { machineId: publisher.machineId, clerkUserId: publisher.ownerId, handle: publisher.machineId, status: 'running', provisionedAt: new Date().toISOString() });
+        const objects = new Set<string>();
+        let hold = false;
+        const began = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+        const storage = { async putObject(key: string) { objects.add(key); if (hold) { began.resolve(); await finish.promise; } return {}; },
+            async getObject() { return { body: null }; }, async deleteObject(key: string) { objects.delete(key); } };
+        const service = createSitesService({ db: dbA, storage });
+        const input = { title: 'Drop race', config: {}, files: [{ path: 'index.html', contentType: 'text/html', body: Buffer.from('Drop race').toString('base64') }] };
+        let full = await service.deploy(publisher, input);
+        while (full.versions.length < 50) full = await service.deploy(publisher, input);
+        const oldest = full.versions.at(-1)!.id;
+        hold = true;
+        const publish = service.deploy(publisher, input);
+        await began.promise;
+        const rollback = createSitesService({ db: dbB }).rollback(publisher, oldest).then(() => 'rolled back', error => error instanceof SiteError ? error.code : Promise.reject(error));
+        try {
+            await vi.waitFor(async () => {
+                const waiting = await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name='sites-revoke' AND wait_event_type='Lock'");
+                expect(waiting.rows[0].count).toBeGreaterThan(0);
+            }, 2000);
+            // Uncommitted publication: the dropped version is still there for every other session.
+            expect((await createSitesService({ db: dbB }).get(publisher))!.versions).toEqual(full.versions);
+        } finally { finish.resolve(); await Promise.allSettled([publish, rollback]); }
+        const next = await publish;
+        expect(await rollback).toBe('not_found');
+        expect(await service.get(publisher)).toEqual(next);
+        expect(next.versions).toHaveLength(50);
+        await vi.waitFor(() => expect([...objects].some(key => key.includes(`/${oldest}/`))).toBe(false));
+        expect(objects.size).toBe(50);
+    });
     it('retains failed first-upload inventory across independent PostgreSQL sessions until erasure succeeds', async () => {
         const publisher = { ownerId: 'user_failed_first_upload', machineId: 'failed-first-runtime', appSlug: 'event' };
         await insertUserMachine(dbA, { machineId: publisher.machineId, clerkUserId: publisher.ownerId, handle: publisher.machineId, status: 'running', provisionedAt: new Date().toISOString() });
