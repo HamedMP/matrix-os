@@ -5,6 +5,23 @@ export const BRAIN_ONBOARDING_STAGES = ["hello", "life", "sources", "analysing",
 export const BrainOnboardingStageSchema = z.enum(BRAIN_ONBOARDING_STAGES);
 export type BrainOnboardingStage = z.infer<typeof BrainOnboardingStageSchema>;
 
+/**
+ * The moves the stage endpoint makes: each stage, and the stages it can be reached from. Forward
+ * along hello → life → (sources → analysing) → learned, plus the Back moves. Two moves are not
+ * here because they have their own endpoints: learned → suggestions happens only through
+ * "Looks right", and done only through complete, from `BRAIN_ONBOARDING_COMPLETE_FROM`.
+ */
+export const BRAIN_ONBOARDING_MOVES_INTO: Readonly<Record<Exclude<BrainOnboardingStage, "done">, readonly BrainOnboardingStage[]>> = {
+  hello: [],
+  life: ["hello", "sources", "learned"],
+  sources: ["life", "analysing"],
+  analysing: ["sources"],
+  learned: ["life", "sources", "analysing", "suggestions"],
+  suggestions: ["hatch"],
+  hatch: ["suggestions"],
+};
+export const BRAIN_ONBOARDING_COMPLETE_FROM: readonly BrainOnboardingStage[] = ["suggestions", "hatch"];
+
 export const BRAIN_ONBOARDING_TURN_MAX_BYTES = 4 * 1024;
 export const BRAIN_NOTED_MAX = 50;
 
@@ -62,6 +79,17 @@ export const BrainOnboardingAdvanceSchema = z.object({
 });
 
 export const BrainOnboardingCompleteSchema = z.object(SessionRef);
+
+export const BRAIN_ONBOARDING_REVIEWED_MAX = 2_000;
+/**
+ * C5 "Looks right": the candidates the owner saw, each at the revision shown. Only these are
+ * confirmed; a candidate added or changed since stays a candidate. An absent list confirms nothing.
+ */
+export const BrainOnboardingLearnedConfirmSchema = z.object({
+  ...SessionRef,
+  reviewed: z.array(z.object({ id: z.string().uuid(), revision: z.number().int().positive() })).max(BRAIN_ONBOARDING_REVIEWED_MAX).default([]),
+});
+export type BrainOnboardingLearnedConfirm = z.infer<typeof BrainOnboardingLearnedConfirmSchema>;
 
 /** Personal apps Her onboarding can suggest (slugs per spec A-8). Rabbits and routines arrive with WS-6. */
 export const BRAIN_SUGGESTABLE_APPS = ["brain-people", "brain-subscriptions", "events", "birthdays", "chores"] as const;

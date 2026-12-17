@@ -13,9 +13,10 @@ import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 export const OWNER = "user_owner";
 
-export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void } {
+export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void; off: Set<string> } {
   let enabled = on;
-  return { isEnabled: async () => enabled, set(value) { enabled = value; } };
+  const off = new Set<string>();
+  return { isEnabled: async (flag: string) => enabled && !off.has(flag), set(value) { enabled = value; }, off };
 }
 
 export async function createBrainDb(): Promise<{ db: Kysely<BrainDatabase>; destroy(): Promise<void> }> {
@@ -54,7 +55,7 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     await next();
   });
   const flags = flagsOn();
-  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, appPlacer: options.appPlacer ?? null, watchVault: options.watchVault ?? true });
+  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, onboardingAnswer: options.answer ?? null, appPlacer: options.appPlacer ?? null, watchVault: options.watchVault ?? true });
   return {
     home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
     request(path, init = {}) {
