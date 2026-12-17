@@ -18,6 +18,8 @@ export interface ScreenReading {
   near?: string[];
   /** The screen holds nothing that can be read, such as a browser error page. */
   unreadable?: true;
+  /** The owner has this page: the Browser handed it to them, or they took the Browser. Always with `unreadable`. */
+  owner?: true;
 }
 
 /** The page in the Matrix Browser, or the Matrix desktop around it. */
@@ -26,7 +28,7 @@ export type LiveSurface = "page" | "desktop";
 export type ScreenCommand = Extract<LiveControlCommand, { kind: "click" | "type" | "select" | "press" | "scroll" | "open" | "tab_new" | "tab_switch" | "tab_close" }>;
 
 export class LiveScreenError extends Error {
-  constructor(readonly code: "busy" | "screen_changed" | "unavailable" | "unsupported" | "load_failed" | "bad_address" | "no_tab") {
+  constructor(readonly code: "busy" | "screen_changed" | "unavailable" | "unsupported" | "load_failed" | "bad_address" | "no_tab" | "owner_page") {
     super(`Live Control screen: ${code}`);
     this.name = "LiveScreenError";
   }

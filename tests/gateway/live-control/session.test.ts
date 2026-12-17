@@ -285,6 +285,28 @@ describe("a live session beyond one page", () => {
     expect(r.lastResult()?.results[0]).toContain("still unavailable");
   });
 
+  it("tells the owner once that the Browser gave them a page, and tells the model why a command there did nothing", async () => {
+    const r = rig();
+    const tasks = (r.screen.observe as ReturnType<typeof vi.fn>).getMockImplementation()!;
+    const handed: ScreenReading = { id: "owner-1", title: "A page the Browser handed to the owner.", elements: [], unreadable: true, owner: true };
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockResolvedValue(handed);
+    (r.screen.execute as ReturnType<typeof vi.fn>).mockRejectedValue(new LiveScreenError("owner_page"));
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ['type "hello"'] });
+    await r.settle();
+    expect(r.lastResult()?.results[0]).toContain("the owner has this page");
+    expect(r.frames("error")).toEqual([{ type: "error", code: "owner_page" }]);
+    // Once the page can be read again, a later handoff is news again.
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockImplementationOnce(tasks).mockResolvedValue(handed);
+    r.call("look", {});
+    await r.settle();
+    r.call("look", {});
+    await r.settle();
+    expect(r.frames("error")).toHaveLength(2);
+  });
+
   it("looks at the page for an address and at the desktop for an app", async () => {
     const shown: string[] = [];
     const r = rig({ shellActionTimeoutMs: 250 });

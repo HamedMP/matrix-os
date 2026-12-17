@@ -116,7 +116,7 @@ export const LIVE_CONTROL_SCREEN_FAILURES = ["screen_changed", "unsupported", "u
 export const LIVE_CONTROL_PHASES = ["connecting", "idle", "acting", "reviewing", "paused", "ended"] as const;
 export type LiveControlPhase = (typeof LIVE_CONTROL_PHASES)[number];
 /** The only error text a client ever receives. Details stay in gateway logs. */
-export const LIVE_CONTROL_ERROR_CODES = ["unavailable", "busy", "screen_changed", "refused", "review_timeout", "rate_limited", "invalid_frame", "internal"] as const;
+export const LIVE_CONTROL_ERROR_CODES = ["unavailable", "busy", "screen_changed", "refused", "review_timeout", "rate_limited", "invalid_frame", "internal", "owner_page"] as const;
 export type LiveControlErrorCode = (typeof LIVE_CONTROL_ERROR_CODES)[number];
 export const LIVE_CONTROL_END_REASONS = ["stopped", "superseded", "idle", "expired", "disconnected", "shutdown", "unavailable"] as const;
 export type LiveControlEndReason = (typeof LIVE_CONTROL_END_REASONS)[number];

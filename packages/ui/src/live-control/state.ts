@@ -68,6 +68,7 @@ export const LIVE_CONTROL_ERROR_COPY: Record<LiveControlErrorCode, string> = {
   rate_limited: "Too many actions at once. Give it a moment.",
   invalid_frame: "Something went wrong. Start Live Control again.",
   internal: "Something went wrong. Try again.",
+  owner_page: "The Browser gave this page to you. Finish it there and press Resume agent, or ask for another address.",
 };
 export const LIVE_CONTROL_END_COPY: Record<LiveControlEndReason | "connection_lost", string> = {
   stopped: "Live Control ended.",

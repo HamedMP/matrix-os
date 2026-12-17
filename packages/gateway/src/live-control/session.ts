@@ -48,6 +48,7 @@ const SCREEN_FAILURES: Partial<Record<LiveScreenError["code"], string>> = {
   load_failed: "that page did not load",
   bad_address: "that address cannot be opened",
   no_tab: "no such tab; use the Tabs list",
+  owner_page: "the owner has this page; nothing was done. They finish it in the Browser and press Resume agent, or ask for another address",
 };
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -88,6 +89,8 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
   const recentCommands: number[] = [];
   /** Reads and commands in a row that found no screen. The owner is told once, not every time. */
   let unreachable = 0;
+  /** The owner has been told the Browser gave them the page in view. Told once per page, not on every reading. */
+  let ownerTold = false;
 
   const log = (message: string, error: unknown) => console.warn(`[live-control] ${message}`, error instanceof Error ? error.name : "UnknownError");
   function send(frame: LiveControlServerFrame) {
@@ -104,6 +107,10 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => { void end("idle"); }, LIVE_CONTROL_LIMITS.idleTimeoutMs);
     idleTimer.unref?.();
+  }
+  function noteOwner(reading: ScreenReading) {
+    if (reading.owner && !ownerTold) fail("owner_page");
+    ownerTold = Boolean(reading.owner);
   }
   function screenUnavailable(): Outcome {
     if (unreachable++ === 0) { fail("unavailable"); return { text: "the screen is unavailable", halt: true }; }
@@ -127,6 +134,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     try {
       const reading = await options.screen.observe(signal);
       unreachable = 0;
+      noteOwner(reading);
       return reading;
     } catch (error: unknown) {
       if (signal.aborted) return STOPPED;
@@ -296,6 +304,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
     try {
       const reading = await options.screen.observe(AbortSignal.timeout(10_000), { frame: true });
       lastGiven = reading.elements;
+      noteOwner(reading);
       // The picture goes first so the model has it when the description arrives.
       if (reading.frame && !ended) model?.sendFrame?.(reading.frame);
       return describeScreen(reading);

@@ -142,7 +142,7 @@ describe("a page that fails to load", () => {
     const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
     try {
       const first = await screen.observe(s.signal);
-      await screen.execute({ kind: "open", target: "https://down.example/" }, { readingId: first.id }, s.signal).catch(() => {});
+      await expect(screen.execute({ kind: "open", target: "https://down.example/" }, { readingId: first.id }, s.signal)).rejects.toMatchObject({ code: "load_failed" });
       const errorPage = await screen.observe(s.signal);
       const before = s.sentToChrome().length;
       await expect(screen.execute({ kind: "press", keys: ["enter"] }, { readingId: errorPage.id }, s.signal)).rejects.toMatchObject({ code: "unsupported" });
@@ -165,6 +165,78 @@ describe("a page that fails to load", () => {
   });
 });
 
+// Outcome: when the Browser gives a page to the owner (a sign-in, a human
+// check, a page it will not automate), the session says so at once and the
+// owner can still ask for another address. Fault: the session waits in silence
+// until it times out, then never reaches the Browser again.
+describe("a page the Browser hands to the owner", () => {
+  const HANDOFF = "The owner must take over Chrome and review this page before automation continues.";
+  function handing() {
+    const s = setup();
+    let guarded = true;
+    s.driver.execute.mockImplementation(async (input: { action: string }): Promise<SharedBrowserDriverResult> => {
+      if (input.action === "tab_new" || input.action === "navigate") { guarded = input.action === "navigate"; return { success: true, targetId: guarded ? "t-guarded" : "t-new" }; }
+      if (input.action === "snapshot" && guarded) return { success: false, handoffRequested: true, relatedTargetHandoff: true, targetId: "t-guarded", elements: [], content: HANDOFF };
+      return input.action === "snapshot" ? { success: true, observationId: `obs-${s.driver.execute.mock.calls.length}`, targetId: "t-new", title: "Home", url: "https://ok.example/", elements: [] } : { success: true };
+    });
+    return s;
+  }
+  const soon = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("still waiting for the owner")), 2000))]);
+
+  it("is reported at once as the owner's page, and nothing but leaving it is allowed", async () => {
+    const s = handing();
+    const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
+    try {
+      const reading = await soon(screen.observe(s.signal, { frame: true }));
+      expect(reading).toMatchObject({ elements: [], unreadable: true, owner: true });
+      expect(describeScreen(reading)).toContain("handed to the owner");
+      expect(screen.phase()).toBe("paused");
+      await expect(screen.execute({ kind: "type", text: "hello" }, { readingId: reading.id }, s.signal)).rejects.toMatchObject({ code: "owner_page" });
+      expect(s.sentToChrome().map((action) => action.action)).toEqual(["tabs", "snapshot"]);
+    } finally { await screen.close(); await s.broker.close(); }
+  });
+
+  it("opens the next address in a new tab under a new run, without touching that page again", async () => {
+    const s = handing();
+    const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
+    try {
+      const reading = await soon(screen.observe(s.signal));
+      await soon(screen.execute({ kind: "open", target: "https://ok.example/" }, { readingId: reading.id }, s.signal));
+      expect(s.sentToChrome().at(-1)).toEqual({ action: "tab_new", url: "https://ok.example/" });
+      expect(s.broker.status()).toMatchObject({ phase: "agent", run: { runId: "lc1r1" } });
+      await expect(soon(screen.observe(s.signal))).resolves.toMatchObject({ title: "Home" });
+    } finally { await screen.close(); await s.broker.close(); }
+  });
+
+  it("carries on when the Browser ends the run over the same page a second time", async () => {
+    const s = handing();
+    const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
+    try {
+      await soon(screen.observe(s.signal));
+      await s.broker.control("owner", { action: "resume" });
+      const again = await soon(screen.observe(s.signal));
+      expect(again).toMatchObject({ unreadable: true, owner: true });
+      await soon(screen.execute({ kind: "open", target: "https://ok.example/" }, { readingId: again.id }, s.signal));
+      await expect(soon(screen.observe(s.signal))).resolves.toMatchObject({ title: "Home" });
+    } finally { await screen.close(); await s.broker.close(); }
+  });
+
+  it("does not take the Browser back from an owner who took it themselves", async () => {
+    const s = setup();
+    const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
+    try {
+      await screen.observe(s.signal);
+      await s.broker.control("owner", { action: "takeover" });
+      const reading = await soon(screen.observe(s.signal));
+      expect(describeScreen(reading)).toContain("owner has taken the Browser");
+      await expect(screen.execute({ kind: "open", target: "https://ok.example/" }, { readingId: reading.id }, s.signal)).rejects.toMatchObject({ code: "owner_page" });
+      expect(s.broker.status().phase).toBe("human");
+      await s.broker.control("owner", { action: "resume" });
+      await expect(soon(screen.observe(s.signal))).resolves.toMatchObject({ title: "Tasks" });
+    } finally { await screen.close(); await s.broker.close(); }
+  });
+});
+
 describe("the Browser's tabs", () => {
   function tabbed() {
     const s = setup();
@@ -179,6 +251,18 @@ describe("the Browser's tabs", () => {
     });
     return s;
   }
+
+  it("show the page just read for the tab in view, even when the list was taken while it was still loading", async () => {
+    const s = setup();
+    s.driver.execute.mockImplementation(async (input: { action: string }) => (input.action === "tabs"
+      ? { success: true, tabs: [{ targetId: "t-a", title: "", url: "" }] }
+      : { success: true, observationId: "obs-1", targetId: "t-a", title: "A", url: "https://a.example/", elements: [] }));
+    const screen = createBrowserScreen({ broker: s.broker, ownerId: "owner", sessionId: "lc1" });
+    try {
+      const reading = await screen.observe(s.signal, { frame: true });
+      expect(describeScreen(reading)).toContain("Tabs:\n1 https://a.example/ (this one)");
+    } finally { await screen.close(); await s.broker.close(); }
+  });
 
   it("are listed for the model with numbers that keep meaning the same tab", async () => {
     const s = tabbed();

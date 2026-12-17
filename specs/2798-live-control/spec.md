@@ -367,6 +367,8 @@ Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
 | A page does not load | The Browser reports this the way it reports losing Chrome, and waits for Stop. The adapter stops its own run and claims the Browser again, the model is told the page did not load, and the session carries on. No screen error is shown. |
 | The page cannot be read (browser error page, a browser's own page) | The reading says so and has no elements; only an address or a tab line can run on it. |
 | An address the Browser will not open | The model is told that address cannot be opened. |
+| The Browser hands the page to the owner (a sign-in, a human check, a page that starts a web worker or another part the Browser will not automate) | The Browser's own agents wait for the owner. A live session does not: it gives up the waiting action, the reading says the owner has the page, and the owner is told once in the bar. Only an address or a tab line runs there. An address opens in a new tab under a new run, so the page is never attached again; the owner can also finish the page and press Resume agent. If the Browser ends the run over the same page a second time, the adapter claims the Browser again. |
+| The owner takes the Browser themselves | The reading says so and nothing runs, an address included, until they press Resume agent. |
 | The screen stays unreachable | The owner is told once; later attempts tell the model to stop and say so, with no repeated notice. |
 | Client disconnects | The session ends at once: the model connection closes and the browser run is released, so nothing listens or acts unattended. Reconnecting starts a new session. |
 | Gateway restarts | Sessions are memory-only and end. |
@@ -474,3 +476,8 @@ OpenAI Realtime as a second adapter follows the stack.
 12. **The Mac screen has no picture**, so the model sees names and tick state
     only. The spikes found pictures cut repeated steps; expect more of those
     on the Mac until capture is added.
+13. **Pages with web workers are the owner's.** The Browser hands any page
+    that starts a worker to the owner, by its own safety rule. Human checks do
+    this, and so do many large web apps, so Live Control cannot read or act on
+    them; it can only leave them. Seen on 2026-12-17 with a bot check. Lifting
+    it is a change to the Browser, not to Live Control.
