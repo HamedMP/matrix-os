@@ -71,6 +71,7 @@ const AROUND = `
 .bb-toast[data-tone="error"]{padding-right:18px;border-color:color-mix(in srgb,var(--er) 40%,var(--ln2))}
 .bb-toast[data-tone="needs-you"]{border-color:color-mix(in srgb,var(--ac) 40%,var(--ln2))}
 .bb-toast-icon{flex:none;display:inline-flex}
+.bb-toast [role="status"],.bb-toast[role="alert"]{max-height:30vh;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-line}
 .bb-toast[data-tone="done"] .bb-toast-icon{color:var(--ok)}
 .bb-toast[data-tone="error"] .bb-toast-icon{color:var(--er)}
 .bb-toast-action{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border:0;border-radius:16px;background:transparent;color:var(--mu);font:inherit;font-size:14px;cursor:pointer}
@@ -101,6 +102,12 @@ const SYSTEM = `
 .bb-versions-head h2{margin:0;font-size:16px;font-weight:400}
 .bb-versions-note{margin:6px 0;font-size:14px;color:var(--mu)}
 .bb-versions-note[data-tone="error"]{color:var(--tx)}
+.bb-convo{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px}
+.bb-convo-turn{display:flex;flex-direction:column;gap:6px}
+.bb-convo-owner{align-self:flex-end;max-width:85%;margin:0;padding:8px 12px;border-radius:14px;background:var(--s3);font-size:14px;line-height:20px;white-space:pre-line;overflow-wrap:anywhere}
+.bb-convo-matrix{align-self:flex-start;max-width:95%;margin:0;font-size:14px;line-height:20px;color:var(--tx);white-space:pre-line;overflow-wrap:anywhere}
+.bb-convo-matrix[data-tone="error"]{color:var(--mu)}
+.bb-convo-turn .bb-version-meta{align-self:flex-start}
 .bb-versions-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
 .bb-version{display:flex;align-items:center;gap:10px;min-height:52px;padding:4px 6px;border-radius:var(--r2)}
 .bb-version-text{flex:1;min-width:0;display:flex;flex-direction:column;font-size:14px}
@@ -135,6 +142,7 @@ const TRUST = `
 
 const MOTION = `
 .bb-root :is(button,a,input):focus-visible,.bb-host :is(button,input):focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+:is(.bb-root,.bb-host) .bb-input:focus-visible{outline:none}
 @keyframes bb-breathe{0%,100%{transform:scale(1);box-shadow:0 0 16px color-mix(in srgb,var(--orb) 45%,transparent)}50%{transform:scale(1.08);box-shadow:0 0 28px color-mix(in srgb,var(--orb) 70%,transparent)}}
 @keyframes bb-spin{to{transform:rotate(360deg)}}
 @keyframes bb-wave{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}

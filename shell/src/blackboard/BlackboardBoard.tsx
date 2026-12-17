@@ -35,6 +35,7 @@ import { useHostOps } from "./host/useHostOps";
 import { useBoardView } from "./host/useBoardView";
 import { useOwnerBlocks } from "./host/useOwnerBlocks";
 import { useStarter } from "./host/useStarter";
+import { ConversationPanel } from "./select/Conversation";
 import { NodeMenu } from "./select/NodeMenu";
 import { useSelection } from "./select/store";
 import { moveOps } from "./select/tree";
@@ -67,6 +68,7 @@ export function useBlackboardBoard(gatewayUrl: string) {
   const clearSelection = useSelection((state) => state.clear);
   const safe = useSafeMode((state) => state.active);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [conversationOpen, setConversationOpen] = useState(false);
   const undo = useUndo(gatewayUrl, compose, doc, space);
   const ownerBlocks = useOwnerBlocks(gatewayUrl);
   const forks = useForks(gatewayUrl, compose, doc);
@@ -100,7 +102,7 @@ export function useBlackboardBoard(gatewayUrl: string) {
   });
   return {
     gatewayUrl, loaded, failed, runtime, board, target, width, model, setModel, ask, safe,
-    versionsOpen, setVersionsOpen, ownerBlocks, forks, actions, starter, move, view, theme, composer, chats,
+    versionsOpen, setVersionsOpen, conversationOpen, setConversationOpen, ownerBlocks, forks, actions, starter, move, view, theme, composer, chats,
     /** Publishes the open view; left out while there is no saved view (a running turn's draft is not stored). */
     publish: board.viewId && !board.drafted ? (visibility: "link" | "gallery") => void publish(visibility) : undefined,
     /** A notice a view asked the host to draw (`toast`), for a few seconds. */
@@ -152,10 +154,12 @@ export function BlackboardFrame({ board, ownerBlockFrames, settings, places, not
           onTrustAnswer={chats.onTrustAnswer}
           places={places ?? chats.places}
           onVersions={board.board.viewId ? () => board.setVersionsOpen(true) : undefined}
+          onConversation={board.board.viewId ? () => board.setConversationOpen(true) : undefined}
           onPublish={board.publish}
           panel={<>
             {drawn.panel}
             <VersionsPanel gatewayUrl={gatewayUrl} viewId={board.board.viewId} open={board.versionsOpen} onClose={() => board.setVersionsOpen(false)} onRestored={() => runtime.doc.refresh()} />
+            <ConversationPanel gatewayUrl={gatewayUrl} viewId={board.board.viewId} open={board.conversationOpen} onClose={() => board.setConversationOpen(false)} />
           </>}
         />
       </main>
