@@ -274,6 +274,7 @@ import { registerLifecycleRoutes } from "./server/lifecycle-routes.js";
 import { createLifecycleReadGuard, gatewayLifecycleSources, readLifecycleStatus } from "./lifecycle/status.js";
 import { createPlatformSpeechHostConfigRoutes } from "./speech/host-activation.js";
 import { createPlatformFundedAiHostConfigRoutes } from "./funded-host-activation.js";
+import { createGuardianRoutes } from "./guardian/routes.js";
 import { createExecutionAdmissionFence } from "./execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "./managed-feature-restart.js";
 import { registerTerminalSockets } from "./server/terminal-sockets.js";
@@ -1219,6 +1220,7 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/internal/platform-speech", createPlatformSpeechHostConfigRoutes({
     scheduleRestart: managedFeatureRestart.schedule,
   }));
+  app.route("/api/guardian", createGuardianRoutes({ runtime: ownerDatabaseServices?.guardian ?? null }));
   app.route("/api/internal/platform-funded-ai", createPlatformFundedAiHostConfigRoutes({
     isIdle: isManagedFeatureRestartIdle,
     scheduleRestart: managedFeatureRestart.schedule,
