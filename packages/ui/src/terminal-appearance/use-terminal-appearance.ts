@@ -74,7 +74,12 @@ function setSessionState(
 
 export function useTerminalAppearance(
   request: AppearanceRequest,
-  options: { refreshOnFocus?: boolean; session?: TerminalAppearanceSession } = {},
+  options: {
+    refreshOnFocus?: boolean;
+    session?: TerminalAppearanceSession;
+    /** Subscribes to the gateway's `terminal-appearance:changed` announcements (revision only). */
+    changes?: (onChange: (revision: number) => void) => () => void;
+  } = {},
 ) {
   const [ownSession] = useState(createTerminalAppearanceSession);
   const session = options.session ?? ownSession;
@@ -163,6 +168,16 @@ export function useTerminalAppearance(
     window.addEventListener("focus", onFocus);
     return () => { controller.abort(); window.removeEventListener("focus", onFocus); };
   }, [load, options.refreshOnFocus]);
+
+  // Another window or device saved: refetch when the announced revision is newer than ours.
+  const { changes } = options;
+  useEffect(() => {
+    if (!changes) return;
+    return changes((revision) => {
+      if (session.server && revision <= session.server.revision) return;
+      void load();
+    });
+  }, [changes, load, session]);
 
   const update = useCallback((patch: TerminalAppearancePatch) => {
     if (session.state.status !== "ready") return;
