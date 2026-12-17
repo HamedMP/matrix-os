@@ -6,6 +6,7 @@
   "exports": {
     "./native-mobile-target": "./src/native-mobile-target.ts",
     ".": "./src/index.ts",
+    "./terminal-engine": "./src/terminal-engine.ts",
     "./notifications": "./src/notifications.ts",
     "./chat-subagent": "./src/chat-subagent.ts",
     "./collaboration": "./src/collaboration.ts",
