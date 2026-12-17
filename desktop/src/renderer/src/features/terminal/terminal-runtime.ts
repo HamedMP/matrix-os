@@ -35,6 +35,9 @@ function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: s
 export function getAttachManager(): AttachManager {
   manager ??= new AttachManager({
     createSocket,
+    // The active tab plus the two most recently used stay attached, so switching
+    // between them skips the relay reconnect and the zellij attach.
+    liveSocketCap: 3,
     repaintsOnAttach: (sessionName) => alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix),
   });
   return manager;

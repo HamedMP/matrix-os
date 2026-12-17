@@ -223,6 +223,8 @@ export default function TerminalView({
   const gridPresentationRef = useRef<ReturnType<typeof createTerminalGridPresentation> | null>(null);
   const gridScaleRef = useRef(1);
   const gridWriterRef = useRef(false);
+  // Names this view's xterm so the attach manager reuses a warm socket only for it.
+  const [viewKey] = useState(() => `terminal-view-${crypto.randomUUID()}`);
   const serializeRef = useRef<SerializeAddon | null>(null);
   const attachmentRef = useRef<ActiveAttachment | null>(null);
   // The display facts the attachment was last told, so only changes are sent.
@@ -608,12 +610,13 @@ export default function TerminalView({
       } catch (err: unknown) {
         console.warn("[terminal] buffer snapshot failed:", err instanceof Error ? err.message : String(err));
       }
-      if (manager.activeSessionName === sessionName) manager.detachActive();
+      // The xterm goes away: so does any socket, active or parked, that feeds it.
+      manager.closeSession(sessionName, viewKey);
       terminal.dispose();
       termRef.current = null;
       setSearch(null);
     };
-  }, [attachManagerProp, copyTerminalTextWithFeedback, sendDisplayFacts, sendSize, sessionName, snapshotKey]);
+  }, [attachManagerProp, copyTerminalTextWithFeedback, sendDisplayFacts, sendSize, sessionName, snapshotKey, viewKey]);
 
   useEffect(() => {
     const terminal = termRef.current;
@@ -625,7 +628,8 @@ export default function TerminalView({
     sendDisplayFacts();
   }, [sendDisplayFacts, terminalThemeId]);
 
-  // Attach lifecycle — only the active tab holds the live socket (L4).
+  // Attach lifecycle — the active tab owns the socket; switching away parks it
+  // warm (bounded by the manager, L4) and switching back reuses it.
   useEffect(() => {
     const terminal = termRef.current;
     const fit = fitRef.current;
@@ -651,7 +655,11 @@ export default function TerminalView({
       onNativeScroll: (state) => nativeHistoryRef.current?.update(state),
       onNativeScrollSupported: (supported) => nativeHistoryRef.current?.attach(supported),
       // xterm calls back once the chunk is parsed, which paces sources that wait for it.
-      onOutput: (data, _seq, written) => terminal.write(data, written),
+      onOutput: (data, _seq, written) => {
+        terminal.write(data, written);
+        // Native history is refreshed by activity, never polled while idle.
+        nativeHistoryRef.current?.invalidate("output");
+      },
       onRepaint: () => terminal.reset(),
       onCanonicalSize: (size) => {
         if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
@@ -674,7 +682,8 @@ export default function TerminalView({
         setExitCode(code);
         setSocketState("ended");
       },
-    }, { cols: terminal.cols, rows: terminal.rows }, chatId);
+    }, { cols: terminal.cols, rows: terminal.rows }, chatId,
+    { viewKey, epoch: leaseAttempt });
     attachmentRef.current = attachment;
     const dataDisposable = terminal.onData((data) => {
       attachment.write(data);
@@ -692,9 +701,9 @@ export default function TerminalView({
       binaryDisposable.dispose();
       nativeHistoryRef.current?.attach(false);
       attachmentRef.current = null;
-      if (manager.activeSessionName === sessionName) manager.detachActive();
+      attachment.park();
     };
-  }, [sessionName, chatId, active, leaseAttempt, attachManagerProp, sendSize, sendDisplayFacts]);
+  }, [sessionName, chatId, active, leaseAttempt, attachManagerProp, sendSize, sendDisplayFacts, viewKey]);
 
   // A pane that becomes the focused one takes the keyboard; attaching already focuses it the first time.
   const takesFocusRef = useRef(takesFocus);

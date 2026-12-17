@@ -28,6 +28,7 @@ vi.mock("node:tls", async () => {
     writes: string[] = [];
     destroyed = false;
     write(value: string) { this.writes.push(value); return true; }
+    setNoDelay() { return this; }
     pipe() { return this; }
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }
   }
@@ -46,6 +47,7 @@ class Transport extends EventEmitter {
   writes: string[] = [];
   destroyed = false;
   write(value: string) { this.writes.push(value); return true; }
+  setNoDelay() { return this; }
   pipe() { return this; }
   // A real socket emits `close`, never `error`, when it is destroyed deliberately.
   destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("close"); } return this; }

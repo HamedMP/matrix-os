@@ -20,13 +20,15 @@ import { handleInternalGeminiLiveProxyUpgrade } from "../../packages/platform/sr
 import { issueSyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { JWT_SECRET, setupProxyRoutingTest, cleanupProxyRoutingTest } from "./proxy-routing-test-utils.js";
 
-const tls = vi.hoisted(() => ({ upstreams: [] as Array<EventEmitter & { writes: string[]; destroyed: boolean }>, peerKey: undefined as unknown }));
+const tls = vi.hoisted(() => ({ upstreams: [] as Array<EventEmitter & { writes: string[]; destroyed: boolean; noDelay: boolean[] }>, peerKey: undefined as unknown }));
 vi.mock("node:tls", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
   class Upstream extends Emitter {
     writes: string[] = [];
     destroyed = false;
+    noDelay: boolean[] = [];
     write(value: string) { this.writes.push(value); return true; }
+    setNoDelay(value = true) { this.noDelay.push(value); return this; }
     pipe() { return this; }
     getPeerX509Certificate() { return { publicKey: tls.peerKey }; }
     destroy(error?: Error) {
@@ -37,7 +39,7 @@ vi.mock("node:tls", async () => {
   return {
     connect: (_options: unknown, onConnect: () => void) => {
       const upstream = new Upstream();
-      tls.upstreams.push(upstream as unknown as EventEmitter & { writes: string[]; destroyed: boolean });
+      tls.upstreams.push(upstream as unknown as EventEmitter & { writes: string[]; destroyed: boolean; noDelay: boolean[] });
       queueMicrotask(onConnect);
       return upstream;
     },
@@ -50,7 +52,9 @@ class ClientSocket extends EventEmitter {
   ended: string[] = [];
   destroyed = false;
   writable = true;
+  noDelay: boolean[] = [];
   write(value: string) { this.writes.push(value); return true; }
+  setNoDelay(value = true) { this.noDelay.push(value); return this; }
   end(value?: string, callback?: () => void) {
     if (value !== undefined) this.ended.push(value);
     this.writable = false;
@@ -186,6 +190,17 @@ describe("platform WebSocket upgrade refusals", () => {
     expect(socket.ended).toEqual(["HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"]);
     expect(socket.destroyed).toBe(false);
     await vi.waitFor(() => expect(socket.destroyed).toBe(true));
+  });
+
+  it("disables Nagle on both relay halves so each keystroke frame is sent immediately", async () => {
+    await seedRunningMachine();
+    const socket = await upgrade(listen(), {
+      url: "/ws/terminal/tab", headers: { host: "app.matrix-os.com", upgrade: "websocket", authorization: `Bearer ${await ownerToken()}` },
+    });
+    await vi.waitFor(() => expect(tls.upstreams.at(-1)?.writes.length).toBeGreaterThan(0));
+    expect(tls.upstreams.at(-1)!.noDelay).toEqual([true]);
+    expect(socket.noDelay).toEqual([true]);
+    socket.destroy();
   });
 
   it("closes an established relay without writing an HTTP response", async () => {

@@ -436,6 +436,10 @@ export function registerPlatformWebSocketUpgradeHandler(
       // with it, so a teardown starting on either side releases the reservation exactly
       // once through the client socket's single `close`.
       upstream.on('close', () => refuse(502));
+      // Interactive frames (terminal keystrokes) are tiny; Nagle would hold each one
+      // until the previous segment is acknowledged, adding a round trip per keystroke.
+      upstream.setNoDelay(true);
+      (socket as Socket).setNoDelay(true);
       upstream.pipe(socket);
       socket.pipe(upstream);
     };

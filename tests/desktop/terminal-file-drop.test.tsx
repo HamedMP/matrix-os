@@ -174,7 +174,7 @@ vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
     activeSessionName: null,
     attach: attachMock,
     cacheBuffer: vi.fn(),
-    detachActive: vi.fn(),
+    closeSession: vi.fn(),
     getCachedBuffer: vi.fn(() => null),
   }),
 }));
@@ -195,6 +195,7 @@ describe("Electron Terminal protected file drag", () => {
       writeBinary: attachmentWriteBinary,
       focus: vi.fn(),
       facts: vi.fn(),
+      park: vi.fn(),
     }));
     attachmentResize.mockReset();
     attachmentWrite.mockReset();
@@ -376,7 +377,7 @@ describe("Electron Terminal protected file drag", () => {
   it("uploads selected files from the attachment action using the same terminal path flow", async () => {
     attachMock.mockImplementation((_name: string, events: ShellSocketEvents) => {
       events.onState("attached");
-      return { resize: attachmentResize, write: attachmentWrite, writeBinary: attachmentWriteBinary, focus: vi.fn(), facts: vi.fn() };
+      return { resize: attachmentResize, write: attachmentWrite, writeBinary: attachmentWriteBinary, focus: vi.fn(), facts: vi.fn(), park: vi.fn() };
     });
     const post = vi.fn(async () => ({ assets: [{ terminalPath: "/home/matrix/home/temporary/terminal-pastes/selected.pdf" }] }));
     useConnection.setState({ api: { post } as never });
