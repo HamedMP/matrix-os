@@ -36,11 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -81,7 +81,7 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact || 'cli-npm-package-smoke' }}
           path: dist/npm-package
@@ -132,11 +132,11 @@ jobs:
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
       # Only the formula is needed; it is the file the release mirrors into the tap.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: homebrew-tap
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact || 'cli-npm-package-smoke' }}
           path: dist/npm-package
