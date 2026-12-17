@@ -34,6 +34,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("EngineStatus"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("Directory"), input: z.object({}).strict() }).strict(),
   z.object({
     ...RequestBase,
     operation: z.literal("ResolvePane"),
