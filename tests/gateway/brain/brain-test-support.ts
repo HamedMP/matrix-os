@@ -1,0 +1,63 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { Kysely } from "kysely";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import type { BrainDatabase } from "../../../packages/gateway/src/brain/database.js";
+import type { BrainFlagReader } from "../../../packages/gateway/src/brain/flags.js";
+import { startBrain, type BrainHandle } from "../../../packages/gateway/src/startup/brain.js";
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+
+export const OWNER = "user_owner";
+
+export function flagsOn(on = true): BrainFlagReader & { set(value: boolean): void } {
+  let enabled = on;
+  return { isOn: (flag) => enabled && !flag.endsWith("_kill"), set(value) { enabled = value; } };
+}
+
+export async function createBrainDb(): Promise<{ db: Kysely<BrainDatabase>; destroy(): Promise<void> }> {
+  const instance = await createTestPGlite();
+  const db = new Kysely<BrainDatabase>({ dialect: instance.dialect });
+  return { db, destroy: () => db.destroy() };
+}
+
+export interface BrainHarness {
+  home: string;
+  app: Hono;
+  brain: BrainHandle;
+  flags: ReturnType<typeof flagsOn>;
+  db: Kysely<BrainDatabase>;
+  request(path: string, init?: RequestInit & { as?: string | null }): Promise<Response>;
+  close(): Promise<void>;
+}
+
+/** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null } = {}): Promise<BrainHarness> {
+  const home = await mkdtemp(join(tmpdir(), "brain-home-"));
+  const store = options.db === "none" ? null : await createBrainDb();
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    markAuthContextReady(c);
+    const as = c.req.header("x-test-principal");
+    if (as) setPlatformVerifiedPrincipal(c, as);
+    await next();
+  });
+  const flags = flagsOn();
+  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac" } });
+  return {
+    home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
+    request(path, init = {}) {
+      const headers = new Headers(init.headers);
+      const as = init.as === undefined ? OWNER : init.as;
+      if (as) headers.set("x-test-principal", as);
+      if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+      return Promise.resolve(app.request(`/api/brain${path}`, { ...init, headers }));
+    },
+    async close() {
+      await brain.close();
+      await store?.destroy();
+      await rm(home, { recursive: true, force: true });
+    },
+  };
+}
