@@ -16,8 +16,24 @@ let alternateSockets: {
   repaintsOnAttach?: boolean;
 } | null = null;
 
+// How many mounted consumers registered the current factory (Studio's terminals and
+// the Terminal window can both be mounted): it stays until the last one unregisters.
+let alternateSocketUsers = 0;
+
+/** Registers the local-terminal socket factory (`null` unregisters once). */
 export function setAlternateTerminalSockets(factory: typeof alternateSockets): void {
-  alternateSockets = factory;
+  if (factory) {
+    alternateSocketUsers = alternateSockets === factory ? alternateSocketUsers + 1 : 1;
+    alternateSockets = factory;
+    return;
+  }
+  alternateSocketUsers = Math.max(0, alternateSocketUsers - 1);
+  if (alternateSocketUsers === 0) alternateSockets = null;
+}
+
+/** herdr-core repaints the whole terminal on attach: no saved screen is drawn under its paint. */
+function repaintsOnAttach(sessionName: string): boolean {
+  return alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix);
 }
 
 function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: string): SocketControl {
@@ -33,10 +49,7 @@ function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: s
 }
 
 export function getAttachManager(): AttachManager {
-  manager ??= new AttachManager({
-    createSocket,
-    repaintsOnAttach: (sessionName) => alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix),
-  });
+  manager ??= new AttachManager({ createSocket, repaintsOnAttach });
   return manager;
 }
 
@@ -52,7 +65,7 @@ const paneScreens = new Map<string, string>();
  * pane, at most 16 per tab) and disposes each with its pane.
  */
 export function createPaneAttachManager(): AttachManager {
-  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP });
+  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach });
 }
 
 

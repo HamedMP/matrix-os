@@ -8,7 +8,8 @@ function setup(role: "main" | "terminal") {
   const bridge = createOperatorBridge(ipc, role);
   // The Terminal window's preload takes local terminal ports from the start
   // (local-terminal-streams.test.ts); these tests are about event subscriptions.
-  expect(ipc.on.mock.calls.map(([channel]) => channel)).toEqual(role === "terminal" ? ["local-terminal:port"] : []);
+  // Both windows host local terminals now (Studio v2 runs them in the main window).
+  expect(ipc.on.mock.calls.map(([channel]) => channel)).toEqual(["local-terminal:port"]);
   ipc.on.mockClear();
   return { ipc, bridge };
 }
@@ -60,6 +61,20 @@ describe("operator preload bridge", () => {
     await expect(bridge.invoke("runtime:select", { slot: 7 })).rejects.toThrow("invalid request");
     await bridge.invoke("terminal-window:open", {});
     expect(ipc.invoke).toHaveBeenCalledWith("terminal-window:open", {});
+  });
+
+  // P0 (Studio v2 signed-out and signed-in): New terminal in the main window got
+  // "unknown channel" because local terminals were Terminal-window-only.
+  it("lets the main window create, list and attach local terminals, with the same payload checks", async () => {
+    const { ipc, bridge } = setup("main");
+    await bridge.invoke("local-terminal:create", { cols: 80, rows: 24 });
+    await bridge.invoke("local-terminal:list", {});
+    await bridge.invoke("local-terminal:machines", {});
+    await bridge.invoke("local-terminal:attach", { id: "t1", cols: 80, rows: 24 });
+    expect(ipc.invoke.mock.calls.map(([channel]) => channel))
+      .toEqual(["local-terminal:create", "local-terminal:list", "local-terminal:machines", "local-terminal:attach"]);
+    await expect(bridge.invoke("local-terminal:create", { cols: "wide" })).rejects.toThrow("invalid request");
+    expect(bridge.on("local-terminal:facts", () => undefined)).toBeTypeOf("function");
   });
 
   it("drops event payloads that fail the contract", () => {
