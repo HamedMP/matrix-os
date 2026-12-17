@@ -336,6 +336,22 @@ describe('platform/journey-routes', () => {
       expect(res.status).toBe(401);
     });
 
+    it('awaits an async verifier, so an owned computer is accepted and a refused token is not', async () => {
+      // Greptile review (#4020): owned computers present a machine-specific token
+      // that only the async database-backed verifier can match.
+      await ensureGuardianState(db, { clerkUserId: 'user_123', now: new Date('2026-06-11T10:00:00.000Z') });
+      const app = routes({ verifyInternalToken: async (handle, token) => handle === 'alice' && token === 'owned-token' });
+      expect((await send(app, validBody)).status).toBe(401);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBeNull();
+      const owned = await app.request('/internal/guardian/milestone', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer owned-token', 'x-matrix-handle': 'alice' },
+        body: JSON.stringify(validBody),
+      });
+      expect(owned.status).toBe(204);
+      expect((await getGuardianState(db, 'user_123'))?.firstChatOkAt).toBe('2026-06-11T11:30:00.000Z');
+    });
+
     it('403 when the clerkUserId is not the handle owner', async () => {
       await ensureGuardianState(db, { clerkUserId: 'user_victim', now: new Date('2026-06-11T10:00:00.000Z') });
       const res = await send(routes(), { ...validBody, clerkUserId: 'user_victim' });

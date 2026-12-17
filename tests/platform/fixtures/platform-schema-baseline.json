@@ -619,6 +619,7 @@
     {"table_name":"onboarding_stall_rules","column_name":"phase","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"onboarding_stall_rules","column_name":"max_duration_seconds","data_type":"integer","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":32,"numeric_scale":0},
     {"table_name":"onboarding_stall_rules","column_name":"severity","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
+    {"table_name":"onboarding_stall_rules","column_name":"enabled","data_type":"boolean","is_nullable":"NO","column_default":"true","character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"owned_machine_enrollments","column_name":"enrollment_id","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"owned_machine_enrollments","column_name":"device_code_hash","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"owned_machine_enrollments","column_name":"user_code","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},

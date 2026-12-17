@@ -113,12 +113,12 @@ export interface JourneyRoutesOptions {
   /** Resumes the immutable checkout-bound intent; never creates a second provisioning identity. */
   resumePrebillingPreparation?: (input: { intentId: string; clerkUserId: string }) => Promise<boolean>;
   /**
-   * Verifies the gateway->platform first-run report's per-handle token
-   * (constant-time). main.ts supplies
-   * `(handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, secret))`.
+   * Verifies the gateway->platform internal report's token for the handle
+   * (constant-time). main.ts supplies `matchRuntimeBearerForHandle`, which also
+   * accepts an owned computer's machine-specific token, so it may be async.
    * Absent when internal auth is not configured.
    */
-  verifyInternalToken?: (handle: string, token: string | undefined) => boolean;
+  verifyInternalToken?: (handle: string, token: string | undefined) => boolean | Promise<boolean>;
   /**
    * Resolves the clerkUserId that actually owns a handle, so a first-run report
    * cannot advance an arbitrary user's journey: the authenticated gateway may
@@ -305,7 +305,7 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     const handle = c.req.header('x-matrix-handle');
     const authHeader = c.req.header('authorization');
     const token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
-    if (!handle || !options.verifyInternalToken || !options.verifyInternalToken(handle, token)) {
+    if (!handle || !options.verifyInternalToken || !await options.verifyInternalToken(handle, token)) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
@@ -358,7 +358,7 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     const handle = c.req.header('x-matrix-handle');
     const authHeader = c.req.header('authorization');
     const token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
-    if (!handle || !options.verifyInternalToken || !options.verifyInternalToken(handle, token)) {
+    if (!handle || !options.verifyInternalToken || !await options.verifyInternalToken(handle, token)) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 

@@ -9,6 +9,7 @@ import {
   safePhase,
   safeTimestamp,
   type GuardianSignal,
+  type SignalSeverity,
   type SignalSink,
 } from "../signals.js";
 
@@ -16,6 +17,13 @@ import {
 // Google OIDC token whose audience is pinned to this endpoint. Only entries
 // that carry `jsonPayload.clerkUserId` become signals; everything else is
 // acknowledged and dropped so Pub/Sub does not redeliver it forever.
+// The sink also carries `journey.*` INFO entries (e.g. every `journey.phase`
+// transition): those become `info` signals, which are context for a case and
+// never open one. The exception is a `journey.phase` transition to
+// `provisioning_failed`: several provisioning failure paths log no
+// owner-attributed WARNING/ERROR, so that transition is the only signal and
+// becomes a `warning`. The Guardian's own failure logs are dropped here so they
+// cannot feed back in as new cases.
 
 /**
  * 256 KiB. Pub/Sub carries the log entry base64-encoded (4/3 larger) inside a
@@ -46,8 +54,8 @@ export function createGoogleOidcVerifier(): OidcVerifier {
 
 export interface PubsubRouteOptions {
   audience: string;
-  /** When set, the token's verified email must equal this push service account. */
-  serviceAccountEmail?: string;
+  /** The token's verified email must equal this push service account. */
+  serviceAccountEmail: string;
   verifyIdToken?: OidcVerifier;
   onSignal: SignalSink;
   now?: () => Date;
@@ -83,13 +91,36 @@ function bearer(c: Context): string | undefined {
   return header?.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() || undefined : undefined;
 }
 
+// Events the Guardian path itself logs (platform guardian routes, VPS
+// delivery, the journey's Guardian card and mute calls).
+const OWN_EVENT = /^(?:guardian\.|journey\.guardian_)/;
+
+const ERROR_SEVERITIES = new Set(["ERROR", "CRITICAL", "ALERT", "EMERGENCY"]);
+
+/** Cloud Logging severity to signal severity; anything below WARNING, missing or unknown is `info`. */
+export function severityOf(value: unknown): SignalSeverity {
+  if (typeof value !== "string") return "info";
+  const upper = value.toUpperCase();
+  if (ERROR_SEVERITIES.has(upper)) return "error";
+  return upper === "WARNING" ? "warning" : "info";
+}
+
+const FAILED_PHASE = "provisioning_failed";
+
+/** A `journey.phase` transition into `provisioning_failed`, whatever severity it was logged at. */
+function isProvisioningFailedPhase(payload: Record<string, unknown>): boolean {
+  return payload.event === "journey.phase" && (payload.to === FAILED_PHASE || payload.phase === FAILED_PHASE);
+}
+
 /** Maps one Cloud Logging entry (platform structured log) to a signal, or null to drop it. */
 export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Date): GuardianSignal | null {
   const payload = entry.jsonPayload;
   if (!payload) return null;
   const owner = GuardianOwnerIdSchema.safeParse(payload.clerkUserId);
   if (!owner.success) return null;
+  if (typeof payload.event === "string" && OWN_EVENT.test(payload.event)) return null;
   const event = typeof payload.event === "string" ? payload.event.slice(0, 120) : str(entry.severity, SAFE_CODE) ?? "log";
+  const failedPhase = isProvisioningFailedPhase(payload);
   const evidence: GuardianSignal["evidence"] = [];
   const insertId = str(entry.insertId, SAFE_INSERT_ID);
   if (insertId) evidence.push({ kind: "cloudrun_log", ref: insertId });
@@ -99,7 +130,10 @@ export function logEntryToSignal(entry: z.infer<typeof LogEntrySchema>, now: Dat
     source: "cloudrun",
     trust: "server",
     clerkUserId: owner.data,
-    errorClass: errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
+    errorClass: failedPhase ? errorClassOf("journey", FAILED_PHASE) : errorClassOf(event, str(payload.errorCode, SAFE_CODE)),
+    // The entry's own severity, as Cloud Logging indexed it, is the one the sink filtered on,
+    // raised to at least `warning` for a provisioning failure reported only by its phase.
+    severity: failedPhase && severityOf(entry.severity) === "info" ? "warning" : severityOf(entry.severity),
     at: safeTimestamp(entry.timestamp, now),
     evidence,
   };
@@ -122,6 +156,8 @@ function decodeEntry(data: string): unknown {
 
 export function createPubsubRoutes(options: PubsubRouteOptions): Hono {
   const app = new Hono();
+  // Fail closed: without a pinned account, any Google-signed token for the audience would pass.
+  if (!options.serviceAccountEmail) throw new Error("pubsub service account email is required");
   const verify = options.verifyIdToken ?? createGoogleOidcVerifier();
   const now = options.now ?? (() => new Date());
 
@@ -136,7 +172,7 @@ export function createPubsubRoutes(options: PubsubRouteOptions): Hono {
       return false;
     }
     if (claims.email_verified !== true) return false;
-    return !options.serviceAccountEmail || claims.email === options.serviceAccountEmail;
+    return claims.email === options.serviceAccountEmail;
   }
 
   app.post("/ingest/pubsub", bodyLimit({ maxSize: PUBSUB_BODY_LIMIT }), async (c) => {

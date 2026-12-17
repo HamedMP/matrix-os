@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import type { Dispatcher } from 'undici';
 import type { GuardianVpsMessage } from '@matrix-os/contracts/onboarding-guardian';
-import { buildPlatformVerificationToken } from '../platform-token.js';
+import { buildRuntimeAuthToken } from '../platform-token.js';
 import type { RoutableMachine, RuntimeUpstream } from '../substrates/types.js';
 import type { SubstrateRegistry } from '../substrates/registry.js';
 import { readRuntimeAsleep } from '../substrates/runtime-asleep.js';
@@ -16,7 +16,7 @@ export const GUARDIAN_PROOF_HEADER = 'x-matrix-guardian-proof';
  * Positive platform-origin proof the gateway requires (ruling R33): the browser
  * session proxy forwards the same bearer but never signs bodies. Mirrors
  * `packages/gateway/src/guardian/proof.ts`: `<ts>.<hex>` where hex is
- * HMAC-SHA256(key = the handle's verification token, `guardian-message:${ts}:${sha256hex(body)}`).
+ * HMAC-SHA256(key = the runtime's platform token, `guardian-message:${ts}:${sha256hex(body)}`).
  */
 export function buildGuardianMessageProof(token: string, body: string, nowMs: number): string {
   const ts = Math.floor(nowMs / 1000);
@@ -52,7 +52,8 @@ export function resolveGuardianRuntimeRoute(
 }
 
 export interface GuardianVpsDeliveryInput {
-  handle: string;
+  /** The routed runtime: an owned machine has its own token, hosted runtimes the per-handle one. */
+  machine: Parameters<typeof buildRuntimeAuthToken>[0];
   /** The owner the message is for; used only to attribute delivery logs. */
   clerkUserId?: string;
   upstream: RuntimeUpstream;
@@ -65,8 +66,8 @@ export interface GuardianVpsDeliveryInput {
 }
 
 /**
- * Forwards one Guardian message to the owner's gateway with the per-handle
- * platform bearer (the VPS's `UPGRADE_TOKEN`), like other platform-to-VPS calls,
+ * Forwards one Guardian message to the owner's gateway with the runtime's
+ * platform bearer (its `UPGRADE_TOKEN`), like other platform-to-VPS calls,
  * plus a signed body proof. A 409 is the gateway refusing (its own mute or
  * daily-limit mirror); an ingress `runtime_asleep` answer is asleep; any other
  * failure, timeout or redirect is unreachable.
@@ -75,7 +76,8 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
   if (!input.platformSecret) return 'unreachable';
   const fetchImpl = input.fetchImpl ?? fetch;
   const { upstream } = input;
-  const token = buildPlatformVerificationToken(input.handle, input.platformSecret);
+  const token = buildRuntimeAuthToken(input.machine, input.platformSecret);
+  const { handle } = input.machine;
   // Signed over exactly the string sent as the body.
   const body = JSON.stringify(input.message);
   const headers = new Headers({
@@ -100,12 +102,12 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
     if (peeked.response.ok) return 'delivered';
     if (peeked.response.status === 409) return 'refused';
     logEvent('WARNING', 'guardian.vps_delivery_rejected', {
-      clerkUserId: input.clerkUserId, handle: input.handle, status: peeked.response.status,
+      clerkUserId: input.clerkUserId, handle, status: peeked.response.status,
     });
     return 'unreachable';
   } catch (err: unknown) {
     logEvent('WARNING', 'guardian.vps_delivery_failed', {
-      clerkUserId: input.clerkUserId, handle: input.handle, errorName: errorNameOf(err),
+      clerkUserId: input.clerkUserId, handle, errorName: errorNameOf(err),
     });
     return 'unreachable';
   }

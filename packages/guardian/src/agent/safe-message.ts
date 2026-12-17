@@ -1,8 +1,10 @@
+import { GUARDIAN_MESSAGE_MAX_CHARS, isGuardianMessageText } from "@matrix-os/contracts/onboarding-guardian";
+
 // The last gate before text written by an agent run can reach a stuck user.
 // Any rule that matches discards the whole message (fail closed): partial
 // redaction could still leave a leak or a phishing lure readable.
 
-export const USER_MESSAGE_MAX_CHARS = 600;
+export const USER_MESSAGE_MAX_CHARS = GUARDIAN_MESSAGE_MAX_CHARS;
 
 const PROVIDER =
   /\b(anthropic|openai|clerk|stripe|hetzner|hcloud|cloudflare|postgres(?:ql)?|google|gcp|posthog|loki|grafana|vercel|neon)\b/i;
@@ -35,12 +37,6 @@ const SECRETS = [
   /[A-Za-z0-9+\/_-]{32,}={0,2}/,
 ];
 
-// Ruling R22: user messages are English-only. After NFKC only printable
-// ASCII, newline and these typographic characters may appear: ’ ‘ “ ” – — …
-// An allowlist closes every look-alike dot, invisible, combining and
-// homoglyph trick at once, which a denylist cannot.
-const ALLOWED_CHARS = /^[\x20-\x7E\n\u2018\u2019\u201C\u201D\u2013\u2014\u2026]*$/;
-
 /**
  * The NFKC-normalized, trimmed message when it is safe to show a user,
  * otherwise null. Checks run on the normalized text, which is what to send.
@@ -48,7 +44,8 @@ const ALLOWED_CHARS = /^[\x20-\x7E\n\u2018\u2019\u201C\u201D\u2013\u2014\u2026]*
 export function assertSafeUserMessage(text: string): string | null {
   const trimmed = text.normalize("NFKC").trim();
   if (trimmed.length === 0 || trimmed.length > USER_MESSAGE_MAX_CHARS) return null;
-  if (!ALLOWED_CHARS.test(trimmed)) return null;
+  // Ruling R22: the allowlist shared with the platform and the VPS gateway.
+  if (!isGuardianMessageText(trimmed)) return null;
   if (PROVIDER.test(trimmed) || EMAIL.test(trimmed) || MARKDOWN_LINK.test(trimmed) || HTML_TAG.test(trimmed)) return null;
   if (STACK_FRAME.test(trimmed) || ERROR_PREFIX.test(trimmed)) return null;
   if (SECRETS.some(pattern => pattern.test(trimmed))) return null;

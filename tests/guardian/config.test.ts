@@ -11,6 +11,7 @@ const validEnv = {
   SLACK_CHANNEL_ID: "C0123456789",
   POSTHOG_WEBHOOK_SECRET: "posthog-secret-value",
   PUBSUB_AUDIENCE: "https://guardian.example/pubsub",
+  PUBSUB_SERVICE_ACCOUNT_EMAIL: "sink@p.iam.gserviceaccount.com",
 };
 
 function configErrorOf(env: Record<string, string | undefined>): GuardianConfigError {
@@ -38,13 +39,16 @@ describe("loadGuardianConfig", () => {
     });
   });
 
-  it("defaults the PostHog host and leaves the Pub/Sub service account optional", () => {
+  it("requires the Pub/Sub push service account, so any other Google-signed token is refused", () => {
+    expect(configErrorOf({ ...validEnv, PUBSUB_SERVICE_ACCOUNT_EMAIL: undefined }).keys).toEqual(["PUBSUB_SERVICE_ACCOUNT_EMAIL"]);
+    expect(configErrorOf({ ...validEnv, PUBSUB_SERVICE_ACCOUNT_EMAIL: "" }).keys).toEqual(["PUBSUB_SERVICE_ACCOUNT_EMAIL"]);
+  });
+
+  it("defaults the PostHog host and pins the Pub/Sub service account", () => {
     const config = loadGuardianConfig(validEnv);
     expect(config.posthogAppHost).toBe("eu.posthog.com");
-    expect(config.pubsubServiceAccountEmail).toBeUndefined();
-    const pinned = loadGuardianConfig({
-      ...validEnv, POSTHOG_APP_HOST: "us.posthog.com", PUBSUB_SERVICE_ACCOUNT_EMAIL: "sink@p.iam.gserviceaccount.com",
-    });
+    expect(config.pubsubServiceAccountEmail).toBe("sink@p.iam.gserviceaccount.com");
+    const pinned = loadGuardianConfig({ ...validEnv, POSTHOG_APP_HOST: "us.posthog.com" });
     expect(pinned).toMatchObject({ posthogAppHost: "us.posthog.com", pubsubServiceAccountEmail: "sink@p.iam.gserviceaccount.com" });
     expect(configErrorOf({ ...validEnv, POSTHOG_APP_HOST: "https://evil.example/x" }).keys).toEqual(["POSTHOG_APP_HOST"]);
     expect(configErrorOf({ ...validEnv, PUBSUB_SERVICE_ACCOUNT_EMAIL: "not-an-email" }).keys).toEqual(["PUBSUB_SERVICE_ACCOUNT_EMAIL"]);
@@ -68,7 +72,7 @@ describe("loadGuardianConfig", () => {
     const error = configErrorOf({ GUARDIAN_SERVICE_TOKEN: SECRET_TOKEN });
     expect(error.keys.sort()).toEqual([
       "ANTHROPIC_API_KEY", "GUARDIAN_DATABASE_URL", "PLATFORM_INTERNAL_URL", "POSTHOG_WEBHOOK_SECRET",
-      "PUBSUB_AUDIENCE", "SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID",
+      "PUBSUB_AUDIENCE", "PUBSUB_SERVICE_ACCOUNT_EMAIL", "SLACK_BOT_TOKEN", "SLACK_CHANNEL_ID",
     ]);
   });
 

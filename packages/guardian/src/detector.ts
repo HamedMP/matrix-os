@@ -29,8 +29,9 @@ function ruleNameFor(user: GuardianUser): string | null {
 
 /**
  * One server-trust stall signal per user whose current phase has lasted longer
- * than its rule. Muted users, ended or unparseable windows, unknown phases and
- * phases without a rule are skipped.
+ * than its rule. Ended or unparseable windows, unknown phases and phases
+ * without a rule are skipped. Muted users are still detected so the team gets
+ * a Slack case; case handling never sends to them.
  * The signal's `at` is when the threshold was crossed, so it is stable across scans.
  */
 export function evaluateStalls(users: readonly GuardianUser[], rules: readonly StallRule[], now: Date): GuardianSignal[] {
@@ -38,7 +39,6 @@ export function evaluateStalls(users: readonly GuardianUser[], rules: readonly S
   const nowMs = now.getTime();
   const signals: GuardianSignal[] = [];
   for (const user of users) {
-    if (user.muted) continue;
     if (user.windowEndsAt !== undefined) {
       const endsMs = Date.parse(user.windowEndsAt);
       if (Number.isNaN(endsMs) || endsMs <= nowMs) continue;
@@ -56,6 +56,7 @@ export function evaluateStalls(users: readonly GuardianUser[], rules: readonly S
       trust: "server",
       clerkUserId: user.clerkUserId,
       errorClass: `stall:${ruleName}`,
+      severity: "warning",
       phase: user.journey.phase,
       at: new Date(crossedMs).toISOString(),
       evidence: [{ kind: "stall_rule", ref: ruleName }],

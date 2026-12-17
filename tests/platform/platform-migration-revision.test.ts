@@ -39,6 +39,11 @@ describe("platform schema revision", () => {
     expect(PLATFORM_SCHEMA_REVISION.generation).toBeGreaterThan(22);
     expect(PLATFORM_SCHEMA_REVISION.fingerprint).toBe(digest.digest("hex"));
   });
+  it("keeps the core generation above the one #4013 deployed with an older fingerprint", () => {
+    // Main recorded generation 41 with this fingerprint; reusing 41 for a changed schema blocks startup.
+    const deployed41 = "d78ae487e1259760b15add0fc719d6b62ad93cc6052ad1ea8493de7a1eaa9214";
+    if (PLATFORM_SCHEMA_REVISION.fingerprint !== deployed41) expect(PLATFORM_SCHEMA_REVISION.generation).toBeGreaterThan(41);
+  });
 });
 
 it('binds the Google tracking migration to its independent revision', async () => {
