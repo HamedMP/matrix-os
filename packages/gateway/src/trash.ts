@@ -14,13 +14,14 @@ import {
 
 const MANIFEST_NAME = ".manifest.json";
 const STAGING_NAME = ".manifest.json.tmp";
+const REWRITE_STAGING_NAME = ".rewrite.tmp";
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_MANIFEST_ENTRIES = 10_000;
 
 function isStoredTrashPath(path: string): boolean {
   if (!path.startsWith(".trash/")) return false;
   const name = path.slice(".trash/".length);
-  return name !== "" && ![".", "..", MANIFEST_NAME, STAGING_NAME].includes(name)
+  return name !== "" && ![".", "..", MANIFEST_NAME, STAGING_NAME, REWRITE_STAGING_NAME].includes(name)
     && !name.includes("/") && !name.includes("\0")
     && (process.platform !== "win32" || !name.includes("\\"));
 }
@@ -165,6 +166,65 @@ export async function trashList(homePath: string): Promise<{ entries: TrashListE
     if (stats?.isFile()) entries.push({ ...entry, size: stats.size, type: "file" });
   }
   return { entries };
+}
+
+/** Rewrite tracked trashed files without consuming their restore tokens. */
+export async function rewriteTrashedFiles(
+  homePath: string, originalPath: string, maxBytes: number, rewrite: (content: string) => string,
+): Promise<void> {
+  const trashDir = join(homePath, ".trash");
+  await withOwnerFileMutation(trashDir, async () => {
+    const manifest = await readManifest(trashDir);
+    for (const entry of manifest) {
+      if (entry.originalPath !== originalPath) continue;
+      const path = join(homePath, entry.trashPath);
+      if (!await statIfPresent(path)) continue;
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const info = await file.stat().catch(async (error: unknown) => { await file.close(); throw error; });
+      let before: string;
+      try {
+        if (!info.isFile() || info.size > maxBytes) throw new Error("Trashed file unavailable");
+        const bytes = Buffer.alloc(info.size + 1);
+        let length = 0;
+        while (length < bytes.length) {
+          const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+          if (!bytesRead) break;
+          length += bytesRead;
+        }
+        if (length !== info.size) throw new Error("Trashed file changed");
+        before = bytes.toString("utf8", 0, length);
+      } finally {
+        await file.close();
+      }
+      const after = rewrite(before);
+      if (before === after) continue;
+      if (Buffer.byteLength(after) > maxBytes) throw new Error("Trashed file too large");
+      const tempPath = join(trashDir, REWRITE_STAGING_NAME);
+      const stale = await statIfPresent(tempPath);
+      if (stale) {
+        if (!stale.isFile()) throw new Error("Trash rewrite staging unavailable");
+        await unlink(tempPath);
+      }
+      const temp = await open(tempPath, "wx", info.mode & 0o777);
+      let published = false;
+      try {
+        try {
+          await temp.writeFile(after, "utf8");
+          await temp.sync();
+        } finally {
+          await temp.close();
+        }
+        const live = await statIfPresent(path);
+        if (live?.ino !== info.ino || live.dev !== info.dev || live.size !== info.size || live.mtimeMs !== info.mtimeMs) {
+          throw new Error("Trashed file changed");
+        }
+        await rename(tempPath, path);
+        published = true;
+      } finally {
+        if (!published) await unlink(tempPath);
+      }
+    }
+  });
 }
 
 export async function trashRestore(
