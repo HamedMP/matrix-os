@@ -42,6 +42,14 @@ describe("blackboard validator", () => {
       expect(rules(withChildren([{ id: "n_s", type: "layout.grid", props: { columns: 40 } }]))).toContain("props");
     });
 
+    it("refuses props a block does not have, naming them and the ones it has", () => {
+      // A setting the block ignores would save, and the turn would claim a change nobody sees.
+      const issues = validateView(withChildren([{ id: "n_apps", type: "app.grid", props: { iconStyle: "minimal" }, bind: { apps: "spend" } }]), { catalog, author: "kernel" });
+      const props = issues.find((issue) => issue.rule === "props");
+      expect(props?.message).toContain("iconStyle");
+      expect(props?.message).toContain("icons");
+    });
+
     it("refuses figures the kernel typed into props, unless the owner typed them", () => {
       const view = withChildren([{ id: "n_s", type: "stat", props: { label: "Spent 1,280 this month" }, bind: { value: "spend | sum:amount" } }]);
       expect(rules(view)).toContain("numbers-from-data");

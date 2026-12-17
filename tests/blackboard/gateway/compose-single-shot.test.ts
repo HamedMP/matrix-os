@@ -117,6 +117,36 @@ describe("single-shot compose", () => {
     expect(await finished(turnId)).toMatchObject({ status: "done", revision: null, reply: "You spent most on food." });
   });
 
+  it("changes the space theme from a space answer", async () => {
+    // "I can't change the space theme": the single answer had no way to reach the space.
+    const own = await setup([JSON.stringify({ space: { theme: { preset: "paper", overrides: { accent: "#2F6FDB" } } }, summary: "Paper theme" })]);
+    const { id } = await harness.createMoney();
+    const { turnId } = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Make it paper", model: "auto", context: { viewId: id } });
+    expect(await finished(turnId)).toMatchObject({ status: "done", summary: "Paper theme" });
+    expect((await harness.repository.getOrCreateSpace(OWNER)).space.theme).toMatchObject({ preset: "paper" });
+    expect(own.prompts[0]).toContain("\"space\"");
+    expect(own.prompts[0]).toContain("The space now:");
+  });
+
+  it("tells the model what earlier turns on this view asked and did", async () => {
+    // "The agent can't tell what happened": each turn started with no memory of the last.
+    const own = await setup([RENAMED, JSON.stringify({ reply: "I renamed the total." })]);
+    const { id } = await harness.createMoney();
+    const first = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Call it spent this month", model: "auto", context: { viewId: id } });
+    await finished(first.turnId);
+    await until(async () => (await harness.compose.history(OWNER, { viewId: id, limit: 10 })).some((turn) => turn.outcome === "Renamed the total"));
+    const second = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "What did you just do?", model: "auto", context: { viewId: id } });
+    await finished(second.turnId);
+    expect(own.prompts[1]).toContain("Earlier in this conversation");
+    expect(own.prompts[1]).toContain("Call it spent this month");
+    expect(own.prompts[1]).toContain("Renamed the total");
+    const history = await harness.compose.history(OWNER, { viewId: id, limit: 10 });
+    expect(history.map((turn) => [turn.prompt, turn.outcome])).toEqual([
+      ["What did you just do?", "I renamed the total."],
+      ["Call it spent this month", "Renamed the total"],
+    ]);
+  });
+
   it("keeps the no-credit answer when the owner picked Matrix AI, and no-route only when nothing can run", async () => {
     await setup([], { matrix: 0 });
     await expect(harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Tidy", model: { accessSourceId: "matrix_cloudflare", modelId: FLASH }, context: {} }))

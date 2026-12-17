@@ -88,6 +88,18 @@ function overridden(node: ViewNode, rule: string): boolean {
   return (node.override ?? []).some((entry) => entry.rule === rule);
 }
 
+function schemaKeys(schema: unknown): string[] {
+  const shape = (schema as { shape?: Record<string, unknown> } | null)?.shape;
+  return shape ? Object.keys(shape) : [];
+}
+
+/** Prop keys a block's object schema does not declare; none for schemas without a shape. */
+function unknownPropKeys(schema: unknown, props: Record<string, unknown> | undefined): string[] {
+  if (!props || !(schema as { shape?: unknown } | null)?.shape) return [];
+  const known = new Set(schemaKeys(schema));
+  return Object.keys(props).filter((key) => !known.has(key));
+}
+
 /** Every string inside props, except format pipes, with the key it sits under. */
 function propStrings(value: unknown, key = ""): Array<{ key: string; text: string }> {
   if (typeof value === "string") return FORMAT_KEYS.has(key) ? [] : [{ key, text: value }];
@@ -150,6 +162,15 @@ export function validateView(
     // Hard: props, children, bindings, figures.
     if (!manifest.props.safeParse(node.props ?? {}).success) {
       issues.push({ rule: "props", kind: "hard", nodeId: node.id, message: `${node.type} has props it does not accept` });
+    }
+    // A prop the block does not have would be dropped and the change never seen; the owner's own edits keep theirs.
+    const unknownProps = options.author === "kernel" ? unknownPropKeys(manifest.props, node.props) : [];
+    if (unknownProps.length > 0) {
+      const known = schemaKeys(manifest.props);
+      issues.push({
+        rule: "props", kind: "hard", nodeId: node.id,
+        message: `${node.type} has no ${unknownProps.slice(0, 5).join(", ")}. Its props are: ${known.length > 0 ? known.join(", ") : "none"}. For a look no prop gives, change the theme or make a block.`,
+      });
     }
     const childCount = node.children?.length ?? 0;
     const limits = manifest.children ?? { min: 0, max: 0 };

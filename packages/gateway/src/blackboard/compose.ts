@@ -58,6 +58,8 @@ export interface ComposeRunInput {
   system: string;
   prompt: string;
   signal: AbortSignal;
+  /** The owner's space as it is now (theme, composer): for runners without tools. */
+  space?: () => Promise<unknown>;
 }
 export type ComposeRunner = (input: ComposeRunInput) => Promise<{ text: string; tokensIn: number; tokensOut: number }>;
 
@@ -109,7 +111,11 @@ interface Runtime {
   criticRoute: ComposeRoute | null;
   /** The commit the critic sent back for one revision pass; it stands if the pass saves nothing. */
   first?: FirstCommit;
+  /** Earlier turns on this view, oldest first, for the model's context. */
+  history?: Array<{ prompt: string; outcome: string | null; status: string }>;
 }
+
+const HISTORY_TURNS = 8;
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "unknown";
@@ -164,6 +170,7 @@ export class ComposeService implements TurnHost {
     const draft = new TurnDraft(existing
       ? { viewId, isNew: false, base: existing.view, baseRevision: existing.revision }
       : { viewId, isNew: true, base: emptyView(viewId), baseRevision: null });
+    const history = existing ? await this.priorTurns(input.ownerId, viewId) : [];
     const turn = this.registry.admit({ ownerId: input.ownerId, viewId, text: input.text, draft });
     try {
       await this.deps.store.insert({ id: turn.id, ownerId: input.ownerId, viewId: existing ? viewId : null, prompt: input.text, model: route.modelId });
@@ -175,9 +182,27 @@ export class ComposeService implements TurnHost {
       route, principal: input.principal, ...(input.context.nodeIds ? { nodeIds: input.context.nodeIds } : {}),
       timer: null, remainingMs: this.limits.turnMs, since: this.now(), commits: 0, committing: false,
       criticRoute: this.deps.critic?.routeFor(snapshot, route) ?? null,
+      ...(history.length > 0 ? { history } : {}),
     });
     this.launch(turn);
     return { turnId: turn.id };
+  }
+
+  /** The owner's compose history, newest first: what each turn asked, did or why it failed. */
+  history(ownerId: string, options: { viewId?: string; limit: number }) {
+    return this.deps.store.recent(ownerId, options);
+  }
+
+  /** Earlier finished turns on the view, oldest first; history is context, so a failed read gives none. */
+  private async priorTurns(ownerId: string, viewId: string): Promise<NonNullable<Runtime["history"]>> {
+    try {
+      const rows = await this.deps.store.recent(ownerId, { viewId, limit: HISTORY_TURNS });
+      return rows.filter((row) => row.status !== "running" && row.status !== "waiting").reverse()
+        .map((row) => ({ prompt: row.prompt, outcome: row.outcome, status: row.status }));
+    } catch (error) {
+      this.deps.log.warn("[blackboard/compose] history unavailable", { error: errorName(error) });
+      return [];
+    }
   }
 
   get(ownerId: string, turnId: string) {
@@ -395,9 +420,11 @@ export class ComposeService implements TurnHost {
       ...(runtime.nodeIds ? { nodeIds: runtime.nodeIds } : {}),
       ...(turn.draft.isNew ? {} : { outline: outline(turn.draft.doc) }),
       ...(answered ? { answered } : {}),
+      ...(runtime.history ? { history: runtime.history } : {}),
     });
     const controller = turn.controller;
-    this.deps.run({ route: runtime.route, turnId: turn.id, viewId: turn.viewId, isNewView: turn.draft.isNew, deps, system: this.deps.system ?? COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal }).then(
+    this.deps.run({ route: runtime.route, turnId: turn.id, viewId: turn.viewId, isNewView: turn.draft.isNew, deps, system: this.deps.system ?? COMPOSE_SYSTEM_PROMPT, prompt, signal: controller.signal,
+      space: async () => (await this.space(turn.ownerId)).space }).then(
       (result) => this.settle(turn, controller, result),
       (error: unknown) => this.settleError(turn, controller, error),
     );
@@ -416,8 +443,8 @@ export class ComposeService implements TurnHost {
     turn.result = { revision: null, summary: "", reply: result.text };
     this.registry.end(turn, "done");
     this.clearClock(turn);
-    this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: null, summary: result.text.slice(0, 500) });
-    this.record(turn, "done", undefined, tokens);
+    this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: null, summary: result.text.slice(0, 2_000) });
+    this.record(turn, "done", undefined, tokens, result.text);
   }
 
   private settleError(turn: ComposeTurn, controller: AbortController, error: unknown): void {
@@ -448,7 +475,7 @@ export class ComposeService implements TurnHost {
     turn.ask = null;
     turn.controller.abort();
     this.frame(turn, { type: "compose.failed", turnId: turn.id, ...turn.error });
-    this.record(turn, code === "stopped" ? "stopped" : "failed", code);
+    this.record(turn, code === "stopped" ? "stopped" : "failed", code, undefined, turn.error.message);
   }
 
   /**
@@ -465,11 +492,11 @@ export class ComposeService implements TurnHost {
     if (first && first !== commit) this.deps.service.committed(turn.ownerId, first.change);
     this.deps.service.committed(turn.ownerId, commit.change);
     this.frame(turn, { type: "compose.done", turnId: turn.id, viewId: turn.viewId, revision: commit.revision, summary: commit.summary });
-    this.record(turn, "done", undefined, tokens);
+    this.record(turn, "done", undefined, tokens, commit.summary);
   }
 
-  private record(turn: ComposeTurn, status: "waiting" | "done" | "failed" | "stopped", errorCode?: string, tokens?: number): void {
-    this.deps.store.finish(turn.id, { status, ...(errorCode ? { errorCode } : {}), ...(turn.committed ? { viewId: turn.viewId } : {}), ...(tokens ? { tokens } : {}) })
+  private record(turn: ComposeTurn, status: "waiting" | "done" | "failed" | "stopped", errorCode?: string, tokens?: number, outcome?: string): void {
+    this.deps.store.finish(turn.id, { status, ...(errorCode ? { errorCode } : {}), ...(turn.committed ? { viewId: turn.viewId } : {}), ...(tokens ? { tokens } : {}), ...(outcome !== undefined ? { outcome } : {}) })
       .catch((error: unknown) => this.deps.log.warn("[blackboard/compose] turn row not updated", { error: errorName(error) }));
   }
 

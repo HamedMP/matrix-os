@@ -29,6 +29,7 @@ export function createComposeRunner(deps: {
       return runSingleShotComposeTurn({
         deps: input.deps, system: input.system, prompt: input.prompt, viewId: input.viewId, isNewView: input.isNewView, signal: input.signal,
         selection: input.route.selection,
+        ...(input.space ? { space: input.space } : {}),
         complete: async (request) => {
           try {
             return await ownAi.complete(request);
