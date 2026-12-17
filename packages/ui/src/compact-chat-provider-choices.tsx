@@ -13,12 +13,6 @@ import { useLocalObservationExpiry } from "./local-observation-expiry.js";
 import { deriveChatPickerEntries, chatPickerEntryForSelection, chatPickerEntryInstance, chatPickerEntryRecoveryInstances, deriveChatPickerModelRows, chatPickerModelAvailabilityLabel } from "./chat-picker-entries.js";
 import "./compact-chat-provider-choices.css";
 
-function modelProviderLabel(modelId: string): string | null {
-  const provider = modelId.includes(":") ? modelId.split(":")[0] : undefined;
-  if (!provider) return null;
-  return ({ "openai-codex": "OpenAI Codex", openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter" } as Record<string, string>)[provider] ?? provider;
-}
-
 interface CompactChatProviderChoicesProps {
   choices: CanonicalProviderChoice[];
   selected: Pick<CanonicalProviderChoice, "instanceId" | "modelId"> | null;
@@ -87,8 +81,7 @@ function FlatChatProviderChoices({ choices, selected, lockedInstanceId, onSelect
             }
           }}>
           {renderIcon && <span data-slot="model-provider-glyph" className="flex size-4 shrink-0 items-center justify-center">{renderIcon(choice)}</span>}
-          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{choice.modelLabel}</span>
-            <span className="matrix-chat-model-secondary block truncate text-xs">{choice.harnessLabel}{choice.connectionLabel && choice.connectionLabel !== choice.harnessLabel ? ` · ${choice.connectionLabel}` : ""}{modelProviderLabel(choice.modelId) ? ` · ${modelProviderLabel(choice.modelId)}` : ""}</span></span>
+          <span className="min-w-0 flex-1 truncate font-medium">{choice.modelLabel}</span>
           {active && <span aria-hidden="true">✓</span>}
         </button>;
       })}
@@ -184,6 +177,7 @@ function TwoPaneChatProviderChoices({
           const fundingState = choiceInstance ? canonicalProviderFundingState(choiceInstance) : undefined;
           const retainedFunding = fundingState === "credit_reserved" || fundingState === "credit_required";
           return <button key={`${choice.instanceId}:${choice.modelId}`} type="button" role="option"
+            aria-description={loading && !retainedFunding ? "Checking model availability" : chatPickerModelAvailabilityLabel(choice, choiceInstance)}
             aria-label={`${choice.modelLabel} via ${choice.harnessLabel}${choice.connectionLabel && choice.connectionLabel !== choice.harnessLabel ? ` · ${choice.connectionLabel}` : ""}`}
             aria-selected={active} disabled={loading || locked || !choice.choice}
             className="matrix-chat-model-option flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm disabled:opacity-40"
@@ -198,12 +192,7 @@ function TwoPaneChatProviderChoices({
               {(activeEntry?.id === "matrix-ai" ? renderDriverIcon?.("kernel") : choice.choice ? renderIcon?.(choice.choice) : null)
                 ?? renderDriverIcon?.(activeEntry?.iconKind ?? choice.driverKind) ?? <span aria-hidden="true">●</span>}
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{choice.modelLabel}</span>
-              <span className="matrix-chat-model-secondary block truncate text-xs">
-                {modelProviderLabel(choice.modelId) ? `${modelProviderLabel(choice.modelId)} · ` : ""}{choice.harnessLabel}{choice.connectionLabel && choice.connectionLabel !== choice.harnessLabel ? ` · ${choice.connectionLabel}` : ""} · {loading && !retainedFunding ? "Checking model availability" : chatPickerModelAvailabilityLabel(choice, choiceInstance)}
-              </span>
-            </span>
+            <span className="min-w-0 flex-1 truncate font-medium">{choice.modelLabel}</span>
             {active && <span aria-hidden="true">✓</span>}
           </button>;
         })}

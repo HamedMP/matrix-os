@@ -624,7 +624,7 @@ describe("SharedChatComposer", () => {
     expect(screen.queryByRole("button", { name: "Permission mode" })).toBeNull();
   });
 
-  it("labels a system-harness model with its actual model provider", () => {
+  it("shows only the model name beside the system-harness icon", () => {
     const catalog = fixedHermesCatalogFixture();
     const selection = createCanonicalComposerSelection(catalog)!;
     render(
@@ -643,8 +643,7 @@ describe("SharedChatComposer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Choose model and provider" }));
     const model = screen.getByRole("option", { name: /gpt-5.3-codex-spark/ });
 
-    expect(model.textContent).toContain("OpenAI Codex");
-    expect(model.textContent).toContain("Hermes");
+    expect(model.textContent).toBe("gpt-5.3-codex-spark✓");
     expect(model.querySelector('[data-provider-glyph="hermes"]')).toBeTruthy();
   });
 
