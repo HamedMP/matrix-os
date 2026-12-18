@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { decryptCustomMcpOAuthState } from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
@@ -177,6 +177,65 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     const listed = await (await app.request("/")).text();
     expect(listed).not.toContain(GITHUB_SECRET);
     expect(listed).not.toContain("github-access-token");
+  });
+
+  it("keeps the original PostHog grant until a one-use replacement and its tools are both ready", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const begin = async () => {
+      const response = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(response.url, "posthog");
+      return (value = code) => lifecycle.oauth.complete(state, value);
+    };
+    const { serverId } = await (await begin())();
+    const current = async () => (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const original = await current();
+    const authority = await broker.getPresetWriteAuthorization(userId, "posthog_oauth");
+    const stillUsable = async () => {
+      const row = await current();
+      expect(row).toMatchObject({ status: "ready", enabled: true, revision: original.revision, url: original.url });
+      expect(await broker.getPresetWriteAuthorization(userId, "posthog_oauth")).toEqual(authority);
+      expect(await oauth.resolveAuthorization(userId, row)).toMatch(/^Bearer /);
+    };
+    const abandoned = await begin();
+    await stillUsable();
+    const rejected = await begin();
+    await expect(abandoned()).rejects.toThrow();
+    await expect(rejected("bad-code")).rejects.toThrow();
+    await expect(rejected()).rejects.toThrow();
+    await stillUsable();
+    const unavailable = await begin();
+    const failDiscovery = vi.spyOn(RemoteMcpClient.prototype, "discover").mockRejectedValueOnce(new Error("No tools"));
+    try {
+      await expect(unavailable()).rejects.toThrow("No tools");
+    } finally {
+      failDiscovery.mockRestore();
+    }
+    await stillUsable();
+    // A second consent can start after the token exchange and before the
+    // first tool catalog returns. Only that second state can still commit.
+    const stale = await begin();
+    let finish: Awaited<ReturnType<typeof begin>> | undefined;
+    const discover = RemoteMcpClient.prototype.discover;
+    const slow = vi.spyOn(RemoteMcpClient.prototype, "discover").mockImplementationOnce(
+      async function (this: RemoteMcpClient, ...args) {
+        finish = await begin();
+        return discover.apply(this, args);
+      });
+    try {
+      await expect(stale()).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      slow.mockRestore();
+    }
+    await stillUsable();
+    if (!finish) throw new Error("Replacement consent did not start");
+    await finish();
+    await expect(finish()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 1);
   });
 
   it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {

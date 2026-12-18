@@ -24,7 +24,15 @@ import type {
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const REFRESH_LEASE_MS = 30_000;
 
+/** Only the managed callback supplies this sealed candidate. Never expose it on the wire. */
+export interface PostHogReconnect {
+  serverId: string;
+  expectedEncryptedCredentials: string;
+  encryptedCredentials: string;
+}
+
 export interface CustomMcpCredential {
+  pendingPostHog?: { revision: number; oauth: NonNullable<CustomMcpCredential["oauth"]> };
   authorization?: string;
   oauth?: {
     accessToken?: string;
@@ -264,15 +272,28 @@ export class CustomMcpBroker {
     allowedTools: readonly string[];
     requiredTools?: readonly string[];
     expectedRevision?: number;
+    postHogReconnect?: PostHogReconnect;
   }): Promise<NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>> {
     let row = await this.options.db.getCustomMcpPresetForBroker(input.presetId, input.userId);
     if (!row) throw new CustomMcpBrokerError("not_found");
     if (input.expectedRevision !== undefined && row.revision !== input.expectedRevision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
-    if (row.status === "ready" && row.enabled) return row;
+    const replacement = input.postHogReconnect;
+    if (replacement && (input.presetId !== POSTHOG_OAUTH_SERVICE_ID || row.preset_id !== input.presetId
+      || row.user_id !== input.userId || row.id !== replacement.serverId || row.auth_mode !== "oauth"
+      || !row.enabled || row.status !== "ready" || row.revision !== input.expectedRevision
+      || row.encrypted_credentials !== replacement.expectedEncryptedCredentials)) throw new CustomMcpBrokerError("conflict");
+    if (!replacement && row.status === "ready" && row.enabled) return row;
     if (row.status === "auth_required") return row;
     const allowed = new Set(input.allowedTools);
-    const authorization = await this.readAuthorization(input.userId, row);
+    let authorization: string | undefined;
+    if (replacement) {
+      const token = this.readCredential(input.userId, { ...row, encrypted_credentials: replacement.encryptedCredentials }).oauth?.accessToken;
+      if (!token) throw new CustomMcpBrokerError("invalid");
+      authorization = `Bearer ${token}`;
+    } else {
+      authorization = await this.readAuthorization(input.userId, row);
+    }
     const preset = MANAGED_INTEGRATIONS[POSTHOG_OAUTH_SERVICE_ID];
     const hosted = preset && input.presetId === preset.id && row.preset_id === preset.id
       && row.user_id === input.userId && row.revision === input.expectedRevision
@@ -289,7 +310,7 @@ export class CustomMcpBroker {
       enabled: allowed.has(tool.name),
       approval: "allow" as const,
     }));
-    if (!(input.requiredTools ?? input.allowedTools).every((name) =>
+    if ((replacement && !tools.some(tool => tool.enabled)) || !(input.requiredTools ?? input.allowedTools).every((name) =>
       tools.some((tool) => tool.name === name))) {
       throw new CustomMcpBrokerError("upstream", "Curated MCP tool contract is unavailable");
     }
@@ -300,6 +321,8 @@ export class CustomMcpBroker {
     const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
     const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
       ...(url !== row.url ? { url } : {}),
+      ...(replacement ? { expectedEncryptedCredentials: replacement.expectedEncryptedCredentials,
+        encryptedCredentials: replacement.encryptedCredentials } : {}),
       tools,
       enabled: true,
       status: "ready",

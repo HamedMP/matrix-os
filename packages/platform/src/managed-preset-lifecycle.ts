@@ -1,9 +1,11 @@
 import { MANAGED_INTEGRATIONS } from "@matrix-os/contracts/managed-integrations";
 
 interface SelectedPreset { id: string; user_id: string; preset_id: string | null }
+interface PostHogReconnect { serverId: string; expectedEncryptedCredentials: string; encryptedCredentials: string }
 interface OAuthFlow {
   start(userId: string, serverId: string, options?: { scopes?: readonly string[] }): Promise<string>;
-  complete(state: string, code: string): Promise<{ serverId: string; revision?: number }>;
+  complete(state: string, code: string,
+    activatePostHog?: (revision: number, replacement: PostHogReconnect) => Promise<number>): Promise<{ serverId: string; revision?: number }>;
 }
 
 /** Shared lifecycle for raw MCP routes, reviewed connectors and account deletion. */
@@ -14,7 +16,8 @@ export function createManagedPresetLifecycle(options: {
   bokioBroker: { disconnect(userId: string, connectionId: string): Promise<boolean> };
   figmaOAuth?: Pick<OAuthFlow, "complete">;
   figmaBroker?: { disconnect(userId: string, connectionId: string): Promise<boolean> };
-  activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools: readonly string[]; expectedRevision: number }): Promise<unknown>;
+  activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools: readonly string[]; expectedRevision: number;
+    postHogReconnect?: PostHogReconnect }): Promise<unknown>;
   decodeState(state: string): { kind?: unknown; userId?: unknown };
 }) {
   return {
@@ -37,6 +40,18 @@ export function createManagedPresetLifecycle(options: {
           return options.figmaOAuth.complete(state, code);
         }
         if (decoded.kind === "bokio") return options.bokioOAuth.complete(state, code);
+        if (decoded.kind === "posthog_reconnect") {
+          const userId = decoded.userId;
+          const preset = MANAGED_INTEGRATIONS.posthog_oauth;
+          if (typeof userId !== "string" || !preset) throw new Error("Integration account unavailable");
+          return options.oauth.complete(state, code, async (expectedRevision, postHogReconnect) => {
+            const active = await options.activatePreset({ userId, presetId: preset.id, expectedRevision, postHogReconnect,
+              allowedTools: [...new Set(Object.values(preset.actions).flatMap(action => [...action.tools]))], requiredTools: [] });
+            if (!active || typeof active !== "object" || !("revision" in active) || typeof active.revision !== "number"
+              || active.revision !== expectedRevision + 1) throw new Error("Integration account unavailable");
+            return active.revision;
+          });
+        }
         const result = await options.oauth.complete(state, code);
         if (typeof decoded.userId !== "string") throw new Error("Integration account unavailable");
         const row = await options.db.getCustomMcpServerForBroker(result.serverId, decoded.userId);
