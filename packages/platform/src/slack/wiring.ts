@@ -24,13 +24,14 @@ export function loadSlackAppConfig(env: Record<string, string | undefined>): Sla
 
 /** The caller owns the shared database. close() drains this component only, never destroys the pool. */
 export async function createSlackApp(options: SlackAuthorityDependencies & SlackThreadContextOptions & Pick<SlackAppRouteOptions,
-  "readOnlyDev" | "devBrowserOAuth" | "agentChannels" | "dispatchRouted" | "dispatchWorkspace" | "workspaceRuntimeCurrent" | "privatePreview"> & {
+  "readOnlyDev" | "devBrowserOAuth" | "agentChannels" | "dispatchRouted" | "dispatchWorkspace" | "workspaceRuntimeCurrent" | "privatePreview" | "sharedPreview"> & {
   db: Kysely<SlackDatabase>; config: SlackAppConfig; api?: SlackApi; fetchImpl?: typeof fetch; now?: () => Date; startCleanup?: boolean; linkTransaction?: SlackLinkTransaction;
 }) {
   await bootstrapSlackDatabase(options.db);
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
   const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret,
     fetchImpl: options.fetchImpl, readOnlyPrivateChannel: options.privatePreview?.channelId, readOnlyDev: options.readOnlyDev,
+    sharedPreview: options.sharedPreview && { channelIds: options.sharedPreview.channelIds, origin: new URL(options.config.publicBaseUrl).origin },
     metadataChannels: options.agentChannels?.channels.map(c => c.channelId) });
   const routes = createSlackAppRoutes({ ...options, repository, api });
   const now = options.now ?? (() => new Date());
@@ -40,7 +41,7 @@ export async function createSlackApp(options: SlackAuthorityDependencies & Slack
   const cleanup = () => {
     if (closed || sweeping) return;
     nextSweepAt = now().getTime() + CLEANUP_INTERVAL_MS;
-    sweeping = repository.cleanup(options.readOnlyDev || options.privatePreview ? options.config.appId : undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    sweeping = repository.cleanup(options.readOnlyDev || options.privatePreview || options.sharedPreview ? options.config.appId : undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
     return sweeping;
   };

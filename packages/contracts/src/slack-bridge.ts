@@ -4,6 +4,10 @@ import { CanonicalChatIdSchema } from "#canonical-chat";
 
 export { ROUTED_REVIEW_INSTRUCTION } from "#bots/pr-review";
 
+export const SLACK_INSTALL_PATH = '/slack/install';
+export const SLACK_INSTALL_URL = 'https://app.matrix-os.com/slack/install';
+export const SlackInstallRequestSchema = z.object({ organizationId: z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/) }).strict();
+
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
 export const SLACK_DEV_OAUTH_BROWSER_ORIGIN = 'https://app.matrix-os.com';
 export const SLACK_DEV_OAUTH_CONFIG_PATH = '/api/slack/dev-oauth/config';

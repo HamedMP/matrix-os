@@ -8,6 +8,7 @@ import { SlackRepository, SlackRepositoryError } from "../../packages/platform/s
 import { createSlackAppRoutes, type SlackAppRouteOptions } from "../../packages/platform/src/slack/routes.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 import { encryptSlackToken } from "../../packages/platform/src/slack/security.js";
+import { validateSlackInstallUrl } from "../../shell/src/lib/slack-install.js";
 
 const clock = new Date("2026-09-30T10:00:00Z");
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://app.matrix-os.com" };
@@ -83,6 +84,7 @@ describe("Slack app ingress", () => {
     const url = new URL((await install.json()).url);
     expect(url.searchParams.get("scope")).toBe("groups:history,groups:read");
     expect(url.searchParams.get("team")).toBe("T123");
+    expect(validateSlackInstallUrl(url.href, config.publicBaseUrl)).toBe(url.href);
     api.exchangeCode.mockResolvedValueOnce({
       appId: "A123", teamId: "T999", botUserId: "UBOT", botToken: "fixture-token", slackUserId: "U123",
     });
@@ -141,8 +143,18 @@ describe("Slack app ingress", () => {
   it('keeps invalid and non-browser callbacks unauthorized without forwarding credentials', async () => {
     const callback = await startOAuth(); actor = null;
     expect((await app.request(callback, { headers: { accept: 'application/json' } })).status).toBe(401);
-    expect((await app.request('/api/slack/oauth/callback?state=invalid&code=invalid', { headers: { accept: 'text/html' } })).status).toBe(401);
+    const invalid = await app.request('/api/slack/oauth/callback?state=&code=private-code', { headers: { accept: 'text/html' } });
+    expect(invalid.status).toBe(303);
+    expect(invalid.headers.get('location')).toBe('/slack/install?restart=1');
+    expect(invalid.headers.get('referrer-policy')).toBe('no-referrer');
     expect((await app.request(callback, { headers: { accept: 'text/html', authorization: 'Bearer invalid' } })).status).toBe(401);
+    expect(api.exchangeCode).not.toHaveBeenCalled();
+  });
+  it.each([null, 'user_admin'])('restarts a stateless browser installation for actor %s without exchanging its code', async (identity) => {
+    actor=identity;
+    const response=await app.request('/api/slack/oauth/callback?code=opaque-code&state=', {headers:{accept:'text/html'}});
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/slack/install?restart=1');
     expect(api.exchangeCode).not.toHaveBeenCalled();
   });
   it("rejects unsafe callback origins and authenticates events using the live default clock",async()=>{

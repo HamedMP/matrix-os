@@ -22,6 +22,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   // Only exact allowlisted return addresses survive; everything else lands on "/".
   const returnTarget =
     gmailSignInReturnTarget(params.redirect_url) ?? slackLinkReturnTarget(params.redirect_url) ?? clerkSatelliteReturnTarget(params.redirect_url) ?? "/";
+  // An employee linking challenge is only used with the existing-account sign-in flow.
+  const signUpTarget = returnTarget.startsWith("/slack/link?") ? "/" : returnTarget;
   return (
     <ShellAuthLayout
       eyebrow="Matrix OS"
@@ -31,6 +33,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <SignIn
         forceRedirectUrl={returnTarget}
         fallbackRedirectUrl={returnTarget}
+        signUpUrl={signUpTarget === "/" ? "/sign-up" : `/sign-up?redirect_url=${encodeURIComponent(signUpTarget)}`}
         appearance={shellAuthAppearance}
       />
     </ShellAuthLayout>
