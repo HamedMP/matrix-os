@@ -277,37 +277,92 @@ describe("metal host scripts", () => {
     }
   });
 
-  it("reserves physical thin-pool space for the full size of admitted volumes", async () => {
-    const bin = join(work, "thin-bin");
-    const log = join(work, "thin-commands");
-    await run("mkdir", ["-p", bin]);
-    await writeFile(join(bin, "lvs"), '#!/bin/bash\nprintf "%s\\n" "$FAKE_LVS"\n', { mode: 0o755 });
-    await writeFile(join(bin, "thin_metadata_size"), '#!/bin/bash\nprintf "1048576\\n"\n', { mode: 0o755 });
-    for (const tool of ["lvcreate", "lvextend"]) {
-      await writeFile(join(bin, tool), `#!/bin/bash\n echo "${tool} $*" >>"$FAKE_THIN_LOG"\n`, { mode: 0o755 });
-    }
+  describe("thin-pool allocator", () => {
     const GiB = 1024 ** 3;
-    const vols = [
-      { lv_name: "pool", lv_size: 100 * GiB, segtype: "thin-pool", data_percent: "12.5", metadata_percent: "1.00",
-        chunk_size: 65_536, lv_metadata_size: 2 * GiB },
+    const pool = { lv_name: "pool", lv_size: 100 * GiB, segtype: "thin-pool", data_percent: "12.5",
+      metadata_percent: "1.00", chunk_size: 65_536, lv_metadata_size: 2 * GiB };
+    // 85 GiB budget at the 85% limit; the golden and snapshot volume hold 60 of it.
+    const base = [
       { lv_name: "golden-v1", lv_size: 20 * GiB, pool_lv: "pool", segtype: "thin" },
       { lv_name: "hostd-snapshots", lv_size: 40 * GiB, pool_lv: "pool", segtype: "thin" },
     ];
-    const env = {
-      ...process.env,
-      PATH: bin + delimiter + process.env.PATH,
-      MATRIX_HOSTD_THIN_LOCK: join(work, "thin.lock"),
-      FAKE_THIN_LOG: log,
-      FAKE_LVS: JSON.stringify({ report: [{ lv: vols }] }),
-    };
-    const allocate = (size: string) => run("python3", ["-I", `${DIR}/matrix-hostd-thin`,
-      "clone", "vmvg", "pool", "85", "80", "mx-vm_test", size, "golden-v1",
-    ], { env });
+    const FREE_A = "0123456789abcdef01234567";
+    const FREE_B = "0123456789abcdef01234568";
+    const NEW_VM = "fedcba9876543210fedcba98";
+    const guest = (id: string, gib = 40) => ({ lv_name: `mx-vm_${id}`, lv_size: gib * GiB, pool_lv: "pool", segtype: "thin" });
 
-    await expect(allocate("40G")).rejects.toMatchObject({ code: 75 });
-    expect(existsSync(log)).toBe(false);
-    await expect(allocate("25G")).resolves.toBeDefined();
-    expect(await readFile(log, "utf8")).toContain("lvextend --size 25G vmvg/mx-vm_test");
+    // tiers: hostd's record per VM id; a VM left out has no record.
+    async function allocator(thins: object[], tiers: Record<string, string> = {}, poolUsage: { data_percent?: string } = {}) {
+      const bin = join(work, "thin-bin");
+      const log = join(work, "thin-commands");
+      const vms = join(work, "thin-vms");
+      await rm(log, { force: true });
+      await rm(vms, { recursive: true, force: true });
+      await run("mkdir", ["-p", bin]);
+      for (const [id, tier] of Object.entries(tiers)) {
+        await run("mkdir", ["-p", join(vms, `vm_${id}`)]);
+        await writeFile(join(vms, `vm_${id}`, "record.json"), tier === "corrupt" ? "{" : JSON.stringify({ id: `vm_${id}`, tier }));
+      }
+      await writeFile(join(bin, "lvs"), '#!/bin/bash\nprintf "%s\\n" "$FAKE_LVS"\n', { mode: 0o755 });
+      await writeFile(join(bin, "thin_metadata_size"), '#!/bin/bash\nprintf "1048576\\n"\n', { mode: 0o755 });
+      for (const tool of ["lvcreate", "lvextend"]) {
+        await writeFile(join(bin, tool), `#!/bin/bash\n echo "${tool} $*" >>"$FAKE_THIN_LOG"\n`, { mode: 0o755 });
+      }
+      const env = {
+        ...process.env,
+        PATH: bin + delimiter + process.env.PATH,
+        MATRIX_HOSTD_THIN_LOCK: join(work, "thin.lock"),
+        MATRIX_HOSTD_VMS_DIR: vms,
+        FAKE_THIN_LOG: log,
+        FAKE_LVS: JSON.stringify({ report: [{ lv: [{ ...pool, ...poolUsage }, ...thins] }] }),
+      };
+      const clone = (name: string, size: string) => run("python3", ["-I", `${DIR}/matrix-hostd-thin`,
+        "clone", "vmvg", "pool", "85", "80", name, size, "golden-v1",
+      ], { env });
+      return { clone, commands: async () => (existsSync(log) ? readFile(log, "utf8") : "") };
+    }
+
+    it("reserves the full size of golden and snapshot volumes", async () => {
+      const { clone, commands } = await allocator(base);
+      await expect(clone("golden-v2-validate", "40G")).rejects.toMatchObject({ code: 75 });
+      expect(await commands()).toBe("");
+      await expect(clone("golden-v2-validate", "25G")).resolves.toBeDefined();
+      expect(await commands()).toContain("lvextend --size 25G vmvg/golden-v2-validate");
+    });
+
+    it("reserves a quarter of each free VM disk, so full-size reservations no longer cap free signups", async () => {
+      // Full-size reservations admit no 40 GiB VM here (60 + 40 > 85); a quarter admits two (60 + 10 + 10).
+      const one = await allocator([...base, guest(FREE_A)], { [FREE_A]: "free", [NEW_VM]: "free" });
+      await expect(one.clone(`mx-vm_${NEW_VM}`, "40G")).resolves.toBeDefined();
+      expect(await one.commands()).toContain(`lvextend --size 40G vmvg/mx-vm_${NEW_VM}`);
+
+      const two = await allocator([...base, guest(FREE_A), guest(FREE_B)],
+        { [FREE_A]: "free", [FREE_B]: "free", [NEW_VM]: "free" });
+      await expect(two.clone(`mx-vm_${NEW_VM}`, "40G")).rejects.toMatchObject({ code: 75 });
+      expect(await two.commands()).toBe("");
+    });
+
+    it("keeps full reservations for paid VMs and for VM disks whose tier cannot be read", async () => {
+      // A 20 GiB existing VM: 60 + 5 + 10 fits as free; 60 + 20 + 10 does not.
+      const free = await allocator([...base, guest(FREE_A, 20)], { [FREE_A]: "free", [NEW_VM]: "free" });
+      await expect(free.clone(`mx-vm_${NEW_VM}`, "40G")).resolves.toBeDefined();
+      for (const tier of ["paid", "corrupt", undefined]) {
+        const tiers: Record<string, string> = { [NEW_VM]: "free" };
+        if (tier) tiers[FREE_A] = tier;
+        const { clone, commands } = await allocator([...base, guest(FREE_A, 20)], tiers);
+        await expect(clone(`mx-vm_${NEW_VM}`, "40G"), String(tier)).rejects.toMatchObject({ code: 75 });
+        expect(await commands()).toBe("");
+      }
+      // The VM being created is counted by its own record too.
+      const paid = await allocator(base, { [NEW_VM]: "paid" });
+      await expect(paid.clone(`mx-vm_${NEW_VM}`, "40G")).rejects.toMatchObject({ code: 75 });
+    });
+
+    it("still refuses a free VM once the pool's real usage is past the limit", async () => {
+      const { clone, commands } = await allocator(base, { [NEW_VM]: "free" }, { data_percent: "86.0" });
+      await expect(clone(`mx-vm_${NEW_VM}`, "40G")).rejects.toMatchObject({ code: 75 });
+      expect(await commands()).toBe("");
+    });
   });
 
   it("installs lvm2 before provisioning touches storage", async () => {
