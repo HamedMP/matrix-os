@@ -28,11 +28,11 @@ export function createNotificationSocketHandler(options: {
   devices: NotificationDeviceStore;
   warn(context: string, error: unknown): void;
 }): MiddlewareHandler {
-  const { upgrade, registry, devices, warn } = options;
+  const { upgrade: upgradeWebSocket, registry, devices, warn } = options;
   // A replaced socket can have a DB write in progress. Cap queued DB work independently.
   let activeRegistrations = 0;
 
-  return upgrade((_c: Context) => {
+  return upgradeWebSocket((_c: Context) => {
     let connectionId: symbol | undefined;
     let phase: "hello" | "registering" | "ready" | "closed" = "hello";
     let helloDeadline: ReturnType<typeof setTimeout> | undefined;
