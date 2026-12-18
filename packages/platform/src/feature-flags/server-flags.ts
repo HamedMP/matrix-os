@@ -31,6 +31,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierInviteRequired: 'free-tier-invite-required',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
+  /** Allows verified owners to connect a paired desktop to their primary runtime. */
+  desktopLink: 'desktop-link',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

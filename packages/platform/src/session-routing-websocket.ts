@@ -13,6 +13,7 @@ import {
 } from './platform-token.js';
 import { PREVIEW_TERMINAL_ACCESS_HEADER } from './preview-terminal-access.js';
 import { ROUTINE_ACTION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from '@matrix-os/contracts';
+import { DESKTOP_LINK_ADMISSION_HEADER } from '@matrix-os/contracts/desktop-link';
 
 type HeaderValue = string | string[] | undefined;
 
@@ -84,6 +85,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
   includePlatformProof: boolean;
   isCodeDomain: boolean;
   previewTerminalAccess?: string;
+  desktopLinkAdmission?: string;
   /** Spec 2707: owned machines get their own bearer and origin headers instead of the handle token. */
   machine?: Parameters<typeof buildRuntimeAuthToken>[0];
   upstreamHeaders?: Readonly<Record<string, string>>;
@@ -93,6 +95,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
     .filter(([k]) => (
       k.toLowerCase() !== 'x-platform-user-id' &&
       k.toLowerCase() !== 'x-platform-verified' &&
+      k.toLowerCase() !== DESKTOP_LINK_ADMISSION_HEADER &&
       k.toLowerCase() !== PREVIEW_TERMINAL_ACCESS_HEADER &&
       k.toLowerCase() !== ROUTINE_FULL_ACCESS_PROOF_HEADER &&
       k.toLowerCase() !== ROUTINE_ACTION_PROOF_HEADER &&
@@ -125,6 +128,8 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
     )
     .concat(opts.includePlatformProof && opts.platformSecret && opts.previewTerminalAccess
       ? [`${PREVIEW_TERMINAL_ACCESS_HEADER}: ${opts.previewTerminalAccess}`] : [])
+    .concat(opts.includePlatformProof && opts.platformSecret && opts.desktopLinkAdmission
+      ? [`${DESKTOP_LINK_ADMISSION_HEADER}: ${opts.desktopLinkAdmission}`] : [])
     .concat(
       opts.platformSecret && opts.isCodeDomain
         ? [`x-matrix-code-proxy-token: ${buildPlatformVerificationToken(opts.handle, opts.platformSecret)}`]

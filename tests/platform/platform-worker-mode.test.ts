@@ -43,7 +43,7 @@ describe("platform background worker mode", () => {
     const source = readFileSync("packages/platform/src/platform-startup.ts", "utf8");
     expect(source).toContain("const fetchHandler = role === 'worker' ? createWorkerHealthApp().fetch : app.fetch;");
     expect(source).toContain("serve({ fetch: fetchHandler,");
-    expect(source).toMatch(/if \(role === 'worker'\) \{\s*refuseAllWebSocketUpgrades\(server as Server\);\s*\} else \{\s*registerPlatformWebSocketUpgradeHandler\(/);
+    expect(source).toMatch(/if \(role === 'worker'\) \{\s*refuseAllWebSocketUpgrades\(server as Server\);\s*\} else \{\s*shutdownDesktopLinks = registerPlatformWebSocketUpgradeHandler\(/);
     // The metal passes follow the metal gate; every other worker follows the general one.
     expect(source).toContain("backgroundWorkersEnabled: metalWorkersEnabled, substrates: substrateRegistry");
   });

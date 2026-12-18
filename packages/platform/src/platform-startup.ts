@@ -1474,10 +1474,13 @@ async function startPlatformServerWithCleanup(
   if (backgroundWorkersEnabled) { whatsappRuntime?.start(); previewPairRuntime?.start(); }
 
   let shuttingDown = false;
+  let shutdownDesktopLinks: (() => void) | undefined;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[platform] Received ${signal}, shutting down`);
+    // Upgraded Desktop Link sockets must drain before the HTTP server can close.
+    shutdownDesktopLinks?.();
     accountDeletion?.stop();
     customerVpsReconciliationWorker?.stop();
     previewPairRuntime?.stop();
@@ -1567,7 +1570,7 @@ async function startPlatformServerWithCleanup(
   if (role === 'worker') {
     refuseAllWebSocketUpgrades(server as Server);
   } else {
-    registerPlatformWebSocketUpgradeHandler({
+    shutdownDesktopLinks = registerPlatformWebSocketUpgradeHandler({
       customerVpsTls,
       server: server as Server,
       app,
@@ -1579,6 +1582,7 @@ async function startPlatformServerWithCleanup(
       platformJwtSecret,
       legacyContainerRoutingEnabled,
       codeServerPort,
+      serverFlags,
       getRuntimeEntitlementDecision,
       getRuntimeEntitlementDecisionForUser,
       collaborationDirect: collaboration?.direct,
