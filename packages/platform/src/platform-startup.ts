@@ -99,7 +99,7 @@ import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oaut
 import { createFigmaPresetBroker } from './figma-preset-broker.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
-import type { IntegrationCutoverRuntime } from './launch-readiness-routes.js';
+import type { IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import {
@@ -901,7 +901,8 @@ async function startPlatformServerWithCleanup(
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
     };
     managedMcpPresetBroker = createManagedPresetRouter(managedPresets);
-    integrationCutover = { registered: serviceId => Object.hasOwn(managedPresets, serviceId) };
+    integrationCutover = { broker: managedMcpPresetBroker, figmaConfigured: figmaOAuth.configured,
+      registered: serviceId => Object.hasOwn(managedPresets, serviceId) };
     const managedOAuthFlow = managedLifecycle.oauth;
     const publicCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
