@@ -115,6 +115,7 @@ import { createTerminalBrowserWindow } from "./terminal-window/window";
 import { createComputerCredentialBroker } from "./terminal-window/credential-broker";
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
+import { readMatrixInventory } from "./desktop-link/matrix-inventory";
 import { startDesktopLink, type DesktopLinkService } from "./desktop-link/register";
 import { registerDesktopLinkIpc } from "./desktop-link/ipc";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
@@ -815,7 +816,7 @@ if (!gotLock) {
       }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: desktopLinkAvailable ? localTerminalHost : null, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
+      desktopLink = startDesktopLink({ matrixInventory: (ownerId) => readMatrixInventory(auth, ownerId), userData, home: homedir(), appVersion: app.getVersion(), localTerminals: desktopLinkAvailable ? localTerminalHost : null, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
       { const restored = auth.getStatus(); desktopLink?.seedAccount(restored.signedIn ? { signedIn: true, userId: restored.userId, handle: restored.handle } : { signedIn: false }); }
       registerDesktopLinkIpc(ipcMain, desktopLink, authorizeSender,
         (channel, payload) => sendTerminalWindowEvent(channel, payload as never), desktopPairing.open);

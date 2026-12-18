@@ -146,9 +146,14 @@ export function dialMac(base: string, mac: ReturnType<typeof testMac>, options: 
   /** The owner's consent the guard asks (spec 2716, D2); none means nothing is asked. */
   consent?: import("../../../desktop/src/main/desktop-link/consent").DesktopLinkConsent;
   staleBytes?: boolean;
+  herdrInventory?: boolean;
+  query?: URLSearchParams;
 }) {
   const headers = options.headers ?? { ...ownerHeaders(), ...testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE) };
-  const socket = new WebSocket(`ws://${base}/ws/desktop-link`, { headers });
+  const query = new URLSearchParams(options.query);
+  if (options.herdrInventory) query.set("herdrInventory", "1");
+  const path = query.size > 0 ? `/ws/desktop-link?${query}` : "/ws/desktop-link";
+  const socket = new WebSocket(`ws://${base}${path}`, { headers });
   const control: Array<Record<string, unknown>> = [];
   let closeCode: number | null = null;
   let upgradeStatus: number | null = null;
