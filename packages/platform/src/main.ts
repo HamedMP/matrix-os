@@ -86,7 +86,7 @@ import {
   createLaunchReadinessService,
   createPlatformLaunchEvidenceLoader,
 } from './launch-readiness.js';
-import { createLaunchReadinessRoutes } from './launch-readiness-routes.js';
+import { createLaunchReadinessRoutes, isIntegrationCutoverReady, type IntegrationCutoverRuntime } from './launch-readiness-routes.js';
 import { mountHostBundleRoutes } from './host-bundle-composition.js';
 import { createPrivatePreviewRoutes } from './private-preview-routes.js';
 import { createPrivatePreviewAccess } from './private-preview-wiring.js';
@@ -272,6 +272,7 @@ export function createApp(deps: {
   platformSecret?: string;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
+  integrationCutover?: IntegrationCutoverRuntime;
   gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
@@ -846,6 +847,8 @@ export function createApp(deps: {
   }
 
   app.route('/api/operator', createLaunchReadinessRoutes({
+    revision: appEnv.K_REVISION,
+    checkIntegrationCutover: () => isIntegrationCutoverReady(db, deps.integrationCutover, app.routes),
     service: createLaunchReadinessService({
       loadEvidence: createPlatformLaunchEvidenceLoader({ db, env: appEnv }),
     }),
