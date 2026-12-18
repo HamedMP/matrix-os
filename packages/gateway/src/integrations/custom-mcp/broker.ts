@@ -461,15 +461,16 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    return this.executeTool(input);
+    return this.executeTool(input, async () => input.localProjection);
   }
 
   private async executeTool(input: {
     onProgress?: McpProgressListener; signal?: AbortSignal;
     userId: string; serverId: string; toolName: string;
-    arguments?: Record<string, unknown>; localProjection: CustomMcpServerProjection | null;
+    arguments?: Record<string, unknown>;
     approvalGranted?: boolean; approvalReceipt?: string; externalApprovalId?: string; actorId?: string; runId?: string;
-  }, managedPresetId?: string, projectId?: number): Promise<unknown> {
+  }, readProjection: () => Promise<CustomMcpServerProjection | null | undefined>,
+  managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
     const row = await this.requirePrivate(input.userId, input.serverId);
     // Managed meta-tools may reach write APIs. Only the reviewed action planner
@@ -492,7 +493,8 @@ export class CustomMcpBroker {
     };
     enforceGrant(row);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
-    const projection = figma ? toProjection(this.publicServer(row)) : input.localProjection;
+    // Only MCP servers have a VPS projection. REST policy comes from the validated owner row.
+    const projection = figma ? toProjection(this.publicServer(row)) : await readProjection();
     const localTool = projection?.tools.find((candidate) => candidate.name === input.toolName);
     if (!tool?.enabled
       || !localTool?.enabled
@@ -566,10 +568,7 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId)
-      : null;
-    return this.callTool({ ...input, localProjection });
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId));
   }
 
   async callManagedPresetTool(input: {
@@ -578,9 +577,8 @@ export class CustomMcpBroker {
   }): Promise<unknown> {
     if (input.presetId === "posthog_oauth" && (input.toolName === "query-trends" || input.toolName === "insight-create")
       && input.projectId === undefined) throw new CustomMcpBrokerError("forbidden");
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId) : null;
-    return this.executeTool({ ...input, localProjection }, input.presetId, input.projectId);
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId),
+      input.presetId, input.projectId);
   }
 
   async prepareToolApproval(input: {
