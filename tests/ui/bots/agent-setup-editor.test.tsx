@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import { CanonicalProviderCatalogSchema } from "@matrix-os/contracts";
 import type { CanonicalChatDetailResponse, CanonicalChatTurnAdmissionResponse, CanonicalCreateChatTurnRequest, BotCreationDraftPatch } from "@matrix-os/contracts";
 import { ChatAgentsPanel, ChatAgentsRailSection } from "../../../packages/ui/src/chat-agents/ChatAgentsEntry.js";
 import { ChatAgentsContent } from "../../../packages/ui/src/chat-agents/ChatAgentsContent.js";
@@ -164,6 +165,54 @@ it("reports the specified MCP server ready only after the Settings readback matc
   fireEvent.focus(window);
   await screen.findByText("Handbook is ready on this computer.");
   expect(open).toHaveBeenCalledExactlyOnceWith("mcp");
+});
+
+it("retries an empty host model catalog directly in setup without losing the unsent message or restarting the Chat", async () => {
+  const client = fixture();
+  const ready = await client.catalog();
+  client.catalog.mockClear();
+  const empty = CanonicalProviderCatalogSchema.parse({ revision: "catalog_empty", drivers: [], instances: [] });
+  const refresh = vi.fn();
+  const panel = (catalog: typeof ready, loading = false) =>
+    <ChatAgentsPanel client={client} onClose={vi.fn()} providerCatalog={{ catalog, loading, error: "", refresh }} />;
+  const view = render(panel(ready));
+  fireEvent.click(await screen.findByRole("button", { name: "New Agent" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
+  await screen.findByText(question);
+  const message = screen.getByRole("textbox", { name: "Message about this agent" });
+  fireEvent.change(message, { target: { value: "Keep my draft" } });
+  refresh.mockClear();
+  view.rerender(panel(empty));
+  expect(screen.getByRole("button", { name: "Send setup message" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry models" }));
+  expect(refresh).toHaveBeenCalledOnce();
+  view.rerender(panel(empty, true));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading models…");
+  expect(screen.queryByRole("button", { name: "Retry models" })).toBeNull();
+  view.rerender(panel(ready));
+  expect(screen.getByRole("textbox", { name: "Message about this agent" })).toHaveValue("Keep my draft");
+  expect(screen.getByRole("button", { name: "Send setup message" })).toBeEnabled();
+  expect(client.setupChat.create).toHaveBeenCalledOnce();
+  expect(client.setupChat.admitTurn).toHaveBeenCalledOnce();
+  expect(client.catalog).not.toHaveBeenCalled();
+});
+
+it("waits for the forced catalog read before starting setup and drops the previous model if that read fails", async () => {
+  const client = fixture();
+  render(<ChatAgentsPanel client={client} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New Agent" }));
+  let fail!: (error: Error) => void;
+  client.catalog.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from scratch" }));
+  expect(client.catalog).toHaveBeenLastCalledWith({ refresh: true });
+  expect(client.setupChat.create).not.toHaveBeenCalled();
+  await act(async () => fail(new Error("private error")));
+  expect(client.setupChat.admitTurn).not.toHaveBeenCalled();
+  expect(screen.queryByText("private error")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry models" }));
+  expect(await screen.findByText(question)).toBeVisible();
+  expect(client.setupChat.create).toHaveBeenCalledOnce();
+  expect(client.setupChat.admitTurn).toHaveBeenCalledOnce();
 });
 
 it("previews a real scoped proposal in the scratch form and creates only after the owner confirms", async () => {

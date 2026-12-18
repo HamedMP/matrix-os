@@ -28,7 +28,7 @@ function describeChanges(draft: AgentDraft, patch: BotCreationDraftPatch): strin
   return changed.length ? `Updated ${new Intl.ListFormat("en").format(changed)}.` : "No configuration changes.";
 }
 
-export function AgentSetupChat({ client, draft, catalog, recipes, connections, pending, change,
+export function AgentSetupChat({ client, draft, catalog, catalogLoading, onRefreshCatalog, recipes, connections, pending, change,
   seed = { kind: "scratch" }, resourcesLoading = false, connectionError, recipeContext, children, onOpenResourceSettings, resourceSettingsOpen, onRefreshResources, loadMcpServers }: {
   seed?: BotCreationSnapshot["seed"];
   resourcesLoading?: boolean;
@@ -42,6 +42,8 @@ export function AgentSetupChat({ client, draft, catalog, recipes, connections, p
   client: CreationConversationClient;
   draft: AgentDraft;
   catalog: CanonicalProviderCatalog | null;
+  catalogLoading?: boolean;
+  onRefreshCatalog?(): void;
   recipes: ChatAgentRecipeCatalog | null;
   connections: ChatAgentIntegrationConnection[];
   pending: boolean;
@@ -99,7 +101,7 @@ export function AgentSetupChat({ client, draft, catalog, recipes, connections, p
     },
   };
   const conversation = useCreationConversation({
-    client, snapshot, catalog, ready: !resourcesLoading && !pending,
+    client, snapshot, catalog, ready: !catalogLoading && !resourcesLoading && !pending,
     onProposal(next) {
       if (pending || next.sessionId !== sessionId || next.baseDraftRevision !== snapshot.draftRevision
         || lastApplied.current === snapshot.draftRevision || !botDraftPatchMatchesChoices(snapshot, next.patch)) return false;
@@ -175,7 +177,10 @@ export function AgentSetupChat({ client, draft, catalog, recipes, connections, p
         onChooseIntegration={recipe?.jevInboxLabeling ? undefined : () => setPicker("integrations")} /> : null}
       {conversation.busy ? <p role="status" className="text-sm" style={chatAgentMutedStyle}>Preparing the next reply…</p> : null}
       {resourcesLoading ? <p role="status" className="text-sm" style={chatAgentMutedStyle}>Loading setup resources…</p> : null}
-      {!resourcesLoading && !pending && !conversation.available && !conversation.accessLost ? <p className="text-sm" role="status">Setup Chat is unavailable.</p> : null}
+      {!catalogLoading && !resourcesLoading && !pending && !conversation.available && !conversation.accessLost ? <div className="flex flex-wrap items-center gap-2">
+        <p className="text-sm" role="status">Setup Chat is unavailable.</p>
+        {onRefreshCatalog ? <button type="button" className={chatAgentButtonClass} onClick={onRefreshCatalog}>Retry models</button> : null}
+      </div> : null}
       {conversation.error ? <div className="grid justify-items-start gap-2">
         <p className="text-sm" role="alert">{conversation.error}</p>
         {conversation.retryIntent && !conversation.accessLost ? <button type="button" className={chatAgentButtonClass}
