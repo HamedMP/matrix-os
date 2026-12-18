@@ -218,6 +218,15 @@ export class CustomMcpBroker {
       if (!preset || input.url !== preset.url || existing.url === preset.url) return existing;
       if (hasManagedSettingsClaim(existing, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
       await this.validateRemoteUrl(preset.url);
+      // A hosted upgrade can add tools to the URL. Discovery needs only the
+      // existing origin and path. Do not disable the working policy to start it.
+      if (preset.id === POSTHOG_OAUTH_SERVICE_ID && existing.status === "ready" && existing.enabled) {
+        const current = new URL(existing.url);
+        if (existing.user_id !== input.userId || existing.preset_id !== preset.id || existing.auth_mode !== "oauth"
+          || current.origin !== "https://mcp.posthog.com" || current.pathname !== "/mcp"
+          || current.username || current.password || current.hash) throw new CustomMcpBrokerError("forbidden");
+        return existing;
+      }
       const updated = await this.options.db.updateCustomMcpServer(existing.id, input.userId, existing.revision, {
         url: preset.url, enabled: false, status: "auth_required",
       });
@@ -265,12 +274,14 @@ export class CustomMcpBroker {
     const allowed = new Set(input.allowedTools);
     const authorization = await this.readAuthorization(input.userId, row);
     const preset = MANAGED_INTEGRATIONS[POSTHOG_OAUTH_SERVICE_ID];
-    const allowLargeTrendsSchema = preset && input.presetId === preset.id && row.preset_id === preset.id
-      && row.user_id === input.userId && row.revision === input.expectedRevision && row.url === preset.url
-      && row.auth_mode === "oauth" && authorization?.startsWith("Bearer ")
+    const hosted = preset && input.presetId === preset.id && row.preset_id === preset.id
+      && row.user_id === input.userId && row.revision === input.expectedRevision
+      && row.auth_mode === "oauth" && authorization?.startsWith("Bearer ");
+    const url = hosted ? preset.url : row.url;
+    const allowLargeTrendsSchema = hosted
       && allowed.has("query-trends") && preset.actions.query?.tools.includes("query-trends");
     const discovered = await this.client.discover(
-      { serverId: row.id, url: row.url, authorization },
+      { serverId: row.id, url, authorization },
       allowLargeTrendsSchema ? MANAGED_POSTHOG_TRENDS : undefined,
     );
     const tools = discovered.map((tool) => ({
@@ -288,6 +299,7 @@ export class CustomMcpBroker {
     const previousDiscovery = row.discovered_at?.getTime() ?? 0;
     const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
     const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
+      ...(url !== row.url ? { url } : {}),
       tools,
       enabled: true,
       status: "ready",

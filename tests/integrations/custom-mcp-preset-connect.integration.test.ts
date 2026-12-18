@@ -179,6 +179,35 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(listed).not.toContain("github-access-token");
   });
 
+  it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const authorize = async () => {
+      const consent = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(consent.url, "posthog");
+      return lifecycle.oauth.complete(state, code);
+    };
+    const { serverId } = await authorize();
+    const installed = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const legacy = "https://mcp.posthog.com/mcp?tools=projects-get,project-get,insights-list,insight-get,insight-update";
+    await db.updateCustomMcpServer(serverId, userId, installed.revision, { url: legacy });
+    const original = await db.getCustomMcpServerForBroker(serverId, userId);
+    const offline = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, validateUrl,
+      request: async () => { throw new Error("Discovery unavailable"); } });
+    const retry = createManagedOAuthPresetBroker({ broker, oauth: offline });
+    await expect(retry.connect(userId, { id: "posthog_oauth" })).rejects.toThrow("Discovery unavailable");
+    expect(await db.getCustomMcpServerForBroker(serverId, userId)).toEqual(original);
+    expect((await connector.listConnections(userId))[0]).toMatchObject({ status: "active" });
+    await authorize();
+    const updated = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    expect(updated).toMatchObject({ enabled: true, status: "ready", url: installed.url });
+    expect(updated.revision).toBeGreaterThan(original!.revision);
+  });
+
   it("connects PostHog with read scopes even when the provider advertises 160 scopes", async () => {
     const { authorizationUrl, server } = await connectPreset("posthog");
     expect(authorizationUrl.href).toMatch(/^https:\/\/oauth\.posthog\.com\/oauth\/authorize\//);
