@@ -6,9 +6,23 @@ import { describe, expect, it } from 'vitest';
 const workflow = parse(readFileSync('.github/workflows/preview-platform.yml', 'utf8'));
 const deploy = workflow.jobs.preview.steps.find((s: { name?: string }) => s.name === 'Deploy zero-traffic tagged revision to preview service').run as string;
 
-function previewDeployment(enabled: boolean, clients: Record<string, string> = {}) {
+function previewDeployment(enabled: boolean, clients: Record<string, string> = {}, repeat = false) {
   const script = deploy.split('service_base_url=')[0];
-  return spawnSync('bash', ['-c', `gcloud() { printf '%s\\n' "$@"; }\n${script}\nservice_base_url=https://preview-service.run.app\ndeploy_preview https://pr-42---preview.example.com`], {
+  const retry = repeat ? 'deploy_preview https://second---preview.example.com' : '';
+  return spawnSync('bash', ['-c', `
+    gcloud() {
+      if [ "$1 $2 $3" = "secrets versions describe" ]; then
+        echo '{"state":"ENABLED","name":"projects/fixture/secrets/platform-preview-secret/versions/6"}'
+      elif [ "$1 $2" = "run deploy" ]; then
+        printf '%s\\n' "$@"
+      else
+        return 1
+      fi
+    }
+    ${script}
+    service_base_url=https://preview-service.run.app
+    deploy_preview https://pr-42---preview.example.com
+    ${retry}`], {
     encoding: 'utf8', env: { PATH: process.env.PATH, GCP_PROJECT_ID: 'fixture', GCP_REGION: 'region',
       CLOUD_RUN_PREVIEW_SERVICE: 'preview', CLOUD_RUN_SERVICE_ACCOUNT: 'preview-sa', IMAGE: 'image',
       PR_NUMBER: '42', PREVIEW_PUBLIC_URL: 'https://preview.example.com', MATRIX_CARD_TRIALS_ENABLED: 'true',
@@ -81,6 +95,24 @@ describe('Custom MCP isolated platform preview', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('FIGMA_OAUTH_CLIENT_ID=preview-figma');
     expect(result.stdout).toContain('FIGMA_OAUTH_CLIENT_SECRET=figma-oauth-client-secret-preview:1');
+  });
+
+  it('keeps per-origin preview settings and both OAuth clients isolated on retries', () => {
+    const result = previewDeployment(true, { ...clients, FIGMA_PREVIEW_OAUTH_CLIENT_ID: 'preview-figma',
+      SLACK_PREVIEW_ENABLED: 'true', SLACK_PREVIEW_BROWSER_ORIGIN: 'https://slack.example.com',
+      SLACK_PREVIEW_ENV_BINDINGS: '|SLACK_APP_ID=fixture' }, true);
+    expect(result.status, result.stderr).toBe(0);
+    const args = result.stdout.trim().split('\n');
+    const groups = args.flatMap((arg, i) => arg === '--set-env-vars' ? [args[i + 1]!.slice(3).split('|')] : []);
+    expect(groups).toHaveLength(2);
+    for (const [i, host] of ['pr-42', 'second'].entries()) {
+      const origin = `https://${host}---preview.example.com`;
+      const vars = groups[i]!;
+      for (const entry of ['POSTHOG_REST_US_CLIENT_ID=preview-us', 'FIGMA_OAUTH_CLIENT_ID=preview-figma',
+        'SLACK_APP_ID=fixture', `MATRIX_COLLABORATION_RELAY_ORIGIN=${origin}`, `MCP_OAUTH_CALLBACK_URL=${origin}/api/mcp-servers/oauth/callback`]) {
+        expect(vars.filter(item => item === entry)).toHaveLength(1);
+      }
+    }
   });
 
   it('rejects an invalid explicit Figma secret version', () => {
