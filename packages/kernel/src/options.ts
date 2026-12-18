@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { MatrixDB } from "./db.js";
 import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
-import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { terminalAgentIpcToolNames, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import { PROJECT_TASK_IPC_TOOL_NAMES, type ProjectTaskKernelBinding } from "./tools/project-tasks.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
@@ -325,7 +325,7 @@ export async function kernelOptions(config: KernelConfig) {
       "WebFetch",
       ...IPC_TOOL_NAMES,
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
-      ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
+      ...(config.terminalTools ? terminalAgentIpcToolNames(config.terminalTools) : []),
       ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
       ...(config.projectTasks ? PROJECT_TASK_IPC_TOOL_NAMES : []),
       ...browserToolNames,

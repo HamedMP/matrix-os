@@ -44,16 +44,16 @@ export function withHerdrTerminals(
       return extra ? [...workspaces, extra] : workspaces;
     },
 
-    async getSnapshot(ref) {
-      if (!isHerdrTerminalRef(ref)) return runtime.getSnapshot(ref);
+    async getSnapshot(ref, expectedIncarnation) {
+      if (!isHerdrTerminalRef(ref)) return runtime.getSnapshot(ref, expectedIncarnation);
       const id = herdr.resolve(ref);
       if (id === undefined) return undefined;
       const screen = await herdr.captureScreen(id, 2_000);
       return { terminalRef: ref, viewport: screen.viewport, scrollback: screen.scrollback, updatedAt: new Date().toISOString() };
     },
 
-    async captureScreen(ref, lines) {
-      if (!isHerdrTerminalRef(ref)) return runtime.captureScreen ? runtime.captureScreen(ref, lines) : null;
+    async captureScreen(ref, lines, expectedIncarnation) {
+      if (!isHerdrTerminalRef(ref)) return runtime.captureScreen ? runtime.captureScreen(ref, lines, expectedIncarnation) : null;
       const id = herdr.resolve(ref);
       if (id === undefined) return null;
       return herdr.captureScreen(id, lines);

@@ -112,16 +112,16 @@ export function createTerminalWaiter(options: {
     return tab;
   }
 
-  async function liveText(ref: TerminalRef): Promise<string | undefined> {
-    const live = await captureTerminalScreen(options.runtime, ref, WAIT_OUTPUT_HISTORY_LINES);
+  async function liveText(ref: TerminalRef, expectedIncarnation?: string): Promise<string | undefined> {
+    const live = await captureTerminalScreen(options.runtime, ref, WAIT_OUTPUT_HISTORY_LINES, expectedIncarnation);
     return live ? [...live.scrollback, ...live.viewport].map(visibleTerminalText).join("\n") : undefined;
   }
 
-  async function snapshotText(ref: TerminalRef): Promise<string> {
+  async function snapshotText(ref: TerminalRef, expectedIncarnation?: string): Promise<string> {
     const snapshot = z.object({
       viewport: z.array(z.string()).max(200),
       scrollback: z.array(z.string()).max(100_000),
-    }).safeParse(await options.runtime.getSnapshot(ref));
+    }).safeParse(await options.runtime.getSnapshot(ref, expectedIncarnation));
     // Match what the terminal shows: snapshot rows keep their colour codes.
     return snapshot.success ? [...snapshot.data.scrollback, ...snapshot.data.viewport].map(visibleTerminalText).join("\n") : "";
   }
@@ -136,9 +136,9 @@ export function createTerminalWaiter(options: {
     const canCapture = Boolean(options.runtime.captureScreen);
     let liveSeen = false;
     let liveFailures = 0;
-    const readText = async (): Promise<{ source: "live" | "snapshot"; text: string } | undefined> => {
+    const readText = async (expectedIncarnation?: string): Promise<{ source: "live" | "snapshot"; text: string } | undefined> => {
       if (canCapture) {
-        const live = await liveText(ref);
+        const live = await liveText(ref, expectedIncarnation);
         if (live !== undefined) {
           liveSeen = true;
           liveFailures = 0;
@@ -147,7 +147,7 @@ export function createTerminalWaiter(options: {
         liveFailures += 1;
         if (liveSeen || liveFailures < LIVE_CAPTURE_ATTEMPTS) return undefined;
       }
-      return { source: "snapshot", text: await snapshotText(ref) };
+      return { source: "snapshot", text: await snapshotText(ref, expectedIncarnation) };
     };
     // A follow-up request continues the caller's baseline, so text printed between
     // two check-ins still counts as new. Otherwise a source's first read sets its own.
@@ -182,7 +182,7 @@ export function createTerminalWaiter(options: {
     const confirmed = async (result: TerminalWaitResult): Promise<TerminalWaitResult> =>
       (await sameTab()) === GAVE_UP ? ended() : result;
     if (input.output && input.seen === undefined) {
-      const read = await withinWait(readText);
+      const read = await withinWait(() => readText(first.incarnation));
       if (read === GAVE_UP) return ended();
       if (read) baselines[read.source] = countOccurrences(read.text, input.output);
     }
@@ -192,7 +192,7 @@ export function createTerminalWaiter(options: {
       if (tab === GAVE_UP) return ended();
       if (tab.status === "exited" || tab.status === "failed") return { reason: "exited", exitCode: tab.exitCode ?? null };
       if (input.output) {
-        const read = await withinWait(readText);
+        const read = await withinWait(() => readText(first.incarnation));
         if (read === GAVE_UP) return ended();
         if (read) {
           const count = countOccurrences(read.text, input.output);
