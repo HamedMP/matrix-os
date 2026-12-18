@@ -18,6 +18,7 @@ import {
 } from "@matrix-os/contracts/blackboard";
 import { APP_OS_OPERATIONS, isAppOsOperationName } from "@matrix-os/contracts/app-os";
 import { BUILT_IN_MANIFESTS, type BlockManifest } from "@matrix-os/blocks/manifests";
+import { expressionFields } from "./transforms.js";
 
 export interface BlockCatalog {
   types: ReadonlySet<string>;
@@ -68,6 +69,19 @@ function sourceShapes(view: BlackboardView): Record<string, DataShape> {
     if (declared) shapes[name] = parseShape(declared);
   }
   return shapes;
+}
+
+/** Fields of a source's rows (or record), or null when its shape does not list them. */
+function knownFields(shape: DataShape | undefined): ReadonlySet<string> | null {
+  const record = shape?.kind === "rows" || shape?.kind === "series" ? shape.of : shape;
+  return record?.kind === "record" ? new Set(Object.keys(record.fields)) : null;
+}
+
+/** A field the binding names (`sum:cost`) that its source's declared rows do not have: it would draw nothing. */
+function missingField(expression: string, shapes: Record<string, DataShape>): string | null {
+  const used = expressionFields(expression);
+  const known = used ? knownFields(shapes[used.root]) : null;
+  return used && known ? used.fields.find((field) => !known.has(field)) ?? null : null;
 }
 
 function overridden(node: ViewNode, rule: string): boolean {
@@ -151,6 +165,8 @@ export function validateView(
       } else {
         const misfit = checkBinding({ nodeId: node.id, prop, expression, accepts: manifest.binds[prop]!, sources: shapes });
         if (misfit) issues.push({ rule: misfit.rule, kind: "hard", nodeId: node.id, message: misfit.message });
+        const missing = missingField(expression, shapes);
+        if (missing) issues.push({ rule: "binding-field", kind: "hard", nodeId: node.id, message: `The binding for ${prop} names ${missing}, which its source does not have` });
       }
     }
     if (options.author === "kernel") {

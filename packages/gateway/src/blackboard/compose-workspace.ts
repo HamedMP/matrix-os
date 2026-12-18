@@ -56,7 +56,10 @@ const OUTSIDE = { ok: false, issues: [{ rule: "scope", message: "This turn chang
 
 function compactOwnerBlock(block: OwnerBlockInfo) {
   const { manifest } = block;
-  return { type: block.type, summary: manifest.summary, binds: Object.keys(manifest.binds), use: manifest.use.slice(0, 2), avoid: manifest.avoid.slice(0, 2), minSpan: manifest.size.minSpan, owner: true };
+  return {
+    type: block.type, summary: manifest.summary, binds: Object.keys(manifest.binds), use: manifest.use.slice(0, 2), avoid: manifest.avoid.slice(0, 2), minSpan: manifest.size.minSpan, owner: true,
+    ...(manifest.forkedFrom ? { forkOf: manifest.forkedFrom.type } : {}),
+  };
 }
 
 /** Owner-made block types a patch adds, wherever they sit in its values. */

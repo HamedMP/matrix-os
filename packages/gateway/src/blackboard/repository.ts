@@ -66,8 +66,8 @@ export interface VersionSummary {
   at: string;
 }
 
-type Db = Kysely<BlackboardDatabase> | Transaction<BlackboardDatabase>;
-type ViewRow = Selectable<BlackboardViewTable>;
+export type Db = Kysely<BlackboardDatabase> | Transaction<BlackboardDatabase>;
+export type ViewRow = Selectable<BlackboardViewTable>;
 
 function ids(value: unknown): string[] {
   const parsed = parseJson<unknown>(value, []);
@@ -78,7 +78,7 @@ function invalid(message: string, rule = "schema"): BlackboardValidationError {
   return new BlackboardValidationError([{ rule, message }]);
 }
 
-function validView(raw: unknown): BlackboardView {
+export function validView(raw: unknown): BlackboardView {
   const parsed = parseView(raw);
   if (!parsed.ok) throw new BlackboardValidationError(parsed.issues);
   return parsed.view as BlackboardView;
@@ -113,7 +113,8 @@ export class BlackboardRepository {
     }
   }
 
-  private checkRules(view: BlackboardView, author: "owner" | "kernel", turnText?: string): void {
+  /** @internal Also used by view-batch.ts for changes across several views. */
+  checkRules(view: BlackboardView, author: "owner" | "kernel", turnText?: string): void {
     const issues = this.validate?.(view, author, turnText) ?? [];
     if (issues.length > 0) throw new BlackboardValidationError(issues);
   }
@@ -419,7 +420,8 @@ export class BlackboardRepository {
     return (db ?? this.kysely).transaction().execute(run);
   }
 
-  private async writeRevision(
+  /** @internal Also used by view-batch.ts; call inside a transaction holding the row lock. */
+  async writeRevision(
     tx: Transaction<BlackboardDatabase>,
     row: ViewRow,
     next: BlackboardView,
@@ -458,7 +460,8 @@ export class BlackboardRepository {
     return row;
   }
 
-  private async liveRow(db: Db, ownerId: string, id: string, lock = false): Promise<ViewRow> {
+  /** @internal Also used by view-batch.ts. */
+  async liveRow(db: Db, ownerId: string, id: string, lock = false): Promise<ViewRow> {
     let query = db.selectFrom("blackboard_view").selectAll().where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null);
     if (lock) query = query.forUpdate();
     const row = await query.executeTakeFirst();

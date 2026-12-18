@@ -42,6 +42,9 @@ import { StarterLibrary } from "./starters.js";
 import { BuiltinViewLibrary } from "./builtins.js";
 import { SuggestedAppLibrary } from "./suggested.js";
 import { TrustBroker } from "./trust.js";
+import { BlockForks } from "./forks.js";
+import { ForkStore } from "./fork-store.js";
+import { createForkRoutes } from "./fork-routes.js";
 import { DesignCritic, type CriticScorer, type ViewScreenshotter } from "./critic.js";
 import { createFundedCriticScorer } from "./critic-scorer.js";
 import { PublishService } from "./publish.js";
@@ -127,9 +130,11 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
   const repository = new BlackboardRepository(options.kysely, { validate: viewValidator(catalog) });
   const turnStore = new ComposeTurnStore(repository.kysely);
   const blockStore = new OwnerBlockStore(repository.kysely);
+  const forkStore = new ForkStore(repository.kysely);
   try {
     await repository.bootstrap();
     await blockStore.bootstrap();
+    await forkStore.bootstrap();
     await createPublishTables(repository.kysely);
     // 3. Turns a previous process left running end as failed.
     const orphans = await turnStore.failOrphans();
@@ -172,6 +177,9 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     },
   });
 
+  // Forks of built-in blocks (rung 4): the kernel's blocks_create goes through them.
+  const forks = new BlockForks({ service, catalog, blocks: ownerBlocks, store: forkStore, homePath: options.homePath, log });
+
   // 6. App OS operations, source resolution and live sources.
   const permissions = new ViewPermissions({
     views: repository, grants: new ViewGrantStore(repository.kysely),
@@ -213,7 +221,8 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     ? new DesignCritic({ catalog, scorer: criticScorer, log, ...(composeOptions?.screenshotter ? { screenshotter: composeOptions.screenshotter } : {}) })
     : null;
   const compose = composeOptions?.providers ? new ComposeService({
-    repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log, ownerBlocks,
+    repository, service, hub, catalog, store: turnStore, providers: composeOptions.providers, log,
+    ownerBlocks: { list: (ownerId) => ownerBlocks.list(ownerId), create: (ownerId, input) => forks.createBlock(ownerId, input) },
     ...(critic ? { critic } : {}),
     ...(system ? { system } : {}),
     ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
@@ -273,6 +282,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     suggested: new SuggestedAppLibrary({ homePath: options.homePath }),
     gate, getUserId: options.getUserId, log,
   }));
+  options.app.route("/api/blackboard", createForkRoutes({ forks, gate, getUserId: options.getUserId }));
   options.app.route("/api/blackboard", createBlackboardRoutes({
     service, gate, getUserId: options.getUserId, data: resolver,
     ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}),

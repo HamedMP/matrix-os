@@ -309,6 +309,25 @@ describe("App OS operations, part 1: handlers", () => {
     expect(valueMatchesShape(rows, shapeOf("usage.summary"))).toBe(true);
   });
 
+  // Faults: one report of "All available history" longer than 400 days failing
+  // the whole read, so the Settings view's spend card says "could not load".
+  it("usage.summary still answers when the full history is longer than 400 days", async () => {
+    const builder = createHistoryReports("2024-01-02T00:00:00.000Z", "UTC", new Date(NOW));
+    builder.push({ id: "e1", session: "s1", agent: "codex", model: "m", timestamp: "2026-12-15T09:00:00.000Z", input: 10, cachedInput: 0, cacheWrite: 0, output: 5 });
+    const history = { read: vi.fn(async () => ({ version: 1, events: [], issues: 0, history: { timeZone: "UTC", reports: builder.finish(), coverage: {} } })) };
+    const view = await allReads();
+    const reply = await ops({ usage: history }).call("usage.summary", { days: "30", metric: "tokens" }, ctx(view));
+    if (!reply.ok) throw new Error(reply.error.code);
+    expect(reply.result).toContainEqual({ date: "2026-12-15", amount: 15, kind: "codex" });
+  });
+
+  // Fault: a runtime without the usage history (it is off unless enabled)
+  // drawing an error where the block's empty state belongs.
+  it("usage.summary answers no rows on a runtime without usage history", async () => {
+    const view = await allReads();
+    expect(await ops({ usage: undefined }).call("usage.summary", { days: "30", metric: "usd" }, ctx(view))).toEqual({ ok: true, result: [] });
+  });
+
   it("answers unavailable without a backing module, and never leaks a backing error", async () => {
     const view = await allReads();
     const missing = await ops({ apps: undefined }).call("apps.list", {}, ctx(view));

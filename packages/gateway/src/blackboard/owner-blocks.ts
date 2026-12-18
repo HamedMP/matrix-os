@@ -150,7 +150,7 @@ export class OwnerBlocks {
   /** Builds a block and adds it to the owner's catalog, or says why not. Never throws. */
   async create(ownerId: string, input: BlackboardBlockInput, origin: "owner" | "gallery" = "owner"): Promise<BlackboardToolResult> {
     const parsed = OwnerBlockManifestSchema.safeParse({ ...input.manifest, ...(input.forkedFrom ? { forkedFrom: input.forkedFrom } : {}) });
-    if (!parsed.success) return refusal("invalid");
+    if (!parsed.success || !input.source) return refusal("invalid");
     if (Buffer.byteLength(input.source) > this.limits.sourceBytes) return refusal("too_large");
     if (this.building.has(ownerId) || this.building.size >= MAX_BUILDING) return refusal("busy");
     this.building.add(ownerId);
