@@ -198,7 +198,7 @@ interface GatewayCustomMcpModules {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
       getPreset(userId: string, presetId: string): Promise<any>;
-      refreshManagedOAuthPreset(userId: string, serverId: string): Promise<void>;
+      refreshManagedOAuthPreset(userId: string, serverId: string, expectedRevision?: number): Promise<void>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
       callSelectedTool(input: { userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>; approvalGranted: boolean }): Promise<unknown>;
@@ -876,7 +876,7 @@ async function startPlatformServerWithCleanup(
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
     const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
       start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
-      refresh: (userId, serverId) => broker.refreshManagedOAuthPreset(userId, serverId),
+      refresh: (userId, serverId, expectedRevision) => broker.refreshManagedOAuthPreset(userId, serverId, expectedRevision),
     } });
     const reviewedOAuth = postHogRest.broker.withManaged(managedOAuthBroker);
     const managedPresets = {

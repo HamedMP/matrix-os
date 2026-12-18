@@ -4,19 +4,19 @@ import { allowsPostHogRestScope, POSTHOG_REST_ACTIONS, POSTHOG_REST_PRESETS, POS
   postHogRestRegionForPreset, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import type { BokioCredentialCrypto } from "./bokio-oauth.js";
 import type { FigmaCredentialStore } from "./figma-oauth.js";
-import { PostHogRestError, requestPostHogRest } from "./posthog-rest.js";
+import { PostHogRestError, postHogUuid, requestPostHogRest } from "./posthog-rest.js";
 
 const token = z.string().min(1).max(8192).regex(/^[^\s\x00-\x1f\x7f]+$/);
 const label = z.string().trim().min(1).max(100);
 const scope = z.array(z.enum(POSTHOG_REST_SCOPES)).max(POSTHOG_REST_SCOPES.length);
 const projectList = z.array(z.number().int().positive()).max(5000);
-const organizationList = z.array(z.uuid()).max(1000);
+const organizationList = z.array(postHogUuid).max(1000);
 const grantSchema = z.strictObject({ accessToken: token, refreshToken: token, expiresAt: z.number().int(), scopes: scope,
   projects: projectList, organizations: organizationList });
 const tokenReply = z.object({ access_token: token, refresh_token: token.optional(), token_type: z.string().regex(/^bearer$/i),
   expires_in: z.number().int().min(1).max(604_800), scope: z.string().max(4096), scoped_teams: projectList,
   scoped_organizations: organizationList, posthog_region: POSTHOG_REST_REGION });
-const identityReply = z.object({ sub: z.uuid() });
+const identityReply = z.object({ sub: postHogUuid });
 const stateSchema = z.strictObject({ kind: z.literal("posthog_rest"), userId: z.uuid(), serverId: z.uuid(), region: POSTHOG_REST_REGION, nonce: token });
 const credentialSchema = z.strictObject({ clientId: token, subject: token.max(128).optional(), grant: grantSchema.optional(),
   pending: z.strictObject({ state: token, verifier: token, expiresAt: z.number().int(), label: label.optional() }).optional(),

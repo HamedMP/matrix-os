@@ -40,8 +40,9 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
   const lifecycle = createManagedPresetLifecycle({ db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: vi.fn() },
     postHogRestOAuth: rest.oauth, postHogRestBroker: rest.broker, activatePreset: vi.fn(),
     decodeState: state => crypto.decryptCustomMcpOAuthState(state, encryptionKey) });
+  const read = vi.fn().mockRejectedValue(new Error("Missing MCP projection"));
   const raw = new CustomMcpBroker({ db, encryptionKey, postHogRest: rest.core, removeManagedPreset: lifecycle.removeManagedPreset,
-    projection: { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) } });
+    projection: { upsert: vi.fn(), remove: vi.fn(), read } });
   const core = new CoreToolService({ broker: raw, approvals: db });
   try {
     let activeBroker: ManagedMcpPresetBroker | undefined;
@@ -90,11 +91,15 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
       const request = (body: Record<string, unknown>, headers?: Record<string, string>) => routes.request(path, {
         method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ ...body, ...binding }),
       });
-      const response = await request(savedPage);
+      const response = await request({ ...savedPage, params: { ...savedPage.params, offset: 0 } });
       expect(response.status, path).toBe(200);
       expect((await response.json()).data).toEqual({ count: 1, next: null, previous: null, results: [{ id: 7, organization }] });
-      expect(fixture.mock.calls.at(-1)?.[0].toString()).toBe("https://eu.posthog.com/api/projects/?limit=25&offset=25");
+      expect(fixture.mock.calls.at(-1)?.[0].toString()).toBe("https://eu.posthog.com/api/projects/7/");
       const providerCalls = fixture.mock.calls.length;
+      const nextPage = await request(savedPage);
+      expect(nextPage.status, path).toBe(200);
+      expect((await nextPage.json()).data).toEqual({ count: 1, next: null,
+        previous: "https://eu.posthog.com/api/projects/?limit=25&offset=0", results: [] });
       expect((await request({ ...savedPage, params: { ...savedPage.params, region: "us" } })).ok).toBe(false);
       expect((await request(savedPage, { "x-other-owner": "true" })).ok).toBe(false);
       expect(fixture).toHaveBeenCalledTimes(providerCalls);
@@ -113,6 +118,7 @@ it("retains one PostHog app through regional OAuth, exact Core write approval an
     await expect(core.callTool(caller, { ...call, approvalId: pending.approvalId })).rejects.toThrow();
     expect(fixture.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
     expect(inactiveManaged.call).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
     await raw.removeForAccountDeletion(owner.id, serverId);
     expect(await db.getCustomMcpServerForBroker(serverId, owner.id)).toBeNull();
     expect(fixture.mock.calls.filter(([url]) => String(url) === "https://eu.posthog.com/oauth/revoke/")).toHaveLength(2);

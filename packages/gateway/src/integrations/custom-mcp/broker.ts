@@ -31,6 +31,8 @@ export interface CustomMcpCredential {
   authorization?: string;
   oauth?: {
     accessToken?: string;
+    /** Connect Apps selection for a replacement hosted PostHog grant. Token refresh preserves it. */
+    postHogConnectionId?: string;
     refreshToken?: string;
     expiresAt?: string;
     state?: string;
@@ -198,7 +200,16 @@ export class CustomMcpBroker {
   }
 
   async getPreset(userId: string, presetId: string) {
-    return this.options.db.getCustomMcpPresetForBroker(presetId, userId);
+    const row = await this.options.db.getCustomMcpPresetForBroker(presetId, userId);
+    if (presetId !== POSTHOG_OAUTH_SERVICE_ID || !row) return row;
+    if (row.user_id !== userId || row.preset_id !== presetId || row.auth_mode !== "oauth") return null;
+    try {
+      const postHogConnectionId = this.readCredential(userId, row).oauth?.postHogConnectionId;
+      return { ...row, postHogConnectionId };
+    } catch (error: unknown) {
+      console.warn("[custom-mcp] hosted PostHog grant unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
   }
 
   async getPresetWriteAuthorization(userId: string, presetId: string): Promise<{ enabled: boolean; scopes: string[] }> {
@@ -222,8 +233,8 @@ export class CustomMcpBroker {
     }
   }
 
-  async refreshManagedOAuthPreset(userId: string, serverId: string): Promise<void> {
-    const row = await this.requirePrivate(userId, serverId);
+  async refreshManagedOAuthPreset(userId: string, serverId: string, expectedRevision?: number): Promise<void> {
+    const row = await this.requirePrivate(userId, serverId, expectedRevision);
     if (!row.preset_id || !Object.hasOwn(MANAGED_INTEGRATIONS, row.preset_id) || row.auth_mode !== "oauth"
       || !row.enabled || row.status !== "ready" || !this.options.resolveOAuthAuthorization
       || !await this.readAuthorization(userId, row)) throw new CustomMcpBrokerError("action_required");
@@ -527,12 +538,13 @@ export class CustomMcpBroker {
   private async executeTool(input: {
     onProgress?: McpProgressListener; signal?: AbortSignal;
     userId: string; serverId: string; toolName: string;
+    expectedRevision?: number;
     arguments?: Record<string, unknown>;
     approvalGranted?: boolean; approvalReceipt?: string; externalApprovalId?: string; actorId?: string; runId?: string;
   }, readProjection: () => Promise<CustomMcpServerProjection | null | undefined>,
   managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
-    const row = await this.requirePrivate(input.userId, input.serverId);
+    const row = await this.requirePrivate(input.userId, input.serverId, input.expectedRevision);
     const rest = this.planManagedRest(row, input.toolName, input.arguments);
     if (rest && managedPresetId !== undefined) throw new CustomMcpBrokerError("forbidden");
     // Core reaches managed PostHog through the same bounded action planner as Connect Apps.
@@ -637,6 +649,7 @@ export class CustomMcpBroker {
 
   async callManagedPresetTool(input: {
     userId: string; serverId: string; presetId: string; toolName: string; projectId?: number;
+    expectedRevision?: number;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
     if (input.presetId === POSTHOG_OAUTH_SERVICE_ID && input.projectId === undefined
@@ -686,8 +699,8 @@ export class CustomMcpBroker {
       expiresAt: reserved.expiresAt.toISOString() };
   }
 
-  async remove(userId: string, serverId: string): Promise<void> {
-    return this.removeConnection(userId,serverId,false);
+  async remove(userId: string, serverId: string, expectedRevision?: number): Promise<void> {
+    return this.removeConnection(userId, serverId, false, expectedRevision);
   }
 
   /** Platform deletion calls this only after all owner runtimes have been destroyed. */
@@ -695,8 +708,8 @@ export class CustomMcpBroker {
     return this.removeConnection(userId,serverId,true);
   }
 
-  private async removeConnection(userId: string, serverId: string, runtimeDestroyed: boolean): Promise<void> {
-    const row = await this.requirePrivate(userId, serverId);
+  private async removeConnection(userId: string, serverId: string, runtimeDestroyed: boolean, expectedRevision?: number): Promise<void> {
+    const row = await this.requirePrivate(userId, serverId, expectedRevision);
     if (row.user_id !== userId) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id && await this.options.removeManagedPreset?.(userId, row, runtimeDestroyed)) return;
     if (postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("action_required");
@@ -735,9 +748,10 @@ export class CustomMcpBroker {
     }
   }
 
-  private async requirePrivate(userId: string, serverId: string) {
+  private async requirePrivate(userId: string, serverId: string, expectedRevision?: number) {
     const row = await this.options.db.getCustomMcpServerForBroker(serverId, userId);
     if (!row) throw new CustomMcpBrokerError("not_found");
+    if (expectedRevision !== undefined && row.revision !== expectedRevision) throw new CustomMcpBrokerError("conflict");
     return row;
   }
 

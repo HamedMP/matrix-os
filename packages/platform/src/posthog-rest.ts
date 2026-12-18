@@ -32,8 +32,9 @@ export function planPostHogRestAction(id: string, input: unknown) {
       url.pathname += "insights/";
       // Both older listing actions used the same offset and page size defaults.
     case "list_projects": {
-      const page = POSTHOG_REST_ACTIONS.list_projects.schema.pick({ limit: true, offset: true }).strip().parse(params);
-      url.search = new URLSearchParams({ limit: String(page.limit ?? 25), offset: String(page.offset ?? 0) }).toString();
+      const { limit = 25, offset = 0 } = POSTHOG_REST_ACTIONS.list_projects.schema.pick({ limit: true, offset: true }).strip().parse(params);
+      url.search = new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString();
+      if (id === "list_projects") return { ...plan, page: { limit, offset } };
       break;
     }
     case "get_insight":
@@ -62,9 +63,20 @@ export function planPostHogRestAction(id: string, input: unknown) {
   return plan;
 }
 
-const projectResponse = z.object({ id: z.number().int().positive(), organization: z.uuid() });
-const pageResponse = z.object({ results: z.array(projectResponse).max(100) });
+// PostHog users and organizations use UUIDT. Its counter and random bytes occupy
+// the usual UUID version and variant bits (PostHog/posthog, posthog/uuidt.py).
+export const postHogUuid = z.guid();
+const projectResponse = z.object({ id: z.number().int().positive(), organization: postHogUuid });
+// Detail and collection serializers can include ingestion tokens and other private project settings.
+const listedProject = projectResponse.extend({ name: z.string().max(1024).optional() });
+const pageResponse = z.object({
+  count: z.number().int().nonnegative().optional(),
+  next: z.string().nullable().optional(),
+  previous: z.string().nullable().optional(),
+  results: z.array(listedProject).max(100),
+});
 const invalidGrant = z.object({ error: z.literal("invalid_grant") });
+const providerDeadlineMs = 10_000;
 
 export async function requestPostHogRest(input: {
   url: URL; region: PostHogRestRegion; method: "GET" | "POST" | "PATCH";
@@ -75,7 +87,7 @@ export async function requestPostHogRest(input: {
   if (url.origin !== POSTHOG_REST_PRESETS[region].origin || url.username || url.password || url.hash
     || !(/^\/api\/projects\/(?:[1-9]\d*\/(?:query\/|insights\/(?:[1-9]\d*\/)?)?)?$/.test(url.pathname)
       || ["/oauth/token/", "/oauth/userinfo/", "/oauth/revoke/"].includes(url.pathname))) throw new PostHogRestError("invalid");
-  const timeout = AbortSignal.timeout(10_000);
+  const timeout = AbortSignal.timeout(providerDeadlineMs);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   try {
     const response = await withinProviderDeadline(() => (input.fetcher ?? fetch)(url, {
@@ -104,11 +116,76 @@ export async function requestPostHogRest(input: {
   }
 }
 
-export async function runPostHogRestAction(plan: ReturnType<typeof planPostHogRestAction>, grant: PostHogRestCredential,
+function projectPageLink(value: string, endpoint: URL) {
+  if (!value || value.length > 2048) return null;
+  const link = URL.parse(value, endpoint);
+  if (!link || link.origin !== endpoint.origin || link.pathname !== endpoint.pathname
+    || link.username || link.password || link.hash) return null;
+  for (const [key, amount] of link.searchParams) {
+    if (link.searchParams.getAll(key).length !== 1 || !/^\d{1,6}$/.test(amount)) return null;
+    if (key === "limit") {
+      if (Number(amount) < 1 || Number(amount) > 100) return null;
+    } else if (key !== "offset" || Number(amount) > 100_000) return null;
+  }
+  return link.href;
+}
+
+type ActionPlan = ReturnType<typeof planPostHogRestAction>;
+
+async function listScopedProjects(plan: Extract<ActionPlan, { page: unknown }>, grant: PostHogRestCredential,
+  fetcher?: typeof fetch, signal?: AbortSignal, confirm?: () => Promise<void>) {
+  // A scoped_teams grant may read its individual projects but cannot enumerate the collection.
+  const { limit, offset } = plan.page;
+  if (grant.projects.some(id => !Number.isSafeInteger(id) || id < 1)) throw new PostHogRestError("forbidden");
+  const ids = [...new Set(grant.projects)].sort((a, b) => a - b);
+  const selected = ids.slice(offset, offset + limit);
+  const link = (start: number) => {
+    const url = new URL(plan.url);
+    url.searchParams.set("offset", String(start));
+    return url.href;
+  };
+  const stop = new AbortController();
+  const deadline = AbortSignal.any([stop.signal, AbortSignal.timeout(providerDeadlineMs), ...(signal ? [signal] : [])]);
+  async function detail(id: number) {
+    const result = listedProject.safeParse(await requestPostHogRest({
+      region: plan.region, authorization: `Bearer ${grant.accessToken}`, fetcher, method: "GET", signal: deadline,
+      url: new URL(`/api/projects/${id}/`, plan.url), maxBytes: 512 * 1024,
+    }));
+    if (!result.success || result.data.id !== id
+      || (grant.organizations.length && !grant.organizations.includes(result.data.organization))) {
+      throw new PostHogRestError("forbidden");
+    }
+    return result.data;
+  }
+  try {
+    return await withinProviderDeadline(async () => {
+      const results: z.infer<typeof listedProject>[] = [];
+      const batchSize = 4;
+      await confirm?.();
+      for (let i = 0; i < selected.length; i += batchSize) {
+        deadline.throwIfAborted();
+        results.push(...await Promise.all(selected.slice(i, i + batchSize).map(detail)));
+        // Revalidate the connection revision before the next batch or returning the final page.
+        await confirm?.();
+      }
+      return { count: ids.length, next: offset + limit < ids.length ? link(offset + limit) : null,
+        previous: offset > 0 ? link(Math.max(0, offset - limit)) : null, results };
+    }, deadline, () => new PostHogRestError("provider"));
+  } catch (error: unknown) {
+    stop.abort();
+    throw error;
+  }
+}
+
+export async function runPostHogRestAction(plan: ActionPlan, grant: PostHogRestCredential,
   fetcher?: typeof fetch, signal?: AbortSignal, confirm?: () => Promise<void>): Promise<unknown> {
   if (!allowsPostHogRestScope(grant.scopes, plan.scope)
     || (plan.projectId !== undefined && grant.projects.length && !grant.projects.includes(plan.projectId))) {
     throw new PostHogRestError("forbidden");
+  }
+  if (plan.projectId === undefined && grant.projects.length) {
+    if (!("page" in plan)) throw new PostHogRestError("invalid");
+    return listScopedProjects(plan, grant, fetcher, signal, confirm);
   }
   const connection = { region: plan.region, authorization: `Bearer ${grant.accessToken}`, fetcher };
   if (plan.projectId !== undefined && grant.organizations.length) {
@@ -124,8 +201,15 @@ export async function runPostHogRestAction(plan: ReturnType<typeof planPostHogRe
     ...(plan.risk === "read" ? { signal } : {}) });
   if (plan.projectId === undefined) {
     const page = pageResponse.safeParse(result);
-    if (!page.success || page.data.results.some(project => (grant.projects.length && !grant.projects.includes(project.id))
-      || (grant.organizations.length && !grant.organizations.includes(project.organization)))) throw new PostHogRestError("forbidden");
+    if (!page.success || page.data.results.some(project => grant.organizations.length
+      && !grant.organizations.includes(project.organization))) throw new PostHogRestError("forbidden");
+    for (const key of ["next", "previous"] as const) {
+      const value = page.data[key];
+      if (typeof value === "string") page.data[key] = projectPageLink(value, plan.url);
+    }
+    await confirm?.();
+    signal?.throwIfAborted();
+    return page.data;
   }
   return result;
 }
