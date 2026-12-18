@@ -51,6 +51,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const previousConnections = useRef<IntegrationConnectionSnapshot[]>([]);
   const syncConnectionsRef = useRef(syncConnections);
+  const syncServiceRef = useRef<string | null>(null);
   const syncInFlight = useRef(false);
   const connectInFlight = useRef(false);
   const [gmailChoice, setGmailChoice] = useState<GmailChoiceState | null>(null);
@@ -72,6 +73,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     setConnectingServiceId(null);
     return () => { gmailAttempt.current += 1; };
   }, [connectionContextKey]);
+  useEffect(() => { syncServiceRef.current = connectingServiceId; }, [connectingServiceId]);
   syncConnectionsRef.current = syncConnections;
   const servicesById = new Map(available.map((service) => [service.id, service]));
   const connectedLabel = isPending
@@ -133,7 +135,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
 
   useFocusEffect(
     useCallback(() => {
-      void Promise.resolve().then(() => syncConnectionsRef.current()).catch((error: unknown) => {
+      void Promise.resolve().then(() => syncConnectionsRef.current(syncServiceRef.current ?? undefined)).catch((error: unknown) => {
         // Best-effort reconciliation also covers a remount caused by the deep link.
         console.warn("[mobile] integrations focus sync failed", error instanceof Error ? error.name : "unknown");
       });
@@ -166,7 +168,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
             await refreshRef.current();
             if (!cancelled && gmailAttempt.current === attempt && isCompletedIntegrationAttempt(receipt, connectingServiceId, connectedRef.current)) setConnectingServiceId(null);
           }
-        } else await syncConnectionsRef.current();
+        } else await syncConnectionsRef.current(connectingServiceId);
       } catch (error: unknown) {
         // The next poll retries; a delayed provider account is expected during OAuth.
         console.warn("[mobile] integrations poll sync failed", error instanceof Error ? error.name : "unknown");

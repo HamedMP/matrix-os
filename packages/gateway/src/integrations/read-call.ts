@@ -36,7 +36,7 @@ const ReadCallBodySchema = z.strictObject({
 export function createIntegrationReadCallRoutes(options: {
   db: PlatformDb;
   googleCollection?: GoogleCollectionAdmission;
-  pipedream: PipedreamConnectClient;
+  pipedream?: PipedreamConnectClient;
   resolveUserId: (c: Context) => Promise<string | null>;
   presetBroker?: {
     listConnections(userId: string): Promise<Array<{ id: string; service: string; account_label: string; status: string }>>;
@@ -91,6 +91,8 @@ export function createIntegrationReadCallRoutes(options: {
       } catch (err: unknown) { return integrationActionFailure(c, err, service, action); }
     }
 
+    const pipedream = options.pipedream;
+    if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
     const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
@@ -106,15 +108,15 @@ export function createIntegrationReadCallRoutes(options: {
     try {
       // This request gate does not qualify Jev onward processing.
       if (binding) validateJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
-        connection: selected.connection, binding, action, params, pipedream: options.pipedream, signal: c.req.raw.signal });
+        connection: selected.connection, binding, action, params, pipedream, signal: c.req.raw.signal });
       lease = await admitGoogleCollection(options.googleCollection, c, uid, selected.connection, "/read-call");
       if (binding) {
         const data = await executeJevBoundRead({ ownerId: uid, externalUserId: user.pipedream_external_id,
-          connection: selected.connection, binding, action, params, pipedream: options.pipedream, signal: c.req.raw.signal, beforeSend: lease?.beforeSend });
+          connection: selected.connection, binding, action, params, pipedream, signal: c.req.raw.signal, beforeSend: lease?.beforeSend });
         return await integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, risk: actionDef.risk, beforeRelease: lease?.release });
       }
       const { data, summary } = await executeIntegrationAction({
-        pipedream: options.pipedream,
+        pipedream,
         externalUserId: user.pipedream_external_id,
         connection: selected.connection,
         def,
