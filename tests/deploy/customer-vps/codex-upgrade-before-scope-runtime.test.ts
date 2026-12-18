@@ -19,7 +19,7 @@ function shellFunction(source: string, name: string): string {
   return definition;
 }
 
-it.each(["0.162.1", null])(
+it.each(["0.162.1", "0.171.0", null])(
   "keeps first-upgrade and rollback working with previous release binary %s",
   async previous => {
     const root = await mkdtemp(join(tmpdir(), "matrix-codex-release-"));
@@ -31,7 +31,7 @@ it.each(["0.162.1", null])(
       const versionScript = (version: string) => `#!/bin/sh\necho 'codex-cli ${version}'\n`;
       await writeFile(join(root, "terminal-codex"), versionScript("0.162.1"), { mode: 0o755 });
       if (previous) await writeFile(join(installed, runnerName), versionScript(previous), { mode: 0o755 });
-      await writeFile(join(root, archiveMember), versionScript("0.171.0"), { mode: 0o755 });
+      await writeFile(join(root, archiveMember), versionScript("0.177.4"), { mode: 0o755 });
       const archive = join(root, "codex.tar.gz");
       execFileSync("tar", ["-czf", archive, "-C", root, archiveMember]);
       const digest = createHash("sha256").update(await readFile(archive)).digest("hex");
@@ -78,7 +78,7 @@ ${transaction}
 record_update_payload_directory "$TEST_ROOT/staged" "$BIN_DIR" bin
 install_host_bin_payload "$TEST_ROOT/staged"
 # The predecessor starts the incoming scope runtime after this host-bin step.
-test "$("$BIN_DIR/matrix-codex" --version)" = 'codex-cli 0.171.0'
+test "$("$BIN_DIR/matrix-codex" --version)" = 'codex-cli 0.177.4'
 # Codex resolves its shell-tool sidecar next to the running executable.
 test "$("$BIN_DIR/codex-code-mode-host")" = 'code-mode-host'
 test "$("$TEST_ROOT/terminal-codex" --version)" = 'codex-cli 0.162.1'

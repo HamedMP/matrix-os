@@ -31,6 +31,7 @@ exec "${process.execPath}" "${provider}" "$@"
     const launcher = createAgentLauncher({ codexExecutable: executable });
     const launch = await launcher.buildLaunch({
       agent: "codex", cwd: home, providerEventPath: events, prompt: "Compatibility fixture",
+      ...(qualification === "01774" ? { model: "gpt-6.3-astra" } : {}),
       approvalPolicy: "on-request", sandbox: { enabled: true, mode: "workspace-write", writableRoots: [home] },
     });
     const child = spawn(launch.command, launch.args, {
@@ -127,7 +128,9 @@ it.each([
     "  }",
     "}",
   ].join("\n"), { mode: 0o700 });
+  const model = version === "0.177.4" ? "gpt-6.3-astra" : "gpt-6.2-sol";
   const config = Buffer.from(JSON.stringify({
+    model,
     prompt: "Check the workspace.",
     ...(method === "thread/resume" ? { providerThreadId: "thread-fixture-0175" } : {}),
     approvalPolicy: "on-request",
@@ -146,9 +149,9 @@ it.each([
       child.once("close", resolveClose);
     });
     const requests = (await readFile(requestsPath, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-    expect(requests[0]).toMatchObject({ method, params: { approvalsReviewer: "user" } });
+    expect(requests[0]).toMatchObject({ method, params: { model, approvalsReviewer: "user" } });
     if (reviewer === "user") {
-      expect(requests[1]).toMatchObject({ method: "turn/start", params: { approvalsReviewer: "user" } });
+      expect(requests[1]).toMatchObject({ method: "turn/start", params: { model, approvalsReviewer: "user" } });
     } else {
       expect(requests).toHaveLength(1);
     }

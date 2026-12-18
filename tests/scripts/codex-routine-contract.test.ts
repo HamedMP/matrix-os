@@ -38,15 +38,17 @@ const historical0170ServerDigests = {
 };
 
 it("guards the native callback and the exact managed request and response schemas", () => {
-  expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
+  expect(CODEX_VERIFIED_VERSION).toBe("0.177.4");
   expect(app.requiredServerMethods).toContain("item/tool/call");
-  const pin = JSON.parse(gunzipSync(readFileSync(new URL(
-    "../fixtures/codex-0162/app-server-schema-0162.json.gz", import.meta.url,
-  ))).toString("utf8"));
-  for (const name of ["ThreadResumeParams", "ThreadForkParams", "TurnStartParams"]) {
-    expect(pin.definitions.v2[name].properties).not.toHaveProperty("dynamicTools");
+  for (const fixture of ["0162", "01774"]) {
+    const pin = JSON.parse(gunzipSync(readFileSync(new URL(
+      `../fixtures/codex-${fixture}/app-server-schema-${fixture}.json.gz`, import.meta.url,
+    ))).toString("utf8"));
+    for (const name of ["ThreadResumeParams", "ThreadForkParams", "TurnStartParams"]) {
+      expect(pin.definitions.v2[name].properties).not.toHaveProperty("dynamicTools");
+    }
+    expect(pin.definitions.v2.ThreadStartParams.properties).toHaveProperty("dynamicTools");
   }
-  expect(pin.definitions.v2.ThreadStartParams.properties).toHaveProperty("dynamicTools");
 });
 
 const mutations = [

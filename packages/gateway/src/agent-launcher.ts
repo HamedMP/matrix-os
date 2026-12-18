@@ -113,6 +113,7 @@ const ProviderEventPathSchema = z.string()
 const CODEX_APP_SERVER_RUNNER_PATH = fileURLToPath(
   new URL("./coding-agents/codex-app-server-runner.mjs", import.meta.url),
 );
+export const CodexEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const CodexAppServerConfigSchema = z.object({
   routinePrivate: z.literal(true).optional(),
   nativeSubscription: z.literal(true).optional(),
@@ -128,7 +129,7 @@ const CodexAppServerConfigSchema = z.object({
   sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]),
   writableRoots: z.array(z.string().min(1).max(4096).refine(isAbsolute)).max(20),
   model: ProviderModelReferenceSchema.optional(),
-  effort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
+  effort: CodexEffortSchema.optional(),
   serviceTier: z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/).optional(),
 }).strict();
 

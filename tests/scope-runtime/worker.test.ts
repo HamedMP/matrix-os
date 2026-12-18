@@ -121,13 +121,13 @@ describe("scope runtime worker boundary", () => {
     ])).toThrow(expect.objectContaining({ name: "ScopeRuntimeInvocationError" }));
 
     expect(parseScopeRuntimeWorkerArguments([
-      argumentsFixture[0]!, argumentsFixture[1]!, "chat_ai", "codex", "0.171.0", "7",
+      argumentsFixture[0]!, argumentsFixture[1]!, "chat_ai", "codex", "0.177.4", "7",
     ])).toEqual({
       runtimeHandle: argumentsFixture[0],
       scopeHandle: argumentsFixture[1],
       workload: "chat_ai",
       adapterId: "codex",
-      harnessVersion: "0.171.0",
+      harnessVersion: "0.177.4",
       executionGeneration: "7",
     });
     expect(() => parseScopeRuntimeWorkerArguments([

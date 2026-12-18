@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOpti
 import { z } from "zod/v4";
 import type { AgentProviderSummary } from "@matrix-os/contracts";
 import { performance } from "node:perf_hooks";
+import { CodexEffortSchema } from "../agent-launcher.js";
 import { executableFingerprint } from "../agent-detection-cache.js";
 import { codexExecutableDependencies } from "../coding-agents/codex-executable.js";
 import type { CodingModelCatalogProjection } from "./provider-catalog.js";
@@ -56,7 +57,9 @@ const RawModelSchema = z.object({
   supportedReasoningEfforts: z.array(z.object({
     reasoningEffort: ReferenceIdSchema,
     description: z.string().trim().max(280),
-  }).passthrough()).max(MAX_OPTIONS),
+  }).passthrough()).max(MAX_OPTIONS)
+    // Codex may advertise modes (e.g. persistent) before Chat can launch them.
+    .transform(options => options.filter(option => CodexEffortSchema.safeParse(option.reasoningEffort).success)),
   inputModalities: z.array(z.enum(["text", "image", "audio"])).max(8).default(["text"]),
   serviceTiers: z.array(z.object({
     id: ReferenceIdSchema,

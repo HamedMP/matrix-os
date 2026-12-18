@@ -50,7 +50,7 @@ afterEach(() => { for (const directory of temporary.splice(0)) rmSync(directory,
 
 describe("managed Codex minimum version during optional tool provisioning", () => {
   it("uses the qualified contract version for fresh installations", () => {
-    expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
+    expect(CODEX_VERIFIED_VERSION).toBe("0.177.4");
     expect(minimum).toBe(CODEX_VERIFIED_VERSION);
     const toolPack = readFileSync("distro/customer-vps/host-bin/matrix-install-tool-pack", "utf8");
     const pin = toolPack.match(/^CODEX_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$/m)?.[1];
@@ -62,15 +62,15 @@ describe("managed Codex minimum version during optional tool provisioning", () =
       "run_npm_install() { printf '%s\\n' \"$@\"; }", install!, "install_codex_package",
     ].join("\n")], { encoding: "utf8", timeout: 5_000 });
     expect(result.status).toBe(0);
-    expect(result.stdout.trim().split("\n")).toEqual(["install", "-g", "--prefix", "/synthetic/node", "@openai/codex@0.171.0"]);
+    expect(result.stdout.trim().split("\n")).toEqual(["install", "-g", "--prefix", "/synthetic/node", "@openai/codex@0.177.4"]);
   });
-  it.each(["0.171.0", "0.171.1", "0.172.0", "1.0.0"])("preserves healthy %s without an installed-tools marker", version => {
+  it.each(["0.171.0", "0.171.1", "0.172.0", "0.177.4", "0.177.5", "1.0.0"])("preserves healthy %s without an installed-tools marker", version => {
     expect(fixture(`codex-cli ${version}`).run().status).toBe(0);
   });
   it("preserves a healthy newer version with an existing marker", () => {
-    expect(fixture("codex-cli 0.171.1", { marked: true }).run().status).toBe(0);
+    expect(fixture("codex-cli 0.177.5", { marked: true }).run().status).toBe(0);
   });
-  it.each(["0.156.1", "0.162.1", "0.170.99", "0.170.0", "0.99.99"])("preserves a working older %s during background provisioning", version => {
+  it.each(["0.156.1", "0.162.1", "0.171.0", "0.170.99", "0.170.0", "0.99.99"])("preserves a working older %s during background provisioning", version => {
     expect(fixture(`codex-cli ${version}`, { marked: true }).run().status).toBe(0);
     expect(fixture(`codex-cli ${version}`).run().status).toBe(0);
   });
@@ -91,7 +91,7 @@ describe("managed Codex minimum version during optional tool provisioning", () =
     expect(readFileSync(join(prefix, "installed-tools"), "utf8")).toBe("codex\n");
   });
   it.each([
-    ["codex-cli 0.156.1", 0], ["codex-cli broken", 0], ["codex-cli 0.171.0", 1],
+    ["codex-cli 0.156.1", 0], ["codex-cli 0.177.3", 0], ["codex-cli broken", 0], ["codex-cli 0.171.0", 1],
   ] as const)("retries successful package installation with unusable CLI %s (exit %s)", (output, exitCode) => {
     const { prefix, result } = installFixture(output, exitCode);
     expect(existsSync(join(prefix, "pack-ran"))).toBe(true);
@@ -100,7 +100,7 @@ describe("managed Codex minimum version during optional tool provisioning", () =
     expect(readFileSync(join(prefix, "installed-tools"), "utf8")).toBe("");
     expect(existsSync(join(prefix, "linked"))).toBe(false);
   });
-  it.each(["0.171.0", "0.171.1"])("records verified successful %s installation", version => {
+  it.each(["0.177.4", "0.177.5"])("records verified successful %s installation", version => {
     const { prefix, result } = installFixture(`codex-cli ${version}`);
     expect(existsSync(join(prefix, "pack-ran"))).toBe(true);
     expect(result.status).toBe(0);

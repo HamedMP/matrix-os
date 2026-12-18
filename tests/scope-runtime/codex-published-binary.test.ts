@@ -10,7 +10,7 @@ import { buildScopeCodexExecLaunch, parseScopeCodexJsonEvents, SCOPE_RUNTIME_COD
 // path. No normal test may borrow an authenticated Codex from the user's PATH.
 const binary = process.env.CODEX_CONTRACT_BINARY;
 describe.runIf(Boolean(binary))('published scope Codex contract (no paid inference)', () => {
-  it('accepts the real strict config and sends no tools, credentials or stored Responses', async () => {
+  it.each(['gpt-5.6-sol', 'gpt-6.3-astra'])('sends %s with strict config, no tools, credentials or stored Responses', async model => {
     const home = await mkdtemp(join(tmpdir(), 'scope-codex-published-'));
     const requests: Array<Record<string, unknown>> = [];
     const authorizations: Array<string | undefined> = [];
@@ -39,7 +39,7 @@ describe.runIf(Boolean(binary))('published scope Codex contract (no paid inferen
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Fixture listener unavailable');
-    const launch = buildScopeCodexExecLaunch({ bridgePort: address.port, model: 'gpt-5.6-sol', prompt: 'Return the fixture answer.' });
+    const launch = buildScopeCodexExecLaunch({ bridgePort: address.port, model, prompt: 'Return the fixture answer.' });
     let child: ReturnType<typeof spawn> | undefined;
     try {
       const version = await new Promise<string>((resolve, reject) => {
@@ -60,6 +60,7 @@ describe.runIf(Boolean(binary))('published scope Codex contract (no paid inferen
       expect(code, `${stderr}\n${stdout}\nrequests=${requests.length} paths=${JSON.stringify(paths)}`).toBe(0);
       expect(parseScopeCodexJsonEvents(stdout.trim().split('\n'))).toBe('Scope fixture answer');
       expect(requests).toHaveLength(1);
+      expect(requests[0]?.model).toBe(model);
       expect(requests[0]?.store).toBe(false);
       expect(requests[0]?.tools ?? []).toEqual([]);
       expect(authorizations).toEqual([undefined]);
