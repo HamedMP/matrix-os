@@ -16,7 +16,8 @@ export class OrgMcpPolicyDeniedError extends Error {
 }
 
 interface PresetGateOptions {
-  policy: { evaluate(input: { actorId: string; serverUrl: string; toolName: string }): Promise<{ allowed: boolean }> };
+  policy: { evaluate(input: { actorId: string; serverUrl: string; toolName: string },
+    matchesPreset?: (presetId: string) => Promise<boolean>): Promise<{ allowed: boolean }> };
   /** Maps the platform user id to the actor id org membership is keyed by. */
   resolveActorId(userId: string): Promise<string | null | undefined>;
 }
@@ -24,12 +25,13 @@ interface PresetGateOptions {
 interface ManagedPresetToolCall { userId: string; serverId: string; presetId: string; toolName: string }
 
 export function createOrgMcpPresetGate(options: PresetGateOptions) {
-  async function assertAllowed(input: { userId: string; serverUrl: string | null | undefined; toolName: string }): Promise<void> {
+  async function assertAllowed(input: { userId: string; serverUrl: string | null | undefined; toolName: string }, presetId?: string): Promise<void> {
     let allowed = false;
     try {
       const actorId = await options.resolveActorId(input.userId);
       if (actorId && input.serverUrl) {
-        allowed = (await options.policy.evaluate({ actorId, serverUrl: input.serverUrl, toolName: input.toolName })).allowed;
+        allowed = (await options.policy.evaluate({ actorId, serverUrl: input.serverUrl, toolName: input.toolName },
+          async id => id === presetId)).allowed;
       }
     } catch (error: unknown) {
       console.error("[org-mcp] org policy unavailable; preset call refused", error instanceof Error ? error.name : "UnknownError");
@@ -46,7 +48,7 @@ export function createOrgMcpPresetGate(options: PresetGateOptions) {
     }>(broker: B): B {
       const gated = async (input: ManagedPresetToolCall) => {
         const preset = await broker.getPreset(input.userId, input.presetId);
-        await assertAllowed({ userId: input.userId, serverUrl: preset?.id === input.serverId ? preset.url : null, toolName: input.toolName });
+        await assertAllowed({ userId: input.userId, serverUrl: preset?.id === input.serverId ? preset.url : null, toolName: input.toolName }, input.presetId);
         return broker.callManagedPresetTool(input as never);
       };
       return new Proxy(broker, {

@@ -35,10 +35,11 @@ describe("Matrix-owned Figma", () => {
       clientId: configured ? "test-client" : undefined, clientSecret: configured ? "test-secret" : undefined,
       redirectUri: callback, fetcher, now: () => now });
     const broker = createFigmaPresetBroker({ db, oauth, fetcher });
-    const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker });
+    const broadcast = vi.fn();
+    const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker, broadcast });
     const connect = (label?: string) => routes.request("/connect", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ service: "figma", ...(label ? { label } : {}) }) });
-    return { oauth, broker, routes, connect };
+    return { oauth, broker, routes, connect, broadcast };
   }
 
   it("hides the connector when its Matrix OAuth app is unavailable", async () => {
@@ -49,7 +50,7 @@ describe("Matrix-owned Figma", () => {
   });
 
   it("opens Figma consent, claims state once, uses exact owned credentials, and disconnects", async () => {
-    const { oauth, routes, connect } = fixture();
+    const { oauth, routes, connect, broadcast } = fixture();
     const consent = new URL((await (await connect("Work designs")).json()).url);
     expect(consent.origin + consent.pathname).toBe("https://www.figma.com/oauth");
     expect(consent.searchParams.get("redirect_uri")).toBe(callback);
@@ -82,6 +83,7 @@ describe("Matrix-owned Figma", () => {
     expect((await routes.request(`/${serverId}/refresh`, { method: "POST" })).status).toBe(200);
     expect(String(fetcher.mock.calls[2][0])).toBe("https://api.figma.com/v1/oauth/refresh");
     expect((await routes.request(`/${serverId}`, { method: "DELETE" })).status).toBe(200);
+    expect(broadcast).toHaveBeenCalledWith({ type: "integration:disconnected", service: "figma", id: serverId });
     expect(await (await routes.request("/")).json()).toEqual([]);
   });
 
