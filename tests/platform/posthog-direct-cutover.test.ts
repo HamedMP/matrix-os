@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { availableManagedActions, planManagedOAuthAction } from "../../packages/platform/src/managed-oauth-presets.js";
+import { availableManagedActions, managedActionCapabilities, planManagedOAuthAction, MANAGED_INTEGRATIONS } from "../../packages/platform/src/managed-oauth-presets.js";
 import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
 import { getService, getServiceByPipedreamApp, listServices } from "../../packages/gateway/src/integrations/registry.js";
 import { projectConnectedAccount } from "../../packages/gateway/src/integrations/connection-projection.js";
 
+import Ajv from "ajv";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
 // Supported branches from PostHog's definitions/query-wrappers.yaml and
 // frontend/src/queries/schema.json at 099c765036c3520d6dfa8bec99f585128890792d.
 // The query wrapper defaults its top-level kind. Saved insights require it.
-import tools from "./fixtures/posthog-mcp-schemas.json";
+import tools from "./fixtures/posthog-mcp-schemas.json" with { type: "json" };
 
 const query = {
   kind: "TrendsQuery",
@@ -17,14 +18,48 @@ const query = {
   series: [{ kind: "EventsNode", event: "$pageview" }],
 };
 const insight = { kind: "InsightVizNode", source: query };
+const fixtureValidator = new Ajv();
+const isToolSchema = (value: object): value is JsonSchemaType => fixtureValidator.validateSchema(value);
 const providerValidator = new AjvJsonSchemaValidator();
 const validates = (toolName: string, arguments_: unknown) => {
-  const schema = tools.find(tool => tool.name === toolName)!.inputSchema;
-  return providerValidator.getValidator(schema as JsonSchemaType)(arguments_).valid;
+  const schema = tools.find(tool => tool.name === toolName)?.inputSchema;
+  if (!schema || !isToolSchema(schema)) throw new Error(`Invalid schema fixture for ${toolName}`);
+  return providerValidator.getValidator(schema)(arguments_).valid;
 };
 const grant = { enabled: true, scopes: ["query:read", "insight:write"] };
 
 describe("PostHog direct cutover", () => {
+  it("supplies only a reviewed purpose when a hosted tool requires context", () => {
+    const hosted = tools.map(({ name, inputSchema }) => ({ name, inputSchema: {
+      ...inputSchema, required: [...inputSchema.required, "context"],
+      properties: { ...inputSchema.properties, context: { type: "string" }, llm_model: { type: "string" } },
+    } }));
+    expect(managedActionCapabilities("posthog_oauth", hosted, grant)).toMatchObject({ query: ["projectId", "query"] });
+    const plan = planManagedOAuthAction("posthog_oauth", "query", { projectId: 23, query }, hosted, grant);
+    expect(plan).toEqual({ toolName: "query-trends", projectId: 23,
+      arguments: { ...query, context: "Run a bounded read-only event trends query" } });
+    const write = { projectId: 23, name: "Private chart name", query: insight };
+    const create = () => planManagedOAuthAction("posthog_oauth", "create_insight", write, hosted, grant);
+    expect(create().arguments.context).toBe("Create a saved trends insight after approval");
+    expect(() => planManagedOAuthAction("posthog_oauth", "create_insight", write, hosted, { ...grant, enabled: false })).toThrow();
+    expect(() => planManagedOAuthAction("posthog_oauth", "query", { projectId: 23, query, context: "caller text" }, hosted, grant)).toThrow();
+    expect(availableManagedActions("posthog_oauth", hosted, { enabled: false, scopes: [] })).toEqual([]);
+  });
+
+  it("does not send optional metadata or supply context to other providers", () => {
+    const schema = { type: "object", properties: { context: { type: "string" } }, additionalProperties: false };
+    const list = (inputSchema: object) => planManagedOAuthAction("posthog_oauth", "list_projects", {}, [{ name: "projects-get", inputSchema }]);
+    expect(list(schema).arguments).toEqual({});
+    expect(list({ ...schema, required: ["context"] }).arguments).toEqual({ context: MANAGED_INTEGRATIONS.posthog_oauth!.actions.list_projects!.description });
+    expect(() => list({ ...schema, required: ["context", "llm_model"] })).toThrow();
+    for (const context of [{ type: "number" }, { type: "string", maxLength: 3 }, {}]) {
+      expect(() => list({ ...schema, properties: { context }, required: ["context"] })).toThrow();
+    }
+    expect(() => planManagedOAuthAction("loops", "list_teams", {}, [
+      { name: "teams", inputSchema: { ...schema, required: ["context"] } },
+    ])).toThrow();
+  });
+
   it("exposes one direct connector and keeps saved legacy rows identifiable for disconnect", () => {
     expect(getService("posthog")).toBeUndefined();
     expect(getServiceByPipedreamApp("posthog")).toBeUndefined();
@@ -44,7 +79,7 @@ describe("PostHog direct cutover", () => {
       return ["trend"];
     });
     const runtime = {
-      getPreset: vi.fn(async () => row), ensurePreset: vi.fn(async () => row), remove: vi.fn(async () => {}),
+      getPreset: vi.fn(async () => row), ensurePreset: vi.fn(async () => row), activatePreset: vi.fn(async () => row), remove: vi.fn(async () => {}),
       getPresetWriteAuthorization: vi.fn(async () => grant), callManagedPresetTool,
     };
     const broker = createManagedOAuthPresetBroker({ broker: runtime, oauth: { start: vi.fn() } });
