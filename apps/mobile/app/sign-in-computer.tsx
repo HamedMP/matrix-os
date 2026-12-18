@@ -1,36 +1,38 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRouter } from "expo-router";
-import { GatewayUrlPanel } from "@/components/auth/GatewayUrlPanel";
-import { SelfHostedSignInPanel } from "@/components/auth/SelfHostedSignInPanel";
+
+import { AuthField } from "@/components/auth/AuthField";
+import { AuthFormScreen } from "@/components/auth/AuthFormScreen";
+import { Button } from "@/components/ui/Button";
 import {
   getSelectedGatewayConnection,
   isHostedGatewayUrl,
   normalizeGatewayUrl,
   saveSelectedGatewayBasicAuth,
-  saveSelectedGatewayUrl,
 } from "@/lib/storage";
+
 import { useGateway } from "./_layout";
 
-/** Connects to a specific Matrix computer by URL -- the hosted cloud address
- * (handed back to the main sign-in screen) or a self-hosted computer's basic
- * auth credentials, connected directly from here. */
+/** 1.7: connects to a Matrix computer on the user's own server with the
+ * installer's Basic Auth credentials. The cloud signs in from the welcome screen. */
 export default function SignInComputerScreen() {
   const router = useRouter();
   const { setGateway } = useGateway();
-
-  const [gatewayUrl, setGatewayUrl] = useState("");
-  const [basicUsername, setBasicUsername] = useState("matrix");
-  const [basicPassword, setBasicPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [address, setAddress] = useState("");
+  const [username, setUsername] = useState("matrix");
+  const [password, setPassword] = useState("");
+  const [addressError, setAddressError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
 
+  // A self-hosted address chosen before comes back; the cloud's does not.
   useEffect(() => {
     let cancelled = false;
     getSelectedGatewayConnection()
       .then((gateway) => {
-        if (!cancelled) setGatewayUrl(gateway.url);
+        if (!cancelled && !isHostedGatewayUrl(gateway.url)) setAddress(gateway.url);
       })
       .catch((err: unknown) => {
         console.warn("[mobile] failed to load selected gateway", err instanceof Error ? err.message : String(err));
@@ -40,111 +42,108 @@ export default function SignInComputerScreen() {
     };
   }, []);
 
-  const normalizedGatewayUrl = useMemo(() => {
-    try {
-      return normalizeGatewayUrl(gatewayUrl);
-    } catch {
-      return null;
-    }
-  }, [gatewayUrl]);
-  const selfHostedSelected = Boolean(normalizedGatewayUrl && !isHostedGatewayUrl(normalizedGatewayUrl));
-
-  const handleUrlChange = useCallback((value: string) => {
-    setGatewayUrl(value);
-    setError(null);
-  }, []);
-
-  const handleUrlBlur = useCallback(() => {
-    try {
-      setGatewayUrl(normalizeGatewayUrl(gatewayUrl));
-      setError(null);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Enter a valid Matrix OS URL.");
-    }
-  }, [gatewayUrl]);
-
-  const handleUseCloud = useCallback(async () => {
-    try {
-      await saveSelectedGatewayUrl(normalizeGatewayUrl(gatewayUrl));
-    } catch {
-      // The typed URL wasn't valid, so there's nothing to persist -- just
-      // head back to the hosted sign-in screen either way.
-    }
-    router.back();
-  }, [gatewayUrl, router]);
-
-  const handleBasicPasswordChange = useCallback((value: string) => {
-    setBasicPassword(value);
-    setError(null);
-  }, []);
-
   const handleConnect = useCallback(async () => {
+    if (connecting) return;
+    let url: string;
+    try {
+      url = normalizeGatewayUrl(address);
+    } catch (err: unknown) {
+      setAddressError(err instanceof Error ? err.message : "Enter a valid Matrix OS URL.");
+      return;
+    }
+    if (isHostedGatewayUrl(url)) {
+      setAddressError("That’s Matrix OS Cloud. Go back and sign in instead.");
+      return;
+    }
+
     setConnecting(true);
     try {
-      const gateway = await saveSelectedGatewayBasicAuth(gatewayUrl, basicUsername, basicPassword);
-      setError(null);
+      const gateway = await saveSelectedGatewayBasicAuth(url, username, password);
       setGateway(gateway);
-      router.replace("/(drawer)" as any);
+      router.replace("/(drawer)" as never);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Check the URL, username, and password.";
-      setError(message);
-      Alert.alert("Connection failed", message);
+      console.warn("[mobile] self-hosted connection failed:", err instanceof Error ? err.message : String(err));
+      setPasswordError("We couldn’t save this connection. Try again.");
     } finally {
       setConnecting(false);
     }
-  }, [basicPassword, basicUsername, gatewayUrl, router, setGateway]);
+  }, [address, connecting, password, router, setGateway, username]);
+
+  const ready = address.trim().length > 0 && username.trim().length > 0 && password.length > 0;
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={styles.container}
+    <AuthFormScreen
+      testID="sign-in-computer"
+      title="Connect to self-hosted Matrix"
+      subtitle="For Matrix running on your own server."
+      onBack={() => router.back()}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-      >
-        <View style={styles.content}>
-          <GatewayUrlPanel
-            url={gatewayUrl}
-            onUrlChange={handleUrlChange}
-            onUrlBlur={handleUrlBlur}
-            onUseCloud={() => void handleUseCloud()}
-            error={error}
-            selfHostedSelected={selfHostedSelected}
-            busy={connecting}
-          />
-
-          {selfHostedSelected ? (
-            <SelfHostedSignInPanel
-              username={basicUsername}
-              onUsernameChange={setBasicUsername}
-              password={basicPassword}
-              onPasswordChange={handleBasicPasswordChange}
-              connecting={connecting}
-              busy={connecting}
-              onConnect={() => void handleConnect()}
-            />
-          ) : null}
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <View style={styles.fields}>
+        <AuthField
+          label="Server address"
+          value={address}
+          onChangeText={(value) => {
+            setAddress(value);
+            setAddressError(null);
+          }}
+          error={addressError}
+          placeholder="https://matrix.example.com"
+          keyboardType="url"
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="url"
+          textContentType="URL"
+          returnKeyType="next"
+          editable={!connecting}
+        />
+        <AuthField
+          label="Username"
+          value={username}
+          onChangeText={setUsername}
+          placeholder="matrix"
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="username"
+          textContentType="username"
+          returnKeyType="next"
+          editable={!connecting}
+        />
+        <AuthField
+          label="Password"
+          value={password}
+          onChangeText={(value) => {
+            setPassword(value);
+            setPasswordError(null);
+          }}
+          error={passwordError}
+          hint="Use the installer credentials shown after setup."
+          placeholder="Installer password"
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="current-password"
+          textContentType="password"
+          returnKeyType="go"
+          editable={!connecting}
+          onSubmitEditing={() => {
+            if (ready) void handleConnect();
+          }}
+        />
+      </View>
+      <Button
+        label="Connect"
+        size="large"
+        fullWidth
+        loading={connecting}
+        disabled={!ready}
+        onPress={() => void handleConnect()}
+      />
+    </AuthFormScreen>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  container: {
-    flex: 1,
-    backgroundColor: theme.v2.appColors.canvas,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    padding: theme.v2.spacing.xl,
-  },
-  content: {
-    width: "100%",
-    maxWidth: 430,
-    alignSelf: "center",
-    gap: theme.v2.spacing.lg,
+  fields: {
+    gap: theme.v2.space[16],
   },
 }));

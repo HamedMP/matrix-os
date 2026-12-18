@@ -49,6 +49,20 @@ describe("IconTile", () => {
     expect(screen.UNSAFE_getByType(Icon).props.color).toBe("#635F5F");
   });
 
+  it("at 56pt is a circle with a 24pt icon, the size of a status screen's badge", () => {
+    render(<IconTile testID="tile" icon={FolderIcon} size={56} />);
+
+    expect(flat(screen.getByTestId("tile"))).toMatchObject({ width: 56, height: 56, borderRadius: 9999, backgroundColor: "#FAF9F7" });
+    expect(screen.UNSAFE_getByType(Icon).props.size).toBe(24);
+  });
+
+  it("draws a danger tile on the danger surface with the icon in the danger colour", () => {
+    render(<IconTile testID="tile" icon={FolderIcon} size={56} tone="danger" />);
+
+    expect(flat(screen.getByTestId("tile"))).toMatchObject({ backgroundColor: "#FAEEEB" });
+    expect(screen.UNSAFE_getByType(Icon).props.color).toBe("#BA5236");
+  });
+
   it("is decorative", () => {
     render(<IconTile testID="tile" icon={FolderIcon} size={44} />);
 

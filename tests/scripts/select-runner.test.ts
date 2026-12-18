@@ -77,10 +77,12 @@ describe("source runner selection", () => {
 
   it("routes unit, pattern and browser jobs through the same trusted-source decision", () => {
     const workflow = parse(readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"));
-    const routed = Object.entries(workflow.jobs as Record<string, { "runs-on": string }>)
-      .filter(([, job]) => job["runs-on"] !== "ubuntu-latest" && !String(job["runs-on"]).startsWith("ubuntu-"))
+    // Mobile Tests calls mobile-tests.yml, which runs on hosted ubuntu-latest, so it has no runs-on here.
+    const routed = Object.entries(workflow.jobs as Record<string, { "runs-on"?: string; uses?: string }>)
+      .filter(([, job]) => !job.uses && job["runs-on"] !== "ubuntu-latest" && !String(job["runs-on"]).startsWith("ubuntu-"))
       .map(([id]) => id);
-    expect(routed).toEqual(["patterns", "unit", "e2e"]);
+    expect(routed).toEqual(["patterns", "unit", "e2e", "mobile-root-tests"]);
+    expect(workflow.jobs["mobile-root-tests"]["runs-on"]).toBe("${{ needs.changes.outputs.source_runner }}");
     expect(workflow.jobs.patterns["runs-on"]).toBe("${{ needs.changes.outputs.source_runner }}");
     expect(workflow.jobs.e2e["runs-on"]).toBe("${{ needs.changes.outputs.browser_runner }}");
     expect(workflow.jobs.changes.outputs.browser_runner).toBe("${{ steps.runner.outputs.browser_runner || 'ubuntu-24.04' }}");

@@ -43,6 +43,10 @@ jobs:
       # Lanes that run for every PR head, docs-only included, still skip superseded heads.
       fresh_head: ${{ steps.superseded.outputs.stale == 'true' && 'false' || 'true' }}
       os_view_parity_tests: ${{ steps.superseded.outputs.stale == 'true' && 'false' || steps.changed.outputs.os_view_parity_tests }}
+      # A PR confined to apps/mobile skips the web, gateway and Postgres lanes, which cannot test it.
+      mobile_only: ${{ steps.superseded.outputs.stale == 'true' && 'false' || steps.changed.outputs.mobile_only }}
+      # Any change to the mobile tests' inputs runs the Mobile Tests lane, which CI Results then requires.
+      mobile_tests: ${{ steps.superseded.outputs.stale == 'true' && 'false' || steps.changed.outputs.mobile_tests }}
       # Prepared pool image avoids apt mirrors for unit, pattern and browser jobs.
       source_runner: ${{ steps.runner.outputs.source_runner || 'ubuntu-latest' }}
       browser_runner: ${{ steps.runner.outputs.browser_runner || 'ubuntu-24.04' }}
@@ -142,7 +146,7 @@ jobs:
   typecheck:
     name: Type Check
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -179,7 +183,7 @@ jobs:
   shell-production-build:
     name: Shell Production Build
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -424,7 +428,7 @@ jobs:
   sync-client:
     name: Sync Client Package
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -468,7 +472,7 @@ jobs:
   agent-sdk-compatibility:
     name: Agent SDK 0.3.251 Compatibility
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -508,7 +512,7 @@ jobs:
   unit:
     name: Unit Tests (${{ matrix.shard }}/4)
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ${{ needs.changes.outputs.source_runner }}
     # Full-source runs 41831133861/41831147916/41831159991/41831164971
     # exhausted 40m on shard 1 while assertions kept passing. Allow collection,
@@ -581,7 +585,7 @@ jobs:
   funded-postgres:
     name: Funded Settlement PostgreSQL
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
     # after the funded tests. The routine suites run in routine-postgres.
@@ -682,7 +686,7 @@ jobs:
   routine-postgres:
     name: Routine PostgreSQL
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # Routine CLI, lifecycle and built-process suites, split from funded-postgres
     # so both PostgreSQL lanes run at once (about 10 minutes each on hosted).
@@ -757,7 +761,7 @@ jobs:
   collaboration-postgres:
     name: Collaboration PostgreSQL
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # The expanded preview-pair inventory exceeded the old 10m budget;
     # retain qualification, evidence-upload and cleanup margin.
@@ -886,7 +890,7 @@ jobs:
   e2e:
     name: E2E Tests (${{ matrix.lane }})
     needs: changes
-    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     # Pool image has Chromium/Electron OS libraries and Xvfb. Hosted fallback
     # remains on 24.04: ubuntu-latest's 26.04 is not supported by this toolchain.
     runs-on: ${{ needs.changes.outputs.browser_runner }}
@@ -1214,7 +1218,7 @@ jobs:
   funded-host-root:
     name: Protected Funded Host Root Contracts
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1253,7 +1257,7 @@ jobs:
   native-stdout-linux:
     name: Native Stdout Linux
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'
+    if: always() && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1273,7 +1277,7 @@ jobs:
   support-login-install:
     name: Support Login Install (isolated)
     needs: changes
-    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     # Hosted on purpose: self-hosted pool containers cannot create the user and
     # mount namespace this fixture needs, and the unit shards skip it there.
     runs-on: ubuntu-latest
@@ -1301,10 +1305,61 @@ jobs:
           MATRIX_REQUIRE_ISOLATED_INSTALL_TESTS: "1"
         run: pnpm exec vitest run tests/platform/support-access-bootstrap.test.ts
 
+  mobile-tests:
+    name: Mobile Tests
+    # Runs the mobile app's own tests whenever their inputs change, mobile-only PRs included.
+    # Draft PRs get the same job from mobile-ota-update.yml, which shares this workflow.
+    needs: changes
+    if: always() && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mobile_tests == 'true'
+    uses: ./.github/workflows/mobile-tests.yml
+
+  mobile-root-tests:
+    name: Mobile Root Tests
+    # Mobile-only PRs skip the unit shards, but root suites import or read apps/mobile
+    # (chat parity, notifications, contracts). Run just those, so a mobile change cannot break them.
+    needs: changes
+    if: always() && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mobile_only == 'true'
+    runs-on: ${{ needs.changes.outputs.source_runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.changes.outputs.source_sha }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Configure git for tests
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@matrix-os.com"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run root suites that import or read apps/mobile
+        env:
+          UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
+          MATRIX_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '2' }}
+        run: |
+          set -euo pipefail
+          listed="$(node scripts/ci/mobile-root-tests.mjs)"
+          mapfile -t suites <<<"$listed"
+          echo "Running ${#suites[@]} root suites that reference apps/mobile:"
+          printf '  %s\n' "${suites[@]}"
+          GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- "${suites[@]}"
+
   ci-results:
     # The only required check. Drafts rename it so GitHub never treats a draft suite as passing.
     name: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == true) && 'CI Draft (ignored)' || 'CI Results' }}
-    needs: [changes, typecheck, shell-production-build, patterns, pr-size, react-doctor, sync-client, agent-sdk-compatibility, unit, funded-postgres, routine-postgres, collaboration-postgres, funded-host-root, support-login-install, native-stdout-linux, docs-contract, os-view-parity, e2e]
+    needs: [changes, typecheck, shell-production-build, patterns, pr-size, react-doctor, sync-client, agent-sdk-compatibility, unit, funded-postgres, routine-postgres, collaboration-postgres, funded-host-root, support-login-install, native-stdout-linux, docs-contract, os-view-parity, e2e, mobile-tests, mobile-root-tests]
     if: always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft == true)
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -1313,6 +1368,8 @@ jobs:
         env:
           CI_TRIGGER_REQUESTED: ${{ needs.changes.outputs.trigger_requested }}
           SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
+          MOBILE_ONLY: ${{ needs.changes.outputs.mobile_only }}
+          MOBILE_TESTS: ${{ needs.changes.outputs.mobile_tests }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           TYPECHECK_RESULT: ${{ needs.typecheck.result }}
           SHELL_PRODUCTION_BUILD_RESULT: ${{ needs.shell-production-build.result }}
@@ -1333,6 +1390,8 @@ jobs:
           DOCS_CONTRACT_RESULT: ${{ needs.docs-contract.result }}
           OS_VIEW_PARITY_RESULT: ${{ needs.os-view-parity.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          MOBILE_TESTS_RESULT: ${{ needs.mobile-tests.result }}
+          MOBILE_ROOT_TESTS_RESULT: ${{ needs.mobile-root-tests.result }}
         run: |
           set -euo pipefail
 
@@ -1343,6 +1402,7 @@ jobs:
             echo
             echo "CI trigger requested: ${CI_TRIGGER_REQUESTED:-unknown}"
             echo "CI relevant source changes: ${SHOULD_RUN:-unknown}"
+            echo "Mobile-only change: ${MOBILE_ONLY:-unknown}"
             echo
             echo "| Job | Result |"
             echo "| --- | --- |"
@@ -1364,6 +1424,8 @@ jobs:
             echo "| Docs Contract Tests | $DOCS_CONTRACT_RESULT |"
             echo "| OS View Parity | $OS_VIEW_PARITY_RESULT |"
             echo "| E2E Tests | $E2E_RESULT |"
+            echo "| Mobile Tests | $MOBILE_TESTS_RESULT |"
+            echo "| Mobile Root Tests | $MOBILE_ROOT_TESTS_RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$CI_TRIGGER_REQUESTED" != "true" ]; then
@@ -1372,18 +1434,27 @@ jobs:
           fi
 
           failed=false
-          for result in "$CHANGES_RESULT" "$TYPECHECK_RESULT" "$SHELL_PRODUCTION_BUILD_RESULT" "$PATTERNS_RESULT" "$PR_SIZE_RESULT" "$REACT_DOCTOR_RESULT" "$SYNC_CLIENT_RESULT" "$AGENT_SDK_COMPATIBILITY_RESULT" "$UNIT_RESULT" "$FUNDED_POSTGRES_RESULT" "$ROUTINE_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$SUPPORT_LOGIN_INSTALL_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$DOCS_CONTRACT_RESULT" "$OS_VIEW_PARITY_RESULT" "$E2E_RESULT"; do
+          for result in "$CHANGES_RESULT" "$TYPECHECK_RESULT" "$SHELL_PRODUCTION_BUILD_RESULT" "$PATTERNS_RESULT" "$PR_SIZE_RESULT" "$REACT_DOCTOR_RESULT" "$SYNC_CLIENT_RESULT" "$AGENT_SDK_COMPATIBILITY_RESULT" "$UNIT_RESULT" "$FUNDED_POSTGRES_RESULT" "$ROUTINE_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$SUPPORT_LOGIN_INSTALL_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$DOCS_CONTRACT_RESULT" "$OS_VIEW_PARITY_RESULT" "$E2E_RESULT" "$MOBILE_TESTS_RESULT" "$MOBILE_ROOT_TESTS_RESULT"; do
             case "$result" in
               success|skipped) ;;
               *) failed=true ;;
             esac
           done
 
-          # These lanes never skip for a source change, so a skip means it did not run.
-          if [ "${SHOULD_RUN:-false}" = "true" ]; then
+          # These lanes never skip for a source change outside apps/mobile, so a skip means it did not run.
+          if [ "${SHOULD_RUN:-false}" = "true" ] && [ "${MOBILE_ONLY:-false}" != "true" ]; then
             for result in "$FUNDED_POSTGRES_RESULT" "$ROUTINE_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$SUPPORT_LOGIN_INSTALL_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$UNIT_RESULT"; do
               [ "$result" = "success" ] || failed=true
             done
+          fi
+
+          # A mobile input change always runs the mobile lane, and a mobile-only change also runs the
+          # root suites that import the app in place of the unit shards: a skip means it did not run.
+          if [ "${MOBILE_TESTS:-false}" = "true" ] || [ "${MOBILE_ONLY:-false}" = "true" ]; then
+            [ "$MOBILE_TESTS_RESULT" = "success" ] || failed=true
+          fi
+          if [ "${MOBILE_ONLY:-false}" = "true" ]; then
+            [ "$MOBILE_ROOT_TESTS_RESULT" = "success" ] || failed=true
           fi
 
           # Every fresh PR head runs the size lane, so a skip there means it did not run.

@@ -166,7 +166,7 @@ printf '\\n' >> "$WAIVER_CI_COMMANDS_PATH"
   });
   it("keeps scoped service credentials and trigger with a measured bounded PG qualification window", () => {
     expect(job.needs).toBe("changes");
-    expect(job.if).toBe("always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')");
+    expect(job.if).toBe("always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'");
     expect(job["timeout-minutes"]).toBeGreaterThanOrEqual(20);
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(30);
     expect(job.services.postgres.image).toBe("mirror.gcr.io/library/postgres:16");

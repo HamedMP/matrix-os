@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
@@ -16,6 +17,8 @@ export interface ButtonProps {
   variant?: ButtonVariant;
   size?: ButtonSize;
   icon?: IconData;
+  /** Artwork drawn in place of `icon`, such as a brand logo in its own colours. */
+  leading?: ReactNode;
   /** Stretches the button across a column. In a row, give it a flexible wrapper instead. */
   fullWidth?: boolean;
   loading?: boolean;
@@ -37,6 +40,7 @@ export function Button({
   variant = "filled",
   size = "default",
   icon,
+  leading,
   fullWidth = false,
   loading = false,
   disabled = false,
@@ -68,7 +72,7 @@ export function Button({
         testID={testID ? `${testID}-content` : undefined}
         style={[styles.content, loading && styles.hidden]}
       >
-        {icon ? <Icon icon={icon} size={16} color={contentColor} /> : null}
+        {leading ?? (icon ? <Icon icon={icon} size={16} color={contentColor} /> : null)}
         <Text numberOfLines={1} style={[styles.label, styles[`${variant}Label`]]}>
           {label}
         </Text>

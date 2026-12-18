@@ -1,9 +1,8 @@
 import "@/lib/hermes-polyfills";
-import { View, Text, Linking, Pressable } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { Linking } from "react-native";
 import { useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HOSTED_GATEWAY_URL, getMobileJourneyGatewayUrl, getSelectedGatewayConnection, isHostedGatewayUrl } from "@/lib/storage";
 import { JourneyGate } from "@/components/JourneyGate";
 import { StartupLoading } from "@/components/StartupScreen";
@@ -28,10 +27,27 @@ function SignedInJourneyGate() {
   const [working, setWorking] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  // @clerk/clerk-expo's useAuth wraps getToken in a new function on every
+  // render. As a dependency of the check below it re-ran the check after every
+  // answer, asking the platform several times a second.
+  const getTokenRef = useRef(getToken);
+  useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
+  // A build start's outcome waits here for the journey's next answer, so the
+  // screen and its busy button stay put until both change together.
+  const pendingStartRef = useRef<{ setupError: string | null } | null>(null);
 
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = (next: JourneyFetchResult) => {
+      const pending = pendingStartRef.current;
+      pendingStartRef.current = null;
+      if (pending) {
+        setSetupError(pending.setupError);
+        setWorking(false);
+      }
+      setResult(next);
+    };
     void (async () => {
       // True once this launch has opened the shell on a remembered answer; the
       // request below then only confirms it instead of holding the app back.
@@ -49,7 +65,7 @@ function SignedInJourneyGate() {
           enteredFromMemory = true;
           router.replace("/(drawer)" as any);
         }
-        const token = await getToken();
+        const token = await getTokenRef.current();
         const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
         // With a remembered answer the shell has been open while this was in
         // flight, so by now another account may be signed in.
@@ -76,7 +92,7 @@ function SignedInJourneyGate() {
           return;
         }
         if (!active) return;
-        setResult(next);
+        show(next);
         // Auto-poll transitional phases so the spinner actually progresses and
         // hands off to the shell once ready; terminal phases wait on the user.
         if (next.status === "ok" && (next.journey.phase === "provisioning" || next.journey.phase === "payment_settling")) {
@@ -86,14 +102,14 @@ function SignedInJourneyGate() {
         // getToken() (Clerk token refresh) can reject; don't strand the user on
         // a permanent spinner — surface a retryable unreachable state instead.
         console.warn("[mobile] journey load failed", err instanceof Error ? err.name : typeof err);
-        if (active && !enteredFromMemory) setResult({ status: "unreachable" });
+        if (active && !enteredFromMemory) show({ status: "unreachable" });
       }
     })();
     return () => {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [getToken, router, nonce, userId]);
+  }, [router, nonce, userId]);
 
   function reload() {
     setResult(null);
@@ -114,47 +130,36 @@ function SignedInJourneyGate() {
 
   async function handleRetry() {
     setWorking(true);
-    setSetupError(null);
+    let refusal: string | null;
     try {
-      // The refetch below reflects the real state; a refused start also says why.
-      setSetupError(await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken()));
+      // A refused start says why; the journey's next answer shows the real state.
+      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken());
     } catch (err: unknown) {
       // getToken() (Clerk token refresh) can reject.
       console.warn("[mobile] retry-provision failed", err instanceof Error ? err.name : typeof err);
-      setSetupError(PROVISION_START_MESSAGES.unreachable);
-    } finally {
-      setWorking(false);
-      reload();
+      refusal = PROVISION_START_MESSAGES.unreachable;
     }
+    // The current screen stays up, its button busy, until that answer comes;
+    // clearing it first flashed the set-up and loading screens in between.
+    pendingStartRef.current = { setupError: refusal };
+    setNonce((n) => n + 1);
   }
 
   // An account can exist without ever getting past this gate (no plan, a failed
   // build), and deletion has to be reachable from inside the app for every
-  // account (App Store Guideline 5.1.1(v)). The account API needs no computer.
-  const canDeleteAccount = result?.status === "ok" && result.journey.phase !== "account_required";
-
+  // account (App Store Guideline 5.1.1(v)): the gate's ··· menu offers it once
+  // the account is known. The account API needs no computer.
   return (
-    <View style={styles.gate}>
-      <JourneyGate
-        result={result}
-        working={working}
-        setupError={setupError}
-        onRetry={handleRetry}
-        onRefresh={reload}
-        onSignOut={handleSignOut}
-        onOpenUrl={(url) => { void Linking.openURL(url); }}
-      />
-      {canDeleteAccount ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Delete account"
-          onPress={() => router.push("/settings-detail/delete-account" as any)}
-          style={({ pressed }) => [styles.deleteAccount, pressed && styles.deleteAccountPressed]}
-        >
-          <Text style={styles.deleteAccountLabel}>Delete account</Text>
-        </Pressable>
-      ) : null}
-    </View>
+    <JourneyGate
+      result={result}
+      working={working}
+      setupError={setupError}
+      onRetry={handleRetry}
+      onRefresh={reload}
+      onSignOut={handleSignOut}
+      onDeleteAccount={() => router.push("/settings-detail/delete-account" as any)}
+      onOpenUrl={(url) => { void Linking.openURL(url); }}
+    />
   );
 }
 
@@ -194,30 +199,3 @@ export default function Index() {
 
   return <SignInScreen />;
 }
-
-const styles = StyleSheet.create((theme) => ({
-  // Same ground as JourneyGate, so the footer reads as part of the gate.
-  gate: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  // In flow below the gate rather than overlaid, so it cannot cover the gate's
-  // buttons on a short screen. The bottom padding clears the home indicator.
-  deleteAccount: {
-    alignSelf: "center",
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: theme.spacing.lg,
-    marginBottom: 40,
-  },
-  deleteAccountPressed: {
-    opacity: 0.6,
-  },
-  deleteAccountLabel: {
-    fontFamily: theme.fonts.sans,
-    fontSize: 14,
-    color: theme.v2.colors.textDefault,
-    opacity: 0.8,
-    textDecorationLine: "underline",
-  },
-}));

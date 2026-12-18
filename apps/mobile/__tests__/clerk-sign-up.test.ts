@@ -1,6 +1,7 @@
 import { EmailCodeSignInError, describeSignInFailure } from "../lib/clerk-sign-in";
 import {
   AccountSetupError,
+  isSignUpsPausedError,
   completePendingSignUp,
   suggestUsername,
   type PendingSignUpLike,
@@ -79,6 +80,25 @@ describe("suggestUsername", () => {
       expect(suggestUsername(email, 0, suffix)).toBe("user-k3x9qa");
     },
   );
+});
+
+describe("isSignUpsPausedError", () => {
+  it.each(["not_allowed_to_sign_up", "sign_up_mode_restricted", "sign_up_restricted_waitlist"])(
+    "recognises Clerk's %s refusal",
+    (code) => {
+      expect(isSignUpsPausedError({ errors: [{ code }] })).toBe(true);
+    },
+  );
+
+  it("recognises a sign-up the app marked as paused", () => {
+    expect(isSignUpsPausedError(new AccountSetupError("Paused.", "sign_ups_paused"))).toBe(true);
+  });
+
+  it("does not mistake other failures for paused sign-ups", () => {
+    expect(isSignUpsPausedError({ errors: [{ code: "form_identifier_exists" }] })).toBe(false);
+    expect(isSignUpsPausedError(new AccountSetupError("Nope.", "failed"))).toBe(false);
+    expect(isSignUpsPausedError(new Error("network"))).toBe(false);
+  });
 });
 
 describe("completePendingSignUp", () => {
@@ -174,6 +194,25 @@ describe("completePendingSignUp", () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["not_allowed_to_sign_up", "sign_up_mode_restricted", "sign_up_restricted_waitlist"])(
+    "marks a %s refusal as sign-ups being paused, so the screen can say so",
+    async (code) => {
+      const update = jest.fn().mockRejectedValue({ errors: [{ code, longMessage: "Paused." }] });
+
+      await expect(
+        completePendingSignUp(pendingSignUp({ update }), { randomSuffix: suffix }),
+      ).rejects.toMatchObject({ reason: "sign_ups_paused" });
+    },
+  );
+
+  it("marks any other update failure as a plain failure", async () => {
+    const update = jest.fn().mockRejectedValue(new TypeError("Network request failed"));
+
+    await expect(
+      completePendingSignUp(pendingSignUp({ update }), { randomSuffix: suffix }),
+    ).rejects.toMatchObject({ reason: "failed" });
+  });
+
   it("keeps a Clerk message it has no copy for off the screen", async () => {
     const update = jest.fn().mockRejectedValue({
       errors: [
@@ -218,9 +257,10 @@ describe("completePendingSignUp", () => {
   ])("sends the user to the web when the sign-up has %s", async (_label, overrides) => {
     const signUp = pendingSignUp(overrides as Partial<PendingSignUpLike>);
 
-    await expect(completePendingSignUp(signUp, { randomSuffix: suffix })).rejects.toThrow(
-      "Finish creating your account at app.matrix-os.com, then sign in here.",
-    );
+    await expect(completePendingSignUp(signUp, { randomSuffix: suffix })).rejects.toMatchObject({
+      message: "Finish creating your account at app.matrix-os.com, then sign in here.",
+      reason: "finish_on_web",
+    });
     expect(signUp.update).not.toHaveBeenCalled();
   });
 
@@ -230,9 +270,10 @@ describe("completePendingSignUp", () => {
     );
     const signUp = pendingSignUp({ update } as Partial<PendingSignUpLike>);
 
-    await expect(completePendingSignUp(signUp, { randomSuffix: suffix })).rejects.toThrow(
-      "Finish creating your account at app.matrix-os.com, then sign in here.",
-    );
+    await expect(completePendingSignUp(signUp, { randomSuffix: suffix })).rejects.toMatchObject({
+      message: "Finish creating your account at app.matrix-os.com, then sign in here.",
+      reason: "finish_on_web",
+    });
   });
 
   it("generates its own suffix when none is injected", async () => {

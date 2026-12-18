@@ -1,12 +1,12 @@
 /**
- * Password and email-code sign-in against Clerk.
+ * Email-first sign-in against Clerk: look the account up by its email, then
+ * sign in with its password or with a code emailed to it.
  *
  * Which factors an account can use is decided per account, not per instance:
  * Clerk returns `password` in `supportedFirstFactors` only for accounts that
- * have one, and OAuth-only accounts get `email_code` instead. So the flow tries
- * the password the user typed and falls back to a code when the account has no
- * password. These helpers stay free of React and of `@clerk/clerk-expo` imports
- * so the branching stays unit testable.
+ * have one, and OAuth-only accounts get `email_code` instead. So the lookup
+ * comes first and decides which step follows. These helpers stay free of React
+ * and of `@clerk/clerk-expo` imports so the branching stays unit testable.
  */
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
@@ -33,22 +33,23 @@ export type SignInAttemptLike = {
     strategy: "email_code";
     emailAddressId: string;
   }) => Promise<unknown>;
-  attemptFirstFactor: (params: {
-    strategy: "email_code";
-    code: string;
-  }) => Promise<SignInAttemptLike>;
+  attemptFirstFactor: (
+    params: { strategy: "email_code"; code: string } | { strategy: "password"; password: string },
+  ) => Promise<SignInAttemptLike>;
 };
 
 export type SignInResourceLike = {
-  create: (params: {
-    identifier: string;
-    strategy?: "password";
-    password?: string;
-  }) => Promise<SignInAttemptLike>;
+  create: (params: { identifier: string }) => Promise<SignInAttemptLike>;
 };
 
-/** Clerk's code when the account cannot use the strategy that was attempted. */
-const STRATEGY_NOT_AVAILABLE = "strategy_for_user_invalid";
+/** How an account can sign in, from Clerk's answer to the email lookup. */
+export type SignInMethods = {
+  password: boolean;
+  emailCode: EmailCodeFactor | null;
+};
+
+export const TOO_MANY_ATTEMPTS = "Too many attempts. Wait a few minutes, then try again.";
+const INCOMPLETE_SIGN_IN = "Sign-in could not be completed on this device. Continue in the browser instead.";
 
 /** A message that is safe to render to the user. */
 export class EmailCodeSignInError extends Error {
@@ -58,14 +59,35 @@ export class EmailCodeSignInError extends Error {
   }
 }
 
-/**
- * The account exists but has no password — typically an OAuth-only signup. The
- * caller should offer the email-code path rather than reporting a failure.
- */
-export class PasswordUnavailableError extends EmailCodeSignInError {
+/** No account uses the email that was typed. */
+export class AccountNotFoundError extends EmailCodeSignInError {
   constructor() {
-    super("That account has no password. We can email you a sign-in code instead.");
-    this.name = "PasswordUnavailableError";
+    super("We couldn’t find an account with that email.");
+    this.name = "AccountNotFoundError";
+  }
+}
+
+/** The password was wrong; the account can still be signed in with a code. */
+export class WrongPasswordError extends EmailCodeSignInError {
+  constructor() {
+    super("That password isn’t right. Try again or email yourself a code.");
+    this.name = "WrongPasswordError";
+  }
+}
+
+/**
+ * Why a code was refused. `wrong` can be retyped, `expired` needs a new code,
+ * `locked` needs a wait, and `other` is anything else.
+ */
+export type CodeErrorKind = "wrong" | "expired" | "locked" | "other";
+
+export class CodeVerificationError extends EmailCodeSignInError {
+  readonly kind: CodeErrorKind;
+
+  constructor(message: string, kind: CodeErrorKind) {
+    super(message);
+    this.name = "CodeVerificationError";
+    this.kind = kind;
   }
 }
 
@@ -192,81 +214,93 @@ export function hasClerkErrorCode(error: unknown, code: string): boolean {
 }
 
 /**
- * Signs in with a password in a single Clerk call. Throws
- * `PasswordUnavailableError` when the account has no password, so the caller can
- * offer the email-code path instead of showing a dead end.
+ * Looks the account up by its email and reports how it can sign in. Nothing is
+ * sent yet: the caller asks for the password, or sends a code, next.
  */
-export async function signInWithPassword(
+export async function startEmailSignIn(
   signIn: SignInResourceLike,
-  identifier: string,
-  password: string,
-): Promise<string> {
-  const normalized = normalizeSignInIdentifier(identifier);
-  if (normalized.length === 0) {
-    throw new EmailCodeSignInError("Enter the email address for your Matrix OS account.");
+  email: string,
+): Promise<{ attempt: SignInAttemptLike; methods: SignInMethods }> {
+  const identifier = normalizeSignInIdentifier(email);
+  if (!isLikelyEmail(identifier)) {
+    throw new EmailCodeSignInError("Enter a valid email address.");
   }
+
+  let attempt: SignInAttemptLike;
+  try {
+    attempt = await signIn.create({ identifier });
+  } catch (error: unknown) {
+    if (hasClerkErrorCode(error, "form_identifier_not_found")) throw new AccountNotFoundError();
+    throw new EmailCodeSignInError(
+      describeKnownClerkError(error, "We couldn’t start sign-in. Try again in a moment."),
+    );
+  }
+
+  const methods: SignInMethods = {
+    password: supportsPassword(attempt.supportedFirstFactors),
+    emailCode: findEmailCodeFactor(attempt.supportedFirstFactors),
+  };
+  if (!methods.password && !methods.emailCode) {
+    throw new EmailCodeSignInError(
+      "This account doesn’t use email sign-in. Continue with Apple, Google or GitHub instead.",
+    );
+  }
+  return { attempt, methods };
+}
+
+/** Signs in with the password on the attempt `startEmailSignIn` returned. */
+export async function submitPassword(attempt: SignInAttemptLike, password: string): Promise<string> {
   if (password.length === 0) {
     throw new EmailCodeSignInError("Enter your password.");
   }
 
-  let attempt: SignInAttemptLike;
+  let result: SignInAttemptLike;
   try {
-    attempt = await signIn.create({ identifier: normalized, strategy: "password", password });
+    result = await attempt.attemptFirstFactor({ strategy: "password", password });
   } catch (error: unknown) {
-    if (hasClerkErrorCode(error, STRATEGY_NOT_AVAILABLE)) {
-      throw new PasswordUnavailableError();
-    }
+    if (hasClerkErrorCode(error, "form_password_incorrect")) throw new WrongPasswordError();
+    if (hasClerkErrorCode(error, "too_many_requests")) throw new EmailCodeSignInError(TOO_MANY_ATTEMPTS);
     throw new EmailCodeSignInError(
-      describeClerkError(error, "We could not sign you in. Check your email and password."),
+      describeKnownClerkError(error, "We couldn’t sign you in. Try again in a moment."),
     );
   }
 
-  if (attempt.status !== "complete" || !attempt.createdSessionId) {
-    throw new EmailCodeSignInError(
-      "Sign-in could not be completed on this device. Continue in the browser instead.",
-    );
+  if (result.status !== "complete" || !result.createdSessionId) {
+    throw new EmailCodeSignInError(INCOMPLETE_SIGN_IN);
   }
-
-  return attempt.createdSessionId;
+  return result.createdSessionId;
 }
 
-export async function requestEmailCode(
-  signIn: SignInResourceLike,
-  identifier: string,
-): Promise<{ attempt: SignInAttemptLike; maskedIdentifier: string }> {
-  const normalized = normalizeSignInIdentifier(identifier);
-  if (normalized.length === 0) {
-    throw new EmailCodeSignInError("Enter the email address for your Matrix OS account.");
-  }
-
-  let attempt: SignInAttemptLike;
-  try {
-    attempt = await signIn.create({ identifier: normalized });
-  } catch (error: unknown) {
-    throw new EmailCodeSignInError(
-      describeClerkError(error, "We could not start sign-in. Check the address and try again."),
-    );
-  }
-
-  const factor = findEmailCodeFactor(attempt.supportedFirstFactors);
-  if (!factor) {
-    throw new EmailCodeSignInError(
-      "This account cannot sign in with an email code. Continue with Google or GitHub instead.",
-    );
-  }
-
+/** Emails a sign-in code to the account. Also sends a new one on request. */
+export async function sendEmailCode(attempt: SignInAttemptLike, factor: EmailCodeFactor): Promise<void> {
   try {
     await attempt.prepareFirstFactor({
       strategy: "email_code",
       emailAddressId: factor.emailAddressId,
     });
   } catch (error: unknown) {
+    if (hasClerkErrorCode(error, "too_many_requests")) throw new EmailCodeSignInError(TOO_MANY_ATTEMPTS);
     throw new EmailCodeSignInError(
-      describeClerkError(error, "We could not send the code. Try again in a moment."),
+      describeKnownClerkError(error, "We couldn’t send the code. Try again in a moment."),
     );
   }
+}
 
-  return { attempt, maskedIdentifier: factor.safeIdentifier || normalized };
+/** Names why Clerk refused a code, in this app's words. */
+export function describeCodeFailure(error: unknown): CodeVerificationError {
+  if (hasClerkErrorCode(error, "form_code_incorrect")) {
+    return new CodeVerificationError("That code isn’t right. Check the email and try again.", "wrong");
+  }
+  if (hasClerkErrorCode(error, "verification_expired")) {
+    return new CodeVerificationError("This code has expired. Send a new one.", "expired");
+  }
+  if (hasClerkErrorCode(error, "too_many_requests") || hasClerkErrorCode(error, "verification_failed")) {
+    return new CodeVerificationError(TOO_MANY_ATTEMPTS, "locked");
+  }
+  return new CodeVerificationError(
+    describeKnownClerkError(error, "That code didn’t work. Send a new one and try again."),
+    "other",
+  );
 }
 
 export async function submitEmailCode(
@@ -274,7 +308,7 @@ export async function submitEmailCode(
   code: string,
 ): Promise<string> {
   if (!isValidVerificationCode(code)) {
-    throw new EmailCodeSignInError(`Enter the ${CODE_LENGTH}-digit code from your email.`);
+    throw new CodeVerificationError(`Enter the ${CODE_LENGTH}-digit code from your email.`, "other");
   }
 
   let result: SignInAttemptLike;
@@ -284,20 +318,16 @@ export async function submitEmailCode(
       code: stripCodeSpacing(code),
     });
   } catch (error: unknown) {
-    throw new EmailCodeSignInError(
-      describeClerkError(error, "That code did not work. Request a new one and try again."),
-    );
+    throw describeCodeFailure(error);
   }
 
   if (result.status !== "complete" || !result.createdSessionId) {
-    throw new EmailCodeSignInError(
-      "Sign-in could not be completed on this device. Continue in the browser instead.",
-    );
+    throw new CodeVerificationError(INCOMPLETE_SIGN_IN, "other");
   }
 
   return result.createdSessionId;
 }
 
-function stripCodeSpacing(code: string): string {
+export function stripCodeSpacing(code: string): string {
   return code.replace(/\s/g, "");
 }

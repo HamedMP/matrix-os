@@ -158,6 +158,8 @@ import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js'
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
 import { createPlatformGoogleCollectionAdmission, type InternalGoogleCollectionAdmission } from './google-collection-admission.js';
 import { startGuardianPurgeTimer } from './guardian/purge-timer.js';
+import { createExpoPushClientFromEnv, pushDevicesView, startPushDeviceSweep, startPushReceiptJob,
+  type ExpoPushClient } from './push-devices/index.js';
 
 interface GatewayPlatformUser {
   id: string;
@@ -288,6 +290,7 @@ interface GatewayR2ClientModule {
 }
 
 type CreatePlatformApp = (deps: {
+  expoPush?: ExpoPushClient;
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
   db: PlatformDB;
   atsDb?: AtsDB;
@@ -832,6 +835,10 @@ async function startPlatformServerWithCleanup(
   }, 5 * 60_000);
   previewDriveSweepInterval.unref();
   const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
+  const pushDeviceSweep = backgroundWorkersEnabled ? startPushDeviceSweep({ db: pushDevicesView(db) }) : undefined;
+  // Spec 652 C3: one Expo client serves the relay routes and the receipt job.
+  const expoPush = createExpoPushClientFromEnv(process.env);
+  const pushReceiptJob = backgroundWorkersEnabled ? startPushReceiptJob({ db: pushDevicesView(db), expo: expoPush }) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
     const oauthClientId = process.env.MCP_OAUTH_CLIENT_ID;
@@ -1402,6 +1409,7 @@ async function startPlatformServerWithCleanup(
   const app = createPlatformApp({
     accountDeletion,
     db,
+    expoPush,
     atsDb,
     docker,
     orchestrator,
@@ -1482,6 +1490,8 @@ async function startPlatformServerWithCleanup(
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
     if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
     if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
+    pushDeviceSweep?.stop();
+    pushReceiptJob?.stop();
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');
       process.exit(1);
@@ -1525,6 +1535,8 @@ async function startPlatformServerWithCleanup(
           closeUpstreamDispatchers(),
           customMcpShutdown?.(),
           coreRepo.shutdown(),
+          pushDeviceSweep?.drain(),
+          pushReceiptJob?.drain(),
           serverFlags.shutdown(),
         ]);
         await integrationShutdown?.();

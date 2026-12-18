@@ -23,10 +23,13 @@ const overrideEntitlement = {
   billingInterval: null,
 };
 
+const runtimeAllowed = { runtimeProxyAllowed: true, reason: "active" };
+
 function settingsBillingState(portalAvailable: boolean) {
   return {
     billing: {
       entitlement: { ...overrideEntitlement, portalAvailable },
+      access: runtimeAllowed,
     },
     isPending: false,
     isError: false,
@@ -64,6 +67,60 @@ describe("billing settings", () => {
       expect(mockOpenPortal).not.toHaveBeenCalled();
       expect(openUrl).not.toHaveBeenCalledWith(PRICING_URL);
       expect(openUrl).not.toHaveBeenCalledWith(PORTAL_URL);
+    });
+  });
+
+  describe("when the plan no longer stands (ENG-800)", () => {
+    const paymentRequired = { runtimeProxyAllowed: false, reason: "payment_required" };
+    const inGrace = { runtimeProxyAllowed: true, reason: "grace_period" };
+
+    function maxPlan(status: string, access: object) {
+      return {
+        billing: {
+          entitlement: { source: "stripe", planSlug: "matrix_max", status, portalAvailable: true, billingInterval: "monthly" },
+          access,
+        },
+        isPending: false,
+        isError: false,
+        openPortal: mockOpenPortal,
+        isOpeningPortal: false,
+      };
+    }
+
+    describe.each(["ios", "android"] as const)("in the %s store build", (os) => {
+      beforeEach(() => {
+        jest.replaceProperty(Platform, "OS", os);
+      });
+
+      it.each([
+        ["ended", "ended", paymentRequired],
+        ["no", "ended", { runtimeProxyAllowed: false, reason: "no_entitlement" }],
+        // A cancelled plan keeps its computer for a short grace period; the plan is still over.
+        ["canceled", "cancelled", inGrace],
+        ["canceled", "cancelled", paymentRequired],
+        ["unpaid", "paused", paymentRequired],
+        ["incomplete", "paused", paymentRequired],
+        // Past the grace period, or a trial that ended without payment.
+        ["past_due", "paused", paymentRequired],
+        ["trialing", "paused", paymentRequired],
+      ])("reads a %s plan as %s, with no billing interval, price or purchase", (status, label, access) => {
+        const openUrl = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+        mockUseSettingsBilling.mockReturnValue(maxPlan(status === "no" ? "none" : status, access));
+        render(<BillingSettingsScreen />);
+
+        expect(screen.getByText(`Max · ${label}`)).toBeTruthy();
+        expect(screen.queryByText(/monthly/)).toBeNull();
+        expect(screen.queryByText(/[$€£]|\d|price|browser|pricing|upgrade|buy|purchase|subscribe|renew/i)).toBeNull();
+        expect(screen.queryByLabelText("Change plan")).toBeNull();
+        expect(openUrl).not.toHaveBeenCalled();
+      });
+
+      it("keeps a plan whose renewal failed as it is while the grace period lasts", () => {
+        mockUseSettingsBilling.mockReturnValue(maxPlan("past_due", inGrace));
+        render(<BillingSettingsScreen />);
+
+        expect(screen.getByText("Max · monthly")).toBeTruthy();
+      });
     });
   });
 

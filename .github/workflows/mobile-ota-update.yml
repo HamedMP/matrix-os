@@ -2,7 +2,9 @@ name: Mobile OTA Update
 
 # Over-the-air (EAS Update) releases for apps/mobile.
 #
-# - Pull requests touching the mobile app run its tests and a bundle dry run.
+# - Draft pull requests touching the mobile app run its tests and a bundle dry
+#   run here. Ready pull requests get the same job from ci.yml, so the required
+#   CI Results check covers it. The job lives in mobile-tests.yml.
 # - Merging to main publishes nothing. A manual run with `publish-preview`
 #   publishes main to the `preview` channel.
 # - A manual run promotes an existing preview update group to `production`
@@ -19,6 +21,7 @@ on:
       - "pnpm-lock.yaml"
       - "scripts/ci/mobile-ota-native-guard.mjs"
       - ".github/workflows/mobile-ota-update.yml"
+      - ".github/workflows/mobile-tests.yml"
   workflow_dispatch:
     inputs:
       action:
@@ -63,37 +66,12 @@ env:
 
 jobs:
   test:
-    name: Mobile tests and bundle check
-    if: github.event_name != 'workflow_dispatch' || inputs.action == 'publish-preview'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          # The native guard walks history to the commit that introduced the
-          # current app version.
-          fetch-depth: 0
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      # An update reaches every build of the current app version, so native
-      # code must not change within a version. Publishing depends on this job.
-      - name: Native change guard
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
-        run: node scripts/ci/mobile-ota-native-guard.mjs
-      - name: Mobile unit tests
-        run: pnpm --dir apps/mobile exec jest --runInBand
-      - name: Bundle dry run (no publish)
-        if: github.event_name == 'pull_request'
-        working-directory: apps/mobile
-        run: |
-          set -euo pipefail
-          pnpm exec expo export --platform ios --platform android \
-            --output-dir "$RUNNER_TEMP/mobile-ota-export"
+    name: Mobile tests
+    # Ready pull requests run this in ci.yml instead, so it is not run twice.
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == true) ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'publish-preview')
+    uses: ./.github/workflows/mobile-tests.yml
 
   publish-preview:
     name: Publish preview update

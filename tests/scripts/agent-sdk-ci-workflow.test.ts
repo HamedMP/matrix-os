@@ -30,7 +30,7 @@ describe("Agent SDK compatibility CI gate", () => {
     expect(compatibility?.name).toBe("Agent SDK 0.3.251 Compatibility");
     expect(compatibility?.needs).toBe("changes");
     expect(compatibility?.if).toBe(
-      "always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true'",
+      "always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'",
     );
     const installStep = compatibility?.steps?.find(
       (step) => step.name === "Install exact Agent SDK",

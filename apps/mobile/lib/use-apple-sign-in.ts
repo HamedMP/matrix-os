@@ -10,12 +10,13 @@ import {
 } from "./apple-sign-in";
 import { EmailCodeSignInError, describeKnownSignInFailure } from "./clerk-sign-in";
 import { registerAppleAuthorizationCode } from "./requests/apple-authorization";
-import { SignInStepError } from "./use-email-code-sign-in";
+import { SignInStepError } from "./use-email-sign-in";
 
 type AppleSignInOptions = {
   /** Resolves the computer to sign in to, or throws with a message to show. */
   prepareGateway: () => Promise<void>;
-  onError: (message: string) => void;
+  /** The message to show, and the failure it came from. */
+  onError: (message: string, error: unknown) => void;
   onSuccess: () => void;
 };
 
@@ -124,6 +125,7 @@ export function useAppleSignIn({
               err,
               "We could not sign you in with Apple. Try again in a moment.",
             ),
+        err,
       );
     } finally {
       inFlightRef.current = false;

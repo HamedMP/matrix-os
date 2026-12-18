@@ -35,6 +35,8 @@
   "tests/gateway/company-brain-service.test.ts",
   "tests/gateway/direct-resource-policy-postgres.test.ts",
   "tests/gateway/notification-events-api.test.ts",
+  "tests/gateway/notification-relay-router.test.ts",
+  "tests/gateway/notification-relay-transport.test.ts",
   "tests/gateway/notification-router.test.ts",
   "tests/gateway/owner-database-chat-foundation-postgres.test.ts",
   "tests/gateway/personal-sync-share-inventory-postgres.test.ts",

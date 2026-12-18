@@ -1,9 +1,13 @@
-import React from "react";
-import { fireEvent, render, within } from "@testing-library/react-native";
-import { Platform, ScrollView, StyleSheet } from "react-native";
-import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { Platform } from "react-native";
+
 import { JourneyGate } from "../components/JourneyGate";
-import type { JourneyFetchResult, MobileJourneyState } from "../lib/journey";
+import { journeyScreenEnter, journeyScreenExit } from "../components/journey/journey-motion";
+import { FREE_PLAN_INCLUDES } from "../lib/free-plan-includes";
+import { PROVISION_START_MESSAGES, type JourneyFetchResult, type MobileJourneyState } from "../lib/journey";
+
+jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
+jest.mock("@expo/ui/swift-ui/modifiers", () => require("./account-menu-test-utils").swiftUiModifiersMock());
 
 function ok(journey: Partial<MobileJourneyState>): JourneyFetchResult {
   return {
@@ -12,276 +16,334 @@ function ok(journey: Partial<MobileJourneyState>): JourneyFetchResult {
   };
 }
 
-const noop = () => {};
+const freeStart = ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } });
+const retryable = ok({ phase: "provisioning_failed", failure: { retryable: true, attempt: 1 } });
+const SUPPORT = "mailto:support@matrix-os.com";
+
+function handlers() {
+  return {
+    onRetry: jest.fn(),
+    onRefresh: jest.fn(),
+    onSignOut: jest.fn(),
+    onOpenUrl: jest.fn(),
+    onDeleteAccount: jest.fn(),
+  };
+}
+
+function menuItems() {
+  return within(screen.getByTestId("ios-menu"))
+    .queryAllByRole("menuitem")
+    .map((item) => item.props.accessibilityLabel);
+}
 
 describe("JourneyGate", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("waits on the startup screen before the first result, as every launch wait does", () => {
-    const { getByTestId } = render(<JourneyGate result={null} onRetry={noop} onOpenUrl={noop} />);
-    expect(getByTestId("journey-loading")).toBeTruthy();
-    expect(getByTestId("startup-screen")).toBeTruthy();
+    render(<JourneyGate result={null} {...handlers()} />);
+
+    expect(screen.getByTestId("journey-loading")).toBeTruthy();
+    expect(screen.getByTestId("startup-screen")).toBeTruthy();
   });
 
-  it("account_required prompts re-sign-in with an actionable button", () => {
-    const onSignOut = jest.fn();
-    const { getByText, queryByTestId, getByTestId } = render(
-      <JourneyGate result={ok({ phase: "account_required", detail: "Sign in to continue." })} onRetry={noop} onOpenUrl={noop} onSignOut={onSignOut} />,
-    );
-    expect(getByText("Please sign in again")).toBeTruthy();
-    expect(queryByTestId("journey-loading")).toBeNull();
-    fireEvent.press(getByTestId("journey-sign-in"));
-    expect(onSignOut).toHaveBeenCalled();
+  describe("free computer", () => {
+    it("offers a free computer with what it includes, and starts it from Set up", () => {
+      const actions = handlers();
+      render(<JourneyGate result={freeStart} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Set up your free computer" })).toBeTruthy();
+      expect(screen.getByText("Your account is ready. No card needed.")).toBeTruthy();
+      for (const line of FREE_PLAN_INCLUDES) expect(screen.getByText(line)).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Set up"));
+      expect(actions.onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves paid plans out until they can be bought in the app", () => {
+      render(<JourneyGate result={freeStart} {...handlers()} />);
+
+      expect(screen.queryByText(/paid plan/i)).toBeNull();
+      expect(screen.queryByText(/pricing|subscribe|upgrade|buy|purchase|matrix-os\.com/i)).toBeNull();
+    });
+
+    it("shows a spinner on Set up while the start is on its way", () => {
+      render(<JourneyGate result={freeStart} {...handlers()} working />);
+
+      expect(screen.getByTestId("journey-start").props.accessibilityState).toMatchObject({ busy: true });
+    });
+
+    it("says why a start was refused and offers to try again", () => {
+      const actions = handlers();
+      render(<JourneyGate result={freeStart} {...actions} setupError={PROVISION_START_MESSAGES.throttled} />);
+
+      expect(screen.getByText(PROVISION_START_MESSAGES.throttled)).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Try again"));
+      expect(actions.onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["a first start", freeStart],
+      ["a retry", retryable],
+    ])("says free computers are full when %s is refused for capacity", (_name, result) => {
+      const actions = handlers();
+      render(<JourneyGate result={result} {...actions} setupError={PROVISION_START_MESSAGES.capacityFull} />);
+
+      expect(screen.getByRole("header", { name: "Free computers are at capacity" })).toBeTruthy();
+      expect(screen.getByText("Your account is ready. Try again in a few minutes.")).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Try again"));
+      expect(actions.onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it("says free computers are invite-only when the platform reports no invite", () => {
+      const actions = handlers();
+      render(<JourneyGate result={ok({ phase: "plan_required", freePlan: { status: "invite_required" } })} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Free computers are invite-only for now" })).toBeTruthy();
+      expect(
+        screen.getByText("Your account is ready. Check again later, or sign in with the account your invite was sent to."),
+      ).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Check again"));
+      fireEvent.press(screen.getByLabelText("Use another account"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+      expect(actions.onSignOut).toHaveBeenCalledTimes(1);
+      expect(actions.onRetry).not.toHaveBeenCalled();
+    });
+
+    it("waits with one spinner while the computer builds, with no stages", () => {
+      render(
+        <JourneyGate
+          result={ok({ phase: "provisioning", progress: { stage: "booting", startedAt: "x" }, nextAction: { kind: "wait" } })}
+          {...handlers()}
+        />,
+      );
+
+      expect(screen.getByRole("progressbar", { name: "Building your computer" })).toBeTruthy();
+      expect(
+        screen.getByText("This can take a few minutes. It keeps building if you close the app, and opens here when it’s ready."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/Booting/)).toBeNull();
+    });
+
+    it.each(["first_run", "ready"] as const)("says it is connecting while a %s computer opens", (phase) => {
+      render(<JourneyGate result={ok({ phase })} {...handlers()} />);
+
+      expect(screen.getByRole("progressbar", { name: "Connecting to your computer" })).toBeTruthy();
+      expect(screen.getByText("This only takes a few seconds.")).toBeTruthy();
+    });
   });
 
-  it("shows a calm settling state within the window", () => {
-    const { getByText, getByTestId } = render(
-      <JourneyGate result={ok({ phase: "payment_settling", detail: "Activating…", settling: { since: "x", delayed: false } })} onRetry={noop} onOpenUrl={noop} />,
-    );
-    expect(getByText("Activating your subscription")).toBeTruthy();
-    expect(getByTestId("journey-loading")).toBeTruthy();
+  describe("failed setup", () => {
+    it("offers to try again, or support, when a retry may work", () => {
+      const actions = handlers();
+      render(<JourneyGate result={retryable} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Setup didn’t finish" })).toBeTruthy();
+      expect(screen.getByTestId("journey-setup-failed-badge")).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Try again"));
+      fireEvent.press(screen.getByTestId("journey-support"));
+      expect(actions.onRetry).toHaveBeenCalledTimes(1);
+      expect(actions.onOpenUrl).toHaveBeenCalledWith(SUPPORT);
+    });
+
+    it("says why a retry was refused", () => {
+      render(<JourneyGate result={retryable} {...handlers()} setupError={PROVISION_START_MESSAGES.throttled} />);
+
+      expect(screen.getByText(PROVISION_START_MESSAGES.throttled)).toBeTruthy();
+    });
+
+    it("offers support and a re-check, never a retry, once a retry won't fix it", () => {
+      const actions = handlers();
+      render(<JourneyGate result={ok({ phase: "provisioning_failed", failure: { retryable: false, attempt: 3 } })} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Setup needs attention" })).toBeTruthy();
+      expect(screen.queryByLabelText("Try again")).toBeNull();
+      fireEvent.press(screen.getByTestId("journey-support"));
+      fireEvent.press(screen.getByLabelText("Check again"));
+      expect(actions.onOpenUrl).toHaveBeenCalledWith(SUPPORT);
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+      expect(actions.onRetry).not.toHaveBeenCalled();
+    });
   });
 
-  it("shows the build stage during provisioning", () => {
-    const { getByText } = render(
-      <JourneyGate result={ok({ phase: "provisioning", detail: "Building…", progress: { stage: "booting", startedAt: "x" } })} onRetry={noop} onOpenUrl={noop} />,
-    );
-    expect(getByText("Booting your computer")).toBeTruthy();
+  describe("a paid account without a computer", () => {
+    it("sends the install choices to the web with a re-check, instead of an endless spinner", () => {
+      const actions = handlers();
+      render(
+        <JourneyGate
+          result={ok({ phase: "install_choices_required", nextAction: { kind: "choose_default_installs" } })}
+          {...actions}
+        />,
+      );
+
+      expect(screen.getByRole("header", { name: "Finish setup on the web" })).toBeTruthy();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+      fireEvent.press(screen.getByLabelText("Check again"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+      expect(actions.onOpenUrl).not.toHaveBeenCalled();
+    });
+
+    it("waits while a payment settles", () => {
+      render(<JourneyGate result={ok({ phase: "payment_settling", settling: { since: "x", delayed: false } })} {...handlers()} />);
+
+      expect(screen.getByRole("progressbar", { name: "Activating your subscription" })).toBeTruthy();
+    });
+
+    it("offers support when a payment is slow to settle", () => {
+      const actions = handlers();
+      render(<JourneyGate result={ok({ phase: "payment_settling", settling: { since: "x", delayed: true } })} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Taking longer than expected" })).toBeTruthy();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      fireEvent.press(screen.getByTestId("journey-support"));
+      expect(actions.onOpenUrl).toHaveBeenCalledWith(SUPPORT);
+    });
   });
 
-  it("calls the first build stage creating the Matrix computer", () => {
-    const { getByText } = render(
-      <JourneyGate result={ok({ phase: "provisioning", detail: "Building…", progress: { stage: "creating_server", startedAt: "x" } })} onRetry={noop} onOpenUrl={noop} />,
-    );
-    expect(getByText("Creating your Matrix computer")).toBeTruthy();
+  describe("recovery", () => {
+    it("re-checks the connection, and never starts setup, from Can’t reach Matrix", () => {
+      const actions = handlers();
+      render(<JourneyGate result={{ status: "unreachable" }} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Can’t reach Matrix" })).toBeTruthy();
+      expect(screen.getByText("Check your internet connection, then try again.")).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("Try again"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+      expect(actions.onRetry).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the session expired", { status: "unauthorized" } as JourneyFetchResult],
+      ["the session has no account", ok({ phase: "account_required" })],
+    ])("asks to sign in again when %s, saying nothing was lost", (_name, result) => {
+      const actions = handlers();
+      render(<JourneyGate result={result} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Please sign in again" })).toBeTruthy();
+      expect(screen.getByText("Your session ended. Your computer, chats and apps are safe.")).toBeTruthy();
+      expect(screen.queryByTestId("ios-menu")).toBeNull();
+      fireEvent.press(screen.getByLabelText("Sign in again"));
+      expect(actions.onSignOut).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it("lets a free-plan owner start building their computer without plans", () => {
-    const onRetry = jest.fn();
-    const { getByText, getByTestId, queryByTestId } = render(
-      <JourneyGate
-        result={ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } })}
-        onRetry={onRetry}
-        onOpenUrl={noop}
-      />,
-    );
-    expect(getByText("Set up your Matrix computer")).toBeTruthy();
-    expect(getByText("Set up your free Matrix computer.")).toBeTruthy();
-    expect(queryByTestId("journey-open-plans")).toBeNull();
-    fireEvent.press(getByTestId("journey-start"));
-    expect(onRetry).toHaveBeenCalled();
+  describe("account menu", () => {
+    it.each([
+      ["set up", freeStart],
+      ["building", ok({ phase: "provisioning", nextAction: { kind: "wait" } })],
+      ["failed setup", retryable],
+      ["no plan", ok({ phase: "plan_required" })],
+    ])("offers support, sign out and deletion on the %s screen", (_name, result) => {
+      const actions = handlers();
+      render(<JourneyGate result={result} {...actions} />);
+
+      expect(menuItems()).toEqual(["Contact support", "Sign out", "Delete account"]);
+      fireEvent.press(screen.getByLabelText("Delete account"));
+      fireEvent.press(screen.getByLabelText("Sign out"));
+      expect(actions.onDeleteAccount).toHaveBeenCalledTimes(1);
+      expect(actions.onSignOut).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves deletion out while Matrix can’t be reached", () => {
+      render(<JourneyGate result={{ status: "unreachable" }} {...handlers()} />);
+
+      expect(menuItems()).toEqual(["Contact support", "Sign out"]);
+    });
   });
 
-  it("tells a free-plan owner which coding agents come preinstalled, as the web install step does", () => {
-    const { getByText } = render(
-      <JourneyGate
-        result={ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } })}
-        onRetry={noop}
-        onOpenUrl={noop}
-      />,
-    );
-    expect(getByText(
-      "Claude Code and Codex come preinstalled on your free computer. You can install OpenCode or Pi later from the Terminal’s + menu.",
-    )).toBeTruthy();
-  });
-
-  it("tells a free-plan owner their computer sleeps when idle and wakes on open (ENG-520)", () => {
-    const { getByText } = render(
-      <JourneyGate
-        result={ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } })}
-        onRetry={noop}
-        onOpenUrl={noop}
-      />,
-    );
-    expect(getByText(FREE_PLAN_COPY.sleep)).toBeTruthy();
-  });
-
-  it("shows why a free start failed and lets the owner try again", () => {
-    const onRetry = jest.fn();
-    const { getByText, getByTestId } = render(
-      <JourneyGate
-        result={ok({ phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } })}
-        onRetry={onRetry}
-        onOpenUrl={noop}
-        setupError="Matrix can’t start new computers right now. Try again in a few minutes."
-      />,
-    );
-    expect(getByText("Matrix can’t start new computers right now. Try again in a few minutes.")).toBeTruthy();
-    fireEvent.press(getByTestId("journey-start"));
-    expect(onRetry).toHaveBeenCalled();
-    expect(getByText("Try again")).toBeTruthy();
-  });
-
-  it("shows why a retry failed on the failed-build screen", () => {
-    const { getByText, getByTestId } = render(
-      <JourneyGate
-        result={ok({ phase: "provisioning_failed", detail: "Setting up ran into a problem.", failure: { retryable: true, attempt: 1 } })}
-        onRetry={noop}
-        onOpenUrl={noop}
-        setupError="Setup was just tried. Wait a moment, then try again."
-      />,
-    );
-    expect(getByText("Setup was just tried. Wait a moment, then try again.")).toBeTruthy();
-    expect(getByTestId("journey-retry")).toBeTruthy();
-  });
-
-  it("keeps the existing hand-off screen for install choices that are not a free start", () => {
-    const { queryByTestId, getByTestId } = render(
-      <JourneyGate result={ok({ phase: "install_choices_required", nextAction: { kind: "choose_default_installs" } })} onRetry={noop} onOpenUrl={noop} />,
-    );
-    expect(queryByTestId("journey-start")).toBeNull();
-    expect(getByTestId("journey-loading")).toBeTruthy();
-  });
-
-  it("offers retry on a retryable failure", () => {
-    const onRetry = jest.fn();
-    const { getByTestId } = render(
-      <JourneyGate result={ok({ phase: "provisioning_failed", failure: { retryable: true, attempt: 1 } })} onRetry={onRetry} onOpenUrl={noop} />,
-    );
-    fireEvent.press(getByTestId("journey-retry"));
-    expect(onRetry).toHaveBeenCalled();
-  });
-
-  it("offers contact-support and refresh (not retry) once exhausted", () => {
-    const onOpenUrl = jest.fn();
-    const onRefresh = jest.fn();
-    const { queryByTestId, getByText, getByTestId } = render(
-      <JourneyGate result={ok({ phase: "provisioning_failed", failure: { retryable: false, attempt: 3 } })} onRetry={noop} onOpenUrl={onOpenUrl} onRefresh={onRefresh} />,
-    );
-    expect(getByText("Setup needs attention")).toBeTruthy();
-    expect(queryByTestId("journey-retry")).toBeNull();
-    fireEvent.press(getByTestId("journey-support"));
-    expect(onOpenUrl).toHaveBeenCalledWith("mailto:support@matrix-os.com");
-    fireEvent.press(getByTestId("journey-refresh"));
-    expect(onRefresh).toHaveBeenCalled();
-  });
-
-  it("offers contact-support when payment settling is delayed", () => {
-    const onOpenUrl = jest.fn();
-    const { getByText, getByTestId, queryByTestId } = render(
-      <JourneyGate result={ok({ phase: "payment_settling", detail: "Delayed…", settling: { since: "x", delayed: true } })} onRetry={noop} onOpenUrl={onOpenUrl} />,
-    );
-    expect(getByText("Taking longer than expected")).toBeTruthy();
-    expect(queryByTestId("journey-loading")).toBeNull();
-    fireEvent.press(getByTestId("journey-support"));
-    expect(onOpenUrl).toHaveBeenCalledWith("mailto:support@matrix-os.com");
-  });
-
-  it("shows a retry on an unreachable result", () => {
-    const onRetry = jest.fn();
-    const { getByTestId } = render(<JourneyGate result={{ status: "unreachable" }} onRetry={onRetry} onOpenUrl={noop} />);
-    fireEvent.press(getByTestId("journey-retry"));
-    expect(onRetry).toHaveBeenCalled();
-  });
-
-  it("prompts re-sign-in when unauthorized, with a sign-in action", () => {
-    const onSignOut = jest.fn();
-    const { getByText, getByTestId } = render(<JourneyGate result={{ status: "unauthorized" }} onRetry={noop} onOpenUrl={noop} onSignOut={onSignOut} />);
-    expect(getByText("Please sign in again")).toBeTruthy();
-    fireEvent.press(getByTestId("journey-sign-in"));
-    expect(onSignOut).toHaveBeenCalled();
-  });
-
-  describe("plan_required in native store builds", () => {
-    // Server copy and URL as sent by packages/platform/src/journey.ts.
+  describe("no active plan", () => {
     const PLANS_URL = "https://app.matrix-os.com/?plans=1";
-    const SERVER_DETAIL = "Choose a plan to create your Matrix computer.";
-    const planRequired = () => ok({ phase: "plan_required", detail: SERVER_DETAIL, nextAction: { kind: "open_plans", url: PLANS_URL } });
-
-    afterEach(() => {
-      jest.restoreAllMocks();
-    });
-
-    it.each(["ios", "android"] as const)("keeps every action in scrollable content for short screens and large text on %s", (os) => {
-      jest.replaceProperty(Platform, "OS", os);
-      const result = render(<JourneyGate result={planRequired()} onRetry={noop} onOpenUrl={noop} />);
-      const scrollView = result.UNSAFE_getByType(ScrollView);
-      expect(StyleSheet.flatten(scrollView.props.contentContainerStyle).flexGrow).toBe(1);
-      for (const action of ["journey-refresh", "journey-sign-out", "journey-support"]) {
-        expect(within(scrollView).getByTestId(action)).toBeTruthy();
-      }
-    });
+    const planRequired = () => ok({ phase: "plan_required", nextAction: { kind: "open_plans", url: PLANS_URL } });
 
     it.each(["ios", "android"] as const)("shows neutral copy with no purchase call to action on %s", (os) => {
       jest.replaceProperty(Platform, "OS", os);
-      const onOpenUrl = jest.fn();
-      const { getByText, queryByText, queryByTestId, getByTestId } = render(
-        <JourneyGate result={planRequired()} onRetry={noop} onOpenUrl={onOpenUrl} />,
-      );
+      const actions = handlers();
+      render(<JourneyGate result={planRequired()} {...actions} />);
 
-      expect(getByText("No active plan")).toBeTruthy();
-      expect(getByText("This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account.")).toBeTruthy();
-      expect(queryByText(SERVER_DETAIL)).toBeNull();
-      expect(queryByText("Choose your plan")).toBeNull();
-      expect(queryByText("View plans")).toBeNull();
-      expect(queryByTestId("journey-open-plans")).toBeNull();
-      expect(queryByText(/pricing|choose|website|browser|subscribe|upgrade|buy|purchase|matrix-os\.com/i)).toBeNull();
-
-      fireEvent.press(getByTestId("journey-refresh"));
-      fireEvent.press(getByTestId("journey-sign-out"));
-      expect(onOpenUrl).not.toHaveBeenCalled();
+      expect(screen.getByRole("header", { name: "No active plan" })).toBeTruthy();
+      expect(screen.queryByText(/pricing|choose|website|browser|subscribe|upgrade|buy|purchase|matrix-os\.com/i)).toBeNull();
+      fireEvent.press(screen.getByLabelText("Check again"));
+      fireEvent.press(screen.getByLabelText("Use another account"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+      expect(actions.onSignOut).toHaveBeenCalledTimes(1);
+      expect(actions.onOpenUrl).not.toHaveBeenCalled();
     });
 
-    it("keeps Check again so the user can re-check their account", () => {
-      jest.replaceProperty(Platform, "OS", "ios");
-      const onRefresh = jest.fn();
-      const { getByTestId } = render(
-        <JourneyGate result={planRequired()} onRetry={noop} onOpenUrl={noop} onRefresh={onRefresh} />,
-      );
-      fireEvent.press(getByTestId("journey-refresh"));
-      expect(onRefresh).toHaveBeenCalledTimes(1);
+    it("opens plans from the web build, which may link to them", () => {
+      jest.replaceProperty(Platform, "OS", "web");
+      const actions = handlers();
+      render(<JourneyGate result={planRequired()} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Choose your plan" })).toBeTruthy();
+      fireEvent.press(screen.getByLabelText("View plans"));
+      expect(actions.onOpenUrl).toHaveBeenCalledWith(PLANS_URL);
     });
 
-    it.each(["ios", "android"] as const)("offers support without sending the user to checkout on %s", (os) => {
-      jest.replaceProperty(Platform, "OS", os);
-      const onOpenUrl = jest.fn();
-      const { getByTestId } = render(
-        <JourneyGate result={planRequired()} onRetry={noop} onOpenUrl={onOpenUrl} />,
-      );
-      fireEvent.press(getByTestId("journey-support"));
-      expect(onOpenUrl).toHaveBeenCalledTimes(1);
-      expect(onOpenUrl).toHaveBeenCalledWith("mailto:support@matrix-os.com");
-    });
+    it("always offers Check again in the web build, even without a plans URL", () => {
+      jest.replaceProperty(Platform, "OS", "web");
+      const actions = handlers();
+      render(<JourneyGate result={ok({ phase: "plan_required", nextAction: { kind: "open_plans" } })} {...actions} />);
 
-    it("offers Sign out so the user can switch accounts", () => {
-      jest.replaceProperty(Platform, "OS", "ios");
-      const onSignOut = jest.fn();
-      const { getByTestId, getByText } = render(
-        <JourneyGate result={planRequired()} onRetry={noop} onOpenUrl={noop} onSignOut={onSignOut} />,
-      );
-      expect(getByText("Sign out")).toBeTruthy();
-      fireEvent.press(getByTestId("journey-sign-out"));
-      expect(onSignOut).toHaveBeenCalledTimes(1);
+      expect(screen.queryByLabelText("View plans")).toBeNull();
+      fireEvent.press(screen.getByLabelText("Check again"));
+      expect(actions.onRefresh).toHaveBeenCalledTimes(1);
     });
   });
 
-  describe("plan_required in the web build", () => {
-    beforeEach(() => {
-      jest.replaceProperty(Platform, "OS", "web");
+  // The phase changes under the user (a build finishes, a payment clears), so
+  // one screen fades into the next instead of cutting to it. A poll that brings
+  // the same screen back leaves it alone, or it would flash every 5 seconds.
+  describe("moving between screens", () => {
+    const building = () => ok({ phase: "provisioning", nextAction: { kind: "wait" } });
+    const connecting = ok({ phase: "ready" });
+    const fade = () => screen.getByTestId("journey-screen-fade");
+    const fadeSettings = () => screen.getByTestId("layout-animation-config");
+
+    it("shows the first screen as it is, without fading it in", () => {
+      render(<JourneyGate result={building()} {...handlers()} />);
+
+      expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
+      expect(fadeSettings().props.skipEntering).toBe(true);
+      expect(within(fadeSettings()).getByTestId("journey-screen-fade")).toBeTruthy();
     });
 
-    afterEach(() => {
-      jest.restoreAllMocks();
+    // Only the first screen may skip its fade: the settings stay mounted, so
+    // every screen after it fades in.
+    it("fades the next screen in and the last one out when the phase moves on", () => {
+      const actions = handlers();
+      render(<JourneyGate result={building()} {...actions} />);
+      const settings = fadeSettings();
+
+      screen.rerender(<JourneyGate result={connecting} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Connecting to your computer" })).toBeTruthy();
+      expect(screen.queryByRole("header", { name: "Building your computer" })).toBeNull();
+      expect(fadeSettings()).toBe(settings);
+      expect(fade().props.entering).toBe(journeyScreenEnter);
+      expect(fade().props.exiting).toBe(journeyScreenExit);
     });
 
-    it("shows the server detail and opens plans via the URL callback", () => {
-      const onOpenUrl = jest.fn();
-      const { getByTestId, getByText, queryByTestId } = render(
-        <JourneyGate result={ok({ phase: "plan_required", detail: "Choose a plan to create your Matrix computer.", nextAction: { kind: "open_plans", url: "https://app.matrix-os.com/?plans=1" } })} onRetry={noop} onOpenUrl={onOpenUrl} />,
-      );
-      expect(getByText("Choose your plan")).toBeTruthy();
-      expect(getByText("Choose a plan to create your Matrix computer.")).toBeTruthy();
-      expect(queryByTestId("journey-sign-out")).toBeNull();
-      fireEvent.press(getByTestId("journey-open-plans"));
-      expect(onOpenUrl).toHaveBeenCalledWith("https://app.matrix-os.com/?plans=1");
+    it("fades the first answer in over the startup wait", () => {
+      const actions = handlers();
+      render(<JourneyGate result={null} {...actions} />);
+      const settings = fadeSettings();
+
+      screen.rerender(<JourneyGate result={building()} {...actions} />);
+
+      expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
+      expect(fadeSettings()).toBe(settings);
+      expect(fade().props.entering).toBe(journeyScreenEnter);
     });
 
-    it("always offers a Check again CTA, even without a URL", () => {
-      const onRefresh = jest.fn();
-      const { getByTestId, queryByTestId } = render(
-        <JourneyGate result={ok({ phase: "plan_required", nextAction: { kind: "open_plans" } })} onRetry={noop} onOpenUrl={noop} onRefresh={onRefresh} />,
-      );
-      expect(queryByTestId("journey-open-plans")).toBeNull();
-      fireEvent.press(getByTestId("journey-refresh"));
-      expect(onRefresh).toHaveBeenCalled();
+    it("keeps the screen in place when a poll brings the same phase back", () => {
+      const actions = handlers();
+      render(<JourneyGate result={building()} {...actions} />);
+      const before = fade();
+
+      screen.rerender(<JourneyGate result={building()} {...actions} />);
+
+      expect(fade()).toBe(before);
     });
   });
 });

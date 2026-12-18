@@ -14,6 +14,8 @@ export const ROOT_SCREEN_OPTIONS = {
   // a swipe from the left edge.
   "settings-detail": { headerShown: false },
   "integration-detail": { headerShown: false },
+  // Draws its own title and back button, like the email sign-in steps.
+  "sign-in-computer": { headerShown: false },
   // Sheets raised over the app: they close with a swipe down.
   "file-browser": { headerShown: false, presentation: "modal" },
   "integrations-installed": { headerShown: false, presentation: "modal" },

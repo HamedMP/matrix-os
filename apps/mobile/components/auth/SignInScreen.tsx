@@ -1,18 +1,16 @@
-import { useState, useCallback, useEffect, useRef } from "react";
-import { View, Text, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { BackHandler } from "react-native";
 import { useRouter } from "expo-router";
-import { assertNativeCallbackTarget, mobileSsoRedirectUri } from "@/lib/native-callback-target";
-import { useSSO, useAuth } from "@clerk/clerk-expo";
+import { useAuth, useSSO } from "@clerk/clerk-expo";
 import * as WebBrowser from "expo-web-browser";
-import { Image } from "expo-image";
+
+import { assertNativeCallbackTarget, mobileSsoRedirectUri } from "@/lib/native-callback-target";
 import { describeSignInFailure } from "@/lib/clerk-sign-in";
-import { completePendingSignUp } from "@/lib/clerk-sign-up";
+import { AccountSetupError, completePendingSignUp, isSignUpsPausedError } from "@/lib/clerk-sign-up";
 import { useAppleSignIn } from "@/lib/use-apple-sign-in";
-import { SignInStepError, useEmailCodeSignIn } from "@/lib/use-email-code-sign-in";
-import { HostedSignInPanel } from "@/components/auth/HostedSignInPanel";
-import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL, openLegalLink } from "@/lib/legal-links";
+import { SignInStepError, useEmailSignIn } from "@/lib/use-email-sign-in";
+import { useEmailSignUp, type SignUpBlocked } from "@/lib/use-email-sign-up";
+import { signInSteps, type SignInView } from "@/lib/sign-in-steps";
 import {
   HOSTED_GATEWAY_URL,
   getSelectedGatewayConnection,
@@ -20,27 +18,30 @@ import {
   saveSelectedGatewayUrl,
 } from "@/lib/storage";
 
-const rabbitArtwork = require("../../assets/app.icon/Assets/rabbit.svg");
+import { AuthStepStack } from "./AuthStepStack";
+import { SignInStepContent } from "./SignInStepContent";
+import type { WelcomeProvider, WelcomeViewProps } from "./WelcomeView";
 
 WebBrowser.maybeCompleteAuthSession();
 
 type OAuthStrategy = "oauth_google" | "oauth_github";
-type AuthProvider = "google" | "github";
+
+const PROVIDER_NAMES: Record<WelcomeProvider, string> = { apple: "Apple", google: "Google", github: "GitHub" };
 
 /** The MatrixOS sign-in surface -- rendered as the logged-out index route and
  * reused as-is at the standalone /sign-in route (e.g. post-sign-out redirects). */
 export function SignInScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isSignedIn } = useAuth();
   const { startSSOFlow } = useSSO();
 
-  const [loadingProvider, setLoadingProvider] = useState<AuthProvider | null>(null);
+  const [view, setView] = useState<SignInView>({ name: "welcome" });
+  const [oauthProvider, setOAuthProvider] = useState<WelcomeProvider | null>(null);
+  const [welcomeError, setWelcomeError] = useState<string | null>(null);
   // Not user-editable on this screen -- always the hosted cloud computer.
   // Restored from storage below only so Clerk calls persist whichever
-  // gateway a "Sign in with computer URL" connection last selected.
+  // gateway a self-hosted connection last selected.
   const [gatewayUrl, setGatewayUrl] = useState(HOSTED_GATEWAY_URL);
-  const [signInError, setSignInError] = useState<string | null>(null);
   const redirectedRef = useRef(false);
 
   useEffect(() => {
@@ -57,69 +58,20 @@ export function SignInScreen() {
     };
   }, []);
 
+  // A new session goes through the index route, not straight into the app:
+  // its setup check opens the app for an account with a ready computer and
+  // shows the setup screen to one without, such as an account made just now.
   useEffect(() => {
     if (isSignedIn && !redirectedRef.current) {
       redirectedRef.current = true;
-      router.replace("/(drawer)" as any);
+      router.replace("/" as never);
     }
   }, [isSignedIn, router]);
 
-  const handleOAuthSignIn = useCallback(async (strategy: OAuthStrategy, provider: AuthProvider) => {
-    setLoadingProvider(provider);
-    try {
-      const clerkOAuthRedirectUrl = mobileSsoRedirectUri(process.env.EXPO_PUBLIC_CLERK_OAUTH_REDIRECT_URL);
-      const normalizedGatewayUrl = normalizeGatewayUrl(gatewayUrl);
-      await saveSelectedGatewayUrl(normalizedGatewayUrl);
-      setGatewayUrl(normalizedGatewayUrl);
-      setSignInError(null);
-      const { createdSessionId, setActive, signUp, authSessionResult } = await startSSOFlow({
-        strategy,
-        redirectUrl: clerkOAuthRedirectUrl,
-      });
-      // A first-time account comes back without a session until the sign-up's
-      // requirements are filled in. Only a finished browser round trip counts:
-      // a cancelled one may still hold an earlier attempt's pending sign-up.
-      const sessionId =
-        createdSessionId ??
-        (authSessionResult?.type === "success" && signUp?.status === "missing_requirements"
-          ? await completePendingSignUp(signUp)
-          : null);
-      if (sessionId && setActive) {
-        await setActive({ session: sessionId });
-        redirectedRef.current = true;
-        router.replace("/(drawer)" as any);
-      }
-    } catch (err: unknown) {
-      console.warn(`[mobile] ${provider} sign-in failed:`, err);
-      const message = describeSignInFailure(
-        err,
-        "Check the mobile OAuth redirect URL and try again.",
-      );
-      setSignInError(message);
-      Alert.alert("Sign in failed", message);
-    } finally {
-      setLoadingProvider(null);
-    }
-  }, [gatewayUrl, startSSOFlow, router]);
-
-  const handleGoogleSignIn = useCallback(
-    () => handleOAuthSignIn("oauth_google", "google"),
-    [handleOAuthSignIn],
-  );
-
-  const handleGithubSignIn = useCallback(
-    () => handleOAuthSignIn("oauth_github", "github"),
-    [handleOAuthSignIn],
-  );
-
-  const handleComputerSignIn = useCallback(() => {
-    router.push("/sign-in-computer" as any);
-  }, [router]);
-
-  const goToApps = useCallback(() => {
-    setSignInError(null);
+  const afterSignIn = useCallback(() => {
+    setWelcomeError(null);
     redirectedRef.current = true;
-    router.replace("/(drawer)" as any);
+    router.replace("/" as never);
   }, [router]);
 
   // Persist the chosen computer before Clerk is involved, so a bad URL reports
@@ -130,225 +82,176 @@ export function SignInScreen() {
       assertNativeCallbackTarget();
       targetGatewayUrl = normalizeGatewayUrl(gatewayUrl);
     } catch (err: unknown) {
-      throw new SignInStepError(
-        err instanceof Error ? err.message : "Enter a valid Matrix OS URL.",
-      );
+      throw new SignInStepError(err instanceof Error ? err.message : "Enter a valid Matrix OS URL.");
     }
     await saveSelectedGatewayUrl(targetGatewayUrl);
     setGatewayUrl(targetGatewayUrl);
-    setSignInError(null);
   }, [gatewayUrl]);
 
-  const emailSignIn = useEmailCodeSignIn({
-    prepareGateway,
-    onError: setSignInError,
-    onSuccess: goToApps,
-  });
+  /** Sends a failed provider sign-in to the screen that explains it. */
+  const showProviderFailure = useCallback((provider: WelcomeProvider, message: string, error: unknown) => {
+    if (isSignUpsPausedError(error)) {
+      setView({ name: "sign-ups-paused" });
+    } else if (error instanceof AccountSetupError && error.reason === "finish_on_web") {
+      setView({ name: "finish-on-web", provider: PROVIDER_NAMES[provider] });
+    } else {
+      setWelcomeError(message);
+    }
+  }, []);
+
+  const handleOAuthSignIn = useCallback(
+    async (strategy: OAuthStrategy, provider: WelcomeProvider) => {
+      setOAuthProvider(provider);
+      setWelcomeError(null);
+      try {
+        const clerkOAuthRedirectUrl = mobileSsoRedirectUri(process.env.EXPO_PUBLIC_CLERK_OAUTH_REDIRECT_URL);
+        const normalizedGatewayUrl = normalizeGatewayUrl(gatewayUrl);
+        await saveSelectedGatewayUrl(normalizedGatewayUrl);
+        setGatewayUrl(normalizedGatewayUrl);
+        const { createdSessionId, setActive, signUp, authSessionResult } = await startSSOFlow({
+          strategy,
+          redirectUrl: clerkOAuthRedirectUrl,
+        });
+        // A first-time account comes back without a session until the sign-up's
+        // requirements are filled in. Only a finished browser round trip counts:
+        // a cancelled one may still hold an earlier attempt's pending sign-up.
+        const sessionId =
+          createdSessionId ??
+          (authSessionResult?.type === "success" && signUp?.status === "missing_requirements"
+            ? await completePendingSignUp(signUp)
+            : null);
+        if (sessionId && setActive) {
+          await setActive({ session: sessionId });
+          afterSignIn();
+        }
+      } catch (err: unknown) {
+        console.warn(`[mobile] ${provider} sign-in failed:`, err);
+        showProviderFailure(provider, describeSignInFailure(err, "Check the mobile OAuth redirect URL and try again."), err);
+      } finally {
+        setOAuthProvider(null);
+      }
+    },
+    [afterSignIn, gatewayUrl, showProviderFailure, startSSOFlow],
+  );
 
   const appleSignIn = useAppleSignIn({
     prepareGateway,
-    onError: setSignInError,
-    onSuccess: goToApps,
+    onError: (message, error) => showProviderFailure("apple", message, error),
+    onSuccess: afterSignIn,
   });
 
-  const handleEmailChange = useCallback(
-    (value: string) => {
-      emailSignIn.setEmail(value);
-      setSignInError(null);
+  const emailSignIn = useEmailSignIn({ prepareGateway, onSuccess: afterSignIn });
+  const { back: emailBack, changeEmail, setEmail: setSignInEmail } = emailSignIn;
+
+  const showSignUpBlocked = useCallback((reason: SignUpBlocked) => {
+    setView(reason === "sign_ups_paused" ? { name: "sign-ups-paused" } : { name: "finish-on-web" });
+  }, []);
+
+  const emailSignUp = useEmailSignUp({ prepareGateway, onSuccess: afterSignIn, onBlocked: showSignUpBlocked });
+  const { start: startSignUp, step: signUpStep, editForm } = emailSignUp;
+
+  const backToWelcome = useCallback(() => {
+    changeEmail();
+    setView({ name: "welcome" });
+  }, [changeEmail]);
+
+  const openCreateAccount = useCallback(
+    (from: "welcome" | "email", email: string) => {
+      setWelcomeError(null);
+      startSignUp(email);
+      setView({ name: "create-account", from });
     },
-    [emailSignIn],
+    [startSignUp],
   );
 
-  const handlePasswordChange = useCallback(
-    (value: string) => {
-      emailSignIn.setPassword(value);
-      setSignInError(null);
+  /** Signs in with the email typed on the create-account form. */
+  const signInInstead = useCallback(
+    (email: string) => {
+      changeEmail();
+      setSignInEmail(email);
+      setView({ name: "email" });
     },
-    [emailSignIn],
+    [changeEmail, setSignInEmail],
   );
 
-  const handleCodeChange = useCallback(
-    (value: string) => {
-      emailSignIn.setCode(value);
-      setSignInError(null);
+  const leaveCreateAccount = useCallback(
+    (from: "welcome" | "email") => {
+      if (from === "email") setView({ name: "email" });
+      else backToWelcome();
     },
-    [emailSignIn],
+    [backToWelcome],
   );
 
-  const handleUseDifferentEmail = useCallback(() => {
-    emailSignIn.reset();
-    setSignInError(null);
-  }, [emailSignIn]);
+  /** One step back through the flow. False on the welcome screen, which has none. */
+  const stepBack = (): boolean => {
+    if (view.name === "welcome") return false;
+    if (view.name === "email" && emailBack()) return true;
+    if (view.name === "create-account") {
+      if (signUpStep === "code") editForm();
+      else leaveCreateAccount(view.from);
+      return true;
+    }
+    backToWelcome();
+    return true;
+  };
+
+  // Android's back button steps back through the flow, then leaves the
+  // welcome screen to the system.
+  const onHardwareBack = useEffectEvent((): boolean => stepBack());
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => onHardwareBack());
+    return () => subscription.remove();
+  }, []);
 
   if (isSignedIn) {
     return null;
   }
 
+  const steps = signInSteps({
+    view,
+    emailStep: emailSignIn.step,
+    codeAfterPassword: emailSignIn.hasPassword,
+    signUpStep,
+  });
+
+  const welcome: WelcomeViewProps = {
+    busyProvider: appleSignIn.signingIn ? "apple" : oauthProvider,
+    error: welcomeError,
+    onApple: () => void appleSignIn.signIn(),
+    onGoogle: () => void handleOAuthSignIn("oauth_google", "google"),
+    onGithub: () => void handleOAuthSignIn("oauth_github", "github"),
+    onEmail: () => {
+      setWelcomeError(null);
+      setView({ name: "email" });
+    },
+    onSelfHosted: () => router.push("/sign-in-computer" as never),
+    onCreateAccount: () => openCreateAccount("welcome", ""),
+  };
+
   return (
-    // The content is vertically centred, so on iOS a `padding` behavior just
-    // shrinks the viewport around the centred block and leaves a focused field
-    // under the keyboard. `automaticallyAdjustKeyboardInsets` scrolls the focused
-    // field into view instead; Android has no equivalent and keeps `height`.
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? undefined : "height"}
-      keyboardVerticalOffset={0}
-      style={styles.container}
-    >
-      <ScrollView
-        automaticallyAdjustKeyboardInsets
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: Math.max(insets.top + 18, 34),
-            paddingBottom: Math.max(insets.bottom + 28, 40),
-          },
-        ]}
-      >
-        <View style={styles.content}>
-          <View style={styles.header}>
-            <Image
-              source={rabbitArtwork}
-              style={styles.logo}
-              contentFit="contain"
-              accessibilityLabel="Matrix OS"
-            />
-            <Text style={styles.title}>Sign in to MatrixOS</Text>
-          </View>
-
-          {signInError ? <Text style={styles.errorText}>{signInError}</Text> : null}
-
-          <HostedSignInPanel
-            loadingProvider={appleSignIn.signingIn ? "apple" : loadingProvider}
-            signingInWithPassword={emailSignIn.signingIn}
-            sendingCode={emailSignIn.sending}
-            verifyingCode={emailSignIn.verifying}
-            onApple={appleSignIn.signIn}
-            onGoogle={handleGoogleSignIn}
-            onGithub={handleGithubSignIn}
-            onComputer={handleComputerSignIn}
-            email={emailSignIn.email}
-            onEmailChange={handleEmailChange}
-            password={emailSignIn.password}
-            onPasswordChange={handlePasswordChange}
-            passwordUnavailable={emailSignIn.passwordUnavailable}
-            code={emailSignIn.code}
-            onCodeChange={handleCodeChange}
-            codeSentTo={emailSignIn.codeSentTo}
-            onSignIn={emailSignIn.signInWithPassword}
-            onSendCode={emailSignIn.sendCode}
-            onVerify={emailSignIn.verifyCode}
-            onUseDifferentEmail={handleUseDifferentEmail}
+    <AuthStepStack
+      steps={steps.map((step) => ({
+        step,
+        content: (
+          <SignInStepContent
+            step={step}
+            view={view}
+            welcome={welcome}
+            emailSignIn={emailSignIn}
+            emailSignUp={emailSignUp}
+            onBackToWelcome={backToWelcome}
+            onCreateAccount={openCreateAccount}
+            onSignInInstead={signInInstead}
+            onLeaveCreateAccount={leaveCreateAccount}
           />
-
-          <View style={styles.terms}>
-            <Text style={styles.termsText}>By continuing, you agree to our</Text>
-            <View style={styles.termsLinks} testID="sign-in-legal-links">
-              <LegalLink label="Terms of Service" url={TERMS_OF_SERVICE_URL} />
-              <Text style={styles.termsText}>and</Text>
-              <LegalLink label="Privacy Policy" url={PRIVACY_POLICY_URL} />
-            </View>
-          </View>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        ),
+      }))}
+      onSwipeBack={(step) => {
+        // Only the step on top can be swiped away; anything else is a late
+        // event for a step a button already closed.
+        if (step === steps.at(-1)) stepBack();
+      }}
+    />
   );
 }
-
-// Pressables rather than nested <Text> spans: an inline span is only as tall as
-// its 18pt line, and these links have to be comfortably tappable before sign-in.
-// The 44pt target is the Pressable's own size, not a hitSlop, because a hitSlop
-// is not guaranteed to reach past the parent row's bounds. The link text sits at
-// the top of that target, so the extra height falls below the links, where
-// nothing else is tappable, and never over the consent sentence above them.
-function LegalLink({ label, url }: { label: string; url: string }) {
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={label}
-      onPress={() => openLegalLink(url)}
-      style={({ pressed }) => [styles.termsLinkTarget, pressed ? styles.termsLinkPressed : null]}
-    >
-      <Text style={styles.termsLink}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const LEGAL_LINK_TARGET = 44;
-
-const styles = StyleSheet.create((theme) => ({
-  container: {
-    flex: 1,
-    backgroundColor: theme.v2.appColors.canvas,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: theme.v2.spacing.xl,
-    justifyContent: "center",
-  },
-  content: {
-    width: "100%",
-    maxWidth: 430,
-    alignSelf: "center",
-  },
-  header: {
-    marginBottom: 28,
-    alignItems: "center",
-  },
-  logo: {
-    width: 72,
-    height: 72,
-    marginBottom: theme.v2.spacing.lg,
-  },
-  title: {
-    fontFamily: theme.v2.fonts.display,
-    fontSize: 26,
-    color: theme.v2.appColors.ink,
-    textAlign: "center",
-  },
-  errorText: {
-    fontFamily: theme.v2.fonts.medium,
-    fontSize: 13,
-    lineHeight: 18,
-    color: theme.v2.colors.danger,
-    textAlign: "center",
-    marginBottom: 12,
-  },
-  terms: {
-    marginTop: 22,
-    paddingHorizontal: theme.v2.spacing.lg,
-    alignItems: "center",
-  },
-  termsLinks: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "flex-start",
-    justifyContent: "center",
-  },
-  termsText: {
-    fontFamily: theme.v2.fonts.body,
-    fontSize: 12,
-    color: theme.v2.appColors.muted,
-    textAlign: "center",
-    lineHeight: 18,
-  },
-  // Padding, not literal spaces around "and": iOS trims a Text node's trailing
-  // whitespace, which leaves the gap after "and" narrower than the one before.
-  termsLinkTarget: {
-    minHeight: LEGAL_LINK_TARGET,
-    justifyContent: "flex-start",
-    paddingHorizontal: theme.v2.spacing.xs,
-  },
-  termsLink: {
-    fontFamily: theme.v2.fonts.medium,
-    fontSize: 12,
-    color: theme.v2.appColors.ink,
-    textDecorationLine: "underline",
-    lineHeight: 18,
-  },
-  termsLinkPressed: {
-    opacity: 0.6,
-  },
-}));

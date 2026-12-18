@@ -4,6 +4,7 @@ import { useCallback } from "react";
 
 import { fetchActiveComputer, mobileQueryKeys } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+import { useLatestGetToken } from "@/lib/use-latest-get-token";
 
 export interface GatewaySession {
   token: string;
@@ -16,7 +17,8 @@ export interface GatewaySession {
  * the active-computer query with every other hook that reads it.
  */
 export function useActiveGateway() {
-  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const getToken = useLatestGetToken();
   const authEnabled = Boolean(isLoaded && isSignedIn && userId);
   const activeComputer = useQuery({
     queryKey: mobileQueryKeys.activeComputer(userId ?? "signed-out"),

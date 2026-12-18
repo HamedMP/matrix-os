@@ -13,6 +13,7 @@ import {
   ACCOUNT_SETUP_FAILED,
   AccountSetupError,
   completePendingSignUp,
+  isSignUpsPausedError,
   type PendingSignUpLike,
 } from "./clerk-sign-up";
 
@@ -124,7 +125,10 @@ export async function signInWithApple({
     try {
       pending = await signUp.create({ transfer: true });
     } catch (error: unknown) {
-      throw new AccountSetupError(describeKnownClerkError(error, ACCOUNT_SETUP_FAILED));
+      throw new AccountSetupError(
+        describeKnownClerkError(error, ACCOUNT_SETUP_FAILED),
+        isSignUpsPausedError(error) ? "sign_ups_paused" : "failed",
+      );
     }
     const createdSessionId = await completePendingSignUp(pending, {
       firstName: credential.fullName?.givenName,

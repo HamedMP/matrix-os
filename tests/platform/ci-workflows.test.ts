@@ -78,7 +78,7 @@ function runCiResults(ciResultsRun: string, triggerRequested: boolean): number |
         CHANGES_RESULT: 'success',
         CI_TRIGGER_REQUESTED: String(triggerRequested),
         DOCS_CONTRACT_RESULT: 'success',
-        E2E_RESULT: 'success',
+        E2E_RESULT: 'success', MOBILE_ROOT_TESTS_RESULT: 'skipped', MOBILE_TESTS_RESULT: 'skipped',
         FUNDED_POSTGRES_RESULT: 'success',
         ROUTINE_POSTGRES_RESULT: 'success',
         COLLABORATION_POSTGRES_RESULT: 'success',
@@ -377,7 +377,7 @@ describe('CI workflows', () => {
     const name = aggregate.name.replace(/^\$\{\{\s*|\s*\}\}$/g, '');
     expect(Function('github', `return (${name});`)({ event_name: 'push', event: {} })).toBe('CI Results');
     expect(workflow).toContain('if: always()');
-    expect(aggregate.needs).toEqual(['changes', 'typecheck', 'shell-production-build', 'patterns', 'pr-size', 'react-doctor', 'sync-client', 'agent-sdk-compatibility', 'unit', 'funded-postgres', 'routine-postgres', 'collaboration-postgres', 'funded-host-root', 'support-login-install', 'native-stdout-linux', 'docs-contract', 'os-view-parity', 'e2e']);
+    expect(aggregate.needs).toEqual(['changes', 'typecheck', 'shell-production-build', 'patterns', 'pr-size', 'react-doctor', 'sync-client', 'agent-sdk-compatibility', 'unit', 'funded-postgres', 'routine-postgres', 'collaboration-postgres', 'funded-host-root', 'support-login-install', 'native-stdout-linux', 'docs-contract', 'os-view-parity', 'e2e', 'mobile-tests', 'mobile-root-tests']);
     expect(workflow).toContain('### CI Results');
     expect(workflow).toContain('needs.typecheck.result');
     expect(workflow).toContain('needs.shell-production-build.result');
@@ -1240,7 +1240,7 @@ describe('CI workflows', () => {
     const root = process.cwd();
     const source = readFileSync(join(root, '.github/workflows/mobile-ota-update.yml'), 'utf8');
     type Job = {
-      if?: string;
+      if?: string; uses?: string;
       needs?: string | string[];
       environment?: string;
       concurrency?: { 'cancel-in-progress'?: boolean | string };
@@ -1276,16 +1276,15 @@ describe('CI workflows', () => {
     expect(jobs.test?.environment).toBeUndefined();
     expect(JSON.stringify(jobs.test)).not.toContain('secrets.');
 
-    // Native code must not change within one app version, because an update is
-    // delivered to every build of that version. The guard runs in the job every
-    // publish depends on, needs full history to find where the version began,
-    // and also runs for lockfile-only pull requests, which can change native
-    // code without touching the app.
-    const guardStep = jobs.test?.steps?.findIndex((step) =>
+    // An update reaches every build of its app version, so native code must not change within one.
+    // The guard runs in the job every publish depends on (mobile-tests.yml, shared with ci.yml), needs
+    // full history to find where the version began, and runs for lockfile-only PRs too.
+    const sharedTest = (parse(readFileSync(join(root, '.github/workflows/mobile-tests.yml'), 'utf8')) as { jobs: Record<string, Job> }).jobs.test;
+    const guardStep = sharedTest?.steps?.findIndex((step) =>
       step.run?.includes('node scripts/ci/mobile-ota-native-guard.mjs'),
     );
     expect(guardStep).toBeGreaterThan(-1);
-    const testCheckout = jobs.test?.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+    const testCheckout = sharedTest?.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
     expect(testCheckout?.with?.['fetch-depth']).toBe(0);
     expect(workflow.on?.pull_request?.paths).toContain('pnpm-lock.yaml');
 
@@ -1327,7 +1326,7 @@ describe('CI workflows', () => {
     expect(configCheck).toBeLessThan(publishCommand);
 
     // Jobs that hold EXPO_TOKEN must not run action code a tag can repoint.
-    const actionRefs = Object.values(jobs).flatMap((job) =>
+    const actionRefs = [...Object.values(jobs), sharedTest].flatMap((job) =>
       (job.steps ?? []).flatMap((step) => (step.uses ? [step.uses] : [])),
     );
     expect(actionRefs.length).toBeGreaterThan(0);
